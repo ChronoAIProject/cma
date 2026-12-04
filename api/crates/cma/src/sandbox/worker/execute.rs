@@ -45,6 +45,19 @@ impl SandboxWorker {
                 return Err(SandboxStoreError::Conflict);
             }
         }
+        if let Some(recovery) = sandbox.work.retirement_credential_recovery {
+            if self.retirement_reauthorization_disabled(&sandbox) {
+                let failure = support::WorkerFailure::new(
+                    "owner_reauthorization_disabled",
+                    "revision-fenced Operations resume is required",
+                    false,
+                );
+                return self.retry_failure(sandbox, failure, now).await;
+            }
+            if recovery.admitted.is_none() {
+                return self.probe_retirement_reauthorization(sandbox, now).await;
+            }
+        }
         // A replacement is funded only after its exact generation and home
         // are durably reserved. Cleanup must remain available without credit.
         if sandbox.runtime.is_some()
@@ -106,12 +119,49 @@ impl SandboxWorker {
         };
         if requires_adoption {
             let inspection_started = std::time::Instant::now();
-            let attached = crate::sandbox::runtime_attachment::adopt_bound_runtime(
+            let initial_install = sandbox.work.step == SandboxWorkStep::RunInstall
+                && sandbox.status == layer2_core::sandbox::SandboxStatus::Installing
+                && sandbox.lifecycle.operation.is_none()
+                && sandbox.runtime.as_ref().is_some_and(|binding| {
+                    binding.provision_generation == Some(1) && binding.boot_id.is_some()
+                })
+                && sandbox.lifecycle.home.as_ref().is_some_and(|home| {
+                    home.native_pool.is_some()
+                        && home.receipt.is_some()
+                        && home.request.policy.is_native_vct()
+                })
+                && sandbox.credential.key_generation == 0
+                && !sandbox.credential.delivered
+                && sandbox.credential.pending.is_none()
+                && sandbox.credential.current.is_none();
+            let consolidated_fallback =
+                initial_install && self.config.native_install_fallback_enabled;
+            let admission = if consolidated_fallback {
+                layer3_adapter::InspectionAdmission::initial_install()
+            } else {
+                layer3_adapter::InspectionAdmission::ready()
+            };
+            let inspect = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
                 self.dependencies.adapter.as_ref(),
                 &sandbox,
                 &self.config.deployment_id,
-            )
-            .await;
+                &admission,
+            );
+            let attached = if initial_install {
+                let trace = layer3_adapter::reopen_diagnostics::Trace::new(
+                    uuid::Uuid::new_v4(),
+                    "initial_install",
+                );
+                tracing::info!(
+                    sandbox_id = %sandbox.id,
+                    attempt_id = %trace.attempt(),
+                    consolidated_fallback,
+                    "Initial native Install inspection started"
+                );
+                trace.run(inspect).await
+            } else {
+                inspect.await
+            };
             tracing::info!(
                 sandbox_id = %sandbox.id,
                 step = ?sandbox.work.step,
@@ -125,36 +175,49 @@ impl SandboxWorker {
                     .await;
             }
         }
+        self.execute_step(sandbox, now).await
+    }
+
+    // Keep the selected work future off the dispatch frame, as AgentWorker
+    // does. Provisioning and teardown otherwise accumulate large nested poll
+    // frames even when execute itself is boxed by its caller.
+    fn execute_step(
+        &self,
+        sandbox: Sandbox,
+        now: SystemTime,
+    ) -> Pin<Box<dyn Future<Output = Result<(), SandboxStoreError>> + Send + '_>> {
         match sandbox.work.step {
-            SandboxWorkStep::ProvisionRuntime => self.provision(sandbox, now).await,
-            SandboxWorkStep::RunInstall => self.install(sandbox, now).await,
+            SandboxWorkStep::ProvisionRuntime => Box::pin(self.provision(sandbox, now)),
+            SandboxWorkStep::RunInstall => Box::pin(self.install(sandbox, now)),
             SandboxWorkStep::MintInitialCredential | SandboxWorkStep::MintRotatedCredential => {
-                self.mint(sandbox, now).await
+                Box::pin(self.mint(sandbox, now))
             }
             SandboxWorkStep::DeliverInitialCredential
-            | SandboxWorkStep::DeliverRotatedCredential => self.deliver(sandbox, now).await,
+            | SandboxWorkStep::DeliverRotatedCredential => Box::pin(self.deliver(sandbox, now)),
             SandboxWorkStep::CreateProfileWorkspace(index) => {
-                self.create_workspace(sandbox, index, now).await
+                Box::pin(self.create_workspace(sandbox, index, now))
             }
-            SandboxWorkStep::Activate => self.activate(sandbox, now).await,
-            SandboxWorkStep::WaitForCredentialRotation => self.begin_rotation(sandbox, now).await,
-            SandboxWorkStep::RevokeRotatedCredential => self.revoke_rotated(sandbox, now).await,
-            SandboxWorkStep::FinishCredentialRotation => self.finish_rotation(sandbox, now).await,
-            SandboxWorkStep::RunLifecycleOperation => {
-                Box::pin(self.run_lifecycle(sandbox, now)).await
+            SandboxWorkStep::Activate => Box::pin(self.activate(sandbox, now)),
+            SandboxWorkStep::WaitForCredentialRotation => {
+                Box::pin(self.begin_rotation(sandbox, now))
             }
-            SandboxWorkStep::StopAgents => self.stop_agents(sandbox, now).await,
+            SandboxWorkStep::RevokeRotatedCredential => Box::pin(self.revoke_rotated(sandbox, now)),
+            SandboxWorkStep::FinishCredentialRotation => {
+                Box::pin(self.finish_rotation(sandbox, now))
+            }
+            SandboxWorkStep::RunLifecycleOperation => Box::pin(self.run_lifecycle(sandbox, now)),
+            SandboxWorkStep::StopAgents => Box::pin(self.stop_agents(sandbox, now)),
             SandboxWorkStep::RevokeRetirementCredentials => {
-                self.revoke_for_retirement(sandbox, now).await
+                Box::pin(self.revoke_for_retirement(sandbox, now))
             }
-            SandboxWorkStep::TeardownRuntime => self.teardown(sandbox, now).await,
-            SandboxWorkStep::MarkRetired => self.mark_retired(sandbox, now).await,
+            SandboxWorkStep::TeardownRuntime => Box::pin(self.teardown(sandbox, now)),
+            SandboxWorkStep::MarkRetired => Box::pin(self.mark_retired(sandbox, now)),
             SandboxWorkStep::RetryRetiredRevocations => {
-                self.retry_retired_revoke(sandbox, now).await
+                Box::pin(self.retry_retired_revoke(sandbox, now))
             }
-            SandboxWorkStep::WaitForPurge => self.ready_to_purge(sandbox, now).await,
-            SandboxWorkStep::Purge => self.purge(sandbox, now).await,
-            SandboxWorkStep::None => self.fail_corrupt_claim(sandbox, now).await,
+            SandboxWorkStep::WaitForPurge => Box::pin(self.ready_to_purge(sandbox, now)),
+            SandboxWorkStep::Purge => Box::pin(self.purge(sandbox, now)),
+            SandboxWorkStep::None => Box::pin(self.fail_corrupt_claim(sandbox, now)),
         }
     }
 }

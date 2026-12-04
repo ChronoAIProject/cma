@@ -3,20 +3,20 @@ use crate::{
     channels::resolver::ChannelResolver,
     http,
     records::RecordClient,
-    tools::ToolsState,
+    tools::{ToolsRouterState, ToolsState},
     turns::{routed::adapter_test_server::HttpServer, TurnTracker},
 };
 use cmaeg_core::seal::MasterKeyRing;
 use std::{sync::Arc, time::Duration};
 
-pub(super) fn state(
+pub(crate) fn state(
     records: RecordClient,
     keys: Arc<MasterKeyRing>,
     provider: &HttpServer,
 ) -> ToolsState {
     let (delivery, _) = tokio::sync::mpsc::channel(16);
-    ToolsState {
-        commonmark_relay_enabled: false,
+    let tools = ToolsState {
+        commonmark_relay: Default::default(),
         discord_thread_history: None,
         telegram_topics: None,
         discord_threads: None,
@@ -44,7 +44,6 @@ pub(super) fn state(
         lark_effects: None,
         telegram_effects: None,
         native_media_enabled: false,
-        native_lark_outbound_media_enabled: false,
         native_lark_sticker_replies_enabled: false,
         native_lark_media_controls_enabled: false,
         native_lark_multi_image_controls_enabled: false,
@@ -54,7 +53,7 @@ pub(super) fn state(
         native_telegram_structured_replies_enabled: false,
         native_whatsapp_structured_replies_enabled: false,
         native_telegram_albums_enabled: false,
-        native_lark_thread_start_enabled: false,
+        native_lark_thread_start_ready: false,
         native_whatsapp_outbound_media_enabled: false,
         whatsapp_reactions: None,
         native_whatsapp_templates_enabled: false,
@@ -76,5 +75,14 @@ pub(super) fn state(
         advertise_public_api_url: true,
         media: None,
         downloads: Default::default(),
+    };
+    ToolsRouterState {
+        tools,
+        sender_stop: Arc::new(crate::tools::SenderStopCoordinator::new(
+            records.clone(),
+            keys.clone(),
+            "https://issuer.example",
+        )),
     }
+    .into_tools()
 }

@@ -12,17 +12,28 @@ use std::{
 #[path = "worker_ownership.rs"]
 mod ownership;
 
+#[path = "worker_pacing.rs"]
+mod pacing;
+
+#[path = "worker_renew.rs"]
+mod renew;
+
+use pacing::{
+    api_message_recheck_delay, is_channel_message, scope_recheck_delay, unclaimed_cooldown,
+    unclaimed_recheck_delay,
+};
+
 pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
 const ATTEMPT_BOUND: Duration = Duration::from_secs(45);
-const LEASE_LIFETIME: Duration = Duration::from_secs(30);
-const RENEW_INTERVAL: Duration = Duration::from_secs(10);
-const RENEW_BOUND: Duration = Duration::from_secs(5);
+pub(super) const LEASE_LIFETIME: Duration = Duration::from_secs(30);
 pub(super) const UNCLAIMED_RECHECK_DELAY: Duration = Duration::from_secs(15);
+const ATTACHMENT_CONTROL_RETRY_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandAttempt {
     Finished,
     Retry,
+    RetryAttachment,
     Reject(CommandFailureCode),
 }
 
@@ -30,6 +41,8 @@ pub enum CommandAttempt {
 pub enum CommandReadiness {
     Ready,
     Retry,
+    WaitingForActiveTurn,
+    WaitingForAttachment,
     Reject(CommandFailureCode),
 }
 
@@ -121,15 +134,19 @@ impl AgentCommandWorker {
         let result = bounded(self.store.command_work_page(page)).await?;
         // Defend the driver against oversized or nonadvancing adapter pages.
         let checked = finish_command_work_page(result.items.clone(), page)?;
-        if result.items.len() > usize::from(page.limit)
-            || result.next.as_ref().is_some_and(|next| {
-                result
+        // Discovery may skip unreadable rows. Its cursor is the last scanned
+        // identity and must advance even when no decoded command is returned.
+        if result.next.as_ref().is_some_and(|next| {
+            next.is_empty()
+                || page
+                    .cursor
+                    .as_ref()
+                    .is_some_and(|previous| next <= previous)
+                || result
                     .items
                     .last()
-                    .is_none_or(|last| next != last.receipt.envelope.command_id.as_str())
-            })
-            || (result.next.is_some() && result.items.len() != usize::from(page.limit))
-            || checked.next.is_some()
+                    .is_some_and(|last| next.as_str() < last.receipt.envelope.command_id.as_str())
+        }) || checked.next.is_some()
         {
             return Err(CommandLedgerError::Corrupt);
         }
@@ -200,6 +217,15 @@ impl AgentCommandWorker {
         }
         match readiness {
             CommandReadiness::Ready => {}
+            CommandReadiness::WaitingForActiveTurn | CommandReadiness::WaitingForAttachment => {
+                let delay = api_message_recheck_delay(
+                    &candidate.receipt.envelope,
+                    &candidate.receipt.admitted_at,
+                    &candidate.queue_deadline,
+                    &now_rfc3339(),
+                );
+                return Ok(unclaimed_cooldown(&candidate, delay));
+            }
             CommandReadiness::Retry => {
                 let delay = unclaimed_recheck_delay(&candidate);
                 if is_channel_message(&candidate) {
@@ -223,7 +249,7 @@ impl AgentCommandWorker {
         let Some(scope) = self.scope(&candidate, true).await else {
             return Ok(unclaimed_cooldown(
                 &candidate,
-                unclaimed_recheck_delay(&candidate),
+                scope_recheck_delay(&candidate),
             ));
         };
         scope.run(self.claim_and_drive(id, candidate)).await
@@ -236,6 +262,7 @@ impl AgentCommandWorker {
         id: &AgentCommandId,
         candidate: AdmittedAgentCommand,
     ) -> Result<Duration, CommandLedgerError> {
+        let claim_started_at = tokio::time::Instant::now();
         let now = SystemTime::now();
         let selected = bounded(self.store.claim_observed_command(
             CommandClaimRequest {
@@ -331,37 +358,31 @@ impl AgentCommandWorker {
                     &claim,
                     CommandAttempt::Reject(CommandFailureCode::QueueTimeout),
                 )
-                .await
-                .map(|()| Duration::ZERO);
+                .await;
         }
-        let attempt = self.drive(&command, &claim).await;
-        self.settle(&command, &claim, attempt)
-            .await
-            .map(|()| Duration::ZERO)
+        let attempt = self.drive(&command, &claim, claim_started_at).await;
+        self.settle(&command, &claim, attempt).await
     }
 
-    async fn drive(&self, command: &AdmittedAgentCommand, claim: &CommandClaim) -> CommandAttempt {
-        let renew = async {
-            loop {
-                tokio::time::sleep(RENEW_INTERVAL).await;
-                let now = SystemTime::now();
-                let renewed = tokio::time::timeout(
-                    RENEW_BOUND,
-                    self.store.renew_command_claim(
-                        claim,
-                        rfc3339_at(now),
-                        rfc3339_at(now + LEASE_LIFETIME),
-                    ),
-                )
-                .await;
-                if !matches!(renewed, Ok(Ok(()))) {
-                    return;
-                }
-            }
-        };
+    async fn drive(
+        &self,
+        command: &AdmittedAgentCommand,
+        claim: &CommandClaim,
+        claim_started_at: tokio::time::Instant,
+    ) -> CommandAttempt {
+        if tokio::time::Instant::now() >= renew::abort_deadline(claim_started_at) {
+            renew::log_abort_before_execute(claim);
+            return CommandAttempt::Retry;
+        }
+        let renew = Box::pin(renew::maintain_claim_lease(
+            self.store.as_ref(),
+            claim,
+            claim_started_at,
+        ));
         tokio::select! {
-            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute(command)) => result.unwrap_or(CommandAttempt::Retry),
+            biased;
             () = renew => CommandAttempt::Retry,
+            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute(command)) => result.unwrap_or(CommandAttempt::Retry),
         }
     }
 
@@ -370,7 +391,7 @@ impl AgentCommandWorker {
         original: &AdmittedAgentCommand,
         claim: &CommandClaim,
         attempt: CommandAttempt,
-    ) -> Result<(), CommandLedgerError> {
+    ) -> Result<Duration, CommandLedgerError> {
         // A timeout/failed response may follow a committed binding. Never infer
         // that execution did not occur, and never release/reject from a stale copy.
         let current = bounded(self.store.get_command(&claim.command_id))
@@ -384,99 +405,54 @@ impl AgentCommandWorker {
             return Err(CommandLedgerError::Corrupt);
         }
         if current.status.is_terminal() {
-            return Ok(());
+            return Ok(Duration::ZERO);
         }
         if current.work.dispatch.is_some() {
             return bounded(self.store.reconcile_command(&claim.command_id))
                 .await
-                .map(|_| ());
+                .map(|_| Duration::ZERO);
         }
-        current.require_claim(claim, &now_rfc3339())?;
+        let now = now_rfc3339();
+        current.require_claim(claim, &now)?;
         match attempt {
             CommandAttempt::Finished => Err(CommandLedgerError::Corrupt),
-            CommandAttempt::Retry => {
-                bounded(self.store.release_command_claim(claim, now_rfc3339())).await
+            CommandAttempt::RetryAttachment if current.queue_expired(&now) => bounded(
+                self.store
+                    .reject_command(claim, CommandFailureCode::QueueTimeout, now),
+            )
+            .await
+            .map(|_| Duration::ZERO),
+            CommandAttempt::Retry | CommandAttempt::RetryAttachment => {
+                bounded(self.store.release_command_claim(claim, now.clone())).await?;
+                // Only a confirmed release of an unbound command can yield this
+                // cooldown. Ordinary appends use interactive pacing; controls
+                // use a short bounded delay to avoid spinning while reattaching.
+                let delay = if attempt == CommandAttempt::RetryAttachment {
+                    if current.receipt.envelope.is_ordinary_append() {
+                        api_message_recheck_delay(
+                            &current.receipt.envelope,
+                            &current.receipt.admitted_at,
+                            &current.queue_deadline,
+                            &now,
+                        )
+                    } else {
+                        ATTACHMENT_CONTROL_RETRY_DELAY
+                    }
+                } else {
+                    Duration::ZERO
+                };
+                Ok(unclaimed_cooldown(&current, delay))
             }
-            CommandAttempt::Reject(code) => {
-                bounded(self.store.reject_command(claim, code, now_rfc3339()))
-                    .await
-                    .map(|_| ())
-            }
+            CommandAttempt::Reject(code) => bounded(self.store.reject_command(claim, code, now))
+                .await
+                .map(|_| Duration::ZERO),
         }
-    }
-}
-
-fn is_channel_message(command: &AdmittedAgentCommand) -> bool {
-    matches!(command.receipt.envelope.actor, AgentActor::Channel { .. })
-        && command.receipt.envelope.source.kind == AgentSourceKind::Channel
-        && matches!(
-            command.receipt.envelope.command,
-            AgentCommand::Message { .. }
-        )
-}
-
-fn unclaimed_recheck_delay(command: &AdmittedAgentCommand) -> Duration {
-    if !is_channel_message(command) {
-        return UNCLAIMED_RECHECK_DELAY;
-    }
-    // A transient observation must not add fifteen seconds to a fresh chat
-    // message. Age the retry pace from its immutable admission receipt so a
-    // sustained outage returns to normal polling, including after restarts.
-    let age = crate::seconds_from_rfc3339(&now_rfc3339())
-        .zip(crate::seconds_from_rfc3339(&command.receipt.admitted_at))
-        .and_then(|(now, admitted)| now.checked_sub(admitted));
-    match age {
-        Some(0..30) => Duration::from_secs(1),
-        Some(30..120) => Duration::from_secs(5),
-        _ => UNCLAIMED_RECHECK_DELAY,
-    }
-}
-
-/// An already authorized API message may be waiting only for startup or the
-/// first prompt. Recheck promptly for a bounded age without changing its lane,
-/// receipt, queue deadline, or authorization requirements on the next attempt.
-fn api_message_recheck_delay(
-    envelope: &AgentCommandEnvelope,
-    admitted_at: &str,
-    deadline: &str,
-    now: &str,
-) -> Duration {
-    if envelope.source.kind != AgentSourceKind::Api
-        || !matches!(
-            envelope.actor,
-            AgentActor::Human { .. } | AgentActor::Api { .. }
-        )
-        || !matches!(envelope.command, AgentCommand::Message { .. })
-    {
-        return UNCLAIMED_RECHECK_DELAY;
-    }
-    let observed = crate::seconds_from_rfc3339(now);
-    let age = observed
-        .zip(crate::seconds_from_rfc3339(deadline))
-        .filter(|(now, deadline)| now < deadline)
-        .zip(crate::seconds_from_rfc3339(admitted_at))
-        .and_then(|((now, _), admitted)| now.checked_sub(admitted));
-    match age {
-        Some(0..30) => Duration::from_secs(1),
-        Some(30..120) => Duration::from_secs(5),
-        _ => UNCLAIMED_RECHECK_DELAY,
     }
 }
 
 #[cfg(test)]
 #[path = "worker_pacing_tests.rs"]
 mod pacing_tests;
-
-/// Preserve the durable deadline while allowing a bounded scheduler to keep
-/// scanning past blocked messages. A restart may shorten this process-local
-/// cooldown; every attempt still rereads and reauthorizes the command.
-fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration) -> Duration {
-    let remaining = crate::seconds_from_rfc3339(&command.queue_deadline)
-        .zip(crate::seconds_from_rfc3339(&now_rfc3339()))
-        .map(|(deadline, now)| Duration::from_secs(deadline.saturating_sub(now)))
-        .unwrap_or_default();
-    delay.min(remaining)
-}
 
 async fn bounded<T>(
     work: impl std::future::Future<Output = Result<T, CommandLedgerError>>,

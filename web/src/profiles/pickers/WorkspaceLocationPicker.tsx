@@ -1,5 +1,11 @@
+import {
+  usePickerRepository,
+  usePickerScopeKey,
+  type RepositoryLocation,
+} from '../../data/profiles/pickers';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Presence } from '../../ui/Presence';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { IconBranchOutline16, IconFolderOpenOutline16 } from '../../ui/icons';
@@ -23,51 +29,38 @@ export function WorkspaceLocationPicker({
   const value = draft.content;
   const location = value.location;
   const key = repositoryKey(location);
-  const request = useRef<AbortController | undefined>(undefined);
-  const latestEditor = useRef(editor);
-  const [checking, setChecking] = useState<string>();
-  const [failure, setFailure] = useState<{ key: string; message: string }>();
-  useEffect(() => () => request.current?.abort(), [key]);
+  const instance = useId();
+  const authority = usePickerScopeKey(resolver);
+  const [sequence, setSequence] = useState(0);
+  const [attempt, setAttempt] = useState<{
+    key: string;
+    location: RepositoryLocation;
+    authority: string;
+  }>();
+  const current = attempt?.key === key && attempt.authority === authority ? attempt : undefined;
+  if (attempt && !current) setAttempt(undefined);
+
+  const verification = usePickerRepository(resolver, instance, sequence, current?.location);
+  const resolution = verification.data;
+  const checking = current !== undefined && resolution === undefined && verification.error === null;
+  const failed = current !== undefined && verification.error !== null;
+  const appliedSequence = useRef(0);
   useEffect(() => {
-    latestEditor.current = editor;
-  }, [editor]);
+    if (!current || !resolution || appliedSequence.current === sequence) return;
+    const canonical = { ...current.location, url: resolution.url };
+    appliedSequence.current = sequence;
+    onVerified(repositoryKey(canonical));
+    editor.change({ ...draft, content: { ...value, location: canonical } });
+  }, [current, draft, editor, onVerified, resolution, sequence, value]);
+
   const content = (next: Partial<WorkspaceProfileContent>) => {
-    request.current?.abort();
-    setChecking(undefined);
+    setAttempt(undefined);
     editor.change({ ...draft, content: { ...value, ...next } });
   };
-  const check = async () => {
-    if (
-      location.type !== 'git_repository' ||
-      resolver === undefined ||
-      (checking === key && request.current?.signal.aborted === false)
-    )
-      return;
-    const abort = new AbortController();
-    request.current = abort;
-    setChecking(key);
-    setFailure(undefined);
-    try {
-      const resolved = await resolver.resolveRepository(location, { signal: abort.signal });
-      const current = latestEditor.current;
-      if (!abort.signal.aborted && repositoryKey(current.draft.content.location) === key) {
-        const canonical = { ...location, url: resolved.url };
-        onVerified(repositoryKey(canonical));
-        current.change({
-          ...current.draft,
-          content: { ...current.draft.content, location: canonical },
-        });
-      }
-    } catch {
-      if (!abort.signal.aborted)
-        setFailure({
-          key,
-          message:
-            'The public repository or reference could not be verified. Check the URL and try again.',
-        });
-    } finally {
-      if (!abort.signal.aborted) setChecking(undefined);
-    }
+  const check = () => {
+    if (location.type !== 'git_repository' || resolver === undefined || checking) return;
+    setSequence((previous) => previous + 1);
+    setAttempt({ key, location, authority });
   };
   const currentName =
     value.name || (location.type === 'git_repository' ? repositoryName(location.url) : '');
@@ -153,25 +146,30 @@ export function WorkspaceLocationPicker({
             />
           </Field>
           {resolver === undefined ? (
-            <p role="status">Repository verification is unavailable.</p>
+            <AsyncStatus kind="empty" message="Repository verification is unavailable." />
           ) : (
             <div className="profile-editor__actions">
               <Button
                 type="button"
-                disabled={locked || location.url === '' || checking === key}
-                onClick={() => void check()}
+                disabled={locked || location.url === '' || checking}
+                onClick={check}
               >
-                {checking === key ? 'Verifying repository' : 'Verify repository'}
+                {checking ? 'Verifying repository' : 'Verify repository'}
               </Button>
               <Presence>
-                {verified === key ? <span role="status">Repository verified</span> : null}
+                {verified === key ? (
+                  <AsyncStatus as="span" live="polite">
+                    Repository verified
+                  </AsyncStatus>
+                ) : null}
               </Presence>
             </div>
           )}
           <Presence>
-            {failure?.key === key ? (
+            {failed ? (
               <p role="alert" className="profile-field__error">
-                {failure.message}
+                The public repository or reference could not be verified. Check the URL and try
+                again.
               </p>
             ) : null}
           </Presence>

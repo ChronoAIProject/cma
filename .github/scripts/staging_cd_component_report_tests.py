@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from staging_cd_component_report import main, summarize
 from staging_cd_compatibility import GROUP
+from staging_cd_set import ALREADY_VERIFIED
 from staging_cd_targets import TARGETS
 
 
@@ -51,6 +52,29 @@ class ComponentReportTests(unittest.TestCase):
             env["CD_PUBLISH_" + suffix] = env["CD_FINALIZED_" + suffix] = "success"
             env["CD_PROMOTE_" + lane.upper().replace("-", "_")] = json.dumps(promotion(c))
         return env
+
+    def test_hold_reports_both_routes_without_hiding_web_gateway_or_publication_failures(self):
+        for contract in (False, True):
+            with self.subTest(contract=contract):
+                lanes = {c: "contract" if contract and c in GROUP else c for c in TARGETS}
+                env = dict(self.lanes(lanes), CMA_STAGING_AM_PROMOTION_HOLD="true")
+                for lane in {lanes[c] for c in GROUP}:
+                    env["CD_PROMOTE_" + lane.upper().replace("-", "_")] = '{"result":"skipped","outputs":{}}'
+                rows, passed = summarize(env)
+                self.assertEqual(passed, "promotion_held")
+                for c in GROUP:
+                    self.assertRow(rows, f"| {c} | success | held | held | unreported |", "promotion-held", "operator")
+                for c in TARGETS - GROUP:
+                    self.assertRow(rows, f"| {c} | success | admitted | success | controller-verified |")
+                with tempfile.TemporaryDirectory() as tmp:
+                    output = Path(tmp, "outputs")
+                    with patch.dict(os.environ, dict(env, GITHUB_OUTPUT=str(output)), clear=True):
+                        self.assertEqual(main(), 0)
+                    self.assertEqual(output.read_text(), "release_outcome=promotion_held\n")
+                for value in ("", "false"):
+                    self.assertFalse(summarize(dict(env, CMA_STAGING_AM_PROMOTION_HOLD=value))[1])
+                for changed in ({"CD_PUBLISH_AM": "failure"}, {"CD_FINALIZED_AM": ""}, {"CD_PUBLISH_EG": "failure"}):
+                    self.assertFalse(summarize(dict(env, **changed))[1])
 
     def test_proved_takeover_in_any_lane_is_handled_but_never_a_verified_release(self):
         for c in sorted(TARGETS):
@@ -132,6 +156,21 @@ class ComponentReportTests(unittest.TestCase):
                 self.assertIsNone(summarize(env)[1])
         with self.assertRaises(ValueError):
             summarize(dict(self.env(), CD_DISPOSITION_AM="source_finalized"))
+
+    def test_locked_admission_can_reuse_a_prior_proof_without_a_deploy_job(self):
+        web = {"result": "success", "outputs": {"admit": "success", "admitted": '["web"]',
+               "failures": "{}", "admit_disposition": ALREADY_VERIFIED}}
+        env = dict(self.env(), CD_PROMOTE_WEB=json.dumps(web))
+        rows, passed = summarize(env)
+        self.assertTrue(passed)
+        self.assertRow(rows, "| web | success | admitted | skipped | already-verified |")
+        self.assertIn("web deployment skipped: a previous staging deployment verified this exact release.", rows)
+        self.assertFalse(summarize(dict(env, CD_PUBLISH_AM="failure"))[1])
+        for inconsistent in ({"deploy": "success"}, {"admitted": "[]"},
+                             {"component_result": '{"components":{}}'}, {"admit": "failure"}):
+            reported = dict(web, outputs=dict(web["outputs"], **inconsistent))
+            with self.subTest(outputs=inconsistent), self.assertRaises(ValueError):
+                summarize(dict(env, CD_PROMOTE_WEB=json.dumps(reported)))
 
     def test_successful_job_without_a_result_for_admitted_web_fails_the_report(self):
         for result in (None, "", '{"components":{}}'):
@@ -244,4 +283,4 @@ class ComponentReportTests(unittest.TestCase):
             self.assertIsNot(entry(*found), catalogue()["uncatalogued"], found)
             if found[0] == "component-report":
                 seen.add(found[1])
-        self.assertEqual(seen | {"allocation-incomplete", "evidence-invalid"}, set(CODES))
+        self.assertEqual(seen | {"allocation-incomplete", "evidence-invalid", "promotion-held"}, set(CODES))

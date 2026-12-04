@@ -88,13 +88,17 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         }),
         kind @ (OwnerMessage { .. }
         | AgentMessage { .. }
+        | AgentMessageDelta { .. }
         | TurnCompleted { .. }
         | TurnFailed { .. }
         | TurnInterrupted { .. }
         | ToolCallStarted { .. }
         | ToolCallUpdated { .. }
         | ToolOutputReported { .. }
+        | ToolExitCodeReported { .. }
         | ApprovalResolved { .. }
+        | ExternalApprovalRequested { .. }
+        | ExternalApprovalResolved { .. }
         | OperationDeliveryChanged { .. }
         | Usage { .. }
         | UsageUpdated { .. }

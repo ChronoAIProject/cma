@@ -9,6 +9,10 @@ use std::time::{Duration, Instant};
 
 #[path = "mongo_admission_tests.rs"]
 mod admission;
+#[path = "mongo_discovery_list_tests.rs"]
+mod discovery_list;
+#[path = "mongo_membership_tests.rs"]
+mod membership;
 #[path = "mongo_split_read_tests.rs"]
 mod split_read;
 
@@ -257,10 +261,55 @@ async fn mongo_balances_twenty_partitions_through_two_four_two_members() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable Mongo replica set"]
 async fn mongo_protocol_floor_rejects_mode_off_and_split_deployment_after_activation() {
+    use mongodb::bson::{doc, DateTime};
+
     let fixture = Fixture::new().await;
-    let node = fixture.node(1).await;
-    let store = &node.partitions.store;
+    let store =
+        super::store::Store::new(fixture.records("http://127.0.0.1:1").await, fixture.keys())
+            .unwrap();
+    let store = &store;
     let origin = "https://replica-fixture.invalid";
+    assert!(super::protocol::enforce(store, origin, false).await.is_ok());
+    let node = fixture.node(1).await;
+    for origin in [origin, "https://different.invalid"] {
+        assert_eq!(
+            super::protocol::enforce(store, origin, false).await,
+            Err(Error::Corrupt),
+            "live membership must refuse legacy mode even without a protocol floor",
+        );
+    }
+    drop(node);
+    let records = fixture
+        .admin
+        .database(&fixture.database)
+        .collection::<mongodb::bson::Document>(crate::records::mongo::INTERACTIONS);
+    let members = doc! {"replica.kind": "member"};
+    records
+        .update_many(members.clone(), doc! {"$set": {"replica.active": false}})
+        .await
+        .unwrap();
+    assert_eq!(
+        super::protocol::enforce(store, origin, false).await,
+        Err(Error::Corrupt),
+        "retained draining members must also prevent uncoordinated startup",
+    );
+    records
+        .update_many(members.clone(), doc! {"$unset": {"expires_at": ""}})
+        .bypass_document_validation(true)
+        .await
+        .unwrap();
+    assert_eq!(
+        super::protocol::enforce(store, origin, false).await,
+        Err(Error::Corrupt),
+        "missing expiry cannot prove membership has expired",
+    );
+    records
+        .update_many(
+            members,
+            doc! {"$set": {"expires_at": DateTime::from_millis(0)}},
+        )
+        .await
+        .unwrap();
     assert!(super::protocol::enforce(store, origin, false).await.is_ok());
     assert!(super::protocol::enforce(store, origin, true).await.is_ok());
     assert!(super::protocol::enforce(store, origin, true).await.is_ok());
@@ -272,7 +321,6 @@ async fn mongo_protocol_floor_rejects_mode_off_and_split_deployment_after_activa
         super::protocol::enforce(store, "https://different.invalid", true).await,
         Err(Error::Corrupt)
     );
-    drop(node);
     fixture.cleanup().await;
 }
 
@@ -312,6 +360,7 @@ async fn mongo_native_bot_epoch_refuses_old_checkpoint_and_rotated_source() {
                 Arc::new(crate::turns::observer::NoopObserver),
                 Default::default(),
                 &node.partitions.membership,
+                None,
             )
             .await
         }

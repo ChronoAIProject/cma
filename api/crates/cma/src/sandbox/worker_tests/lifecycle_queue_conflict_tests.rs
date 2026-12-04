@@ -46,7 +46,7 @@ async fn restored_metadata_conflict_releases_only_queue_completion_for_prompt_re
             &stale_agent.id,
             stale_agent.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
+            &ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
                 AvailableCommandsUpdate::new(Vec::new()),
             )),
             rfc3339_at(now),

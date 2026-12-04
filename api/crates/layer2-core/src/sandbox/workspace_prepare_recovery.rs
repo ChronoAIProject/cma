@@ -5,7 +5,10 @@ use super::{
     WorkspaceStatus, WorkspaceWorkStep,
 };
 use crate::{profiles::content_digest, Caller, Capability, SubjectId};
-use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource as RuntimeSource};
+use layer3_adapter::{
+    WorkspacePrepareRecoveryRequest, WorkspaceReceipt, WorkspaceRequest,
+    WorkspaceSource as RuntimeSource,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +30,8 @@ pub struct WorkspacePrepareRecoveryAttempt {
     pub failed: Option<TypedFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion: Option<WorkspacePrepareRecoveryCompletion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observations: Option<Box<super::WorkspacePrepareObservations>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +42,18 @@ pub struct WorkspacePrepareRecovery {
     pub attempts: Vec<WorkspacePrepareRecoveryAttempt>,
 }
 
+impl WorkspacePrepareRecovery {
+    pub fn current_request(&self) -> Option<WorkspacePrepareRecoveryRequest> {
+        let mut attempts = self.attempts.iter().rev();
+        let current = attempts.next()?;
+        Some(WorkspacePrepareRecoveryRequest::new(
+            current.operation_id.clone(),
+            self.original.clone(),
+            attempts.next().map(|attempt| attempt.operation_id.clone()),
+        ))
+    }
+}
+
 impl Workspace {
     fn prepare_recovery_binding(&self) -> Result<String, SandboxStoreError> {
         let source = match &self.source {
@@ -44,6 +61,13 @@ impl Workspace {
                 WorkspaceSource::RepositorySnapshot {
                     url: url.clone(),
                     reference: reference.clone(),
+                    source_commit: None,
+                }
+            }
+            WorkspaceSource::PublicRepositorySnapshot { url, commit, .. } => {
+                WorkspaceSource::PublicRepositorySnapshot {
+                    url: url.clone(),
+                    commit: commit.clone(),
                     source_commit: None,
                 }
             }
@@ -70,11 +94,23 @@ impl Workspace {
                     reference: reference.clone(),
                 }
             }
+            WorkspaceSource::PublicRepositorySnapshot { url, commit, .. } => {
+                RuntimeSource::PublicRepositorySnapshot {
+                    url: url.clone(),
+                    commit: commit.clone(),
+                }
+            }
             WorkspaceSource::GitRepository { url, reference } => RuntimeSource::Clone {
                 url: url.clone(),
                 reference: reference.clone(),
             },
             WorkspaceSource::Empty => RuntimeSource::Init,
+        };
+        let connection = match &self.profile.content.location {
+            crate::profiles::WorkspaceLocation::RepositorySnapshot { connection_id, .. } => {
+                connection_id.clone()
+            }
+            _ => None,
         };
         Ok(WorkspaceRequest::with_clone_depth(
             self.operation_id(WorkspaceWorkStep::Prepare),
@@ -82,12 +118,15 @@ impl Workspace {
             self.name.clone(),
             source,
             execution.clone_depth,
-        ))
+        )
+        .with_repository_connection(connection))
     }
 
     pub fn validate_prepare_recovery_binding(&self) -> Result<(), SandboxStoreError> {
         if let Some(recovery) = &self.work.prepare_recovery {
-            if let WorkspaceSource::RepositorySnapshot { source_commit, .. } = &self.source {
+            if let WorkspaceSource::RepositorySnapshot { source_commit, .. }
+            | WorkspaceSource::PublicRepositorySnapshot { source_commit, .. } = &self.source
+            {
                 let completion = recovery
                     .attempts
                     .last()
@@ -183,13 +222,20 @@ impl Workspace {
             return Err(SandboxStoreError::WorkspaceRecoveryConflict);
         }
         let profile_source = match &self.profile.content.location {
-            crate::profiles::WorkspaceLocation::RepositorySnapshot { url, reference } => {
+            crate::profiles::WorkspaceLocation::RepositorySnapshot { url, reference, .. } => {
                 WorkspaceSource::RepositorySnapshot {
                     url: url.clone(),
                     reference: reference.clone(),
                     source_commit: None,
                 }
             }
+            crate::profiles::WorkspaceLocation::PublicRepositorySnapshot {
+                url, commit, ..
+            } => WorkspaceSource::PublicRepositorySnapshot {
+                url: url.clone(),
+                commit: commit.clone(),
+                source_commit: None,
+            },
             crate::profiles::WorkspaceLocation::GitRepository { url, reference } => {
                 WorkspaceSource::GitRepository {
                     url: url.clone(),
@@ -207,6 +253,7 @@ impl Workspace {
         let failure = self
             .failed
             .clone()
+            .filter(|failure| failure.class != Self::REMOVAL_SANDBOX_PAUSED_CLASS)
             .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
         let mut recovery = match &self.work.prepare_recovery {
             Some(value) => {
@@ -241,6 +288,7 @@ impl Workspace {
             original_failure: failure,
             failed: None,
             completion: None,
+            observations: None,
         });
         self.work.prepare_recovery = Some(Box::new(recovery));
         self.work.schedule(WorkspaceWorkStep::RecoverPrepare, now);

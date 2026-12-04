@@ -1,10 +1,10 @@
 use super::{
     event::now,
-    gate::{expired, SendGate},
+    gate::{expired, within_deadline, SendGate},
     intents::{DeliveryOutcome, IntentReceipt},
     pacing::Pacing,
     relay_client::{unknown, Credential, RelayClient},
-    render::{RelayText, Renderer},
+    render::{DiscordText, LiteralText, RelayText, Renderer},
 };
 use crate::{
     channels::resolver::ResolvedChannel, tools::Capabilities, turns::observer::ActivityObserver,
@@ -30,9 +30,11 @@ pub(super) struct SendContext<'a> {
     pub gate: &'a dyn SendGate,
 }
 /// State changes a finished send asks its scheduler to apply.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub(super) struct SendEffects {
     pub first_send_done: bool,
+    /// Exact IDs retained for authenticated platform callbacks.
+    pub confirmed_part_ids: Vec<String>,
 }
 pub(super) struct Sender {
     pub custom: super::custom::CustomDelivery,
@@ -216,7 +218,14 @@ impl Sender {
         if !interactive {
             capabilities.buttons = "numbered_text".into();
         }
-        let (parts, rendering) = RelayText.render(message, &capabilities);
+        let (parts, rendering) = if *platform == cmaeg_core::channel::Platform::Discord {
+            capabilities.max_text_chars = Capabilities::native_discord().max_text_chars;
+            DiscordText.render(message, &capabilities)
+        } else if super::render::literal_platform(*platform) {
+            LiteralText.render(message, &capabilities)
+        } else {
+            RelayText.render(message, &capabilities)
+        };
         let mut result = IntentReceipt {
             message_parts: vec![],
             message_ref: None,
@@ -233,13 +242,25 @@ impl Sender {
         } = &event.reply
         else {
             result.delivery = DeliveryOutcome::Unsupported;
-            return (result, SendEffects { first_send_done });
+            return (
+                result,
+                SendEffects {
+                    first_send_done,
+                    ..Default::default()
+                },
+            );
         };
         let _ticket = match ctx.gate.enter_route(route_id).await {
             Ok(ticket) => ticket,
             Err(refusal) => {
                 result.delivery = refusal.outcome();
-                return (result, SendEffects { first_send_done });
+                return (
+                    result,
+                    SendEffects {
+                        first_send_done,
+                        ..Default::default()
+                    },
+                );
             }
         };
         let mut address = event.reply.clone();
@@ -249,7 +270,9 @@ impl Sender {
         let mut confirmed_parts = 0;
         let mut first_platform_id = None;
         for (index, part) in parts.iter().enumerate() {
-            let Some(mut slot) = self.pacing.acquire(route_id).await else {
+            let Some(mut slot) =
+                within_deadline(ctx.gate, self.pacing.acquire(route_id), None).await
+            else {
                 result.delivery = DeliveryOutcome::Rejected {
                     reason: "pacing_capacity".into(),
                 };
@@ -289,14 +312,16 @@ impl Sender {
                 break;
             };
             first_send_done = true;
-            let (mut outcome, mut outbound) = self
-                .relay
-                .send_rich(&address, credential, &part.text, None)
-                .await;
+            let (mut outcome, mut outbound) = within_deadline(
+                ctx.gate,
+                self.relay.send_rich(&address, credential, &part.text, None),
+                (unknown("side_message_delivery_timeout"), None),
+            )
+            .await;
             drop(permit);
             if let DeliveryOutcome::RateLimited { retry_after } = outcome {
                 slot.cooldown(retry_after);
-                slot.retry().await;
+                within_deadline(ctx.gate, slot.retry(), ()).await;
                 let retry = match ctx.gate.attempt().await {
                     Ok(permit) => permit,
                     Err(refusal) => {
@@ -307,9 +332,17 @@ impl Sender {
                 // The single-use credential is never presented twice, even after a 429.
                 (outcome, outbound) = match ctx.channel.definition.secrets.channel_key.as_ref() {
                     Some(key) => {
-                        self.relay
-                            .send_rich(&address, Credential::ChannelKey(key), &part.text, None)
-                            .await
+                        within_deadline(
+                            ctx.gate,
+                            self.relay.send_rich(
+                                &address,
+                                Credential::ChannelKey(key),
+                                &part.text,
+                                None,
+                            ),
+                            (unknown("side_message_delivery_timeout"), None),
+                        )
+                        .await
                     }
                     None => (
                         DeliveryOutcome::Rejected {
@@ -376,8 +409,17 @@ impl Sender {
                     (result.message_ref.as_ref(), outbound.as_deref())
                 {
                     result.message_ref = Some(
-                        self.lark_effect_reference(ctx.channel, event, reference.clone(), outbound)
-                            .await,
+                        within_deadline(
+                            ctx.gate,
+                            self.lark_effect_reference(
+                                ctx.channel,
+                                event,
+                                reference.clone(),
+                                outbound,
+                            ),
+                            reference.clone(),
+                        )
+                        .await,
                     );
                 }
             }
@@ -397,7 +439,13 @@ impl Sender {
                 result.delivery = unknown("partial_delivery");
             }
         }
-        (result, SendEffects { first_send_done })
+        (
+            result,
+            SendEffects {
+                first_send_done,
+                ..Default::default()
+            },
+        )
     }
     pub(super) fn claim_token(&self, token: &str, expires: i64) -> bool {
         let digest = Sha256::digest(token.as_bytes()).into();

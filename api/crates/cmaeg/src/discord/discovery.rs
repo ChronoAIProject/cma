@@ -30,14 +30,39 @@ pub struct DiscordApi {
     pub(super) components: Option<std::sync::Arc<super::components::Runtime>>,
     limits: DiscordRest,
     status: StatusAttempt,
+    #[cfg(test)]
+    pub(super) fixture_gateway: Option<Url>,
     pub(super) thread_metadata: bool,
     pub(super) message_events: bool,
-    pub(super) quoted_context: bool,
+    #[cfg(test)]
+    pub(super) legacy_quote_writer: bool,
     pub(super) rich_content: bool,
     pub(super) forwards: bool,
     pub(super) reactions: bool,
 }
 impl DiscordApi {
+    pub(super) async fn require_message_content(&self, token: &Secret) -> Result<(), GatewayError> {
+        #[derive(Deserialize)]
+        struct Application {
+            flags: u64,
+        }
+        // Discord reports full and limited Message Content access separately.
+        const MESSAGE_CONTENT_FLAGS: u64 = (1 << 19) | (1 << 18);
+        let observation = self.get::<Application>("applications/@me", token).await;
+        let unconfirmed = Err(GatewayError::MessageContentUnconfirmed);
+        let (label, result) = match observation {
+            Ok(application) if application.flags & MESSAGE_CONTENT_FLAGS != 0 => {
+                ("granted", Ok(()))
+            }
+            Ok(_) => ("absent", unconfirmed),
+            Err(GatewayError::RateLimited) => ("rate_limited", unconfirmed),
+            Err(_) => ("unconfirmed", unconfirmed),
+        };
+        metrics::counter!("cmaeg_discord_message_content_recheck_total", "result" => label)
+            .increment(1);
+        result
+    }
+
     pub fn new() -> Result<Self, GatewayError> {
         Ok(Self {
             components: None,
@@ -52,9 +77,12 @@ impl DiscordApi {
                 .map_err(|_| GatewayError::InvalidConfiguration)?,
             limits: DiscordRest::new().map_err(|_| GatewayError::Unavailable)?,
             status: Default::default(),
+            #[cfg(test)]
+            fixture_gateway: None,
             thread_metadata: false,
             message_events: false,
-            quoted_context: false,
+            #[cfg(test)]
+            legacy_quote_writer: false,
             rich_content: false,
             forwards: false,
             reactions: false,
@@ -66,10 +94,6 @@ impl DiscordApi {
     }
     pub(super) fn with_reactions(mut self, enabled: bool) -> Self {
         self.reactions = enabled;
-        self
-    }
-    pub(super) fn with_quoted_context(mut self, enabled: bool) -> Self {
-        self.quoted_context = enabled;
         self
     }
     pub(super) fn with_forwards(mut self, enabled: bool) -> Self {

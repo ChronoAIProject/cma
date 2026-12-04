@@ -1,86 +1,69 @@
-import { createHash } from 'node:crypto';
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { registerComputerFilesSelectionCases } from './agent-files-selection.cases';
+import { files, longName } from './agent-files-sharing.fixture';
 import type { AgentShareLink } from '../src/api-client/index';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 
 // Public HTTP fixtures exercise the full browser UI, not a running Sandbox/backend.
-const longName = 'research-findings-with-a-deliberately-long-filename-for-truncation.md';
-const digest = (text: string) => createHash('sha256').update(text).digest('hex');
-
-async function files(page: Page, writable = true) {
-  await page.route('**/api/v2/agents/agt_contract/events/head', (route) =>
-    route.fulfill({ status: 404, json: { code: 'not_found' } }),
-  );
-  const contents = new Map([
-    ['README.md', '# Research workspace\n\nFiles are persisted under /home.\n'],
-    [longName, '# Findings\nA deliberately long filename should stay on one row.\n'],
-    ['.dockerignore', 'node_modules\ntarget\n'],
-    ['cma/notes.md', 'A nested workspace note.\n'],
-  ]);
-  const writes: { method: string; path: string }[] = [];
-  await page.route('**/api/v1/agents/agt_contract/files**', async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const path = url.searchParams.get('path') ?? '';
-    if (request.method() === 'POST') {
-      expect(writable).toBe(true);
-      const body = request.postDataJSON();
-      if (body.expected_sha256) expect(body.expected_sha256).toBe(digest(contents.get(body.path)!));
-      const text = Buffer.from(body.content_base64, 'base64').toString();
-      contents.set(body.path, text);
-      writes.push({ method: 'POST', path: body.path });
-      return route.fulfill({
-        json: { path: body.path, size_bytes: Buffer.byteLength(text), sha256: digest(text) },
-      });
-    }
-    if (request.method() === 'DELETE') {
-      expect(writable).toBe(true);
-      contents.delete(path);
-      writes.push({ method: 'DELETE', path });
-      return route.fulfill({ json: { path, deleted: true } });
-    }
-    if (url.pathname.endsWith('/tree')) {
-      const prefix = path ? `${path}/` : '';
-      const entries = [...contents].flatMap(([name, text]) => {
-        if (!name.startsWith(prefix) || name.slice(prefix.length).includes('/')) return [];
-        const leaf = name.slice(prefix.length);
-        return [
-          {
-            path: name,
-            name: leaf,
-            kind: 'file',
-            size_bytes: Buffer.byteLength(text),
-            hidden: leaf.startsWith('.'),
-          },
-        ];
-      });
-      if (!path)
-        entries.unshift({
-          path: 'cma',
-          name: 'cma',
-          kind: 'directory',
-          size_bytes: 0,
-          hidden: false,
-        });
-      return route.fulfill({ json: { path, entries } });
-    }
-    const text = contents.get(path)!;
-    if (url.pathname.endsWith('/download'))
-      return route.fulfill({ contentType: 'application/octet-stream', body: text });
-    return route.fulfill({
-      json: {
-        path,
-        size_bytes: Buffer.byteLength(text),
-        sha256: digest(text),
-        content_base64: Buffer.from(text).toString('base64'),
-      },
-    });
-  });
-  return { contents, writes };
-}
-
+const longAgentTitle = 'ReviewTheCompleteResearchEvidenceBeforePublishingTheFinalReport';
 async function details(page: Page) {
   await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
+}
+
+async function narrowHeader(page: Page, title: string, owner: boolean) {
+  const header = page.locator('.agent-toolbar');
+  const heading = header.getByRole('heading', { name: title, exact: true });
+  const details = header.getByRole('button', { name: 'Show Agent details' });
+  const more = header.getByRole('button', { name: 'More Agent actions' });
+  const actions = [details, header.getByRole('button', { name: 'Show Agent computer' }), more];
+  const share = header.getByRole('button', { name: 'Share', exact: true });
+  if (owner) actions.splice(1, 0, share);
+  else await expect(share).toHaveCount(0);
+  const widths = [479, 480, 481, 500, 520, 390, 320].map((width) => ({
+    width,
+    conversationWidth: width,
+  }));
+  if (owner) widths.unshift({ width: 784, conversationWidth: 520 });
+  for (const { width, conversationWidth } of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect
+      .poll(() => header.evaluate((element) => element.clientWidth))
+      .toBe(conversationWidth);
+    if (width !== conversationWidth)
+      await expect(page.getByRole('button', { name: 'Hide navigation' })).toBeVisible();
+    await expect(header).toBeInViewport({ ratio: 1 });
+    const titleText = heading.locator('button > span');
+    await expect(titleText).toHaveCSS('height', '40px');
+    expect(
+      (await titleText.boundingBox())!.width,
+      `title text in the ${conversationWidth}px conversation`,
+    ).toBeGreaterThanOrEqual(96);
+    const poster = header.locator('.agent-mascot__poster');
+    await expect(poster).toHaveCSS('width', '32px');
+    await expect(poster).toHaveCSS('height', '32px');
+    await expect.poll(() => poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(32);
+    await expect(header.locator('.agent-mascot__sprite')).toHaveCount(0);
+    for (const action of actions) {
+      await expect(action).toBeInViewport({ ratio: 1 });
+      const box = (await action.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect((await poster.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await details.focus();
+  for (const action of actions.slice(1)) {
+    await page.keyboard.press('Tab');
+    await expect(action).toBeFocused();
+  }
+  await page.keyboard.press('Enter');
+  const menu = page.getByRole('menu', { name: 'More Agent actions' });
+  await expect(menu).toBeVisible();
+  if (!owner) await expect(menu.getByRole('menuitem', { name: /^Rename/ })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await page.setViewportSize({ width: 1440, height: 1000 });
 }
 
 async function screenshots(page: Page, dialog: Locator, name: string, info: TestInfo) {
@@ -145,6 +128,8 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
   baseURL,
 }, info) => {
   const boundary = new LocalStartup();
+  const ownerTitle = `${longAgentTitle} — results, decisions and follow-up from the review`;
+  boundary.agent = { ...boundary.agent, owner_title: ownerTitle };
   await boundary.route(page, baseURL!);
   const filesystem = await files(page);
   let links: AgentShareLink[] = [];
@@ -183,6 +168,7 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/agents/agt_contract');
+  await narrowHeader(page, ownerTitle, true);
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
   await composer.fill('Preserve my unsent message while browsing files.');
   await details(page);
@@ -221,9 +207,9 @@ test('LOCAL owner files and independent share links fit desktop and narrow scree
     /\/agent-manager\/share\/share-1#[a-f0-9]{64}$/,
   );
   await shareDialog.getByRole('button', { name: 'Share audience' }).click();
-  await page.getByRole('menuitemradio', { name: 'Organization members' }).click();
+  await page.getByRole('option', { name: 'Organization members' }).click();
   await shareDialog.getByRole('button', { name: 'Share permission' }).click();
-  await page.getByRole('menuitemradio', { name: 'View and write', exact: true }).click();
+  await page.getByRole('option', { name: 'View and write', exact: true }).click();
   await shareDialog.getByRole('button', { name: 'Create link' }).click();
   await expect(shareDialog.getByRole('textbox', { name: 'Share link 2 URL' })).toBeVisible();
   await screenshots(page, shareDialog, 'share-links', info);
@@ -255,7 +241,7 @@ test('LOCAL share URL redemption opens an attributed reader with read-only files
   const shared = {
     access: 'shared',
     id: 'agt_contract',
-    title: 'Shared research session',
+    title: longAgentTitle,
     status: 'ready',
     created_at: localTime,
     updated_at: localTime,
@@ -321,6 +307,10 @@ test('LOCAL share URL redemption opens an attributed reader with read-only files
   await expect(page.getByRole('heading', { name: shared.title })).toBeVisible();
   await expect(page.getByRole('note')).toContainText('Shared by Alex Chen');
   await expect(page.getByRole('note')).toContainText('View-only access');
+  const status = page.locator('.agent-toolbar__status');
+  await expect(status.getByText('Read only', { exact: true })).toBeVisible();
+  await expect(status.getByText('Ready', { exact: true })).toBeVisible();
+  await narrowHeader(page, shared.title, false);
   expect(new URL(page.url()).hash).toBe('');
   expect(redemption.length).toBeGreaterThan(0);
   expect(redemption.every((body) => JSON.stringify(body) === JSON.stringify({ token }))).toBe(true);
@@ -353,3 +343,5 @@ test('LOCAL share URL redemption opens an attributed reader with read-only files
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.errors).toEqual([]);
 });
+
+registerComputerFilesSelectionCases();

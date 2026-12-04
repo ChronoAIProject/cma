@@ -40,6 +40,16 @@ export { Profiles } from './profiles.js';
 export { Marketplace, type MarketplaceListOptions } from './marketplace.js';
 export { readDefaults, type PlatformDefaults } from './defaults.js';
 export * from './admin/index.js';
+export { RuntimeCanaries } from './runtime-canary.js';
+export type {
+  RuntimeCanaryGrant,
+  RuntimeCanaryGrantRequest,
+  RuntimeCanaryPolicy,
+  RuntimeCanaryPolicyRequest,
+  RuntimeCanaryRedemptionRequest,
+  RuntimeCanaryRevokeRequest,
+} from './runtime-canary.js';
+export * from './retained-runtime-transition.js';
 export * from './profile-authoring/index.js';
 export * from './triggers.js';
 export * from './auth.js';
@@ -52,7 +62,10 @@ export * from './launch/index.js';
 export type { CommandOptions, EventOptions, PageOptions, ResourcePage } from './resources.js';
 export type * from './agents/types.js';
 export type * from './agents/lifecycle.js';
+export type * from './agents/reply-preview.js';
+export type * from './agents/original-request.js';
 export type * from './agents/desktop.js';
+export type { AccountQuota } from './account-quota.js';
 export type * from './agents/models.js';
 export type * from './agents/skills.js';
 export type * from './agents/access-requests.js';
@@ -126,7 +139,13 @@ export * from './gateway-records.js';
 
 export * from './provider-bindings.js';
 
-export { Cmaeg, type CmaegConfig } from './cmaeg/index.js';
+export {
+  Cmaeg,
+  type ChannelConfigurationView,
+  type ChannelConfigurationViewOptions,
+  type ChannelProfileRevisionOptions,
+  type CmaegConfig,
+} from './cmaeg/index.js';
 export * as cmaeg from './cmaeg/index.js';
 
 export * from './event-worker-profiles.js';
@@ -162,9 +181,20 @@ export * from './agents/capacity-recovery.js';
 export type * from './agents/retained-output.js';
 
 export type { SandboxCapacity } from './instances/capacity.js';
-export { agentLifecycleFailure } from './agents/lifecycle.js';
+export {
+  agentLifecycleFailure,
+  repositoryAccessRefusal,
+  repositoryScopeRepair,
+} from './agents/lifecycle.js';
 
 export * from './account-deletion.js';
 export * from './legal-consent.js';
 export { ResourceRevocations, pendingRevocation } from './resource-revocations.js';
 export type { ResourceRevocationStatus, RevocationRequest } from './resource-revocations.js';
+
+export {
+  githubConnectionFacts,
+  repositoryAccessProjection,
+  type GitHubConnectionFacts,
+  type RepositoryAccessProjection,
+} from './repository-connection-facts.js';

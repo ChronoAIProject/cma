@@ -61,6 +61,14 @@ it('renders all three canonical documents with complete navigation and all revie
   expect(download).toBeVisible();
   expect(download).toHaveAttribute('download', 'agent-event-gateway.md');
   const markdown = decodeURIComponent(download.getAttribute('href')!.split(',').slice(1).join(','));
+  const bindingAnchor = 'protocol-cma-binding-api-verified-sender-line-and-replay';
+  const bindingLink = within(article).getByText('the CMA binding API', { selector: 'a[href]' });
+  expect(bindingLink).toHaveAttribute('href', `#${bindingAnchor}`);
+  expect(article.querySelector(`#${bindingAnchor}`)).toHaveTextContent(
+    'CMA binding API verified sender line and replay',
+  );
+  expect(markdown).toContain(`[the CMA binding API](#${bindingAnchor})`);
+  expect(markdown).not.toContain('](API_REST.md)');
   expect(markdown).not.toContain('](CMAEG_Protocol.md');
   for (const id of ids) expect(markdown).toContain(`<a id="${id}"></a>`);
   expect(markdown).toContain('```mermaid');
@@ -69,7 +77,10 @@ it('renders all three canonical documents with complete navigation and all revie
 
 it('keeps every static diagram and reserved aspect ratio aligned with the backend source', () => {
   const backend = resolve(process.cwd(), '../api/crates/cmaeg');
-  const manifest = readFileSync(resolve(backend, 'src/http/docs/diagrams.rs'), 'utf8');
+  const manifest = readFileSync(
+    resolve(backend, '../cmaeg-http/src/http/docs/diagrams.rs'),
+    'utf8',
+  );
   let diagramCount = 0;
   for (const document of GATEWAY_DOCUMENTS) {
     const diagrams = [...document.markdown.matchAll(/```mermaid\s*\n([\s\S]*?)\n```/g)];

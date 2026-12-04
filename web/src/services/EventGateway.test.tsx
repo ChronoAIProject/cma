@@ -1,14 +1,20 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
 import { ChannelEditor, type Channel } from './ChannelEditor';
 
+// Render the real graph without React's deferred Suspense reveal in jsdom.
+vi.mock('./DeliveryFlow', async () => ({
+  DeliveryFlow: (await import('./DeliveryFlowCanvas')).DeliveryFlowCanvas,
+}));
+
 afterEach(() => vi.unstubAllGlobals());
 it('keeps same-name channel rows concise and independently selectable with the keyboard', async () => {
   const owner = '00000000-0000-4000-8000-000000000383';
   const created_at = '2026-11-07T00:30:12.123456789Z';
-  const items = ['first', 'second'].map((record_id, index) => ({
+  const items = ['record-01', 'record-02'].map((record_id, index) => ({
     record_id,
     version: 1,
     provider: { slug: 'cma', level: 'L3' },
@@ -33,11 +39,16 @@ it('keeps same-name channel rows concise and independently selectable with the k
   const tree = screen.getByRole('tree', { name: 'Channels' });
   const rows = await within(tree).findAllByRole('treeitem');
   const date = new Date(created_at).toLocaleDateString([], { month: 'short', day: 'numeric' });
-  for (const row of rows) {
-    expect(row).toHaveAccessibleName(`Updates, Created ${date}`);
-    expect(within(row).getByRole('button')).toHaveAccessibleName(`Updates, Created ${date}`);
+  for (const [index, row] of rows.entries()) {
+    const label = `Updates · Channel ${index + 1}`;
+    expect(row).toHaveAccessibleName(`${label} ${date}`);
+    expect(row).toHaveAccessibleDescription(`Created ${date}`);
+    expect(within(row).getByRole('button')).toHaveAccessibleName(`${label} ${date}`);
+    expect(within(row).getByRole('button')).toHaveAccessibleDescription(`Created ${date}`);
+    expect(within(row).getByText(`${label}`)).toBeVisible();
     expect(row).not.toHaveAttribute('aria-label');
-    expect(row.querySelector('.sr-only')).toHaveTextContent(`, Created ${date}`);
+    expect(row.querySelector('.tree-row__age')).toHaveTextContent(date);
+    expect(row.querySelector('.tree-row__age')).not.toHaveAttribute('aria-hidden', 'true');
     expect(row.querySelector('time')).toHaveTextContent(date);
     expect(row.querySelector('time')).toHaveAttribute('datetime', created_at);
     for (const title of row.querySelectorAll('[title]')) {
@@ -45,27 +56,31 @@ it('keeps same-name channel rows concise and independently selectable with the k
       expect(title.getAttribute('title')).not.toContain(created_at);
     }
   }
+  expect(rows[0]).toHaveAttribute('tabindex', '0');
+  expect(rows[1]).toHaveAttribute('tabindex', '-1');
   rows[0]!.focus();
   await userEvent.keyboard('{ArrowDown}');
   expect(rows[1]).toHaveFocus();
+  expect(rows[0]).toHaveAttribute('tabindex', '-1');
+  expect(rows[1]).toHaveAttribute('tabindex', '0');
   await userEvent.keyboard('{Enter}');
   expect(rows[1]).toHaveAttribute('aria-selected', 'true');
   expect(within(rows[1]!).getByRole('button')).toHaveAttribute('aria-current', 'page');
   expect(
     await screen.findByRole('link', { name: 'Open existing channel console' }),
-  ).toHaveAttribute('href', '/event-gateway/legacy-console/channels/second');
+  ).toHaveAttribute('href', '/event-gateway/legacy-console/channels/record-02');
   await userEvent.keyboard('{ArrowUp}{Enter}');
   expect(rows[0]).toHaveFocus();
   expect(rows[0]).toHaveAttribute('aria-selected', 'true');
   expect(rows[1]).toHaveAttribute('aria-selected', 'false');
   expect(
     await screen.findByRole('link', { name: 'Open existing channel console' }),
-  ).toHaveAttribute('href', '/event-gateway/legacy-console/channels/first');
+  ).toHaveAttribute('href', '/event-gateway/legacy-console/channels/record-01');
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
     '/api/event-gateway/v1/channels',
     '/api/event-gateway/v1/channel-capabilities',
-    '/api/event-gateway/v1/channel-records/second',
-    '/api/event-gateway/v1/channel-records/first',
+    '/api/event-gateway/v1/channel-records/record-02',
+    '/api/event-gateway/v1/channel-records/record-01',
   ]);
 });
 
@@ -85,7 +100,12 @@ it.each([undefined, { type: 'existing_agent' as const, agent_id: 'agt_borrowed' 
       },
       endpoints: { custom_event_url: '', nyxid_callback_url: '' },
     };
-    const fetcher = vi.fn().mockResolvedValue(new Response('{}'));
+    const saved = {
+      ...channel,
+      version: channel.version + 1,
+      definition: { ...channel.definition, name: 'Renamed channel' },
+    };
+    const fetcher = vi.fn().mockResolvedValue(Response.json(saved));
     vi.stubGlobal('fetch', fetcher);
     const done = vi.fn();
     render(<ChannelEditor channel={channel} denied={vi.fn()} onDone={done} />);
@@ -175,17 +195,23 @@ it('puts channels in the sidebar and shows only the selected channel details', a
     'aria-current',
     'page',
   );
-  await userEvent.click(within(sidebar).getByRole('button', { name: /Modern channel/ }));
+  const existing = within(sidebar).getByRole('treeitem', { name: /Existing channel/ });
+  const modern = within(sidebar).getByRole('treeitem', { name: /Modern channel/ });
+  act(() => existing.focus());
+  await userEvent.keyboard('m');
+  expect(modern).toHaveFocus();
+  expect(existing).toHaveAttribute('aria-selected', 'true');
+  await userEvent.keyboard('{Enter}');
   expect(screen.queryByRole('heading', { name: 'Existing channel' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Modern channel' })).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  await userEvent.click(await screen.findByRole('button', { name: /Channel: Modern channel/ }));
+  const details = within(screen.getByRole('region', { name: 'Modern channel details' }));
+  await userEvent.click(await details.findByRole('button', { name: /Channel: Modern channel/ }));
   expect(screen.getByRole('button', { name: 'Send test event' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Delete channel' })).toBeEnabled();
-  expect(within(sidebar).getByRole('button', { name: /Modern channel/ })).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
+  expect(
+    within(sidebar).getByRole('button', { name: /Modern channel/, hidden: true }),
+  ).toHaveAttribute('aria-current', 'page');
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
@@ -242,7 +268,8 @@ it.each(['completed', 'timeout'] as const)(
       return controller.signal;
     });
     try {
-      fireEvent.click(send);
+      await act(async () => fireEvent.click(send));
+      await act(() => vi.advanceTimersByTimeAsync(0));
       expect(timeout).toHaveBeenCalledWith(125_000);
       expect(screen.getByRole('button', { name: 'Sending test…' })).toBeDisabled();
       await act(() => vi.advanceTimersByTimeAsync(120_000));

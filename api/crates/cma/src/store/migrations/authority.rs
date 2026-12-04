@@ -25,7 +25,16 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
             vec!["listIndexes"]
         } else if matches!(
             step,
-            Step::Activity | Step::AgentLogSegments | Step::SandboxUsageCapture
+            Step::Activity
+                | Step::AgentLogSegments
+                | Step::StartupFloorIndexes
+                | Step::MeasuredCustody
+                | Step::UsageProjections
+                | Step::MeasuredBatches
+                | Step::MeasuredIndex
+                | Step::PlatformRuntimeSwitches
+                | Step::AgentLogActiveProofs
+                | Step::LegacyAnswerProofs
         ) {
             vec!["listIndexes", "createIndex", "createCollection"]
         } else {
@@ -35,7 +44,16 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
     }
     if matches!(
         step,
-        Step::AgentLogSegments | Step::BindingIndexes | Step::SandboxUsageCapture
+        Step::AgentLogSegments
+            | Step::BindingIndexes
+            | Step::SandboxUsageCapture
+            | Step::MeasuredCustody
+            | Step::UsageProjections
+            | Step::MeasuredBatches
+            | Step::MeasuredIndex
+            | Step::PlatformRuntimeSwitches
+            | Step::AgentLogActiveProofs
+            | Step::LegacyAnswerProofs
     ) {
         grants
             .push(doc! {"resource":{"db":database,"collection":""},"actions":["listCollections"]});

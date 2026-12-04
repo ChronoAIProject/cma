@@ -2,18 +2,23 @@
 pub mod aggregate;
 pub mod allocation;
 pub mod cursor;
+pub mod initial;
+pub mod measured_evidence;
 pub mod model;
 pub mod options;
 pub mod owner_allocation;
 pub mod query;
+pub mod receipt;
 pub mod series;
 pub mod service;
 pub mod view;
 
+pub use initial::*;
 pub use model::*;
 pub use options::*;
 pub use owner_allocation::*;
 pub use query::*;
+pub use receipt::*;
 pub use service::*;
 pub use view::*;
 
@@ -29,6 +34,8 @@ pub const ALGORITHM_VERSION: u32 = 1;
 pub enum MetricsError {
     #[error("retained usage views are not enabled")]
     ViewDisabled,
+    #[error("usage receipts are not enabled")]
+    ReceiptsDisabled,
     #[error("{0}")]
     Invalid(String),
     #[error("usage authority required")]
@@ -58,3 +65,6 @@ mod series_tests;
 
 #[cfg(test)]
 mod view_tests;
+
+#[cfg(test)]
+mod initial_tests;

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { RelayDiscovery } from '../RelayCapabilities';
+import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
 import {
   fitPartition,
@@ -24,15 +24,20 @@ const unknown: RelayDiscovery = { status: 'failed' };
 const custom = defaultSource('custom');
 const relay = defaultSource('nyxid_relay');
 
-function newChannel() {
+function newChannel(discovery: RelayDiscovery = { status: 'legacy' }) {
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />);
+  render(
+    <RelayCapabilitiesContext value={discovery}>
+      <ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
+    </RelayCapabilitiesContext>,
+  );
+  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
   return fetcher;
 }
 function choose(label: string, option: string) {
   fireEvent.click(screen.getByRole('button', { name: label }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: option }));
+  fireEvent.click(screen.getByRole('option', { name: option }));
 }
 
 it('refuses partition shapes with the exact pointer and message the v1 gateway returns', () => {
@@ -99,12 +104,50 @@ it('defaults a new Custom event channel to a grouping the gateway accepts', asyn
   expect(screen.queryByRole('button', { name: 'Group custom events by' })).not.toBeInTheDocument();
   fireEvent.click(grouping);
   for (const name of [/Each sender in each conversation/, /^Each conversation/, /Each thread/])
-    expect(screen.getByRole('menuitemradio', { name })).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByRole('menuitemradio', { name: /Each event subject/ })).not.toHaveAttribute(
+    expect(screen.getByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('option', { name: /Each event subject/ })).not.toHaveAttribute(
     'aria-disabled',
     'true',
   );
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['legacy', legacy],
+  ['extended', extended],
+  ['unknown', unknown],
+] as const)(
+  'resets a disabled grouping when the last Custom producer becomes messaging (%s capabilities)',
+  (_, discovery) => {
+    const fetcher = newChannel(discovery);
+    choose('Group incoming messages by', 'Each conversation');
+    choose('Producer 1 connection type', 'Custom event');
+    choose('Group incoming messages by', 'Each event subject');
+    choose('Producer 1 connection type', 'NyxID messaging connection');
+
+    const grouping = screen.getByRole('button', { name: 'Group incoming messages by' });
+    expect(grouping).toHaveTextContent('Each sender in each conversation');
+    fireEvent.click(grouping);
+    const selected = screen.getByRole('option', { selected: true });
+    expect(selected).toHaveTextContent('Each sender in each conversation');
+    expect(selected).not.toHaveAttribute('aria-disabled', 'true');
+    const unsupported = screen.getByRole('option', { name: /Each event subject/ });
+    expect(unsupported).toHaveAttribute('aria-disabled', 'true');
+    expect(unsupported).not.toHaveAttribute('aria-selected', 'true');
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
+
+it.each([legacy, extended, unknown])('preserves enabled grouping choices (%j)', (discovery) => {
+  for (const [sources, key] of [
+    [[relay], 'conversation'],
+    [[relay], 'fixed'],
+    [[relay, custom], 'event_subject'],
+    [[custom], 'per_event'],
+  ] as const) {
+    const draft = { sources, partition: { version: 1, key } };
+    expect(fitPartition(discovery, draft)).toBe(draft);
+  }
 });
 
 it('does not promise automatic answers once the last reply destination is removed', async () => {
@@ -136,32 +179,34 @@ it('offers each single-use reply destination once', () => {
     'Synchronous response',
   );
   fireEvent.click(screen.getByRole('button', { name: 'Destination 2 type' }));
-  const original = screen.getByRole('menuitemradio', { name: /Original conversation/ });
+  const original = screen.getByRole('option', { name: /Original conversation/ });
   expect(original).toHaveAttribute('aria-disabled', 'true');
   expect(original).toHaveTextContent('Already used by destination 1.');
 });
 
 it('refuses repeated and missing reply destinations, but keeps a saved empty list', () => {
   const webhook = { type: 'result_webhook', url: 'https://example.test/a', hmac_key_id: 'k' };
+  expect(replyIssue({ auto_final: true, sinks: [{ type: 'source' }, { type: 'source' }] })).toEqual(
+    expect.objectContaining({ path: '/reply/sinks/1' }),
+  );
   expect(
-    replyIssue({ auto_final: true, sinks: [{ type: 'source' }, { type: 'source' }] }, true),
-  ).toEqual(expect.objectContaining({ path: '/reply/sinks/1' }));
-  expect(
-    replyIssue({ sinks: [webhook, { ...webhook, url: ' https://example.test/a ' }] }, false)?.path,
+    replyIssue({ sinks: [webhook, { ...webhook, url: ' https://example.test/a ' }] })?.path,
   ).toBe('/reply/sinks/1');
-  expect(
-    replyIssue({ sinks: [webhook, { ...webhook, url: 'https://example.test/b' }] }, false),
-  ).toBe(undefined);
-  expect(replyIssue({ auto_final: true, sinks: [] }, false)?.path).toBe('/reply/sinks');
-  expect(replyIssue({ auto_final: false, sinks: [] }, false)).toBeUndefined();
-  expect(
-    replyIssue({ auto_final: true, sinks: [] }, false, { auto_final: true, sinks: [] }),
-  ).toBeUndefined();
-  // Chat replies return to their conversation without a listed destination.
-  expect(replyIssue({ auto_final: true, sinks: [] }, true)).toBeUndefined();
+  expect(replyIssue({ sinks: [webhook, { ...webhook, url: 'https://example.test/b' }] })).toBe(
+    undefined,
+  );
+  const automatic = { auto_final: true, sinks: [] };
+  const manual = { auto_final: false, sinks: [] };
+  expect(replyIssue(automatic)?.path).toBe('/reply/sinks');
+  expect(replyIssue(manual)).toBeUndefined();
+  expect(replyIssue(automatic, manual)?.path).toBe('/reply/sinks');
+  expect(replyIssue(automatic, { auto_final: true, sinks: [{ type: 'source' }] })?.path).toBe(
+    '/reply/sinks',
+  );
+  expect(replyIssue({ ...automatic, ack_after_ms: 10 }, automatic)).toBeUndefined();
   // Repeats a saved channel already had deliver nothing extra and are not re-judged.
   const repeated = { auto_final: true, sinks: [{ type: 'source' }, { type: 'source' }] };
-  expect(replyIssue({ ...repeated, ack_after_ms: 10 }, true, repeated)).toBeUndefined();
+  expect(replyIssue({ ...repeated, ack_after_ms: 10 }, repeated)).toBeUndefined();
 });
 
 it('drops HMAC replacement controls and credentials when a Custom source uses an agent key', () => {
@@ -264,13 +309,39 @@ it("keeps the owner's grouping when only the separate custom grouping is invalid
   expect(fitPartition(extended, draft).partition).toEqual({ version: 1, key: 'fixed' });
 });
 
-it('describes automatic chat replies as going to the original conversation', () => {
+it('requires an explicit destination again after removing the default chat reply', async () => {
   const fetcher = newChannel();
+  for (const [label, value] of [
+    ['Channel name', 'Chat replies'],
+    ['NyxID issuer', 'https://example.test'],
+    ['Signing key ID', 'relay-key'],
+    ['Route IDs 1', 'relay-route'],
+    ['NyxID channel key', 'fixture-channel-key'],
+    ['Provider agent key', 'fixture-agent-key'],
+  ] as const) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
   fireEvent.click(screen.getByRole('button', { name: 'Remove destination 1' }));
   const review = within(screen.getByRole('group', { name: 'Review' }));
+  expect(review.getByText(/Final answers have no reply destination/)).toBeVisible();
   expect(
-    review.getByText('Final answers sent automatically to the original conversation'),
-  ).toBeVisible();
-  expect(review.queryByText(/no reply destination/)).not.toBeInTheDocument();
+    review.queryByText(/sent automatically to the original conversation/),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Add a reply destination or turn off Send final answers automatically',
+  );
   expect(fetcher).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
+  expect(screen.getByRole('button', { name: 'Destination 1 type' })).toHaveTextContent(
+    'Original conversation',
+  );
+  expect(review.getByText('Final answers sent automatically')).toBeVisible();
+  fetcher.mockResolvedValue(new Response(null, { status: 400 }));
+  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  expect(JSON.parse(fetcher.mock.calls[0]![1].body).reply).toMatchObject({
+    auto_final: true,
+    sinks: [{ type: 'source' }],
+  });
 });

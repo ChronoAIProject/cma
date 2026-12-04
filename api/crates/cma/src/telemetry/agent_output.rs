@@ -1,4 +1,6 @@
 //! Fixed-cardinality observations of one recorder attempt, without payloads.
+pub(crate) mod terminal;
+
 use layer2_core::sandbox::AgentConversationError;
 use std::{
     future::Future,
@@ -36,6 +38,13 @@ impl Drop for Commands {
 pub(crate) fn command_started() {
     // No observer is normal for commands outside an output-recording attempt.
     let _ = COMMANDS.try_with(|commands| commands.count.fetch_add(1, Ordering::Relaxed));
+}
+
+#[cfg(test)]
+pub(crate) async fn count_commands<F: Future>(future: F) -> (F::Output, u64) {
+    let observed = Arc::new(Commands::default());
+    let result = COMMANDS.scope(observed.clone(), future).await;
+    (result, observed.count.load(Ordering::Relaxed))
 }
 
 /// Capture before spawning: task-local state is not inherited by Tokio tasks.

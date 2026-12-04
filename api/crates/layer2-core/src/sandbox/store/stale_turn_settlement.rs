@@ -1,6 +1,6 @@
 //! Build a terminal mutation from an exact, durably drained producer seal.
 use layer3_adapter::{
-    stale_turn::{StaleTurnSeal, StaleTurnTarget},
+    stale_turn::{SealedOutput, StaleTurnSeal, StaleTurnTarget},
     AgentSlot, ConversationUpdate, RuntimeHandle,
 };
 use sha2::{Digest, Sha256};
@@ -9,10 +9,10 @@ use crate::{
     agent_ownership::{OwnershipToken, PROTOCOL_VERSION},
     sandbox::{
         agent_failure_projection::AGENT_TURN_NO_PROGRESS,
-        agent_io::{AdmittedAgentCommand, AgentOwner, AgentResponseStatus},
+        agent_io::{AdmittedAgentCommand, AgentOwner, AgentResponseStatus, CommandDispatch},
         conversation_fold::{fold_update, FoldedConversationUpdate},
-        AgentLogEntry, AgentOperationDelivery, AgentOperationKind, AgentStatus, AgentUpdateOutcome,
-        AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep,
+        Agent, AgentLogEntry, AgentOperationDelivery, AgentOperationKind, AgentOperationRecord,
+        AgentStatus, AgentUpdateOutcome, AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep,
     },
     seconds_from_rfc3339,
 };
@@ -56,7 +56,64 @@ impl StaleTurnSettlement {
         &self.checkpoint
     }
 
+    pub fn owner_matches(owner: &AgentOwner, agent: &Agent) -> bool {
+        matches!(
+            owner,
+            AgentOwner::Person { subject } | AgentOwner::Organization { subject }
+                if *subject == agent.owner
+        )
+    }
+
+    /// Settled turn controls (`Interrupt`, `Steer`, `AnswerApproval`) on the same
+    /// active turn and generation must not permanently block stale-turn recovery.
+    pub fn operation_blocks(
+        operation: &AgentOperationRecord,
+        dispatch: &CommandDispatch,
+        turn: u64,
+        generation: u64,
+    ) -> bool {
+        if operation.turn_sequence != turn || operation.runtime_generation != generation {
+            return true;
+        }
+        if operation.sequence == dispatch.operation_sequence {
+            return operation.intent.kind() != AgentOperationKind::SendMessage;
+        }
+        if operation.sequence < dispatch.operation_sequence {
+            return true;
+        }
+        let is_turn_control = matches!(
+            operation.intent.kind(),
+            AgentOperationKind::Interrupt
+                | AgentOperationKind::Steer
+                | AgentOperationKind::AnswerApproval
+        );
+        let settled = matches!(
+            operation.state,
+            AgentOperationDelivery::WriteConfirmed
+                | AgentOperationDelivery::ExecutionObserved
+                | AgentOperationDelivery::PreWriteFailed
+        );
+        !(is_turn_control && settled)
+    }
+
     pub fn target(
+        snapshot: &AgentMessageSnapshot,
+        parent: &Sandbox,
+        command: &AdmittedAgentCommand,
+        owner: &OwnershipToken,
+    ) -> Result<StaleTurnTarget, SandboxStoreError> {
+        if snapshot
+            .checkpoint
+            .as_ref()
+            .is_some_and(|checkpoint| !checkpoint.assembly.is_empty())
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Self::receipt_target(snapshot, parent, command, owner)
+    }
+
+    /// Identify the receipt to read for a previously admitted stop.
+    pub fn receipt_target(
         snapshot: &AgentMessageSnapshot,
         parent: &Sandbox,
         command: &AdmittedAgentCommand,
@@ -106,7 +163,7 @@ impl StaleTurnSettlement {
             || command.status != AgentResponseStatus::InProgress
             || command_envelope.agent_id != agent.id
             || command_envelope.command.kind() != AgentOperationKind::SendMessage
-            || !matches!(&command_envelope.owner, AgentOwner::Person { subject } if *subject == agent.owner)
+            || !Self::owner_matches(&command_envelope.owner, agent)
             || dispatch.claim.agent_id != agent.id
             || dispatch.claim.command_id != command_envelope.command_id
             || dispatch.turn_sequence != turn
@@ -120,13 +177,11 @@ impl StaleTurnSettlement {
                 .operation
                 .as_ref()
                 .is_some_and(|operation| {
-                    operation.sequence != dispatch.operation_sequence
-                        || operation.turn_sequence != turn
-                        || operation.runtime_generation != generation
-                        || operation.intent.kind() != AgentOperationKind::SendMessage
+                    Self::operation_blocks(operation, dispatch, turn, generation)
                 })
             || snapshot.checkpoint.as_ref().is_none_or(|checkpoint| {
-                !checkpoint.matches(agent) || !checkpoint.assembly.is_empty()
+                !checkpoint.matches(agent)
+                    || (!checkpoint.assembly.is_empty() && checkpoint.output.is_none())
             })
         {
             return Err(SandboxStoreError::Conflict);
@@ -165,7 +220,7 @@ impl StaleTurnSettlement {
         seal: StaleTurnSeal,
         appended_at: String,
     ) -> Result<Self, SandboxStoreError> {
-        let target = Self::target(&snapshot, &parent, &command, &ownership)?;
+        let target = Self::receipt_target(&snapshot, &parent, &command, &ownership)?;
         let previous = snapshot
             .checkpoint
             .as_ref()
@@ -173,6 +228,8 @@ impl StaleTurnSettlement {
         previous.validate()?;
         if !seal.matches(&target)
             || !seal.matches_durable_output(previous.output.as_ref())
+            || (!previous.assembly.is_empty()
+                && !matches!(&seal.output, SealedOutput::Through { .. }))
             || seconds_from_rfc3339(&appended_at).is_none()
         {
             return Err(SandboxStoreError::Conflict);
@@ -253,3 +310,7 @@ impl StaleTurnSettlement {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "stale_turn_settlement_tests.rs"]
+mod tests;

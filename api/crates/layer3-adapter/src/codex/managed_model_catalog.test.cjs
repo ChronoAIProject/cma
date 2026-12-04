@@ -27,6 +27,8 @@ function sources() {
   const base = installed.includes(after) ? installed.replace(after, before).replace(afterSelection, beforeSelection) : installed;
   const digest = (source) => createHash("sha256").update(source).digest("hex");
   const finalCompositions = {
+    "11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4": "cfd3e1f0c011801525452a6897073921cf6d9c96c4d1d74f10e4865613db19fc",
+    "ddb625f66a5a14d94df3512a525c4a674a359e564602c09085769c8b61e2bca1": "c2d9dd0441dc8f8f04cb7196d930df03c19cd1daf912fff1edb62fe48a68d9ca",
     e26bce27dbdcf4d665e081b4a81762542795e2af6453da2a2f050fab5110f484: "237032456955b9d9c2a3c583556f79ba8b8c986cf55e1a9c70131925881cfb1c",
     "8f0c023269496f9ad21aa2958491772fefe65011b9aebaf674c67d2aaa9fbcf4": "228381e866789e298b15a41c2506ce5db0824d7663da831eadf3fcd9c43ecdd4",
     "fc9f74358c6ce5aeda4ac164c1daf83c513fb0f18df4b75f3d20bd0816fc6fa7": "a5d96df5a0642b422311c603fee978274dab31f7751c16d81a5758c058f4d648",
@@ -91,7 +93,7 @@ test("managed aliases require bounded current catalogue evidence from the loopba
   const start = patched.indexOf("  async fetchAvailableModels() {");
   const end = patched.indexOf("  async runSessionListDiagnostics() {", start);
   let requests = 0;
-  let payload = JSON.stringify({ data: [{ id: "gpt-6-astra" }] });
+  let payload = JSON.stringify({ data: [{ id: "gpt-6.2-sol" }, { id: "gpt-6.2-astra" }] });
   let status = 200;
   const Client = runInNewContext("(class {" + patched.slice(start, end) + "})", {
     URL, AbortSignal, Buffer,
@@ -107,24 +109,26 @@ test("managed aliases require bounded current catalogue evidence from the loopba
   Object.assign(client, { config: {}, codexClient: {
     async configRead() { return { config: configured }; },
   } });
-  assert.equal((await client.fetchManagedModel("gpt-6-astra")).id, "gpt-6-astra");
+  for (const model of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+    assert.equal((await client.fetchManagedModel(model)).id, model);
+  }
   for (const name of ["gpt-image-2", "bad\nmodel", "gpt-6/redirect", "gpt-" + "6".repeat(253)]) {
     assert.equal(await client.fetchManagedModel(name), null);
   }
-  assert.equal(requests, 1);
+  assert.equal(requests, 2);
   for (const url of ["https://example.invalid", "http://metadata.google.internal", "http://127.0.0.1:9091?override=1"]) {
     configured.model_providers.cma.base_url = url;
-    assert.equal(await client.fetchManagedModel("gpt-6-astra"), null);
+    assert.equal(await client.fetchManagedModel("gpt-6.2-astra"), null);
   }
-  assert.equal(requests, 1);
+  assert.equal(requests, 2);
   configured.model_providers.cma.base_url = "http://127.0.0.1:9091";
-  for (const body of ["invalid", " ".repeat(1024 * 1024 + 1), JSON.stringify({ data: Array(1001).fill({ id: "gpt-6-astra" }) })]) {
+  for (const body of ["invalid", " ".repeat(1024 * 1024 + 1), JSON.stringify({ data: Array(1001).fill({ id: "gpt-6.2-astra" }) })]) {
     payload = body;
-    assert.equal(await client.fetchManagedModel("gpt-6-astra"), null);
+    assert.equal(await client.fetchManagedModel("gpt-6.2-astra"), null);
   }
-  payload = JSON.stringify({ data: [{ id: "gpt-6-astra" }] });
+  payload = JSON.stringify({ data: [{ id: "gpt-6.2-astra" }] });
   status = 403;
-  assert.equal(await client.fetchManagedModel("gpt-6-astra"), null);
+  assert.equal(await client.fetchManagedModel("gpt-6.2-astra"), null);
 });
 
 async function modelFixture() {
@@ -139,7 +143,7 @@ async function modelFixture() {
         assert.equal(request.headers.accept, "application/json");
         assert.equal(request.headers.authorization, undefined);
         response.writeHead(catalogue.status, { "content-type": "application/json" });
-        response.end(JSON.stringify({ data: ["gpt-6-cma-fixture-a", "gpt-6-cma-fixture-b", "gpt-image-2"].map((id) => ({ id })) }));
+        response.end(JSON.stringify({ data: ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-image-2"].map((id) => ({ id })) }));
         return;
       }
       assert.equal(request.method, "POST");
@@ -247,7 +251,7 @@ test("pinned ACP preserves native fallback and supports managed settings across 
     assert(managed.instructions === native.instructions, "native fallback instructions must stay unchanged");
     assert.deepEqual(toolNames(managed), toolNames(native), "native fallback tools must stay unchanged");
 
-    for (const model of ["gpt-6-cma-fixture-a", "gpt-6-cma-fixture-b"]) {
+    for (const model of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
       await apply(session.sessionId, model, "high", "agent-full-access");
       const selected = await prompt(session.sessionId);
       assert.equal(selected.model, model);
@@ -263,9 +267,9 @@ test("pinned ACP preserves native fallback and supports managed settings across 
     assert.equal(fixture.catalogue.calls, 2, "image models are not Agent text models");
     await assert.rejects(bridge.call("session/set_model", { sessionId: session.sessionId, modelId: "gpt-9-absent[high]" }));
     fixture.catalogue.status = 403;
-    await assert.rejects(bridge.call("session/set_model", { sessionId: session.sessionId, modelId: "gpt-6-cma-fixture-a[high]" }));
+    await assert.rejects(bridge.call("session/set_model", { sessionId: session.sessionId, modelId: "gpt-6.2-sol[high]" }));
     fixture.catalogue.status = 200;
-    assert.equal((await prompt(session.sessionId)).model, "gpt-6-cma-fixture-b", "refused settings keep the previous model");
+    assert.equal((await prompt(session.sessionId)).model, "gpt-6.2-astra", "refused settings keep the previous model");
 
     const alternate = original.models.availableModels.find((model) => model.modelId === "gpt-5.6-sol[high]");
     assert(alternate, "test alternative must be advertised by the actual pinned runtime");
@@ -274,8 +278,8 @@ test("pinned ACP preserves native fallback and supports managed settings across 
     await bridge.close();
     await connect("patched");
     await bridge.call("session/load", { sessionId: session.sessionId, cwd: directory, mcpServers: [] });
-    await apply(session.sessionId, "gpt-6-cma-fixture-a", "high", "agent-full-access");
-    assert.equal((await prompt(session.sessionId)).model, "gpt-6-cma-fixture-a");
+    await apply(session.sessionId, "gpt-6.2-sol", "high", "agent-full-access");
+    assert.equal((await prompt(session.sessionId)).model, "gpt-6.2-sol");
     await apply(session.sessionId, "gpt-6", "high", "agent-full-access");
     const restored = await prompt(session.sessionId);
     assert.equal(restored.model, "gpt-6");

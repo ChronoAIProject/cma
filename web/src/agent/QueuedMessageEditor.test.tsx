@@ -55,7 +55,12 @@ it('preserves existing uploaded references without reuploading or inventing imag
 
 it('uploads a pasted image once, keeps existing files, and waits for its server path before saving', async () => {
   let complete!: (value: UploadedAttachment) => void;
-  const file = new File(['image bytes'], 'pasted.png', { type: 'image/png' });
+  const file = new File(['image bytes'], '画像.png', { type: 'image/png' });
+  const receipt = {
+    ...uploaded(file),
+    name: '__.png',
+    path: '/home/attachments/agent/att_new/__.png',
+  };
   const create = vi.fn(() => 'blob:new-preview'),
     revoke = vi.fn();
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }));
@@ -81,11 +86,11 @@ it('uploads a pasted image once, keeps existing files, and waits for its server 
   await waitFor(() => expect(upload).toHaveBeenCalledOnce());
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   expect(create).toHaveBeenCalledExactlyOnceWith(file);
-  await act(async () => complete(uploaded(file)));
+  await act(async () => complete(receipt));
   await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(splitAttachmentMessage(save.mock.calls[0]![0])?.files).toEqual([
     saved,
-    { name: file.name, path: uploaded(file).path, media_type: file.type, size_bytes: file.size },
+    { name: file.name, path: receipt.path, media_type: file.type, size_bytes: file.size },
   ]);
   unmount();
   expect(revoke).toHaveBeenCalledWith('blob:new-preview');
@@ -109,13 +114,17 @@ it('supports file picker and drop, removes saved and new files independently, an
     />,
   );
   fireEvent.change(screen.getByLabelText('Choose attachments'), { target: { files: [note] } });
-  await screen.findByText('Upload interrupted');
+  await screen.findByText('Upload interrupted', { selector: '.composer-attachments__list *' });
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  await screen.findByText('Ready');
+  await screen.findByText('Ready', { selector: '.composer-attachments__list *' });
   expect(upload.mock.calls[1]![1].idempotencyKey).toBe(upload.mock.calls[0]![1].idempotencyKey);
   fireEvent.drop(screen.getByRole('textbox'), { dataTransfer: { files: [dropped] } });
   await waitFor(() => expect(upload).toHaveBeenCalledTimes(3));
-  await waitFor(() => expect(screen.getAllByText('Ready')).toHaveLength(2));
+  await waitFor(() =>
+    expect(
+      screen.getAllByText('Ready', { selector: '.composer-attachments__list *' }),
+    ).toHaveLength(2),
+  );
   await userEvent.click(screen.getByRole('button', { name: 'Remove existing.png' }));
   await userEvent.click(screen.getByRole('button', { name: 'Remove report.txt' }));
   await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -147,7 +156,7 @@ it('enforces one ten-file limit across existing and newly uploaded attachments',
   expect(upload).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole('button', { name: 'Remove saved-0.png' }));
   fireEvent.drop(screen.getByRole('textbox'), { dataTransfer: { files: [file] } });
-  await screen.findByText('Ready');
+  await screen.findByText('Ready', { selector: '.composer-attachments__list *' });
   await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(splitAttachmentMessage(save.mock.calls[0]![0])?.files).toHaveLength(10);
 });

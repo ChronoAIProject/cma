@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { CommandMenu, filterCommands, useCommandShortcut, type Command } from './CommandMenu';
+import { CommandMenu, filterCommands, type Command } from './CommandMenu';
+import { useCommandShortcut } from './useCommandShortcut';
 
 function commands(run = vi.fn()): Command[] {
   return [
@@ -100,15 +101,76 @@ describe('CommandMenu', () => {
     expect(active()).toContain('Docs');
   });
 
+  it('announces the group name when keyboard focus crosses command groups', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      const actor = userEvent.setup();
+      const run = vi.fn();
+      const entries = [
+        { id: 'new', group: 'Actions', label: 'New agent', run },
+        { id: 'usage', group: 'Actions', label: 'Usage', run },
+        { id: 'go', group: 'Go to', label: 'Docs', run },
+      ];
+      render(<CommandMenu open onClose={vi.fn()} commands={entries} />);
+      expect(screen.getByRole('group', { name: 'Actions' })).toHaveTextContent('Actions');
+      expect(screen.getByRole('group', { name: 'Go to' })).toHaveTextContent('Go to');
+
+      await actor.keyboard('{ArrowDown}{ArrowDown}');
+      const announcements = () =>
+        document.querySelector('[data-live-announcer] [aria-live="assertive"]');
+      await waitFor(() =>
+        expect(announcements()?.textContent).toMatch(/Entered group Go to, [^.]+\. Docs/),
+      );
+      await actor.keyboard('{ArrowUp}');
+      expect(announcements()?.textContent).toMatch(/Entered group Actions, [^.]+\. Usage/);
+      expect(announcements()?.textContent).not.toMatch(/Entered group\s*,/);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it('keeps the initial highlight on the first drawn option as navigation arrives', async () => {
+    const entries = commands().map((command) => ({ ...command, run: vi.fn() }));
+    const onClose = vi.fn();
+    const actor = userEvent.setup();
+    const { rerender } = render(<CommandMenu open onClose={onClose} commands={entries.slice(2)} />);
+    expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
+    rerender(<CommandMenu open onClose={onClose} commands={entries} />);
+    expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
+    await actor.keyboard('{Enter}');
+    expect(entries[0]?.run).toHaveBeenCalledOnce();
+    expect(entries[2]?.run).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('says so when nothing matches and runs nothing on Enter', async () => {
     const run = vi.fn();
     const actor = userEvent.setup();
     render(<CommandMenu open onClose={vi.fn()} commands={commands(run)} />);
     await actor.type(screen.getByRole('combobox', { name: 'Search commands' }), 'zzz');
-    expect(screen.getByRole('status')).toHaveTextContent('No results.');
-    await actor.keyboard('{Enter}');
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('No results.');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    await actor.keyboard('{Enter}{Enter}');
+    expect(screen.getByRole('status')).toBe(status);
     expect(run).not.toHaveBeenCalled();
   });
+
+  it.each(['lab', 'zzz-no-match'])(
+    'leaves selection shortcuts to the input for %s',
+    async (query) => {
+      const actor = userEvent.setup();
+      render(<CommandMenu open onClose={vi.fn()} commands={commands()} />);
+      const field = screen.getByRole('combobox', { name: 'Search commands' });
+      await actor.type(field, query);
+      const active = field.getAttribute('aria-activedescendant');
+      for (const key of ['Home', 'End']) {
+        expect(fireEvent.keyDown(field, { key, shiftKey: true })).toBe(true);
+        expect(field.getAttribute('aria-activedescendant')).toBe(active);
+      }
+      expect(field).toHaveFocus();
+    },
+  );
 
   it('runs a command chosen with the pointer', async () => {
     const run = vi.fn();
@@ -142,6 +204,83 @@ describe('CommandMenu', () => {
     await userEvent.keyboard('{Enter}');
     expect(run).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('closes the dialog and runs a route command exactly once', async () => {
+    const run = vi.fn();
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <CommandMenu
+          open={open}
+          onClose={() => setOpen(false)}
+          commands={[{ id: 'route', label: 'Destination', group: 'Go to', navigates: true, run }]}
+        />
+      );
+    }
+    render(
+      <StrictMode>
+        <Harness />
+      </StrictMode>,
+    );
+    await userEvent.keyboard('{Enter}');
+    expect(run).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('prepares a matching search destination without activating it', async () => {
+    const prepare = vi.fn();
+    const run = vi.fn();
+    render(
+      <CommandMenu
+        open
+        onClose={vi.fn()}
+        commands={[{ id: 'route', label: 'Destination', group: 'Go to', prepare, run }]}
+      />,
+    );
+    expect(prepare).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByRole('combobox', { name: 'Search commands' }), 'Destination');
+    expect(prepare).toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    prepare.mockClear();
+    await userEvent.type(screen.getByRole('combobox', { name: 'Search commands' }), ' missing');
+    prepare.mockClear();
+    await userEvent.keyboard('{Enter}');
+    expect(prepare).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('reopens after route handoff without replaying the command or retaining its query', async () => {
+    const run = vi.fn();
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Search</button>
+          <CommandMenu
+            open={open}
+            onClose={() => setOpen(false)}
+            commands={[{ id: 'route', label: 'Destination', group: 'Go to', navigates: true, run }]}
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+    const actor = userEvent.setup();
+    const opener = screen.getByRole('button', { name: 'Search' });
+    await actor.click(opener);
+    await actor.type(screen.getByRole('combobox'), 'Destination{Enter}');
+    expect(run).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await actor.click(opener);
+    expect(screen.getByRole('combobox')).toHaveValue('');
+    await actor.keyboard('{Escape}');
+    expect(run).toHaveBeenCalledOnce();
+    await waitFor(() => expect(opener).toHaveFocus());
+    await actor.click(opener);
+    await actor.keyboard('{Enter}');
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('draws nothing while closed', () => {

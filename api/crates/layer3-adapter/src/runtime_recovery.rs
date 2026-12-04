@@ -35,6 +35,23 @@ pub struct RuntimeRecoveryInspection {
     pub runtime_process_absent: bool,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum RuntimeRecoveryInspectionError {
+    #[error("original runtime recovery evidence is incomplete or changed")]
+    Refused,
+    #[error(transparent)]
+    Adapter(#[from] AdapterError),
+}
+
+impl From<RuntimeRecoveryInspectionError> for AdapterError {
+    fn from(error: RuntimeRecoveryInspectionError) -> Self {
+        match error {
+            RuntimeRecoveryInspectionError::Refused => Self::Rejected(error.to_string()),
+            RuntimeRecoveryInspectionError::Adapter(error) => error,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RuntimeRecoveryQuiescenceRequest {
     pub source: RuntimeRecoveryInspectionRequest,
@@ -58,6 +75,40 @@ pub struct NonexecutingRecoveryVerification {
 
 #[async_trait::async_trait]
 pub trait RuntimeRecovery: Send + Sync {
+    /// Confirm a completed native Close on the observed writer without repairing journals.
+    /// False means the exact writer inspected the process and could not prove a Close.
+    async fn prove_agent_process_closed(
+        &self,
+        _handle: &crate::RuntimeHandle,
+        _proof: &crate::wire::AgentProcessCloseProof,
+    ) -> Result<bool> {
+        Err(AdapterError::Unsupported(
+            "native Agent Close proof is unavailable".into(),
+        ))
+    }
+
+    /// Close the exact initial Open only if the runtime can prove its completion.
+    async fn close_confirmed_agent_open(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::wire::FencedRequest<crate::wire::AgentProcessCloseProof>,
+    ) -> Result<()> {
+        Err(AdapterError::Unsupported(
+            "closing a confirmed initial Agent Open is unavailable".into(),
+        ))
+    }
+
+    /// Fence a delayed numbered Open on the exact boot before it can start.
+    async fn fence_agent_restart(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::wire::AgentRestartFence,
+    ) -> Result<()> {
+        Err(AdapterError::Unsupported(
+            "native Agent restart fencing is unavailable".into(),
+        ))
+    }
+
     /// Read-only proof for reopening already restored, idle conversations.
     /// Requires complete settled history and no Agent/unowned process. This
     /// grants no authority to stop a process or suspend the retained runtime.
@@ -105,7 +156,7 @@ pub trait RuntimeRecovery: Send + Sync {
     async fn inspect_recovery(
         &self,
         request: &RuntimeRecoveryInspectionRequest,
-    ) -> Result<RuntimeRecoveryInspection>;
+    ) -> std::result::Result<RuntimeRecoveryInspection, RuntimeRecoveryInspectionError>;
 
     /// Execute/replay a durable recovery plan after admission. The provider must
     /// journal before effects and retain all original history and user files.

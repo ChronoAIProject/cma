@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useState } from 'react';
 import { Button } from '../ui/Button';
 import { CharacterAvatar } from '../character/CharacterAvatar';
@@ -8,6 +9,7 @@ export function PendingRequestPanel({
   controller,
   unavailable,
   starting,
+  stopRecovery = false,
 }: {
   readonly controller: Pick<
     AgentController,
@@ -20,10 +22,33 @@ export function PendingRequestPanel({
   >;
   readonly unavailable: boolean;
   readonly starting: boolean;
+  readonly stopRecovery?: boolean;
 }) {
   const [copy, setCopy] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const message = controller.pendingMessage;
   const checking = controller.checkingInputReceipt;
+  const recover =
+    checking && !controller.pendingControl ? null : (
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={
+          unavailable ||
+          controller.pending !== undefined ||
+          (starting && !controller.inputAvailability.allowed)
+        }
+        onClick={() => void controller.recoverPending?.()}
+      >
+        Recover pending request
+      </Button>
+    );
+  if (stopRecovery)
+    return (
+      <div className="agent-pending-panel__actions">
+        <p className="message__delivery">Recovery may resend the original Stop request.</p>
+        {recover}
+      </div>
+    );
   return (
     <section className="agent-pending-panel" aria-label="Pending request">
       <span className="agent-pending-panel__icon" aria-hidden="true">
@@ -50,20 +75,7 @@ export function PendingRequestPanel({
           ) : null}
         </div>
         <div className="agent-pending-panel__actions">
-          {checking && !controller.pendingControl ? null : (
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={
-                unavailable ||
-                controller.pending !== undefined ||
-                (starting && !controller.inputAvailability.allowed)
-              }
-              onClick={() => void controller.recoverPending?.()}
-            >
-              Recover pending request
-            </Button>
-          )}
+          {recover}
           {message !== undefined ? (
             <Button
               variant="outline"
@@ -85,10 +97,13 @@ export function PendingRequestPanel({
             </Button>
           ) : null}
         </div>
-        {copy === 'copied' ? <p role="status">Message copied.</p> : null}
+        {copy === 'copied' ? <AsyncStatus kind="complete" message="Message copied." /> : null}
         {copy === 'failed' ? (
-          <div role="status">
-            <p>Copy was unavailable. Select and copy your message below.</p>
+          <div>
+            <AsyncStatus
+              kind="refresh"
+              message="Copy was unavailable. Select and copy your message below."
+            />
             <textarea aria-label="Message to copy" readOnly value={message} />
           </div>
         ) : null}

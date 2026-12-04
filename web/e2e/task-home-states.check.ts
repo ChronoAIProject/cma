@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { LocalStartup } from './agent-startup-fixtures';
+import { LocalStartup, localTime } from './agent-startup-fixtures';
 
 async function settle(page: Page, width: number) {
   await expect
@@ -181,9 +181,11 @@ for (const theme of ['light', 'dark']) {
       await capture('repository');
       await page.getByLabel('Your task').fill('Research the project and summarize the findings.');
       await page.getByRole('button', { name: 'Start task' }).click();
-      await expect(page.getByRole('region', { name: 'Submitted task' })).toBeVisible();
-      await expect(page.getByText('Preparing a cloud computer for your Agent…')).toBeVisible();
-      const details = page.locator('.task-creation__details');
+      await expect(page.getByRole('region', { name: 'Original request' })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: 'Getting its cloud computer ready' }),
+      ).toBeVisible();
+      const details = page.locator('.preparation__details');
       const summary = details.locator('summary');
       const progress = page.getByRole('region', {
         name: 'Agent provisioning progress',
@@ -192,7 +194,7 @@ for (const theme of ['light', 'dark']) {
       await expect(summary).toHaveText('Setup details');
       await expect(details).toHaveJSProperty('open', false);
       await expect(progress).toHaveCount(1);
-      await expect(progress).toBeHidden();
+      await expect(progress).toBeVisible();
       await showFeedback();
       await capture('submitted-preparing');
       await summary.focus();
@@ -203,7 +205,7 @@ for (const theme of ['light', 'dark']) {
       await capture('submitted-preparing-details');
       await summary.press('Enter');
       await expect(details).toHaveJSProperty('open', false);
-      await expect(progress).toBeHidden();
+      await expect(progress).toBeVisible();
       expect(writes).toBe(1);
       outcome = 'uncertain';
       await reset();
@@ -321,12 +323,18 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(start).toBeEnabled();
       };
       await fits('without-repository');
+      const templates = page.getByRole('button', { name: 'Templates', exact: true });
       await task.focus();
+      await page.keyboard.press('Tab');
+      await expect(templates).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(cloud).toBeFocused();
       await expect(cloud).not.toHaveCSS('box-shadow', 'none');
       await page.keyboard.press('Shift+Tab');
+      await expect(templates).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
       await expect(task).toBeFocused();
+      await page.keyboard.press('Tab');
       await page.keyboard.press('Tab');
       await cloud.press('Enter');
       await expect(page.getByRole('menu', { name: 'Run this task on' })).toBeVisible();
@@ -367,5 +375,97 @@ for (const theme of ['light', 'dark'] as const) {
       expect(boundary.writes).toEqual([]);
       expect(boundary.errors).toEqual([]);
     });
+  }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    for (const firstTask of ['absent', 'queued'] as const) {
+      test(`LOCAL starting Agent title agrees across crew sidebar and detail at ${width}px ${theme} (${firstTask} first task)`, async ({
+        page,
+        baseURL,
+      }) => {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+        const boundary = new LocalStartup();
+        const setTitle = (title?: string) => {
+          boundary.agent = {
+            ...boundary.agent,
+            status: 'starting',
+            title,
+            first_message:
+              firstTask === 'queued'
+                ? { purpose: 'task', state: 'queued', queued_at: localTime }
+                : undefined,
+          };
+          boundary.workspace = {
+            ...boundary.workspace,
+            agents: boundary.workspace.agents.map((agent) => ({
+              ...agent,
+              status: 'starting',
+              task_status: 'unknown',
+              title,
+            })),
+          };
+        };
+        setTitle();
+        await boundary.route(page, baseURL!);
+        await page.goto('/agent-manager');
+
+        async function expectCrewAndSidebar(title: string) {
+          const crew = page.getByRole('region', { name: 'Your crew' });
+          const card = crew.getByRole('button', { name: `${title}, Preparing`, exact: true });
+          await expect(card).toBeVisible();
+          await expect(card.locator('strong')).toHaveText(title);
+          const show = page.getByRole('button', { name: 'Show navigation', exact: true });
+          if (await show.isVisible()) await show.click();
+          const tasks = page.getByRole('button', { name: 'Tasks', exact: true });
+          await tasks.click();
+          const row = page
+            .getByRole('treeitem')
+            .filter({ has: page.getByRole('link', { name: new RegExp('^' + title) }) });
+          await expect(row).toContainText('Preparing');
+          await expect(row.locator('.tree-row__name')).toHaveText(title);
+          const agentLink = row.getByRole('link', { name: new RegExp('^' + title) });
+          await expect(agentLink).toHaveAttribute('href', `/agents/${boundary.agent.id}`);
+          return { card, agentLink };
+        }
+
+        async function expectDetail(title: string) {
+          await expect(page).toHaveURL(new RegExp(`/agents/${boundary.agent.id}$`));
+          const region = page.getByRole('region', { name: 'Task preparation' });
+          if (firstTask === 'queued') {
+            await expect(region).toBeVisible();
+            await expect(
+              region.getByRole('heading', { name: title, level: 1, exact: true }),
+            ).toBeVisible();
+          } else {
+            await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+          }
+          await expect(page).toHaveTitle(`${title} · CMA`);
+        }
+
+        for (const title of ['Untitled task', 'Review release notes']) {
+          setTitle(title === 'Untitled task' ? undefined : title);
+          await page.goto('/agent-manager');
+          const { card } = await expectCrewAndSidebar(title);
+          if (width === 390)
+            await page.getByRole('button', { name: 'Hide navigation', exact: true }).click();
+          await card.click();
+          await expectDetail(title);
+          await page.reload();
+          await expectDetail(title);
+
+          await page.goto('/agent-manager');
+          const { agentLink } = await expectCrewAndSidebar(title);
+          await agentLink.click();
+          await expectDetail(title);
+        }
+        expect(boundary.writes).toEqual([]);
+        expect(boundary.errors).toEqual([]);
+        expect(boundary.unexpected).toEqual([]);
+      });
+    }
   }
 }

@@ -1,8 +1,9 @@
 use super::*;
 use layer3_adapter::agent_sandbox::{
-    NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup, NativePoolControl,
+    NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup, NativePoolControl, NativePoolDrain,
     NativePoolPodPolicy,
 };
+use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
@@ -10,6 +11,7 @@ use std::sync::{
 
 pub(crate) fn target() -> PoolTarget {
     let spec = NativePoolSpec {
+        cold_canary: false,
         image: RuntimeImage {
             uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
             labels: BTreeMap::from([
@@ -36,6 +38,8 @@ pub(crate) fn target() -> PoolTarget {
     PoolTarget {
         id: "wp_test".into(),
         activated_at: None,
+        agent_plan_activated_at: None,
+        machine_plan_activated_at: None,
         machine: false,
         retiring: false,
         retired: false,
@@ -63,7 +67,9 @@ pub(crate) fn target() -> PoolTarget {
         binding: None,
         target_replicas: 3,
         applied_revision: 0,
+        operator_resize: None,
         error: None,
+        reconciliation_failure: None,
         lease: Some("lease".into()),
         lease_until: mongodb::bson::DateTime::from_millis(i64::MAX),
         reconcile_after: mongodb::bson::DateTime::from_millis(0),
@@ -80,19 +86,35 @@ struct Memory {
 }
 #[async_trait]
 impl PoolTargetStore for Memory {
-    async fn retirement_drain_homes(
+    async fn scan_retirement_drain(
         &self,
         _: &PoolTarget,
         _: &str,
-    ) -> Result<Option<Vec<layer3_adapter::HomeVolumeAttachment>>, WarmPoolError> {
+    ) -> Result<RetirementScan, WarmPoolError> {
         self.calls.lock().unwrap().push("drain-scan".into());
-        Ok((!self
+        if self
             .drain_block
             .lock()
             .unwrap()
             .pop_front()
-            .unwrap_or(false))
-        .then_some(vec![]))
+            .unwrap_or(false)
+        {
+            Ok(RetirementScan::Blocked(PoolFailure::retirement(
+                "retained_allocation",
+                "A saved allocation still depends on the pool.",
+            )))
+        } else {
+            let definitions_removable = !self
+                .retirement_block
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(false);
+            Ok(RetirementScan::Ready {
+                drain: NativePoolDrain::default(),
+                definitions_removable,
+            })
+        }
     }
     async fn retirement_homes(
         &self,
@@ -215,7 +237,7 @@ impl NativePoolControl for Provider {
     async fn drain_pool(
         &self,
         binding: &NativePoolBinding,
-        _: &[layer3_adapter::HomeVolumeAttachment],
+        _: &NativePoolDrain,
     ) -> layer3_adapter::Result<()> {
         self.calls.lock().unwrap().push("prove-drain".into());
         self.resize(binding, 0).await.map(|_| ())
@@ -457,38 +479,21 @@ fn ordinary_and_inventory_only_users_cannot_manage_pools() {
 #[path = "mongo_tests.rs"]
 mod mongo;
 
-#[test]
-fn deployment_owned_image_admits_native_cold_and_warm_contracts() {
-    let original = target().plan.spec;
-    let image = deployment_image(original.image.uri.clone());
-    layer3_adapter::runtime_bootstrap::admit_pool_image(&image).unwrap();
-    let mut cold = original.clone();
-    cold.image = image.clone();
-    cold.home.mode = layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2;
-    cold.home.template_name.clear();
-    cold.home.template_generation.clear();
-    cold.validate().unwrap();
-    assert_eq!(image.uri, original.image.uri);
-    assert_eq!(
-        image.labels[layer3_adapter::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL],
-        "2"
-    );
-    // Historical pool metadata remains valid without the v2 capability.
-    cold.home.mode = layer3_adapter::HomeVolumeMode::NativeVctEmptyV1;
-    cold.image = original.image;
-    cold.validate().unwrap();
-    let deployment = layer3_adapter::hosted::HostedDeployment {
-        image,
-        ..Default::default()
-    };
-    deployment.contract().unwrap();
-}
+#[path = "image_contract_tests.rs"]
+mod image_contract_tests;
 
 #[path = "resize_tests.rs"]
 mod resize;
+pub(super) use resize::PoolBackend;
 
 #[path = "retirement_tests.rs"]
 mod retirement_tests;
 
 #[path = "startup_tests.rs"]
-mod startup_tests;
+pub(crate) mod startup_tests;
+
+#[path = "runtime_pointer_tests.rs"]
+pub(crate) mod runtime_pointer;
+
+#[path = "reconcile_tests.rs"]
+mod reconcile_tests;

@@ -118,8 +118,7 @@ async fn native_lark_multiple_images_keep_order_custody_edits_and_callback_repla
                         .relay
                         .with_native_lark_multi_image_controls(false)
                         .with_native_lark_media_controls(false)
-                        .with_native_lark_controls(false, false)
-                        .with_native_lark_outbound_media(false);
+                        .with_native_lark_controls(false, false);
                     let before = api.calls.lock().unwrap().len();
                     // No image add/replace/remove request is accepted as an edit.
                     assert_eq!(
@@ -254,7 +253,7 @@ async fn native_lark_multiple_images_validate_all_sources_and_gates_before_any_p
         match case {
             0 => sender.relay = sender.relay.with_native_lark_multi_image_controls(false),
             1 => sender.relay = sender.relay.with_native_lark_media_controls(false),
-            2 => sender.relay = sender.relay.with_native_lark_outbound_media(false),
+            2 => sender.relay.native_lark_receipts = None,
             3 => {
                 request.native_attachments[3].source = NativeMediaSource::Base64 {
                     data: STANDARD.encode(b"invalid image"),

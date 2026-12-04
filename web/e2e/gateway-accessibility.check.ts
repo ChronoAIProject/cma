@@ -1,4 +1,6 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
+import axe from 'axe-core';
+import { sectionDialog, strictBrowserTest } from './gateway-section-dialog.fixture';
 import type { Bot } from '../src/api-client';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
 import {
@@ -7,67 +9,9 @@ import {
   gatewaySession,
   teamChannel,
 } from '../build/fixtures/eventGateway';
-import { activityPage } from './redesign-channel.fixture';
 
 const owner = '00000000-0000-4000-8000-000000000383';
 const createdAt = '2026-11-07T00:30:12.123456789Z';
-
-async function sectionDialog(page: Page, baseURL: string, theme: 'light' | 'dark') {
-  const boundary = new LocalStartup();
-  const name = 'Team updates with a long channel title and retained delivery information';
-  await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
-  await boundary.route(page, baseURL);
-  await page.route(`${baseURL}/auth/session`, (route) => route.fulfill({ json: cmaSession }));
-  await page.route(`${baseURL}/api/event-gateway/**`, (route) => {
-    const request = route.request();
-    const { pathname } = new URL(request.url());
-    if (request.method() === 'GET') {
-      if (pathname.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
-      if (pathname.endsWith('/v1/channels'))
-        return route.fulfill({
-          json: {
-            items: [
-              {
-                ...teamChannel,
-                definition: {
-                  ...teamChannel.definition,
-                  name,
-                  routing: {
-                    ...teamChannel.definition.routing,
-                    default_consumer: { name: 'assistant', label: name },
-                  },
-                },
-              },
-            ],
-            next_cursor: null,
-          },
-        });
-      if (pathname.endsWith('/v1/channel-capabilities'))
-        return route.fulfill({ json: channelCapabilities });
-      if (pathname.endsWith('/v1/connections')) return route.fulfill({ json: { items: [] } });
-      if (pathname.endsWith('/activity/stream'))
-        return route.fulfill({
-          contentType: 'text/event-stream',
-          body: `event: activity\ndata: ${JSON.stringify(activityPage())}\n\n`,
-        });
-    }
-    boundary.unexpected.push(`${request.method()} ${pathname}`);
-    return route.abort();
-  });
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/event-gateway');
-  await page.getByRole('treeitem', { name: new RegExp(`^${name}`) }).click();
-  const opener = page
-    .getByRole('region', { name: 'Delivery map' })
-    .getByRole('button', { name: new RegExp(`^Channel: ${name}`) });
-  await opener.click();
-  const dialog = page.getByRole('dialog', { name: 'Channel settings', exact: true });
-  await expect(dialog).toBeVisible();
-  const longTitleOpener = page
-    .getByRole('region', { name: 'Delivery map' })
-    .getByRole('button', { name: `Consumer: ${name} (cma_codex)`, exact: true });
-  return { boundary, dialog, opener, longTitleOpener, name };
-}
 
 for (const theme of ['light', 'dark'] as const) {
   for (const size of [
@@ -78,112 +22,114 @@ for (const theme of ['light', 'dark'] as const) {
     { width: 320, height: 720, label: 'phone320', motion: 'reduce' },
     { width: 720, height: 450, label: '200-percent-reflow', motion: 'reduce' },
   ] as const) {
-    test(`LOCAL sections Modal ${theme} ${size.label} keeps readable content and keyboard access`, async ({
-      page,
-      baseURL,
-    }, info) => {
-      await page.emulateMedia({ reducedMotion: size.motion });
-      const { boundary, dialog, opener, longTitleOpener, name } = await sectionDialog(
-        page,
-        baseURL!,
-        theme,
-      );
-      expect(await page.locator('body').getAttribute('data-ds-dark-theme')).toBe(
-        theme === 'dark' ? '' : null,
-      );
-      await page.setViewportSize({ width: size.width, height: size.height });
-      const expectedWidth = size.width <= 720 ? size.width - 32 : Math.min(960, size.width * 0.6);
-      const expectedHeight = size.width <= 720 ? size.height - 32 : size.height * 0.6;
-      await expect
-        .poll(async () => (await dialog.boundingBox())!.width)
-        .toBeCloseTo(expectedWidth, 0);
-      await expect
-        .poll(async () => (await dialog.boundingBox())!.height)
-        .toBeCloseTo(expectedHeight, 0);
-      const close = dialog.getByRole('button', { name: 'Close', exact: true });
-      await close.focus();
-      await page.keyboard.press('Shift+Tab');
-      expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(
-        true,
-      );
-      await page.keyboard.press('Tab');
-      await expect(close).toBeFocused();
-      await expect(close).toBeInViewport({ ratio: 1 });
-      expect(await close.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe(
-        'none',
-      );
-      const title = dialog.locator('.modal__title');
-      expect(await title.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
-        true,
-      );
-      const titleBox = (await title.boundingBox())!;
-      const closeBox = (await close.boundingBox())!;
-      expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(closeBox.x);
-      expect(closeBox.width).toBeGreaterThanOrEqual(32);
-      await page.screenshot({
-        path: info.outputPath('sections-header.png'),
-        animations: 'disabled',
-      });
-
-      const navigation = dialog.getByRole('navigation', { name: 'Configuration sections' });
-      const activity = navigation.getByRole('button', { name: 'Activity', exact: true });
-      await activity.focus();
-      await expect(activity).toBeInViewport({ ratio: 1 });
-      if (size.width <= 720)
-        expect((await activity.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      await page.keyboard.press('Enter');
-      const receipt = dialog.getByText('No recipient delivery receipt recorded.', { exact: true });
-      await receipt.scrollIntoViewIfNeeded();
-      await expect(receipt).toBeInViewport({ ratio: 1 });
-      await expect(close).toBeInViewport({ ratio: 1 });
-      const inspector = dialog.locator('.channel-inspector');
-      expect(await inspector.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-      expect(
-        await inspector.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
-      ).toBe(true);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-      expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).toBe('hidden');
-      await page.screenshot({
-        path: info.outputPath('sections-receipt.png'),
-        animations: 'disabled',
-      });
-      await page.keyboard.press('Escape');
-      await expect(dialog).toBeHidden();
-      await expect(opener).toBeFocused();
-      await longTitleOpener.click();
-      const longDialog = page.getByRole('dialog', { name, exact: true });
-      const longTitle = longDialog.locator('.modal__title');
-      const longClose = longDialog.getByRole('button', { name: 'Close', exact: true });
-      await expect(longDialog).toBeVisible();
-      expect(
-        await longTitle.evaluate((element) => element.scrollWidth <= element.clientWidth),
-      ).toBe(true);
-      expect((await longClose.boundingBox())!.width).toBeGreaterThanOrEqual(32);
-      await expect(longClose).toBeInViewport({ ratio: 1 });
-      await page.screenshot({
-        path: info.outputPath('sections-long-title.png'),
-        animations: 'disabled',
-      });
-      await longClose.click();
-      await expect(longDialog).toBeHidden();
-      await expect(longTitleOpener).toBeFocused();
-      expect(boundary.unexpected).toEqual([]);
-      expect(boundary.writes).toEqual([]);
-      expect(boundary.errors).toEqual([]);
-      await info.attach('sections-layout.json', {
-        body: JSON.stringify({
+    strictBrowserTest(
+      `LOCAL sections Modal ${theme} ${size.label} keeps readable content and keyboard access`,
+      async ({ page, baseURL }, info) => {
+        await page.emulateMedia({ reducedMotion: size.motion });
+        const { boundary, dialog, opener, longTitleOpener, name } = await sectionDialog(
+          page,
+          baseURL!,
           theme,
-          ...size,
-          expectedWidth,
-          expectedHeight,
-          synthetic: true,
-          nativeZoom: false,
-        }),
-        contentType: 'application/json',
-      });
-    });
+        );
+        expect(await page.locator('body').getAttribute('data-ds-dark-theme')).toBe(
+          theme === 'dark' ? '' : null,
+        );
+        await page.setViewportSize({ width: size.width, height: size.height });
+        const expectedWidth = size.width <= 720 ? size.width - 32 : Math.min(960, size.width * 0.6);
+        const expectedHeight = size.width <= 720 ? size.height - 32 : size.height * 0.6;
+        await expect
+          .poll(async () => (await dialog.boundingBox())!.width)
+          .toBeCloseTo(expectedWidth, 0);
+        await expect
+          .poll(async () => (await dialog.boundingBox())!.height)
+          .toBeCloseTo(expectedHeight, 0);
+        const close = dialog.getByRole('button', { name: 'Close', exact: true });
+        await close.focus();
+        await page.keyboard.press('Shift+Tab');
+        expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(
+          true,
+        );
+        await page.keyboard.press('Tab');
+        await expect(close).toBeFocused();
+        await expect(close).toBeInViewport({ ratio: 1 });
+        expect(await close.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe(
+          'none',
+        );
+        const title = dialog.locator('.modal__title');
+        expect(await title.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+          true,
+        );
+        const titleBox = (await title.boundingBox())!;
+        const closeBox = (await close.boundingBox())!;
+        expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(closeBox.x);
+        expect(closeBox.width).toBeGreaterThanOrEqual(32);
+        await page.screenshot({
+          path: info.outputPath('sections-header.png'),
+          animations: 'disabled',
+        });
+
+        const navigation = dialog.getByRole('navigation', { name: 'Configuration sections' });
+        const activity = navigation.getByRole('button', { name: 'Activity', exact: true });
+        await activity.focus();
+        await expect(activity).toBeInViewport({ ratio: 1 });
+        if (size.width <= 720)
+          expect((await activity.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await page.keyboard.press('Enter');
+        const receipt = dialog.getByText('No recipient delivery receipt recorded.', {
+          exact: true,
+        });
+        await receipt.scrollIntoViewIfNeeded();
+        await expect(receipt).toBeInViewport({ ratio: 1 });
+        await expect(close).toBeInViewport({ ratio: 1 });
+        const inspector = dialog.locator('.channel-inspector');
+        expect(await inspector.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+        expect(
+          await inspector.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
+        ).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).toBe('hidden');
+        await page.screenshot({
+          path: info.outputPath('sections-receipt.png'),
+          animations: 'disabled',
+        });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+        await expect(opener).toBeFocused();
+        await longTitleOpener.click();
+        const longDialog = page.getByRole('dialog', { name, exact: true });
+        const longTitle = longDialog.locator('.modal__title');
+        const longClose = longDialog.getByRole('button', { name: 'Close', exact: true });
+        await expect(longDialog).toBeVisible();
+        expect(
+          await longTitle.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        ).toBe(true);
+        expect((await longClose.boundingBox())!.width).toBeGreaterThanOrEqual(32);
+        await expect(longClose).toBeInViewport({ ratio: 1 });
+        await page.screenshot({
+          path: info.outputPath('sections-long-title.png'),
+          animations: 'disabled',
+        });
+        await longClose.click();
+        await expect(longDialog).toBeHidden();
+        await expect(longTitleOpener).toBeFocused();
+        expect(boundary.unexpected).toEqual([]);
+        expect(boundary.writes).toEqual([]);
+        expect(boundary.errors).toEqual([]);
+        await info.attach('sections-layout.json', {
+          body: JSON.stringify({
+            theme,
+            ...size,
+            expectedWidth,
+            expectedHeight,
+            synthetic: true,
+            nativeZoom: false,
+          }),
+          contentType: 'application/json',
+        });
+      },
+    );
   }
 }
 
@@ -247,25 +193,41 @@ test('LOCAL a terminal gateway refusal stops automatic session reads until sign-
 });
 
 async function conciseRow(row: Locator, label: string, date: string) {
-  await expect(row).toHaveAccessibleName(`${label} , Created ${date}`);
-  await expect(row.getByRole('button')).toHaveAccessibleName(`${label} , Created ${date}`);
-  await expect(row.locator('time')).toHaveText(date);
-  await expect(row.locator('time')).toHaveAttribute('datetime', createdAt);
-  await expect(row.locator('.sr-only')).toHaveText(`, Created ${date}`);
-  await expect(row.locator('.tree-row__age')).toHaveAttribute('title', `Created ${date}`);
+  await expect(row).toHaveAccessibleName(`${label} ${date}`);
+  await expect(row).toHaveAccessibleDescription(`Created ${date}`);
+  await expect(row.getByRole('button')).toHaveAccessibleName(`${label} ${date}`);
+  await expect(row.getByRole('button')).toHaveAccessibleDescription(`Created ${date}`);
+  const age = row.locator('.tree-row__age');
+  await expect(age).toHaveText(date);
+  await expect(age).not.toHaveAttribute('aria-hidden', 'true');
+  await expect(age).toHaveAttribute('title', `Created ${date}`);
+  if (date === 'Not reported') await expect(row.locator('time')).toHaveCount(0);
+  else {
+    await expect(row.locator('time')).toHaveText(date);
+    await expect(row.locator('time')).toHaveAttribute('datetime', createdAt);
+  }
   const nameSources = await row.evaluate((element) =>
     [element, ...element.querySelectorAll('*')]
-      .map((node) => [
+      .flatMap((node) => [
         node.getAttribute('aria-label'),
+        node.getAttribute('aria-description'),
         node.getAttribute('title'),
         node.textContent,
       ])
-      .flat()
       .join(' '),
   );
   expect(nameSources).not.toContain(owner);
   expect(nameSources).not.toContain(createdAt);
   expect(nameSources).not.toContain('By ');
+}
+
+async function expectLabelInName(tree: Locator) {
+  const violations = await tree.evaluate(async (root) => {
+    const engine = (window as unknown as { axe: typeof axe }).axe;
+    const result = await engine.run(root, { runOnly: ['label-content-name-mismatch'] });
+    return result.violations.flatMap(({ nodes }) => nodes.map(({ target }) => target));
+  });
+  expect(violations).toEqual([]);
 }
 
 for (const settings of [
@@ -338,14 +300,18 @@ for (const settings of [
       const rows = tree.getByRole('treeitem');
       await expect(rows).toHaveCount(4);
       for (let index = 0; index < 2; index++)
-        await conciseRow(rows.nth(index), 'Updates', settings.date);
+        await conciseRow(rows.nth(index), `Updates · Channel ${index + 1}`, settings.date);
       for (let index = 2; index < 4; index++) {
-        await expect(rows.nth(index)).toHaveAccessibleName(
-          `${index === 2 ? 'invalid' : 'missing'} date , Created Not reported`,
+        await conciseRow(
+          rows.nth(index),
+          `${index === 2 ? 'invalid' : 'missing'} date`,
+          'Not reported',
         );
-        await expect(rows.nth(index).locator('time')).toHaveCount(0);
       }
+      await page.addScriptTag({ content: axe.source });
       await rows.nth(0).focus();
+      await conciseRow(rows.nth(0), 'Updates · Channel 1', settings.date);
+      await expectLabelInName(tree);
       await page.keyboard.press('ArrowDown');
       await expect(rows.nth(1)).toBeFocused();
       await page.keyboard.press('Enter');
@@ -378,15 +344,20 @@ for (const settings of [
       for (let index = 0; index < 2; index++)
         await conciseRow(consumerRows.nth(index), 'Research assistant', settings.date);
       await consumerRows.nth(0).focus();
+      await conciseRow(consumerRows.nth(0), 'Research assistant', settings.date);
+      await expectLabelInName(page.getByRole('tree', { name: 'Consumers', exact: true }));
       await page.keyboard.press('ArrowDown');
       await expect(consumerRows.nth(1)).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page).toHaveURL(/\/bots\/consumer-second$/);
       await expect(consumerRows.nth(1)).toHaveAttribute('aria-selected', 'true');
-      await expect(
-        page.getByRole('heading', { name: 'Research assistant', exact: true }),
-      ).toBeVisible();
+      const consumerHeading = page.getByRole('heading', {
+        name: 'Research assistant',
+        exact: true,
+      });
+      await expect(consumerHeading).toBeFocused();
       await expect(page.getByText('Active', { exact: true })).toBeVisible();
+      await consumerRows.nth(1).focus();
       await page.keyboard.press('ArrowUp');
       await expect(consumerRows.nth(0)).toBeFocused();
       await page.keyboard.press('Enter');
@@ -421,3 +392,53 @@ for (const settings of [
     });
   });
 }
+
+test('LOCAL New channel announces the route and restores keyboard focus on Cancel', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route(`${baseURL}/auth/session`, (route) => route.fulfill({ json: cmaSession }));
+  await page.route(`${baseURL}/api/event-gateway/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+    if (pathname.endsWith('/v1/channel-capabilities'))
+      return route.fulfill({ json: channelCapabilities });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('/event-gateway');
+  for (const width of [1440, 519]) {
+    await page.setViewportSize({ width, height: 812 });
+    const create = page
+      .getByRole('region', { name: 'Channel workspace' })
+      .getByRole('button', { name: 'New channel' });
+    await create.focus();
+    await page.keyboard.press('Enter');
+    const heading = page.getByRole('heading', { name: 'New channel' });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+    await expect
+      .poll(() => heading.evaluate((el) => getComputedStyle(el).boxShadow))
+      .not.toBe('none');
+    const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await cancel.focus();
+    await page.keyboard.press('Enter');
+    await expect(create).toBeFocused();
+  }
+  const openNavigation = page.getByRole('button', { name: 'Show navigation', exact: true });
+  await openNavigation.click();
+  const drawerCreate = page
+    .getByRole('complementary', { name: 'Application navigation' })
+    .getByRole('button', { name: 'New channel', exact: true });
+  await drawerCreate.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'New channel' })).toBeFocused();
+  await expect(openNavigation).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(
+    page
+      .getByRole('region', { name: 'Channel workspace' })
+      .getByRole('button', { name: 'New channel' }),
+  ).toBeFocused();
+});

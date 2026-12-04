@@ -1,3 +1,4 @@
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::agent_io::{
     AdmittedTargetedControl, CommandLedgerError, TargetedControlInspection,
     TargetedControlReservation,
@@ -12,6 +13,27 @@ use crate::store::sandbox_mongo::{
 
 mod apply;
 mod fences;
+
+pub(super) async fn read_receipt(
+    store: &MongoSandboxStore,
+    scope: &str,
+    key_sha256: &str,
+) -> Result<Option<AdmittedTargetedControl>, CommandLedgerError> {
+    use mongodb::bson::doc;
+
+    let Some(document) = store
+        .agent_commands
+        .find_one(doc! { "scope": scope, "key_sha256": key_sha256 })
+        .await
+        .map_err(|_| CommandLedgerError::Unavailable)?
+    else {
+        return Ok(None);
+    };
+    let record = super::records::read(&document)?;
+    let binding = apply::binding(&document)?.ok_or(CommandLedgerError::Corrupt)?;
+    binding.validate(&record)?;
+    Ok(Some(AdmittedTargetedControl { record, binding }))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -41,7 +63,9 @@ pub(super) async fn run(
     let mode = if create { Mode::Reserve } else { Mode::Lookup };
     Ok(match execute(store, request, mode).await? {
         TargetedControlInspection::Existing(existing) => Some(*existing),
-        TargetedControlInspection::Missing | TargetedControlInspection::NotAdmitted => None,
+        TargetedControlInspection::Missing
+        | TargetedControlInspection::MissingAfterOutputAdvance
+        | TargetedControlInspection::NotAdmitted => None,
     })
 }
 
@@ -93,12 +117,12 @@ async fn execute(
         let result = match apply::apply(store, &request, mode, &mut session).await {
             Ok(result) => result,
             Err(ApplyError::Domain(error)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 record_outcome("other_refused", attempt);
                 return Err(error);
             }
             Err(ApplyError::Driver(error)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 if is_transient(&error) || is_duplicate_key(&error) {
                     tracing::warn!(
                         agent_id = %request.command.envelope.agent_id,
@@ -116,7 +140,7 @@ async fn execute(
             }
         };
         if let Err(error) = request.command.require_current_authority() {
-            let _ = session.abort_transaction().await;
+            let _ = session.abort_guarded().await;
             record_outcome("other_refused", attempt);
             return Err(error);
         }
@@ -124,9 +148,9 @@ async fn execute(
             CommitOutcome::Committed => {
                 let outcome = match &result {
                     TargetedControlInspection::NotAdmitted => "not_admitted",
-                    TargetedControlInspection::Existing(_) | TargetedControlInspection::Missing => {
-                        "committed"
-                    }
+                    TargetedControlInspection::Existing(_)
+                    | TargetedControlInspection::Missing
+                    | TargetedControlInspection::MissingAfterOutputAdvance => "committed",
                 };
                 record_outcome(outcome, attempt);
                 return Ok(result);
@@ -150,7 +174,10 @@ async fn execute(
         "response control transaction retries exhausted"
     );
     record_outcome("conflict_exhausted", attempt);
-    Err(CommandLedgerError::Conflict)
+    // A busy store leaves the exact intent recoverable. Only an expired
+    // authority deadline or a domain refusal should become a conflict.
+    request.command.require_current_authority()?;
+    Err(CommandLedgerError::ControlBusy)
 }
 
 fn record_outcome(outcome: &'static str, attempts: u32) {

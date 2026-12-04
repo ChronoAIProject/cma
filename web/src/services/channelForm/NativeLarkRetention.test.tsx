@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type EditorSection } from '../ChannelEditor';
 import { ChannelMap } from '../ChannelMap';
@@ -90,16 +90,18 @@ it('creates an exact separate app without submitting hidden relay credentials', 
   enter('Provider agent key', 'provider-private');
   enter('NyxID channel key', 'hidden-relay-private');
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: /^Direct Lark \/ Feishu app/ }));
+  fireEvent.click(screen.getByRole('option', { name: /^Direct Lark \/ Feishu app/ }));
   enter('App ID', identity.app_id);
   enter('Tenant key', identity.tenant_key);
   enter('Bot open ID', identity.bot_open_id);
   fireEvent.click(screen.getByRole('checkbox', { name: /This is a separate app/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Add Allowed sender IDs' }));
   enter('Allowed sender IDs 1', 'ou_allowed_human');
+  enter('Model', 'gpt-fixture');
   enterBundle();
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
-  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  const create = screen.getByRole('button', { name: 'Create channel' });
+  await act(async () => fireEvent.click(create));
+  expect(fetcher).toHaveBeenCalledOnce();
   const body = JSON.parse(fetcher.mock.calls[0]![1].body);
   expect(body.sources).toEqual([{ ...source, identity: { ...identity, region: 'lark' } }]);
   expect(body.credentials).toEqual({ agent_key: 'provider-private', native_lark: bundle });
@@ -126,30 +128,31 @@ it.each(['lark', 'feishu'])(
         ],
       },
     };
-    render(
-      <>
-        <ChannelMap
-          channel={current}
-          selection={{ kind: 'producer', index: 0 }}
-          onSelect={vi.fn()}
-          inspectorId="lark-inspector"
-        />
-        <NodeInspector
-          channel={current}
-          selection={{ kind: 'producer', index: 0 }}
-          id="lark-inspector"
-        >
-          <span>Settings</span>
-        </NodeInspector>
-      </>,
+    const view = render(
+      <ChannelMap
+        channel={current}
+        selection={{ kind: 'producer', index: 0 }}
+        onSelect={vi.fn()}
+        inspectorId="lark-inspector"
+      />,
     );
     const direct = await screen.findByRole('button', {
-      name: `Producer: ${platform} (Direct ${platform} app)`,
+      name: new RegExp(`^Producer: ${platform}, Direct ${platform} app,`),
     });
     expect(direct.querySelector(`[data-identity="${region}"] svg`)).not.toBeNull();
     expect(
-      screen.getByRole('button', { name: `Producer: ${platform} (NyxID relay)` }),
+      screen.getByRole('button', { name: new RegExp(`^Producer: ${platform}, NyxID relay,`) }),
     ).toBeVisible();
+    // The inspector is modal and hides the map from the accessibility tree.
+    view.rerender(
+      <NodeInspector
+        channel={current}
+        selection={{ kind: 'producer', index: 0 }}
+        id="lark-inspector"
+      >
+        <span>Settings</span>
+      </NodeInspector>,
+    );
     const inspector = screen.getByRole('region', { name: platform });
     expect(within(inspector).getByText(identity.tenant_key)).toBeVisible();
     expect(

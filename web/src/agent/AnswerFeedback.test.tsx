@@ -78,10 +78,16 @@ function answer(content = 'The final answer is ready.') {
   return within(screen.getByText(content).closest('article')!);
 }
 
+async function closeFeedbackDialog() {
+  const dialog = await screen.findByRole('dialog', { name: 'Reasons for improvement' });
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 it.each(['active', 'failed', 'interrupted'])(
-  'withholds feedback for a %s turn while preserving copy',
+  'withholds feedback for a %s turn and offers copy only after terminal',
   (type) => {
     vi.stubGlobal('fetch', async () => Response.json({ items: [], next: null }));
     render(
@@ -92,9 +98,11 @@ it.each(['active', 'failed', 'interrupted'])(
         },
       }),
     );
-    for (const vote of screen.getAllByRole('button', { name: 'Helpful' }))
+    for (const vote of screen.queryAllByRole('button', { name: 'Helpful' }))
       expect(vote).toBeDisabled();
-    expect(answer().getByRole('button', { name: 'Copy content' })).toBeEnabled();
+    const copy = answer().queryByRole('button', { name: 'Copy content' });
+    if (type === 'active') expect(copy).not.toBeInTheDocument();
+    else expect(copy).toBeEnabled();
   },
 );
 
@@ -243,6 +251,7 @@ it.each(['available', 'rejecting writes'])(
       expect(answer().getByRole('button', { name: 'Needs improvement' })).toBeEnabled(),
     );
     await userEvent.click(answer().getByRole('button', { name: 'Needs improvement' }));
+    await closeFeedbackDialog();
     expect(await screen.findByRole('button', { name: 'Retry vote' })).toBeEnabled();
     view.unmount();
     render(draw({ viewer: storageMode }));
@@ -254,6 +263,7 @@ it.each(['available', 'rejecting writes'])(
     expect(answer().getByRole('button', { name: 'Helpful' })).toBeDisabled();
     available = true;
     await userEvent.click(retry);
+    await closeFeedbackDialog();
     await waitFor(() =>
       expect(answer().getByRole('button', { name: 'Needs improvement' })).toHaveAttribute(
         'aria-pressed',
@@ -272,6 +282,8 @@ it('offers visible read recovery and restores the saved choice before allowing e
   );
   render(draw());
   const retry = await screen.findByRole('button', { name: 'Retry feedback' });
+  expect(screen.getAllByRole('button', { name: 'Retry feedback' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Retry message feedback' })).toBeNull();
   expect(answer().getByRole('button', { name: 'Helpful' })).toBeDisabled();
   unavailable = false;
   await userEvent.click(retry);
@@ -319,6 +331,7 @@ it('announces confirmed helpful, changed and removed votes without accepting a s
       await userEvent.click(answer().getByRole('button', { name: 'Needs improvement' }));
       await userEvent.click(screen.getByRole('button', { name: 'Remove vote' }));
     } else await userEvent.click(answer().getByRole('button', { name: label }));
+    if (label === 'Needs improvement') await closeFeedbackDialog();
     expect(answer().getByRole('status', { name: 'Vote status' })).toHaveTextContent('Saving vote');
     expect(answer().getByRole('button', { name: 'Helpful' })).toBeDisabled();
     expect(answer().getByRole('button', { name: 'Needs improvement' })).toBeDisabled();
@@ -413,8 +426,8 @@ it('waits for the durable successful turn outcome before offering feedback on li
     },
   ];
   const view = render(draw({ snapshot, events }));
-  for (const vote of screen.getAllByRole('button', { name: 'Helpful' }))
-    expect(vote).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Helpful' })).not.toBeInTheDocument();
+  expect(answer().queryByRole('group', { name: 'Message actions' })).not.toBeInTheDocument();
   view.rerender(
     draw({
       snapshot,

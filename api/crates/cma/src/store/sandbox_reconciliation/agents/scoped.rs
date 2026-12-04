@@ -1,7 +1,7 @@
 //! Scoped segmented Agent publication, composed by the owning transaction root.
 use layer2_core::sandbox::{
     store::{SandboxRuntimeLossAgentMutation, SandboxRuntimeLossRequest, SandboxStoreError},
-    Agent, AgentLogEntry,
+    Agent, AgentLogEntry, Sandbox,
 };
 use mongodb::bson::doc;
 
@@ -29,6 +29,7 @@ pub(in crate::store::sandbox_reconciliation) struct PublishedAgent {
 /// part of the Agent publication can be moved to a separate transaction.
 pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
     store: &MongoSandboxStore,
+    sandbox: &Sandbox,
     current: &Agent,
     source: &CapturedLog,
     change: Option<&SandboxRuntimeLossAgentMutation>,
@@ -38,7 +39,7 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
     if source.agent() != current {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    let filter = fence_filter_scoped(store, current, scope).await?;
+    let mut filter = fence_filter_scoped(store, current, scope).await?;
     let Some(change) = change else {
         let result = scope
             .update_one(
@@ -58,6 +59,28 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
         });
     };
     let batch = materialize_logs(change, &request.observed_at)?;
+    let settlement = super::restart::prepare_retired_runtime_scoped(
+        store,
+        sandbox,
+        current,
+        change,
+        request,
+        &mut filter,
+        scope,
+    )
+    .await?;
+    let (next_agent, extra_fields, unset) = match settlement {
+        Some(settlement) => (
+            settlement.agent,
+            Some(settlement.fields),
+            Some(settlement.unset),
+        ),
+        None => (change.agent.clone(), None, None),
+    };
+    let mut fields = agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
+    if let Some(extra_fields) = extra_fields {
+        fields.extend(extra_fields);
+    }
     let operation = PublicationIdentity {
         key: format!(
             "runtime-loss:{}:{}:{}",
@@ -86,20 +109,32 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
         PublicationInput {
             operation: &operation,
             current,
-            next: &change.agent,
+            next: &next_agent,
             logs: &batch,
             capacity: AppendCapacity::StopOrFailure,
-            result_digest: publication::result_digest(&(&change.agent, &batch))
+            result_digest: publication::result_digest(&(&next_agent, &batch))
                 .map_err(ApplyError::Domain)?,
         },
-        AggregateUpdate {
-            filter,
-            fields: agent_replacement_fields(&change.agent).map_err(ApplyError::Domain)?,
-        },
+        AggregateUpdate { filter, fields },
     )
     .await?;
+    if let Some(unset) = unset {
+        let updated = scope
+            .update_one(
+                &store.agents,
+                doc! {"_id": current.id.as_str(), "revision": crate::store::sandbox_mongo::signed(
+                    next_agent.revision, "retired restart revision",
+                ).map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?},
+                doc! {"$unset": unset},
+            )
+            .await
+            .map_err(ApplyError::Driver)?;
+        if updated.matched_count != 1 {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
+    }
     Ok(PublishedAgent {
-        agent: change.agent.clone(),
+        agent: next_agent,
         logs: batch,
         recorded: Some(recorded),
     })

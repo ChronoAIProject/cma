@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
+import { enterChannelField } from './fields.test-support';
 import { customAttachmentDescription, customExecutionRequest } from './customExecution';
-import { channelDraft, channelRequest, defaultSource } from './model';
+import { channelDraft, newChannelDraft, channelRequest, defaultSource } from './model';
 
 const ready: RelayDiscovery = {
   status: 'ready',
@@ -18,7 +19,7 @@ const ready: RelayDiscovery = {
     platforms: [],
   },
 };
-const draft = { ...channelDraft(undefined, 'owner'), sources: [defaultSource('custom')] };
+const draft = { ...newChannelDraft('owner'), sources: [defaultSource('custom')] };
 afterEach(() => vi.unstubAllGlobals());
 
 it('opts eligible new Custom channels in without changing unsupported or non-Custom creates', () => {
@@ -61,18 +62,14 @@ it('waits for discovery, submits the automatic choice, and retains exact uncerta
     </RelayCapabilitiesContext>
   );
   const rendered = render(view({ status: 'loading' }));
-  fireEvent.change(screen.getByLabelText('Channel name'), { target: { value: 'Custom events' } });
-  fireEvent.change(screen.getByLabelText('Provider agent key'), {
-    target: { value: 'test-only-key' },
-  });
+  enterChannelField('Channel name', 'Custom events');
+  enterChannelField('Provider agent key', 'test-only-key');
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Custom event' }));
-  fireEvent.change(screen.getByLabelText('HMAC key ID'), { target: { value: 'test-key-id' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Custom event' }));
+  enterChannelField('HMAC key ID', 'test-key-id');
   fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));
-  fireEvent.change(screen.getByLabelText('HMAC 1 key ID'), { target: { value: 'test-key-id' } });
-  fireEvent.change(screen.getByLabelText('HMAC 1 secret'), {
-    target: { value: btoa('synthetic signing material') },
-  });
+  enterChannelField('HMAC 1 key ID', 'test-key-id');
+  enterChannelField('HMAC 1 secret', btoa('synthetic signing material'));
   expect(screen.getByRole('button', { name: 'Checking support…' })).toBeDisabled();
   expect(screen.queryByRole('checkbox', { name: /reliable delivery/i })).not.toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
@@ -83,14 +80,17 @@ it('waits for discovery, submits the automatic choice, and retains exact uncerta
   expect(retry).toHaveBeenCalledOnce();
   expect(fetcher).not.toHaveBeenCalled();
   rendered.rerender(view(ready));
-  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
-  await screen.findByText('Unknown result');
+  enterChannelField('Model', 'gpt-fixture');
+  const create = screen.getByRole('button', { name: 'Create channel' });
+  await act(async () => fireEvent.click(create));
+  expect(screen.getByText('Unknown result')).toBeVisible();
   expect(JSON.parse(fetcher.mock.calls[0]![1].body)).toMatchObject({
     durable_custom_execution: true,
   });
   rendered.rerender(view({ status: 'legacy' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Retry same request' }));
-  await waitFor(() => expect(done).toHaveBeenCalledOnce());
+  const retrySave = screen.getByRole('button', { name: 'Retry same request' });
+  await act(async () => fireEvent.click(retrySave));
+  expect(done).toHaveBeenCalledOnce();
   expect(fetcher.mock.calls[1]![1].body).toBe(fetcher.mock.calls[0]![1].body);
   expect(fetcher.mock.calls[1]![1].headers).toEqual(fetcher.mock.calls[0]![1].headers);
 });

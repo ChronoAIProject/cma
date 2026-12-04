@@ -12,14 +12,13 @@
   display: inline-flex;
 }
 
-.menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 100;
+.menu-popover {
+  z-index: 1100;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+  /* Anchor coordinates must not change the size React Aria is observing. */
+  width: max-content;
   min-width: 218px;
   max-width: 360px;
   max-height: calc(100vh - 24px);
@@ -34,23 +33,19 @@
   --cma-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
-/*
- * Portalled: fixed in the viewport with coordinates supplied inline, so the
- * in-place offsets above do not apply. It layers above the modal, because a
- * trigger inside a dialog still expects its menu on top of it.
- */
-.menu--portal {
-  position: fixed;
-  top: auto;
-  left: auto;
-  z-index: 1100;
+.menu-popover[data-match-anchor] {
+  min-width: max(218px, var(--trigger-width, 0px));
 }
 
-.menu[aria-label='More Agent actions'] {
+.react-aria-Menu {
+  outline: none;
+}
+
+.menu-popover:has(.react-aria-Menu[aria-label='More Agent actions']) {
   max-width: min(360px, calc(100vw - 24px));
 }
 
-.menu__item {
+.react-aria-MenuItem {
   display: flex;
   box-sizing: border-box;
   gap: 8px;
@@ -73,24 +68,24 @@
 }
 
 /* Hover is neutral (§12.3, §29): lime is kept for selection, live state, focus and data. */
-.menu__item:hover:not([aria-disabled='true']) {
+.react-aria-MenuItem[data-hovered]:not([data-disabled]) {
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.menu__item:focus-visible {
+.react-aria-MenuItem[data-focus-visible] {
   outline: none;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
   box-shadow: var(--focus-ring);
 }
 
-.menu__item[aria-disabled='true'] {
+.react-aria-MenuItem[data-disabled] {
   opacity: 0.4;
   cursor: not-allowed;
 }
 
-.menu--dense .menu__item {
+.menu--dense .react-aria-MenuItem {
   padding-block: 5px;
 }
 
@@ -116,7 +111,12 @@
   white-space: nowrap;
 }
 
-.menu__item[data-has-reason] .menu__itemlabel {
+.react-aria-Menu[aria-label='Model'] .menu__itemlabel {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.react-aria-MenuItem[data-has-reason] .menu__itemlabel {
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -127,11 +127,11 @@
   font: var(--dsw-font-xs-13);
 }
 
-.menu__item[data-has-reason][aria-disabled='true'] {
+.react-aria-MenuItem[data-has-reason][data-disabled] {
   opacity: 1;
 }
 
-.menu__item[aria-disabled='true'] .menu__labeltext {
+.react-aria-MenuItem[data-disabled] .menu__labeltext {
   opacity: 0.4;
 }
 
@@ -153,8 +153,8 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-.menu__item--danger:hover:not([aria-disabled='true']),
-.menu__item--danger:focus-visible {
+.menu__item--danger[data-hovered]:not([data-disabled]),
+.menu__item--danger[data-focus-visible] {
   color: var(--dsw-alias-state-error-primary);
   background: var(--dsw-alias-interactive-bg-hover-danger);
 }
@@ -166,48 +166,74 @@
   line-height: 16px;
 }
 
-.menu__separator {
+.react-aria-Menu .react-aria-Separator {
   height: 1px;
   margin: 4px 2px;
   background: var(--dsw-alias-border-l1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .menu__item {
+  .react-aria-MenuItem {
     transition: none;
   }
 }
 
 .menu__choice-group {
+  display: grid;
+  grid-template-columns: 6px repeat(3, minmax(0, 1fr)) 6px;
+  column-gap: 4px;
   padding-bottom: 4px;
 }
 
-.menu__choices {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-  margin: 0 6px;
-  /* Concentric with its 6px choices: 4px padding plus 6px inside makes the 10px track. */
-  padding: 4px;
+.menu__choice-group > .menu__label {
+  grid-area: 1 / 1 / 2 / -1;
+}
+
+.menu__choice-group::before {
+  content: '';
+  grid-area: 2 / 1 / 3 / -1;
+  margin-inline: 6px;
+  /* The track surrounds the choices with the same 4px inset as the main menu. */
   background: var(--dsw-alias-bg-layer-1);
   border-radius: 10px;
 }
 
 .menu__choice {
+  z-index: 0;
+  grid-row: 2;
   justify-content: center;
   min-width: 0;
+  margin-block: 4px;
   padding: 6px 8px;
   border-radius: 6px;
+  text-align: center;
 }
 
-.menu__choice[aria-checked='true'] {
+.menu__choice-group > :nth-child(1 of .menu__choice) {
+  grid-column-start: 2;
+}
+
+.menu__choice-group > :nth-child(2 of .menu__choice) {
+  grid-column-start: 3;
+}
+
+.menu__choice-group > :nth-child(3 of .menu__choice) {
+  grid-column-start: 4;
+}
+
+.menu__choice .menu__itemlabel {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.menu__choice[data-selected] {
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
   background: var(--dsw-specific-sidebar-nav-item-active);
 }
 
 /* Run location and independent computer choices share the same menu mechanics. */
-.menu[data-presentation='run-target'] {
+.menu-popover[data-presentation='run-target'] {
   width: 320px;
   min-width: 0;
   max-width: calc(100vw - 32px);
@@ -215,18 +241,18 @@
   border-radius: 18px;
   background: var(--dsw-specific-task-menu);
 }
-.menu[data-presentation='run-target'] .menu__label {
+.menu-popover[data-presentation='run-target'] .menu__label {
   color: var(--dsw-specific-task-weak);
   font-size: 12.5px;
   line-height: 20px;
 }
-.menu[data-presentation='run-target'] .menu__item {
+.menu-popover[data-presentation='run-target'] .react-aria-MenuItem {
   min-height: 44px;
   gap: 12px;
   padding: 8px;
   color: var(--dsw-specific-task-primary);
 }
-.menu[data-presentation='run-target'] .menu__icon {
+.menu-popover[data-presentation='run-target'] .menu__icon {
   display: grid;
   place-items: center;
   width: 32px;
@@ -234,11 +260,27 @@
   border-radius: 8px;
   border: 1px solid var(--dsw-specific-task-panel-border);
 }
-.menu[data-presentation='run-target'] .menu__reason {
+.menu-popover[data-presentation='run-target'] .menu__reason {
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
 }
-.menu[data-presentation='run-target'] .menu__check {
+.menu-popover[data-presentation='run-target'] .menu__check {
   color: var(--dsw-specific-task-accent);
+}
+
+.menu-popover[data-entering] {
+  animation: overlay-enter var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+
+.menu-popover[data-exiting]:not([data-unopened]) {
+  animation: overlay-exit var(--ds-transition-duration) var(--ds-ease-in-out);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-popover[data-entering],
+  .menu-popover[data-exiting]:not([data-unopened]) {
+    animation: none;
+  }
 }

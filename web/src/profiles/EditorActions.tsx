@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useState } from 'react';
 import { Button } from '../ui/Button';
@@ -49,27 +50,30 @@ export function EditorActions({
         ) : null}
       </Presence>
       <Presence>
-        {failure === undefined ? null : (
-          <div className="profile-editor__notice" role={failure.conflict ? 'status' : 'alert'}>
+        {failure === undefined ? null : failure.conflict ? (
+          <AsyncStatus live="polite" className="profile-editor__notice">
             <p>{failure.message}</p>
-            {failure.conflict ? (
-              <div className="profile-editor__actions">
-                <Button
-                  type="button"
-                  disabled={pending !== undefined || readingCurrent}
-                  onClick={() => void onLoadCurrent()}
-                >
-                  Load current
-                </Button>
-                <Button
-                  type="button"
-                  disabled={pending !== undefined || readingCurrent}
-                  onClick={() => void onRetry()}
-                >
-                  Retry save
-                </Button>
-              </div>
-            ) : failure.uncertain ? (
+            <div className="profile-editor__actions">
+              <Button
+                type="button"
+                disabled={pending !== undefined || readingCurrent}
+                onClick={() => void onLoadCurrent()}
+              >
+                Load current
+              </Button>
+              <Button
+                type="button"
+                disabled={pending !== undefined || readingCurrent}
+                onClick={() => void onRetry()}
+              >
+                Retry save
+              </Button>
+            </div>
+          </AsyncStatus>
+        ) : (
+          <div className="profile-editor__notice" role="alert">
+            <p>{failure.message}</p>
+            {failure.uncertain ? (
               <Button type="button" disabled={pending !== undefined} onClick={() => void onRetry()}>
                 Retry
               </Button>
@@ -77,7 +81,13 @@ export function EditorActions({
           </div>
         )}
       </Presence>
-      <Presence>{success === undefined ? null : <p role="status">{success}</p>}</Presence>
+      <Presence>
+        {success === undefined ? null : (
+          <AsyncStatus as="p" live="polite">
+            {success}
+          </AsyncStatus>
+        )}
+      </Presence>
       <footer className="profile-editor__actions">
         <Button type="submit" variant="primary" disabled={locked || failure?.conflict || saved}>
           {pending === 'save' ? 'Saving' : 'Save draft'}

@@ -1,11 +1,15 @@
 //! Commit one fenced Sandbox state transition with its ledger event.
 use super::*;
+use crate::store::retirement_stop_wake;
 use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox};
 
 pub(super) async fn apply(
     store: &MongoSandboxStore,
     session: &mut mongodb::ClientSession,
-    command_revival: Option<&CommandRevivalAuthorization>,
+    revival: (
+        Option<&CommandRevivalAuthorization>,
+        Option<&layer3_adapter::ReleasedRuntime>,
+    ),
     expected_revision: u64,
     sandbox: &Sandbox,
     event_at: &str,
@@ -42,7 +46,9 @@ pub(super) async fn apply(
         }));
     };
     let current = read_sandbox(&aggregate).map_err(ApplyError::Domain)?;
-    if current.revision != expected_revision {
+    if current.revision != expected_revision
+        || current.lifecycle.runtime_image_origin != sandbox.lifecycle.runtime_image_origin
+    {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     crate::store::native_retirement_action::preserve_custody(&aggregate, &current, sandbox)
@@ -51,8 +57,16 @@ pub(super) async fn apply(
         .validate_retirement_archive_successor(sandbox)
         .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
     channel_reuse::require(store, &current, sandbox, session).await?;
+    if revival.0.is_none() && current.runtime_update_request() != sandbox.runtime_update_request() {
+        if let (Some(release), Some(lane)) = (revival.1, current.managed_runtime_lane()) {
+            store
+                .fence_released_admission(release, lane, session)
+                .await
+                .map_err(ApplyError::Domain)?;
+        }
+    }
     let revival_receipt =
-        command_revival::fence(store, session, command_revival, sandbox, event_at, event).await?;
+        command_revival::fence(store, session, revival, sandbox, event_at, event).await?;
     current
         .validate_service_access_transaction(sandbox, event, event_at)
         .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
@@ -81,6 +95,18 @@ pub(super) async fn apply(
     let seq = previous
         .checked_add(1)
         .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+    let activation = crate::store::fresh_machine_origin::activate(
+        store, &current, sandbox, event, event_at, session,
+    )
+    .await?;
+    let sandbox = activation.as_ref().unwrap_or(sandbox);
+    let retirement_due =
+        retirement_stop_wake::retry_due(store, &aggregate, &current, sandbox, event, event_at);
+    let mut adjusted = std::borrow::Cow::Borrowed(sandbox);
+    if let Some(wake) = &retirement_due {
+        wake.apply(adjusted.to_mut());
+    }
+    let sandbox = adjusted.as_ref();
     let mut fields = sandbox_replacement_fields(sandbox).map_err(ApplyError::Domain)?;
     let (origin_type, origin_launch_id, origin_operation_id) =
         sandbox_origin_fields(sandbox).map_err(ApplyError::Domain)?;
@@ -90,6 +116,13 @@ pub(super) async fn apply(
             .map_err(SandboxStoreError::Corrupt)
             .map_err(ApplyError::Domain)?,
     );
+    let mut update = crate::store::work_lease_update::replacement(fields);
+    if aggregate.contains_key(retirement_stop_wake::LEASE_WAKE)
+        && current.work.lease.as_ref().map(|lease| lease.fence)
+            != sandbox.work.lease.as_ref().map(|lease| lease.fence)
+    {
+        update.push(doc! { "$unset": retirement_stop_wake::LEASE_WAKE });
+    }
     let advanced = store
         .sandboxes
         .update_one(
@@ -111,7 +144,7 @@ pub(super) async fn apply(
                 )
                 .map_err(ApplyError::Domain)?,
             ),
-            crate::store::work_lease_update::replacement(fields),
+            update,
         )
         .session(&mut *session)
         .await
@@ -119,6 +152,10 @@ pub(super) async fn apply(
     if advanced.matched_count != 1 {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
+    super::missing_runtime_stop_wake::after_resume(
+        store, session, &current, sandbox, event_at, event,
+    )
+    .await?;
     let event = SandboxEvent {
         sandbox_id: sandbox.id.clone(),
         seq,
@@ -133,5 +170,10 @@ pub(super) async fn apply(
         .map_err(classify_sequence_write)?;
     crate::store::sandbox_usage::lifecycle_event(store, session, &event, Some(expected_revision))
         .await?;
-    Ok(Receipt::SaveSandbox(event, revival_receipt))
+    Ok(Receipt::SaveSandbox(
+        event,
+        revival_receipt,
+        activation.is_some(),
+        retirement_due.map(Box::new),
+    ))
 }

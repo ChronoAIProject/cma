@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { UsageAllocationOverview } from './UsageAllocationOverview';
@@ -36,7 +37,9 @@ for (const projected of [0, 7200]) {
       expect(card('Reported allocation').getAllByRole('definition')[0]).toHaveTextContent(
         '41.5 core-h',
       );
-      expect(card('Known gaps').getAllByRole('definition')[0]).toHaveTextContent(missing);
+      expect(card('Known gaps across Sandboxes').getAllByRole('definition')[0]).toHaveTextContent(
+        missing,
+      );
       expect(card('Projected tail').getAllByRole('definition')[0]).toHaveTextContent(
         projected ? '2.0 h' : '0.0 h',
       );
@@ -59,7 +62,7 @@ for (const projected of [0, 7200]) {
 it('keeps absent allocation unavailable instead of manufacturing a zero or verified history', () => {
   render(<UsageAllocationOverview value={null} />);
   expect(screen.getByRole('heading')).toHaveTextContent('History coverage unavailable');
-  for (const label of ['Reported allocation', 'Known gaps', 'Projected tail'])
+  for (const label of ['Reported allocation', 'Known gaps across Sandboxes', 'Projected tail'])
     expect(card(label).getAllByRole('definition')[0]).toHaveTextContent(/^Unavailable$/);
   expect(screen.queryByText(/0\.0|None confirmed|Coverage verified/)).not.toBeInTheDocument();
 });

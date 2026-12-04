@@ -36,11 +36,29 @@ it('keeps usage in the settings tooltip and accessible description without a com
   });
   render(
     <CmaClientProvider client={client}>
-      <SessionSettings usage={AGENT_USAGE} agentId="agt_1" active runtimeReady busy={false} />
+      <SessionSettings
+        usage={{
+          ...AGENT_USAGE,
+          inputTokens: 186070,
+          outputTokens: 555,
+          contextUsed: 21264,
+          contextWindow: 258400,
+          currentTurn: { turnSequence: 3, inputTokens: 63218, outputTokens: 256 },
+        }}
+        agentId="agt_1"
+        active
+        runtimeReady
+      />
     </CmaClientProvider>,
   );
   const chip = await screen.findByRole('button', { name: /^Agent settings:/ });
-  expect(chip).toHaveAttribute('title', expect.stringContaining('Context:'));
-  expect(chip).toHaveAccessibleDescription(expect.stringContaining('120 input'));
+  const description =
+    'Context: 21,264 / 258,400 (8%). Latest context usage reported by the model provider. ' +
+    'Total tokens: 186,625 (186,070 input · 555 output). ' +
+    'Input and output reported across all model calls for this Agent. Each call may include earlier context again. ' +
+    'This turn: 63,218 input · 256 output. Usage from the model calls in this turn. ' +
+    'Provider-reported input may include cache reads. Cache breakdown and billed usage are unavailable here.';
+  expect(chip).toHaveAttribute('title', expect.stringContaining(description));
+  expect(chip).toHaveAccessibleDescription(description);
   expect(screen.queryByRole('button', { name: 'Context usage' })).toBeNull();
 });

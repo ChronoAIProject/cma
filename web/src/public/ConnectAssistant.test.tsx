@@ -17,6 +17,37 @@ const service = {
 } as const;
 
 describe('connection assistant', () => {
+  it('opens one popup and submits one command while connection creation is pending', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const client = publicClient();
+    let reject!: (cause: unknown) => void;
+    vi.mocked(client.requests.createConnection).mockReturnValueOnce(
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+    );
+    render(
+      <ConnectAssistant
+        client={client}
+        requestId={PUBLIC_RECORD.id}
+        service={service}
+        onSatisfied={vi.fn()}
+        onRecheck={vi.fn()}
+      />,
+    );
+    const connect = screen.getByRole('button', { name: 'Connect' });
+    act(() => {
+      connect.click();
+      connect.click();
+    });
+    expect(open).toHaveBeenCalledOnce();
+    expect(client.requests.createConnection).toHaveBeenCalledOnce();
+    expect(connect).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Verify' })).toBeDisabled();
+    await act(async () => reject(new Error('Synthetic connection failure')));
+    expect(connect).toBeEnabled();
+  });
+
   it.each(['transport', 'idempotency_in_flight', 'idempotency_recovery_required'])(
     'preserves the connection body and key after uncertain creation %s',
     async (code) => {
@@ -61,7 +92,11 @@ describe('connection assistant', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     await act(async () => undefined);
     expect(sessionStorage.getItem(`cma:connection-return:${PUBLIC_RECORD.id}:code`)).toBe(
-      JSON.stringify({ handoff_id: 'handoff-one', expires_at: '2026-09-06T00:10:00Z' }),
+      JSON.stringify({
+        handoff_id: 'handoff-one',
+        expires_at: '2026-09-06T00:10:00Z',
+        scope: { owner: null, signOutNotice: null },
+      }),
     );
     view.unmount();
     render(<ConnectAssistant {...props} />);

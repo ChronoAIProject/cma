@@ -127,7 +127,10 @@ impl RetainedRuntimeInspector {
         let evidence = if reopening {
             recovery.inspect_idle_reopen(&history_request).await
         } else {
-            recovery.inspect_recovery(&history_request).await
+            recovery
+                .inspect_recovery(&history_request)
+                .await
+                .map_err(AdapterError::from)
         };
         // A refused history response is not allowed to conceal native drift.
         let after = self

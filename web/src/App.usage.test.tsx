@@ -6,8 +6,11 @@ import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
 import { createMockAuthProvider } from './auth/mock';
 import { agentClient } from './test/agent';
+import { renderAgentRoute } from './test/renderAgentRoute';
 import { metricsClient, reportFixture } from './usage/metrics/testFixtures';
 import './test/connectedAccounts';
+// These assertions exercise navigation and retention, with the real Usage view loaded.
+import './usage/UsageDialog';
 
 vi.mock('./usage/metrics/MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
 afterEach(() => window.history.replaceState(null, '', '/'));
@@ -41,17 +44,19 @@ it.each([false, true])(
         agents: { list: vi.fn(), read: vi.fn() },
       },
     });
-    render(
-      <AuthContextProvider
-        provider={createMockAuthProvider({
-          initiallyAuthenticated: true,
-          capabilities: ['use_own_sandboxes', 'read_all_sandboxes'],
-        })}
-      >
-        <CmaClientProvider client={{ ...client, ...{ adminUsageMetrics: adminMetrics } }}>
-          <App />
-        </CmaClientProvider>
-      </AuthContextProvider>,
+    await renderAgentRoute(() =>
+      render(
+        <AuthContextProvider
+          provider={createMockAuthProvider({
+            initiallyAuthenticated: true,
+            capabilities: ['use_own_sandboxes', 'read_all_sandboxes'],
+          })}
+        >
+          <CmaClientProvider client={{ ...client, ...{ adminUsageMetrics: adminMetrics } }}>
+            <App />
+          </CmaClientProvider>
+        </AuthContextProvider>,
+      ),
     );
     const editor = await screen.findByRole('textbox', { name: 'Message' });
     const settings = await screen.findByRole('button', { name: /^Agent settings:/ });
@@ -63,7 +68,9 @@ it.each([false, true])(
     fireEvent.change(editor, { target: { value: 'Preserve this unsent draft' } });
     const trigger = screen.getByRole('button', { name: /Account menu for/ });
     await actor.click(trigger);
-    await actor.click(screen.getByRole('menuitem', { name: 'Usage' }));
+    await act(async () => {
+      await actor.click(screen.getByRole('menuitem', { name: 'Usage' }));
+    });
     const dialog = await screen.findByRole('dialog', { name: 'Your usage' });
     expect(window.location.pathname).toBe('/usage');
     const saved = window.history.state;
@@ -92,6 +99,16 @@ it.each([false, true])(
     }
     expect(metrics.create).toHaveBeenCalledTimes(1);
     expect(editor).toBeInTheDocument();
+    const sandboxRow = within(dialog).getByRole('button', { name: 'Research Sandbox' });
+    await actor.click(sandboxRow);
+    await within(dialog).findByRole('region', { name: 'Sandbox usage details' });
+    await actor.keyboard('{Escape}');
+    expect(
+      within(dialog).queryByRole('region', { name: 'Sandbox usage details' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Your usage' })).toBeVisible();
+    expect(window.location.pathname).toBe('/usage');
+    expect(sandboxRow).toHaveFocus();
     await actor.keyboard('{Escape}');
     await waitFor(() => expect(window.location.pathname).toBe('/agents/agt_1'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

@@ -18,6 +18,22 @@ def metadata(root):
     return {'workspace_root': str(root / 'api'), 'workspace_members': sorted(names), 'packages': packages}
 
 
+def eg_crate_metadata(root, name):
+    data = metadata(root)
+    for package, dependencies in ((name, ('cma-service-auth', 'cma-service-migrations')),
+                                  ('cma-service-migrations', ())):
+        data['packages'].append({
+            'id': package, 'name': package,
+            'manifest_path': str(root / 'api/crates' / package / 'Cargo.toml'),
+            'dependencies': [
+                {'name': target, 'path': str(root / 'api/crates' / target), 'kind': None}
+                for target in dependencies
+            ],
+        })
+        data['workspace_members'].append(package)
+    return data
+
+
 class PolicyTests(unittest.TestCase):
     def setUp(self):
         self.root = Path('/synthetic')
@@ -38,6 +54,152 @@ class PolicyTests(unittest.TestCase):
         result = select(['api/crates/cmaeg/src/lib.rs'], self.graph)
         self.assertTrue(result['am'] and result['eg'])
 
+    def test_eg_subcrates_do_not_leak_into_am_ownership(self):
+        data = metadata(self.root)
+        for name in ('cmaeg-subcrate', 'cmaeg-test-helper', 'cma-shared-util'):
+            directory = self.root / 'api/crates' / name
+            data['packages'].append({
+                'id': name, 'name': name,
+                'manifest_path': str(directory / 'Cargo.toml'), 'dependencies': [],
+            })
+            data['workspace_members'].append(name)
+        edges = {
+            'cma': [('cma-shared-util', None)],
+            'cmaeg': [('cmaeg-subcrate', None), ('cmaeg-test-helper', 'dev'),
+                      ('cma-shared-util', None)],
+            'cmaeg-subcrate': [('cmaeg-core', None)],
+        }
+        for package in data['packages']:
+            package['dependencies'].extend(
+                {'name': target, 'path': str(self.root / 'api/crates' / target), 'kind': kind}
+                for target, kind in edges.get(package['name'], [])
+            )
+        ws = Workspace(data, self.root)
+
+        for name in ('cmaeg-subcrate', 'cmaeg-test-helper'):
+            with self.subTest(package=name):
+                self.assertNotIn(name, ws.owned['am'])
+                self.assertIn(name, ws.owned['eg'])
+        self.assertIn('cma-shared-util', ws.owned['am'])
+        self.assertIn('cma-shared-util', ws.owned['eg'])
+        self.assertEqual(ws.owned['am'] | ws.owned['eg'], ws.names)
+
+        result = select(['api/crates/cma/src/lib.rs'], ws)
+        self.assertIs(result['am'], True)
+        self.assertIs(result['eg'], False)
+        self.assertNotIn('cmaeg-subcrate', result['am_packages'])
+        self.assertNotIn('cmaeg-test-helper', result['am_packages'])
+
+        result = select(['api/crates/cmaeg-subcrate/src/lib.rs'], ws)
+        self.assertIs(result['eg'], True)
+        self.assertIn('cmaeg-subcrate', result['eg_packages'])
+        self.assertIs(result['am'], True)
+        self.assertNotIn('cmaeg-subcrate', result['am_packages'])
+
+    def test_eg_extraction_crates_are_owned_without_binary_dependency(self):
+        for name in ('cmaeg-storage', 'cmaeg-discord'):
+            with self.subTest(package=name):
+                ws = Workspace(eg_crate_metadata(self.root, name), self.root)
+                self.assertEqual(ws.owned['am'], self.graph.owned['am'])
+                self.assertEqual(ws.owned['eg'], self.graph.owned['eg'] |
+                                 {name, 'cma-service-migrations'})
+                result = select([f'api/crates/{name}/src/lib.rs'], ws)
+                self.assertTrue(result['eg'])
+                self.assertFalse(result['am'] or result['web'])
+                self.assertEqual(result['affected'], [name])
+                self.assertEqual(result['am_packages'], [])
+                self.assertEqual(result['eg_packages'], sorted(ws.owned['eg']))
+
+    def test_eg_extraction_crates_block_am_dependency_traversal(self):
+        for name in ('cmaeg-storage', 'cmaeg-discord'):
+            for owner in ('cma', 'layer3-adapter'):
+                for kind in (None, 'dev', 'build'):
+                    with self.subTest(package=name, owner=owner, kind=kind):
+                        data = eg_crate_metadata(self.root, name)
+                        next(p for p in data['packages'] if p['name'] == owner)['dependencies'].append({
+                            'name': name, 'path': str(self.root / 'api/crates' / name),
+                            'kind': kind, 'rename': 'gateway_component',
+                            'target': 'cfg(unix)', 'optional': True,
+                        })
+                        ws = Workspace(data, self.root)
+                        self.assertEqual(ws.owned['am'], self.graph.owned['am'])
+                        self.assertEqual(ws.owned['eg'], self.graph.owned['eg'] |
+                                         {name, 'cma-service-migrations'})
+                        self.assertIn(name, ws.dependencies[owner])
+                        self.assertIn(owner, ws.reverse[name])
+                        result = select([f'api/crates/{name}/src/lib.rs'], ws)
+                        self.assertTrue(result['am'] and result['eg'])
+                        self.assertFalse(result['web'])
+                        self.assertIn('cma', result['affected'])
+                        self.assertEqual(result['am_packages'], sorted(ws.owned['am']))
+                        self.assertEqual(result['eg_packages'], sorted(ws.owned['eg'] |
+                                         (set(result['affected']) & SHARED)))
+
+    def test_eg_extraction_packages_preserve_binary_reverse_dependencies(self):
+        for name in ('cmaeg-storage', 'cmaeg-discord'):
+            with self.subTest(package=name):
+                data = eg_crate_metadata(self.root, name)
+                next(p for p in data['packages'] if p['name'] == 'cmaeg')['dependencies'].append({
+                    'name': name, 'path': str(self.root / 'api/crates' / name), 'kind': None,
+                })
+                ws = Workspace(data, self.root)
+                for changed in (name, 'cma-service-auth', 'cma-service-migrations'):
+                    with self.subTest(changed=changed):
+                        result = select([f'api/crates/{changed}/src/lib.rs'], ws)
+                        self.assertTrue(result['am'] and result['eg'])
+                        self.assertFalse(result['web'])
+                        self.assertIn('cma', result['affected'])
+                        self.assertIn('cmaeg', result['affected'])
+                        self.assertEqual(result['am_packages'], sorted(self.graph.owned['am']))
+                        self.assertEqual(result['eg_packages'], sorted(self.graph.owned['eg'] |
+                                         {name, 'cma-service-migrations'}))
+                result = select(['api/crates/cma/src/lib.rs'], ws)
+                self.assertTrue(result['am'])
+                self.assertFalse(result['eg'] or result['web'])
+                self.assertEqual(result['am_packages'], sorted(self.graph.owned['am']))
+                self.assertEqual(result['eg_packages'], [])
+                result = select([], ws, force_all=True)
+                self.assertTrue(result['am'] and result['eg'] and result['web'])
+                self.assertEqual(result['am_packages'], sorted(self.graph.owned['am']))
+                self.assertEqual(result['eg_packages'], sorted(ws.owned['eg'] | SHARED))
+
+    def test_eg_extraction_dependencies_remain_shared_when_am_uses_them(self):
+        for name in ('cmaeg-storage', 'cmaeg-discord'):
+            with self.subTest(package=name):
+                data = eg_crate_metadata(self.root, name)
+                next(p for p in data['packages'] if p['name'] == 'cma')['dependencies'].append({
+                    'name': 'cma-service-migrations',
+                    'path': str(self.root / 'api/crates/cma-service-migrations'), 'kind': None,
+                })
+                ws = Workspace(data, self.root)
+                self.assertEqual(ws.owned['am'], self.graph.owned['am'] | {'cma-service-migrations'})
+                self.assertEqual(ws.owned['eg'], self.graph.owned['eg'] | {name, 'cma-service-migrations'})
+                result = select(['api/crates/cma-service-migrations/src/lib.rs'], ws)
+                self.assertTrue(result['am'] and result['eg'])
+                self.assertFalse(result['web'])
+                self.assertEqual(result['am_packages'], sorted(ws.owned['am']))
+                self.assertEqual(result['eg_packages'], sorted(ws.owned['eg']))
+
+    def test_web_sdk_changes_run_the_am_mongo_contract(self):
+        for path in ('web/src/api-client/responses-v2/recovery.ts',
+                     'web/src/api-client/responses-v2.ts', 'web/src/api-client/streaming.ts',
+                     'web/src/api-client/http.ts', 'web/src/api-client/http-problem.ts',
+                     'web/scripts/responses-mongo-replay.mjs'):
+            with self.subTest(path=path):
+                result = select([path], self.graph)
+                self.assertTrue(result['am'] and result['web'])
+                self.assertIn('cma', result['am_packages'])
+                self.assertFalse(result['eg'])
+
+    def test_conversation_store_modules_select_agent_manager(self):
+        for path in ('api/crates/cma/src/store/agent_conversation_store.rs',
+                     'api/crates/cma/src/store/agent_conversation_store/reconciliation.rs'):
+            with self.subTest(path=path):
+                result = select([path], self.graph)
+                self.assertTrue(result['am'])
+                self.assertIn('cma', result['am_packages'])
+                self.assertFalse(result['eg'] or result['web'])
+
     def test_shared_roots_and_full_suite(self):
         for name in SHARED:
             result = select([f'api/crates/{name}/src/lib.rs'], self.graph)
@@ -50,6 +212,17 @@ class PolicyTests(unittest.TestCase):
     def test_docs_assets_select_web_and_gateway(self):
         result = select(['api/crates/cmaeg/assets/docs/public/guide.md'], self.graph)
         self.assertTrue(result['web'] and result['eg'])
+
+    def test_screenshot_workflows_select_web_without_rust_tracks(self):
+        for path in ('.github/workflows/ci-web.yml', '.github/workflows/ci-web-screenshots.yml'):
+            with self.subTest(path=path):
+                result = select([path], self.graph)
+                self.assertTrue(result['web'] and result['repo'])
+                self.assertFalse(result['am'] or result['eg'])
+
+    def test_shared_screenshot_fixture_keeps_rust_coverage(self):
+        result = select(['api/crates/layer1-public/tests/fixtures/public-contract/agents.json'], self.graph)
+        self.assertTrue(result['web'] and result['am'] and result['eg'])
 
     def test_unknown_and_ci_paths_broaden_tests(self):
         for path in ['new-file', 'api/unknown/config', 'api/crates/new/src/lib.rs']:
@@ -65,6 +238,15 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             select(['../escape'], self.graph)
 
+    def test_key_provider_contract_paths_select_am(self):
+        for path in ['.github/scripts/work-recovery/provider-protocol.mjs',
+                     '.github/scripts/work-recovery/fixtures/mint-expiry.json',
+                     '.github/scripts/key-provider-contracts.py',
+                     '.github/scripts/key-provider-contracts.test.mjs',
+                     '.github/scripts/mongo-contract-exceptions.json']:
+            with self.subTest(path=path):
+                self.assertTrue(select([path], self.graph)['am'])
+
     def test_new_dependency_inherits_owner(self):
         data = metadata(self.root)
         data['packages'].append({'id': 'new', 'name': 'new', 'manifest_path': '/synthetic/api/crates/new/Cargo.toml', 'dependencies': []})
@@ -74,6 +256,22 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(result['am'])
         self.assertFalse(result['eg'])
         self.assertIn('new', result['am_packages'])
+
+    def test_journey_probe_is_owned_only_where_present(self):
+        name = 'cma-journey-probe'
+        self.assertNotIn(name, self.graph.owned['am'])
+
+        data = metadata(self.root)
+        directory = self.root / 'api/crates' / name
+        data['packages'].append({'id': name, 'name': name, 'manifest_path': str(directory / 'Cargo.toml'),
+                                 'dependencies': []})
+        data['workspace_members'].append(name)
+        head = Workspace(data, self.root)
+        result = select([f'api/crates/{name}/src/main.rs'], head)
+        self.assertTrue(result['am'])
+        self.assertFalse(result['eg'])
+        self.assertIn(name, result['am_packages'])
+        self.assertNotIn(name, head.production['cma'])
 
     def test_rust_commands_preserve_lock_and_partition(self):
         for action in ['lint', 'build', 'doc']:

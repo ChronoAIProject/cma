@@ -86,12 +86,12 @@ function parseDraft(raw: unknown, legacy = false): TaskDraft {
     machineIncluded: (value.machineIncluded as boolean | undefined) ?? false,
   };
 }
-function parseLegacy(raw: string): TaskDraft {
+export function parseLegacyTaskDraft(raw: string): TaskDraft {
   const value = object(JSON.parse(raw));
   if (value.version !== 1 && value.version !== 2) throw new Error('Unknown task draft');
   return parseDraft(value, value.version === 1);
 }
-function parseRecord(raw: string): DraftRecord {
+export function parseTaskDraftRecord(raw: string): DraftRecord {
   const value = object(JSON.parse(raw));
   if (
     value.version !== 3 ||
@@ -99,7 +99,7 @@ function parseRecord(raw: string): DraftRecord {
     !Array.isArray(value.recoverable)
   )
     throw new Error('Unknown task draft');
-  if (value.legacyObserved !== null) parseLegacy(value.legacyObserved);
+  if (value.legacyObserved !== null) parseLegacyTaskDraft(value.legacyObserved);
   const recoverable = value.recoverable.map((entry) => {
     const saved = object(entry);
     if (!validRevision(saved.id)) throw new Error('Invalid saved draft');
@@ -151,8 +151,9 @@ function keepRecovery(record: DraftRecord, draft: TaskDraft): DraftRecord {
 }
 function observeLegacy(record: DraftRecord, raw: string | null): DraftRecord {
   if (raw === record.legacyObserved) return record;
-  const draft = raw === null ? undefined : parseLegacy(raw);
-  const previous = record.legacyObserved === null ? undefined : parseLegacy(record.legacyObserved);
+  const draft = raw === null ? undefined : parseLegacyTaskDraft(raw);
+  const previous =
+    record.legacyObserved === null ? undefined : parseLegacyTaskDraft(record.legacyObserved);
   const next =
     draft && (!previous || !sameDraft(draft, previous)) ? keepRecovery(record, draft) : record;
   return { ...next, legacyObserved: raw };
@@ -200,11 +201,11 @@ export function openTaskDraftStore(owner?: string, workspaceId?: string, sandbox
     record =
       expected === null
         ? { draft: emptyTaskDraft, legacyObserved: null, recoverable: [] }
-        : parseRecord(expected);
+        : parseTaskDraftRecord(expected);
     try {
       const raw = sessionStorage.getItem(legacyKey);
       if (expected === null && raw !== null) {
-        record = { draft: parseLegacy(raw), legacyObserved: raw, recoverable: [] };
+        record = { draft: parseLegacyTaskDraft(raw), legacyObserved: raw, recoverable: [] };
         dirty = true;
       } else {
         const next = observeLegacy(record, raw);
@@ -247,6 +248,21 @@ export function openTaskDraftStore(owner?: string, workspaceId?: string, sandbox
       return dirty;
     },
     save: (draft: TaskDraft) => write({ ...record, draft }),
+    importText: (text: string, preserve: boolean) => {
+      if (sessionStorage.getItem(legacyKey) !== record.legacyObserved)
+        throw new Error('Another saved draft changed. Review it before importing this request.');
+      const next: DraftRecord = {
+        ...record,
+        draft: { ...emptyTaskDraft, text, revision: crypto.randomUUID() },
+        recoverable: preserve
+          ? [...record.recoverable, { id: crypto.randomUUID(), draft: record.draft }]
+          : record.recoverable,
+      };
+      const saved = write(next);
+      if (sessionStorage.getItem(key) !== expected)
+        throw new Error('The imported request could not be verified in browser storage.');
+      return saved;
+    },
     restore: (id: string, current: TaskDraft) => {
       const saved = record.recoverable.find((value) => value.id === id);
       if (!saved) throw new Error('Saved draft is unavailable');

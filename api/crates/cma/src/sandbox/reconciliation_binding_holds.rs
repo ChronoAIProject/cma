@@ -1,15 +1,23 @@
 //! Process-local scheduling only. Holds add protection; they never grant authority.
-use layer2_core::{sandbox::Sandbox, SandboxId};
+use layer2_core::{sandbox::Sandbox, SandboxId, SubjectId};
 use layer3_adapter::RuntimeObservation;
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Mutex,
-    time::Duration,
+    collections::{BTreeMap, BTreeSet, HashSet},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+    time::{Duration, SystemTime},
 };
 use tokio::time::Instant;
 
 #[derive(Default)]
-pub(super) struct BindingHolds(Mutex<BTreeMap<SandboxId, Hold>>);
+pub(super) struct BindingHolds {
+    holds: Mutex<BTreeMap<SandboxId, Hold>>,
+    metrics_enabled: AtomicBool,
+    runtime_policy: OnceLock<Arc<cma_runtime_policy::SnapshotCell>>,
+    diagnostics_enabled: AtomicBool,
+}
 
 struct Hold {
     attempts: u32,
@@ -17,7 +25,18 @@ struct Hold {
     reason: &'static str,
     ids: BTreeSet<String>,
     handles: BTreeSet<String>,
+    diagnostic: Option<Diagnostic>,
 }
+
+struct Diagnostic {
+    owner: Option<SubjectId>,
+    first_held_at: Option<SystemTime>,
+    retrying: bool,
+    adapter_unavailable: bool,
+}
+
+#[path = "reconciliation_binding_observation.rs"]
+mod observation;
 
 impl Hold {
     fn protect(&mut self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
@@ -43,9 +62,22 @@ impl Hold {
 }
 
 impl BindingHolds {
+    #[cfg(test)]
+    pub(super) fn set_metrics(&self, enabled: bool) {
+        self.metrics_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub(super) fn install_policy(&self, policy: Arc<cma_runtime_policy::SnapshotCell>) {
+        self.runtime_policy.get_or_init(|| policy);
+    }
+
+    pub(super) fn enable_diagnostics(&self) {
+        self.diagnostics_enabled.store(true, Ordering::Relaxed);
+    }
+
     /// Scheduling hint only: the same fresh authority checks still run on retry.
     pub(super) fn reserved_retry_due(&self, id: &SandboxId, bounded: bool) -> bool {
-        self.0.lock().unwrap().get(id).is_some_and(|hold| {
+        self.holds.lock().unwrap().get(id).is_some_and(|hold| {
             hold.attempts > 0
                 && Instant::now() >= hold.ready_at
                 && (matches!(hold.reason, "deadline" | "cancelled")
@@ -58,19 +90,34 @@ impl BindingHolds {
         sandbox: &Sandbox,
         inventory: &[RuntimeObservation],
     ) -> Option<BindingAttempt<'a>> {
-        let mut holds = self.0.lock().unwrap();
+        let mut holds = self.holds.lock().unwrap();
         let hold = holds.entry(sandbox.id.clone()).or_insert_with(|| Hold {
             attempts: 0,
             ready_at: Instant::now(),
             reason: "cancelled",
             ids: BTreeSet::new(),
             handles: BTreeSet::new(),
+            diagnostic: self
+                .diagnostics_enabled
+                .load(Ordering::Relaxed)
+                .then(|| Diagnostic {
+                    owner: (!sandbox.owner.as_str().is_empty()
+                        && sandbox.owner.as_str().len() <= 512
+                        && !sandbox.owner.as_str().chars().any(char::is_control))
+                    .then(|| sandbox.owner.clone()),
+                    first_held_at: None,
+                    retrying: false,
+                    adapter_unavailable: false,
+                }),
         });
         hold.protect(sandbox, inventory);
         if Instant::now() < hold.ready_at {
             return None;
         }
         hold.attempts = hold.attempts.saturating_add(1);
+        if let Some(diagnostic) = &mut hold.diagnostic {
+            diagnostic.retrying = true;
+        }
         Some(BindingAttempt {
             holds: self,
             id: sandbox.id.clone(),
@@ -81,34 +128,44 @@ impl BindingHolds {
     // Only a complete, validated global scan can retire an absent hold. Fresh
     // pool/owned/provider fences still decide every subsequent reclamation.
     pub(super) fn retain_authority(&self, authority: &BTreeMap<SandboxId, Sandbox>) {
-        self.0
+        self.holds
             .lock()
             .unwrap()
             .retain(|id, _| authority.contains_key(id));
     }
 
     pub(super) fn observe_inventory(&self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
-        if let Some(hold) = self.0.lock().unwrap().get_mut(&sandbox.id) {
+        if let Some(hold) = self.holds.lock().unwrap().get_mut(&sandbox.id) {
             hold.protect(sandbox, inventory);
         }
     }
 
     pub(super) fn contains(&self, id: &str) -> bool {
-        self.0
+        self.holds
             .lock()
             .unwrap()
             .values()
             .any(|hold| hold.ids.contains(id))
     }
 
+    pub(super) fn held_sandbox_ids(&self) -> HashSet<String> {
+        let holds = self.holds.lock().unwrap();
+        let mut ids = HashSet::with_capacity(holds.len());
+        for (id, hold) in holds.iter() {
+            ids.insert(id.to_string());
+            ids.extend(hold.ids.iter().cloned());
+        }
+        ids
+    }
+
     pub(super) fn protects_runtime(&self, runtime: &RuntimeObservation) -> bool {
-        self.0.lock().unwrap().values().any(|hold| {
+        self.holds.lock().unwrap().values().any(|hold| {
             hold.ids.contains(&runtime.sandbox_id) || hold.handles.contains(runtime.handle.as_str())
         })
     }
 
     pub(super) fn failed(&self, id: &SandboxId, reason: &'static str) {
-        let mut holds = self.0.lock().unwrap();
+        let mut holds = self.holds.lock().unwrap();
         let hold = holds
             .get_mut(id)
             .expect("attempt retains protection until success");
@@ -117,6 +174,10 @@ impl BindingHolds {
             .min(300);
         hold.ready_at = Instant::now() + Duration::from_secs(seconds);
         hold.reason = reason;
+        if let Some(diagnostic) = &mut hold.diagnostic {
+            diagnostic.first_held_at.get_or_insert_with(SystemTime::now);
+            diagnostic.retrying = false;
+        }
     }
 
     pub(super) fn report_on_drop(&self) -> ReportOnDrop<'_> {
@@ -124,7 +185,7 @@ impl BindingHolds {
     }
 
     fn report(&self) {
-        let holds = self.0.lock().unwrap();
+        let holds = self.holds.lock().unwrap();
         for reason in [
             "cancelled",
             "raced",
@@ -140,6 +201,23 @@ impl BindingHolds {
             }
         }
         tracing::info!(parent: None, held_bindings = holds.len(), "sandbox binding hold summary");
+        let enabled = self.runtime_policy.get().map_or_else(
+            || self.metrics_enabled.load(Ordering::Relaxed),
+            |policy| {
+                crate::runtime_policy::enabled(
+                    policy.as_ref(),
+                    cma_runtime_policy::RuntimeSwitchKey::SandboxBindingHoldMetrics,
+                )
+            },
+        );
+        metrics::gauge!("cma_sandbox_binding_holds_metrics_available").set(if enabled {
+            1.0
+        } else {
+            0.0
+        });
+        if enabled {
+            metrics::gauge!("cma_sandbox_binding_holds_local").set(holds.len() as f64);
+        }
     }
 }
 
@@ -152,7 +230,7 @@ pub(super) struct BindingAttempt<'a> {
 impl BindingAttempt<'_> {
     pub(super) fn observe(&self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
         self.holds
-            .0
+            .holds
             .lock()
             .unwrap()
             .get_mut(&self.id)
@@ -160,7 +238,7 @@ impl BindingAttempt<'_> {
             .protect(sandbox, inventory);
     }
     pub(super) fn complete(mut self) {
-        self.holds.0.lock().unwrap().remove(&self.id);
+        self.holds.holds.lock().unwrap().remove(&self.id);
         self.complete = true;
     }
 
@@ -171,10 +249,25 @@ impl BindingAttempt<'_> {
         self.complete = true;
     }
 
+    pub(super) fn refused(mut self) {
+        self.holds.failed(&self.id, "refused");
+        self.complete = true;
+    }
+
     /// Retain protection after a transient runtime failure at startup. The
     /// background sweep retries it with fresh reads under the same fences.
     pub(super) fn unavailable(mut self) {
         self.holds.failed(&self.id, "unavailable");
+        if let Some(diagnostic) = self
+            .holds
+            .holds
+            .lock()
+            .unwrap()
+            .get_mut(&self.id)
+            .and_then(|hold| hold.diagnostic.as_mut())
+        {
+            diagnostic.adapter_unavailable = true;
+        }
         self.complete = true;
     }
 }

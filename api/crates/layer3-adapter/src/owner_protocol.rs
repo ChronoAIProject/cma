@@ -1,6 +1,6 @@
 //! Internal Agent Manager ownership negotiation, independent of public APIs.
 use serde::{Deserialize, Serialize};
-use std::{future::Future, sync::Arc};
+use std::{future::Future, sync::Arc, time::SystemTime};
 
 #[path = "hosted/provider_ownership_failure.rs"]
 mod failure;
@@ -10,10 +10,16 @@ pub use failure::{OwnershipFailure, OwnershipFailureReason, OwnershipPhase};
 #[path = "hosted/provider_ownership_evidence.rs"]
 mod evidence;
 pub use evidence::{FirstOwnershipFailure, OwnershipEvidence, OwnershipReceiver};
+#[path = "receiver_settlement.rs"]
+pub(crate) mod settlement;
+pub use settlement::{ReceiverSettlementFailure, ReceiverSettlementWatch};
 
 #[async_trait::async_trait]
 pub trait ReceiverRevocation: Send + Sync {
     fn identity(&self) -> String;
+    fn sandbox_id(&self) -> Option<&str> {
+        None
+    }
     async fn revoke(&self) -> crate::Result<()>;
     /// Compatibility can satisfy one cleanup obligation only when the owner
     /// has closed confirmation admission and this receiver could not install it.
@@ -23,6 +29,17 @@ pub trait ReceiverRevocation: Send + Sync {
     ) -> crate::Result<ReceiverCleanup> {
         self.revoke().await?;
         Ok(ReceiverCleanup::Acknowledged)
+    }
+
+    async fn settle_typed(
+        &self,
+        custody: ReceiverConfirmationCustody,
+        outcome: &ReceiverSettlementWatch,
+    ) -> Result<ReceiverCleanup, ReceiverSettlementFailure> {
+        self.settle(custody).await.map_err(|_| {
+            outcome.record(ReceiverSettlementFailure::Unclassified);
+            ReceiverSettlementFailure::Unclassified
+        })
     }
 }
 
@@ -39,8 +56,20 @@ pub enum ReceiverCleanup {
     NoReceiver,
 }
 
+#[cfg(feature = "qualification-hooks")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RevokeQualificationFault {
+    Stale,
+    Invalid,
+}
+
 #[async_trait::async_trait]
 pub trait TransportAuthority: Send + Sync {
+    #[cfg(feature = "qualification-hooks")]
+    fn qualification_revoke_fault(&self, _receiver: &str) -> Option<RevokeQualificationFault> {
+        None
+    }
+
     fn retry_evidence(&self) -> Option<Arc<OwnershipEvidence>> {
         None
     }
@@ -63,6 +92,13 @@ pub trait TransportAuthority: Send + Sync {
     async fn renew_for_challenge(&self) -> crate::Result<()>;
     /// Retain the first safe cause before signalling cancellation of the caller.
     async fn record_failure(&self, failure: OwnershipFailure);
+    fn observe_settlement_failure(
+        &self,
+        _receiver: &str,
+        _failure: OwnershipFailure,
+        _kind: ReceiverSettlementFailure,
+    ) {
+    }
     /// Finish a bounded diagnostic attempt before cancellation. Dropping the
     /// callback must still revoke, including when a live link aborts renewal.
     async fn record_failure_and_revoke(&self, failure: OwnershipFailure) {
@@ -83,6 +119,82 @@ impl<T: TransportAuthority + ?Sized> Drop for RevokeOnDrop<'_, T> {
 
 tokio::task_local! {
     static AUTHORITY: Arc<dyn TransportAuthority>;
+    static INSPECTION: Inspection;
+}
+
+struct Inspection {
+    observe: Box<dyn Fn(InspectionRefusal) + Send + Sync>,
+    staging_refusal: Option<StagingInspectionRefusal>,
+}
+
+/// A staging fixture may request a temporary refusal on its exact bound runtime.
+pub struct StagingInspectionRefusal {
+    runtime_id: String,
+    expires_at: SystemTime,
+}
+
+impl StagingInspectionRefusal {
+    pub fn new(runtime_id: String, expires_at: SystemTime) -> Self {
+        Self {
+            runtime_id,
+            expires_at,
+        }
+    }
+
+    fn applies(&self, runtime: &crate::RuntimeHandle, now: SystemTime) -> bool {
+        runtime.as_str() == self.runtime_id && now < self.expires_at
+    }
+}
+
+pub(crate) fn staging_inspection_refused(runtime: &crate::RuntimeHandle) -> bool {
+    INSPECTION
+        .try_with(|scope| {
+            scope
+                .staging_refusal
+                .as_ref()
+                .is_some_and(|control| control.applies(runtime, SystemTime::now()))
+        })
+        .unwrap_or(false)
+}
+
+/// Retain the receiver failure from this read even when it cancels the caller.
+pub async fn observe_inspection_failure<F: Future>(
+    observed: impl Fn(InspectionRefusal) + Send + Sync + 'static,
+    staging_refusal: Option<StagingInspectionRefusal>,
+    read: F,
+) -> F::Output {
+    INSPECTION
+        .scope(
+            Inspection {
+                observe: Box::new(observed),
+                staging_refusal,
+            },
+            read,
+        )
+        .await
+}
+
+/// Evidence from this exact receiver exchange, retained before scope cancellation.
+pub struct InspectionRefusal {
+    pub owner: TransportOwner,
+    pub receiver: OwnershipReceiver,
+    pub failure: OwnershipFailure,
+}
+
+pub(crate) fn record_inspection_refusal(
+    owner: TransportOwner,
+    receiver: OwnershipReceiver,
+    failure: OwnershipFailure,
+) {
+    if failure.reason != OwnershipFailureReason::AuthorityLost {
+        let _ = INSPECTION.try_with(|scope| {
+            (scope.observe)(InspectionRefusal {
+                owner,
+                receiver,
+                failure,
+            });
+        });
+    }
 }
 
 pub fn current_authority() -> Option<Arc<dyn TransportAuthority>> {

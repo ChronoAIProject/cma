@@ -1,6 +1,7 @@
 //! Atomic Mongo publication for one sandbox lifecycle phase.
 
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use std::collections::BTreeMap;
 mod checkpoint_receipt;
 mod integrity_write;
@@ -106,16 +107,16 @@ pub(super) async fn commit_lifecycle(
         let receipt = match applied {
             Ok(receipt) => receipt,
             Err(ApplyError::Domain(error)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(error);
             }
             Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 last_transient = Some(error.to_string());
                 continue;
             }
             Err(ApplyError::Driver(error)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
         };
@@ -271,7 +272,12 @@ pub(super) async fn apply_lifecycle(
             )
             .await?,
         );
-        let batch = materialize_logs(stored, change, &mutation.appended_at)?;
+        let mut batch = materialize_logs(stored, change, &mutation.appended_at)?;
+        let mut next = change.agent.clone();
+        if stored.conversation.active_turn != next.conversation.active_turn {
+            integrity_write::finish_published_text(store, stored, &mut next, &mut batch, session)
+                .await?;
+        }
 
         let row = rows
             .iter_mut()
@@ -286,19 +292,22 @@ pub(super) async fn apply_lifecycle(
                     "lifecycle scan did not produce semantic checkpoint".into(),
                 )))?;
         let next_semantic = semantic
-            .after_append(&batch, &change.agent)
+            .after_append(&batch, &next)
             .map_err(ApplyError::Domain)?;
         integrity_by_id.insert(
             stored.id.clone(),
-            prepare_append(
-                stored,
-                &complete,
-                &batch,
-                change.agent.revision,
-                next_semantic,
-                AppendCapacity::StopOrFailure,
-            )
-            .map_err(ApplyError::Domain)?,
+            (
+                prepare_append(
+                    stored,
+                    &complete,
+                    &batch,
+                    next.revision,
+                    next_semantic,
+                    AppendCapacity::StopOrFailure,
+                )
+                .map_err(ApplyError::Domain)?,
+                next,
+            ),
         );
         logs.extend(batch);
     }
@@ -320,13 +329,13 @@ pub(super) async fn apply_lifecycle(
         if segment_receipts.contains_key(&stored.id) {
             continue;
         }
-        let integrity = integrity_by_id
+        let (integrity, next) = integrity_by_id
             .remove(&stored.id)
             .ok_or(ApplyError::Domain(SandboxStoreError::Corrupt(
                 "lifecycle integrity receipt missing".into(),
             )))?;
         encoded_logs.extend(integrity.documents);
-        advance_agent(store, stored, change, integrity.integrity, session).await?;
+        advance_agent(store, stored, &next, integrity.integrity, session).await?;
     }
     for entry in &encoded_logs {
         store
@@ -414,21 +423,26 @@ async fn advance_sandbox(
     next: &Sandbox,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
+    let mut filter = doc! {
+        "_id": current.id.as_str(),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "channel_reuse_cleanup_execution": { "$exists": false },
+        "revision": signed(current.revision, "sandbox lifecycle revision")
+            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
+    };
+    if current.admitted_retained_runtime_transition().is_some() {
+        // A retained transition must hold its original, unexpired claim even
+        // when renewable work is disabled on this worker.
+        let claim = crate::store::work_claim_authority::sandbox_claim(current)
+            .map_err(ApplyError::Domain)?;
+        filter = doc! {"$and":[filter, claim]};
+    }
     let advanced = store
         .sandboxes
         .update_one(
             crate::store::work_schema::query(
-                crate::store::work_publication::sandbox(
-                    doc! {
-                        "_id": current.id.as_str(),
-                        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                        "channel_reuse_cleanup_execution": { "$exists": false },
-                        "revision": signed(current.revision, "sandbox lifecycle revision")
-                            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-                    },
-                    current.id.as_str(),
-                )
-                .map_err(ApplyError::Domain)?,
+                crate::store::work_publication::sandbox(filter, current.id.as_str())
+                    .map_err(ApplyError::Domain)?,
             ),
             crate::store::work_lease_update::replacement(
                 sandbox_replacement_fields(next).map_err(ApplyError::Domain)?,

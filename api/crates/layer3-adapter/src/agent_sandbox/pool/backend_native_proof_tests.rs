@@ -12,6 +12,9 @@ mod inspection_admission;
 #[path = "backend_policy_read_tests.rs"]
 mod policy_reads;
 
+#[path = "backend_file_read_tests.rs"]
+mod file_reads;
+
 #[path = "backend_post_status_order_tests.rs"]
 mod post_status_order;
 
@@ -23,6 +26,9 @@ mod binding_races;
 
 #[path = "backend_adoption_routing_tests.rs"]
 mod adoption_routing;
+
+#[path = "backend_owner_reopen_tests.rs"]
+mod owner_reopen;
 
 struct StatusTransport {
     state: Arc<Mutex<State>>,
@@ -63,6 +69,9 @@ impl HostedControlTransport for StatusTransport {
             agent_model_catalog: true,
             agent_browser: false,
             agent_resource_preparation: false,
+            agent_process_restart: false,
+            exact_github_credential_route: false,
+            github_repository_scope: false,
             sandbox_id: request.sandbox_id,
             generation: request.generation,
             home_identity: request.home_identity,

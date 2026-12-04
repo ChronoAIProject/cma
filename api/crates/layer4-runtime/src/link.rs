@@ -2,6 +2,8 @@ mod conversation;
 mod desktop;
 mod desktop_control;
 mod ownership;
+mod runtime_status;
+mod stale_turn;
 mod upload;
 use conversation::conversation;
 use upload::TemporaryUpload;
@@ -35,12 +37,20 @@ pub(crate) fn router(supervisor: Arc<Supervisor>) -> Router {
     Router::new()
         .route("/livez", get(liveness))
         .route("/ready", get(readiness))
-        .route("/readyz", get(readiness))
+        .route("/readyz", get(readiness_with_boot))
         .route(
             "/runtime/control",
             post(control).layer(DefaultBodyLimit::max(CONTROL_BODY_BYTES)),
         )
         .route("/runtime/agents/{agent_id}/conversation", get(conversation))
+        .route(
+            "/runtime/agents/{agent_id}/stale-turn/stop",
+            post(stale_turn::stop).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/runtime/agents/{agent_id}/stale-turn/observe",
+            post(stale_turn::observe).layer(DefaultBodyLimit::max(4096)),
+        )
         .route(
             "/runtime/agents/{agent_id}/manager-ownership/challenge",
             post(ownership::challenge),
@@ -90,9 +100,21 @@ async fn liveness() -> &'static str {
 struct Readiness {
     status: &'static str,
     phase: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boot_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    desktop: Option<&'static str>,
 }
 
 async fn readiness(State(supervisor): State<Arc<Supervisor>>) -> Json<Readiness> {
+    readiness_response(&supervisor, None).await
+}
+
+async fn readiness_with_boot(State(supervisor): State<Arc<Supervisor>>) -> Json<Readiness> {
+    readiness_response(&supervisor, Some(supervisor.boot_id().to_owned())).await
+}
+
+async fn readiness_response(supervisor: &Supervisor, boot_id: Option<String>) -> Json<Readiness> {
     let phase = match supervisor.phase().await {
         Phase::Provisioned => "provisioned",
         Phase::Installed => "installed",
@@ -103,6 +125,10 @@ async fn readiness(State(supervisor): State<Arc<Supervisor>>) -> Json<Readiness>
     Json(Readiness {
         status: "ready",
         phase,
+        boot_id,
+        desktop: supervisor
+            .desktop_state()
+            .map(crate::desktop_process::DesktopState::as_str),
     })
 }
 
@@ -195,38 +221,12 @@ async fn control(
             tokio::spawn(async move { ownership::dispatch(&supervisor, request, owner).await });
         return heartbeat_json(result, CONTROL_HEARTBEAT);
     }
-    let mut response = ownership::dispatch(&supervisor, request, owner).await;
-    if let layer3_adapter::wire::ResponseFrame::RuntimeStatus(status) = &mut response {
-        // Retained API readers deny unknown fields. Only an explicit opt-in may
-        // receive the new capability; the request JSON remains compatible.
-        let accepts = |media_type| {
-            headers
-                .get_all(header::ACCEPT)
-                .iter()
-                .filter_map(|value| value.to_str().ok())
-                .flat_map(|value| value.split(','))
-                .any(|value| value.trim() == media_type)
-        };
-        status.agent_skill_upgrade =
-            accepts(layer3_adapter::wire::AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE);
-        status.agent_resource_preparation =
-            accepts(layer3_adapter::wire::AGENT_RESOURCES_STATUS_MEDIA_TYPE);
-        status.agent_browser = accepts(layer3_adapter::wire::AGENT_COMPUTER_STATUS_MEDIA_TYPE);
-        if accepts(layer3_adapter::RUNTIME_LEDGER_STATUS_MEDIA_TYPE) {
-            return match supervisor.ledger_observation(status.clone()).await {
-                Ok(observation) => (
-                    [(
-                        header::CONTENT_TYPE,
-                        layer3_adapter::RUNTIME_LEDGER_STATUS_MEDIA_TYPE,
-                    )],
-                    Json(observation),
-                )
-                    .into_response(),
-                Err(error) => Json(error.response(operation)).into_response(),
-            };
+    match ownership::dispatch(&supervisor, request, owner).await {
+        layer3_adapter::wire::ResponseFrame::RuntimeStatus(status) => {
+            runtime_status::response(&supervisor, &headers, status).await
         }
+        response => Json(response).into_response(),
     }
-    Json(response).into_response()
 }
 
 fn heartbeat_json<T: Serialize + Send + 'static>(

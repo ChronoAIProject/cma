@@ -1,14 +1,25 @@
 import type { ResolvedConfig } from './config.js';
 import { ProtocolError } from './errors.js';
 import type { OperationOptions, RequestOptions } from './http.js';
-import { command, input, query, read, segment, type CommandOptions } from './resources.js';
+import {
+  command,
+  identity,
+  input,
+  query,
+  read,
+  segment,
+  type CommandOptions,
+} from './resources.js';
 import {
   array,
+  boolean,
   enumeration,
+  integer,
   nullable,
   object,
   optional,
   positiveInteger,
+  tagged,
   text,
   type Output,
   type Parser,
@@ -36,6 +47,24 @@ const revision = object({
   created_at: text,
   author_subject: text,
 });
+const deletionReceipt = object({ id: text, revision: positiveInteger, deleted_at: text });
+const quotaMeasure = object({ used: integer, limit: positiveInteger });
+const quotaFields = { max_document_bytes: positiveInteger, deletion_available: boolean };
+const quotaSnapshot = tagged(
+  {
+    disabled: object({ state: enumeration('disabled'), ...quotaFields }),
+    not_ready: object({ state: enumeration('not_ready'), ...quotaFields }),
+    ready: object({
+      state: enumeration('ready'),
+      ...quotaFields,
+      document_count: quotaMeasure,
+      retained_bytes: quotaMeasure,
+      retained_objects: quotaMeasure,
+      reclaim_state: optional(enumeration('pending', 'released')),
+    }),
+  },
+  'state',
+);
 const source = object({ id: text, revision: positiveInteger, markdown: text });
 const comment = object({
   id: text,
@@ -80,6 +109,9 @@ const page = <T>(parse: Parser<T>) => object({ items: array(parse), next: nullab
 export type Document = Output<typeof metadata>;
 /** One immutable Markdown source revision. */
 export type DocumentRevision = Output<typeof revision>;
+/** The recorded outcome of deleting an owned document. */
+export type DocumentDeletionReceipt = Output<typeof deletionReceipt>;
+export type DocumentQuota = Output<typeof quotaSnapshot>;
 /** Full, authorized Markdown source. */
 export type DocumentSource = Output<typeof source>;
 /** A comment anchored to one source revision. */
@@ -113,6 +145,14 @@ export type DocumentCommandOptions = CommandOptions & DocumentAccessOptions;
 /** Owner registry, direct recipient access, and authenticated secret-link access. */
 export class Documents {
   constructor(private readonly config: ResolvedConfig) {}
+  quota(options: OperationOptions & { readonly deletedDocumentId?: string } = {}) {
+    return read(
+      this.config,
+      query('/api/v1/documents/quota', { deleted_document_id: options.deletedDocumentId }),
+      quotaSnapshot,
+      { ...options, cache: 'no-store' },
+    );
+  }
   list(options: DocumentListOptions = {}) {
     return read(
       this.config,
@@ -168,6 +208,16 @@ export class Documents {
   }
   update(id: string, body: UpdateDocument, options: CommandOptions) {
     return this.write(id, '', 'PATCH', input(update, body), metadata, options);
+  }
+  delete(id: string, body: DocumentRevisionRequest, options: CommandOptions) {
+    return this.write(
+      id,
+      '',
+      'DELETE',
+      input(expected, body),
+      identity(deletionReceipt, id),
+      options,
+    );
   }
   grant(id: string, subject: string, body: GrantDocument, options: CommandOptions) {
     return this.write(

@@ -8,7 +8,7 @@ from pathlib import Path
 BUNDLE = Path(".github/scripts/image-secret-scanner")
 # Exact candidate source binding, including detector policy and cache tests.
 # Adoption of changed bytes requires independent review before merge.
-MANIFEST_SHA256 = "a3eb9041f1b920bda1f8b2bd63241ea5ed0c890f60841a7303670b35dbb384c3"
+MANIFEST_SHA256 = "4ad252394ac8d144da7b316f138c71f90ebf9578bce9f3d118b77bee7b8da11c"
 CLASSIFICATION_DIR = Path(".github/image-secret-classifications")
 # Archive SHA256 -> (packet SHA256, SA-01 review SHA256). Add an entry only
 # from an exact SA-01 verdict; a packet's self-declared reviewer is not approval.
@@ -16,20 +16,20 @@ APPROVED_CLASSIFICATIONS: dict[str, tuple[str, str]] = {}
 # (content manifest SHA256, authentic SA-01 review SHA256). Remains disabled
 # until the exact catalog and resolver have received that independent verdict.
 APPROVED_CONTENT_POLICY = (
-    "aafd541c0243e1931a0d2387e4de12d71e1c265f6986c78362f3c246b430233a",
-    "6e6a175226dc22d5f681780e10a4b2b5bbc9aac163859d61a4af1fcf9bb6d818",
+    "a1f6fa40bef54662b6d5643608e42780bb860fed20f0e7eb1977a7d94fd8dd33",
+    "d85b11ab254cc55500a33b831693e549b726609df74464e055bd98372585342a",
 )
 PACKAGE_EVIDENCE = Path(".github/scripts/image-package-evidence.json")
 OMARCHY_PACKAGE_EVIDENCE = Path(".github/scripts/image-omarchy-package-evidence.json")
 # Independently reviewed evidence and verdict digests. Evidence gathered from
 # the candidate image cannot supply either pin.
 APPROVED_PACKAGE_EVIDENCE = (
-    "a3e6f181337fe940bc3e629119a0149f8fcde55cab0c60059b54e2ced0677fee",
-    "a0ad2e79a8bba8cd413b236df55fe03a1a35e2f796cda4b612dc33e63248f367",
+    "d7b3a21947eb789af1eb5f6531aa51a995eeeb22ce5ebae09f862f64392f0ff6",
+    "275ac335a61167864fb0c825de23fadbe5663567ecfc1efc15bf102590b149a3",
 )
 APPROVED_OMARCHY_PACKAGE_EVIDENCE = (
-    "08eb7fcb4d03e14c192125559e52342e0fd7245a272e65aa2ecb0b8836214ba3",
-    "a0ad2e79a8bba8cd413b236df55fe03a1a35e2f796cda4b612dc33e63248f367",
+    "8ad538b8e86bdea6cf6efd277476a532a683ca00f79f8a1819217fd688ae7926",
+    "275ac335a61167864fb0c825de23fadbe5663567ecfc1efc15bf102590b149a3",
 )
 # Runtime scope requires a new exact-manifest review before activation.
 CONTENT_FILES = frozenset({"image_content_policy.py", "image_content_identity.py", "image-content-policy.json",

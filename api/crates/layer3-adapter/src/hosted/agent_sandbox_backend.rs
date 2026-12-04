@@ -17,7 +17,9 @@ pub struct AgentSandboxBackend {
     client: AgentSandboxClient,
     transport: Arc<dyn HostedControlTransport>,
     startup_breaker: startup_breaker::StartupBreaker,
-    assignments: std::sync::Mutex<std::collections::BTreeMap<RuntimeHandle, binding::Assignment>>,
+    assignments:
+        std::sync::Mutex<std::collections::BTreeMap<RuntimeHandle, Arc<binding::Assignment>>>,
+    single_exchange_file_reads: bool,
 }
 
 #[path = "agent_sandbox_startup_breaker.rs"]
@@ -27,42 +29,24 @@ mod startup_breaker;
 mod binding;
 #[path = "agent_sandbox_context.rs"]
 mod context;
+#[path = "agent_sandbox_file_read.rs"]
+mod file_read;
+#[path = "agent_sandbox_retirement.rs"]
+mod retirement;
 #[path = "agent_sandbox_status.rs"]
 mod status;
 use context::observation;
 pub use context::NativeStatusInspection;
 
-impl AgentSandboxBackend {
-    pub fn new(client: AgentSandboxClient, transport: Arc<dyn HostedControlTransport>) -> Self {
-        Self {
-            client,
-            transport,
-            assignments: Default::default(),
-            startup_breaker: Default::default(),
-        }
-    }
-
-    async fn bind(&self, handle: &RuntimeHandle, request: &ProviderSandboxRequest) -> Result<()> {
-        if let Some(until) = request.funded_until {
-            self.client
-                .set_runtime_deadline(handle, request, until)
-                .await?;
-        }
-        let mut timing = crate::agent_sandbox::provision_timing::ProvisionTiming::new();
-        let pod = self.client.wait_ready_for_create(handle).await?;
-        timing.completed("wait_ready");
-        if let Some(until) = request.funded_until {
-            // Readiness can consume the remaining window; never bind expired work.
-            crate::agent_sandbox::funding::deadline(until)?;
-        }
-        let result = self.assign_and_bind(handle, &pod, request).await;
-        timing.completed("assign_and_bind");
-        result
-    }
-}
-
 #[async_trait::async_trait]
 impl HostedBackend for AgentSandboxBackend {
+    fn stale_turn_producer(
+        &self,
+        _: &RuntimeHandle,
+    ) -> Option<&dyn crate::stale_turn::StaleTurnProducer> {
+        self.transport.stale_turn_producer()
+    }
+
     fn startup_binding_headroom(&self, _handles: &[RuntimeHandle]) -> Option<usize> {
         Some(binding::MAX_ASSIGNMENTS.saturating_sub(self.assignments.lock().unwrap().len()))
     }
@@ -77,6 +61,15 @@ impl HostedBackend for AgentSandboxBackend {
         _handle: &RuntimeHandle,
     ) -> Option<&dyn super::CapacityRecoveryNativeTransport> {
         Some(self)
+    }
+
+    async fn read_file_with_binding(
+        &self,
+        handle: &RuntimeHandle,
+        home: &HomeVolumeAttachment,
+        request: &AgentFileReadRequest,
+    ) -> Result<Option<AgentFileReadReceipt>> {
+        self.read_bound_file(handle, home, request).await
     }
 
     async fn open_desktop(&self, handle: &RuntimeHandle) -> Result<crate::DesktopConnectionHandle> {
@@ -97,6 +90,19 @@ impl HostedBackend for AgentSandboxBackend {
             .select_runtime(request, image, home)
             .await
     }
+    async fn select_native_canary_pool(
+        &self,
+        request: &ProviderSandboxRequest,
+        image: &crate::RuntimeImage,
+        home: &crate::HomeVolumeRequest,
+    ) -> Result<crate::agent_sandbox::NativePoolBinding> {
+        self.client
+            .warm_pools()
+            .select_runtime_with_cold_policy(request, image, home, true)
+            .await?
+            .ok_or_else(|| crate::AdapterError::Rejected("native canary pool unavailable".into()))
+    }
+
     async fn validate_funding(
         &self,
         request: &ProviderSandboxRequest,
@@ -146,6 +152,17 @@ impl HostedBackend for AgentSandboxBackend {
         timing.completed("runtime_binding");
         Ok(handle)
     }
+    async fn probe_retirement_receiver(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &crate::HomeVolumeAttachment,
+        owner: &crate::owner_protocol::TransportOwner,
+    ) -> Result<crate::RetirementReceiverProbe> {
+        self.transport
+            .probe_retirement_receiver(handle, request, home, owner, None)
+            .await
+    }
     async fn challenge_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
@@ -153,39 +170,18 @@ impl HostedBackend for AgentSandboxBackend {
         home: &HomeVolumeAttachment,
         receiver: &crate::receiver_failure::RetirementReceiver,
     ) -> Result<bool> {
-        let binding = self
-            .client
-            .retirement_receiver(handle, request, home)
-            .await?;
-        if RetirementPod::try_from(&binding)? != receiver.pod {
-            return Err(AdapterError::Rejected("retirement receiver changed".into()));
-        }
-        let unavailable = self
-            .transport
-            .challenge_retirement_receiver(handle, &binding, &receiver.owner)
-            .await?;
-        if self
-            .client
-            .retirement_receiver(handle, request, home)
-            .await?
-            != binding
-        {
-            return Err(AdapterError::Rejected("retirement receiver changed".into()));
-        }
-        Ok(unavailable)
+        self.challenge_receiver(handle, request, home, receiver)
+            .await
     }
-    async fn retire_unreachable(
+    async fn retire_verified(
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        receiver: &RetirementPod,
+        receiver: Option<&RetirementPod>,
     ) -> Result<()> {
-        self.client
-            .retire_verified(handle, request, home, Some(receiver))
-            .await?;
-        self.forget_assignment(handle);
-        self.transport.retire(handle).await
+        self.retire_with_proof(handle, request, home, receiver)
+            .await
     }
     async fn verify_retired(
         &self,
@@ -210,8 +206,18 @@ impl HostedBackend for AgentSandboxBackend {
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
+        for_retirement: bool,
     ) -> Result<()> {
+        if for_retirement {
+            return self
+                .client
+                .verify_retirement_suspension(handle, request)
+                .await;
+        }
         self.client.verify_suspended(handle, request).await
+    }
+    fn retained_startup_policy(&self) -> Option<&dyn super::HostedRetainedStartupPolicy> {
+        Some(self)
     }
     async fn resume(
         &self,
@@ -311,7 +317,7 @@ impl HostedBackend for AgentSandboxBackend {
         else {
             return Ok(None);
         };
-        self.bind_adopted(handle, request, &object).await?;
+        self.bind_adopted(handle, request, &object, None).await?;
         // The first object authorized binding, but readiness and assignment can
         // change while that operation waits. Revalidate the exact provider
         // object before exposing a current Running observation.
@@ -400,34 +406,16 @@ impl HostedBackend for AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> Result<ResponseFrame> {
-        if let RequestFrame::RuntimeStatus(status) = request {
-            return self.exchange_bound_status(handle, status).await;
-        }
-        self.transport.exchange(handle, request).await
+        self.exchange_frame(handle, request).await
     }
-
     fn exchange_admitted<'a>(
         &'a self,
         handle: &'a RuntimeHandle,
         request: OwnedWork<RequestFrame>,
         policy: &IngressOwnershipPolicy,
     ) -> std::result::Result<AdmittedOperation<'a, ResponseFrame>, AdmittedError> {
-        if !request.belongs_to(policy) {
-            return Err(AdmissionRefusal::InvalidPlan {
-                phase: "native exchange request ownership",
-            }
-            .into());
-        }
-        if matches!(&*request, RequestFrame::RuntimeStatus(_)) {
-            // Status must retain exchange_bound_status's assignment and Pod
-            // checks. Its native reads do not yet have admitted ports.
-            return Err(AdmittedError::Unsupported(
-                "native status validation requires admitted reads",
-            ));
-        }
-        self.transport.exchange_admitted(handle, request, policy)
+        self.exchange_admitted_frame(handle, request, policy)
     }
-
     async fn export_agent_history(
         &self,
         handle: &RuntimeHandle,
@@ -461,21 +449,8 @@ impl HostedBackend for AgentSandboxBackend {
     }
 }
 
-#[async_trait::async_trait]
-impl super::CapacityRecoveryNativeTransport for AgentSandboxBackend {
-    async fn reattach_existing(
-        &self,
-        request: &crate::agent_capacity_recovery::CapacityRecoveryRequest,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::agent_capacity_recovery::CapacityRecoveryResult<(
-        ConversationChannel,
-        crate::agent_capacity_recovery::CapacityRecoveryConfirmation,
-    )> {
-        self.transport
-            .reattach_existing_capacity_recovery(request, updates)
-            .await
-    }
-}
+#[path = "agent_sandbox_backend_capacity_recovery.rs"]
+mod capacity_recovery;
 
 #[path = "runtime_routing_backend.rs"]
 mod routing;
@@ -492,3 +467,6 @@ mod routing_tests;
 #[cfg(test)]
 #[path = "agent_sandbox_backend_ingress_tests.rs"]
 mod ingress_tests;
+
+#[path = "retained_startup_policy_native.rs"]
+mod retained_policy;

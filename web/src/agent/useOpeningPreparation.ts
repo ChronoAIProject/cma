@@ -1,3 +1,4 @@
+import { useTransientRead } from '../data/transientRead';
 import { useCallback, useEffect, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { AgentOpeningPreparation } from './transport/preparation';
@@ -39,7 +40,7 @@ export function useOpeningPreparation(
 }
 
 interface NavigationPreparation {
-  readonly abort: AbortController;
+  readonly cancel: () => void;
   preparation?: AgentOpeningPreparation;
   reads?: { readonly release: () => void };
   released: boolean;
@@ -56,12 +57,13 @@ export function useNavigationOpeningPreparation(
   owner: string,
   enabled = true,
 ) {
+  const read = useTransientRead();
   const active = useRef(new Map<string, NavigationPreparation>());
   const releaseTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const release = useCallback((agentId: string, entry: NavigationPreparation) => {
     if (entry.released) return;
     entry.released = true;
-    entry.abort.abort();
+    entry.cancel();
     entry.reads?.release();
     entry.preparation?.release();
     if (active.current.get(agentId) === entry) active.current.delete(agentId);
@@ -74,16 +76,18 @@ export function useNavigationOpeningPreparation(
       if (transport === undefined || resources === undefined) return () => undefined;
       const previous = active.current.get(agentId);
       if (previous !== undefined) return () => release(agentId, previous);
-      const entry: NavigationPreparation = {
-        abort: new AbortController(),
-        released: false,
-      };
+      const request = read(owner, (signal) => resources.agents.readAccessible(agentId, { signal }));
+      const entry: NavigationPreparation = { cancel: request.cancel, released: false };
       active.current.set(agentId, entry);
-      void resources.agents
-        .readAccessible(agentId, { signal: entry.abort.signal })
+      void request.result
         .then((detail) => {
-          entry.abort.signal.throwIfAborted();
-          if (detail.id !== agentId || detail.access === 'shared') return;
+          if (entry.released) return;
+          if (
+            detail.id !== agentId ||
+            detail.access === 'shared' ||
+            detail.sandbox.status === 'retired'
+          )
+            return;
           // Navigation is speculative. The route later takes an opening lease;
           // its dedicated navigation lease lets pointer cancellation leave the
           // route-owned selection alive when activation already began.
@@ -95,14 +99,14 @@ export function useNavigationOpeningPreparation(
           });
         })
         .catch((error: unknown) => {
-          if (!entry.abort.signal.aborted)
+          if (!entry.released)
             console.debug('[agent.navigation] opening preparation unavailable', {
               reason: error instanceof Error ? error.name : 'unknown',
             });
         });
       return () => release(agentId, entry);
     },
-    [client, enabled, owner, release],
+    [client, enabled, owner, read, release],
   );
   useEffect(() => {
     const entries = active.current;
@@ -112,7 +116,7 @@ export function useNavigationOpeningPreparation(
     return () => {
       for (const [agentId, entry] of entries) release(agentId, entry);
     };
-  }, [enabled, release]);
+  }, [enabled, read, release]);
   const onIntent = useCallback(
     (agentId: string, activeIntent: boolean) => {
       if (activeIntent) {

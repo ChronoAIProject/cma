@@ -1,185 +1,246 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import type { DocumentsClient, DocumentView } from '../api/documents';
-import { DocumentError } from '../api/documents';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useEffect, useId, useRef, useState } from 'react';
+import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
+import { useDocumentDetail } from '../data/documents/query';
+import {
+  useDocumentCommand,
+  useDocumentOperation,
+  useDocumentRequest,
+} from '../data/documents/requests';
 import type { AppRoute } from '../routing/routes';
 import { DocumentNavigationGuard } from './DocumentNavigationGuard';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
-import { Modal } from '../ui/Modal';
-import { SkeletonRows } from '../ui/Skeleton';
-import { usePresence } from '../ui/Presence';
+import { DocumentCanvas } from './DocumentCanvas';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { focusTarget } from '../ui/focus';
 import { DocumentComments } from './DocumentComments';
+import { DocumentDiscardDialog } from './DocumentDiscardDialog';
+import { DocumentTitle, documentTitleError } from './DocumentTitle';
+import { useCommentsPanel } from './useCommentsPanel';
+import { DocumentDeletion } from './DocumentDeletion';
 import { DocumentSharing } from './DocumentSharing';
-import { DocumentSaveNotice } from './DocumentSaveNotice';
+import { DocumentSaveButton, DocumentSaveNotice, DocumentSaveStatus } from './DocumentSaveNotice';
+import { DocumentLimitNotice } from './DocumentLimitNotice';
+import { downloadDocumentDraft } from './documentDownload';
+import * as documentLimits from './documentLimits';
 import { documentDraft, retainDocumentDraft, type DocumentSaveIntent } from './drafts';
-import { readDocumentShareToken, retainDocumentShareToken } from './shareToken';
-import {
-  downloadSavedDocument,
-  ownsSavedDocument,
-  prepareSavedDocumentExport,
-  SavedDocumentAccessError,
-  SavedDocumentExportError,
-} from './savedExport';
+import { useDocumentShareToken } from './shareToken';
+import { ownsSavedDocument } from './savedExport';
 import { savedDocumentExportEnabled } from './savedExportFeature';
-const RichDocumentEditor = lazy(() => import('./RichDocumentEditor'));
+import { useSavedDocumentExport } from './useSavedDocumentExport';
 interface Loaded {
+  readonly generation: string;
+  readonly authority: string;
   readonly document: DocumentView;
   readonly markdown: string;
   readonly baseSourceRevision: number;
 }
-
 interface DocumentPageProps {
   readonly client: DocumentsClient;
   readonly id: string;
   readonly viewer: string;
   readonly onNavigate: (route: AppRoute) => void;
 }
-
 export function DocumentPage(props: DocumentPageProps) {
   return <DocumentPageContent key={`${props.viewer}/${props.id}`} {...props} />;
 }
-
 function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPageProps) {
-  const [shareToken] = useState(() => readDocumentShareToken(id));
-  const [loaded, setLoaded] = useState<Loaded>();
+  const share = useDocumentShareToken(id, viewer);
+  const shareToken = share?.token;
+  const [loadedSnapshot, setLoaded] = useState<Loaded>();
+  const [revoked, setRevoked] = useState(false);
   const [error, setError] = useState<string>();
+  const [limit, setLimit] = useState<documentLimits.DocumentRefusal>();
   const [revision, setRevision] = useState(0);
   const [title, setTitle] = useState('');
   const [markdown, setMarkdown] = useState('');
-  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [editorVersion, setEditorVersion] = useState(0);
+  const detail = useDocumentDetail(
+    client,
+    id,
+    viewer,
+    shareToken,
+    revision,
+    share !== undefined && !revoked,
+  );
+  const editorRetained = !revoked && loadedSnapshot?.authority === detail.authority;
+  const loaded =
+    detail.enabled && loadedSnapshot?.generation === detail.generation ? loadedSnapshot : undefined;
+  const pageRoot = useRef<HTMLElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const { commentsOpen, commentsButton, panelRef, closeComments, toggleComments } =
+    useCommentsPanel(pageRoot, backButton, loaded !== undefined);
   const [preview, setPreview] = useState(false);
-  const commentsPresence = usePresence(commentsOpen);
   const [shareOpen, setShareOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [conflict, setConflict] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { isPending: busy, mutateAsync: perform } = useDocumentOperation();
   const [intent, setIntent] = useState<DocumentSaveIntent>();
-  const loadRequest = useRef<AbortController | undefined>(undefined);
-  const mutation = useRef<AbortController | undefined>(undefined);
-  const exportRequest = useRef<AbortController | undefined>(undefined);
-  const [exporting, setExporting] = useState<AbortController>();
+  const mutation = useDocumentRequest(client, id, viewer);
+  const runUpdate = useDocumentCommand<DocumentView>();
+  const titleInput = useRef<HTMLInputElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const reloadButton = useRef<HTMLButtonElement>(null);
+  const exportHelp = useId();
+  const exportEnabled = savedDocumentExportEnabled();
+  const canExport =
+    exportEnabled && loaded?.document.id === id && ownsSavedDocument(loaded.document, viewer);
   const owner = loaded?.document.access === 'owner';
   const dirty = owner && (title !== loaded.document.title || markdown !== loaded.markdown);
   const canChange = owner && !preview && !busy && !conflict;
-  const canEdit = canChange;
+  const oversized = dirty && documentLimits.sourceExceedsLimit(markdown);
+  const visibleLimit = oversized ? { limit: 'content-size' as const, reasons: [] } : limit;
   const canSave =
     canChange &&
     (intent !== undefined ||
-      (dirty &&
-        title.trim().length > 0 &&
-        new TextEncoder().encode(title.trim()).length <= 240 &&
-        markdown.trim().length > 0 &&
-        new TextEncoder().encode(markdown).length <= 1024 * 1024));
+      (dirty && !documentTitleError(title) && markdown.trim().length > 0 && !oversized));
   const revoke = () => {
-    loadRequest.current?.abort();
-    mutation.current?.abort();
-    exportRequest.current?.abort();
+    detail.cancel();
+    setRevoked(true);
+    mutation.cancel();
+    cancelExport();
     retainDocumentDraft(viewer, id);
     setLoaded(undefined);
     setTitle('');
     setMarkdown('');
     setIntent(undefined);
-    setBusy(false);
+    setLimit(undefined);
     setShareOpen(false);
     setDiscardOpen(false);
   };
-  useEffect(() => {
-    retainDocumentShareToken(id);
-  }, [id]);
-  useEffect(() => () => mutation.current?.abort(), []);
-  useEffect(() => () => exportRequest.current?.abort(), [client, id, viewer]);
-  useEffect(() => {
-    const request = new AbortController();
-    loadRequest.current = request;
-    void (async () => {
-      const document = await client.read(id, { shareToken, signal: request.signal });
-      if (request.signal.aborted) return;
-      const source = await client.source(id, {
-        shareToken,
-        revision: document.source_revision,
-        signal: request.signal,
-      });
-      if (request.signal.aborted) return;
+  const { announcement, exporting, exportSaved, cancelExport } = useSavedDocumentExport({
+    client,
+    id,
+    viewer,
+    allowed: canExport && !busy && intent === undefined,
+    onAccessLost: revoke,
+    onError: setError,
+  });
+  const exportFocus = useFocusRecovery({
+    rootRef: pageRoot,
+    keys: ['export'],
+    fallbackRef: error ? reloadButton : backButton,
+    active: exportEnabled,
+  });
+  const saveFocus = useFocusRecovery({
+    rootRef: pageRoot,
+    keys: ['save'],
+    fallbackRef: owner && !preview && !conflict ? titleInput : error ? reloadButton : backButton,
+  });
+  const { data: detailValue, error: detailError, generation: detailGeneration } = detail;
+  const [lastRead, setLastRead] = useState({ detailValue, detailError, detailGeneration });
+  if (
+    lastRead.detailValue !== detailValue ||
+    lastRead.detailError !== detailError ||
+    lastRead.detailGeneration !== detailGeneration
+  ) {
+    setLastRead({ detailValue, detailError, detailGeneration });
+    if (detailValue) {
+      const { document, source } = detailValue;
       const retained = document.access === 'owner' ? documentDraft(viewer, id) : undefined;
-      if (document.access !== 'owner') retainDocumentDraft(viewer, id);
+      const nextMarkdown = retained?.markdown ?? source.markdown;
+      if (nextMarkdown !== markdown) setEditorVersion((version) => version + 1);
       setLoaded({
+        generation: detailGeneration,
+        authority: detail.authority,
         document,
         markdown: source.markdown,
         baseSourceRevision: retained?.sourceRevision ?? document.source_revision,
       });
       setTitle(retained?.title ?? document.title);
-      setMarkdown(retained?.markdown ?? source.markdown);
+      setMarkdown(nextMarkdown);
       setIntent(retained?.saveIntent);
+      setLimit(retained?.limit);
       setConflict(
         retained !== undefined &&
           !retained.saveIntent &&
           retained.sourceRevision !== document.source_revision,
       );
       setError(undefined);
-    })().catch((cause) => {
-      if (!request.signal.aborted)
-        setError(cause instanceof Error ? cause.message : 'This document could not be loaded.');
-    });
-    return () => {
-      request.abort();
-      if (loadRequest.current === request) loadRequest.current = undefined;
-    };
-  }, [client, id, viewer, shareToken, revision]);
+    } else if (detailError) {
+      setLoaded(undefined);
+      const status = detailError instanceof DocumentError ? detailError.status : undefined;
+      setError(
+        status !== undefined && [400, 403, 404, 410].includes(status)
+          ? 'Check the link or ask the sender for access.'
+          : 'Try again in a moment.',
+      );
+    }
+  }
+  useEffect(() => {
+    if (detailValue && detailValue.document.access !== 'owner') retainDocumentDraft(viewer, id);
+  }, [detailValue, id, viewer]);
   useEffect(() => {
     if (!loaded || !owner) return;
     retainDocumentDraft(
       viewer,
       id,
       dirty || intent
-        ? { title, markdown, sourceRevision: loaded.baseSourceRevision, saveIntent: intent }
+        ? { title, markdown, sourceRevision: loaded.baseSourceRevision, saveIntent: intent, limit }
         : undefined,
     );
-  }, [viewer, id, loaded, owner, dirty, title, markdown, intent]);
+  }, [viewer, id, loaded, owner, dirty, title, markdown, intent, limit]);
   const save = async () => {
-    if (mutation.current || !loaded || !canSave) return;
+    if (!loaded || !canSave) return;
+    const request = mutation.begin();
+    if (!request) return;
     const retained = intent ?? {
       key: crypto.randomUUID(),
       body: { title: title.trim(), markdown, expected_revision: loaded.document.revision },
     };
-    const request = new AbortController();
-    mutation.current = request;
     const submittedTitle = intent ? retained.body.title : title;
-    setBusy(true);
     setIntent(retained);
     setError(undefined);
-    try {
-      const document = await client.update(id, retained.body, {
-        signal: request.signal,
-        idempotencyKey: retained.key,
-      });
-      if (request.signal.aborted) return;
-      setLoaded({
-        document,
-        markdown: retained.body.markdown,
-        baseSourceRevision: document.source_revision,
-      });
-      setTitle((current) => (current === submittedTitle ? document.title : current));
-      // FileReader may have inserted an image while this snapshot was saving.
-      // Keep that newer local source; the acknowledged snapshot is the new baseline.
-      setIntent(undefined);
-    } catch (cause) {
-      if (!request.signal.aborted) {
-        if (cause instanceof DocumentError && [401, 403, 404].includes(cause.status)) revoke();
-        if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500) {
-          setIntent(undefined);
-          if (cause.status === 409) setConflict(true);
-        }
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'Save could not be confirmed. Retry the same save.',
+    setLimit(undefined);
+    await perform(async () => {
+      try {
+        const document = await runUpdate(
+          (options) => client.update(id, retained.body, options),
+          request.signal,
+          retained.key,
         );
+        if (request.signal.aborted) return;
+        if (
+          saveButton.current &&
+          saveButton.current.ownerDocument.activeElement === saveButton.current
+        )
+          focusTarget(titleInput.current, { preventScroll: true });
+        setLoaded({
+          generation: detailGeneration,
+          authority: detail.authority,
+          document,
+          markdown: retained.body.markdown,
+          baseSourceRevision: document.source_revision,
+        });
+        setTitle((current) => (current === submittedTitle ? document.title : current));
+        // FileReader may have inserted an image while this snapshot was saving.
+        // Keep that newer local source; the acknowledged snapshot is the new baseline.
+        setIntent(undefined);
+      } catch (cause) {
+        if (!request.signal.aborted) {
+          if (cause instanceof DocumentError && [401, 403, 404].includes(cause.status)) revoke();
+          if (cause instanceof DocumentError && documentLimits.documentWriteRefused(cause.status)) {
+            setIntent(undefined);
+            if (cause.status === 409) setConflict(true);
+          }
+          const refusal = documentLimits.documentRefusal(cause);
+          if (refusal) {
+            console.warn('Document save refused by a limit.', { limit: refusal.limit });
+            setLimit(refusal);
+          } else {
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : 'Save could not be confirmed. Retry the same save.',
+            );
+          }
+        }
+      } finally {
+        request.finish();
       }
-    } finally {
-      mutation.current = undefined;
-      if (!request.signal.aborted) setBusy(false);
-    }
+    });
   };
   const updateMetadata = (document: DocumentView) => {
     if (loaded && document.source_revision !== loaded.document.source_revision) {
@@ -192,65 +253,19 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     setLoaded((current) => (current ? { ...current, document } : current));
   };
   const reloadLatest = () => {
+    setRevoked(false);
     setLoaded(undefined);
+    setError(undefined);
     setRevision((value) => value + 1);
   };
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${
-      Array.from(title, (character) =>
-        character.charCodeAt(0) < 32 || '/\\'.includes(character) ? '-' : character,
-      )
-        .join('')
-        .slice(0, 100) || 'document'
-    }.md`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-  const exportSaved = async () => {
-    if (
-      (exportRequest.current && !exportRequest.current.signal.aborted) ||
-      !savedDocumentExportEnabled() ||
-      !loaded ||
-      loaded.document.id !== id ||
-      !ownsSavedDocument(loaded.document, viewer)
-    )
-      return;
-    const request = new AbortController();
-    exportRequest.current = request;
-    setExporting(request);
-    setError(undefined);
-    try {
-      const result = await prepareSavedDocumentExport(client, id, viewer, request.signal);
-      if (request.signal.aborted) return;
-      downloadSavedDocument(result);
-      console.info('Saved document export download started.');
-    } catch (cause) {
-      if (!request.signal.aborted) {
-        const accessLost = cause instanceof SavedDocumentAccessError;
-        if (accessLost) revoke();
-        const failure = accessLost ? cause.cause : cause;
-        console.warn('Saved document export failed.', {
-          status: failure instanceof DocumentError ? failure.status : undefined,
-          accessLost,
-        });
-        setError(
-          cause instanceof SavedDocumentExportError
-            ? cause.message
-            : 'The saved document could not be exported. Reload the document and try again.',
-        );
-      }
-    } finally {
-      if (exportRequest.current === request) {
-        exportRequest.current = undefined;
-        setExporting(undefined);
-      }
-    }
-  };
+  const download = () => downloadDocumentDraft(title, markdown);
   return (
-    <section className="document-workspace document-page" aria-label="Document">
+    <section
+      ref={pageRoot}
+      tabIndex={-1}
+      className="document-workspace document-page"
+      aria-label="Document"
+    >
       <DocumentNavigationGuard
         id={id}
         protectedChanges={Boolean(owner && (dirty || intent))}
@@ -259,6 +274,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       <header className="document-workspace__header document-page__header">
         <div className="document-page__heading">
           <Button
+            ref={backButton}
             size="sm"
             variant="ghost"
             icon={<IconChevronLeftOutline14 />}
@@ -266,16 +282,18 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             onClick={() => onNavigate({ kind: 'artifacts' })}
           />
           {loaded ? (
-            <input
-              className="document-title document-page__title"
-              aria-label="Document title"
-              value={title}
-              maxLength={240}
-              disabled={!canEdit}
-              onChange={(event) => setTitle(event.target.value)}
+            <DocumentTitle
+              ref={titleInput}
+              title={title}
+              owner={owner}
+              editable={owner && !preview && !conflict}
+              reading={preview}
+              saving={busy}
+              onChange={setTitle}
+              onSave={save}
             />
           ) : (
-            <h1>Opening document</h1>
+            <h1>{error ? 'Document unavailable' : 'Opening document'}</h1>
           )}
         </div>
         {loaded ? (
@@ -283,84 +301,96 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             Artifacts · {owner ? (preview ? 'You’re previewing' : 'You’re editing') : 'Read only'}
           </p>
         ) : null}
-        <div className="document-page__controls">
-          <span
-            className="document-workspace__save-status document-page__save-status"
-            role="status"
-            data-dirty={dirty || undefined}
-            data-unconfirmed={(intent !== undefined && !busy) || undefined}
-          >
-            {busy
-              ? 'Saving…'
-              : conflict
-                ? 'Version changed'
-                : intent
-                  ? 'Save not confirmed'
-                  : dirty
-                    ? 'Unsaved changes'
-                    : loaded
-                      ? 'Saved'
-                      : ''}
-            {preview && dirty && !busy && !conflict ? (
-              <>
-                {' · '}
-                <span>Switch to Edit to save</span>
-              </>
-            ) : null}
-          </span>
-          <div className="document-page__actions">
-            {owner ? (
-              <div className="document-workspace__mode" role="group" aria-label="Document mode">
-                <Button size="sm" aria-pressed={!preview} onClick={() => setPreview(false)}>
-                  Edit
-                </Button>
-                <Button size="sm" aria-pressed={preview} onClick={() => setPreview(true)}>
-                  Preview
-                </Button>
-              </div>
-            ) : null}
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-expanded={commentsOpen}
-              onClick={() => setCommentsOpen(!commentsOpen)}
-            >
-              Comments
-            </Button>
-            {owner ? (
+        {loaded ? (
+          <div className="document-page__controls">
+            <DocumentSaveStatus
+              busy={busy}
+              conflict={conflict}
+              pending={intent !== undefined}
+              dirty={dirty}
+              preview={preview}
+            />
+            <div className="document-page__actions">
+              {owner ? (
+                <div className="document-workspace__mode" role="group" aria-label="Document mode">
+                  <Button size="sm" aria-pressed={!preview} onClick={() => setPreview(false)}>
+                    Edit
+                  </Button>
+                  <Button size="sm" aria-pressed={preview} onClick={() => setPreview(true)}>
+                    Preview
+                  </Button>
+                </div>
+              ) : null}
               <Button
                 size="sm"
-                icon={<IconShareOutline16 />}
-                disabled={busy || intent !== undefined}
-                onClick={() => setShareOpen(true)}
+                ref={commentsButton}
+                aria-expanded={commentsOpen}
+                onClick={toggleComments}
               >
-                Share
+                Comments
               </Button>
-            ) : null}
-            {savedDocumentExportEnabled() &&
-            loaded?.document.id === id &&
-            ownsSavedDocument(loaded.document, viewer) ? (
-              <Button
-                size="sm"
-                icon={<IconDownloadOutline16 />}
-                disabled={(exporting && !exporting.signal.aborted) || busy || intent !== undefined}
-                onClick={() => void exportSaved()}
-              >
-                {exporting && !exporting.signal.aborted
-                  ? 'Exporting saved JSON…'
-                  : 'Export saved JSON'}
-              </Button>
-            ) : null}
-            {owner && !intent ? (
-              <Button size="sm" variant="primary" disabled={!canSave} onClick={() => void save()}>
-                Save
-              </Button>
-            ) : null}
+              {owner ? (
+                <Button
+                  size="sm"
+                  icon={<IconShareOutline16 />}
+                  disabled={busy || intent !== undefined}
+                  onClick={() => setShareOpen(true)}
+                >
+                  Share
+                </Button>
+              ) : null}
+              {canExport ? (
+                <Button
+                  size="sm"
+                  ref={exportFocus.itemRef('export')}
+                  aria-describedby={exportHelp}
+                  icon={<IconDownloadOutline16 />}
+                  aria-disabled={exporting || busy || intent !== undefined}
+                  onClick={() => void exportSaved()}
+                >
+                  {exporting ? 'Exporting saved JSON…' : 'Export saved document (JSON)'}
+                </Button>
+              ) : null}
+              {owner ? (
+                <DocumentDeletion
+                  client={client}
+                  document={loaded.document}
+                  disabled={Boolean(dirty || busy || intent || conflict || exporting)}
+                  onDeleted={() => onNavigate({ kind: 'artifacts' })}
+                  onReload={reloadLatest}
+                />
+              ) : null}
+              {owner ? (
+                <DocumentSaveButton
+                  ref={saveButton}
+                  unavailable={!canSave}
+                  pending={!!intent}
+                  onSave={save}
+                />
+              ) : null}
+            </div>
           </div>
-        </div>
+        ) : null}
+        {canExport ? (
+          <p id={exportHelp} className="document-page__subtitle">
+            Includes the latest saved Markdown and its SHA-256 checksum. Keep a downloaded copy for
+            access after deletion.
+          </p>
+        ) : null}
       </header>
-      {owner && new TextEncoder().encode(title.trim()).length > 240 ? (
-        <Alert tone="warning">Keep the document title within 240 bytes.</Alert>
+      {exportEnabled ? (
+        <AsyncStatus
+          as="p"
+          live="polite"
+          className="sr-only"
+          aria-label="Saved document export"
+          aria-atomic="true"
+        >
+          {announcement}
+        </AsyncStatus>
+      ) : null}
+      {dirty && !intent && !conflict && visibleLimit ? (
+        <DocumentLimitNotice {...visibleLimit} onDownload={download} />
       ) : null}
       {error && !intent ? (
         <Alert
@@ -369,6 +399,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             <>
               <Button
                 size="sm"
+                ref={reloadButton}
                 onClick={() => (loaded && dirty ? setDiscardOpen(true) : reloadLatest())}
               >
                 Reload latest
@@ -384,7 +415,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           {error}
         </Alert>
       ) : null}
-      {conflict && !error ? (
+      {loaded && conflict && !error ? (
         <Alert
           tone="warning"
           actions={
@@ -400,51 +431,41 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       {owner && intent ? (
         <DocumentSaveNotice
           text={markdown}
+          ref={saveFocus.itemRef('save')}
           busy={busy}
           canRetry={canSave}
           error={error}
           onRetry={() => void save()}
         />
       ) : null}
-      <div
-        className="document-workspace__body document-page__body"
-        data-comments={commentsOpen || undefined}
-      >
-        <div className="document-workspace__canvas document-page__canvas">
+      {editorRetained || !error ? (
+        <div
+          className="document-workspace__body document-page__body"
+          data-comments={commentsOpen || undefined}
+        >
+          <DocumentCanvas
+            mounted={editorRetained}
+            visible={loaded !== undefined}
+            version={editorVersion}
+            markdown={markdown}
+            editable={canChange}
+            onChange={setMarkdown}
+            onSave={() => void save()}
+          />
           {loaded ? (
-            <Suspense
-              fallback={
-                <div className="document-editor__paper">
-                  <SkeletonRows rows={6} label="Opening editor" />
-                </div>
-              }
-            >
-              <RichDocumentEditor
-                key={`${id}:${revision}`}
-                source={markdown}
-                editable={canEdit}
-                onChange={setMarkdown}
-                onSave={() => void save()}
-              />
-            </Suspense>
-          ) : !error ? (
-            <div className="document-editor__paper">
-              <SkeletonRows rows={6} label="Loading document" />
-            </div>
+            <DocumentComments
+              client={client}
+              open={commentsOpen}
+              document={loaded.document}
+              viewer={viewer}
+              shareToken={shareToken}
+              onUpdated={updateMetadata}
+              onClose={closeComments}
+              panelRef={panelRef}
+            />
           ) : null}
         </div>
-        {loaded && commentsPresence.present ? (
-          <DocumentComments
-            client={client}
-            exiting={commentsPresence.exiting}
-            document={loaded.document}
-            viewer={viewer}
-            shareToken={shareToken}
-            onUpdated={updateMetadata}
-            onClose={() => setCommentsOpen(false)}
-          />
-        ) : null}
-      </div>
+      ) : null}
       {loaded && owner ? (
         <DocumentSharing
           key={loaded.document.id}
@@ -456,30 +477,17 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
         />
       ) : null}
       {loaded ? (
-        <Modal
+        <DocumentDiscardDialog
           open={discardOpen}
-          title="Load the latest document?"
           onClose={() => setDiscardOpen(false)}
-          footer={
-            <>
-              <Button onClick={download}>Download draft</Button>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  retainDocumentDraft(viewer, id);
-                  setDiscardOpen(false);
-                  setIntent(undefined);
-                  setLoaded(undefined);
-                  setRevision((value) => value + 1);
-                }}
-              >
-                Discard draft and reload
-              </Button>
-            </>
-          }
-        >
-          <p>Your unsaved changes will be replaced by the latest saved version.</p>
-        </Modal>
+          onDownload={download}
+          onDiscard={() => {
+            retainDocumentDraft(viewer, id);
+            setDiscardOpen(false);
+            setIntent(undefined);
+            reloadLatest();
+          }}
+        />
       ) : null}
     </section>
   );

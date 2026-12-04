@@ -38,14 +38,24 @@ impl ConnectionState {
         &mut self,
         operation: impl std::future::Future<Output = T>,
     ) -> Result<T, DesktopError> {
-        let deadline = self.deadline()?;
-        tokio::select! {
-            biased;
-            // timeout_at polls the operation first, so an already-ready frame
-            // could win after expiry when this task resumes from a pause.
-            _ = tokio::time::sleep_until(deadline) => Err(DesktopError::Unavailable),
-            _ = invalidated(&mut self.validity) => Err(DesktopError::Unavailable),
-            result = operation => Ok(result),
+        tokio::pin!(operation);
+        loop {
+            let deadline = self.deadline()?;
+            tokio::select! {
+                biased;
+                // A confirmed renewal can already have replaced this deadline.
+                // Recheck the current authority before polling I/O again.
+                changed = self.validity.changed() => {
+                    changed.map_err(|_| DesktopError::Unavailable)?;
+                },
+                _ = tokio::time::sleep_until(deadline) => {
+                    self.deadline()?;
+                },
+                result = &mut operation => {
+                    self.deadline()?;
+                    return Ok(result);
+                },
+            }
         }
     }
 
@@ -63,19 +73,9 @@ impl ConnectionState {
         &mut self,
         connection: &mut DesktopConnectionHandle,
     ) -> Result<Option<DesktopFrame>, DesktopError> {
-        loop {
-            let deadline = self.deadline()?;
-            tokio::select! {
-                biased;
-                _ = tokio::time::sleep_until(deadline) => return Err(DesktopError::Unavailable),
-                changed = self.validity.changed() => {
-                    changed.map_err(|_| DesktopError::Unavailable)?;
-                },
-                result = connection.recv() => {
-                    return result.map_err(|_| DesktopError::RuntimeUnavailable);
-                }
-            }
-        }
+        self.while_authorized(connection.recv())
+            .await?
+            .map_err(|_| DesktopError::RuntimeUnavailable)
     }
 
     pub(super) async fn close(&mut self, reads: &AgentReadService) {
@@ -106,14 +106,6 @@ impl ConnectionState {
     }
 }
 
-async fn invalidated(validity: &mut watch::Receiver<Option<Instant>>) {
-    while validity.borrow().is_some() {
-        if validity.changed().await.is_err() {
-            break;
-        }
-    }
-}
-
 impl DesktopService {
     pub(super) async fn open_owned(
         &self,
@@ -123,6 +115,17 @@ impl DesktopService {
         runtime: RuntimeBinding,
         authorization: Arc<dyn DesktopAuthorization>,
     ) -> Result<DesktopConnection, DesktopError> {
+        let migration_guard = if self.migration_tracking {
+            let guard =
+                try_acquire_desktop_runtime_guard(&sandbox_id).map_err(|_| DesktopError::Busy)?;
+            let (current_id, current_runtime) = self.authorize(caller, id).await?;
+            if current_id != sandbox_id || current_runtime != runtime {
+                return Err(DesktopError::Unavailable);
+            }
+            Some(guard)
+        } else {
+            None
+        };
         let store = self
             .reads
             .session_store()
@@ -134,16 +137,9 @@ impl DesktopService {
         };
         let handle = RuntimeHandle::new(request.runtime.runtime_id.clone());
         let started = Instant::now();
-        let challenge = timing::observe("receiver_challenge", async {
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                self.adapter.desktop_ownership_challenge(&handle),
-            )
-            .await
-            .map_err(|_| DesktopError::RuntimeUnavailable)?
-            .map_err(DesktopError::adapter)
-        })
-        .await?;
+        let challenge =
+            timing::observe_receiver_challenge(self.adapter.desktop_ownership_challenge(&handle))
+                .await?;
         let deadline = deadline(started, &challenge)?;
         let authority = timing::observe("durable_claim", async {
             tokio::time::timeout_at(deadline, store.acquire_exclusive_sandbox_session(&request))
@@ -155,27 +151,26 @@ impl DesktopService {
                 })
         })
         .await?;
-        let opened = timing::observe("runtime_open", async {
-            tokio::time::timeout_at(
-                deadline,
-                self.adapter
-                    .open_desktop_owned(&handle, &authority, &challenge),
-            )
-            .await
-            .map_err(|_| {
-                layer3_adapter::AdapterError::Unavailable("desktop open deadline elapsed".into())
-            })?
-        })
+        let opened = timing::observe_runtime_open(
+            deadline,
+            layer3_adapter::desktop_ownership::open_adapter_fenced(
+                self.adapter.as_ref(),
+                &handle,
+                &authority,
+                &challenge,
+            ),
+        )
         .await;
         let connection = match opened {
             Ok(connection) => connection,
-            Err(layer3_adapter::AdapterError::Unsupported(_)) => {
-                // Unsupported is a definite no-effect outcome. A timeout or
-                // transport error may have installed authority at the receiver.
-                release(&store, &authority).await;
-                return Err(DesktopError::RuntimeUnavailable);
+            Err(failure) => {
+                // Only release the durable claim when the adapter proved zero
+                // receiver effect or acknowledged exact-claim revocation.
+                if failure.claim_released() {
+                    release(&store, &authority).await;
+                }
+                return Err(DesktopError::adapter(failure.error));
             }
-            Err(error) => return Err(DesktopError::adapter(error)),
         };
         let control = connection
             .ownership_control()
@@ -193,16 +188,14 @@ impl DesktopService {
         if !matches!(current, Ok(Ok((ref sandbox_id, ref runtime)))
             if sandbox_id == &request.sandbox_id && runtime == &request.runtime)
         {
-            if matches!(
-                tokio::time::timeout(Duration::from_secs(2), control.revoke_ownership(&authority))
-                    .await,
-                Ok(Ok(()))
-            ) {
-                release(&store, &authority).await;
-            } else {
-                tracing::warn!("desktop post-open revocation uncertain; retaining claim");
-            }
+            revoke_and_release(&control, &store, &authority, "post-open").await;
             return Err(DesktopError::Unavailable);
+        }
+        if let Some(guard) = &migration_guard {
+            if guard.opened().is_err() {
+                revoke_and_release(&control, &store, &authority, "migration-guard").await;
+                return Err(DesktopError::AuthorityUnavailable);
+            }
         }
         let authority = Arc::new(Mutex::new(authority));
         let (validity, receiver) = watch::channel(Some(deadline));
@@ -224,6 +217,7 @@ impl DesktopService {
             session_id: request.session_id,
             runtime_id: request.runtime.runtime_id,
             _lease: None,
+            migration_guard,
             owned: Some(ConnectionState {
                 authority,
                 control,
@@ -334,6 +328,22 @@ fn deadline(
         return Err(DesktopError::Unavailable);
     }
     Ok(deadline)
+}
+
+async fn revoke_and_release(
+    control: &Arc<dyn DesktopOwnershipControl>,
+    store: &Arc<dyn SandboxSessionStore>,
+    authority: &DesktopOwnership,
+    context: &'static str,
+) {
+    if matches!(
+        tokio::time::timeout(Duration::from_secs(2), control.revoke_ownership(authority)).await,
+        Ok(Ok(()))
+    ) {
+        release(store, authority).await;
+    } else {
+        tracing::warn!(context, "desktop revocation uncertain; retaining claim");
+    }
 }
 
 async fn release(store: &Arc<dyn SandboxSessionStore>, authority: &DesktopOwnership) {

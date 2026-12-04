@@ -11,7 +11,31 @@ pub(super) enum Policy {
     Independent,
     Empty,
 }
+use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
 use Policy::*;
+
+// Deployment release and pool retirement authority is independent of any Sandbox. Keep it out
+// of the persisted census so the preceding build can read these archives.
+pub(super) const DEPLOYMENT_ONLY: &[&str] = &[
+    crate::store::released_runtimes::COLLECTION,
+    crate::store::released_runtimes::TRANSITIONS_COLLECTION,
+    COLD_POOL_RETIREMENTS,
+];
+
+// Detached custody and disposable report projections have no Sandbox archive entry.
+pub(super) const OUTSIDE_MANIFEST: &[&str] = &[
+    super::super::retained_consents::COLLECTION,
+    crate::store::migrations::measured_custody::COLLECTION,
+    crate::store::migrations::usage_projections::COLLECTION,
+    crate::store::migrations::measured_batches::COLLECTION,
+    crate::store::migrations::measured_index::PROJECTIONS,
+    crate::store::migrations::measured_index::MANIFESTS,
+    crate::store::migrations::measured_index::BATCHES,
+    // Reconstructible proof over segmented source bytes. Segmented heads already refuse legacy archives.
+    crate::store::agent_log_segments::active_proof::COLLECTION,
+    // Legacy answer certificates can be prepared again from the archived source.
+    crate::store::legacy_answer::COLLECTION,
+];
 pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("account_deletions", Independent),
     ("account_deletion_events", Independent),
@@ -32,6 +56,9 @@ pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("cma_document_artifacts", Documents),
     ("cma_document_quotas", Independent),
     ("native_warm_pool_targets", Independent),
+    (COLD_POOL_RETIREMENTS, Independent),
+    ("released_runtimes", Independent),
+    ("released_runtime_transitions", Independent),
     ("native_prepared_sandboxes", Empty),
     ("runtime_backend_routes", Sandbox(&["sandbox_id"])),
     ("activity", Activity),
@@ -157,6 +184,7 @@ pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("resource_share_commands", Sandbox(&["sandbox_id"])),
     ("resource_shares", Sandbox(&["sandbox_id"])),
     ("sandbox_admissions", Independent),
+    (super::super::creation_outcomes::COLLECTION, Independent),
     ("sandbox_billing_state", Sandbox(&["_id"])),
     ("sandbox_colors", Empty),
     ("sandbox_controls", Sandbox(&["sandbox_id"])),

@@ -1,5 +1,5 @@
 //! Gateway-owned sealed record persistence. No Agent Manager collections.
-use super::{AuthorityGuard, RecordError, RecordHead, RecordKind, RecordValue};
+use super::{DiscoveryHead, RecordError, RecordHead, RecordKind, RecordValue};
 use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, DateTime, Document},
@@ -10,6 +10,12 @@ use serde::{Deserialize, Serialize};
 
 #[path = "mongo_admission_index.rs"]
 mod admission_index;
+#[path = "mongo_create_fences.rs"]
+mod create_fences;
+#[path = "mongo_guarded_admission.rs"]
+mod guarded_admission;
+#[path = "mongo_readiness.rs"]
+mod readiness;
 #[path = "mongo_replica_observation.rs"]
 mod replica_observation;
 #[path = "mongo_replica_retry.rs"]
@@ -18,6 +24,14 @@ mod replica_retry;
 mod replicas;
 #[path = "mongo_versions.rs"]
 mod versions;
+pub(crate) use create_fences::{CancelCreate, CreateConnectionClaim, CreateFenceIdentity};
+pub(crate) use readiness::check_readiness;
+#[path = "mongo_create_fences_floor.rs"]
+mod create_fences_floor;
+pub(crate) use create_fences_floor::inspect_migration as inspect_create_fence_floor_migration;
+pub(crate) use create_fences_floor::verify as check_create_fence_floor;
+pub(crate) use create_fences_floor::verify_runtime as verify_create_fence_floor;
+pub use create_fences_floor::{migrate as migrate_create_fence_floor, role as create_fence_role};
 pub(crate) use replicas::{
     LeaseCondition, ReplicaGuard, ReplicaKind, ReplicaProjection, ReplicaWrite,
 };
@@ -57,6 +71,33 @@ struct Record {
     replica: Option<ReplicaProjection>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListedHead {
+    #[serde(rename = "_id")]
+    id: String,
+    owner: String,
+    version: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectedReplicaKind {
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListedDiscoveryHead {
+    #[serde(rename = "_id")]
+    id: String,
+    owner: String,
+    version: i64,
+    #[serde(default)]
+    replica: Option<ProjectedReplicaKind>,
+}
+
 // Unfenced records retain their wire shape under existing optional validators.
 fn zero_guard(revision: &i64) -> bool {
     *revision == 0
@@ -72,6 +113,14 @@ impl MongoRecords {
             worker_credentials: None,
             replica_attempt_fixture: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_worker_tracking(
+        &mut self,
+        tracking: crate::worker_credentials::WorkerCredentials,
+    ) {
+        self.worker_credentials = Some(tracking);
     }
 
     pub(crate) fn database(&self) -> Database {
@@ -158,107 +207,6 @@ impl MongoRecords {
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn guarded_insert_interaction(
-        &self,
-        id: &str,
-        owner: &str,
-        blob: &[u8],
-        expires_at: i64,
-        channel_record_id: &str,
-        channel_version: u64,
-        authority_guards: &[AuthorityGuard],
-        projection: Option<ReplicaProjection>,
-    ) -> Result<u64, RecordError> {
-        if self.kind != RecordKind::Interaction
-            || id.is_empty()
-            || owner.is_empty()
-            || blob.is_empty()
-            || blob.len() > 65_536
-        {
-            return Err(RecordError::Rejected("invalid guarded interaction".into()));
-        }
-        let expiry = DateTime::from_millis(
-            expires_at
-                .checked_mul(1000)
-                .ok_or_else(|| RecordError::Rejected("invalid interaction expiry".into()))?,
-        );
-        let mut session = self.db.client().start_session().await.map_err(failure)?;
-        session
-            .start_transaction()
-            .read_concern(mongodb::options::ReadConcern::snapshot())
-            .write_concern(
-                mongodb::options::WriteConcern::builder()
-                    .w(mongodb::options::Acknowledgment::Majority)
-                    .build(),
-            )
-            .await
-            .map_err(failure)?;
-        let channel = self.db.collection::<Document>(RECORDS);
-        let guarded = channel
-            .update_one(
-                doc! {
-                    "_id": channel_record_id,
-                    "owner": owner,
-                    "version": i64::try_from(channel_version)
-                        .map_err(|_| RecordError::Rejected("invalid channel version".into()))?,
-                },
-                doc! {"$inc":{"guard_revision":1_i64}},
-            )
-            .session(&mut session)
-            .await
-            .map_err(failure)?;
-        if guarded.matched_count != 1 {
-            return Err(RecordError::GuardConflict {
-                scope: "channel",
-                expected: channel_version,
-            });
-        }
-        let authorities = self.db.collection::<Document>("eg_automation_records");
-        for guard in authority_guards {
-            let changed = authorities
-                .update_one(
-                    doc! {
-                        "_id": &guard.id,
-                        "owner": &guard.owner,
-                        "kind": guard.kind,
-                        "version": i64::try_from(guard.version).map_err(|_| {
-                            RecordError::Rejected("invalid authority version".into())
-                        })?,
-                    },
-                    doc! {"$inc":{"guard_revision":1_i64}},
-                )
-                .session(&mut session)
-                .await
-                .map_err(failure)?;
-            if changed.matched_count != 1 {
-                return Err(RecordError::GuardConflict {
-                    scope: guard.kind,
-                    expected: guard.version,
-                });
-            }
-        }
-        let row = Record {
-            id: id.into(),
-            owner: owner.into(),
-            blob: Binary {
-                subtype: BinarySubtype::Generic,
-                bytes: blob.to_vec(),
-            },
-            version: 1,
-            schema_version: 1,
-            guard_revision: 0,
-            replica: projection,
-            expires_at: Some(expiry),
-        };
-        self.records
-            .insert_one(row)
-            .session(&mut session)
-            .await
-            .map_err(failure)?;
-        session.commit_transaction().await.map_err(failure)?;
-        Ok(1)
-    }
     pub(super) async fn put_with_retention(
         &self,
         id: &str,
@@ -273,7 +221,11 @@ impl MongoRecords {
         }
         if self.kind == RecordKind::Channel {
             if let Some(tracking) = &self.worker_credentials {
-                tracking.record_blob(blob).await?;
+                let version = expected
+                    .unwrap_or(0)
+                    .checked_add(1)
+                    .ok_or_else(|| RecordError::Rejected("invalid record revision".into()))?;
+                tracking.record_blob(id, version, blob).await?;
             }
         }
         if retention == super::retention::InteractionRetention::WhatsappReaction
@@ -389,12 +341,12 @@ impl MongoRecords {
         }
         Err(self.conflict(id, expected).await?)
     }
-    pub async fn list(
+    fn list_filter(
         &self,
         owner: Option<&str>,
         after: Option<&str>,
         limit: usize,
-    ) -> Result<Vec<RecordHead>, RecordError> {
+    ) -> Result<Document, RecordError> {
         let maximum = if self.kind == RecordKind::MediaContinuation {
             32
         } else {
@@ -410,16 +362,27 @@ impl MongoRecords {
         if let Some(after) = after {
             filter.insert("_id", doc! {"$gt":after});
         }
+        Ok(filter)
+    }
+    pub async fn list(
+        &self,
+        owner: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<RecordHead>, RecordError> {
+        let filter = self.list_filter(owner, after, limit)?;
         if self.kind == RecordKind::MediaContinuation {
             return self
                 .media_continuation_heads(filter, owner.is_some(), limit)
                 .await;
         }
-        let rows: Vec<Record> = self
+        let rows: Vec<ListedHead> = self
             .records
+            .clone_with_type::<ListedHead>()
             .find(filter)
             .sort(doc! {"_id":1})
             .limit(limit as i64)
+            .projection(doc! {"_id":1,"owner":1,"version":1})
             .await
             .map_err(failure)?
             .try_collect()
@@ -431,6 +394,48 @@ impl MongoRecords {
                 record_id: r.id,
                 owner: r.owner,
                 version: r.version as u64,
+            })
+            .collect())
+    }
+    pub(crate) async fn list_discovery(
+        &self,
+        owner: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<DiscoveryHead>, RecordError> {
+        if self.kind == RecordKind::MediaContinuation {
+            return self.list(owner, after, limit).await.map(|heads| {
+                heads
+                    .into_iter()
+                    .map(|head| DiscoveryHead {
+                        head,
+                        is_replica: false,
+                    })
+                    .collect()
+            });
+        }
+        let filter = self.list_filter(owner, after, limit)?;
+        let rows: Vec<ListedDiscoveryHead> = self
+            .records
+            .clone_with_type::<ListedDiscoveryHead>()
+            .find(filter)
+            .sort(doc! {"_id":1})
+            .limit(limit as i64)
+            .projection(doc! {"_id":1,"owner":1,"version":1,"replica.kind":1})
+            .await
+            .map_err(failure)?
+            .try_collect()
+            .await
+            .map_err(failure)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| DiscoveryHead {
+                head: RecordHead {
+                    record_id: r.id,
+                    owner: r.owner,
+                    version: r.version as u64,
+                },
+                is_replica: r.replica.is_some_and(|replica| replica.kind.is_some()),
             })
             .collect())
     }
@@ -452,10 +457,13 @@ fn failure(_: mongodb::error::Error) -> RecordError {
 
 #[path = "mongo_schema.rs"]
 mod schema;
-pub(crate) use schema::migration_validator;
 pub use schema::{guard_migration_required, migrate, role, verify, verify_with_authority};
+pub(crate) use schema::{migration_predecessors, migration_validator_for};
+
 #[path = "mongo_replica_schema.rs"]
 mod replica_schema;
+#[path = "mongo_sender_stop.rs"]
+pub mod sender_stop;
 pub use replica_schema::migrate as migrate_replicas;
 pub(crate) use replica_schema::verify as verify_replicas;
 

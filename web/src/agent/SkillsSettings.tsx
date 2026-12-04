@@ -1,10 +1,15 @@
+import { useCommand } from '../data/command';
+import { recoverFocus } from '../ui/plate';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { observeRead } from './transport/readObserver';
 import { retrySchedule } from './transport/readRetry';
 import { useEffect, useRef, useState } from 'react';
 import { useCmaClient, useProfileViewsClient } from '../api/context';
+import { useAgentDetailRequest } from '../data/agentDetails/request';
 import type { AgentSkillsView } from '../api/client';
 import { AgentSkillsError } from '../api/rest/agentSkills';
 import { catalogFailure } from '../profiles/catalogFailure';
+import { SkillCatalogAuthorization } from './SkillCatalogAuthorization';
 import { useSkillCatalog } from './useSkillCatalog';
 import { isSkillVersion } from '../profiles/validation';
 import { Button } from '../ui/Button';
@@ -28,36 +33,62 @@ export function SkillsSettings(props: SkillsSettingsProps) {
 
 function SkillsSettingsForm({
   agentId,
+  viewerId,
   active,
   busy,
   catalogOpen = false,
   onClose,
 }: SkillsSettingsProps) {
   const client = useCmaClient();
+  const readDetail = useAgentDetailRequest(agentId, viewerId);
   const catalog = useProfileViewsClient()?.authoring;
   const [saved, setSaved] = useState<AgentSkillsView>();
   const [statusError, setStatusError] = useState<string>();
   const [reload, setReload] = useState(0);
-  const catalogState = useSkillCatalog(catalog, active);
+  const catalogState = useSkillCatalog(catalog, active, agentId, viewerId);
   const { entries, query, next } = catalogState;
   const catalogLoading = catalogState.phase === 'loading';
   const catalogError =
     catalogState.phase === 'failed' ? catalogFailure(catalogState.failure) : undefined;
+  const catalogSearch = useRef<HTMLInputElement>(null);
+  const catalogSummary = useRef<HTMLElement>(null);
+  const catalogStatus = !catalog
+    ? 'The Ornn catalog is unavailable from this connection.'
+    : catalogLoading
+      ? 'Loading available skills…'
+      : catalogError
+        ? ''
+        : entries.length === 0
+          ? 'No matching Ornn skills.'
+          : `${entries.length} ${entries.length === 1 ? 'skill' : 'skills'} loaded`;
   const [versions, setVersions] = useState<Record<string, string>>({});
-  const [sending, setSending] = useState(false);
+  const installCommand = useCommand({
+    send: (skill: { id: string; version: string }, options) => {
+      if (!client.installAgentSkill) throw new Error('Skill installation is unavailable.');
+      return client.installAgentSkill(agentId, skill, options);
+    },
+  });
+  const sending = installCommand.isPending;
   const [installation, setInstallation] = useState<{
     intent?: { id: string; version: string; key: string };
     error?: string;
   }>({});
   const { intent, error: installError } = installation;
-  const mutation = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => mutation.current?.abort(), []);
+  const mutation = useRef<object | undefined>(undefined);
+  useEffect(
+    () => () => {
+      mutation.current = undefined;
+    },
+    [],
+  );
   useEffect(() => {
     if (!active || !client.readAgentSkills) return;
     let failures = 0;
     const observer = observeRead(async (signal) => {
       try {
-        const value = await client.readAgentSkills!(agentId, { signal: signal });
+        const value = await readDetail('installed-skills', signal, (current) =>
+          client.readAgentSkills!(agentId, { signal: current }),
+        );
         if (signal.aborted) return;
         setSaved(value);
         setStatusError(undefined);
@@ -85,7 +116,7 @@ function SkillsSettingsForm({
       }
     });
     return () => observer.dispose();
-  }, [active, agentId, busy, client, reload]);
+  }, [active, agentId, busy, client, reload, readDetail]);
   const install = async (id: string, version: string) => {
     if (
       !active ||
@@ -104,22 +135,23 @@ function SkillsSettingsForm({
     )
       return;
     const retained = intent ?? { id, version, key: crypto.randomUUID() };
-    const request = new AbortController();
-    mutation.current = request;
+    const operation = {};
+    mutation.current = operation;
     setInstallation({ intent: retained });
-    setSending(true);
     try {
-      const result = await client.installAgentSkill(
-        agentId,
+      const result = await installCommand.run(
         { id: retained.id, version: retained.version },
-        { idempotencyKey: retained.key, signal: request.signal },
+        retained.key,
       );
-      if (request.signal.aborted) return;
+      if (mutation.current !== operation) return;
       setSaved(result);
       setInstallation({});
       setReload((value) => value + 1);
     } catch (cause) {
-      if (!request.signal.aborted) {
+      if (
+        mutation.current === operation &&
+        !(cause instanceof DOMException && cause.name === 'AbortError')
+      ) {
         setInstallation((current) => ({
           intent:
             cause instanceof AgentSkillsError &&
@@ -134,8 +166,7 @@ function SkillsSettingsForm({
         }));
       }
     } finally {
-      if (!request.signal.aborted) setSending(false);
-      mutation.current = undefined;
+      if (mutation.current === operation) mutation.current = undefined;
     }
   };
   const disabled =
@@ -183,11 +214,17 @@ function SkillsSettingsForm({
           <p>No additional skills installed.</p>
         )
       ) : statusError ? null : client.readAgentSkills ? (
-        <p role="status">Loading Agent skills…</p>
+        <AsyncStatus as="p" live="polite">
+          Loading Agent skills…
+        </AsyncStatus>
       ) : (
         <p>Skill installation is unavailable from this connection.</p>
       )}
-      {saved?.pending ? <p role="status">Waiting for the Agent to confirm installation.</p> : null}
+      {saved?.pending ? (
+        <AsyncStatus as="p" live="polite">
+          Waiting for the Agent to confirm installation.
+        </AsyncStatus>
+      ) : null}
       {saved && !saved.can_install && !saved.pending && !busy ? (
         <p>
           {saved.unavailable_reason ?? 'This Agent runtime does not support installing skills yet.'}
@@ -221,7 +258,7 @@ function SkillsSettingsForm({
         </button>
       ) : null}
       <details className="agent-skills__add" open={catalogOpen || undefined}>
-        <summary>
+        <summary ref={catalogSummary}>
           Add skills
           <span aria-hidden="true">
             <IconChevronRightOutline14 />
@@ -230,17 +267,24 @@ function SkillsSettingsForm({
         <div className="agent-skills__catalog">
           <label htmlFor={`agent-skill-search-${agentId}`}>Available Ornn skills</label>
           <Input
+            ref={catalogSearch}
             id={`agent-skill-search-${agentId}`}
             aria-label="Search available Ornn skills"
             value={query}
-            disabled={!catalogState.searchEnabled}
+            disabled={!active || !catalog || !catalogState.loaded}
+            readOnly={!catalogState.searchEnabled}
             onChange={(event) => catalogState.search(event.target.value)}
           />
-          {!catalog ? (
-            <p>The Ornn catalog is unavailable from this connection.</p>
-          ) : catalogLoading ? (
-            <p role="status">Loading available skills…</p>
-          ) : catalogError ? (
+          <AsyncStatus
+            as="p"
+            live="polite"
+
+            aria-atomic="true"
+            className={catalogStatus ? undefined : 'sr-only'}
+          >
+            {catalogStatus}
+          </AsyncStatus>
+          {catalogError ? (
             <div className="agent-skills__catalog-failure" role="alert">
               <span aria-hidden="true">
                 <IconWarningOutline16 size={24} />
@@ -257,21 +301,30 @@ function SkillsSettingsForm({
                 )}
               </div>
               {catalogState.waiting ? (
-                <p role="status">Waiting before another catalog request is allowed.</p>
+                <AsyncStatus as="p" live="polite">
+                  Waiting before another catalog request is allowed.
+                </AsyncStatus>
               ) : null}
               {catalogError.retry ? (
                 <Button
                   variant="primary"
                   disabled={catalogState.waiting}
-                  onClick={catalogState.retry}
+                  onClick={(event) => {
+                    if (event.currentTarget === document.activeElement) {
+                      if (catalogState.loaded) recoverFocus(catalogSearch.current);
+                      else recoverFocus(catalogSummary.current);
+                    }
+                    catalogState.retry();
+                  }}
                 >
                   {catalogState.cursor === undefined ? 'Retry Ornn catalog' : 'Retry skill page'}
                 </Button>
               ) : null}
+              {catalogError.kind === 'service_authorization' && viewerId ? (
+                <SkillCatalogAuthorization agentId={agentId} owner={viewerId} />
+              ) : null}
               {onClose ? <Button onClick={onClose}>Cancel</Button> : null}
             </div>
-          ) : entries.length === 0 ? (
-            <p>No matching Ornn skills.</p>
           ) : null}
           <ul
             className="agent-skills__entries"
@@ -341,7 +394,11 @@ function SkillsSettingsForm({
               type="button"
               className="agent-details__link"
               disabled={catalogState.phase !== 'ready'}
-              onClick={catalogState.more}
+              onClick={(event) => {
+                if (event.currentTarget === document.activeElement)
+                  recoverFocus(catalogSearch.current);
+                catalogState.more();
+              }}
             >
               More Ornn skills
             </button>

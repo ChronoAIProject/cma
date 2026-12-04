@@ -54,7 +54,9 @@ test('LOCAL admin saved visibility controls measured usage without enabling coll
   for (const enabled of [true, false]) {
     await page.goto('/operations?tab=settings');
     await page.getByRole('tab', { name: 'Platform settings' }).click();
-    const toggle = page.getByRole('checkbox', { name: 'Show measured usage' });
+    const card = page.getByRole('region', { name: 'Measured usage', exact: true });
+    await card.getByRole('button', { name: 'Edit Measured usage' }).click();
+    const toggle = card.getByRole('checkbox', { name: 'Show measured usage' });
     await expect(toggle).toBeChecked({ checked: !enabled });
     await toggle.click();
     const savedRevision = revision + 1;
@@ -127,15 +129,15 @@ for (const admin of [false, true]) {
     const form = page.getByRole('form', { name: 'Usage filters' });
     const pending = form.getByText('Changes apply when you select Apply filters.');
     await range.click();
-    await page.getByRole('menuitemradio', { name: 'Custom (up to 30 days)', exact: true }).click();
+    await page.getByRole('option', { name: 'Custom (up to 30 days)', exact: true }).click();
     await page.getByLabel('Usage range from').fill('2020-01-03T00:00');
     await page.getByLabel('Usage range to').fill('2020-01-01T00:00');
     await apply.click();
     await expect(form.getByRole('alert')).toHaveText(
-      'Choose a valid range of up to 30 days, ending no later than now.',
+      'From must be earlier than To. Choose a range of up to 30 days, ending no later than now.',
     );
     await range.click();
-    await page.getByRole('menuitemradio', { name: 'Last hour', exact: true }).click();
+    await page.getByRole('option', { name: 'Last hour', exact: true }).click();
     await expect(range).toHaveText('Last hour');
     await expect(form.getByRole('alert')).toHaveCount(0);
     await expect(pending).toBeVisible();

@@ -1,4 +1,13 @@
-import { object, records, text, type Fields } from './model';
+import { object, records, strings, text, type Fields } from './model';
+
+export const missingLarkAllowedSender = 'Add at least one allowed sender ID.';
+
+export function providerSlugMessage(value: unknown) {
+  const slug = text(value);
+  return slug.length >= 1 && slug.length <= 32 && !/[^a-z0-9_]/.test(slug)
+    ? undefined
+    : 'Use 1–32 lowercase ASCII letters, digits or underscores.';
+}
 
 export function botIdMessage(value: unknown, platform: 'telegram' | 'discord') {
   const id = text(value);
@@ -33,6 +42,13 @@ export function validateConnectorFields(draft: Fields) {
       const identity = object(source.identity);
       for (const key of ['app_id', 'tenant_key', 'bot_open_id'])
         check(`identity/${key}`, larkIdentityMessage(identity[key], key));
+      const admission = object(source.admission);
+      if (admission.type === 'allowlist') {
+        const senders = strings(admission.sender_ids);
+        if (!senders.length) check('admission', missingLarkAllowedSender);
+        const blank = senders.findIndex((sender) => !sender.trim());
+        if (blank !== -1) check(`admission/${blank}`, 'Enter a sender ID.');
+      }
     }
   });
 }

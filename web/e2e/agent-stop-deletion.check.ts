@@ -30,26 +30,27 @@ for (const source of ['header', 'task row'] as const) {
     await boundary.route(page, baseURL!);
     await page.goto(`/agents/${boundary.agent.id}`);
     if (source === 'task row') await navigation(page, true);
-    const menu =
+    const trigger =
       source === 'header'
         ? page.getByRole('button', { name: 'More Agent actions', exact: true })
         : resourceRow(page, 'agent', boundary.agent.id).getByRole('button', {
             name: /^Options for /,
           });
+    const menu = page.getByRole('menu');
     const remove = page.getByRole('menuitem', {
       name: source === 'header' ? /^Delete task\b/ : /^Delete\b/,
     });
     // The header can draw before the exact Sandbox observation arrives.
     await expect(async () => {
-      if ((await menu.getAttribute('aria-expanded')) === 'true') await menu.press('Escape');
-      await menu.press('Enter');
+      if (await menu.isVisible()) await page.keyboard.press('Escape');
+      await trigger.press('Enter');
       await expect(remove).toContainText(
         'Resume the Sandbox before deleting this Agent and its Worktree.',
         { timeout: 500 },
       );
     }).toPass({ timeout: 10_000 });
     await expect(remove).toHaveAttribute('aria-disabled', 'true');
-    const recovery = page.getByRole('menuitem', { name: 'Open Sandbox to resume', exact: true });
+    const recovery = page.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
     await expect(recovery).toHaveAttribute('href', `/sandboxes/${boundary.sandbox.id}`);
     await recovery.press('Enter');
     await expect(page).toHaveURL(`${baseURL}/sandboxes/${boundary.sandbox.id}`);
@@ -112,6 +113,33 @@ test('LOCAL owner Resume checks the paused Sandbox before one keyed request', as
     };
     return route.fulfill({ status: 202, json: boundary.sandbox });
   });
+  const expectStoppedInBothMenus = async () => {
+    await page.goto(`/agents/${boundary.agent.id}`);
+    await navigation(page, true);
+    for (const [menu, label] of [
+      [page.getByRole('button', { name: 'More Agent actions', exact: true }), 'Stop agent'],
+      [
+        resourceRow(page, 'agent', boundary.agent.id).getByRole('button', {
+          name: /^Options for /,
+        }),
+        'Stop',
+      ],
+    ] as const) {
+      await menu.click();
+      const stop = page.getByRole('menuitem', {
+        name: `${label} Agent is already stopped.`,
+        exact: true,
+      });
+      await expect(stop).toHaveAttribute('aria-disabled', 'true');
+      await stop.click({ force: true });
+      await stop.press('Enter');
+      await stop.press('Space');
+      await expect(page.getByRole('dialog', { name: 'Stop Agent', exact: true })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+    }
+    noEffects(boundary);
+  };
+  await expectStoppedInBothMenus();
   await page.goto(`/sandboxes/${boundary.sandbox.id}`);
   const resume = page.getByRole('button', { name: 'Resume', exact: true });
   await expect(resume).toBeEnabled();
@@ -126,7 +154,7 @@ test('LOCAL owner Resume checks the paused Sandbox before one keyed request', as
   expect(reviveKeys).toHaveLength(1);
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeEnabled();
 
-  await page.goto(`/agents/${boundary.agent.id}`);
+  await expectStoppedInBothMenus();
   await page.getByRole('button', { name: 'More Agent actions', exact: true }).click();
   const remove = page.getByRole('menuitem', { name: /^Delete task\b/ });
   await expect(remove).toBeEnabled();
@@ -135,18 +163,23 @@ test('LOCAL owner Resume checks the paused Sandbox before one keyed request', as
   noEffects(boundary);
 });
 
-for (const { combined, uncertain } of [
+for (const { combined, uncertain, sharedDesktop } of [
   { combined: false, uncertain: false },
   { combined: false, uncertain: true },
   { combined: true, uncertain: false },
   { combined: true, uncertain: true },
+  { combined: false, uncertain: false, sharedDesktop: true },
 ]) {
-  test(`LOCAL header ${combined ? 'Stop and delete' : 'standalone Stop then Delete'} with uncertain response=${uncertain}`, async ({
-    page,
-    baseURL,
-  }) => {
+  const name = sharedDesktop
+    ? 'LOCAL shared desktop Stop settles before Delete removes only its Agent and Worktree'
+    : `LOCAL header ${combined ? 'Stop and delete' : 'standalone Stop then Delete'} with uncertain response=${uncertain}`;
+  test(name, async ({ page, baseURL }, info) => {
     const boundary = new LocalStartup();
-    boundary.agent = { ...boundary.agent, status: 'ready' };
+    boundary.agent = {
+      ...boundary.agent,
+      status: 'ready',
+      ...(sharedDesktop && { desktop: true }),
+    };
     const sibling = {
       ...boundary.workspace.agents[0]!,
       id: 'agt_sibling',
@@ -157,7 +190,63 @@ for (const { combined, uncertain } of [
       ...boundary.workspace,
       agents: [{ ...boundary.workspace.agents[0]!, status: 'ready' }, sibling],
     };
+    const siblingAgentWorktree = {
+      ...boundary.agent.worktree,
+      id: sibling.worktree_id,
+      agent_id: sibling.id,
+      name: 'shared-desktop-sibling',
+      path: '/home/cma/project/.worktrees/shared-desktop-sibling',
+      branch: 'shared-desktop-sibling',
+    };
+    const siblingWorktree = { ...boundary.workspace.worktrees[0]!, ...siblingAgentWorktree };
+    if (sharedDesktop) {
+      boundary.workspace = {
+        ...boundary.workspace,
+        agent_count: 2,
+        worktree_count: 2,
+        worktrees: [...boundary.workspace.worktrees, siblingWorktree],
+      };
+    }
+    const siblingPath = `/api/v1/agents/${sibling.id}`;
+    const siblingReads = {
+      [`/api/v1/resource-access/workspace/${boundary.workspace.id}`]: {
+        capabilities: ['view_details', 'view_history', 'manage_sharing'],
+        owner: { kind: 'person', is_current_person: true },
+        revalidate_at: null,
+        policy_revision: 1,
+      },
+      [siblingPath]: {
+        ...boundary.agent,
+        id: sibling.id,
+        status: sibling.status,
+        title: sibling.title,
+        worktree: siblingAgentWorktree,
+      },
+      [`${siblingPath}/transcript`]: { agent_id: sibling.id, through_seq: 0, turns: [] },
+      [`${siblingPath}/usage`]: {
+        agent_id: sibling.id,
+        through_seq: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        context_used: 0,
+      },
+      [`${siblingPath}/events`]: { items: [] },
+    };
     await boundary.route(page, baseURL!);
+    await page.route(
+      (url) => url.origin === baseURL && Object.hasOwn(siblingReads, url.pathname),
+      (route) =>
+        route.request().method() === 'GET'
+          ? route.fulfill({ json: siblingReads[new URL(route.request().url()).pathname] })
+          : route.fallback(),
+    );
+    await page.route(`**${siblingPath}/resources`, (route) => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({
+        status: 503,
+        json: { code: 'unavailable', detail: 'Runtime resources are unavailable in this fixture.' },
+      });
+    });
     await page.route('**/api/v1/agents/agt_sibling/channel-usage', (route) =>
       route.fulfill({
         json: {
@@ -210,6 +299,7 @@ for (const { combined, uncertain } of [
         });
       return route.fulfill({ status: 202, body: '' });
     });
+    if (sharedDesktop) await page.clock.install();
     await page.goto(`/agents/${boundary.agent.id}`);
     const more = page.getByRole('button', { name: 'More Agent actions', exact: true });
     await more.click();
@@ -285,31 +375,122 @@ for (const { combined, uncertain } of [
       await expect.poll(() => deletes.length).toBe(2);
       expect(deletes[1]).toBe(deletes[0]);
     }
+    if (combined && uncertain) await expect(progress).toHaveCount(0);
+    const agentDeletion = page.getByRole('region', { name: 'Agent deletion', exact: true });
+    await expect(agentDeletion.getByRole('status')).toHaveText('Deleting Agent');
     await expect(
-      page.getByText('Agent delete request accepted. Cleanup continues in the background.'),
-    ).toBeVisible();
+      agentDeletion.getByRole('button', { name: 'View status', exact: true }),
+    ).toBeEnabled();
+    if (sharedDesktop) {
+      const elapsed = agentDeletion.getByText(/^Elapsed /);
+      const before = await elapsed.textContent();
+      await page.clock.runFor(6_000);
+      await expect(elapsed).not.toHaveText(before!);
+      await expect(agentDeletion.getByRole('status')).toHaveText('Deleting Agent');
+      await page.screenshot({ path: info.outputPath('shared-desktop-deletion-pending.png') });
+    }
     expect(deletes).toHaveLength(combined && uncertain ? 2 : 1);
     expect(deletes[0]).not.toBe(stops[0]!.key);
+    const detailFirst = !combined && !uncertain;
+    if (detailFirst && !sharedDesktop) await page.clock.install();
+    // Reload from Agent Manager so the Agent page's detail refresh cannot settle the receipt
+    // before the reopened status dialog observes cleanup.
+    await page.goto('/agent-manager');
     await page.reload();
-    await page.getByRole('button', { name: /View Agent deletion status/ }).click();
-    await expect(page.getByRole('dialog', { name: 'Deleting Agent', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
+    const reopen = page
+      .getByRole('dialog', { name: 'Deletion progress', exact: true })
+      .getByRole('button', { name: 'View Agent deletion status (1)', exact: true });
+    await expect(reopen).toBeEnabled();
+    if (detailFirst) {
+      const browserNow = await page.evaluate(() => Date.now());
+      await page.clock.pauseAt(browserNow + 500);
+    }
+    await reopen.press('Enter');
+    const deleting = page.getByRole('dialog', { name: 'Deleting Agent', exact: true });
+    await expect(deleting.getByText('Last status read:')).toBeVisible();
+    const deleted = page.getByRole('dialog', { name: 'Agent deleted', exact: true });
+    await expect(deleted).toHaveCount(0);
+    await expect(deleting).toContainText('Delete request accepted. Cleanup continues');
     boundary.agent = {
       ...boundary.agent,
       status: 'deleted',
       worktree: { ...boundary.agent.worktree, status: 'removed' },
     };
-    boundary.workspace = { ...boundary.workspace, agents: [sibling] };
-    await expect(page.getByRole('dialog', { name: 'Agent deleted', exact: true })).toBeVisible();
-    await page
-      .getByRole('dialog', { name: 'Agent deleted', exact: true })
-      .getByRole('button', { name: 'Done', exact: true })
-      .click();
+    boundary.workspace = {
+      ...boundary.workspace,
+      agents: [sibling],
+      ...(sharedDesktop && {
+        agent_count: 1,
+        worktree_count: 1,
+        worktrees: [siblingWorktree],
+      }),
+    };
+    if (detailFirst) {
+      // Keep the dialog's poll paused while the original detail page reads terminal state.
+      const detail = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === `/api/v1/agents/${boundary.agent.id}` &&
+          response.request().method() === 'GET' &&
+          response.ok(),
+      );
+      await page.evaluate((path) => {
+        window.dispatchEvent(new CustomEvent('cma:route-request', { detail: path }));
+      }, `/agents/${boundary.agent.id}`);
+      expect(await (await detail).json()).toMatchObject({
+        id: boundary.agent.id,
+        status: 'deleted',
+        worktree: { status: 'removed' },
+      });
+      await expect(agentDeletion).toHaveCount(0);
+      await page.clock.resume();
+    }
+    await expect(deleted).toBeVisible();
+    if (sharedDesktop)
+      await page.screenshot({ path: info.outputPath('shared-desktop-deletion-confirmed.png') });
+    await deleted.getByRole('button', { name: 'Done', exact: true }).click();
     await page.reload();
     await expect(page.locator(`.tree-row[data-node-id="agent:${boundary.agent.id}"]`)).toHaveCount(
       0,
     );
     await expect(page.locator('.tree-row[data-node-id="agent:agt_sibling"]')).toBeVisible();
     expect(boundary.sandbox.status).toBe('active');
+    if (sharedDesktop) {
+      const sandboxPath = `/sandboxes/${boundary.sandbox.id}`;
+      const [preservedSandbox] = await Promise.all([
+        boundary.waitForReadBody(page, new URL(`/api/v1${sandboxPath}`, baseURL!)),
+        page.goto(sandboxPath),
+      ]);
+      expect(preservedSandbox).toMatchObject({
+        id: boundary.sandbox.id,
+        status: 'active',
+        workspaces: [expect.objectContaining({ id: boundary.workspace.id, status: 'ready' })],
+      });
+      await page.getByRole('tab', { name: 'Workspaces', exact: true }).click();
+      const workspaceLink = page
+        .locator('.sandbox-page')
+        .locator(`a[href="/workspaces/${boundary.workspace.id}"]`);
+      const [preservedWorkspace] = await Promise.all([
+        boundary.waitForReadBody(
+          page,
+          new URL(`/api/v1/workspaces/${boundary.workspace.id}`, baseURL!),
+        ),
+        workspaceLink.click(),
+      ]);
+      expect(preservedWorkspace).toMatchObject({
+        id: boundary.workspace.id,
+        sandbox_id: boundary.sandbox.id,
+        status: 'ready',
+        agents: [sibling],
+        worktrees: [siblingWorktree],
+      });
+      const agents = page.getByRole('region', { name: 'Agents and Worktrees' });
+      const siblingRow = agents.getByRole('row').filter({ hasText: sibling.title });
+      await expect(siblingRow).toContainText(siblingWorktree.branch);
+      await expect(siblingRow).toContainText('Ready');
+      await expect(siblingRow.getByRole('link', { name: sibling.title })).toBeVisible();
+      await page.screenshot({ path: info.outputPath('shared-desktop-sibling-preserved.png') });
+    }
     expect(deletes).toHaveLength(combined && uncertain ? 2 : 1);
     expect(stops).toHaveLength(uncertain ? 2 : 1);
     expect(boundary.writes).toEqual([]);

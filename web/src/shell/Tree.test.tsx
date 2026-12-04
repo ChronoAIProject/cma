@@ -250,7 +250,7 @@ describe('Sandbox navigation tree', () => {
       });
       expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
       expect(screen.queryByText('Agent one')).not.toBeInTheDocument();
-      await userEvent.setup().click(screen.getByText('Deletion progress (1)'));
+      await userEvent.setup().click(screen.getByText('Cleaning up 1 sandboxes'));
       await userEvent.setup().click(screen.getByRole('button', { name: 'View status for Atlas' }));
       expect(
         screen.getByText(status === 'retiring' ? 'Deleting' : 'Deletion requested'),
@@ -265,7 +265,7 @@ describe('Sandbox navigation tree', () => {
     const onAction = vi.fn();
     const onViewDeletion = vi.fn();
     renderTree({ items: navigationFixture('retiring'), onAction, onViewDeletion });
-    await user.click(screen.getByText('Deletion progress (1)'));
+    await user.click(screen.getByText('Cleaning up 1 sandboxes'));
     await user.click(screen.getByRole('button', { name: 'Copy identifier for Atlas' }));
     expect(write).toHaveBeenCalledExactlyOnceWith('sbx_1');
     expect(screen.getByRole('status')).toHaveTextContent('Identifier copied.');
@@ -279,7 +279,7 @@ describe('Sandbox navigation tree', () => {
     const onAction = vi.fn();
     renderTree({ items: navigationFixture('retiring'), onNavigate, onAction });
     const user = userEvent.setup();
-    await user.click(screen.getByText('Deletion progress (1)'));
+    await user.click(screen.getByText('Cleaning up 1 sandboxes'));
     await user.click(screen.getByRole('button', { name: 'View status for Atlas' }));
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
     expect(onAction).not.toHaveBeenCalled();
@@ -307,7 +307,7 @@ describe('Sandbox navigation tree', () => {
   });
 
   it.each(['paused', 'pausing', 'reviving'] as const)(
-    'keeps %s Agent history reachable while holding child mutations',
+    'keeps %s Agent history reachable while gating child creation and active lifecycle removals',
     async (status) => {
       const onNavigate = vi.fn();
       const onAction = vi.fn();
@@ -316,12 +316,18 @@ describe('Sandbox navigation tree', () => {
       await actor.click(screen.getByRole('link', { name: /Agent one/ }));
       expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', agentId: 'agt_1' });
       await actor.click(screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }));
-      for (const name of [/^New agent/, /^Remove/]) {
-        const action = screen.getByRole('menuitem', { name });
-        expect(action).toHaveAttribute('aria-disabled', 'true');
-        await actor.click(action);
+      const newAgent = screen.getByRole('menuitem', { name: /^New agent/ });
+      expect(newAgent).toHaveAttribute('aria-disabled', 'true');
+      await actor.click(newAgent);
+      const remove = screen.getByRole('menuitem', { name: /^Remove/ });
+      if (status === 'paused') {
+        expect(remove).toHaveAttribute('aria-disabled', 'false');
+        await actor.keyboard('{Escape}');
+      } else {
+        expect(remove).toHaveAttribute('aria-disabled', 'true');
+        await actor.click(remove);
+        await actor.keyboard('{Escape}');
       }
-      await actor.keyboard('{Escape}');
       await actor.click(screen.getByRole('button', { name: 'Options for Agent one' }));
       for (const name of [/^Stop/, /^Delete/]) {
         const action = screen.getByRole('menuitem', { name });
@@ -332,6 +338,17 @@ describe('Sandbox navigation tree', () => {
         screen.getByRole('menuitem', { name: 'Export retained conversation' }),
       ).toHaveAttribute('aria-disabled', 'false');
       expect(onAction).not.toHaveBeenCalled();
+      if (status === 'paused') {
+        await actor.keyboard('{Escape}');
+        await actor.click(
+          screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }),
+        );
+        await actor.click(screen.getByRole('menuitem', { name: 'Remove' }));
+        expect(onAction).toHaveBeenCalledExactlyOnceWith({
+          kind: 'remove_workspace',
+          workspaceId: 'wsp_1',
+        });
+      }
     },
   );
 
@@ -383,7 +400,11 @@ describe('Sandbox navigation tree', () => {
 
     await actor.click(screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }));
     await actor.click(screen.getByRole('menuitem', { name: 'New agent' }));
-    expect(actions.at(-1)).toEqual({ kind: 'new_agent', workspaceId: 'wsp_1' });
+    expect(actions.at(-1)).toEqual({
+      kind: 'new_agent',
+      workspaceId: 'wsp_1',
+      workspaceLabel: 'chrono-bot',
+    });
 
     await actor.click(screen.getByRole('button', { name: 'Options for Atlas' }));
     await actor.click(screen.getByRole('menuitem', { name: 'New agent' }));

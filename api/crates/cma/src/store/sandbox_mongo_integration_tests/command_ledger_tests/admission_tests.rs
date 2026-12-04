@@ -43,7 +43,7 @@ async fn policy_revision_is_fenced_without_aggregate_changes_and_retries_recover
     let mut current = request(&agent, &parent, "fresh");
     assert_eq!(
         store.reserve_command(current.clone()).await,
-        Err(CommandLedgerError::Conflict)
+        Err(CommandLedgerError::KnownAborted)
     );
     assert_eq!(
         record(store.reserve_command(original_request).await.unwrap()),
@@ -55,6 +55,68 @@ async fn policy_revision_is_fenced_without_aggregate_changes_and_retries_recover
     assert_eq!(admitted.receipt.agent_order, 2);
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
     assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(parent));
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn ledger_hold_refuses_new_command_and_retains_exact_replay() {
+    use crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD;
+
+    let (client, name) = database("command_admission_ledger_hold").await;
+    let (store, agent, parent) = fixture(&name, &client).await;
+    let retained = request(&agent, &parent, "retained");
+    let fresh = request(&agent, &parent, "fresh");
+    let admitted = record(store.reserve_command(retained.clone()).await.unwrap());
+    let agent_key = doc! {"_id": agent.id.as_str()};
+    let parent_key = doc! {"_id": parent.id.as_str()};
+    let agent_before = store.agents.find_one(agent_key.clone()).await.unwrap();
+    let lane_before = store
+        .agent_command_orders
+        .find_one(agent_key.clone())
+        .await
+        .unwrap();
+    let mut fields = Document::new();
+    fields.insert(LEDGER_MAINTENANCE_FIELD, Bson::Null);
+    store
+        .sandboxes
+        .update_one(parent_key.clone(), doc! {"$set": fields})
+        .await
+        .unwrap();
+    let parent_before = store.sandboxes.find_one(parent_key.clone()).await.unwrap();
+
+    assert_eq!(
+        store.reserve_command(fresh.clone()).await,
+        Err(CommandLedgerError::KnownAborted)
+    );
+    assert_eq!(
+        store.reserve_command(retained).await.unwrap(),
+        CommandReservationResult::Existing(Box::new(admitted))
+    );
+    assert_eq!(
+        store.agents.find_one(agent_key.clone()).await.unwrap(),
+        agent_before
+    );
+    assert_eq!(
+        store.sandboxes.find_one(parent_key).await.unwrap(),
+        parent_before
+    );
+    assert_eq!(
+        store
+            .agent_command_orders
+            .find_one(agent_key)
+            .await
+            .unwrap(),
+        lane_before
+    );
+    assert_eq!(
+        store
+            .get_admitted_command(&fresh.scope(), &fresh.key_sha256)
+            .await
+            .unwrap(),
+        None
+    );
+
     client.database(&name).drop().await.unwrap();
 }
 
@@ -103,7 +165,7 @@ async fn owner_kind_incarnation_and_corrupt_policy_cannot_consume_admission_orde
     submission.policy.sandbox_created_at = TWO_MINUTES.into();
     assert_eq!(
         store.reserve_command(submission.clone()).await,
-        Err(CommandLedgerError::Conflict)
+        Err(CommandLedgerError::KnownAborted)
     );
     submission.policy.sandbox_created_at = parent.created_at.clone();
     assert_eq!(
@@ -120,12 +182,8 @@ async fn owner_kind_incarnation_and_corrupt_policy_cannot_consume_admission_orde
 async fn response_identity_has_a_unique_index_and_duplicate_refusal_rolls_back_order() {
     let (client, name) = database("command_response_identity").await;
     let (store, agent, parent) = fixture(&name, &client).await;
-    let first = record(
-        store
-            .reserve_command(request(&agent, &parent, "first"))
-            .await
-            .unwrap(),
-    );
+    let original = request(&agent, &parent, "first");
+    let first = record(store.reserve_command(original.clone()).await.unwrap());
     let response_id = first.receipt.response_id.as_ref().unwrap();
     assert_eq!(
         store.get_response_command(response_id).await.unwrap(),
@@ -148,9 +206,22 @@ async fn response_identity_has_a_unique_index_and_duplicate_refusal_rolls_back_o
                 .is_some_and(|options| options.unique == Some(true))));
     let mut duplicate = request(&agent, &parent, "second");
     duplicate.response_id = Some(response_id.clone());
+    let duplicate_scope = duplicate.scope();
+    let duplicate_key = duplicate.key_sha256.clone();
     assert_eq!(
         store.reserve_command(duplicate).await,
         Err(CommandLedgerError::Conflict)
+    );
+    assert_eq!(
+        store
+            .get_admitted_command(&duplicate_scope, &duplicate_key)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store.reserve_command(original).await.unwrap(),
+        CommandReservationResult::Existing(Box::new(first))
     );
     assert!(store
         .get_response_command(&AgentResponseId::generate())

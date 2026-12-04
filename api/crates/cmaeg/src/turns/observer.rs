@@ -52,6 +52,8 @@ pub enum DeliveryStep {
     Answer,
     /// A reply the agent sent through its reply tool.
     ToolReply,
+    /// Provider text sent independently of the answer.
+    SideMessage,
     /// The failure notice of a failed or incomplete turn.
     Failure,
     /// A notice sent to the channel's default reply destination.
@@ -176,6 +178,17 @@ pub trait ActivityObserver: Send + Sync {
         _event_id: Option<&EventId>,
         _reason: &str,
     ) {
+    }
+
+    /// Persist owner-visible source metadata before acknowledging a refusal.
+    fn source_refused<'a>(
+        &'a self,
+        _owner: &'a str,
+        _record: &'a RecordId,
+        _receipt: crate::activity::ChannelActivity,
+        _received: time::OffsetDateTime,
+    ) -> BoxFuture<'a, Result<(), ()>> {
+        Box::pin(async { Err(()) })
     }
 
     /// A consumer's launch ended; `accepted` is the time from receipt to

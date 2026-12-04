@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Input } from './Input';
+import { useEffect, useRef, useState } from 'react';
+import { createRequestCancellation } from '../api-client/cancellation';
+import { AsyncStatus } from './AsyncStatus';
+import { ComboBox } from './ComboBox';
+import './Input.css';
 import { Button } from './Button';
 import './ShareRecipientSearch.css';
 
@@ -21,6 +24,9 @@ export function ShareRecipientSearch<Person extends Identity>({
   readonly single?: boolean;
 }) {
   const [query, setQuery] = useState('');
+  const [dismissed, setDismissed] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const selectedList = useRef<HTMLUListElement>(null);
   const [reply, setReply] = useState<SearchReply<Person>>();
   const text = query.trim();
   const length = new TextEncoder().encode(text).length;
@@ -29,9 +35,11 @@ export function ShareRecipientSearch<Person extends Identity>({
   const results = current?.people ?? [];
   const loading = searchable && !current;
   const error = current && !current.people;
+  const empty = searchable && current?.people?.length === 0;
+  const status = loading ? 'Finding people…' : empty ? 'No matching people.' : '';
   useEffect(() => {
     if (!searchable) return;
-    const request = new AbortController();
+    const request = createRequestCancellation();
     const timer = setTimeout(() => {
       void search(text, request.signal).then(
         (people) => {
@@ -53,63 +61,113 @@ export function ShareRecipientSearch<Person extends Identity>({
       {single ? <small>{person.subject}</small> : null}
     </span>
   );
-  return (
-    <div className="share-recipient-search">
-      <label>
-        <span>{single ? 'Find people by name or NyxID user ID' : 'Find people by username'}</span>
-        <Input
-          aria-label="Find share recipients"
-          value={query}
-          disabled={disabled}
-          maxLength={single ? 255 : 128}
-          onChange={(event) => {
-            const next = event.target.value;
-            if (single && value.length) onChange([]);
-            setQuery(next);
-            if (next.trim() !== text) setReply(undefined);
-          }}
-        />
-      </label>
-      {value.length ? (
-        <ul className="share-recipient-search__list" aria-label="Selected recipients">
-          {value.map((person) => (
-            <li key={person.subject}>
-              {identity(person, single ? undefined : 'Selected person')}
-              <Button
-                size="sm"
-                disabled={disabled}
-                aria-label={`Remove ${person.display_name?.trim() || 'person'}`}
-                onClick={() => onChange(value.filter((item) => item.subject !== person.subject))}
-              >
-                Remove
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {loading ? <p role="status">Finding people…</p> : null}
-      {error ? <p role="alert">People could not be loaded. Adjust the search to retry.</p> : null}
-      {!loading && searchable && results.length === 0 && !error ? <p>No matching people.</p> : null}
-      {results.length && (!single || !value.length) ? (
-        <ul className="share-recipient-search__list" aria-label="Matching people">
-          {results.map((person) => {
-            const selected = value.some((entry) => entry.subject === person.subject);
-            return (
-              <li key={person.subject}>
+  const options =
+    !single || !value.length
+      ? results.map((person) => {
+          const selected = value.some((entry) => entry.subject === person.subject);
+          return {
+            id: person.subject,
+            text: [
+              name(person),
+              single ? person.subject : null,
+              single ? 'Select' : selected ? 'Added' : 'Add',
+            ]
+              .filter(Boolean)
+              .join(' '),
+            content: (focused: boolean) => (
+              <>
                 {identity(person)}
-                <Button
-                  size="sm"
-                  disabled={disabled || selected}
-                  aria-label={single ? `Select ${name(person)} (${person.subject})` : undefined}
-                  onClick={() => onChange(single ? [person] : [...value, person])}
+                <div
+                  aria-disabled={selected || undefined}
+                  className="button button--ghost button--sm"
+                  style={
+                    focused ? { background: 'var(--dsw-alias-interactive-bg-hover)' } : undefined
+                  }
                 >
                   {single ? 'Select' : selected ? 'Added' : 'Add'}
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-    </div>
+                </div>
+              </>
+            ),
+            disabled: selected,
+          };
+        })
+      : [];
+  return (
+    <ComboBox
+      label="Find share recipients"
+      listLabel="Matching people"
+      className="share-recipient-search"
+      inputClassName="input__control"
+      inputRef={inputRef}
+      query={query}
+      disabled={disabled}
+      maxLength={single ? 255 : 128}
+      open={
+        !dismissed && searchable && (!single || !value.length) && (loading || results.length > 0)
+      }
+      onDismiss={() => setDismissed(true)}
+      onQueryChange={(next) => {
+        if (single && value.length) onChange([]);
+        setQuery(next);
+        setDismissed(false);
+        if (next.trim() !== text) setReply(undefined);
+      }}
+      options={options}
+      onChoose={(id) => {
+        const person = results.find((entry) => entry.subject === id);
+        if (person && !value.some((entry) => entry.subject === id)) {
+          onChange(single ? [person] : [...value, person]);
+        }
+      }}
+      listClassName="share-recipient-search__list"
+      field={(input) => (
+        <label>
+          <span>{single ? 'Find people by name or NyxID user ID' : 'Find people by username'}</span>
+          <span className="input">{input}</span>
+        </label>
+      )}
+      beforeOptions={
+        <>
+          {value.length ? (
+            <ul
+              ref={selectedList}
+              className="share-recipient-search__list"
+              aria-label="Selected recipients"
+            >
+              {value.map((person, index) => (
+                <li key={person.subject}>
+                  {identity(person, single ? undefined : 'Selected person')}
+                  <Button
+                    size="sm"
+                    disabled={disabled}
+                    aria-label={`Remove ${person.display_name?.trim() || 'person'}`}
+                    onClick={(event) => {
+                      if (document.activeElement === event.currentTarget) {
+                        const buttons = selectedList.current?.querySelectorAll('button');
+                        (buttons?.[index + 1] ?? buttons?.[index - 1] ?? inputRef.current)?.focus();
+                      }
+                      onChange(value.filter((item) => item.subject !== person.subject));
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <AsyncStatus
+            as="p"
+            live="polite"
+            aria-atomic="true"
+            className={status ? undefined : 'sr-only'}
+          >
+            {status}
+          </AsyncStatus>
+          {error ? (
+            <p role="alert">People could not be loaded. Adjust the search to retry.</p>
+          ) : null}
+        </>
+      }
+    />
   );
 }

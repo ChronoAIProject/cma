@@ -7,7 +7,7 @@ use std::sync::Mutex;
 mod boundaries;
 
 #[derive(Clone, Default)]
-struct Output(Arc<Mutex<Vec<u8>>>);
+pub(in crate::sandbox) struct Output(Arc<Mutex<Vec<u8>>>);
 impl Write for Output {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(bytes);
@@ -27,13 +27,17 @@ impl Output {
     fn text(&self) -> String {
         String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
     }
-    fn events(&self) -> Vec<serde_json::Value> {
+    pub(in crate::sandbox) fn events(&self) -> Vec<serde_json::Value> {
         self.text()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
-    fn subscriber(&self, json: bool, filter: &str) -> Box<dyn tracing::Subscriber + Send + Sync> {
+    pub(in crate::sandbox) fn subscriber(
+        &self,
+        json: bool,
+        filter: &str,
+    ) -> Box<dyn tracing::Subscriber + Send + Sync> {
         let builder = tracing_subscriber::fmt()
             .without_time()
             .with_ansi(false)
@@ -108,7 +112,7 @@ async fn terminal_failures_keep_metadata_and_drop_private_error_and_ancestor_fie
             let task = work.tasks.spawn(async move { Err(expected) });
             work.kinds.insert(task.id(), metadata);
             let result = work.tasks.join_next_with_id().await.unwrap();
-            work.completed(result);
+            work.completed(result, None);
             assert!(!work.polling && !work.reconciling && work.in_flight.is_empty());
             assert!(work.kinds.is_empty());
             assert!(!output.text().contains("private-"));
@@ -153,7 +157,7 @@ async fn task_panic_and_cancellation_retain_admission_identity_and_free_capacity
             task.abort();
         }
         let result = work.tasks.join_next_with_id().await.unwrap();
-        work.completed(result);
+        work.completed(result, None);
         let event = output.events().pop().unwrap();
         assert_eq!(event["fields"]["attempt_id"], correlation);
         assert_eq!(event["fields"]["continuation_index"], 4);

@@ -1,7 +1,7 @@
 //! Text and bounded media replies through the retained app/chat, with durable confirmed target receipts.
 use super::{
     intents::{DeliveryOutcome, IntentReceipt},
-    render::{RelayText, Renderer},
+    render::{LarkText, Renderer},
     send::{unsupported, SendContext, SendEffects, Sender},
 };
 use crate::{
@@ -34,7 +34,7 @@ impl Sender {
         event: &EventRefPayload,
         message: &OutboundMessage,
     ) -> (IntentReceipt, SendEffects) {
-        let effects = SendEffects::default();
+        let mut effects = SendEffects::default();
         let ReplyAddress::NativeLark(reply) = &event.reply else {
             return (unsupported(), effects);
         };
@@ -50,7 +50,6 @@ impl Sender {
         let media = !message.native_attachments.is_empty();
         let sticker = message.reply_with_received_sticker;
         if message.validate().is_err()
-            || (media && !self.relay.native_lark_outbound_media_enabled())
             || (sticker && !self.relay.native_lark_sticker_replies)
             || crate::interactions::has_controls(message)
             || message.whatsapp_template.is_some()
@@ -69,14 +68,17 @@ impl Sender {
         let Some(consumer) = ctx.channel.consumer(event.consumer.as_ref()) else {
             return (rejected("native_lark_consumer_unavailable"), effects);
         };
-        let (parts, rendering) = RelayText.render(message, &Capabilities::native_lark());
+        let (parts, rendering) = LarkText.render(message, &Capabilities::native_lark());
         let editable = !media && !sticker && parts.len() == 1;
         let mut result = IntentReceipt {
             message_parts: vec![],
             rendering,
             ..rejected("empty_message")
         };
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = ctx
+            .gate
+            .transport_deadline()
+            .unwrap_or_else(|| Instant::now() + Duration::from_secs(60));
         let prepared = async {
             if sticker {
                 let records = self.relay.interactions.as_ref()?.channel_records();
@@ -241,12 +243,19 @@ impl Sender {
                         confirmed_at: now,
                         retained_until: now + RETENTION,
                     };
-                    if store.put(&receipt).await.is_err() {
+                    if !super::gate::within_deadline(
+                        ctx.gate,
+                        async { store.put(&receipt).await.is_ok() },
+                        false,
+                    )
+                    .await
+                    {
                         result.delivery = DeliveryOutcome::Unknown {
                             reason: "native_lark_receipt_unconfirmed".into(),
                         };
                         break;
                     }
+                    effects.confirmed_part_ids.push(id.clone());
                     if first.is_none() {
                         first = Some(id);
                         retained = Some(receipt);

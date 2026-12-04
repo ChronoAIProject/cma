@@ -1,81 +1,64 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Cma } from '@cma/client';
-import type { PrivacyExportInventory } from '../api-client/privacy-export';
+import { useRef, useState } from 'react';
+import { ApiError, Cma, TimeoutError } from '@cma/client';
+import { resolveConfig } from '../api-client/config';
+import { withOperationDeadline } from '../api-client/http';
+import { useCommand } from '../data/command';
+import { useProfilePages } from '../data/profileReads';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Modal } from '../ui/Modal';
 
 const client = new Cma().privacyExports;
+const exportDeadline = resolveConfig({ requestTimeoutMs: 120_000 });
 
 export function PrivacyExportDialog({
   owner,
   onClose,
+  getReturnFocus,
 }: {
   readonly owner: string;
   readonly onClose: () => void;
+  readonly getReturnFocus?: () => HTMLElement | null;
 }) {
-  const [inventoryRequest, setInventoryRequest] = useState<{ cursor?: string }>({});
-  const [page, setPage] = useState<PrivacyExportInventory>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string>();
-  const [selected, setSelected] = useState('');
-  const download = useRef<AbortController | undefined>(undefined);
-  const [downloading, setDownloading] = useState(false);
-
-  useEffect(() => {
-    const { cursor } = inventoryRequest;
-    const request = new AbortController();
-    void client.inventory(owner, cursor, { signal: request.signal }).then(
-      (result) => {
-        if (request.signal.aborted) return;
-        setPage(result);
-        setSelected(result.agents[0]?.id ?? '');
-        setLoading(false);
-      },
-      () => {
-        if (request.signal.aborted) return;
-        setError(
-          cursor === undefined
-            ? 'The Agent list could not be loaded. Reopen account export to try again.'
-            : 'The next page could not be loaded. Select More Agents to try again.',
-        );
-        setLoading(false);
-      },
-    );
-    return () => request.abort();
-  }, [owner, inventoryRequest]);
-
-  useLayoutEffect(
-    () => () => {
-      const operation = download.current;
-      download.current = undefined;
-      operation?.abort();
-    },
-    [owner],
-  );
+  const inventory = useProfilePages(owner, client, ['export-agents'], async (cursor, signal) => {
+    const page = await client.inventory(owner, cursor, { signal });
+    return { items: page.agents, next: page.next ?? undefined };
+  });
+  const [picked, setPicked] = useState('');
+  const [downloadFailure, setDownloadFailure] = useState<string>();
+  const selected = picked || inventory.items[0]?.id || '';
+  const download = useCommand({
+    send: (agent: string, { signal }) =>
+      withOperationDeadline(exportDeadline, { signal }, (request) =>
+        client.retainedConversation(owner, agent, request),
+      ),
+  });
+  const downloading = download.isPending;
+  const loading = inventory.loading;
+  const { items, next } = inventory;
+  const titleCounts = new Map<string, number>();
+  for (const { title } of items) {
+    if (title !== null) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+  }
+  const error =
+    inventory.error === null
+      ? downloadFailure
+      : items.length === 0
+        ? 'The Agent list could not be loaded. Reopen account export to try again.'
+        : 'The next page could not be loaded. Select More Agents to try again.';
+  const rootRef = useRef<HTMLDivElement>(null);
+  const agentSelect = useRef<HTMLSelectElement>(null);
+  const { itemRef } = useFocusRecovery({ rootRef, keys: ['more'], fallbackRef: agentSelect });
 
   const startDownload = async () => {
-    if (!selected || download.current) return;
-    const operation = new AbortController();
-    const deadline = window.setTimeout(() => operation.abort(), 120_000);
-    download.current = operation;
-    setDownloading(true);
-    setError(undefined);
+    if (!selected || loading || downloading) return;
+    setDownloadFailure(undefined);
     try {
-      const blob = await client.retainedConversation(owner, selected, operation.signal);
-      operation.signal.throwIfAborted();
-      saveDownload(blob);
-    } catch {
-      if (!operation.signal.aborted) {
-        setError('The conversation could not be verified or downloaded. Try again.');
-      } else if (download.current === operation) {
-        setError('The download timed out.');
-      }
-    } finally {
-      window.clearTimeout(deadline);
-      if (download.current === operation) {
-        download.current = undefined;
-        setDownloading(false);
-      }
+      saveDownload(await download.run(selected));
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError'))
+        setDownloadFailure(downloadError(error));
     }
   };
 
@@ -85,6 +68,7 @@ export function PrivacyExportDialog({
       title="Export account data"
       description="Download recorded messages and turn outcomes from an Agent you own. Messages may include text shared with other participants."
       onClose={onClose}
+      getReturnFocus={getReturnFocus}
       footer={
         <>
           <Button onClick={onClose}>Close</Button>
@@ -98,44 +82,76 @@ export function PrivacyExportDialog({
         </>
       }
     >
-      <p>
-        Workspace and saved-document exports are handled separately. This download covers only
-        retained Agent conversations.
-      </p>
-      {loading && <p role="status">Loading your Agents…</p>}
-      {!loading && page?.agents.length === 0 && <p>No Agents to export.</p>}
-      {!loading && page !== undefined && page.agents.length > 0 && (
-        <label>
-          Agent
-          <select
-            value={selected}
-            disabled={downloading}
-            onChange={(event) => setSelected(event.target.value)}
-          >
-            {page.agents.map(({ id, title }) => (
-              <option key={id} value={id}>
-                {title ?? id}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {!loading && page?.next != null && (
-        <Button
-          disabled={downloading}
-          onClick={() => {
-            setLoading(true);
-            setError(undefined);
-            // Each attempt must run, even when it retries the same continuation.
-            setInventoryRequest({ cursor: page.next ?? undefined });
-          }}
-        >
-          More Agents
-        </Button>
-      )}
-      {error !== undefined && <p role="alert">{error}</p>}
+      <div ref={rootRef} tabIndex={-1}>
+        <p>
+          Workspace and saved-document exports are handled separately. This download covers only
+          retained Agent conversations.
+        </p>
+        {loading && <AsyncStatus kind="loading" message="Loading your Agents…" />}
+        {!loading && items.length === 0 && error === undefined && <p>No Agents to export.</p>}
+        {items.length > 0 && (
+          <label>
+            Agent
+            <select
+              ref={agentSelect}
+              value={selected}
+              disabled={downloading}
+              onChange={(event) => {
+                setPicked(event.target.value);
+                setDownloadFailure(undefined);
+              }}
+            >
+              {items.map(({ id, title }) => (
+                <option key={id} value={id}>
+                  {title !== null && (titleCounts.get(title) ?? 0) > 1
+                    ? `${title} (${id})`
+                    : (title ?? id)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {next && (
+          <div ref={itemRef('more')}>
+            <Button
+              disabled={downloading}
+              aria-disabled={loading || undefined}
+              onClick={() => {
+                if (loading) return;
+                setDownloadFailure(undefined);
+                inventory.more();
+              }}
+            >
+              More Agents
+            </Button>
+          </div>
+        )}
+        {error !== undefined && <p role="alert">{error}</p>}
+      </div>
     </Modal>
   );
+}
+
+function downloadError(error: unknown): string {
+  if (error instanceof TimeoutError) return 'The download timed out. Try again.';
+  if (!(error instanceof ApiError)) {
+    return 'The conversation could not be verified or downloaded. Try again.';
+  }
+  const code = error.code && /^[a-z0-9_]{1,80}$/.test(error.code) ? error.code : undefined;
+  const reference = code ? `HTTP ${error.status}, ${code}` : `HTTP ${error.status}`;
+  if (code === 'account_deletion_in_progress') {
+    return `Account deletion is in progress. Conversation export is unavailable (${reference}).`;
+  }
+  if (error.status === 401 || code === 'privacy_export_owner_session_required') {
+    return `Sign in again as the Agent owner, then retry (${reference}).`;
+  }
+  if (error.status === 403 || error.status === 404) {
+    return `Reopen account export and select an Agent you own (${reference}).`;
+  }
+  if (error.status === 409) {
+    return `The conversation changed during export. Wait for the turn to finish, then retry (${reference}).`;
+  }
+  return `CMA could not prepare the conversation. Try again later (${reference}).`;
 }
 
 function saveDownload(blob: Blob) {

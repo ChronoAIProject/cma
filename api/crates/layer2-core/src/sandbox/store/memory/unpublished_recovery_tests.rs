@@ -109,6 +109,7 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
                 started_at: None,
                 completed_at: None,
                 failure: None,
+                retained_transition: None,
             }),
         });
         sandbox
@@ -184,23 +185,46 @@ async fn explicit_stalled_reopen_update_supersedes_old_queue_through_owner_and_o
 }
 
 #[tokio::test]
-async fn automatic_stalled_reopen_keeps_queued_target_and_refuses_a_new_released_image() {
-    for released in ["image-latest", "image-v1", "image-queued"] {
+async fn automatic_stalled_reopen_keeps_the_source_despite_a_newer_release() {
+    for case in ["pinned", "queued_update", "held_pin", "unverified_pin"] {
         let (store, id) = stalled_reopen_fixture();
+        {
+            let mut state = store.lock();
+            let sandbox = state.sandboxes.get_mut(&id).unwrap();
+            if case != "queued_update" {
+                sandbox.lifecycle.runtime_update = None;
+            }
+            if case == "unverified_pin" {
+                sandbox.runtime.as_mut().unwrap().runtime_version.clear();
+            }
+            if case == "held_pin" {
+                state.held_runtime_target =
+                    Some(sandbox.runtime.as_ref().unwrap().runtime_version.clone());
+            }
+        }
         let store = Arc::new(store);
         let before = store.get_sandbox(&id).await.unwrap().unwrap();
-        let service = SandboxRuntimeUpdateService::new(store.clone(), released.into())
+        let service = SandboxRuntimeUpdateService::new(store.clone(), "image-latest".into())
             .with_unpublished_recovery(Arc::new(VerifyOriginalProcesses));
         let result = service.recover_failed_unpublished(&id).await;
-        if released == "image-queued" {
+        if case == "pinned" {
+            let source = &before.runtime.as_ref().unwrap().runtime_version;
+            assert_ne!(source, "image-latest");
             let after = result.unwrap();
-            assert_eq!(after.admitted_runtime_update_target(), Some("image-queued"));
+            assert_eq!(
+                after.admitted_runtime_update_target(),
+                Some(source.as_str())
+            );
             assert!(after.runtime_update_request().unwrap().automatic);
+            assert_eq!(after.lifecycle.home, before.lifecycle.home);
         } else {
-            assert!(matches!(
-                result,
-                Err(crate::sandbox::SandboxRuntimeUpdateError::NotAvailable)
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(crate::sandbox::SandboxRuntimeUpdateError::NotAvailable)
+                ),
+                "{case}"
+            );
             assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), before);
             assert!(!store.lock().sandbox_events.contains_key(&id));
         }
@@ -270,6 +294,7 @@ async fn recovery_commit_preserves_admitted_queue_logs_and_original_child_rows()
         proof: proof(&before),
         snapshot: before.clone(),
         target_runtime_version: "image-latest".into(),
+        released_runtime: None,
         automatic: false,
         requested_at: NOW.into(),
     };
@@ -301,6 +326,7 @@ async fn native_verification_race_refuses_new_child_and_preserves_all_state() {
         proof: proof(&before),
         snapshot: before.clone(),
         target_runtime_version: "image-latest".into(),
+        released_runtime: None,
         automatic: false,
         requested_at: NOW.into(),
     };
@@ -353,6 +379,7 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                     proof: proof(&before),
                     snapshot: before.clone(),
                     target_runtime_version: "image-latest".into(),
+                    released_runtime: None,
                     automatic: false,
                     requested_at: NOW.into(),
                 };

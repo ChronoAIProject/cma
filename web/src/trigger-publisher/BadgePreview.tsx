@@ -1,13 +1,8 @@
 import type { TriggerButtonLabel, TriggerTheme } from '@cma/client';
+import { ready } from '../assets/brand/pixel/motions/ready/assets';
+import { useBrandTheme } from '../brand/AgentMascot';
 import { LABELS } from './model';
 
-const fixtures = import.meta.glob('./badges/*-available.svg', {
-  eager: true,
-  query: '?url',
-  import: 'default',
-}) as Record<string, string>;
-
-/** Draft previews use the actual server golden assets, not a second badge renderer. */
 export function DraftBadge({
   label,
   theme,
@@ -15,12 +10,13 @@ export function DraftBadge({
   readonly label: TriggerButtonLabel;
   readonly theme: TriggerTheme;
 }) {
+  const appearance = useBrandTheme();
+  const previewTheme = theme === 'auto' ? appearance : theme;
   return (
-    <img
-      height="28"
-      src={fixtures[`./badges/${label}-${theme}-available.svg`]}
-      alt={LABELS[label]}
-    />
+    <span className="trigger-draft-badge" data-theme={previewTheme}>
+      <img width="20" height="20" src={ready[previewTheme].posters[32]} alt="" />
+      {LABELS[label]}
+    </span>
   );
 }
 

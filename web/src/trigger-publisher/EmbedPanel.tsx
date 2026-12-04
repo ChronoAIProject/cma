@@ -1,7 +1,10 @@
+import { focusElement } from '../ui/focus/focusElement';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
 import { Presence } from '../ui/Presence';
-import { useEffect, useState } from 'react';
-import type { TriggerDocument, TriggerEmbed, TriggerStatistics } from '@cma/client';
+import { useEffect, useRef, useState } from 'react';
+import type { TriggerDocument } from '@cma/client';
+import { usePublisherRead } from '../data/publisherReads';
 import { Button } from '../ui/Button';
 import { IconEditOutline16, IconPlusOutline16, IconRefreshOutline16 } from '../ui/icons';
 import type { TriggerPublisherClient } from './client';
@@ -17,61 +20,40 @@ export function EmbedPanel({
   readonly document: TriggerDocument;
   readonly onManageSources: () => void;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    focusElement(heading.current);
+  }, []);
   const placements = document.placements.filter((placement) => placement.retired_at === undefined);
   const [placementId, setPlacementId] = useState(placements[0]?.id ?? '');
   const selectedId = placements.some((placement) => placement.id === placementId)
     ? placementId
     : (placements[0]?.id ?? '');
-  const [embedResult, setEmbedResult] = useState<{
-    readonly key: string;
-    readonly value?: TriggerEmbed;
-    readonly failure?: string;
-  }>();
-  const [statsResult, setStatsResult] = useState<{
-    readonly key: string;
-    readonly value?: TriggerStatistics;
-    readonly failure?: boolean;
-  }>();
   const [reload, setReload] = useState(0);
-  const embedKey = `${document.id}:${String(document.revision_count)}:${document.availability}:${selectedId}:${String(reload)}`;
-  const statsKey = `${document.id}:${String(reload)}`;
-  const descriptor = embedResult?.key === embedKey ? embedResult.value : undefined;
-  const failure = embedResult?.key === embedKey ? embedResult.failure : undefined;
-  const stats = statsResult?.key === statsKey ? statsResult.value : undefined;
-  const statsFailure = statsResult?.key === statsKey && statsResult.failure === true;
-  useEffect(() => {
-    const request = new AbortController();
-    if (selectedId !== '' && document.availability === 'published')
-      void client.triggers
-        .embed(document.id, selectedId, { signal: request.signal })
-        .then((value) => {
-          if (!request.signal.aborted) setEmbedResult({ key: embedKey, value });
-        })
-        .catch(() => {
-          if (!request.signal.aborted)
-            setEmbedResult({ key: embedKey, failure: 'The embed descriptor could not be loaded.' });
-        });
-    return () => request.abort();
-  }, [client, document.id, document.availability, selectedId, embedKey]);
-  useEffect(() => {
-    const request = new AbortController();
-    void client.triggers
-      .stats(document.id, { signal: request.signal })
-      .then((value) => {
-        if (!request.signal.aborted) setStatsResult({ key: statsKey, value });
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setStatsResult({ key: statsKey, failure: true });
-      });
-    return () => request.abort();
-  }, [client, document.id, statsKey]);
+  const { id, revision_count: revision, availability } = document;
+  const embed = usePublisherRead(
+    client,
+    ['embed', id, revision, availability, selectedId, reload],
+    selectedId !== '' && availability === 'published'
+      ? (signal) => client.triggers.embed(id, selectedId, { signal })
+      : undefined,
+  );
+  const { data: stats, failed: statsFailure } = usePublisherRead(
+    client,
+    ['stats', id, reload],
+    (signal) => client.triggers.stats(id, { signal }),
+  );
+  const { data: descriptor } = embed;
+  const failure = embed.failed ? 'The embed descriptor could not be loaded.' : undefined;
   const selectedStats = stats?.placements.find(
     (placement) => placement.placement_id === selectedId,
   );
   return (
     <section className="trigger-embed" aria-labelledby="trigger-embed-title">
       <div className="trigger-section-heading">
-        <h2 id="trigger-embed-title">Embed revision {document.revision_count}</h2>
+        <h2 id="trigger-embed-title" ref={heading} tabIndex={-1}>
+          Embed revision {document.revision_count}
+        </h2>
         <Button icon={<IconEditOutline16 />} onClick={onManageSources}>
           Source URLs
         </Button>
@@ -105,7 +87,9 @@ export function EmbedPanel({
           <>
             {failure === undefined ? (
               descriptor === undefined ? (
-                <p role="status">Loading embed</p>
+                <AsyncStatus as="p" live="polite">
+                  Loading embed
+                </AsyncStatus>
               ) : (
                 <>
                   <BadgePreview url={descriptor.badge_url} label={descriptor.label_text} />

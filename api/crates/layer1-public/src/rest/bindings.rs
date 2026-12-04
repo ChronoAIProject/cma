@@ -144,6 +144,7 @@ pub fn binding_router_with_native_tools_alias_and_preparation(
         endpoint,
         &[advertisement_alias.into()],
         preparation_enabled,
+        false,
     )
 }
 
@@ -153,6 +154,7 @@ pub fn binding_router_with_native_tools_aliases_and_preparation(
     endpoint: &str,
     advertisement_aliases: &[String],
     preparation_enabled: bool,
+    reset_enabled: bool,
 ) -> Result<Router, String> {
     validate_native_endpoint(endpoint)?;
     for alias in advertisement_aliases {
@@ -163,7 +165,7 @@ pub fn binding_router_with_native_tools_aliases_and_preparation(
         native_endpoint: Some(endpoint.into()),
         native_advertisement_aliases: advertisement_aliases.to_vec(),
         preparation_enabled,
-        reset_enabled: false,
+        reset_enabled,
     }))
 }
 
@@ -175,10 +177,18 @@ fn routes(state: BindingRouteState) -> Router {
             put(put_binding).get(get_binding).delete(delete_binding),
         )
         .route(
+            "/api/v1/cmaeg/bindings/{binding_id}/conversations",
+            axum::routing::get(inspection::catalog),
+        )
+        .route(
             "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}",
             put(put_conversation)
                 .delete(delete_conversation)
                 .get(inspection::get),
+        )
+        .route(
+            "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-drift",
+            axum::routing::post(inspection::desired_drift),
         )
         .with_state(state)
         .layer(axum::middleware::from_fn(no_store))

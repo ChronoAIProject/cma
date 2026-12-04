@@ -39,7 +39,7 @@ pub struct ToolsState {
     pub discord_conversation_history: Option<Arc<super::DiscordConversationHistory>>,
     /// Match the delivery engine's complete ordinary relay mode and wait budget.
     pub complete_replies_enabled: bool,
-    pub commonmark_relay_enabled: bool,
+    pub commonmark_relay: crate::config::CommonmarkRelay,
     pub telegram_effects_issuance_enabled: bool,
     pub native_telegram_media_controls_enabled: bool,
     pub native_telegram_media_control_edits_enabled: bool,
@@ -61,8 +61,6 @@ pub struct ToolsState {
     pub consumer_interactions_enabled: bool,
     /// Advertise native relay media only after the deployed NyxID contract is verified.
     pub native_media_enabled: bool,
-    /// Bounded native Lark image/document/audio/video uploads, independently default-off.
-    pub native_lark_outbound_media_enabled: bool,
     pub native_lark_sticker_replies_enabled: bool,
     pub native_lark_media_controls_enabled: bool,
     pub native_lark_multi_image_controls_enabled: bool,
@@ -72,7 +70,7 @@ pub struct ToolsState {
     pub native_telegram_structured_replies_enabled: bool,
     pub native_whatsapp_structured_replies_enabled: bool,
     pub native_telegram_albums_enabled: bool,
-    pub native_lark_thread_start_enabled: bool,
+    pub native_lark_thread_start_ready: bool,
     /// Bounded native WhatsApp image/document/audio/sticker/video uploads, independently gated.
     pub native_whatsapp_outbound_media_enabled: bool,
     /// Approved native template replies, independently default-off from relay templates/uploads.
@@ -346,7 +344,7 @@ impl ToolsState {
         let timeout = delivery_timeout::for_command(
             &command,
             self.complete_replies_enabled,
-            self.commonmark_relay_enabled,
+            self.commonmark_relay,
         );
         let (channel, event_id) = match &command {
             DeliveryCommand::DurableReply(reply) => {
@@ -361,7 +359,8 @@ impl ToolsState {
                 message_ref,
                 ..
             } => (channel.id.as_str(), message_ref.event_id.as_str()),
-            DeliveryCommand::StreamOutcome { turn, .. } => {
+            DeliveryCommand::StreamOutcome { turn, .. }
+            | DeliveryCommand::RetireStream { turn } => {
                 (turn.channel.id.as_str(), turn.activity.event_id.as_str())
             }
         };

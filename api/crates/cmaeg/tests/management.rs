@@ -1,3 +1,6 @@
+// Fixtures drive the raw driver as independent writers; the gateway's own
+// commit and abort go through its guarded wrapper (#3299).
+#![allow(clippy::disallowed_methods)]
 #[path = "support/database.rs"]
 mod database;
 #[path = "fake_cma.rs"]
@@ -6,6 +9,8 @@ pub mod fake_cma;
 pub mod fake_nyxid;
 #[path = "fake_provider.rs"]
 mod fake_provider;
+#[path = "support/management_state.rs"]
+mod management_fixture;
 
 use std::sync::Arc;
 
@@ -36,8 +41,12 @@ fn keep_log_callsite_registry_shared() {
 }
 
 fn registry(provider_url: &str) -> ProviderRegistry {
+    registry_for(provider_url, "cma_codex")
+}
+
+fn registry_for(provider_url: &str, slug: &str) -> ProviderRegistry {
     ProviderRegistry::parse(&format!(
-        r#"[{{"slug":"cma_codex","base_url":"{provider_url}","kind":"responses_http","paths":{{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{{binding_id}}","conversation":"/api/v1/cmaeg/bindings/{{binding_id}}/conversations/{{conversation_id}}","responses":"/api/v2/responses"}},"max_inflight":8}}]"#
+        r#"[{{"slug":"{slug}","base_url":"{provider_url}","kind":"responses_http","paths":{{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{{binding_id}}","conversation":"/api/v1/cmaeg/bindings/{{binding_id}}/conversations/{{conversation_id}}","responses":"/api/v2/responses"}},"max_inflight":8}}]"#
     ))
     .unwrap()
 }
@@ -73,44 +82,29 @@ fn management_state(
     nyxid: &FakeNyxid,
     ring: cmaeg_core::seal::MasterKeyRing,
 ) -> ManagementState {
-    let providers = Arc::new(
-        ProviderClient::new(
-            registry(provider.base_url()),
-            std::time::Duration::from_secs(1),
-            std::time::Duration::from_secs(2),
-            8,
-        )
-        .unwrap(),
-    );
     let records = Arc::new(RecordClient::new(&cma.base_url, "cma-service").unwrap());
-    let creator_auth = Arc::new(CreatorAuthenticator::new(&nyxid.base_url).unwrap());
-    ManagementState::new(
-        providers,
+    management_fixture::state(
+        registry(provider.base_url()),
         records,
-        creator_auth,
-        cmaeg::ManagementConfig {
-            console_public_url: None,
-            master_keys: Arc::new(ring),
-            public_url: "http://127.0.0.1:8090".into(),
-            public_api_url: "http://127.0.0.1:8090".into(),
-            public_api_aliases: vec![],
-            advertise_public_api_url: true,
-            cma_base_url: cma.base_url.clone(),
-            tools_nyxid_slug: "cmaeg".into(),
-            cma_service_token: cmaeg_core::channel::Secret::new("cma-service"),
-            nyxid_base_url: nyxid.base_url.clone(),
-        },
-        cmaeg::ChannelCacheConfig::default(),
+        Arc::new(ring),
+        &cma.base_url,
+        &nyxid.base_url,
     )
 }
+
 async fn serve_app(
     state: ManagementState,
+) -> (String, oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    serve_router(router_with_state(state)).await
+}
+async fn serve_router(
+    router: axum::Router,
 ) -> (String, oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (shutdown, signal) = oneshot::channel();
     let task = tokio::spawn(async move {
-        serve(listener, router_with_state(state))
+        serve(listener, router)
             .with_graceful_shutdown(async move {
                 let _ = signal.await;
             })
@@ -180,10 +174,12 @@ mod binary_routing;
 mod binary_support;
 #[path = "management/boundaries.rs"]
 mod boundaries;
+#[path = "management/configuration_view.rs"]
+mod configuration_view;
+#[path = "management/effective_config.rs"]
+mod effective_config;
 #[path = "management/github_integrations.rs"]
 mod github_integrations;
-#[path = "management/github_write_gate.rs"]
-mod github_write_gate;
 #[path = "management/health.rs"]
 mod health;
 #[path = "management/lifecycle.rs"]
@@ -214,6 +210,9 @@ mod reconciliation;
 
 #[path = "management/reconfiguration.rs"]
 mod reconfiguration;
+
+#[path = "management/update_receipt_expiry.rs"]
+mod update_receipt_expiry;
 
 #[path = "management/partitions.rs"]
 mod partitions;
@@ -289,3 +288,6 @@ mod organization_channels;
 
 #[path = "management/partition_resets.rs"]
 mod partition_resets;
+
+#[path = "management/record_management.rs"]
+mod record_management;

@@ -6,8 +6,90 @@ use layer2_core::{
     AgentId,
 };
 use serde_json::json;
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{
+    sync::{atomic::Ordering, Arc},
+    time::Duration,
+};
+use tokio::sync::{Notify, Semaphore};
 use tower::ServiceExt;
+
+struct PausedReservation {
+    store: Arc<InMemorySandboxStore>,
+    entered: Notify,
+    resume: Notify,
+}
+
+#[async_trait::async_trait]
+impl AgentCommandStore for PausedReservation {
+    async fn reserve_command(
+        &self,
+        request: CommandReservation,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.entered.notify_one();
+        self.resume.notified().await;
+        self.store.reserve_command(request).await
+    }
+
+    async fn get_command(
+        &self,
+        id: &layer2_core::ids::AgentCommandId,
+    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        self.store.get_command(id).await
+    }
+
+    async fn get_response_command(
+        &self,
+        id: &layer2_core::ids::AgentResponseId,
+    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        self.store.get_response_command(id).await
+    }
+}
+
+#[tokio::test]
+async fn disconnected_legacy_command_retains_request_custody_until_reservation_completes() {
+    let f = fixture(false).await;
+    let store = Arc::new(PausedReservation {
+        store: f.store.clone(),
+        entered: Notify::new(),
+        resume: Notify::new(),
+    });
+    let authority = Arc::new(crate::conversation::command_test_support::Authority);
+    let access = Arc::new(layer2_core::resource_access::ResourceAccessService::new(
+        f.store.clone(),
+        authority.clone(),
+    ));
+    let commands = AgentCommandService::new(store.clone(), access, authority);
+    let router = crate::agui::router(f.state.clone().with_commands(commands));
+    let request = request(
+        AGUI,
+        Some("paused-reservation"),
+        json!({"threadId": ID, "messages": [{"role": "user", "content": "Retained"}]}),
+    );
+    let permits = Arc::new(Semaphore::new(1));
+    let permit = Arc::new(permits.clone().acquire_owned().await.unwrap());
+    let handler = tokio::spawn(crate::request_custody::scope(
+        permit,
+        router.oneshot(request),
+    ));
+    tokio::time::timeout(Duration::from_secs(2), store.entered.notified())
+        .await
+        .expect("legacy admission must reach the durable reservation");
+    handler.abort();
+    assert!(handler.await.unwrap_err().is_cancelled());
+    assert!(permits.try_acquire().is_err());
+    store.resume.notify_one();
+    let _permit = tokio::time::timeout(Duration::from_secs(2), permits.acquire())
+        .await
+        .expect("reservation must settle before its generation can retire")
+        .unwrap();
+    let records = admitted(&f).await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0].receipt.envelope.command,
+        AgentCommand::message("Retained")
+    );
+    assert!(f.runtime.0.lock().unwrap().is_empty());
+}
 
 #[tokio::test]
 async fn ambiguous_runtime_reply_retains_exact_binding_and_keyed_recovery_without_a_resend() {

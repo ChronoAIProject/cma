@@ -53,7 +53,7 @@ fn metadata_only_command_counts_match_real_quiet_and_text_transactions() {
                     &current.id,
                     1,
                     &mut assembly,
-                    update,
+                    &update,
                     NOW.into(),
                 ))
                 .await

@@ -18,7 +18,7 @@ it.each(['files', 'browser'] as const)(
     render(f.draw({ panel, detail: { ...AGENT_DETAIL, desktop: true } }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     const tab = within(screen.getByRole('tabpanel'));
-    expect(tab.getByRole('status')).toHaveTextContent('Sandbox paused. Your work is preserved.');
+    expect(tab.getByText(/^Sandbox paused\. Your work is preserved\./)).toBeVisible();
     expect(tab.queryByRole('button', { name: /Try again|Check environment again/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
     for (let i = 0; i < 3; i++) {
@@ -53,7 +53,7 @@ it.each([
   render(f.draw({ resourceAvailability: { state, notice } }));
   await act(async () => {});
   const tab = within(screen.getByRole('tabpanel'));
-  expect(tab.getByRole('status')).toHaveTextContent(notice);
+  expect(tab.getByText(notice)).toBeVisible();
   expect(tab.queryByText(/Sandbox paused/)).toBeNull();
   expect(f.files.environment).not.toHaveBeenCalled();
 });
@@ -64,12 +64,13 @@ it('keeps a true live environment 503 retryable despite stale paused detail', as
   render(f.draw({ resourceAvailability: live }));
   await act(async () => {});
   const tab = within(screen.getByRole('tabpanel'));
+  expect(f.files.list).not.toHaveBeenCalled();
   expect(tab.getByText('We couldn’t check file availability.')).toBeVisible();
   expect(tab.queryByText(/Sandbox paused/)).toBeNull();
-  fireEvent.click(tab.getByRole('button', { name: 'Try again' }));
+  fireEvent.focus(window);
   await act(async () => {});
   expect(f.files.environment).toHaveBeenCalledTimes(2);
-  expect(f.files.list).toHaveBeenCalledOnce();
+  expect(f.files.list).toHaveBeenCalledTimes(1);
 });
 
 it('requires separate shared history permission during a pause', async () => {

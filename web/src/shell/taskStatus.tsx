@@ -3,7 +3,7 @@ import type { ActivityStatus } from '../agent/activityStatus';
 import { sameAgent } from '../agent/status';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
 import { toneDot } from '../ui/Badge';
-import { statusTone } from '../vocabulary/status';
+import { statusLabel, statusTone } from '../vocabulary/status';
 import { acceptanceForTurn, taskAcceptanceStatus } from '../agent/taskAcceptance';
 
 export const taskWords = {
@@ -15,7 +15,9 @@ export const taskWords = {
   working: 'Working',
   waiting_approval: 'Waiting for approval',
   starting: 'Preparing',
-  paused: 'Paused',
+  pausing: statusLabel('pausing'),
+  paused: statusLabel('paused'),
+  interrupted: 'Response interrupted',
   stopped: 'Stopped',
   failed: 'Failed',
   unknown: 'Status unavailable',
@@ -61,18 +63,22 @@ export function taskStatus(
   agent: Pick<AgentSummary, 'status' | 'taskStatus' | 'taskAcceptance'>,
   sandbox?: SandboxSummary,
 ): TaskStatus {
-  if (agent.status === 'ready' && (agent.taskStatus === 'failed' || agent.taskStatus === 'stopped'))
-    return agent.taskStatus;
+  if (agent.status === 'ready') {
+    if (agent.taskStatus === 'failed') return 'failed';
+    // The inventory uses the same wire value for a turn interruption and an
+    // Agent lifecycle stop. A Ready Agent with this outcome is still usable.
+    if (agent.taskStatus === 'stopped') return 'interrupted';
+  }
   const status = sandbox === undefined ? agent.status : sandboxChildStatus(sandbox, agent.status);
   if (status === 'ready') {
     const verdict =
       agent.taskStatus === 'completed' ? taskAcceptanceStatus(agent.taskAcceptance) : undefined;
     return verdict ?? agent.taskStatus ?? 'unknown';
   }
-  if (status === 'pausing') return 'paused';
   if (
     status === 'working' ||
     status === 'waiting_approval' ||
+    status === 'pausing' ||
     status === 'paused' ||
     status === 'stopped' ||
     status === 'failed'
@@ -97,7 +103,13 @@ export function taskStateMeta(status: TaskStatus, stale = false) {
         ? 'completed'
         : status === 'needs_attention'
           ? 'warning'
-          : statusTone(status === 'unknown' || status === 'loading' ? 'ready' : status);
+          : statusTone(
+              status === 'unknown' || status === 'loading'
+                ? 'ready'
+                : status === 'interrupted'
+                  ? 'stopped'
+                  : status,
+            );
   return (
     <>
       <span className="sr-only">, </span>

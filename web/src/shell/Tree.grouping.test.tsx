@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { NavigationSandbox } from './navigation';
 import type { SandboxStatus } from '../api/types';
@@ -32,6 +32,31 @@ it('keeps failed Sandboxes out of Live and counts them only in Needs attention',
   expect(within(group).getByRole('link', { name: /Atlas/ })).toBeVisible();
   expect(group.querySelector('.resource-tree__count')).toHaveTextContent('1');
   expect(screen.getAllByRole('treeitem')).toHaveLength(1);
+});
+
+it('lists failed repository Workspaces under their own Needs attention Sandboxes', () => {
+  const items = ['atlas', 'boreal'].map((name) => {
+    const id = `sbx_${name}`;
+    const workspace = {
+      ...workspaceFixture(),
+      id: `wsp_${name}`,
+      sandboxId: id,
+      status: 'failed' as const,
+      path: `/workspaces/${name}`,
+      agents: [],
+    };
+    return {
+      sandbox: { ...sandboxFixture('failed'), id, name, workspaces: [workspace] },
+      workspaces: [workspace],
+    };
+  });
+  render(<Tree {...props} items={items} />);
+  const group = within(screen.getByRole('region', { name: 'Needs attention sandboxes' }));
+  for (const name of ['atlas', 'boreal']) {
+    const link = group.getByRole('link', { name: new RegExp(`/workspaces/${name}`) });
+    expect(link).toHaveAttribute('href', `/workspaces/wsp_${name}`);
+    expect(link).toHaveTextContent('Needs attention');
+  }
 });
 
 it('places each visible Sandbox once, excludes deletion progress and preserves exact status filters', async () => {
@@ -82,7 +107,7 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
     for (const name of names) expect(within(region).getByText(`${name} fixture`)).toBeVisible();
   }
   expect(screen.getAllByRole('treeitem')).toHaveLength(9);
-  await actor.click(screen.getByText('Deletion progress (2)'));
+  await actor.click(screen.getByText('Cleaning up 2 sandboxes'));
   expect(screen.getByRole('button', { name: 'View status for retiring fixture' })).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'View status for Deletion requested fixture' }),
@@ -132,13 +157,13 @@ it('moves lifecycle transitions between groups without losing the selected route
     );
     expect(screen.getAllByRole('treeitem')).toHaveLength(1);
     expect(row).toHaveAttribute('aria-selected', 'true');
-    expect(row).toHaveFocus();
+    await waitFor(() => expect(row).toHaveFocus());
     await actor.keyboard('{Enter}');
     expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
   }
   view.rerender(renderStatus('retiring'));
   expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
-  await actor.click(screen.getByText('Deletion progress (1)'));
+  await actor.click(screen.getByText('Cleaning up 1 sandboxes'));
   expect(screen.getByRole('button', { name: 'View status for Atlas' })).toBeVisible();
 });
 
@@ -187,7 +212,7 @@ it('uses the current rotation for the label and filter while keeping Live and de
   for (const item of within(updating).getAllByRole('treeitem')) {
     expect(item).toHaveTextContent('Updating runtime');
   }
-  expect(screen.getByText('Deletion progress (2)')).toBeVisible();
+  expect(screen.getByText('Cleaning up 2 sandboxes')).toBeVisible();
   view.rerender(<Tree {...input} statusFilter="credential_rotating" />);
   expect(screen.getByRole('treeitem')).toHaveTextContent('Refreshing access');
   expect(screen.getByRole('treeitem')).toHaveTextContent('Updating access');
@@ -249,9 +274,11 @@ it('keeps a retained Agent focused and preserves Sandbox expansion through regro
     .closest<HTMLElement>('[role="treeitem"]')!
     .focus();
   view.rerender(renderStatus('paused'));
-  expect(
-    screen.getByRole('link', { name: /Agent one/ }).closest('[role="treeitem"]'),
-  ).toHaveFocus();
+  await waitFor(() =>
+    expect(
+      screen.getByRole('link', { name: /Agent one/ }).closest('[role="treeitem"]'),
+    ).toHaveFocus(),
+  );
   expect(screen.getByRole('link', { name: /Agent one/ })).toHaveAttribute('aria-current', 'page');
   await actor.click(screen.getByRole('button', { name: 'Collapse Atlas' }));
   view.rerender(renderStatus('reviving'));

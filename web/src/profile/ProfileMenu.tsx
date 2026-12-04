@@ -1,4 +1,6 @@
+import { flushSync } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
+import { useConsentDocuments } from '../auth/ConsentDocuments';
 import type { User } from '../auth/types';
 import { canOpenOperations } from '../operator/capabilities';
 import type { AppRoute } from '../routing/routes';
@@ -15,8 +17,10 @@ import {
   setAppearance,
   useAppearance,
 } from '../theme/appearance';
-import { BUILD_INFO } from '../shell/build';
+import { describeBuilds, readServiceBuilds } from './buildVersions';
 import { ServiceAuthorizationDialog } from './ServiceAuthorizationDialog';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useProfileRead } from '../data/profileReads';
 import { PrivacyExportDialog } from './PrivacyExportDialog';
 import './ProfileMenu.css';
 import {
@@ -37,6 +41,7 @@ const MENU_ROUTES: Readonly<Record<string, AppRoute>> = {
   docs: { kind: 'docs' },
   operations: { kind: 'operations' },
   usage: { kind: 'usage' },
+  'account-deletion': { kind: 'account_deletion' },
 };
 
 export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>): string {
@@ -50,13 +55,28 @@ export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>
 }
 
 export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: ProfileMenuProps) {
+  const legalTerms = useConsentDocuments(user.legalTerms);
   const [open, setOpen] = useState(false);
   const [authorizationOwner, setAuthorizationOwner] = useState<string>();
   const [exportOwner, setExportOwner] = useState<string>();
   const appearance = useAppearance();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [avatarBroken, setAvatarBroken] = useState(false);
+  const accountName = user.displayName ?? user.handle;
+  const accountLabel =
+    !collapsed && user.email
+      ? `Account menu for ${accountName} ${user.email}`
+      : `Account menu for ${accountName}`;
+  const showInitials = user.avatarUrl === undefined || avatarBroken;
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const { data: builds } = useProfileRead(
+    undefined,
+    readServiceBuilds,
+    ['service-builds', open],
+    readServiceBuilds,
+    open,
+  );
+  const buildInfo = describeBuilds(builds);
   const fallbackRef = useRef<HTMLElement>(null);
   const copyAttempt = useRef(0);
   const clearCopy = () => {
@@ -76,20 +96,20 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
   const items: MenuEntry[] = [
     { id: 'docs', icon: <IconBrowseOutline16 />, label: 'Docs' },
     { id: 'usage', icon: <IconSettingsOutline16 />, label: 'Usage' },
-    ...(user.legalTerms === undefined
+    ...(legalTerms == null
       ? []
       : [
           {
             id: 'legal-terms',
             icon: <IconBrowseOutline16 />,
             label: 'Terms of Service',
-            href: user.legalTerms.termsUrl,
+            href: legalTerms.termsUrl,
           },
           {
             id: 'legal-privacy',
             icon: <IconBrowseOutline16 />,
             label: 'Privacy Notice',
-            href: user.legalTerms.privacyUrl,
+            href: legalTerms.privacyUrl,
           },
         ]),
     ...(user.serviceAuthorization === true
@@ -103,6 +123,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
       : []),
     ...(user.privacyExport === true
       ? [{ id: 'privacy-export', icon: <IconBrowseOutline16 />, label: 'Export account data' }]
+      : []),
+    ...(!user.visitor && onNavigate
+      ? [{ id: 'account-deletion', icon: <IconBrowseOutline16 />, label: 'Account deletion' }]
       : []),
     ...(canOperate
       ? [{ id: 'operations', icon: <IconSettingsOutline16 />, label: 'Operations' }]
@@ -132,15 +155,16 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
     {
       id: 'build',
       icon: <IconCopyOutline16 />,
+      disabled: builds === undefined,
       label: (
         <span className="profile__build">
           {copyState === 'copied'
             ? 'Build version copied'
-            : `Copy build version · ${BUILD_INFO.label}`}
+            : `Copy build version · ${buildInfo.label}`}
           {copyState === 'failed' && (
             <span className="profile__build-fallback">
               Could not copy. Select the build version to copy it manually.
-              <code ref={fallbackRef}>{BUILD_INFO.copyText}</code>
+              <code ref={fallbackRef}>{buildInfo.copyText}</code>
             </span>
           )}
         </span>
@@ -152,9 +176,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
   const choose = (id: string) => {
     const document =
       id === 'legal-terms'
-        ? user.legalTerms?.termsUrl
+        ? legalTerms?.termsUrl
         : id === 'legal-privacy'
-          ? user.legalTerms?.privacyUrl
+          ? legalTerms?.privacyUrl
           : undefined;
     if (document !== undefined) {
       setOpen(false);
@@ -178,8 +202,7 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
     }
     const route = MENU_ROUTES[id];
     if (route !== undefined) {
-      setOpen(false);
-      triggerRef.current?.focus();
+      flushSync(() => setOpen(false));
       onNavigate?.(route);
       return;
     }
@@ -193,7 +216,7 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
       const copy = async () => {
         try {
           if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-          await navigator.clipboard.writeText(BUILD_INFO.copyText);
+          await navigator.clipboard.writeText(buildInfo.copyText);
           if (attempt === copyAttempt.current) setCopyState('copied');
         } catch {
           if (attempt === copyAttempt.current) setCopyState('failed');
@@ -210,13 +233,18 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
 
   return (
     <>
-      <span className="sr-only" role="status" aria-live="polite">
-        {copyState === 'copied'
-          ? 'Build version copied'
-          : copyState === 'failed'
-            ? 'Could not copy. Select the build version to copy it manually.'
-            : ''}
-      </span>
+      {copyState !== 'idle' && (
+        <AsyncStatus
+          as="span"
+          className="sr-only"
+          kind="complete"
+          message={
+            copyState === 'copied'
+              ? 'Build version copied'
+              : 'Could not copy. Select the build version to copy it manually.'
+          }
+        />
+      )}
       <Menu
         open={open}
         side="top"
@@ -237,16 +265,18 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
             ref={triggerRef}
             aria-haspopup="menu"
             aria-expanded={open}
-            aria-label={`Account menu for ${user.displayName ?? user.handle}`}
+            aria-label={accountLabel}
             onClick={() => {
               clearCopy();
               setOpen((wasOpen) => !wasOpen);
             }}
           >
-            <span className="profile__face" aria-hidden="true">
-              {user.avatarUrl === undefined || avatarBroken ? (
-                initialsFor(user)
-              ) : (
+            <span
+              className="profile__face"
+              aria-hidden="true"
+              data-initials={showInitials ? initialsFor(user) : undefined}
+            >
+              {showInitials ? null : (
                 <img
                   className="profile__avatar"
                   src={user.avatarUrl}
@@ -258,9 +288,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
               )}
             </span>
             <span className="profile__who">
-              <span className="profile__name">{user.displayName ?? user.handle}</span>
+              <span className="profile__name">{accountName}</span>
               {user.email === undefined ? null : (
-                <span className="profile__email">{user.email}</span>
+                <span className="profile__email"> {user.email}</span>
               )}
             </span>
           </button>
@@ -270,20 +300,16 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
         <ServiceAuthorizationDialog
           key={user.id}
           owner={user.id}
-          onClose={() => {
-            setAuthorizationOwner(undefined);
-            triggerRef.current?.focus();
-          }}
+          getReturnFocus={() => triggerRef.current}
+          onClose={() => setAuthorizationOwner(undefined)}
         />
       )}
       {user.privacyExport === true && exportOwner === user.id && (
         <PrivacyExportDialog
           key={user.id}
           owner={user.id}
-          onClose={() => {
-            setExportOwner(undefined);
-            triggerRef.current?.focus();
-          }}
+          getReturnFocus={() => triggerRef.current}
+          onClose={() => setExportOwner(undefined)}
         />
       )}
     </>

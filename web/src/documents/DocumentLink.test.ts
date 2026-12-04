@@ -31,7 +31,7 @@ function links(editor: Editor) {
 }
 const url = 'https://example.test/en/about/previous-releases';
 for (const mode of ['import', 'typing', 'paste'] as const) {
-  it.each([...'；，。！？、（）【】《》'])(
+  it.each([...'；，。！？、：（）【】《》〈〉「」『』'])(
     `${mode} ends a bare link at %s and retains the complete suffix`,
     (punctuation) => {
       const prefix = 'Node URL：';
@@ -221,4 +221,25 @@ it('preserves explicit hrefs when their labels are different bare URLs', () => {
   const editor = create(`[${url}](${explicit})`);
   expect(links(editor)).toEqual([{ from: 1, to: 1 + url.length, text: url, href: explicit }]);
   expect(links(create(editor.getMarkdown()))).toEqual(links(editor));
+});
+
+it.each([
+  'https://example.test/manual)v2/page',
+  'https://example.test/manual(v2/page',
+  'https://example.test/manual(v2)/page?q=(draft)#end',
+  'https://example.test/manual%29v2/page',
+  'https://example.test/manual-v2/page',
+])('round-trips the pasted rich-text link to %s', (href) => {
+  const editor = create();
+  editor.view.pasteHTML(
+    `<p><a href="${href}" title="Manual"><strong>Read the manual</strong></a></p>`,
+    new Event('paste') as ClipboardEvent,
+  );
+  const expected = [expect.objectContaining({ text: 'Read the manual', href })];
+  expect(links(editor)).toEqual(expected);
+  const markdown = editor.getMarkdown();
+  const reopened = create(markdown);
+  expect(links(reopened)).toEqual(expected);
+  expect(reopened.getHTML()).toBe(editor.getHTML());
+  expect(reopened.getMarkdown()).toBe(markdown);
 });

@@ -1,7 +1,7 @@
 //! Reconcile durable webhook retirement before releasing channel reservations.
 use super::{model::*, webhook, ConnectionService, Error};
 use crate::{channels::management::ManagementState, records::RecordError};
-use cmaeg_core::{channel::ChannelDefinition, seal::open_blob};
+use cmaeg_core::{channel::ChannelDefinition, seal::open_retained_channel};
 
 async fn channel_exists(state: &ManagementState, record: &Connection) -> Result<bool, Error> {
     let Some(id) = &record.channel_record else {
@@ -16,26 +16,35 @@ async fn channel_exists(state: &ManagementState, record: &Connection) -> Result<
         Err(RecordError::NotFound) => return Ok(false),
         Err(_) => return Err(Error::Unavailable),
     };
-    let bytes = open_blob(&state.master_keys, &value.blob)
-        .map_err(|_| Error::Unavailable)?
-        .payload;
+    let (opened, _) = open_retained_channel(&state.master_keys, id, value.version, &value.blob)
+        .map_err(|_| Error::Unavailable)?;
     let definition: ChannelDefinition =
-        serde_json::from_slice(&bytes).map_err(|_| Error::Unavailable)?;
+        serde_json::from_slice(&opened.payload).map_err(|_| Error::Unavailable)?;
     Ok(definition.connection_ref.as_deref() == Some(&record.id))
+}
+
+pub(super) async fn reconcile_loaded(
+    state: &ManagementState,
+    record: Connection,
+    version: u64,
+) -> Result<bool, Error> {
+    // An unactivated reservation is deliberately preserved by automatic recovery.
+    if record.channel_id.is_none() && !record.webhook_retiring {
+        return Ok(false);
+    }
+    let exists = channel_exists(state, &record).await?;
+    if exists && !record.webhook_retiring {
+        return Ok(false);
+    }
+    let id = record.id.clone();
+    webhook::retire(state, record, version).await?;
+    webhook::cleanup(state, &id, !exists).await?;
+    Ok(true)
 }
 
 pub(super) async fn reconcile(state: &ManagementState, id: &str) -> Result<(), Error> {
     let (record, version) = webhook::store(state).connection(id).await?;
-    // An unactivated reservation is deliberately preserved by automatic recovery.
-    if record.channel_id.is_none() && !record.webhook_retiring {
-        return Ok(());
-    }
-    let exists = channel_exists(state, &record).await?;
-    if exists && !record.webhook_retiring {
-        return Ok(());
-    }
-    webhook::retire(state, record, version).await?;
-    webhook::cleanup(state, id, !exists).await
+    reconcile_loaded(state, record, version).await.map(|_| ())
 }
 
 impl ConnectionService {
@@ -50,8 +59,10 @@ impl ConnectionService {
     pub async fn recover_deleted_channel(
         &self,
         record: Connection,
-        _version: u64,
+        version: u64,
     ) -> Result<(), Error> {
-        reconcile(&self.management, &record.id).await
+        reconcile_loaded(&self.management, record, version)
+            .await
+            .map(|_| ())
     }
 }

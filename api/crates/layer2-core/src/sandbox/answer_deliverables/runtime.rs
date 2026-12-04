@@ -41,13 +41,15 @@ impl AnswerDeliverableService {
         };
         let result = match resource {
             DeliverableResource::LiveFile { path } => {
-                self.describe_agent_file(&access, &requester.agent_id, &lineage.worktree, &path)
-                    .await?
+                Box::pin(self.describe_agent_file(
+                    &access,
+                    &requester.agent_id,
+                    &lineage.worktree,
+                    &path,
+                ))
+                .await?
             }
-            resource => {
-                self.describe(&access, &requester.agent_id, resource)
-                    .await?
-            }
+            resource => Box::pin(self.describe(&access, &requester.agent_id, resource)).await?,
         };
         if auth
             .authenticate(capability)
@@ -65,8 +67,8 @@ impl AnswerDeliverableService {
     /// An Agent works inside its own worktree and is not told that worktree's
     /// home-relative prefix, so it naturally names a file it produced relative
     /// to its working directory, as `./name`, or by its absolute path. Accept
-    /// those forms by resolving them to the exact home-relative path. The
-    /// documented home-relative form is tried first and wins when both exist.
+    /// those forms by resolving them to the file API's /home-relative path.
+    /// An existing path relative to /home wins when both candidates exist.
     /// Every candidate stays within the Agent's own home and authority, and the
     /// verified reference records the resolved path.
     async fn describe_agent_file(
@@ -85,28 +87,30 @@ impl AnswerDeliverableService {
         {
             return Err(DeliverableError::File(AgentFileError::Invalid));
         }
-        if let Some(home_relative) = path.strip_prefix(SANDBOX_HOME) {
-            return self
-                .describe(access, agent, live(home_relative.to_owned()))
-                .await;
+        if let Some(home_relative) = file_path_under_sandbox_home(path) {
+            return Box::pin(self.describe(access, agent, live(home_relative.to_owned()))).await;
         }
         let relative = path.strip_prefix("./").unwrap_or(path);
-        let first = self
-            .describe(access, agent, live(relative.to_owned()))
-            .await;
-        let Some(prefix) = worktree.path.strip_prefix(SANDBOX_HOME) else {
+        // Each candidate read can hold substantial verification state while pending.
+        let first = Box::pin(self.describe(access, agent, live(relative.to_owned()))).await;
+        let Some(prefix) = file_path_under_sandbox_home(&worktree.path) else {
             return first;
         };
         match first {
             Err(DeliverableError::File(AgentFileError::NotFound))
                 if !relative.is_empty() && !relative.starts_with(&format!("{prefix}/")) =>
             {
-                self.describe(access, agent, live(format!("{prefix}/{relative}")))
-                    .await
+                Box::pin(self.describe(access, agent, live(format!("{prefix}/{relative}")))).await
             }
             result => result,
         }
     }
+}
+
+fn file_path_under_sandbox_home(path: &str) -> Option<&str> {
+    path.strip_prefix(crate::sandbox::workspace::SANDBOX_HOME)?;
+    // The file API reads from /home, which includes the Agent's cma directory.
+    path.strip_prefix("/home/")
 }
 
 fn authority_error(error: AgentAccessError) -> DeliverableError {

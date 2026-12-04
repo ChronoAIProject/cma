@@ -4,10 +4,10 @@ import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { CommandKeys } from '../api/client';
 import type { ResourceViewsClient } from './client';
-import { useAuthorizedRead } from './useAuthorizedRead';
+import { useConcurrentCommands } from '../data/command';
+import { useSharedAgentHistory } from '../data/resourceDetails';
 import {
   hydrateSharedAgent,
-  loadSharedAgentAccess,
   loadSharedAgentHead,
   loadSharedAgentTranscript,
   sharedAgentAuthority,
@@ -24,6 +24,7 @@ import { routePath, type AppRoute } from '../routing/routes';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Alert } from '../ui/Alert';
 import { SessionSettings } from '../agent/SessionSettings';
+import { settingsApplyBlock } from '../agent/settingsApplyBlock';
 import { agentInitialized } from '../agent/modelReadiness';
 import type { UploadAttachment } from '../agent/attachments';
 import type { ApprovalDecision } from '../agent/controller';
@@ -32,6 +33,7 @@ import '../agent/Agent.css';
 import './AgentShareLinks.css';
 
 interface Props {
+  readonly authEpoch?: number;
   readonly viewerId?: string;
   readonly computerObservation?: AgentComputerObservation;
   readonly client: ResourceViewsClient;
@@ -61,23 +63,7 @@ export function SharedAgent({
   const agentId = detail.id;
   const title = agentDisplayTitle(detail);
   useDocumentTitle(title, 'task');
-  const read = useMemo(
-    () => async (signal: AbortSignal) => {
-      try {
-        return await loadSharedAgentAccess(client, agentId, signal);
-      } catch (error) {
-        if (
-          !signal.aborted &&
-          (error instanceof SharedAgentAccessChangedError ||
-            (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)))
-        )
-          onAccessChanged();
-        throw error;
-      }
-    },
-    [client, agentId, onAccessChanged],
-  );
-  const history = useAuthorizedRead(read);
+  const history = useSharedAgentHistory(client, agentId, onAccessChanged);
   const ready = history.state.status === 'ready' ? history.state.value : undefined;
   const readyRef = useRef(ready);
   useEffect(() => {
@@ -114,16 +100,17 @@ export function SharedAgent({
   useEffect(() => {
     liveRef.current = live;
   }, [live]);
-  const [command, setCommand] = useState<AbortController>();
+  const startCommand = useConcurrentCommands();
+  const [command, setCommand] = useState<{ readonly signal: AbortSignal }>();
   const busy = command !== undefined && !command.signal.aborted;
   const [error, setError] = useState<string>();
   const [keys] = useState(() => new CommandKeys());
-  const mutation = useRef<AbortController | undefined>(undefined);
+  const mutation = useRef<{ cancel: () => void } | undefined>(undefined);
   const provenance = useAgentProvenance(agentId, ready !== undefined);
   useEffect(() => {
     const authorization = readyRef.current;
     if (basis === undefined || authorization === undefined) {
-      mutation.current?.abort();
+      mutation.current?.cancel();
       mutation.current = undefined;
       return;
     }
@@ -261,11 +248,11 @@ export function SharedAgent({
     return () => {
       stream.abort();
       clearTimeout(retry);
-      mutation.current?.abort();
+      mutation.current?.cancel();
       mutation.current = undefined;
     };
   }, [web, client, agentId, basis, onAccessChanged, hydrationRevision]);
-  useEffect(() => () => mutation.current?.abort(), []);
+  useEffect(() => () => mutation.current?.cancel(), []);
 
   const can = (capability: string) => ready?.access.capabilities.includes(capability) === true;
   const authorizeSettings = async (signal: AbortSignal) => {
@@ -304,15 +291,9 @@ export function SharedAgent({
     action: (signal: AbortSignal, idempotencyKey: string) => Promise<unknown>,
   ) => {
     if (mutation.current !== undefined || !can(capability)) return;
-    const request = new AbortController();
-    mutation.current = request;
-    setCommand(request);
-    setError(undefined);
-    try {
-      const current = await client.resourceAccess.effective('agent', agentId, {
-        signal: request.signal,
-      });
-      request.signal.throwIfAborted();
+    const request = startCommand(async (signal) => {
+      const current = await client.resourceAccess.effective('agent', agentId, { signal });
+      signal.throwIfAborted();
       if (
         sharedAgentAuthority(current) !== authority ||
         !current.capabilities.includes(capability)
@@ -320,7 +301,13 @@ export function SharedAgent({
         onAccessChanged();
         throw new Error('Current access does not permit this action.');
       }
-      const result = await action(request.signal, keys.for(logicalKey));
+      return action(signal, keys.for(logicalKey));
+    });
+    mutation.current = request;
+    setCommand(request);
+    setError(undefined);
+    try {
+      const result = await request.result;
       if (request.signal.aborted) return;
       keys.settle(logicalKey);
       return result;
@@ -353,6 +340,12 @@ export function SharedAgent({
       <AgentHeader
         title={title}
         status={status}
+        readOnly={
+          ready !== undefined &&
+          !can('interact') &&
+          !can('operate_agent') &&
+          !can('resolve_approval')
+        }
         // A shared reader is authorized for this Agent, not for its parents,
         // so the breadcrumb names only the place it was opened from.
         breadcrumb={[
@@ -425,6 +418,13 @@ export function SharedAgent({
             unknownUserName="Participant"
             emptyMessage="No messages yet."
             conversation={conversation}
+            turnAvailability={
+              !['ready', 'working', 'waiting_approval'].includes(status) || historyError
+                ? 'covered'
+                : observedLoaded
+                  ? 'available'
+                  : 'unconfirmed'
+            }
             approvalBusy={busy}
             approvalReadOnly={!can('resolve_approval')}
             arrivalsEnabled={ready !== undefined}
@@ -443,7 +443,7 @@ export function SharedAgent({
                   viewerId={viewerId}
                   active
                   runtimeReady={agentInitialized(status, detail.ready_at)}
-                  busy={busy || status !== 'ready'}
+                  applyBlockedBy={settingsApplyBlock(status, !!conversation?.activeRunId, busy)}
                   authorizeUpdate={authorizeSettings}
                 />
               ) : undefined

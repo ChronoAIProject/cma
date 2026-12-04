@@ -4,16 +4,26 @@ use crate::store::agent_ownership::MongoAgentOwnership;
 use layer2_core::agent_ownership::{
     Authority, Member, OwnershipCoordinator, OwnershipStore, PROTOCOL_VERSION,
 };
-use layer2_core::sandbox::{Agent, AgentWorkReceipt, AgentWorkStep};
+use layer2_core::sandbox::{Agent, AgentWorkStep};
 use serde_json::json;
 mod faults;
 mod negatives;
+mod preclose;
+pub(super) use preclose::mongo::composed::{
+    parent_worker as mongo_parent_worker, run_due as run_mongo_parent_due,
+};
+pub(crate) use preclose::mongo::composed::{
+    restart_retirement_capture_fixture, restart_retirement_fixture,
+};
+mod receiver_tests;
 pub(super) mod records;
 mod support;
 use support::*;
+mod starting_worktree_cleanup;
 
 pub(crate) async fn exercise_native_retirement_finality() {
     retirement_case6_healthy_siblings_complete().await;
+    receiver_tests::single_manager_admits_retirement_without_child_receiver_capture().await;
     retirement_case6_permanent_404_completes_after_native_finality().await;
     negatives::retirement_case6_negative_boundaries_retain_debt().await;
     negatives::retirement_case6_retained_provider_denial_blocks_paused_siblings().await;
@@ -24,7 +34,6 @@ pub(crate) async fn exercise_native_retirement_finality() {
     faults::recovery_between_admission_and_dispatch_returns_to_graceful_stop().await;
     faults::provider_retirement_refuses_a_child_writer_that_wins_admission().await;
     faults::disabled_admission_preserves_legacy_absent_runtime_retirement().await;
-    faults::recovered_dispatch_resumes_graceful_stop_with_admission_disabled().await;
 }
 
 async fn retirement_case6_healthy_siblings_complete() {

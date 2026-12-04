@@ -1,36 +1,25 @@
 import { Picker } from '../ui/Picker';
-import { useCallback, useEffect, useState } from 'react';
-import type { ActivityAction, ActivitySummary } from '@cma/client';
-import { Badge } from '../ui/Badge';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  type ActivityAction,
+  type ActivityChannel,
+  type ActivityResult,
+  type ActivitySummary,
+} from '@cma/client';
 import { Button } from '../ui/Button';
-import { Table, TableCell } from '../ui/Table';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { focusElement } from '../ui/focus/focusElement';
+import { Input } from '../ui/Input';
 import { IconSearchOutline16 } from '../ui/icons';
-import type { StatusTone } from '../vocabulary/status';
+import { ActivityRecords, CHANNELS, actorLabel } from './ActivityRecords';
+import { activityDateRangeError, type ActivityFilters } from './activityFilters';
+import { OUTCOMES } from './activityResult';
 import type { OperatorClient } from './client';
-import { FailureNotice, RecordControls, Timestamp, stateWord, useRecords } from './records';
+import { useActivityActors } from '../data/operator';
+import { stateWord } from './records';
 
-const COLUMNS = [
-  { header: 'Time (SGT)' },
-  { header: 'Actor' },
-  { header: 'Action' },
-  { header: 'Target' },
-  { header: 'Outcome' },
-  { header: 'Code' },
-];
-
-// A refusal is the platform declining as designed; a failure is something broken.
-const OUTCOMES = {
-  succeeded: { label: 'Succeeded', tone: 'neutral' },
-  refused: { label: 'Refused', tone: 'warning' },
-  failed: { label: 'Failed', tone: 'error' },
-} as const satisfies Record<
-  ActivitySummary['outcome']['status'],
-  { readonly label: string; readonly tone: StatusTone }
->;
-
-function actionWord(action: ActivityAction): string {
-  return action.charAt(0).toUpperCase() + action.slice(1);
-}
+const ENTRY_CHANNEL_LABEL = 'Entry channel';
+const REQUEST_RESULT_LABEL = 'Request result';
 
 const actions: readonly ActivityAction[] = [
   'authenticate',
@@ -45,45 +34,141 @@ const actions: readonly ActivityAction[] = [
   'gateway_record_delete',
 ];
 
-export function Activity({ client }: { readonly client: OperatorClient }) {
+type ActorOption = { readonly value: string; readonly label: string };
+
+export function Activity({
+  client,
+  canSearchActors = false,
+}: {
+  readonly client: OperatorClient;
+  readonly canSearchActors?: boolean;
+}) {
   const [actor, setActor] = useState('');
-  const [action, setAction] = useState<ActivityAction | ''>('');
-  const [filters, setFilters] = useState({ actor, action });
-  // The public operator API currently returns canonical actor names alongside
-  // activity records, but has no separate actor catalogue endpoint. Accumulate
-  // actors as pages arrive so the filter is still a stable selector instead of
-  // asking an operator to type an opaque subject id.
-  const [actorOptions, setActorOptions] = useState<readonly { value: string; label: string }[]>([]);
+  const [action, setAction] = useState<ActivityAction | 'audit' | ''>('audit');
+  const [channel, setChannel] = useState<ActivityChannel | ''>('');
+  const [outcome, setOutcome] = useState<ActivityResult | ''>('');
+  const [from, setFrom] = useState('');
+  const [before, setBefore] = useState('');
+  const [filters, setFilters] = useState<ActivityFilters>({
+    actor,
+    action,
+    channel,
+    result: outcome,
+    from,
+    before,
+  });
+  const [resultStatus, setResultStatus] = useState('');
+  const [search, setSearch] = useState('');
+  const [selection, setSelection] = useState<ActorOption>();
+  const [recent, setRecent] = useState<readonly ActorOption[]>([]);
+  const clearActorData = useCallback(() => {
+    setActor('');
+    setSearch('');
+    setSelection(undefined);
+    setRecent([]);
+  }, []);
+  const rangeErrorId = useId();
+  const fromInput = useRef<HTMLInputElement>(null);
+  const rangeError = activityDateRangeError(from, before);
+  const rangeInvalid = rangeError !== undefined;
+  const rangeDescribedBy = rangeInvalid ? rangeErrorId : undefined;
+  const filterKey = JSON.stringify(filters);
+  const text = search.trim();
+  const bytes = new TextEncoder().encode(text).length;
+  const searching = canSearchActors && bytes >= 2 && bytes <= 128;
+  const [debounced, setDebounced] = useState('');
+  useEffect(() => {
+    if (!searching) return;
+    const timer = setTimeout(() => setDebounced(text), 250);
+    return () => clearTimeout(timer);
+  }, [searching, text]);
+  const directory = useActivityActors(client, text, searching && debounced === text);
+  const actors =
+    searching && debounced === text && directory.isSuccess
+      ? (directory.data ?? []).map((person) => ({
+          value: person.subject,
+          label: person.display_name?.trim() || 'Name unavailable',
+        }))
+      : [];
   const rememberActors = useCallback((items: readonly ActivitySummary[]) => {
-    setActorOptions((previous) => {
+    setRecent((previous) => {
       const known = new Map(previous.map((option) => [option.value, option]));
       for (const row of items) {
         if (row.actor === null || known.has(row.actor)) continue;
         known.set(row.actor, {
           value: row.actor,
-          label: row.actor_name?.trim() || 'Name unavailable',
+          label: actorLabel(row),
         });
       }
       return [...known.values()].sort((a, b) => a.label.localeCompare(b.label));
     });
   }, []);
+  const choices = new Map<string, ActorOption>([['', { value: '', label: 'All actors' }]]);
+  for (const option of text ? actors : recent) choices.set(option.value, option);
+  if (text && bytes <= 255 && !choices.has(text))
+    choices.set(text, { value: text, label: `Use exact actor ID ${text}` });
+  if (selection && !choices.has(selection.value)) choices.set(selection.value, selection);
   return (
     <section aria-label="Operator activity">
       <h2>Activity</h2>
+      <p>Newest recorded first.</p>
+      <p>
+        Actor identifies who made the request. The target may belong to a different owner. The entry
+        channel shows how the request reached CMA.
+      </p>
       <form
         className="operator-filters"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          setFilters({ actor, action });
+          if (rangeError !== undefined) {
+            focusElement(fromInput.current);
+            return;
+          }
+          const nextFilters: ActivityFilters = {
+            actor,
+            action,
+            channel,
+            result: outcome,
+            from,
+            before,
+          };
+          if (JSON.stringify(nextFilters) !== filterKey) setResultStatus('');
+          setFilters(nextFilters);
         }}
       >
         <label className="operator-field">
+          <span>{canSearchActors ? 'Find actor by name or ID' : 'Find actor by ID'}</span>
+          <Input
+            type="search"
+            value={search}
+            maxLength={255}
+            onChange={(event) => {
+              const next = event.target.value;
+              setSearch(next);
+            }}
+          />
+          {searching && (debounced !== text || directory.isPending) ? (
+            <AsyncStatus as="span" live="polite">
+              Finding actors…
+            </AsyncStatus>
+          ) : null}
+          {searching && debounced === text && directory.isError ? (
+            <AsyncStatus as="span" live="polite">
+              Actor search unavailable.
+            </AsyncStatus>
+          ) : null}
+        </label>
+        <label className="operator-field operator-activity-actor">
           <span>Actor</span>
           <Picker
             label="Activity actor"
             value={actor}
-            onChange={setActor}
-            options={[{ value: '', label: 'All actors' }, ...actorOptions]}
+            onChange={(value) => {
+              setActor(value);
+              setSelection(choices.get(value));
+            }}
+            options={[...choices.values()]}
           />
         </label>
         <label className="operator-field">
@@ -91,90 +176,82 @@ export function Activity({ client }: { readonly client: OperatorClient }) {
           <Picker
             label="Activity action"
             value={action}
-            onChange={(choice) => setAction(choice as ActivityAction | '')}
+            onChange={(choice) => setAction(choice as ActivityAction | 'audit' | '')}
             options={[
+              { value: 'audit', label: 'Audit events' },
               { value: '', label: 'All actions' },
               ...actions.map((value) => ({ value, label: stateWord(value) })),
             ]}
           />
         </label>
+        <label className="operator-field">
+          <span>{ENTRY_CHANNEL_LABEL}</span>
+          <Picker
+            label={ENTRY_CHANNEL_LABEL}
+            value={channel}
+            onChange={(choice) => setChannel(choice as ActivityChannel | '')}
+            options={[
+              { value: '', label: 'All channels' },
+              ...Object.entries(CHANNELS).map(([value, label]) => ({ value, label })),
+            ]}
+          />
+        </label>
+        <label className="operator-field">
+          <span>{REQUEST_RESULT_LABEL}</span>
+          <Picker
+            label={REQUEST_RESULT_LABEL}
+            value={outcome}
+            onChange={(choice) => setOutcome(choice as ActivityResult | '')}
+            options={[
+              { value: '', label: 'All results' },
+              ...Object.entries(OUTCOMES).map(([value, { label }]) => ({ value, label })),
+            ]}
+          />
+        </label>
+        <label className="operator-field">
+          <span>Recorded from (SGT)</span>
+          <Input
+            ref={fromInput}
+            type="datetime-local"
+            value={from}
+            aria-invalid={rangeInvalid}
+            aria-describedby={rangeDescribedBy}
+            onChange={(event) => setFrom(event.target.value)}
+          />
+        </label>
+        <label className="operator-field">
+          <span>Recorded before (SGT)</span>
+          <Input
+            type="datetime-local"
+            value={before}
+            aria-invalid={rangeInvalid}
+            aria-describedby={rangeDescribedBy}
+            onChange={(event) => setBefore(event.target.value)}
+          />
+        </label>
         <Button type="submit" icon={<IconSearchOutline16 />}>
           Apply filters
         </Button>
+        {rangeError === undefined ? null : (
+          <p id={rangeErrorId} className="operator-failure" role="alert">
+            {rangeError}
+          </p>
+        )}
       </form>
-      <ActivitySummarys
-        key={JSON.stringify(filters)}
+      {filters.action === 'audit' ? (
+        <p>Audit events hides successful reads. Choose All actions to include them.</p>
+      ) : null}
+      <AsyncStatus as="p" className="sr-only" live="polite" aria-atomic="true">
+        {resultStatus}
+      </AsyncStatus>
+      <ActivityRecords
+        key={filterKey}
         client={client}
         filters={filters}
         onItemsLoaded={rememberActors}
+        onAccessDenied={clearActorData}
+        onStatusChange={setResultStatus}
       />
     </section>
-  );
-}
-
-function ActivitySummarys({
-  client,
-  filters,
-  onItemsLoaded,
-}: {
-  readonly client: OperatorClient;
-  readonly filters: { readonly actor: string; readonly action: ActivityAction | '' };
-  readonly onItemsLoaded: (items: readonly ActivitySummary[]) => void;
-}) {
-  const load = useCallback(
-    (cursor: string | undefined, signal: AbortSignal) =>
-      client.admin.listActivitySummary({
-        cursor,
-        signal,
-        limit: 50,
-        actor: filters.actor || undefined,
-        action: filters.action || undefined,
-      }),
-    [client, filters],
-  );
-  const records = useRecords(load, { retainOnError: false });
-  useEffect(() => {
-    if (records.page !== undefined) onItemsLoaded(records.page.items);
-  }, [records.page, onItemsLoaded]);
-  return (
-    <>
-      <RecordControls {...records} />
-      <FailureNotice failure={records.error} />
-      <Table
-        label="Activity"
-        placement="operator-table"
-        columns={COLUMNS}
-        loading={records.loading}
-        loadingLabel={records.page === undefined ? 'Loading records' : 'Refreshing records'}
-        empty={records.page === undefined ? undefined : 'No records match these filters.'}
-      >
-        {records.page?.items.map((row) => (
-          <tr key={row.id}>
-            <TableCell>
-              <Timestamp value={row.at} />
-            </TableCell>
-            <TableCell>
-              {row.actor === null ? 'Not signed in' : row.actor_name?.trim() || 'Name unavailable'}
-            </TableCell>
-            <TableCell>{actionWord(row.action)}</TableCell>
-            <TableCell>
-              {row.target === null ? null : row.target.kind === 'subject' ? (
-                <>User {row.target_name?.trim() || 'Name unavailable'}</>
-              ) : (
-                <>
-                  {row.target.kind} <code className="operator-id">{row.target.id}</code>
-                </>
-              )}
-            </TableCell>
-            <TableCell>
-              <Badge tone={OUTCOMES[row.outcome.status].tone}>
-                {OUTCOMES[row.outcome.status].label}
-              </Badge>
-            </TableCell>
-            <TableCell mono>{'code' in row.outcome ? row.outcome.code : null}</TableCell>
-          </tr>
-        ))}
-      </Table>
-    </>
   );
 }

@@ -24,28 +24,7 @@ pub(super) fn settlement_requires_live_event_ref(plan: &AdmittedPlan) -> bool {
     )
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExecutionError {
-    Abandoned,
-    IdempotencyConflict,
-    OperationLimit,
-    Invalid,
-    Unavailable,
-    Uncertain,
-    Corrupt,
-    LostLease,
-    Busy,
-    Expired,
-    AuthorityChanged,
-    Unsupported,
-}
-
-/// Capabilities proved against the configured provider, not inferred from a slug.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RecoverySupport {
-    pub exact_body_idempotency: bool,
-    pub response_replay: bool,
-}
+pub use cmaeg_engine::{ExecutionError, Phase, RecoverySupport};
 
 /// Exact provider body fields. Credentials are injected only at the call site.
 /// No Debug implementation: input and event context can contain private data.
@@ -60,6 +39,8 @@ pub struct FrozenTurn {
     pub metadata: BTreeMap<String, String>,
     pub event_context: EventContextSnapshot,
     pub delivery: FrozenDelivery,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_binding: Option<crate::turns::execution_receipt::ExecutionCommandBinding>,
 }
 
 /// Reply presentation and policy are frozen with the provider request. The
@@ -87,6 +68,9 @@ impl FrozenTurn {
         });
         if let Some(generation) = self.binding_generation {
             body["binding_generation"] = generation.into();
+        }
+        if let Some(binding) = &self.execution_binding {
+            body["execution_binding"] = serde_json::json!(binding);
         }
         cmaeg_core::profile::canonical_json(body).into_bytes()
     }
@@ -159,6 +143,12 @@ impl FrozenTurn {
         opened: &cmaeg_core::seal::EventRefPayload,
     ) -> Result<(), ExecutionError> {
         if self.conversation_id != target.launch.event.conversation_id
+            || self.execution_binding.as_ref().is_some_and(|binding| {
+                binding
+                    != &crate::turns::execution_receipt::ExecutionCommandBinding::for_target(
+                        plan, target,
+                    )
+            })
             || self.binding_generation == Some(0)
             || (self.binding_generation.is_some() && !plan.prepares_binding(target))
             || self.idempotency_key != target.launch.idempotency_key
@@ -204,30 +194,6 @@ pub(super) fn delivery_event(
     event
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "state", deny_unknown_fields)]
-pub enum Phase {
-    Pending,
-    Prepared,
-    Starting,
-    Unknown,
-    Accepted {
-        response_id: String,
-        durable_cursor: Option<u64>,
-    },
-    Completed {
-        response_id: String,
-        durable_cursor: Option<u64>,
-    },
-    Refused {
-        code: String,
-    },
-}
-impl Phase {
-    pub fn terminal(&self) -> bool {
-        matches!(self, Self::Completed { .. } | Self::Refused { .. })
-    }
-}
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BodyReference {

@@ -1,0 +1,233 @@
+//! Commit and abort that a cancelled caller cannot strand (#3288).
+//!
+//! The driver records a transaction as committed or aborted before it sends
+//! `commitTransaction` or `abortTransaction`. If the future is dropped during
+//! that send, for example while it waits for a pooled connection, session drop
+//! sees a finished transaction and only returns the server session to the
+//! pool. The server transaction then keeps its write locks until that session
+//! is reused or the server's transaction lifetime expires.
+//!
+//! These wrappers arm a guard for the duration of the terminal command. A
+//! guard dropped before the command completes ends the server session with
+//! `killSessions`, which aborts its open transaction and releases its locks. A
+//! dropped commit was already of unknown outcome to its caller; killing the
+//! session resolves it to either committed or aborted.
+//!
+//! The kill runs on the session's own client on purpose: its implicit session
+//! takes the cancelled lsid back off the LIFO pool, so no other operation can
+//! reuse that lsid while the kill is in flight. A same-client operation may
+//! still take the lsid first, before the kill checks out a session: a
+//! transaction or retryable write then aborts the stranded transaction with
+//! its newer txnNumber, while a plain read does not. Either way the late kill
+//! interrupts that one operation once (11601), which its caller sees as an
+//! ordinary store failure. Closing that window needs the driver to send the
+//! terminal command from its own drop path (#3288).
+
+use std::{
+    future::Future,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use super::agent_ownership::admission::MemberPermit;
+use super::member_write_diagnostics::CommandTiming;
+use mongodb::{
+    bson::{doc, Document},
+    error::Result,
+    Client, ClientSession,
+};
+use tokio::task::JoinHandle;
+use tracing::Instrument as _;
+
+/// Bounds the detached `killSessions` so a lost primary cannot pin the task.
+const KILL_DEADLINE: Duration = Duration::from_secs(10);
+
+tokio::task_local! {
+    static TERMINAL_CLEANUP: Arc<Mutex<Vec<JoinHandle<()>>>>;
+    static ADMITTED_SESSION: (Document, Option<u64>);
+}
+
+pub(super) fn admitted_permit_id(session: &Document) -> Option<u64> {
+    ADMITTED_SESSION
+        .try_with(|(id, permit)| if id == session { *permit } else { None })
+        .ok()
+        .flatten()
+}
+
+/// An admitted attempt keeps its slot through session cleanup if its caller
+/// is cancelled during a transaction command, including commit and abort.
+pub(super) struct AdmittedTransaction {
+    session_id: Document,
+    guard: KillOnDrop,
+}
+
+impl AdmittedTransaction {
+    pub(super) fn new(permit: MemberPermit, session: &ClientSession) -> Self {
+        Self {
+            session_id: session.id().clone(),
+            guard: KillOnDrop {
+                armed: Some((session.client(), session.id().clone())),
+                permit: Some(permit),
+            },
+        }
+    }
+}
+
+pub(super) async fn with_member_permit<T>(
+    admission: Option<AdmittedTransaction>,
+    attempt: impl Future<Output = T>,
+) -> T {
+    with_member_permit_until_settled(admission, attempt, |_| true).await
+}
+
+pub(super) async fn with_member_permit_until_settled<T>(
+    admission: Option<AdmittedTransaction>,
+    attempt: impl Future<Output = T>,
+    settled: impl FnOnce(&T) -> bool,
+) -> T {
+    let Some(AdmittedTransaction { session_id, guard }) = admission else {
+        return attempt.await;
+    };
+    let permit_id = guard.permit.as_ref().and_then(MemberPermit::diagnostic_id);
+    let result = ADMITTED_SESSION
+        .scope((session_id, permit_id), attempt)
+        .await;
+    if settled(&result) {
+        guard.disarm();
+    }
+    result
+}
+
+/// Hold the worker until the cleanup spawned by a cancelled terminal command
+/// exits. Other callers keep the existing bounded background cleanup.
+pub(super) async fn join_cleanup<T>(operation: impl Future<Output = T>) -> T {
+    let cleanups = Arc::new(Mutex::new(Vec::new()));
+    let result = TERMINAL_CLEANUP.scope(cleanups.clone(), operation).await;
+    let tasks = std::mem::take(&mut *cleanups.lock().expect("terminal cleanup lock"));
+    for task in tasks {
+        task.await.expect("terminal cleanup task joined");
+    }
+    result
+}
+
+fn track_cleanup(cleanup: JoinHandle<()>) {
+    let _ = TERMINAL_CLEANUP.try_with(|tasks| {
+        tasks.lock().expect("terminal cleanup lock").push(cleanup);
+    });
+}
+
+/// Guarded terminal commands for every store transaction.
+pub(crate) trait GuardedTerminal {
+    /// `abort_transaction`, ending the server session if cancelled mid-send.
+    fn abort_guarded(&mut self) -> impl std::future::Future<Output = Result<()>> + Send;
+    /// `commit_transaction`, ending the server session if cancelled mid-send.
+    fn commit_guarded(&mut self) -> impl std::future::Future<Output = Result<()>> + Send;
+}
+
+#[allow(clippy::disallowed_methods)]
+impl GuardedTerminal for ClientSession {
+    async fn abort_guarded(&mut self) -> Result<()> {
+        let guard = KillOnDrop::arm(self);
+        // The driver's convenience abort suppresses some command failures.
+        let mut timing = CommandTiming::start("driver_abort_transaction", Some(self.id()));
+        let result = self.abort_transaction().await;
+        if let Some(timing) = &mut timing {
+            timing.finish(&result, None);
+        }
+        guard.disarm();
+        result
+    }
+
+    async fn commit_guarded(&mut self) -> Result<()> {
+        let guard = KillOnDrop::arm(self);
+        let mut timing = CommandTiming::start("commit_transaction", Some(self.id()));
+        let result = self.commit_transaction().await;
+        if let Some(timing) = &mut timing {
+            timing.finish(&result, None);
+        }
+        guard.disarm();
+        result
+    }
+}
+
+/// Ends `lsid`'s server session, aborting any transaction it still holds.
+/// Users may end their own sessions without an additional privilege.
+pub(crate) async fn kill_session(client: &Client, lsid: &Document) -> Result<()> {
+    client
+        .database("admin")
+        .run_command(doc! { "killSessions": [lsid.clone()] })
+        .await
+        .map(|_| ())
+}
+
+pub(super) struct KillOnDrop {
+    armed: Option<(Client, Document)>,
+    permit: Option<MemberPermit>,
+}
+
+impl KillOnDrop {
+    pub(super) fn arm(session: &ClientSession) -> Self {
+        // The whole-attempt guard already owns cancellation for this session.
+        let covered = ADMITTED_SESSION
+            .try_with(|(id, _)| id == session.id())
+            .unwrap_or(false);
+        Self {
+            armed: (!covered).then(|| (session.client(), session.id().clone())),
+            permit: None,
+        }
+    }
+
+    pub(super) fn disarm(mut self) {
+        self.armed = None;
+    }
+}
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let Some((client, lsid)) = self.armed.take() else {
+            return;
+        };
+        let permit = self.permit.take();
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            tracing::warn!(
+                "cancelled transaction terminal command has no runtime to end its session"
+            );
+            return;
+        };
+        let cleanup = runtime.spawn(
+            async move {
+                let mut timing = CommandTiming::start("kill_session", Some(&lsid));
+                if let Some(timing) = &mut timing {
+                    timing.set_permit(permit.as_ref().and_then(MemberPermit::diagnostic_id));
+                }
+                let _permit = permit;
+                let result =
+                    tokio::time::timeout(KILL_DEADLINE, kill_session(&client, &lsid)).await;
+                if let Some(timing) = &mut timing {
+                    match &result {
+                        Ok(result) => timing.finish(result, None),
+                        Err(_) => timing.deadline(),
+                    }
+                }
+                match result {
+                    Ok(Ok(())) => {
+                        tracing::debug!("ended the session of a cancelled terminal command")
+                    }
+                    Ok(Err(error)) => tracing::warn!(
+                        %error,
+                        "cancelled transaction terminal command could not end its session"
+                    ),
+                    Err(_) => tracing::warn!(
+                        "ending the session of a cancelled terminal command exceeded its deadline"
+                    ),
+                }
+            }
+            .in_current_span(),
+        );
+        track_cleanup(cleanup);
+    }
+}
+
+#[cfg(test)]
+#[path = "transaction_terminal_tests.rs"]
+mod tests;

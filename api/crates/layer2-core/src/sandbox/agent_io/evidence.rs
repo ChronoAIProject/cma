@@ -26,6 +26,7 @@ pub struct CommandEvidence {
     status: AgentResponseStatus,
     failure: Option<CommandFailure>,
     approvals: BTreeSet<String>,
+    closed_approval_scope: bool,
     prewrite_marker: Option<(u64, String)>,
     deferred_expected: Option<String>,
     deferred: Option<(u64, String)>,
@@ -76,10 +77,7 @@ impl CommandEvidence {
             deferred: None,
             prewrite_marker: None,
             dispatch,
-            trigger_first: matches!(
-                command.receipt.envelope.actor,
-                super::AgentActor::Trigger { .. }
-            ),
+            trigger_first: command.receipt.envelope.is_first_message(),
             message: matches!(
                 command.receipt.envelope.command,
                 AgentCommand::Message { .. }
@@ -93,6 +91,7 @@ impl CommandEvidence {
             status: AgentResponseStatus::InProgress,
             failure: None,
             approvals: BTreeSet::new(),
+            closed_approval_scope: false,
         })
     }
 
@@ -300,6 +299,50 @@ impl CommandEvidence {
         Ok(())
     }
 
+    /// Inspect only evidence that has been validated through this Agent snapshot.
+    /// Does not infer a terminal from elapsed time, runtime loss or Agent state,
+    /// and never changes the command or lane. A deferred source attempt is not
+    /// the logical message's terminal and requires separate retry assessment.
+    pub fn verified_status(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+    ) -> Result<AgentResponseStatus, CommandLedgerError> {
+        command.validate()?;
+        if agent.id != self.dispatch.claim.agent_id
+            || agent.conversation.last_seq != self.cursor
+            || !self.fence_seen
+            || !self.turn_seen
+            || command.work.dispatch.as_ref() != Some(&self.dispatch)
+            || command
+                .work
+                .observation
+                .as_ref()
+                .is_some_and(|observation| observation.event_cursor > self.cursor)
+            || self.has_source_deferred()
+        {
+            return Err(CommandLedgerError::Corrupt);
+        }
+        Ok(self.status)
+    }
+
+    /// Verify a persisted terminal receipt against the dispatch's durable events.
+    pub fn matches_terminal_observation(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+    ) -> Result<bool, CommandLedgerError> {
+        let status = self.verified_status(command, agent)?;
+        Ok(status.is_terminal()
+            && status == command.status
+            && command.work.failure == self.failure
+            && command
+                .work
+                .observation
+                .as_ref()
+                .is_some_and(|observation| observation.delivery == self.delivery))
+    }
+
     /// Apply only after the snapshot's entire log was validated. Clear exactly
     /// this command's lease; a newer command may already own the Agent lane.
     pub fn apply(
@@ -333,10 +376,12 @@ impl CommandEvidence {
         {
             return Err(CommandLedgerError::Corrupt);
         }
-        if !self.status.is_terminal()
-            && (!agent.status.is_live()
-                || agent.conversation.runtime_generation != Some(self.dispatch.runtime_generation))
-        {
+        let runtime_lost = !agent.status.is_live()
+            || agent.conversation.runtime_generation != Some(self.dispatch.runtime_generation);
+        if self.closed_approval_scope && !runtime_lost {
+            return Err(CommandLedgerError::Corrupt);
+        }
+        if !self.status.is_terminal() && runtime_lost {
             self.finish(
                 AgentResponseStatus::Failed,
                 Some(CommandFailure {
@@ -350,6 +395,23 @@ impl CommandEvidence {
             && agent.conversation.active_turn != Some(self.dispatch.turn_sequence)
         {
             return Err(CommandLedgerError::Corrupt);
+        }
+        // The same aggregate snapshot carries external waits; native approval
+        // indexes and native action selectors keep their original namespace.
+        if self.message
+            && !self.status.is_terminal()
+            && agent
+                .conversation
+                .turn_timeout
+                .as_ref()
+                .is_some_and(|policy| {
+                    policy.binding().matches_active_turn(agent)
+                        && policy.binding().command_id == self.dispatch.claim.command_id
+                        && policy.binding().operation_sequence == self.dispatch.operation_sequence
+                        && policy.is_waiting_for_external_approval()
+                })
+        {
+            self.status = AgentResponseStatus::WaitingAction;
         }
         let mut next = command.clone();
         next.status = self.status;

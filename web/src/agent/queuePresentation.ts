@@ -53,7 +53,8 @@ export function queuePresentation(
     (outcome) =>
       !items.some((item) => item.commandId === outcome.commandId) &&
       !recovering.has(outcome.commandId) &&
-      ((outcome.terminal && outcome.kind !== 'completed') ||
+      (outcome.kind === 'review' ||
+        (outcome.terminal && outcome.kind !== 'completed') ||
         (!delivered.has(outcome.commandId) &&
           (outcome.commandId !== active || outcome.input === undefined) &&
           !ordinary.has(outcome.commandId))),

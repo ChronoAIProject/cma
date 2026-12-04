@@ -58,7 +58,11 @@ for (const viewport of [
         return;
       }
       const reply = (body: unknown, status = 200) =>
-        route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+        route.fulfill({
+          status,
+          contentType: status >= 400 ? 'application/problem+json' : 'application/json',
+          body: JSON.stringify(body),
+        });
       if (url.pathname === '/auth/session') {
         await reply({
           authenticated: true,
@@ -82,7 +86,14 @@ for (const viewport of [
         await reply({ items: [] });
       } else if (url.pathname === '/api/v1/profile-authoring/skills') {
         if (++skillCalls === 1) {
-          await reply({ status: 503, code: 'profile_skills_unavailable' }, 503);
+          await reply(
+            {
+              status: 503,
+              code: 'profile_skills_unavailable',
+              detail: 'Authoring is temporarily unavailable.',
+            },
+            503,
+          );
           return;
         }
         await reply({
@@ -97,14 +108,28 @@ for (const viewport of [
         });
       } else if (url.pathname === '/api/v1/profile-authoring/services') {
         if (++serviceCalls === 1)
-          await reply({ status: 503, code: 'profile_services_unavailable' }, 503);
+          await reply(
+            {
+              status: 503,
+              code: 'profile_services_unavailable',
+              detail: 'Authoring is temporarily unavailable.',
+            },
+            503,
+          );
         else await reply([{ id: 'github', name: 'GitHub' }]);
       } else if (url.pathname === '/api/v1/profile-authoring/repositories/resolve') {
         resolutions.push(request.postDataJSON());
         const attempt = resolutions.length;
         if (attempt === 1) await pendingRepository;
         if (attempt === 2) {
-          await reply({ status: 503, code: 'repository_unavailable' }, 503);
+          await reply(
+            {
+              status: 503,
+              code: 'repository_unavailable',
+              detail: 'Authoring is temporarily unavailable.',
+            },
+            503,
+          );
         } else {
           await reply({
             url: 'https://github.com/local-fixture/research',
@@ -134,23 +159,23 @@ for (const viewport of [
         await reply({ status: 404, code: 'unexpected_local_route' }, 404);
       }
     });
-    await page.goto('/profiles/agent-profiles/new');
+    await page.goto('/e2e/migration/profile-authoring.fixture.html?kind=agent');
     await expect(page.getByText('Skills could not be loaded.')).toBeVisible();
     await page.getByLabel('Name', { exact: true }).fill('Pinned research');
     await page.getByRole('button', { name: 'Try again', exact: true }).click();
     await page.getByRole('button', { name: 'Add Repository research' }).click();
-    const version = page.getByRole('button', { name: 'Version for Research' });
+    const version = page.getByRole('button', { name: /Version for Repository research/ });
     await expect(version).toHaveText('1234567890.123456789');
     await version.scrollIntoViewIfNeeded();
     await layout(page);
     await version.click();
-    await expect(page.getByRole('menuitemradio', { name: '1.1' })).toBeVisible();
+    await expect(page.getByRole('option', { name: '1.1' })).toBeVisible();
     await layout(page);
     await page.screenshot({ path: info.outputPath('release-menu.png'), fullPage: true });
-    await page.getByRole('menuitemradio', { name: '1.1' }).click();
+    await page.getByRole('option', { name: '1.1' }).click();
     await expect(version).toHaveText('1.1');
     await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Pinned research');
-    await page.goto('/profiles/sandbox-profiles/new');
+    await page.goto('/e2e/migration/profile-authoring.fixture.html?kind=sandbox');
     await expect(page.getByText('Loading resource limits')).toBeVisible();
     await page.getByLabel('Name', { exact: true }).fill('Retained research setup');
     await expect(page.getByRole('radio', { name: 'Custom' })).toBeDisabled();
@@ -174,9 +199,11 @@ for (const viewport of [
     await page.getByLabel('CPU cores').fill('3');
     await page.getByLabel('Memory (GiB)').fill('6');
     await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Retained research setup');
-    await expect(page.getByText('Services could not be loaded.')).toBeVisible();
+    await expect(
+      page.getByText('The catalog is temporarily unavailable. Try again.'),
+    ).toBeVisible();
     await page
-      .getByText('Services could not be loaded.')
+      .getByText('The catalog is temporarily unavailable. Try again.')
       .locator('..')
       .getByRole('button', { name: 'Try again' })
       .click();
@@ -184,7 +211,7 @@ for (const viewport of [
     await page.getByLabel('CPU cores').scrollIntoViewIfNeeded();
     await layout(page);
     await page.screenshot({ path: info.outputPath('bounds-ready.png'), fullPage: true });
-    await page.goto('/profiles/workspace-profiles/new');
+    await page.goto('/e2e/migration/profile-authoring.fixture.html?kind=workspace');
     await page.getByLabel('Name', { exact: true }).fill('Retained repository draft');
     await page
       .getByLabel('Repository URL', { exact: true })

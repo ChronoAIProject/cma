@@ -1,4 +1,6 @@
-import { render, screen, within } from '@testing-library/react';
+import { useState, type ComponentProps } from 'react';
+import { screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { AllocationChart } from './AllocationChart';
@@ -6,7 +8,15 @@ import { AllocationHistory } from './AllocationHistory';
 import { UsageInventoryRow } from './UsageInventoryRow';
 import { OwnerAllocationChart } from './OwnerAllocationChart';
 import { MetricSummary } from './MetricSummary';
+import type { Metric } from './model';
 import { asOf, metricRow, metricsClient, reportFixture } from './testFixtures';
+
+function InteractiveAllocationChart(
+  props: Omit<ComponentProps<typeof AllocationChart>, 'metric' | 'onMetricChange'>,
+) {
+  const [metric, setMetric] = useState<Metric>('cpu');
+  return <AllocationChart {...props} metric={metric} onMetricChange={setMetric} />;
+}
 
 const props = {
   api: metricsClient(),
@@ -58,7 +68,7 @@ it('does not turn unverified coverage with zero confirmed missing time into a ch
     },
   };
   render(
-    <AllocationChart
+    <InteractiveAllocationChart
       {...props}
       admin={false}
       page={{ report_id: props.reportId, as_of: asOf, next: null, total_count: 1, items: [row] }}
@@ -80,9 +90,9 @@ for (const state of states) {
       render(
         <>
           <section aria-label="Report coverage">
-            <AllocationHistory value={period} />
+            <AllocationHistory scope="sandboxes" value={period} />
           </section>
-          <AllocationChart
+          <InteractiveAllocationChart
             {...props}
             admin={false}
             page={{
@@ -125,7 +135,9 @@ for (const state of states) {
         } else expect(view).not.toHaveTextContent('(estimated)');
       }
       await actor.click(within(views[0]!).getByText('How this is calculated'));
-      expect(within(views[0]!).getByText('Missing intervals').nextElementSibling).toHaveTextContent(
+      expect(
+        within(views[0]!).getByText('Missing intervals across Sandboxes').nextElementSibling,
+      ).toHaveTextContent(
         state.label === 'Coverage unverified'
           ? 'None confirmed'
           : state.unknown_seconds === '0'
@@ -155,6 +167,7 @@ it('keeps report, plotted resource ranking, and off-chart row coverage in their 
     <>
       <section aria-label="Report coverage">
         <AllocationHistory
+          scope="sandboxes"
           value={{
             ...metricRow.allocated_period,
             complete: false,
@@ -163,7 +176,7 @@ it('keeps report, plotted resource ranking, and off-chart row coverage in their 
           }}
         />
       </section>
-      <AllocationChart
+      <InteractiveAllocationChart
         {...props}
         admin={false}
         page={{ report_id: props.reportId, as_of: asOf, next: null, total_count: 100, items }}
@@ -184,7 +197,7 @@ it('keeps report, plotted resource ranking, and off-chart row coverage in their 
   expect(last).toHaveTextContent('Missing intervals confirmed');
   expect(last).toHaveTextContent('Projection from last known state: 2m (estimated)');
   await actor.click(screen.getByRole('button', { name: 'Allocation chart resource' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Disk' }));
+  await actor.click(screen.getByRole('option', { name: 'Disk' }));
   expect(caption).toHaveTextContent('Missing intervals confirmed');
   expect(caption).toHaveTextContent('1h');
   expect(caption).toHaveTextContent('Projection from last known state: 2m (estimated)');
@@ -200,7 +213,7 @@ it('adds confirmed and projected durations within a Sandbox group without roundi
     },
   }));
   render(
-    <AllocationChart
+    <InteractiveAllocationChart
       {...props}
       admin={false}
       page={{ report_id: props.reportId, as_of: asOf, next: null, total_count: 1, items }}
@@ -237,7 +250,7 @@ it('uses only owner evidence and the selected ranking, with unknown interval and
   expect(screen.queryByText(/Partial history|Missing history is excluded/)).not.toBeInTheDocument();
   const caption = screen.getByLabelText('Selected owners coverage');
   expect(caption).toHaveTextContent('Coverage unverified');
-  expect(caption).toHaveTextContent('No missing interval has been established');
+  expect(caption).not.toHaveTextContent('No missing interval has been established');
   expect(caption).toHaveTextContent('Missing-interval durations are unavailable for this scope');
   expect(caption).toHaveTextContent('Projection details are unavailable for this scope');
   expect(caption).not.toHaveTextContent(/None confirmed|0s|estimated/);
@@ -250,9 +263,67 @@ it('uses only owner evidence and the selected ranking, with unknown interval and
     'Coverage verified',
   );
   await actor.click(screen.getByRole('button', { name: 'Owners shown' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'Top 5' }));
+  await actor.click(screen.getByRole('option', { name: 'Top 5' }));
   expect(caption).toHaveTextContent('Coverage verified');
   expect(caption).not.toHaveTextContent(/Coverage unverified|Missing intervals confirmed/);
   expect(caption).toHaveTextContent('Projection details are unavailable for this scope');
   expect(api.create).not.toHaveBeenCalled();
 });
+
+it.each(['CPU', 'Disk'] as const)(
+  'keeps the %s report gap visible when grouping allocations by owner',
+  async (resource) => {
+    const actor = userEvent.setup();
+    const api = metricsClient(true);
+    const coverage = {
+      ...metricRow.allocated_period,
+      complete: false,
+      unknown_seconds: '3600',
+      projected_tail_seconds: '0',
+    };
+    api.ownerAllocations.mockResolvedValue({
+      report_id: props.reportId,
+      metric: resource === 'CPU' ? 'cpu' : 'disk',
+      unit: resource === 'CPU' ? 'core-hours' : 'GiB-hours',
+      total_count: 1,
+      next: null,
+      items: [
+        {
+          subject: 'owner',
+          label: 'Synthetic owner',
+          allocated_hours: 10,
+          sandbox_count: 1,
+          complete: false,
+        },
+      ],
+    });
+    render(
+      <InteractiveAllocationChart
+        {...props}
+        api={api}
+        admin
+        reportCoverage={coverage}
+        page={{
+          report_id: props.reportId,
+          as_of: asOf,
+          next: null,
+          total_count: 1,
+          items: [{ ...metricRow, allocated_period: coverage }],
+        }}
+      />,
+    );
+    await actor.click(screen.getByRole('button', { name: 'Allocation chart resource' }));
+    await actor.click(screen.getByRole('option', { name: resource }));
+    const report = screen.getByRole('note', { name: 'Report allocation coverage' });
+    expect(report).toHaveTextContent('Missing intervals confirmed');
+    expect(report).toHaveTextContent('Confirmed missing duration (sum across Sandboxes): 1h');
+    await actor.click(screen.getByRole('button', { name: 'Allocation chart grouping' }));
+    await actor.click(screen.getByRole('option', { name: 'By owner' }));
+    const owners = await screen.findByRole('note', { name: 'Selected owners coverage' });
+    expect(owners).toHaveTextContent('Coverage unverified');
+    expect(owners).toHaveTextContent('Missing-interval durations are unavailable for this scope');
+    expect(owners).not.toHaveTextContent('No missing interval has been established');
+    expect(report).toBeVisible();
+    expect(report).toHaveTextContent('Confirmed missing duration (sum across Sandboxes): 1h');
+  },
+);

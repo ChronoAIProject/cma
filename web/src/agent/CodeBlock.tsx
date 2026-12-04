@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { IconCheckOutline16, IconCopyOutline16 } from '../ui/icons';
 import './CodeBlock.css';
 
@@ -77,11 +78,17 @@ export function CodeBlock({ children }: { readonly children?: ReactNode }) {
             })();
           }}
         />
-        <span className="sr-only" role="status">
-          {copy === 'copied' ? 'Code copied' : copy === 'failed' ? 'Copy failed' : ''}
-        </span>
       </div>
       <pre className="code-block__pre">{children}</pre>
+      {copy ? (
+        <AsyncStatus
+          kind={copy === 'failed' ? 'error' : 'complete'}
+          className={copy === 'failed' ? 'code-block__copy-status' : 'sr-only'}
+          message={
+            copy === 'copied' ? 'Code copied' : 'Copy failed. Select and copy the code above.'
+          }
+        />
+      ) : null}
     </div>
   );
 }

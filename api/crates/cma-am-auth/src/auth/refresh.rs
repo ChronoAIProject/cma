@@ -1,0 +1,100 @@
+//! On-demand renewal of encrypted provider tokens.
+
+use std::time::{Duration, SystemTime};
+
+use bson::DateTime;
+use layer2_core::StoreError;
+
+#[cfg(test)]
+use super::persistence::{DurableSubjectTokens, SecretValue};
+use super::{persistence::SubjectAuthState, AuthState};
+#[path = "refresh_exchange.rs"]
+mod exchange;
+
+const REFRESH_MARGIN: Duration = Duration::from_secs(60);
+const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(15 * 60);
+
+#[path = "refresh_lease.rs"]
+mod lease;
+
+pub async fn refresh_if_needed(
+    auth: &AuthState,
+    state: &mut SubjectAuthState,
+) -> Result<(), StoreError> {
+    if !due(state) || !auth.requires_credential() {
+        return Ok(());
+    }
+    if let Some(tokens) = &state.tokens {
+        auth.identity_store
+            .invalidate_token(tokens.access_token.expose());
+    }
+    let (claim, observed) = match lease::acquire(auth, state).await? {
+        lease::Acquisition::Current(current) => {
+            *state = current;
+            return Ok(());
+        }
+        lease::Acquisition::Owned(claim, observed) => (claim, observed),
+    };
+    let result = exchange::run(auth, &observed).await;
+    match result {
+        Ok(tokens) => {
+            if let Some(current) = claim.finish(auth, tokens).await? {
+                *state = current;
+                return Ok(());
+            }
+            let current = lease::read(auth, &state.subject).await?;
+            let changed = lease::changed(&observed, &current);
+            *state = current;
+            if changed {
+                Ok(())
+            } else {
+                Err(StoreError::Unavailable(
+                    "subject refresh lease expired or was lost".into(),
+                ))
+            }
+        }
+        Err(error) => {
+            claim.abandon(auth).await?;
+            let current = lease::read(auth, &state.subject).await?;
+            let changed = lease::changed(&observed, &current);
+            *state = current;
+            if changed {
+                Ok(())
+            } else {
+                Err(error.into_store())
+            }
+        }
+    }
+}
+
+pub(super) fn due(state: &SubjectAuthState) -> bool {
+    let Some(tokens) = state.tokens.as_ref() else {
+        return false;
+    };
+    let renewable = tokens
+        .refresh_token
+        .as_ref()
+        .is_some_and(|token| !token.expose().trim().is_empty());
+    let refresh_at = if renewable {
+        tokens
+            .expires_at
+            .checked_sub(REFRESH_MARGIN)
+            .unwrap_or(SystemTime::UNIX_EPOCH)
+    } else {
+        tokens.expires_at
+    };
+    SystemTime::now() >= refresh_at
+}
+
+fn refreshed_expiry(now: SystemTime, expires_in: Option<u64>) -> Result<SystemTime, StoreError> {
+    let expires_at = now
+        .checked_add(expires_in.map_or(DEFAULT_TOKEN_LIFETIME, Duration::from_secs))
+        .ok_or_else(|| StoreError::Malformed("provider refresh lifetime is out of range".into()))?;
+    // The refresh returns this state before the next durable read. Use the
+    // same millisecond expiry that the BSON subject document will retain.
+    Ok(DateTime::from_system_time(expires_at).to_system_time())
+}
+
+#[cfg(test)]
+#[path = "refresh_tests.rs"]
+mod tests;

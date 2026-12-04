@@ -1,3 +1,4 @@
+import { createRequestCancellation } from '../../api-client/cancellation';
 import { TimeoutError, type AgentBrowserControlClient, type Cma } from '@cma/client';
 import type { ReadOptions } from '../client';
 
@@ -8,6 +9,7 @@ const CONTROL_BUDGET_MS = 4000;
  * 4 s cut healthy reads off (#2268). Stay below the 15 s authorized-read guard.
  */
 const ENVIRONMENT_BUDGET_MS = 10_000;
+const RECOVERY_READ_BUDGET_MS = 12_000;
 
 export function computerClient(sdk: Cma) {
   const pending = new Map<string, Promise<unknown>>();
@@ -17,7 +19,7 @@ export function computerClient(sdk: Cma) {
     signal?: AbortSignal,
     budgetMs = CONTROL_BUDGET_MS,
   ) => {
-    const controller = new AbortController();
+    const controller = createRequestCancellation();
     const abort = () => controller.abort(signal?.reason);
     if (signal?.aborted) abort();
     else signal?.addEventListener('abort', abort, { once: true });
@@ -74,12 +76,14 @@ export function computerClient(sdk: Cma) {
   };
   return {
     browserControl,
-    environment: (agent: string, options?: ReadOptions) =>
-      run(
+    environment: (agent: string, options?: ReadOptions, recovery = false) => {
+      const timeoutMs = recovery ? RECOVERY_READ_BUDGET_MS : ENVIRONMENT_BUDGET_MS;
+      return run(
         agent,
-        () => sdk.agentFiles.environment(agent, { timeoutMs: ENVIRONMENT_BUDGET_MS }),
+        () => sdk.agentFiles.environment(agent, { timeoutMs }, recovery),
         options?.signal,
-        ENVIRONMENT_BUDGET_MS,
-      ),
+        timeoutMs,
+      );
+    },
   };
 }

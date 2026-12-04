@@ -1,8 +1,9 @@
 //! Discover and resize original pools without replacing their admission policy.
 use std::collections::BTreeSet;
 
+use futures_util::{stream, StreamExt};
 use kube::{
-    api::{DynamicObject, ListParams, Patch, PatchParams},
+    api::{DynamicObject, ListParams},
     ResourceExt,
 };
 use serde::{Deserialize, Serialize};
@@ -10,15 +11,16 @@ use serde_json::json;
 
 use super::{
     api_error, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools,
-    NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result,
-    DEFINITION_ANNOTATION, OWNER_LABEL,
+    NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result, OWNER_LABEL,
 };
+
+pub(super) const INVENTORY_DISCOVERY_CONCURRENCY: usize = 16;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Definition {
-    spec: NativePoolSpec,
-    pod_policy: NativePoolPodPolicy,
+pub(super) struct Definition {
+    pub(super) spec: NativePoolSpec,
+    pub(super) pod_policy: NativePoolPodPolicy,
 }
 
 /// Persist before the initial configure call, including deployment Pod defaults.
@@ -79,7 +81,23 @@ impl AgentSandboxPools {
         image: &crate::RuntimeImage,
         home: &crate::HomeVolumeRequest,
     ) -> Result<Option<NativePoolBinding>> {
+        self.select_runtime_with_cold_policy(request, image, home, false)
+            .await
+    }
+
+    pub(crate) async fn select_runtime_with_cold_policy(
+        &self,
+        request: &crate::provider::ProviderSandboxRequest,
+        image: &crate::RuntimeImage,
+        home: &crate::HomeVolumeRequest,
+        cold_canary: bool,
+    ) -> Result<Option<NativePoolBinding>> {
         home.validate()?;
+        if cold_canary && !(home.policy.is_native_vct() && home.policy.mounts_full_home()) {
+            return Err(rejected(
+                "runtime canary pools require native full-home allocation",
+            ));
+        }
         let identity = crate::hosted::provider_request_identity(request)?;
         if identity.sandbox_id != home.sandbox_id || !request.volumes.is_empty() {
             return Err(rejected("native pool selection has another home authority"));
@@ -99,32 +117,57 @@ impl AgentSandboxPools {
                     .ok_or_else(|| rejected("native resource quantity is invalid"))
             };
             let spec = NativePoolSpec {
+                cold_canary,
                 image: image.clone(),
                 cpu_millis: quantity("cpu", "m")?,
                 memory_mib: quantity("memory", "Mi")?,
                 home: home.policy.clone(),
             };
-            return self
-                .exact_native_pool(&spec)
+            let digest = model::digest(&self.config, &spec)?;
+            let permit = self
+                .reserve_allocation(&super::NativePoolAllocation {
+                    sandbox_id: &identity.sandbox_id,
+                    generation: identity.generation,
+                    config_sha256: &digest,
+                })
+                .await?;
+            let mut outcome = self.dispatch_outcome(permit.as_deref());
+            let result = self
+                .exact_native_pool(&spec, &mut outcome)
                 .await
-                .map(|pool| Some(pool.binding));
+                .map(|pool| pool.binding);
+            return self
+                .settle_selection(permit, result, &outcome)
+                .await
+                .map(Some);
         }
         let policy = NativePoolPodPolicy::from(&self.config);
         let selected = self.inventory().await?.into_iter().find(|pool| {
-            pool.binding.spec.image.uri == request.image.uri
+            !pool.binding.spec.cold_canary
+                && pool.binding.spec.image.uri == request.image.uri
                 && request.resource_limits.get("cpu")
                     == Some(&format!("{}m", pool.binding.spec.cpu_millis))
                 && request.resource_limits.get("memory")
                     == Some(&format!("{}Mi", pool.binding.spec.memory_mib))
                 && pool.binding.spec.home == home.policy
                 && pool.binding.pod_policy == policy
-                && pool.desired_replicas > 0
-                && pool.ready_replicas > 0
-                && pool.observed
+                && pool.has_ready_spare()
         });
         if let Some(pool) = selected {
-            self.verify_binding(&pool.binding).await?;
-            Ok(Some(pool.binding))
+            let permit = self
+                .reserve_allocation(&super::NativePoolAllocation {
+                    sandbox_id: &identity.sandbox_id,
+                    generation: identity.generation,
+                    config_sha256: &pool.binding.config_sha256,
+                })
+                .await?;
+            let result = self
+                .verify_binding(&pool.binding)
+                .await
+                .map(|_| pool.binding);
+            self.settle_selection(permit, result, &Default::default())
+                .await
+                .map(Some)
         } else {
             Ok(None)
         }
@@ -133,7 +176,11 @@ impl AgentSandboxPools {
     /// New native reservations know their complete immutable configuration.
     /// Read that exact pair in one wave; historical pools remain discoverable
     /// through inventory and persisted bindings without delaying this selection.
-    async fn exact_native_pool(&self, spec: &NativePoolSpec) -> Result<NativePoolStatus> {
+    async fn exact_native_pool(
+        &self,
+        spec: &NativePoolSpec,
+        outcome: &mut super::admission::DispatchOutcome,
+    ) -> Result<NativePoolStatus> {
         let desired_template = model::template(&self.config, spec)?;
         let template_name = desired_template.name_any();
         let pool_name = model::pool_name(&model::digest(&self.config, spec)?);
@@ -148,19 +195,25 @@ impl AgentSandboxPools {
         let Some(pool) = pool.map_err(api_error)? else {
             // A zero-sized pool is the controller's cold-creation template.
             // Re-read before creation to preserve concurrent-create recovery.
-            return self.ensure_cold_pool(spec).await;
+            return self.ensure_cold_pool(spec, outcome).await;
         };
         let template = template.ok_or_else(|| rejected("native pool template is missing"))?;
-        let desired_pool = model::pool(&self.config, spec, &template, target(&pool)?)?;
+        let replicas = target(&pool)?;
+        require_canary_target(spec, replicas)?;
+        let desired_pool = model::pool(&self.config, spec, &template, replicas)?;
         model::verify(&pool, &desired_pool)?;
         super::retirement::admitting(&pool)?;
         status(binding(&self.config, spec, &template, &pool)?, &pool)
     }
 
     /// Create a cold template without ever changing an administrator's replica target.
-    async fn ensure_cold_pool(&self, spec: &NativePoolSpec) -> Result<NativePoolStatus> {
+    async fn ensure_cold_pool(
+        &self,
+        spec: &NativePoolSpec,
+        outcome: &mut super::admission::DispatchOutcome,
+    ) -> Result<NativePoolStatus> {
         let desired = model::template(&self.config, spec)?;
-        let template = super::ensure(&self.templates, &desired).await?;
+        let template = super::ensure_observed(&self.templates, &desired, outcome).await?;
         let desired = model::pool(&self.config, spec, &template, 0)?;
         let pool = match self
             .pools
@@ -169,7 +222,7 @@ impl AgentSandboxPools {
             .map_err(api_error)?
         {
             Some(actual) => actual,
-            None => super::create(&self.pools, &desired).await?,
+            None => super::create_observed(&self.pools, &desired, outcome).await?,
         };
         let status = self.discover(&pool).await?;
         super::retirement::admitting(&pool)?;
@@ -204,13 +257,20 @@ impl AgentSandboxPools {
                 return Err(unavailable("native pool inventory changed between pages"));
             }
             version = Some(observed_version);
-            for pool in page.items {
+            for pool in &page.items {
                 if !names.insert(pool.name_any()) || !uids.insert(pool.uid()) {
                     return Err(rejected("native pool inventory repeats an identity"));
                 }
-                result.push(self.discover(&pool).await?);
-                if result.len() > 10_000 {
+                if names.len() > 10_000 {
                     return Err(unavailable("native pool inventory exceeds its bound"));
+                }
+            }
+            let mut discovered = stream::iter(page.items)
+                .map(|pool| async move { self.discover_for_inventory(&pool).await })
+                .buffer_unordered(INVENTORY_DISCOVERY_CONCURRENCY);
+            while let Some(item) = discovered.next().await {
+                if let Some(status) = item? {
+                    result.push(status);
                 }
             }
             let Some(cursor) = page.metadata.continue_.filter(|v| !v.is_empty()) else {
@@ -233,9 +293,7 @@ impl AgentSandboxPools {
         let selected = self.inventory().await?.into_iter().find(|status| {
             status.binding.spec == *spec
                 && status.binding.pod_policy == policy
-                && status.desired_replicas > 0
-                && status.ready_replicas > 0
-                && status.observed
+                && status.has_ready_spare()
         });
         if let Some(status) = selected {
             self.verify_binding(&status.binding).await?;
@@ -255,79 +313,52 @@ impl AgentSandboxPools {
         if replicas > 1000 {
             return Err(rejected("native warm pool target exceeds its bound"));
         }
-        let (template, actual) = self.bound_resources(binding).await?;
-        if replicas > 0 {
+        require_canary_target(&binding.spec, replicas)?;
+        let resources = self
+            .bound_resources_with(binding, |pool| {
+                super::target_fence::allow_unversioned(pool, replicas)
+            })
+            .await;
+        if replicas > 0
+            && (resources.is_ok()
+                || matches!(
+                    &resources,
+                    Err(crate::AdapterError::NativePoolConfigurationDrift)
+                ))
+        {
             self.verify_seed(&binding.spec.home).await?;
         }
+        let (template, actual) = resources?;
         let config = model::binding_config(&self.config, binding);
         let desired = model::pool(&config, &binding.spec, &template, replicas)?;
-        let updated = self.apply_target(actual, &desired).await?;
-        status(binding.clone(), &updated)
-    }
-
-    pub(super) async fn bound_resources(
-        &self,
-        binding: &NativePoolBinding,
-    ) -> Result<(DynamicObject, DynamicObject)> {
-        let config = model::binding_config(&self.config, binding);
-        let desired = model::template(&config, &binding.spec)?;
-        if binding.config_sha256 != model::digest(&config, &binding.spec)?
-            || binding.template_name != desired.name_any()
-        {
-            return Err(rejected("native pool binding has another configuration"));
-        }
-        // Both names are persisted authority. Start the independent reads
-        // together, then preserve Template-before-Pool validation and errors.
-        let (template, actual) = tokio::join!(
-            self.templates.get(&binding.template_name),
-            self.pools.get(&binding.name),
-        );
-        let template = template.map_err(api_error)?;
-        model::verify(&template, &desired)?;
-        if template.uid().as_deref() != Some(&binding.template_uid) {
-            return Err(rejected("native pool template UID changed"));
-        }
-        let actual = actual.map_err(api_error)?;
-        let desired = model::pool(&config, &binding.spec, &template, target(&actual)?)?;
-        model::verify(&actual, &desired)?;
-        if actual.uid().as_deref() != Some(&binding.uid) {
-            return Err(rejected("native pool UID changed"));
-        }
-        Ok((template, actual))
-    }
-
-    async fn discover(&self, pool: &DynamicObject) -> Result<NativePoolStatus> {
-        let encoded = pool
-            .annotations()
-            .get(DEFINITION_ANNOTATION)
-            .filter(|v| v.len() <= 128 * 1024)
-            .ok_or_else(|| rejected("native pool definition is missing or exceeds its bound"))?;
-        let definition: Definition = serde_json::from_str(encoded)
-            .map_err(|_| rejected("native pool definition is invalid"))?;
-        let config = AgentSandboxConfig {
-            runtime_class: definition.pod_policy.runtime_class,
-            service_account: definition.pod_policy.service_account,
-            image_pull_secrets: definition.pod_policy.image_pull_secrets,
-            template_network_policy: definition.pod_policy.template_network_policy,
-            template_fs_group_change_policy: definition.pod_policy.fs_group_change_policy,
-            ..self.config.clone()
-        };
-        let desired = model::template(&config, &definition.spec)?;
-        let template = self
-            .templates
-            .get(&desired.name_any())
+        let permit = self.reserve_target(&binding.config_sha256).await?;
+        let mut outcome = self.dispatch_outcome(permit.as_deref());
+        let result = self
+            .apply_target(actual, &desired, &mut outcome)
             .await
-            .map_err(api_error)?;
-        model::verify(&template, &desired)?;
-        let desired = model::pool(&config, &definition.spec, &template, target(pool)?)?;
-        model::verify(pool, &desired)?;
-        status(binding(&config, &definition.spec, &template, pool)?, pool)
+            .and_then(|updated| status(binding.clone(), &updated));
+        self.settle_target(permit, &outcome, result).await
+    }
+
+    pub(super) fn verify_pool_specs(
+        template: &DynamicObject,
+        desired_template: &DynamicObject,
+        pool: &DynamicObject,
+        desired_pool: &DynamicObject,
+    ) -> Result<()> {
+        let specs = model::verify_spec(template, desired_template)
+            .and_then(|()| model::verify_spec(pool, desired_pool));
+        if specs.is_err() {
+            super::retirement::admitting(pool)?;
+        }
+        specs
     }
 
     pub(super) async fn apply_target(
         &self,
         actual: DynamicObject,
         desired: &DynamicObject,
+        outcome: &mut super::admission::DispatchOutcome,
     ) -> Result<DynamicObject> {
         super::target_fence::allow_unversioned(&actual, target(desired)?)?;
         let mut prior = desired.clone();
@@ -341,35 +372,31 @@ impl AgentSandboxPools {
         }
         let patch = json!({"metadata":{"uid":actual.uid(),"resourceVersion":actual.resource_version()},
             "spec":{"replicas":desired.data["spec"]["replicas"]}});
-        let updated = match self
-            .pools
-            .patch(
-                &actual.name_any(),
-                &PatchParams::default(),
-                &Patch::Merge(patch),
-            )
-            .await
-        {
+        let response = outcome.patch(&self.pools, desired, patch).await?;
+        let updated = match response {
             Ok(updated) => updated,
-            Err(error) => match self
-                .pools
-                .get_opt(&actual.name_any())
-                .await
-                .map_err(api_error)?
-            {
-                Some(recovered)
-                    if recovered.uid() == actual.uid()
-                        && model::verify(&recovered, desired).is_ok() =>
+            Err(error) => {
+                match self
+                    .pools
+                    .get_opt(&actual.name_any())
+                    .await
+                    .map_err(api_error)?
                 {
-                    recovered
+                    Some(recovered)
+                        if recovered.uid() == actual.uid()
+                            && model::verify(&recovered, desired).is_ok() =>
+                    {
+                        recovered
+                    }
+                    _ => return Err(api_error(error)),
                 }
-                _ => return Err(api_error(error)),
-            },
+            }
         };
         if updated.uid() != actual.uid() {
             return Err(rejected("native pool UID changed during scaling"));
         }
         model::verify(&updated, desired)?;
+        super::target_fence::allow_unversioned(&updated, target(desired)?)?;
         if target(desired)? > 0 {
             super::retirement::admitting(&updated)?;
         }
@@ -428,4 +455,12 @@ pub(super) fn status(binding: NativePoolBinding, pool: &DynamicObject) -> Result
         ready_replicas: ready as u32,
         observed,
     })
+}
+
+pub(super) fn require_canary_target(spec: &NativePoolSpec, replicas: u32) -> Result<()> {
+    if spec.cold_canary && replicas != 0 {
+        Err(rejected("runtime canary pools have a zero spare target"))
+    } else {
+        Ok(())
+    }
 }

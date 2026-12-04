@@ -63,6 +63,18 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
     agent_count: 1,
   };
   const branchReads: string[] = [];
+  for (const row of rows) {
+    await page.route(`**/api/v1/agents/${row.agent_id}`, (route) =>
+      route.fulfill(
+        revoked
+          ? {
+              status: 404,
+              json: { code: 'resource_not_found', detail: 'Shared access removed' },
+            }
+          : { json: { ...boundary.agent, ...row, id: row.agent_id, access: 'shared' } },
+      ),
+    );
+  }
   await page.route('**/api/v1/resource-access/agent/*', (route) => {
     const id = new URL(route.request().url()).pathname.split('/').at(-1);
     if (id === 'agt_contract') return route.fallback();
@@ -197,15 +209,22 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
   await composer.fill('Keep this personal draft');
   const composerNode = await composer.elementHandle();
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
-  // Scope sits behind the navigation Filter button.
-  await page.getByRole('button', { name: /^Filter/ }).click();
-  await page.getByRole('button', { name: 'Navigation scope', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Shared with me', exact: true }).click();
-  const navigation = page.locator('.scoped-navigation');
+  const view = page.getByRole('group', { name: 'Navigation view' });
+  const selectShared = async () => {
+    const scope = page.getByRole('button', { name: 'Navigation scope', exact: true });
+    if (!(await scope.isVisible())) await page.getByRole('button', { name: /^Filter/ }).click();
+    await scope.click();
+    await page.getByRole('option', { name: 'Shared', exact: true }).click();
+  };
+  await selectShared();
+  const navigation = page.locator('.scoped-navigation').filter({ visible: true });
   await expect(navigation.getByRole('link', { name: rows[0].title })).toBeVisible();
   await expect(navigation.getByText('Owner: Personal owner · Your access: View only')).toHaveCount(
     1,
   );
+  await expect(navigation.getByRole('button', { name: 'Next Agents', exact: true })).toBeDisabled();
+  await view.getByRole('button', { name: 'Environments', exact: true }).click();
+  await selectShared();
   await expect(navigation.getByText(/No shared Sandboxes on this page/)).toBeVisible();
   expect(branchReads).toEqual([]);
   await navigation.getByRole('button', { name: 'Next Sandboxes', exact: true }).click();
@@ -220,8 +239,6 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
   await expect(
     navigation.getByRole('link', { name: 'Authorized branch conversation' }),
   ).toHaveAttribute('href', '/agents/agt_branch');
-  await expect(navigation.getByRole('link', { name: rows[0].title })).toBeVisible();
-  await expect(navigation.getByRole('button', { name: 'Next shared Agents' })).toBeDisabled();
   await expect(
     navigation.getByText('Owner: Research · Your access: View only').first(),
   ).toHaveCount(1);
@@ -241,10 +258,8 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
         .toBe(true);
       if (width < 1024) {
         const show = page.getByRole('button', { name: 'Show navigation', exact: true });
-        if (await show.isVisible()) {
+        if ((await show.isVisible()) && (await show.getAttribute('aria-expanded')) === 'false')
           await show.click();
-          await navigation.getByRole('button', { name: 'Next Sandboxes', exact: true }).click();
-        }
       }
       await expect(
         navigation.getByRole('link', { name: 'Authorized branch conversation' }),
@@ -270,32 +285,29 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   revoked = true;
-  await navigation.getByRole('button', { name: 'Refresh shared Agents' }).click();
-  await expect(navigation.getByRole('alert')).toContainText('Shared access removed');
-  await expect(navigation.getByText(rows[0].title)).toHaveCount(0);
   await navigation.getByRole('button', { name: 'Refresh shared Sandboxes' }).click();
   for (const name of [sandbox.name, workspace.name, 'Authorized branch conversation'])
     await expect(navigation.getByText(name, { exact: true })).toHaveCount(0);
+  await view.getByRole('button', { name: 'Tasks', exact: true }).click();
+  await navigation.getByRole('button', { name: 'Refresh Agents', exact: true }).click();
+  await expect(navigation.getByRole('alert')).toContainText('Shared access removed');
+  await expect(navigation.getByText(rows[0].title)).toHaveCount(0);
   expect(await composer.evaluate((element, previous) => element === previous, composerNode)).toBe(
     true,
   );
   await expect(composer).toHaveValue('Keep this personal draft');
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
   revoked = false;
-  await navigation.getByRole('link', { name: 'All shared Agents' }).click();
+  await navigation.getByRole('link', { name: 'All authorized Agents' }).click();
   await expect(page).toHaveURL(/\/shared\/agents$/);
   const inventory = page.locator('.agent-inventory');
   await expect(inventory.getByRole('link', { name: rows[0].title })).toBeVisible();
   await page.reload();
-  await expect(inventory.getByRole('button', { name: 'Resource scope' })).toContainText(
-    'Shared with me',
-  );
+  await expect(inventory.getByRole('button', { name: 'Resource scope' })).toHaveText('Shared');
   await inventory.getByRole('button', { name: 'Creation origin' }).click();
-  await page.getByRole('menuitemradio', { name: 'Created by Trigger', exact: true }).click();
+  await page.getByRole('option', { name: 'Created by Trigger', exact: true }).click();
   await inventory.getByRole('button', { name: 'Channel activity' }).click();
-  await page
-    .getByRole('menuitemradio', { name: 'Previously linked, now detached', exact: true })
-    .click();
+  await page.getByRole('option', { name: 'Previously linked, now detached', exact: true }).click();
   await expect(
     inventory.getByText('No matches on this page. Continue to check the next page.'),
   ).toBeVisible();
@@ -358,4 +370,93 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
   await expect(inventory.getByRole('alert')).toContainText('Shared access removed');
   await expect(inventory.getByRole('link', { name: rows[1].title })).toHaveCount(0);
   expect(boundary.unexpected).toEqual([]);
+});
+
+test('LOCAL shared task navigation uses the detail title and keeps long metadata readable', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  let title = 'Shared investigation from the authorized detail';
+  const longOwner =
+    'International research and applied engineering organization with a deliberately long label';
+  const row = {
+    agent_id: 'agt_contract',
+    title: 'New Agent',
+    status: 'ready',
+    task_status: 'completed',
+    creation_origin: 'manual',
+    created_at: localTime,
+    updated_at: localTime,
+  };
+  await page.route('**/api/v1/agents/agt_contract', (route) =>
+    route.fulfill({
+      json: {
+        id: row.agent_id,
+        access: 'shared',
+        title,
+        status: row.status,
+        created_at: localTime,
+        updated_at: localTime,
+      },
+    }),
+  );
+  await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
+    route.fulfill({
+      json: {
+        owner: { kind: 'organization', organization_id: 'org_research' },
+        capabilities: ['view_details', 'view_history', 'view_files'],
+        revalidate_at: null,
+        policy_revision: 1,
+      },
+    }),
+  );
+  await page.route('**/api/v1/organizations', (route) =>
+    route.fulfill({
+      json: { items: [{ id: 'org_research', display_name: longOwner, role: 'viewer' }] },
+    }),
+  );
+  await page.route('**/api/v1/agents/provenance?*', (route) =>
+    route.fulfill({ json: { items: [row] } }),
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/agents/agt_contract');
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /^Filter/ }).click();
+  await page.getByRole('button', { name: 'Navigation scope', exact: true }).click();
+  await page.getByRole('option', { name: 'Shared', exact: true }).click();
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  const navigation = page.getByRole('tree', { name: 'Shared Agents' });
+  const item = navigation.getByRole('treeitem', { name: new RegExp(title) });
+  await expect(item).toBeVisible();
+  await expect(item.locator('.resource-access-summary')).toHaveAttribute(
+    'title',
+    new RegExp(longOwner),
+  );
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    if (width === 375) {
+      const show = page.getByRole('button', { name: 'Show navigation', exact: true });
+      await expect(show).toBeVisible();
+      await show.click();
+    }
+    await expect(item).toBeVisible();
+    const facts = item.locator('.tree-row__meta > :not(.sr-only)');
+    expect(
+      await facts.evaluateAll((items) =>
+        items.every((el) => {
+          const style = getComputedStyle(el);
+          return (
+            style.whiteSpace === 'nowrap' &&
+            el.getBoundingClientRect().height <= Number.parseFloat(style.lineHeight) + 1
+          );
+        }),
+      ),
+    ).toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  title = 'Renamed shared investigation';
+  await page.getByRole('button', { name: 'Refresh Agents', exact: true }).click();
+  await expect(navigation.getByRole('treeitem', { name: new RegExp(title) })).toBeVisible();
 });

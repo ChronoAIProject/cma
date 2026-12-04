@@ -97,6 +97,7 @@ pub(super) fn live_agent(sandbox: &Sandbox, index: usize) -> Agent {
         capabilities: RuntimeCapabilities::default(),
         status: AgentStatus::Ready,
         conversation: ConversationState {
+            turn_timeout: None,
             preferences: Default::default(),
             managed_guidance_revision: 0,
             observations: Default::default(),
@@ -189,7 +190,7 @@ impl AgentUpdateRecorder for NoopRecorder {
         _id: &AgentId,
         _runtime_generation: u64,
         _assembly: &mut AgentMessageAssembly,
-        _update: ConversationUpdate,
+        _update: &ConversationUpdate,
         _appended_at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         Ok(AgentUpdateOutcome {

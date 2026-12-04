@@ -1,114 +1,169 @@
-import { useEffect, useRef, useState } from 'react';
-import type { DocumentsClient, DocumentView, DocumentComment } from '../api/documents';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useId, useRef, useState, type Ref } from 'react';
+import type {
+  DocumentsClient,
+  DocumentView,
+  DocumentComment,
+  DocumentMutation,
+} from '../api/documents';
 import { DocumentError } from '../api/documents';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Alert } from '../ui/Alert';
-import { presenceAttributes } from '../ui/Presence';
+import { presenceAttributes, usePresence } from '../ui/Presence';
+
+import { useDocumentQuery } from '../data/documents/query';
+import {
+  useDocumentCommand,
+  useDocumentOperation,
+  useDocumentRequest,
+} from '../data/documents/requests';
+
+const MAX_COMMENT_BYTES = 8192;
 
 export function DocumentComments({
   client,
-  exiting = false,
+  open,
   document,
   viewer,
   shareToken,
   onUpdated,
   onClose,
+  panelRef,
 }: {
   readonly client: DocumentsClient;
-  readonly exiting?: boolean;
+  readonly open: boolean;
   readonly document: DocumentView;
   readonly viewer: string;
   readonly shareToken?: string;
   readonly onUpdated: (document: DocumentView) => void;
   readonly onClose: () => void;
+  readonly panelRef?: Ref<HTMLElement>;
 }) {
-  const [comments, setComments] = useState<readonly DocumentComment[]>([]);
+  const { present, exiting } = usePresence(open);
+  const [wasOpen, setWasOpen] = useState(open);
+  const [retainedComments, setComments] = useState<readonly DocumentComment[]>([]);
   const [text, setText] = useState('');
-  const [error, setError] = useState<string>();
+  const lengthErrorId = useId();
+  const body = text.trim();
+  const exceedsLimit = new TextEncoder().encode(body).length > MAX_COMMENT_BYTES;
+  const [readError, setReadError] = useState<string>();
+  const [postError, setPostError] = useState<string>();
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const { isPending: busy, mutateAsync: perform } = useDocumentOperation();
   const [reload, setReload] = useState(0);
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
   const [intent, setIntent] = useState<{ key: string; text: string; revision: number }>();
-  const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => {
-    const read = new AbortController();
-    void client
-      .comments(document.id, { shareToken, cursor, signal: read.signal })
-      .then(
-        (page) => {
-          if (read.signal.aborted) return;
-          setComments((old) =>
-            cursor
-              ? [
-                  ...old,
-                  ...page.items.filter((item) => !old.some((comment) => comment.id === item.id)),
-                ]
-              : page.items,
-          );
-          setNext(page.next);
-          setError(undefined);
-        },
-        (cause) => {
-          if (!read.signal.aborted)
-            setError(cause instanceof Error ? cause.message : 'Comments could not be loaded.');
-        },
-      )
-      .finally(() => {
-        if (!read.signal.aborted) setLoading(false);
-      });
-    return () => read.abort();
-  }, [client, document.id, shareToken, cursor, reload]);
+  // Start a fresh read on reopen while retaining the composer and any pending post.
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setReload((previous) => previous + 1);
+      setComments([]);
+      setCursor(undefined);
+      setNext(null);
+      setLoading(true);
+      setReadError(undefined);
+    }
+  }
+  const composer = useRef<HTMLFormElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef: composer,
+    keys: ['post'],
+    fallbackRef: input,
+    active: open && document.access !== 'read',
+  });
+  const request = useDocumentRequest(client, document.id, viewer, shareToken);
+  const runComment = useDocumentCommand<DocumentMutation>();
+  const read = useDocumentQuery(
+    client,
+    ['comments', document.id, cursor, reload],
+    open && wasOpen
+      ? (signal) => client.comments(document.id, { shareToken, cursor, signal })
+      : undefined,
+    viewer,
+  );
+  const comments = read.enabled ? retainedComments : [];
+  const { data: page, error: queryError, pending: queryPending } = read;
+  const [lastRead, setLastRead] = useState({ cursor, page, queryError, queryPending });
+  if (
+    lastRead.cursor !== cursor ||
+    lastRead.page !== page ||
+    lastRead.queryError !== queryError ||
+    lastRead.queryPending !== queryPending
+  ) {
+    setLastRead({ cursor, page, queryError, queryPending });
+    setLoading(queryPending);
+    if (page) {
+      setComments((old) =>
+        cursor
+          ? [...new Map([...old, ...page.items].map((item) => [item.id, item])).values()]
+          : page.items,
+      );
+      setNext(page.next);
+      setReadError(undefined);
+    } else if (queryError) {
+      if (queryError instanceof DocumentError && [401, 403, 404, 410].includes(queryError.status)) {
+        setComments([]);
+        setNext(null);
+      }
+      setReadError(
+        queryError instanceof Error ? queryError.message : 'Comments could not be loaded.',
+      );
+    }
+  }
   const post = async () => {
-    if (
-      request.current ||
-      document.access === 'read' ||
-      !text.trim() ||
-      new TextEncoder().encode(text.trim()).length > 8192
-    )
-      return;
+    if (!open || request.pending() || document.access === 'read' || !body || exceedsLimit) return;
     const retained = intent ?? {
       key: crypto.randomUUID(),
-      text: text.trim(),
+      text: body,
       revision: document.source_revision,
     };
-    const mutation = new AbortController();
-    request.current = mutation;
-    setBusy(true);
+    const mutation = request.begin();
+    if (!mutation) return;
     setIntent(retained);
-    setError(undefined);
-    try {
-      const value = await client.comment(
-        document.id,
-        { body: retained.text, document_revision: retained.revision },
-        { idempotencyKey: retained.key, signal: mutation.signal, shareToken },
-      );
-      if (mutation.signal.aborted) return;
-      onUpdated(value.document);
-      setIntent(undefined);
-      setText('');
-      setCursor(undefined);
-      setReload((value) => value + 1);
-    } catch (cause) {
-      if (!mutation.signal.aborted) {
-        if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500)
-          setIntent(undefined);
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'Comment could not be confirmed. Retry the same request.',
+    if (intent === undefined) setPostError(undefined);
+    await perform(async () => {
+      try {
+        const value = await runComment(
+          (options) =>
+            client.comment(
+              document.id,
+              { body: retained.text, document_revision: retained.revision },
+              { ...options, shareToken },
+            ),
+          mutation.signal,
+          retained.key,
         );
+        if (mutation.signal.aborted) return;
+        onUpdated(value.document);
+        setPostError(undefined);
+        setIntent(undefined);
+        setText('');
+        setCursor(undefined);
+        setReload((value) => value + 1);
+      } catch (cause) {
+        if (!mutation.signal.aborted) {
+          if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500)
+            setIntent(undefined);
+          setPostError(
+            cause instanceof Error
+              ? cause.message
+              : 'Comment could not be confirmed. Retry the same request.',
+          );
+        }
+      } finally {
+        mutation.finish();
       }
-    } finally {
-      request.current = undefined;
-      if (!mutation.signal.aborted) setBusy(false);
-    }
+    });
   };
+  if (!present) return null;
   return (
-    <aside
+    <section
+      ref={panelRef}
       className="document-comments"
       aria-label="Document comments"
       {...presenceAttributes(exiting)}
@@ -125,7 +180,7 @@ export function DocumentComments({
       </header>
       <div className="document-comments__list">
         {loading ? (
-          <p role="status">Loading comments…</p>
+          <AsyncStatus kind="loading" message="Loading comments…" />
         ) : comments.length === 0 ? (
           <p>No comments yet.</p>
         ) : null}
@@ -146,7 +201,7 @@ export function DocumentComments({
             More comments
           </Button>
         ) : null}
-        {error ? (
+        {readError ? (
           <Alert
             tone="error"
             actions={
@@ -155,7 +210,7 @@ export function DocumentComments({
               </Button>
             }
           >
-            {error}
+            {readError}
           </Alert>
         ) : null}
       </div>
@@ -163,6 +218,8 @@ export function DocumentComments({
         <p className="document-comments__notice">You have view access to this document.</p>
       ) : (
         <form
+          ref={composer}
+          tabIndex={-1}
           className="document-comments__form"
           onSubmit={(event) => {
             event.preventDefault();
@@ -170,26 +227,33 @@ export function DocumentComments({
           }}
         >
           <textarea
+            ref={input}
             aria-label="Add a comment"
             placeholder="Add a comment…"
             value={text}
-            maxLength={4000}
+            aria-invalid={exceedsLimit || undefined}
+            aria-describedby={exceedsLimit ? lengthErrorId : undefined}
             disabled={busy || intent !== undefined}
             onChange={(event) => setText(event.target.value)}
           />
-          {new TextEncoder().encode(text.trim()).length > 8192 ? (
-            <p role="alert">Keep your comment within 8 KiB.</p>
+          {exceedsLimit ? (
+            <p id={lengthErrorId} role="alert">
+              Shorten your comment to 8 KiB or less.
+            </p>
           ) : null}
+          {postError ? <Alert tone="error">{postError}</Alert> : null}
           <Button
+            ref={itemRef('post')}
             type="submit"
             size="sm"
             variant="primary"
-            disabled={busy || !text.trim() || new TextEncoder().encode(text.trim()).length > 8192}
+            aria-disabled={busy || undefined}
+            disabled={!body || exceedsLimit}
           >
             {busy ? 'Posting…' : intent ? 'Retry comment' : 'Comment'}
           </Button>
         </form>
       )}
-    </aside>
+    </section>
   );
 }

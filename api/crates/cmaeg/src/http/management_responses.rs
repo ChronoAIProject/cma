@@ -1,14 +1,15 @@
 //! Public projections and sanitized management refusals.
-use super::{
-    management::{ChannelListItem, ChannelResponse, EndpointResponse, ProviderResponse},
-    problems::{no_store, problem},
-};
+use super::management::{ChannelListItem, ChannelResponse, ProviderResponse};
 use crate::channels::management::{ManagementError, ManagementState};
 use axum::{
     http::{header, HeaderMap, StatusCode},
     response::Response,
 };
-use cmaeg_core::{ids::ChannelId, problem::ProblemCode};
+use cmaeg_core::{
+    ids::ChannelId,
+    problem::{Problem, ProblemCode},
+};
+use cmaeg_engine::management::{ManagementFailure, ManagementFailureStage};
 use subtle::ConstantTimeEq;
 pub(super) fn channel_response(
     state: &ManagementState,
@@ -31,39 +32,7 @@ pub(super) fn channel_response(
         record_id: record_id.to_string(),
         version,
         provider,
-        endpoints: EndpointResponse {
-            native_lark_webhook_url: definition
-                .sources
-                .iter()
-                .any(|s| matches!(s, cmaeg_core::channel::Source::NativeLark(_)))
-                .then(|| {
-                    format!(
-                        "{}/v1/native-lark/{}",
-                        state.advertised_api_url(),
-                        channel_id
-                    )
-                }),
-            whatsapp_webhook_url: definition
-                .sources
-                .iter()
-                .any(|source| matches!(source, cmaeg_core::channel::Source::Whatsapp { .. }))
-                .then(|| format!("{}/v1/whatsapp/{}", state.advertised_api_url(), channel_id)),
-            nyxid_callback_url: format!(
-                "{}/v1/callbacks/{}",
-                state.advertised_api_url(),
-                channel_id
-            ),
-            telegram_webhook_url: definition
-                .sources
-                .iter()
-                .any(|source| matches!(source, cmaeg_core::channel::Source::Telegram { .. }))
-                .then(|| format!("{}/v1/telegram/{}", state.advertised_api_url(), channel_id)),
-            custom_event_url: format!(
-                "{}/v1/channels/{}/events",
-                state.advertised_api_url(),
-                channel_id
-            ),
-        },
+        endpoints: super::channel_endpoints::channel_endpoints(state, channel_id, definition),
         definition: super::schema::PublicChannelDefinition::new(definition, version),
     })
 }
@@ -79,31 +48,24 @@ pub(super) fn channel_list_item(
         ));
     }
     let definition = &record.definition;
-    let known = definition
-        .creation
-        .as_ref()
-        .map(|creation| {
-            crate::console::channel_ids::opens_to(
-                &creation.channel_id,
-                &definition.record_id,
-                &state.master_keys,
-                &state.records,
-            )
-            .map_err(|_| ManagementError::Internal("retained channel ID is invalid".into()))?;
-            channel_response(
-                state,
-                &creation.channel_id,
-                definition,
-                record.version,
-                provider_response(definition),
-                &definition.record_id,
-            )
-        })
-        .transpose()?;
+    let creation = definition.creation.as_ref();
+    if let Some(creation) = creation {
+        crate::console::channel_ids::opens_to(
+            &creation.channel_id,
+            &definition.record_id,
+            &state.master_keys,
+            &state.records,
+        )
+        .map_err(|_| ManagementError::Internal("retained channel ID is invalid".into()))?;
+    }
     Ok(ChannelListItem {
         native_discord_activation: crate::discord::activation::view(state, definition),
-        channel_id: known.as_ref().map(|response| response.channel_id.clone()),
-        endpoints: known.map(|response| response.endpoints),
+        channel_id: creation.map(|creation| creation.channel_id.to_string()),
+        // Keep the original ID for recovery and cleanup. Advertise delivery
+        // URLs only after provider setup has been confirmed.
+        endpoints: creation.filter(|creation| creation.ready).map(|creation| {
+            super::channel_endpoints::channel_endpoints(state, &creation.channel_id, definition)
+        }),
         record_id: definition.record_id.to_string(),
         version: record.version,
         provider: provider_response(definition),
@@ -207,21 +169,38 @@ fn release_refused_detail(status: u16, code: &str) -> String {
 mod release_tests;
 
 pub(super) fn management_error(error: ManagementError) -> Response {
+    with_management_failure_stage(cmaeg_http::http::management::failure_response(
+        management_failure(error),
+    ))
+}
+
+pub(super) fn with_management_failure_stage(mut response: Response) -> Response {
     use crate::telemetry::http_failure::FailureStage;
+    let Some(stage) = response.extensions_mut().remove::<ManagementFailureStage>() else {
+        return response;
+    };
+    let stage = match stage {
+        ManagementFailureStage::RequestValidation => FailureStage::RequestValidation,
+        ManagementFailureStage::ChannelRecord => FailureStage::ChannelRecord,
+        ManagementFailureStage::ChannelProvider => FailureStage::ChannelProvider,
+        ManagementFailureStage::ChannelOperation => FailureStage::ChannelOperation,
+    };
+    stage.response(response)
+}
+
+pub(super) fn management_failure(error: ManagementError) -> ManagementFailure {
     let stage = match &error {
         ManagementError::Provider(_) | ManagementError::ReleaseRefused { .. } => {
-            FailureStage::ChannelProvider
+            ManagementFailureStage::ChannelProvider
         }
-        ManagementError::Record(_) | ManagementError::NotFound => FailureStage::ChannelRecord,
-        ManagementError::Invalid(_) => FailureStage::RequestValidation,
-        _ => FailureStage::ChannelOperation,
+        ManagementError::Record(_) | ManagementError::NotFound => {
+            ManagementFailureStage::ChannelRecord
+        }
+        ManagementError::Invalid(_) => ManagementFailureStage::RequestValidation,
+        _ => ManagementFailureStage::ChannelOperation,
     };
     let (status, code, detail) = match error {
-        ManagementError::Invalid(error) => (
-            StatusCode::BAD_REQUEST,
-            ProblemCode::InvalidRequest,
-            error.to_string(),
-        ),
+        ManagementError::Invalid(error) => return ManagementFailure::invalid_request(error),
         ManagementError::Provider(crate::providers::ProviderError::UnknownProvider(detail))
         | ManagementError::Provider(crate::providers::ProviderError::InvalidRequest(detail)) => {
             (StatusCode::BAD_REQUEST, ProblemCode::InvalidRequest, detail)
@@ -283,6 +262,22 @@ pub(super) fn management_error(error: ManagementError) -> Response {
             ProblemCode::Conflict,
             format!("expected version {expected}, actual {actual:?}"),
         ),
+        ManagementError::Record(crate::records::RecordError::GuardConflict {
+            scope: "channel_create",
+            ..
+        }) => (
+            StatusCode::CONFLICT,
+            ProblemCode::Conflict,
+            "channel_create_fenced".into(),
+        ),
+        ManagementError::Record(crate::records::RecordError::GuardConflict {
+            scope: "connection",
+            ..
+        }) => (
+            StatusCode::CONFLICT,
+            ProblemCode::Conflict,
+            "connection_claim_changed".into(),
+        ),
         ManagementError::Record(crate::records::RecordError::NotFound)
         | ManagementError::NotFound => (
             StatusCode::NOT_FOUND,
@@ -298,6 +293,11 @@ pub(super) fn management_error(error: ManagementError) -> Response {
             StatusCode::CONFLICT,
             ProblemCode::Conflict,
             format!("expected version {expected}, actual {actual:?}"),
+        ),
+        ManagementError::CreationPending => (
+            StatusCode::CONFLICT,
+            ProblemCode::Conflict,
+            crate::channels::creation::PENDING_DETAIL.into(),
         ),
         ManagementError::ReleaseRefused { status, code } => (
             StatusCode::CONFLICT,
@@ -315,155 +315,15 @@ pub(super) fn management_error(error: ManagementError) -> Response {
             "channel operation failed".into(),
         ),
     };
-    stage.response(no_store(problem(status, code, detail)))
+    ManagementFailure {
+        problem: Problem::new(code, status.as_u16(), detail),
+        stage,
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn provider_failures_name_their_class_without_transport_text() {
-        use crate::providers::ProviderError;
-        for (error, detail) in [
-            (
-                ProviderError::Unavailable("provider returned HTTP 502".into()),
-                "provider request failed: the provider answered HTTP 502",
-            ),
-            (
-                ProviderError::Unavailable("provider request timed out".into()),
-                "provider request failed: the provider request timed out",
-            ),
-            (
-                ProviderError::Unavailable("provider transport failed".into()),
-                "provider request failed: the provider was unreachable",
-            ),
-            (
-                ProviderError::Unavailable(
-                    "error sending request for url (http://internal.example.svc/token)".into(),
-                ),
-                "provider request failed: the provider or its service credential was unavailable",
-            ),
-            (
-                ProviderError::Capacity,
-                "provider request failed: the gateway's provider concurrency is exhausted; retry later",
-            ),
-            (
-                ProviderError::Sse("frame too large".into()),
-                "provider request failed: the provider stream ended before a terminal answer",
-            ),
-        ] {
-            let response = management_error(ManagementError::Provider(error));
-            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-            let bytes = axum::body::to_bytes(response.into_body(), 4096)
-                .await
-                .unwrap();
-            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(body["code"], "provider_unavailable");
-            assert_eq!(body["detail"], detail);
-            assert!(!body["detail"].as_str().unwrap().contains("internal.example"));
-        }
-    }
-
-    #[tokio::test]
-    async fn known_removed_binding_has_actionable_conflict_instead_of_generic_bad_gateway() {
-        let response = management_error(ManagementError::Provider(
-            crate::providers::ProviderError::Rejected {
-                status: 409,
-                code: "binding_resources_unavailable".into(),
-            },
-        ));
-        assert_eq!(response.status(), StatusCode::CONFLICT);
-        let bytes = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert!(body["detail"]
-            .as_str()
-            .unwrap()
-            .contains("Reconnect the channel"));
-    }
-
-    #[tokio::test]
-    async fn unsupported_skill_version_update_stays_a_typed_conflict() {
-        let response = management_error(ManagementError::Provider(
-            crate::providers::ProviderError::Rejected {
-                status: 409,
-                code: "binding_skill_version_update_unsupported".into(),
-            },
-        ));
-        assert_eq!(response.status(), StatusCode::CONFLICT);
-        let bytes = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["code"], "conflict");
-        assert_eq!(
-            body["detail"],
-            "The selected skill version cannot be changed through a channel profile update. Keep the channel profile unchanged and use the existing Agent's skills endpoint (POST /api/v1/agents/{id}/skills) when upgrades are enabled and supported."
-        );
-    }
-
-    #[tokio::test]
-    async fn known_reconfiguration_refusal_is_actionable_and_keeps_its_conflict_status() {
-        let response = management_error(ManagementError::Provider(
-            crate::providers::ProviderError::Rejected {
-                status: 409,
-                code: "binding_reconfiguration_unsupported".into(),
-            },
-        ));
-        assert_eq!(response.status(), StatusCode::CONFLICT);
-        assert_eq!(
-            response.headers()["content-type"],
-            "application/problem+json"
-        );
-        assert_eq!(response.headers()["cache-control"], "no-store");
-        let bytes = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["code"], "provider_rejected");
-        assert_eq!(body["status"], 409);
-        let detail = body["detail"].as_str().unwrap();
-        assert!(detail.contains("service scope"));
-        assert!(detail.contains("create a new binding with the required scope"));
-        assert!(detail.contains("have not been changed"));
-        assert!(detail.contains("Keep the current profile"));
-    }
-
-    #[tokio::test]
-    async fn unrecognized_refusals_do_not_expose_provider_error_text() {
-        for (status, code) in [
-            (409, "private-provider-credential-must-not-leak"),
-            (400, "binding_reconfiguration_unsupported"),
-        ] {
-            let response = management_error(ManagementError::Provider(
-                crate::providers::ProviderError::Rejected {
-                    status,
-                    code: code.into(),
-                },
-            ));
-            assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-            let bytes = axum::body::to_bytes(response.into_body(), 4096)
-                .await
-                .unwrap();
-            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(body["detail"], "provider rejected the channel request");
-            assert!(!String::from_utf8_lossy(&bytes).contains(code));
-        }
-    }
-
-    #[test]
-    fn unrelated_provider_conflicts_keep_the_existing_error_mapping() {
-        let response = management_error(ManagementError::Provider(
-            crate::providers::ProviderError::Rejected {
-                status: 409,
-                code: "another_provider_failure".into(),
-            },
-        ));
-        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-    }
-}
+#[path = "management_response_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 mod telemetry_tests {
@@ -473,6 +333,10 @@ mod telemetry_tests {
     #[test]
     fn record_and_provider_outages_have_distinct_stages() {
         for (error, stage) in [
+            (
+                ManagementError::Invalid(cmaeg_core::ValidationError::new("/", "invalid")),
+                FailureStage::RequestValidation,
+            ),
             (
                 ManagementError::Record(RecordError::NotFound),
                 FailureStage::ChannelRecord,
@@ -490,6 +354,10 @@ mod telemetry_tests {
         ] {
             let response = management_error(error);
             assert_eq!(response.extensions().get::<FailureStage>(), Some(&stage));
+            assert!(response
+                .extensions()
+                .get::<ManagementFailureStage>()
+                .is_none());
         }
     }
 }

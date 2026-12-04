@@ -8,12 +8,20 @@ pub(super) fn protected_setup_failure(error: AdapterError, phase: &'static str) 
         AdapterError::AccessRevoked => return AdapterError::AccessRevoked,
         AdapterError::InputAuthorityUnavailable(_) => AdapterError::InputAuthorityUnavailable,
         AdapterError::PromptNotWritten(_) => AdapterError::PromptNotWritten,
-        AdapterError::Unavailable(_) | AdapterError::RuntimeStartupHold(_) => {
-            AdapterError::Unavailable
-        }
+        AdapterError::Unavailable(_)
+        | AdapterError::RuntimeStartupHold(_)
+        | AdapterError::NativePoolDefinitionAbsent { .. } => AdapterError::Unavailable,
         guarded @ AdapterError::NativeClaimNotReady(_) => return guarded,
         AdapterError::Rejected(_)
         | AdapterError::SkillUpgradeRefused(_)
+        | AdapterError::AdmittedSandboxSpecDrift
+        | AdapterError::NativePoolBindingUidMismatch
+        | AdapterError::NativePoolTargetWatermarkDrift
+        | AdapterError::NativePoolTargetSuperseded
+        | AdapterError::NativePoolDrainUnrecordedClaim
+        | AdapterError::NativePoolDrainAttachedMember
+        | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed => AdapterError::Rejected,
         AdapterError::OperationIdentityConflict(_) => AdapterError::OperationIdentityConflict,
         AdapterError::RuntimeLedgerHold(_) => AdapterError::RuntimeLedgerHold,

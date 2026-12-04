@@ -30,13 +30,17 @@ use axum::{
 };
 use cmaeg_core::{
     channel::{PartitionKey, Source},
-    ids::RecordId,
+    ids::{EventId, RecordId},
     problem::ProblemCode,
 };
 use serde::Serialize;
 use std::time::Duration;
+use tokio::sync::OwnedSemaphorePermit;
 use tracing::Instrument;
 use utoipa::ToSchema;
+
+#[path = "callback_media_refusals.rs"]
+pub(super) mod media_refusals;
 
 const SOURCE: &str = "nyxid_relay";
 
@@ -89,7 +93,7 @@ pub async fn callback(
     };
     // The request is consumed by admission so its body is released before
     // the acceptance wait; the launcher decides how long the permit is held.
-    match admit_callback(&state, &channel_id, request, &timing).await {
+    match admit_callback(&state, &channel_id, request, &timing, &permit).await {
         Ok(admitted) => super::chat_dispatch::dispatch(state, admitted, timing, permit).await,
         Err(response) => response,
     }
@@ -105,6 +109,7 @@ async fn admit_callback(
     channel_id: &str,
     request: Request,
     timing: &IngressTiming,
+    permit: &OwnedSemaphorePermit,
 ) -> Result<AdmittedChat, Response> {
     let (parts, body) = request.into_parts();
     let media = verify::single(&parts.headers, "content-type", false);
@@ -213,11 +218,36 @@ async fn admit_callback(
     };
     // Authenticated from here on: every refusal is reported for the console.
     let record = channel.definition.record_id.clone();
-    let refuse = |reason| authenticated_refusal(state, &record, SOURCE, reason);
+    let media_event_id = (platform == cmaeg_core::channel::Platform::Telegram)
+        .then(|| EventId::new(verified.payload.message_id.clone()).ok())
+        .flatten();
+    let receipt = media_event_id
+        .as_ref()
+        .and_then(|event| media_refusals::receipt(&channel, &verified.payload, event));
+    let refuse = |reason| {
+        media_refusals::refuse(state, &record, channel_id, media_event_id.as_ref(), reason)
+    };
     let reject = |error| authenticated_invalid(state, &record, SOURCE, error);
-    let mut facts = match observe(source, &verified.payload, state.media_enabled) {
+    let observation = if state.relay_telegram_member_joins_enabled {
+        crate::ingress::relay::telegram_member_joins::observe(source, &verified.payload)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| observe(source, &verified.payload, state.media_enabled));
+    let mut facts = match observation {
         Ok(Observation::Message(facts)) => facts,
-        Ok(Observation::Refused(reason)) => return Err(refuse(reason)),
+        Ok(Observation::Refused(reason)) => {
+            return Err(media_refusals::finish(
+                state,
+                &channel,
+                source,
+                &verified,
+                receipt.as_ref(),
+                permit,
+                reason,
+            )
+            .await);
+        }
         Err(error) => return Err(reject(error)),
     };
     if crate::interactions::lark::supported(platform) {
@@ -324,6 +354,20 @@ async fn admit_callback(
     if verified.reply_expires_at <= now || verified.callback_deadline <= now {
         return Err(reject(VerificationError("token_time")));
     }
+    if platform == cmaeg_core::channel::Platform::Telegram
+        && media_refusals::captioned_photo_without_attachment(&verified.payload, &facts)
+    {
+        return Err(media_refusals::finish(
+            state,
+            &channel,
+            source,
+            &verified,
+            receipt.as_ref(),
+            permit,
+            Refusal::AttachmentUnsupported,
+        )
+        .await);
+    }
     let callback = facts.callback.clone();
     let route = verified.payload.conversation.id.clone();
     let request = match launch_request(
@@ -337,7 +381,14 @@ async fn admit_callback(
     ) {
         Ok(Built::Launch(request)) => *request,
         // A 202 refusal, because NyxID never retries a rejected callback.
-        Ok(Built::Refused(reason)) => return Err(refuse(reason)),
+        Ok(Built::Refused(reason)) => {
+            if let Some(receipt) = &receipt {
+                if receipt.persist(state, &record, reason).await.is_err() {
+                    return Err(media_refusals::persistence_unavailable());
+                }
+            }
+            return Err(refuse(reason));
+        }
         Err(reason) => {
             state.activity.refused(&record, SOURCE, None, reason);
             return Err(problem(

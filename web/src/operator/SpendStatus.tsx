@@ -1,6 +1,10 @@
-import { useRef, useState } from 'react';
+import { useOperatorReadActions } from '../data/operator';
+import { useId, useRef, useState } from 'react';
 import type { PlatformSpend, SpendClosure } from '@cma/client';
-import { Button } from '../ui/Button';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { ActionButton } from '../ui/actions/ActionButton';
+import { useAsyncAction } from '../ui/actions/useAsyncAction';
+import type { ActionOutcome } from '../ui/actions/types';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice, Timestamp } from './records';
@@ -23,9 +27,16 @@ const observationFailures: Readonly<Record<string, string>> = {
 
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
+function validObservationTime(value: string): boolean {
+  if (!RFC3339.test(value) || Number.isNaN(Date.parse(value))) return false;
+  // Detect calendar and hour rollover in the supplied time, before applying its offset.
+  const localTime = value.slice(0, 19);
+  return new Date(`${localTime}Z`).toISOString().slice(0, 19) === localTime;
+}
+
 function observationErrors(observedThrough: string, units: string) {
   const errors: { observedThrough?: string; units?: string } = {};
-  if (!RFC3339.test(observedThrough) || Number.isNaN(Date.parse(observedThrough)))
+  if (!validObservationTime(observedThrough))
     errors.observedThrough =
       'Enter an RFC 3339 time with a time zone, such as 2026-11-30T00:00:00Z.';
   if (!/^(0|[1-9]\d*)$/.test(units) || !Number.isSafeInteger(Number(units)))
@@ -41,18 +52,23 @@ export function SpendStatus({
   readonly client: OperatorClient;
   readonly disabled: boolean;
 }) {
+  const reads = useOperatorReadActions(client);
   const [spend, setSpend] = useState<PlatformSpend>();
   const [failure, setFailure] = useState<OperatorFailure>();
-  const [busy, setBusy] = useState(false);
   const [observedThrough, setObservedThrough] = useState('');
   const [units, setUnits] = useState('');
   const [errors, setErrors] = useState<ReturnType<typeof observationErrors>>({});
   const [recorded, setRecorded] = useState(false);
   const pending = useRef(false);
-  const run = async (operation: () => Promise<PlatformSpend>, record: boolean) => {
-    if (pending.current) return;
+  const disabledReason = useId();
+  const run = async (
+    operation: () => Promise<PlatformSpend>,
+    record: boolean,
+  ): Promise<ActionOutcome> => {
+    // Both controls share one request slot, including events within a render tick.
+    if (pending.current)
+      return { kind: 'rejected', message: 'A spend request is already running.' };
     pending.current = true;
-    setBusy(true);
     setFailure(undefined);
     setRecorded(false);
     try {
@@ -62,21 +78,43 @@ export function SpendStatus({
         setObservedThrough('');
         setUnits('');
       }
+      return {
+        kind: 'succeeded',
+        message: record ? 'Cloud observation recorded.' : 'Platform spend checked.',
+      };
     } catch (error) {
       const result = operatorFailure(error);
       const message = record ? observationFailures[result.code ?? ''] : undefined;
       setFailure(message === undefined ? result : { ...result, message });
+      return { kind: 'rejected', message: message ?? result.message };
     } finally {
       pending.current = false;
-      setBusy(false);
     }
   };
-  const submit = () => {
+  const updateObservedThrough = (next: string) => {
+    setObservedThrough(next);
+    if (errors.observedThrough !== undefined)
+      setErrors((previous) => ({
+        ...previous,
+        observedThrough: observationErrors(next, units).observedThrough,
+      }));
+  };
+  const updateUnits = (next: string) => {
+    setUnits(next);
+    if (errors.units !== undefined)
+      setErrors((previous) => ({
+        ...previous,
+        units: observationErrors(observedThrough, next).units,
+      }));
+  };
+  const submit = async (): Promise<ActionOutcome> => {
+    setRecorded(false);
     const next = observationErrors(observedThrough, units);
     setErrors(next);
-    if (next.observedThrough !== undefined || next.units !== undefined) return;
+    if (next.observedThrough !== undefined || next.units !== undefined)
+      return { kind: 'rejected', message: 'Correct the cloud observation fields.' };
     // An uncertain write is never retried automatically; the operator checks status first.
-    void run(
+    return run(
       () =>
         client.admin.recordSpendObservation({
           source: 'cloud',
@@ -86,16 +124,52 @@ export function SpendStatus({
       true,
     );
   };
+  const checkAction = useAsyncAction({
+    execute: () => run(reads.spend, false),
+    availability: { allowed: true },
+    pendingLabel: 'Checking platform spend…',
+    unknownMessage: 'The platform spend check did not complete.',
+    reportUnexpectedError: () => console.warn('Unexpected platform spend check failure.'),
+  });
+  const recordAction = useAsyncAction({
+    execute: submit,
+    availability: disabled ? { allowed: false, reasonId: disabledReason } : { allowed: true },
+    pendingLabel: 'Recording cloud observation…',
+    unknownMessage: 'The cloud observation could not be confirmed.',
+    reportUnexpectedError: () => console.warn('Unexpected cloud observation failure.'),
+  });
+  const busy = checkAction.busy || recordAction.busy;
+  const statusNode = busy ? (
+    <p>{recordAction.busy ? recordAction.pendingLabel : checkAction.pendingLabel}</p>
+  ) : spend === undefined ? null : !spend.metering_enabled ? (
+    <p>
+      Platform spend metering is not enabled. Configure{' '}
+      <a href="#setting-platform_period">Platform period</a> and{' '}
+      <a href="#setting-cloud_metering">Cloud metering</a> to enable it.
+    </p>
+  ) : (
+    <p>
+      {(spend.ledger?.closures ?? []).length === 0
+        ? 'Platform spend is open. New spend commitments are admitted.'
+        : 'Platform spend is closed to new commitments.'}
+    </p>
+  );
   return (
     <div>
       <h4>Platform spend status</h4>
       <div className="operator-actions">
-        <Button disabled={busy} onClick={() => void run(() => client.admin.readSpend(), false)}>
+        <ActionButton action={{ ...checkAction, canRun: checkAction.canRun && !recordAction.busy }}>
           Check platform spend
-        </Button>
+        </ActionButton>
       </div>
-      {busy ? <p role="status">Checking platform spend…</p> : null}
-      {spend === undefined ? null : <SpendState spend={spend} />}
+      <AsyncStatus
+        className={statusNode === null ? 'sr-only' : undefined}
+        live="polite"
+        aria-atomic="true"
+      >
+        {statusNode}
+      </AsyncStatus>
+      {spend?.metering_enabled === true ? <SpendDetails spend={spend} /> : null}
       {spend?.metering_enabled === true ? (
         <div>
           <h4>Record cloud observation</h4>
@@ -109,7 +183,7 @@ export function SpendStatus({
               value={observedThrough}
               disabled={disabled || busy}
               error={errors.observedThrough}
-              onChange={setObservedThrough}
+              onChange={updateObservedThrough}
             />
             <SpendField
               label="Cloud units"
@@ -117,15 +191,26 @@ export function SpendStatus({
               numeric
               disabled={disabled || busy}
               error={errors.units}
-              onChange={setUnits}
+              onChange={updateUnits}
             />
           </div>
           <div className="operator-actions">
-            <Button disabled={disabled || busy} onClick={submit}>
+            <ActionButton
+              action={{ ...recordAction, canRun: recordAction.canRun && !checkAction.busy }}
+            >
               Record cloud observation
-            </Button>
+            </ActionButton>
+            {disabled && (
+              <span id={disabledReason} hidden>
+                Cloud observation entry is unavailable.
+              </span>
+            )}
           </div>
-          {recorded ? <p role="status">Cloud observation recorded.</p> : null}
+          {recorded ? (
+            <AsyncStatus as="p" live="polite">
+              Cloud observation recorded.
+            </AsyncStatus>
+          ) : null}
         </div>
       ) : null}
       <FailureNotice failure={failure} />
@@ -133,23 +218,11 @@ export function SpendStatus({
   );
 }
 
-function SpendState({ spend }: { readonly spend: PlatformSpend }) {
-  if (!spend.metering_enabled)
-    return (
-      <p role="status">
-        Platform spend metering is not enabled. Configure cloud metering in the platform period to
-        enable it.
-      </p>
-    );
+function SpendDetails({ spend }: { readonly spend: PlatformSpend }) {
   const ledger = spend.ledger;
   const closures = ledger?.closures ?? [];
   return (
     <div className="operator-detail">
-      <p role="status">
-        {closures.length === 0
-          ? 'Platform spend is open. New spend commitments are admitted.'
-          : 'Platform spend is closed to new commitments.'}
-      </p>
       {closures.length === 0 ? null : (
         <ul>
           {closures.map((closure) => (

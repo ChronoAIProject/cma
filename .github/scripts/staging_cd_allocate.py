@@ -18,11 +18,11 @@ from staging_cd_allocation_snapshot import AllocationConflict, AllocationSnapsho
 from staging_cd_common import Refusal, matches, require
 from staging_cd_github import GitHubNotFound
 from staging_cd_receipts import canonical
-from staging_cd_reservations import next_reservation
+from staging_cd_reservations import next_reservation, pending_name
 from staging_cd_resolve import output
 from staging_cd_runtime import run_private
-from staging_cd_promotion import proven_components
-from staging_cd_versions import DEPLOYABLES, label_level, merged_pr, version_tuple
+from staging_cd_promotion import available_proofs, proven_components
+from staging_cd_versions import DEPLOYABLES, label_level, merged_pr, source_is_retired, version_tuple
 
 REFUSAL_CODES = {
     "Reservation owner run could not be read": "RESERVATION_OWNER_UNREADABLE",
@@ -34,7 +34,7 @@ REFUSAL_CODES = {
     "Source already has conflicting final versions": "FINAL_VERSION_CONFLICT",
     "Source must belong to exactly one merged develop PR": "MERGED_PR_NOT_UNIQUE",
     "Merged PR identity changed": "MERGED_PR_IDENTITY_CHANGED",
-    "Merged PR must carry exactly one supported version-upgrade label": "VERSION_LABEL_REQUIRED",
+    "Merged PR has conflicting or unsupported version-upgrade labels": "VERSION_LABEL_REQUIRED",
     "Version labels are malformed": "VERSION_LABELS_INVALID",
     "Release source is not on verified develop first-parent history": "SOURCE_HISTORY_INVALID",
     # Split by its cause in github_read_code; this is the code of no known cause.
@@ -56,6 +56,8 @@ REFUSAL_CODES = {
     "Allocation planned a duplicate reservation": "RESERVATION_PLAN_INVALID",
     "Unknown reservation component": "RESERVATION_PLAN_INVALID",
     "Allocation tag inventory is incomplete": "INVENTORY_INCOMPLETE",
+    "Develop history has not reached the push": "DEVELOP_ADVERTISEMENT_UNSETTLED",
+    "Develop ancestry could not be verified": "DEVELOP_ADVERTISEMENT_UNSETTLED",
     "Allocation tag inventory exceeds 16 MiB": "INVENTORY_TOO_LARGE",
     "Allocation reservation readback differs": "RESERVATION_VERIFY_FAILED",
     "Allocation reservation readback is unavailable": "RESERVATION_NOT_VISIBLE",
@@ -71,7 +73,7 @@ TRANSIENT_CODES = frozenset({
     "VERSION_LABELS_INVALID", "GITHUB_READ_TRANSIENT", "GITHUB_RESPONSE_INVALID", "RESERVATION_COLLISION_LIMIT",
     "RESERVATION_PUSH_FAILED", "RESERVATION_VERIFY_FAILED", "FINAL_SETTLEMENT_UNCERTAIN", "DEADLINE_EXCEEDED",
     "READ_FAILED", "WRITE_UNCERTAIN", "INVENTORY_INCOMPLETE", "INVENTORY_CLAIM_ORPHANED", "RESERVATION_COLLISION",
-    "RESERVATION_NOT_VISIBLE",
+    "RESERVATION_NOT_VISIBLE", "DEVELOP_ADVERTISEMENT_UNSETTLED",
 })
 # A transient refusal raised before the reservation push started left nothing
 # on the remote, so the whole allocation runs once more in the same job, with
@@ -141,7 +143,7 @@ def require_settled(code, site):
     return 1
 
 
-def run_active(api, reservation):
+def owner_attempt(api, reservation):
     path = f"actions/runs/{reservation['run_id']}"
     try:
         run = api.request(path + f"/attempts/{reservation['run_attempt']}", allow_not_found=True)
@@ -151,7 +153,7 @@ def run_active(api, reservation):
         except GitHubNotFound:
             # ABANDONED-BURNED: retain this reservation in the watermark.
             # Allocation creates a new version; it never resumes this one.
-            return False
+            return None
         except Refusal as error:
             raise Refusal("Reservation owner run could not be read") from error
         raise Refusal("Reservation run and attempt disagree")
@@ -165,10 +167,43 @@ def run_active(api, reservation):
             "Reservation run identity is invalid")
     require(run.get("status") in ("queued", "in_progress", "waiting", "pending", "requested", "completed"),
             "Reservation run liveness is uncertain")
-    return run["status"] != "completed"
+    return run
 
 
-def allocate_queue(queue, api, reservations, run_id, attempt, *, proofs=None, mark=lambda _component, _phase: None):
+def run_active(api, reservation):
+    run = owner_attempt(api, reservation)
+    return run is not None and run["status"] != "completed"
+
+
+def web_finalizer_outcome(api, reservation):
+    # A failed Publish can leave an uploaded receipt. Finalize can consume it
+    # even after that failure, so wait for both jobs before settling the refs.
+    run_id, attempt = reservation["run_id"], reservation["run_attempt"]
+    result = api.request(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+    jobs = result.get("jobs") if isinstance(result, dict) else None
+    require(isinstance(jobs, list) and type(result.get("total_count")) is int and result["total_count"] == len(jobs)
+            and all(isinstance(job, dict) and job.get("run_id") == run_id
+                    and job.get("run_attempt") == attempt for job in jobs),
+            "GitHub API response is invalid")
+    prefixes = {
+        "Release web",
+        "Publish protected Web / Protect Web rollout / Finalize protected Web",
+    }
+    publishers = {prefix + " / Publish": prefix + " / Finalize" for prefix in prefixes}
+    writers = [job for job in jobs if job.get("name") in publishers]
+    if (len(writers) != 1 or writers[0].get("status") != "completed"
+            or writers[0].get("conclusion") not in ("failure", "cancelled", "timed_out")):
+        return None
+    finalizer_name = publishers[writers[0]["name"]]
+    finalizers = [job for job in jobs if job.get("name") == finalizer_name]
+    if len(finalizers) == 1 and finalizers[0].get("status") == "completed":
+        conclusion = finalizers[0].get("conclusion")
+        if conclusion in ("success", "failure", "cancelled", "timed_out", "skipped"):
+            return conclusion
+    return None
+
+
+def allocate_queue(queue, api, reservations, run_id, attempt, *, read_proofs=dict, mark=lambda _component, _phase: None):
     require(isinstance(queue, dict) and matches(r"[0-9a-f]{40}", queue.get("head"))
             and isinstance(queue.get("changes"), list), "Release queue is invalid")
     mark("all", "final-inventory")
@@ -193,6 +228,7 @@ def allocate_queue(queue, api, reservations, run_id, attempt, *, proofs=None, ma
     changes = durable_baselines(sorted(queue["changes"], key=lambda change: history.position(change["source"])),
                                 pending, finals, history)
     newest = {name: change["source"] for change in changes for name in change["deployables"]}
+    current_event = queue.get("event_source") == queue["head"] == history.head
     owners, busy = {}, set()
     group_sources = [newest[DEPLOYABLES[key]] for key in GROUP if DEPLOYABLES[key] in newest]
     transition = queue.get("contract_transition")
@@ -205,10 +241,13 @@ def allocate_queue(queue, api, reservations, run_id, attempt, *, proofs=None, ma
     for item in pending:
         if item["component"] not in DEPLOYABLES or DEPLOYABLES[item["component"]] not in newest:
             continue
-        # Only duplicate work for the very same source needs an owner lookup.
-        # A strictly older owner that has not started building yields to the
-        # successor; one already building finishes unless a higher final lands.
-        if item["source"] != newest[DEPLOYABLES[item["component"]]]:
+        if source_is_retired(item["component"], item["source"]):
+            continue
+        # Check the latest durable Web owner even when a newer source selects
+        # Web. Its failed publication can require the current publisher policy.
+        # In other lanes only duplicate work for the same source needs a lookup.
+        if (item["source"] != newest[DEPLOYABLES[item["component"]]]
+                and not (current_event and item["component"] == "web")):
             continue
         if new_group_source and item["component"] in GROUP and item["source"] != group_tip:
             # A sibling source moves only with an actual group publication.
@@ -228,35 +267,68 @@ def allocate_queue(queue, api, reservations, run_id, attempt, *, proofs=None, ma
             continue
         owners.setdefault(owner, []).append(item)
 
-    def owner_active(items):
+    final_names = {tag["name"] for tag in finals}
+
+    def owner_state(items):
         item = items[0]
         mark(item["component"], "owner-read")
-        return run_active(api, item)
+        run = owner_attempt(api, item)
+        active = run is not None and run["status"] != "completed"
+        web = next((item for item in items if item["component"] == "web"
+                    and "cma-web/v" + item["version"] not in final_names), None)
+        outcome = None
+        if (run is not None and current_event and web is not None
+                and (active or web["source"] != newest[DEPLOYABLES["web"]])):
+            outcome = web_finalizer_outcome(api, web)
+        return active, web, outcome, run is not None
 
-    to_reconcile = []
-    final_names = {tag["name"] for tag in finals}
-    for items, active in zip(owners.values(), parallel_read(owner_active, owners.values())):
-        if active:
-            for item in items:
+    to_reconcile, web_outcomes = [], {}
+    for items, (active, web, outcome, known) in zip(owners.values(), parallel_read(owner_state, owners.values())):
+        for item in items:
+            selected = item["source"] == newest[DEPLOYABLES[item["component"]]]
+            if not selected and (item != web or outcome is None):
+                continue
+            if active and (item != web or outcome is None):
                 busy.add(item["component"])
-        else:
-            for item in items:
-                name = DEPLOYABLES[item["component"]]
-                if name + "/v" + item["version"] not in final_names:
-                    to_reconcile.append(item)
+            elif DEPLOYABLES[item["component"]] + "/v" + item["version"] not in final_names:
+                to_reconcile.append(item)
+                if current_event and known and item == web:
+                    web_outcomes[pending_name(item)] = outcome
     if transition and not new_group_source and busy & GROUP:
         # A partial resume would make group completion replace a live publisher.
         # Leave every peer to that owner while independent components proceed.
         busy.update(GROUP)
-    if to_reconcile:
-        settled = parallel_read(reservations.final_after_owner, to_reconcile)
-        finals.extend(tag for tag in settled if tag is not None)
+    failed_web = []
+    settled = parallel_read(reservations.final_after_owner, to_reconcile) if to_reconcile else []
+    for item, tag in zip(to_reconcile, settled):
+        if tag is not None:
+            finals.append(tag)
+            continue
+        name = pending_name(item)
+        if name not in web_outcomes:
+            continue
+        outcome = web_outcomes[name] or web_finalizer_outcome(api, item)
+        # Successful Finalize proves a final exists. A pending-only advertisement
+        # at this point is stale, so use the existing transient allocation retry.
+        require(outcome != "success", "Terminal reservation settlement is uncertain")
+        if outcome is not None:
+            failed_web.append(item["source"])
+    # A failed publication owes a release, even at a successor with zero new Web
+    # changes. Build that successor with its current publication policy.
+    if failed_web and "web" not in busy:
+        final_sources = {tag["target"] for tag in finals if tag["receipt"]["identity"]["component"] == "web"}
+        if any(source not in final_sources for source in failed_web):
+            changes = include_web_head(api, changes, history.head)
+            newest[DEPLOYABLES["web"]] = history.head
     latest = {}
     for tag in sorted(finals, key=lambda tag: history.position(tag["target"])):
         receipt = tag["receipt"]
         latest[receipt["identity"]["component"]] = receipt
-    verified = proven_components(proofs or {}, latest, history)
-    current_event = queue.get("event_source") == queue["head"] == history.head
+    # A deployment can finish while this run is waiting for its allocator or
+    # reading Git inventory. Check outcomes only for finals this pass can resume.
+    recoverable = any(component not in busy and newest.get(DEPLOYABLES[component]) == receipt["source"]
+                      for component, receipt in latest.items())
+    verified = proven_components(read_proofs(), latest, history) if recoverable else set()
     actions, needed_prs = [], {}
     for change in changes:
         source, tree, deployables = (change[key] for key in ("source", "tree", "deployables"))
@@ -265,6 +337,10 @@ def allocate_queue(queue, api, reservations, run_id, attempt, *, proofs=None, ma
         published = [tag["receipt"] for tag in finals if tag["target"] == source]
         for component, name in DEPLOYABLES.items():
             if name not in deployables or source != newest[name] or component in busy:
+                continue
+            # Keep the retired source in newest to prevent an implicit fallback
+            # to its predecessor. An eligible successor may release normally.
+            if source_is_retired(component, source):
                 continue
             stored = [item for item in pending if item["component"] == component]
             stored += [tag["receipt"]["identity"] for tag in finals
@@ -311,6 +387,20 @@ def allocate_queue(queue, api, reservations, run_id, attempt, *, proofs=None, ma
                for key in DEPLOYABLES if any(job["component"] == key for job in jobs)]
     mark("all", "planned")
     return {"include": grouped}
+
+
+def include_web_head(api, changes, head):
+    rows = {row["source"]: row for row in changes}
+    if head in rows:
+        row = rows[head]
+        rows[head] = dict(row, deployables=sorted({*row["deployables"], DEPLOYABLES["web"]}))
+    else:
+        commit = api.request("git/commits/" + head)
+        tree = commit.get("tree", {}).get("sha") if isinstance(commit, dict) and isinstance(commit.get("tree"), dict) else None
+        require(isinstance(commit, dict) and commit.get("sha") == head and matches(r"[0-9a-f]{40}", tree),
+                "Release change identity is invalid")
+        rows[head] = {"source": head, "tree": tree, "deployables": [DEPLOYABLES["web"]]}
+    return list(rows.values())
 
 
 def main(argv=()):
@@ -365,7 +455,8 @@ def allocate_current(queue, env, io, mark):
     if queue["event_source"] != queue["head"]:
         mark("all", "stale-source")
         return {"include": []}
-    proofs = json.loads(env.get("CD_CONTROLLER_PROOFS") or "{}")
+    def read_proofs():
+        return available_proofs(env.get("GH_TOKEN"), env["CD_STAGING_ENVIRONMENT"])
     api = GitHub(env.get("GH_TOKEN"), io)
     while True:
         io.remaining()
@@ -375,7 +466,7 @@ def allocate_current(queue, env, io, mark):
             return {"include": []}
         matrix = allocate_queue(queue, SnapshotAPI(api, reservations), reservations,
                                 int(env["GITHUB_RUN_ID"]), int(env["GITHUB_RUN_ATTEMPT"]),
-                                proofs=proofs, mark=mark)
+                                read_proofs=read_proofs, mark=mark)
         try:
             reservations.commit()
         except AllocationConflict:

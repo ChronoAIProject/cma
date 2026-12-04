@@ -19,6 +19,9 @@ use std::{
 #[path = "indexed_tests/fixtures.rs"]
 mod fixtures;
 use fixtures::*;
+#[path = "indexed_tests/bound_fixture.rs"]
+mod bound_fixture;
+use bound_fixture::*;
 #[path = "indexed_tests/authority.rs"]
 mod authority;
 #[path = "indexed_tests/large_history.rs"]
@@ -43,3 +46,8 @@ mod legacy_bounds;
 
 #[path = "indexed_tests/shared.rs"]
 mod shared;
+
+#[path = "indexed_tests/combined_observation.rs"]
+mod combined_observation;
+#[path = "indexed_tests/observation_recovery.rs"]
+mod observation_recovery;

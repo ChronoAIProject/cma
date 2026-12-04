@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import {
   ackDelayHint,
   ackDelayMessage,
@@ -6,6 +7,7 @@ import {
 } from './replyValidation';
 import { useRelayCapabilities } from '../RelayCapabilities';
 import { Button } from '../../ui/Button';
+import { recoverFocus } from '../../ui/plate';
 import { AdmissionFields } from './AdmissionFields';
 import { Choice, NumberField, Section, StringList, TextField, Toggle } from './Fields';
 import {
@@ -16,9 +18,12 @@ import {
   sinkTypeUsedBy,
 } from './authoringRules';
 import { object, optional, records, strings, text, type Fields } from './model';
+import { useHmacReferenceErrors } from './HmacCredentialsScope';
 const customPartitionKeys = partitionKeys.filter((option) =>
   ['fixed', 'event_subject', 'per_event'].includes(option.value),
 );
+export const channelNameRequired = 'Enter a channel name.';
+
 export function ChannelPolicyFields({
   value,
   onChange,
@@ -33,12 +38,23 @@ export function ChannelPolicyFields({
   retainedAckDelay?: unknown;
 }) {
   const discovery = useRelayCapabilities();
+  const hmacErrors = useHmacReferenceErrors();
+  const removeButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const removedDestination = useRef<number | undefined>(undefined);
+  const name = text(value.name);
   const nativeLark = records(value.sources).some((source) => source.type === 'native_lark');
   const threadWritesDisabled = discovery.authoring?.thread_contract_writes_enabled === false;
   const partition = object(value.partition),
     reply = object(value.reply),
     sinks = records(reply.sinks),
     thread = object(reply.thread_contract);
+  useLayoutEffect(() => {
+    const index = removedDestination.current;
+    if (index === undefined) return;
+    removedDestination.current = undefined;
+    recoverFocus(removeButtons.current[Math.max(0, index - 1)] ?? addButton.current);
+  });
   const set = (key: string, next: unknown) => onChange(optional(value, key, next));
   const setReply = (key: string, next: unknown) => set('reply', optional(reply, key, next));
   return (
@@ -49,9 +65,11 @@ export function ChannelPolicyFields({
           description="Give the channel a recognizable name and review its shared connection."
         >
           <TextField
+            path="/name"
             label="Channel name"
-            value={value.name}
+            value={name}
             onChange={(v) => set('name', v)}
+            validationMessage={name && !name.trim() ? channelNameRequired : undefined}
             required
           />
           {!hideConnection ? (
@@ -195,7 +213,10 @@ export function ChannelPolicyFields({
                       required
                     />
                     <TextField
+                      path={`/reply/sinks/${index}/hmac_key_id`}
                       label={`Destination ${index + 1} HMAC key ID`}
+                      hint="Use the exact key ID from your HMAC credentials."
+                      validationMessage={hmacErrors?.get(`/reply/sinks/${index}/hmac_key_id`)}
                       value={sink.hmac_key_id}
                       onChange={(hmac_key_id) =>
                         setReply(
@@ -208,18 +229,23 @@ export function ChannelPolicyFields({
                   </>
                 ) : null}
                 <Button
-                  onClick={() =>
+                  ref={(element) => {
+                    removeButtons.current[index] = element;
+                  }}
+                  onClick={() => {
+                    removedDestination.current = index;
                     setReply(
                       'sinks',
                       sinks.filter((_, i) => i !== index),
-                    )
-                  }
+                    );
+                  }}
                 >
                   Remove destination {index + 1}
                 </Button>
               </Section>
             ))}
             <Button
+              ref={addButton}
               disabled={sinks.length >= 3}
               onClick={() => setReply('sinks', [...sinks, nextSink(sinks)])}
             >

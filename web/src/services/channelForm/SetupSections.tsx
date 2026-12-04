@@ -4,7 +4,6 @@ import { ChannelPolicyFields } from './ChannelPolicyFields';
 import { Section } from './Fields';
 import { SourceAdmissionFields } from './SourceAdmissionFields';
 import { ValidationScope } from './ValidationPath';
-import { repliesToOrigin } from './authoringRules';
 import { object, records, strings, text, type Fields } from './model';
 
 export function SetupSection({
@@ -42,6 +41,7 @@ export function SetupPolicy({
     >
       {value.connection_ref !== undefined ? (
         <AdmissionFields
+          restrictNewScope={false}
           path="/connection_admission"
           label="Connection admission"
           value={value.connection_admission}
@@ -53,6 +53,7 @@ export function SetupPolicy({
             <Section key={index} title={`Producer ${index + 1} access`}>
               <ValidationScope value={`/sources/${index}`}>
                 <SourceAdmissionFields
+                  restrictNewScope={false}
                   value={source}
                   onChange={(next) =>
                     onChange({
@@ -84,7 +85,7 @@ export function SetupReview({ value }: { value: Fields }) {
       <dl className="channel-inspector__facts">
         <div>
           <dt>Channel</dt>
-          <dd>{text(value.name) || 'Name required'}</dd>
+          <dd>{text(value.name).trim() || 'Name required'}</dd>
         </div>
         <div>
           <dt>Connection</dt>
@@ -121,9 +122,7 @@ export function SetupReview({ value }: { value: Fields }) {
               ? 'Explicit reply tool calls only'
               : records(reply.sinks).length > 0
                 ? 'Final answers sent automatically'
-                : repliesToOrigin(value)
-                  ? 'Final answers sent automatically to the original conversation'
-                  : 'Final answers have no reply destination. Add one or turn off automatic answers.'}
+                : 'Final answers have no reply destination. Add one or turn off automatic answers.'}
           </dd>
         </div>
       </dl>

@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
 
 export interface SliderStop<Value extends string> {
@@ -84,7 +85,7 @@ export function EffortSlider<Value extends string>({
       onPointerDown={(event) => {
         if (disabled || event.button !== 0) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        event.currentTarget.focus({ preventScroll: true });
+        focusTarget(event.currentTarget, { preventScroll: true });
         fromPointer(event);
       }}
       onPointerMove={(event) => {

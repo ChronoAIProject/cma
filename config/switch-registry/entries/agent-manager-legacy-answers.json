@@ -1,0 +1,25 @@
+{
+  "entries": [
+    {
+      "id": "agent_manager:CHRONO_AGENT_LEGACY_ANSWER_PROOFS_ENABLED",
+      "key": "CHRONO_AGENT_LEGACY_ANSWER_PROOFS_ENABLED",
+      "service": "agent_manager",
+      "kind": "bool",
+      "default": {"literal": false},
+      "definition": {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"},
+      "read_sites": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [4836],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "rust", "default_sources": ["am-flag"], "boundary": "read"},
+      "status": "active"
+    }
+  ]
+}

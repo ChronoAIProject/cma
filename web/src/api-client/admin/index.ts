@@ -1,18 +1,20 @@
+import { readEffectiveConfig, type EffectiveConfigService } from './effective-config.js';
+export type * from './effective-config.js';
+import { autoPausePreview, pauseIdleNow, pauseIdleNowRequest } from './auto-pause.js';
+export type { AutoPausePreview, PauseIdleNow } from './auto-pause.js';
 import {
   pendingHomesReconciliation,
   reconcilePendingHomesRequest,
   type ReconcilePendingHomesRequest,
 } from './pending-homes.js';
 export type * from './pending-homes.js';
-import {
-  warmPoolList,
-  warmPoolView,
-  validateWarmPoolTarget,
-  type ConfigureWarmPoolBody,
-  type ResizeWarmPoolBody,
-} from './warm-pools.js';
+import * as warmPools from './warm-pools.js';
 export type * from './warm-pools.js';
 import type { ResolvedConfig } from '../config.js';
+import { bindingHoldOverview } from './binding-holds.js';
+import * as runtimeMigration from './runtime-migration.js';
+export type * from './runtime-migration.js';
+export type * from './binding-holds.js';
 import { platformSpend, spendObservationRequest, type SpendObservationRequest } from './spend.js';
 import {
   admissionCeilingsState,
@@ -23,7 +25,7 @@ import {
   changeAdmissionRequest,
   type ChangeAdmissionRequest,
 } from './admission.js';
-import { ProtocolError, ValidationError } from '../errors.js';
+import { ApiError, ProtocolError, ValidationError } from '../errors.js';
 import type { OperationOptions } from '../http.js';
 import { sandboxEvent } from '../instances/events.js';
 import { sandbox, type SandboxStatus } from '../instances/types.js';
@@ -48,9 +50,9 @@ import {
   integer,
   nullable,
   object,
-  optional,
   text,
   type Output,
+  type Parser,
 } from '../schema.js';
 import {
   patchSettingsRequest,
@@ -63,6 +65,8 @@ import {
 } from './settings.js';
 import {
   activityAction,
+  activityChannel,
+  activityPage,
   activityRecord,
   activitySummary,
   adminPage,
@@ -71,6 +75,8 @@ import {
   adminSandboxDetail,
   adminSandboxSummary,
   type ActivityAction,
+  type ActivityChannel,
+  type ActivityResult,
 } from './types.js';
 
 export type * from './types.js';
@@ -93,28 +99,13 @@ export interface AdminProfileListOptions extends PageOptions {
 export interface ActivityListOptions extends PageOptions {
   readonly actor?: string;
   readonly action?: ActivityAction;
+  readonly channel?: ActivityChannel;
+  readonly result?: ActivityResult;
+  readonly recordedFrom?: string;
+  readonly recordedBefore?: string;
+  readonly excludeSuccessfulReads?: boolean;
 }
 
-const autoPauseBatch = {
-  failed: optional(integer),
-  next: optional(nullable(text)),
-  enabled: optional(boolean),
-  policy_revision: optional(integer),
-};
-const autoPausePreview = object({ candidates: integer, ...autoPauseBatch });
-export type AutoPausePreview = Output<typeof autoPausePreview>;
-const pauseIdleNowRequest = object({
-  confirmed: boolean,
-  cursor: optional(text),
-  limit: optional(integer),
-});
-const pauseIdleNow = object({
-  scheduled: integer,
-  already_satisfied: integer,
-  skipped: integer,
-  ...autoPauseBatch,
-});
-export type PauseIdleNow = Output<typeof pauseIdleNow>;
 const setSandboxAlwaysOnRequest = object({ always_on: boolean, expected_revision: integer });
 export type SetSandboxAlwaysOnRequest = Output<typeof setSandboxAlwaysOnRequest>;
 
@@ -144,41 +135,35 @@ function bound(options: { readonly limit?: number; readonly cursor?: string }) {
 export class Administration {
   constructor(readonly config: ResolvedConfig) {}
 
-  listWarmPools(options: OperationOptions = {}) {
-    return read(this.config, '/api/v1/admin/warm-pools', warmPoolList, options);
+  readEffectiveConfig(service: EffectiveConfigService, options: OperationOptions = {}) {
+    return readEffectiveConfig(this.config, service, options);
   }
-  configureWarmPool(
-    body: ConfigureWarmPoolBody,
-    options: OperationOptions & { readonly idempotencyKey: string },
-  ) {
-    validateWarmPoolTarget(body);
-    if (
-      !options.idempotencyKey ||
-      options.idempotencyKey.length > 128 ||
-      !/^[\x21-\x7e]+$/.test(options.idempotencyKey)
-    )
-      throw new ValidationError('a valid Idempotency-Key is required');
-    return read(this.config, '/api/v1/admin/warm-pools', warmPoolView, {
+
+  bindingHolds(options: OperationOptions = {}) {
+    return read(this.config, '/api/v1/admin/runtime-binding-holds', bindingHoldOverview, {
       ...options,
-      method: 'POST',
-      expectedStatus: 202,
-      body,
-      headers: { 'Idempotency-Key': options.idempotencyKey },
+      cache: 'no-store',
     });
   }
-  resizeWarmPool(id: string, body: ResizeWarmPoolBody, options: OperationOptions = {}) {
-    validateWarmPoolTarget(body);
-    return read(
-      this.config,
-      `/api/v1/admin/warm-pools/${segment(id)}`,
-      identity(warmPoolView, id),
-      {
-        ...options,
-        method: 'PUT',
-        expectedStatus: 202,
-        body,
-      },
-    );
+
+  listWarmPools(options: OperationOptions = {}) {
+    return warmPools.listWarmPools(this.config, options);
+  }
+  configureWarmPool(
+    body: warmPools.ConfigureWarmPoolBody,
+    options: OperationOptions & { readonly idempotencyKey: string },
+  ) {
+    return warmPools.configureWarmPool(this.config, body, options);
+  }
+  resizeWarmPool(id: string, body: warmPools.ResizeWarmPoolBody, options: OperationOptions = {}) {
+    return warmPools.resizeWarmPool(this.config, id, body, options);
+  }
+  reconcileWarmPool(
+    id: string,
+    body: warmPools.ReconcileWarmPoolBody,
+    options: OperationOptions = {},
+  ) {
+    return warmPools.reconcileWarmPool(this.config, id, body, options);
   }
   listSandboxes(options: AdminSandboxListOptions = {}) {
     bound(options);
@@ -255,6 +240,18 @@ export class Administration {
       },
     );
   }
+  runtimeActivity(id: string, options: OperationOptions = {}) {
+    return runtimeMigration.readRuntimeActivity(this.config, id, options);
+  }
+
+  migrateSandboxRuntime(
+    id: string,
+    body: runtimeMigration.CustomRuntimeMigrationRequest,
+    options: OperationOptions = {},
+  ) {
+    return runtimeMigration.requestRuntimeMigration(this.config, id, body, options);
+  }
+
   listProfiles(options: AdminProfileListOptions = {}) {
     bound(options);
     return read(
@@ -409,35 +406,59 @@ export class Administration {
   readRuntimeInventory(options: OperationOptions = {}) {
     return read(this.config, '/api/v1/admin/runtime-inventory', runtimeInventory, options);
   }
-  /** Table fields only; use listActivity for the complete retained audit details. */
-  listActivitySummary(options: ActivityListOptions = {}) {
-    bound(options);
-    if (options.action !== undefined) input(activityAction, options.action);
+  searchActivityActors(textQuery: string, options: OperationOptions = {}) {
     return read(
       this.config,
-      query('/api/v1/admin/activity', {
-        view: 'summary',
-        actor: options.actor,
-        action: options.action,
-        cursor: options.cursor,
-        limit: options.limit,
-      }),
-      adminPage(activitySummary),
+      query('/api/v1/admin/activity/actors', { q: textQuery }),
+      array(object({ subject: text, display_name: nullable(text) })),
       options,
     );
   }
+  /** Table fields only; use listActivity for the complete retained audit details. */
+  listActivitySummary(options: ActivityListOptions = {}) {
+    const request = (excludeSuccessfulReads: boolean) =>
+      this.activityPage(activitySummary, options, excludeSuccessfulReads, 'summary');
+    if (options.excludeSuccessfulReads !== true) return request(false);
+    return request(true).catch((error: unknown) => {
+      // Older Agent Managers reject unknown query options during a mixed rollout.
+      if (
+        error instanceof ApiError &&
+        error.status === 400 &&
+        error.code === 'invalid_admin_request' &&
+        !options.signal?.aborted
+      ) {
+        return request(false);
+      }
+      throw error;
+    });
+  }
   listActivity(options: ActivityListOptions = {}) {
+    return this.activityPage(activityRecord, options, options.excludeSuccessfulReads === true);
+  }
+  private activityPage<T>(
+    item: Parser<T>,
+    options: ActivityListOptions,
+    excludeSuccessfulReads: boolean,
+    view?: 'summary',
+  ) {
     bound(options);
     if (options.action !== undefined) input(activityAction, options.action);
+    if (options.channel !== undefined) input(activityChannel, options.channel);
     return read(
       this.config,
       query('/api/v1/admin/activity', {
+        view,
         actor: options.actor,
         action: options.action,
+        channel: options.channel,
+        result: options.result,
+        recorded_from: options.recordedFrom,
+        recorded_before: options.recordedBefore,
+        exclude_successful_reads: excludeSuccessfulReads ? 'true' : undefined,
         cursor: options.cursor,
         limit: options.limit,
       }),
-      adminPage(activityRecord),
+      activityPage(item),
       options,
     );
   }

@@ -1,9 +1,12 @@
-import { lazy, Suspense, useState } from 'react';
+import { AsyncStatus } from './ui/AsyncStatus';
+import { Suspense, useContext, useState } from 'react';
 import { useCmaClient, useCreationClient, useProfileViewsClient } from './api/context';
 import type { User } from './auth/types';
-import type { BotRoute } from './bots/BotPage';
-import type { AppRoute } from './routing/routes';
+import { lazyRoute } from './routing/lazyRoute';
+import type { AppRoute, BotRoute } from './routing/routes';
 import type { CmaWebClient } from './api/client';
+import { UnavailableView } from './ConsoleViews';
+import { QueryIdentity } from './data/queryIdentity';
 
 export function canManageBots(user: User, client: CmaWebClient): boolean {
   return (
@@ -11,12 +14,9 @@ export function canManageBots(user: User, client: CmaWebClient): boolean {
   );
 }
 
-const BotPage = lazy(() =>
+const BotPage = lazyRoute(() =>
   import('./bots/BotPage').then((module) => ({ default: module.BotPage })),
 );
-export function isBotRoute(route: AppRoute): route is BotRoute {
-  return ['bots', 'bot', 'bot_new'].includes(route.kind);
-}
 export function BotManagement({
   user,
   route,
@@ -29,6 +29,7 @@ export function BotManagement({
   const client = useCmaClient();
   const profiles = useCreationClient();
   const profileViews = useProfileViewsClient();
+  const { epoch } = useContext(QueryIdentity);
   const [scope, setScope] = useState({ client, viewer: user.id, generation: 0 });
   if (scope.client !== client || scope.viewer !== user.id)
     setScope({ client, viewer: user.id, generation: scope.generation + 1 });
@@ -38,21 +39,20 @@ export function BotManagement({
     client.botViews === undefined
   )
     return (
-      <section className="console__empty">
-        <h1>Bot management unavailable</h1>
-        <p>Your account needs permission to manage its Bots.</p>
-      </section>
+      <UnavailableView
+        title="Bot management unavailable"
+        reason="Ask your CMA administrator if you need access to manage Bots."
+      />
     );
+  const loading = (
+    <AsyncStatus as="section" live="polite" className="console__empty">
+      Loading Bots
+    </AsyncStatus>
+  );
   return (
-    <Suspense
-      fallback={
-        <section className="console__empty" role="status">
-          Loading Bots
-        </section>
-      }
-    >
+    <Suspense fallback={loading}>
       <BotPage
-        key={scope.generation}
+        key={JSON.stringify([epoch, scope.generation])}
         client={client.botViews}
         viewer={user.id}
         viewerLabel={user.email ?? user.displayName ?? user.handle}

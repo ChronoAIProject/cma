@@ -1,11 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { useMemo, useRef, useState } from 'react';
+import { useAgentAccessDecision } from '../data/agentAuxiliary/accessDecision';
 import { Alert } from '../ui/Alert';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
+import { GitHubConnectionCard } from '../connections/GithubConnectionCard';
+import { canSelectGitHubGrant } from '../connections/githubConnectionPresenter';
+import { useGithubConnectionReport } from '../connections/useGithubConnectionReport';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { ScopePicker } from './ScopePicker';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
-import { accessRequests, validAccessServices, type AgentAccessRequest } from './accessRequests';
+import {
+  AgentAccessError,
+  validAccessServices,
+  type AgentAccessRequest,
+  type GithubConnectionApproval,
+} from './accessRequests';
 import { loadAccessDecision, saveAccessDecision } from './accessDecisionStorage';
 import type { SandboxStatus } from '../api/types';
 import { useScopeConnections } from './scopeConnections';
@@ -95,29 +105,68 @@ function AccessRequestDialog({
   const [services, setServices] = useState<readonly string[]>(
     intent?.services ?? [...new Set([...REQUIRED_AGENT_SCOPES, ...granted, ...request.services])],
   );
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
-  const active = useRef<AbortController | undefined>(undefined);
+  const active = useRef(false);
+  const decision = useAgentAccessDecision();
+  const pending = decision.isPending;
   const [connected, setConnected] = useState(false);
   const [preparingConnections, setPreparingConnections] = useState(false);
+  const [showGitHubConnections, setShowGitHubConnections] = useState(false);
+  const [selection, setSelection] = useState<GithubConnectionApproval>();
+  const approval = request.github_approval;
+  const [approvedGithubId, setApprovedGithubId] = useState<string>();
+  const decisionGithubId = intent?.githubConnection?.user_service_id;
+  const applying = request.status === 'connecting' || request.status === 'applying';
+  const pendingGithubId = applying ? approvedGithubId : undefined;
+  const [refusedBinding, setRefusedBinding] = useState<GithubConnectionApproval>();
+  const awaitingCurrentBinding =
+    refusedBinding !== undefined &&
+    (!approval ||
+      (refusedBinding.sandbox_id === approval.sandbox_id &&
+        refusedBinding.scope_revision === approval.scope_revision &&
+        refusedBinding.credential_generation === approval.credential_generation));
+  const githubInventoryTarget = useMemo(
+    () => ({ type: 'agent_service_access' as const, id: request.agent_id, services }),
+    [request.agent_id, services],
+  );
+  const githubReport = useGithubConnectionReport(
+    approval || pendingGithubId || decisionGithubId ? owner : undefined,
+    githubInventoryTarget,
+  );
+  const selectedGithub =
+    !awaitingCurrentBinding &&
+    selection &&
+    approval &&
+    selection.sandbox_id === approval.sandbox_id &&
+    selection.scope_revision === approval.scope_revision &&
+    selection.credential_generation === approval.credential_generation &&
+    canSelectGitHubGrant(githubReport.report, selection.user_service_id)
+      ? selection
+      : undefined;
   const preflight = useScopeConnections(
     request.agent_id,
     owner,
-    services,
+    approval ? services.filter((service) => service !== 'api-github') : services,
     request.status === 'pending' && !intent,
   );
   const connectionTargetId =
     request.status === 'connecting' || request.status === 'applying'
       ? request.connection?.target.id
       : undefined;
-  useEffect(() => () => active.current?.abort(), []);
   const decide = async (action: 'approve' | 'deny') => {
-    if (active.current || saved.error || (action === 'approve' && !intent && !preflight.ready))
+    if (
+      active.current ||
+      saved.error ||
+      (action === 'approve' &&
+        !intent &&
+        (awaitingCurrentBinding || !preflight.ready || (approval && !selectedGithub)))
+    )
       return;
     const selected = intent ?? {
       key: crypto.randomUUID(),
       action,
       services: action === 'approve' ? services : [],
+      githubConnection: action === 'approve' ? selectedGithub : undefined,
     };
     if (selected.action === 'approve' && !validAccessServices(selected.services)) {
       setError('Choose up to 32 services. Existing Sandbox access must remain included.');
@@ -132,36 +181,56 @@ function AccessRequestDialog({
       );
       return;
     }
-    const abort = new AbortController();
-    active.current = abort;
-    setPending(true);
+    active.current = true;
     setError(undefined);
     try {
-      const value = await accessRequests.decide(
-        request.agent_id,
-        request.id,
-        selected.action,
+      const value = await decision.run(
+        {
+          agentId: request.agent_id,
+          requestId: request.id,
+          action: selected.action,
+          services: selected.services,
+          githubConnection: selected.githubConnection,
+        },
         selected.key,
-        selected.services,
-        abort.signal,
       );
-      if (!abort.signal.aborted) {
-        saveAccessDecision(owner, request.agent_id, request.id);
-        setSaved({});
-        if (selected.action === 'approve' && preflight.ready) setConnected(true);
-        onUpdate(value);
-        onRefresh();
-      }
+      saveAccessDecision(owner, request.agent_id, request.id);
+      setSaved({});
+      setApprovedGithubId(selected.githubConnection?.user_service_id);
+      if (selected.githubConnection) githubReport.refresh();
+      if (selected.action === 'approve' && preflight.ready) setConnected(true);
+      onUpdate(value);
+      onRefresh();
     } catch (cause) {
-      if (!abort.signal.aborted)
+      if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
+        if (cause instanceof AgentAccessError && cause.status === 409) {
+          if (cause.code === 'agent_access_stale_github_approval' && selected.githubConnection) {
+            // The transaction refused before saving the decision. Unlock only
+            // this exact intent, and require a fresh choice on current context.
+            try {
+              saveAccessDecision(owner, request.agent_id, request.id);
+              setSaved({});
+              setSelection(undefined);
+              setRefusedBinding(selected.githubConnection);
+            } catch {
+              setError(
+                'The saved decision could not be cleared. Restore browser session storage before retrying.',
+              );
+              return;
+            }
+          }
+          // A generic conflict may represent a different committed decision.
+          // Keep its exact retry intent while refreshing the durable request.
+          onRefresh();
+        }
         setError(
           cause instanceof Error
             ? cause.message
             : 'The decision could not be confirmed. Retry the same request.',
         );
+      }
     } finally {
-      active.current = undefined;
-      if (!abort.signal.aborted) setPending(false);
+      active.current = false;
     }
   };
   if (preparingConnections)
@@ -209,7 +278,14 @@ function AccessRequestDialog({
             </Button>
             <Button
               variant="primary"
-              disabled={pending || !!saved.error || (!intent && !preflight.ready)}
+              disabled={
+                pending ||
+                !!saved.error ||
+                (!intent &&
+                  (awaitingCurrentBinding ||
+                    !preflight.ready ||
+                    (approval !== undefined && !selectedGithub)))
+              }
               onClick={() => void decide('approve')}
             >
               {pending ? 'Saving decision…' : intent ? 'Retry access decision' : 'Approve'}
@@ -226,10 +302,84 @@ function AccessRequestDialog({
         Approving updates service access without restarting this Sandbox or interrupting its Agents.
         If the Sandbox is already paused, the request waits until you resume it.
       </p>
+      {request.services.includes('api-github') ? (
+        <>
+          {approval ? (
+            <>
+              <p>
+                Use this GitHub connection for all Agents sharing access in Sandbox{' '}
+                {approval.sandbox_name}.
+              </p>
+              {approval.other_agents.length > 0 ? (
+                <>
+                  <p>Other Agents sharing this credential</p>
+                  <ul>
+                    {approval.other_agents.map((id) => (
+                      <li key={id}>{id}</li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+            </>
+          ) : request.status === 'pending' ? (
+            <p>
+              Approving GitHub service access does not change the selected connection or add GitHub
+              permissions.
+            </p>
+          ) : null}
+          {owner && (approval || pendingGithubId || decisionGithubId) ? (
+            <GitHubConnectionCard
+              owner={owner}
+              target={githubInventoryTarget}
+              connectionReport={githubReport}
+              currentId={approval?.current_user_service_id ?? null}
+              decision={
+                pendingGithubId
+                  ? { kind: 'applying', id: pendingGithubId }
+                  : decisionGithubId
+                    ? { kind: 'confirming', id: decisionGithubId }
+                    : undefined
+              }
+              selection={
+                approval && request.status === 'pending'
+                  ? {
+                      id: intent ? undefined : selectedGithub?.user_service_id,
+                      disabled: pending || !!intent || !!saved.error || awaitingCurrentBinding,
+                      onRefresh: () => setSelection(undefined),
+                      onSelect: (id) =>
+                        setSelection({
+                          sandbox_id: approval.sandbox_id,
+                          user_service_id: id,
+                          scope_revision: approval.scope_revision,
+                          credential_generation: approval.credential_generation,
+                        }),
+                    }
+                  : undefined
+              }
+            />
+          ) : owner && services.includes('api-github') ? (
+            <>
+              <Button
+                size="sm"
+                aria-expanded={showGitHubConnections}
+                onClick={() => setShowGitHubConnections((show) => !show)}
+              >
+                {showGitHubConnections ? 'Hide GitHub connections' : 'Manage GitHub connections'}
+              </Button>
+              {showGitHubConnections ? (
+                <GitHubConnectionCard owner={owner} target={preflight.target} currentId={null} />
+              ) : null}
+            </>
+          ) : null}
+        </>
+      ) : null}
       {request.status === 'pending' ? (
         <ScopePicker
           value={services}
-          onChange={setServices}
+          onChange={(value) => {
+            setSelection(undefined);
+            setServices(value);
+          }}
           fixed={granted}
           requested={request.services}
           disabled={pending || !!intent || !!saved.error}
@@ -242,13 +392,13 @@ function AccessRequestDialog({
         </ul>
       )}
       {request.status === 'connecting' || request.status === 'applying' ? (
-        <p role="status">
+        <AsyncStatus as="p" live="polite">
           {sandboxStatus === 'paused'
             ? 'The Sandbox is paused. Your approval is saved; CMA will notify the Agent after the Sandbox is running and the updated key is verified.'
             : sandboxStatus === 'pausing'
               ? 'Waiting for the Sandbox to finish pausing before continuing the access update.'
               : 'Verifying the updated Agent key in the runtime. The original Agent will be notified automatically after verification.'}
-        </p>
+        </AsyncStatus>
       ) : null}
       {request.status === 'failed' ? (
         <p role="alert">
@@ -261,7 +411,11 @@ function AccessRequestDialog({
       {connectionTargetId && connected && request.connection ? (
         <Button onClick={() => setConnected(false)}>Review service connections</Button>
       ) : null}
-      {preflight.checking ? <p role="status">Checking service connections…</p> : null}
+      {preflight.checking ? (
+        <AsyncStatus as="p" live="polite">
+          Checking service connections…
+        </AsyncStatus>
+      ) : null}
       {preflight.needsConnection ? (
         <>
           <p>Connect the selected services before approving access.</p>

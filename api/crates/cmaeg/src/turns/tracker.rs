@@ -49,6 +49,10 @@ impl TurnTracker {
     pub fn is_draining(&self) -> bool {
         self.draining.load(Ordering::Acquire)
     }
+    pub(crate) fn while_running<T>(&self, operation: impl FnOnce() -> T) -> Option<T> {
+        let _gate = self.gate.lock().unwrap();
+        (!self.is_draining()).then(operation)
+    }
     pub fn len(&self) -> usize {
         self.active.len()
     }

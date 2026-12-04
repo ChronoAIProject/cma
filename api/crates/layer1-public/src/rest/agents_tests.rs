@@ -11,6 +11,7 @@ mod lifecycle_templates;
 pub(super) mod message_feedback;
 mod models;
 mod pagination;
+mod profile_readability;
 mod settings;
 mod shared_settings;
 pub(super) mod skill_result_fixture;
@@ -18,7 +19,8 @@ mod skills;
 mod task_titles;
 pub(super) mod worktree_recovery;
 pub(crate) use conversation_fixtures::{
-    authorized_conversation_fixture, conversation_fixture, conversation_fixture_with_registry,
+    authorized_conversation_fixture, conversation_fixture,
+    conversation_fixture_with_context_defaults, conversation_fixture_with_registry,
 };
 
 use async_trait::async_trait;
@@ -473,6 +475,7 @@ pub(crate) fn seeded_agent(
         capabilities: agent_capabilities(),
         status,
         conversation: ConversationState {
+            turn_timeout: None,
             preferences: Default::default(),
             managed_guidance_revision: 0,
             observations: Default::default(),

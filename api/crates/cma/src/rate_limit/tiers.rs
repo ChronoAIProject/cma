@@ -12,6 +12,7 @@ pub(super) enum RequestTier {
     Create,
     Input,
     Control,
+    Recovery,
 }
 
 impl RequestTier {
@@ -22,6 +23,7 @@ impl RequestTier {
             Self::Create => "create",
             Self::Input => "input",
             Self::Control => "control",
+            Self::Recovery => "recovery",
         }
     }
 }
@@ -40,10 +42,23 @@ pub(super) fn request_tier(
     {
         return RequestTier::Health;
     }
-    if request.method() != Method::POST
+    if controls
+        && matched_path.is_some()
+        && request
+            .extensions()
+            .get::<layer1_public::AuthenticatedSubject>()
+            .is_some()
+        && is_recovery_lookup(request.method(), path)
+    {
+        return RequestTier::Recovery;
+    }
+    if path == layer1_public::rest::creation_outcomes::LOOKUP_PATH
+        || request.method() != Method::POST
         || matches!(
             path,
-            "/api/v1/profile-authoring/repositories/resolve" | "/auth/connections/check"
+            "/api/v1/profile-authoring/repositories/resolve"
+                | "/auth/connections/check"
+                | "/auth/connections/repository-access"
         )
     {
         return RequestTier::Default;
@@ -101,6 +116,25 @@ pub(super) fn request_tier(
     RequestTier::Create
 }
 
+fn is_recovery_lookup(method: &Method, path: &str) -> bool {
+    match *method {
+        Method::GET | Method::HEAD => matches!(
+            path,
+            "/api/v2/agents/{agent_id}/queued-inputs"
+                | "/api/v2/commands/{command_id}"
+                | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
+                | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation"
+        ),
+        Method::POST => matches!(
+            path,
+            "/api/v2/agents/{agent_id}/responses/receipt"
+                | layer1_public::rest::creation_outcomes::LOOKUP_PATH
+                | layer1_public::responses::v2::CONTROL_RECEIPT_PATH
+        ),
+        _ => false,
+    }
+}
+
 /// Routes that never require identity keep a network budget even when a
 /// browser happens to attach a cookie. Otherwise the same public operation
 /// changes buckets based on ambient credentials and can be used to exhaust a
@@ -110,7 +144,10 @@ pub(super) fn uses_client_operation_key(path: &str) -> bool {
     // users behind the same network from consuming each other's login budget.
     if matches!(
         path,
-        "/auth/connections/check" | "/auth/connections/start" | "/auth/connections/cancel"
+        "/auth/connections/check"
+            | "/auth/connections/start"
+            | "/auth/connections/cancel"
+            | "/auth/connections/repository-access"
     ) {
         return false;
     }

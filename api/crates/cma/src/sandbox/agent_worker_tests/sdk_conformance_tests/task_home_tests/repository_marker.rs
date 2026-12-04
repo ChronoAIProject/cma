@@ -1,20 +1,37 @@
 use super::repository_connection_tests::RepositoryRefusal;
 use super::*;
+use crate::agent_lifecycle::InlineAgentLifecycle;
 use crate::sandbox::worker::SandboxWorker;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::{options::ClientOptions, Client, Database};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
 async fn repository_archive_refusal_before_allocation_marker_retires_original_sandbox() {
+    run_marker_refusal(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
+async fn repository_marker_recovers_a_timed_out_initial_renewal_without_another_create() {
+    run_marker_refusal(true).await;
+}
+
+async fn run_marker_refusal(delay_initial_renewal: bool) {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("cma::agent_lifecycle=info")
+        .with_test_writer()
+        .try_init();
     super::environment::initial_task_environment(
         Some(json!({"url":"https://github.com/example/project", "ref":"proof/fixed"})),
         Some(RepositoryRefusal {
             code: "repository_archive_unavailable",
             sibling: false,
             before_marker: true,
+            delay_initial_renewal,
         }),
         false,
     )
@@ -27,14 +44,33 @@ pub(super) struct MarkerPause {
     resume: (Mutex<bool>, Condvar),
     completed: tokio::sync::Notify,
     request: Mutex<Option<i32>>,
+    delay_initial_renewal: bool,
+    renewal_delayed: AtomicBool,
 }
 
 impl MarkerPause {
+    pub(super) fn new(delay_initial_renewal: bool) -> Arc<Self> {
+        Arc::new(Self {
+            delay_initial_renewal,
+            ..Self::default()
+        })
+    }
+
     pub(super) async fn client(self: &Arc<Self>, uri: &str) -> Client {
         let mut options = ClientOptions::parse(uri).await.unwrap();
         let marker = self.clone();
         options.command_event_handler = Some(EventHandler::callback(move |event| {
             match event {
+                CommandEvent::Started(event)
+                    if marker.delay_initial_renewal
+                        && is_lease_renewal(&event.command)
+                        && !marker.renewal_delayed.swap(true, Ordering::SeqCst) =>
+                {
+                    // Cross the worker's five-second renewal deadline before
+                    // any provisioning work can run. The late Mongo write may
+                    // still renew the original token before fixture expiry.
+                    tokio::task::block_in_place(|| std::thread::sleep(Duration::from_secs(6)));
+                }
                 CommandEvent::Started(event) if is_allocation_marker(&event.command) => {
                     *marker.request.lock().unwrap() = Some(event.request_id);
                     marker.entered.notify_one();
@@ -68,6 +104,49 @@ impl MarkerPause {
         Client::with_options(options).unwrap()
     }
 
+    pub(super) async fn expire_initial_claim(
+        &self,
+        database: &Database,
+        lifecycle: &Arc<InlineAgentLifecycle>,
+        operation_id: &str,
+    ) {
+        // Discovery is paused, so the only task was spawned by the original POST.
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            lifecycle.drain_handle().join_fixture_task(),
+        )
+        .await
+        .expect("the initial worker exits after its renewal timeout");
+        assert!(self.renewal_delayed.load(Ordering::SeqCst));
+
+        let operations = MongoAgentLifecycleStore::open(database).await.unwrap();
+        assert!(!operations
+            .pending()
+            .await
+            .unwrap()
+            .iter()
+            .any(|id| id == operation_id));
+        assert!(operations.claim(operation_id).await.unwrap().is_none());
+
+        let rows = database.collection::<Document>("agent_lifecycle_operations");
+        let mut original = doc! {"_id": operation_id, "status": "running", "attempts": 1_i64};
+        let record = rows.find_one(original.clone()).await.unwrap().unwrap();
+        original.insert("lease_token", record.get_str("lease_token").unwrap());
+        // Advancing this fixture's lease preserves both claim predicates.
+        // A late renewal may update the old expiry before this write, but
+        // cannot revive the lease once the Mongo expiry is in the past.
+        let expired = rows
+            .update_one(
+                original,
+                doc! {"$set": {"lease_expires_at": mongodb::bson::DateTime::from_millis(0)}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(expired.matched_count, 1);
+        assert_eq!(expired.modified_count, 1);
+        lifecycle.resume_pending();
+    }
+
     pub(super) async fn fail_before_marker(
         &self,
         database: &Database,
@@ -83,6 +162,10 @@ impl MarkerPause {
         let operations = database.collection::<Document>("agent_lifecycle_operations");
         let query = doc! {"_id": operation_id};
         let before = operations.find_one(query.clone()).await.unwrap().unwrap();
+        if self.delay_initial_renewal {
+            assert!(self.renewal_delayed.load(Ordering::SeqCst));
+            assert_eq!(before.get_i64("attempts").unwrap(), 5);
+        }
         assert_eq!(before.get("sandbox_id"), Some(&Bson::Null));
         assert_eq!(before.get("agent_id"), Some(&Bson::Null));
 
@@ -159,6 +242,28 @@ fn is_allocation_marker(command: &Document) -> bool {
                     .and_then(|update| update.get_document("$set").ok())
                     .is_some_and(|fields| {
                         fields.get_str("sandbox_id").is_ok() && !fields.contains_key("status")
+                    })
+            })
+        })
+}
+
+fn is_lease_renewal(command: &Document) -> bool {
+    command.get_str("update").ok() == Some("agent_lifecycle_operations")
+        && command.get_array("updates").is_ok_and(|updates| {
+            updates.iter().any(|update| {
+                update
+                    .as_document()
+                    .and_then(|update| update.get_array("u").ok())
+                    .is_some_and(|pipeline| {
+                        pipeline.iter().any(|stage| {
+                            stage
+                                .as_document()
+                                .and_then(|stage| stage.get_document("$set").ok())
+                                .is_some_and(|fields| {
+                                    fields.contains_key("lease_expires_at")
+                                        && !fields.contains_key("status")
+                                })
+                        })
                     })
             })
         })

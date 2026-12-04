@@ -58,7 +58,7 @@ async fn response_admission_reads_durable_open_before_ready_publication_without_
     drop(response);
 }
 
-struct Authority(SubjectId);
+pub(super) struct Authority(pub(super) SubjectId);
 pub(super) fn context(owner: &SubjectId) -> CallerContext {
     CallerContext {
         credential_source: layer2_core::resource_access::CredentialSource::Retained,
@@ -106,6 +106,16 @@ impl OrganizationAuthority for Authority {
 }
 #[async_trait::async_trait]
 impl AgentCommandAdmissionAuthority for Authority {
+    async fn control_receipt_authority(
+        &self,
+        caller: &CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        self.command_admission_authority(caller, credential, owner)
+            .await
+    }
+
     async fn command_admission_authority(
         &self,
         caller: &CallerContext,
@@ -176,24 +186,20 @@ where
     let commands =
         AgentCommandService::new(harness.store.clone(), access.clone(), authority.clone());
     let services = services.with_commands(commands.clone());
-    let worker = AgentCommandWorker::new(
-        harness.store.clone(),
-        Arc::new(crate::commands::ResourceCommandExecution {
-            source_guard: None,
-            authority,
-            access,
-            store: harness.store.clone(),
-            operations: services.operations(),
-            context: context.clone(),
-        }),
-        worker_holder.into(),
-    )
-    .unwrap();
+    let worker = resource_command_worker(
+        harness,
+        services.operations(),
+        context.clone(),
+        authority,
+        access,
+        worker_holder,
+    );
     let mut responses = layer1_public::responses::v2::ResponsesV2State::new(
         layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
         commands,
         services.reads(),
-    );
+    )
+    .with_control_receipt_lookup(true);
     if let Some(bindings) = bindings {
         responses = responses.with_bindings(bindings);
     }
@@ -202,6 +208,45 @@ where
         .merge(services.agent_events_router(Default::default(), harness.updates.clone()))
         .merge(layer1_public::responses::v2::router(responses));
     (router, worker)
+}
+
+pub(super) fn command_worker_for_live_registry<S: FixtureStore>(
+    harness: &Harness<S>,
+    context: Arc<AgentContextService>,
+    holder: &str,
+) -> Arc<AgentCommandWorker> {
+    let authority = Arc::new(Authority(harness.workspace.owner.clone()));
+    resource_command_worker(
+        harness,
+        AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
+        context,
+        authority.clone(),
+        Arc::new(ResourceAccessService::new(harness.store.clone(), authority)),
+        holder,
+    )
+}
+
+fn resource_command_worker<S: FixtureStore>(
+    harness: &Harness<S>,
+    operations: Arc<AgentOperationService>,
+    context: Arc<AgentContextService>,
+    authority: Arc<dyn AgentCommandAuthorizer>,
+    access: Arc<ResourceAccessService>,
+    holder: &str,
+) -> Arc<AgentCommandWorker> {
+    AgentCommandWorker::new(
+        harness.store.clone(),
+        Arc::new(crate::commands::ResourceCommandExecution {
+            source_guard: None,
+            authority,
+            access,
+            store: harness.store.clone(),
+            operations,
+            context,
+        }),
+        holder.into(),
+    )
+    .unwrap()
 }
 
 #[tokio::test]

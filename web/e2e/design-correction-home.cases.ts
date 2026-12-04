@@ -1,3 +1,4 @@
+import { selectHomeTemplate } from './home-simplification.fixture';
 import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
@@ -72,7 +73,9 @@ export async function browser(page: Page, replay = false) {
     scope: 'agent_runtime',
     writable: false,
   });
-  await page.route('**/api/v1/agents/agt_contract/environment', (route) =>
+  const environmentUrl =
+    /\/api\/v1\/agents\/agt_contract\/environment(?:\?computer_recovery=true)?$/;
+  await page.route(environmentUrl, (route) =>
     route.fulfill({
       json: {
         agent_id: 'agt_contract',
@@ -411,7 +414,7 @@ export function registerDesignCorrectionHomeCases() {
           page.getByRole('heading', { name: /^Good (morning|afternoon|evening)\.$/ }),
         ).toHaveCSS('font-size', width === 1440 ? '36px' : '28px');
         await input.fill('Research a topic while retaining this independent task draft.');
-        await page.getByRole('button', { name: 'Research a topic' }).click();
+        await selectHomeTemplate(page, 'Research a topic');
         await expect(page.getByLabel('Topic', { exact: true })).toBeFocused();
         await expect(page.getByRole('button', { name: 'Start task' })).toBeDisabled();
         await page.getByRole('button', { name: 'Write a task without a template' }).click();
@@ -420,7 +423,7 @@ export function registerDesignCorrectionHomeCases() {
         await expect(input).toHaveValue(
           'Research a topic while retaining this independent task draft.',
         );
-        await page.getByRole('button', { name: 'Write a document' }).click();
+        await selectHomeTemplate(page, 'Write a document');
         await page.getByLabel('Subject', { exact: true }).fill('Keep this partial document draft');
         await page.getByRole('button', { name: 'Write a task without a template' }).click();
         await expect(keepDraft).toBeVisible();
@@ -436,9 +439,10 @@ export function registerDesignCorrectionHomeCases() {
         const trigger = page.getByRole('button', { name: /^Cloud computer/ });
         await trigger.click();
         const menu = page.getByRole('menu', { name: 'Run this task on' });
-        await expect(menu).toHaveCSS('opacity', '1');
-        await expect(menu).toHaveCSS('border-radius', '18px');
-        await expect(menu).toHaveCSS('width', width < 352 ? `${width - 32}px` : '320px');
+        const menuSurface = page.locator('.react-aria-Popover').filter({ has: menu });
+        await expect(menuSurface).toHaveCSS('opacity', '1');
+        await expect(menuSurface).toHaveCSS('border-radius', '18px');
+        await expect(menuSurface).toHaveCSS('width', width < 352 ? `${width - 32}px` : '320px');
         await expect(menu.getByRole('menuitemradio', { name: 'Cloud computer' })).toBeChecked();
         await expect(menu.getByRole('menuitemcheckbox', { name: 'Agent browser' })).toHaveCount(0);
         await page.keyboard.press('ArrowDown');
@@ -448,11 +452,12 @@ export function registerDesignCorrectionHomeCases() {
         await expect(trigger).toBeFocused();
         await page.getByRole('button', { name: 'Add git repo' }).click();
         const dialog = page.getByRole('dialog', { name: 'Add git repo' });
-        await expect(dialog).toHaveAttribute('aria-modal', 'true');
-        await expect(dialog.locator('..')).toHaveCSS('opacity', '1');
+        const overlay = page.locator('.react-aria-ModalOverlay').filter({ has: dialog });
+        await expect(page.locator('[inert] .task-home__composer')).toBeAttached();
+        await expect(overlay).toHaveCSS('opacity', '1');
         await expect(dialog).toHaveCSS('border-radius', '26px');
         await expect(dialog).toHaveCSS('width', width < 512 ? `${width - 32}px` : '480px');
-        await expect(page.locator('.modal__mask')).toHaveCSS('backdrop-filter', 'blur(8px)');
+        await expect(overlay).toHaveCSS('backdrop-filter', 'blur(8px)');
         const repo = dialog.getByLabel('GitHub repository');
         await expect(repo).toBeFocused();
         await repo.fill('owner/project.git/');
@@ -460,6 +465,7 @@ export function registerDesignCorrectionHomeCases() {
         await expect(dialog.getByRole('button', { name: 'Add repo' })).toBeDisabled();
         await dialog.getByLabel('Repository ref').fill('feature/landing');
         await expect(dialog.getByRole('button', { name: 'Add repo' })).toBeEnabled();
+        await page.mouse.move(0, 0);
         await expect(dialog.getByRole('button', { name: 'Add repo' })).toHaveCSS(
           'background-color',
           'rgb(200, 245, 66)',

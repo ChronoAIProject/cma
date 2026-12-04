@@ -60,7 +60,7 @@ it('reviews and explicitly sends four typed media attachments with exact optiona
   for (const [index, kind] of ['Image', 'File', 'Audio', 'Video'].entries()) {
     add(`https://media.example/${kind.toLowerCase()}`);
     fireEvent.click(screen.getByRole('button', { name: `Media type ${index + 1}` }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: kind }));
+    fireEvent.click(screen.getByRole('option', { name: kind }));
   }
   fireEvent.change(screen.getByLabelText('Filename 2 (optional)'), {
     target: { value: 'report.pdf' },

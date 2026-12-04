@@ -138,8 +138,7 @@ it('explains policy-disabled Screen, offers keyboard help and returns to the usa
   const view = render(<f.View />);
   expect(await screen.findByText(restriction)).toBeVisible();
   const tab = within(screen.getByRole('tabpanel'));
-  expect(tab.getAllByRole('status')).toHaveLength(1);
-  expect(tab.getByRole('status')).toHaveTextContent('Live screen is not enabled');
+  expect(tab.getByText('Live screen is not enabled')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
   fireEvent.click(tab.getByRole('button', { name: 'About Computer tools' }));
@@ -164,10 +163,7 @@ it('keeps Screen and Files explanations separate when switching tabs', async () 
   await screen.findByText(restriction);
   fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
   const tab = within(screen.getByRole('tabpanel'));
-  expect(tab.getByRole('status')).toHaveTextContent(
-    'File browsing is not available for this environment.',
-  );
-  expect(tab.getAllByRole('status')).toHaveLength(1);
+  expect(tab.getByText('File browsing is not available for this environment.')).toBeVisible();
   expect(tab.queryByText(restriction)).toBeNull();
   expect(tab.queryByText('Live screen is not enabled')).toBeNull();
   expect(tab.getByRole('button', { name: 'About Computer tools' })).toBeVisible();
@@ -196,8 +192,9 @@ it.each(['pending', 'failed', 'wrong-owner'] as const)(
   async (policyRead) => {
     const f = fixture({ policyRead });
     render(<f.View />);
-    await screen.findByText('Live screen is not enabled');
-    expect(screen.queryByText(restriction)).toBeNull();
+    const tab = within(screen.getByRole('tabpanel'));
+    expect(await tab.findByText('Live screen is not enabled')).toBeVisible();
+    expect(tab.queryByText(restriction)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
     expect(f.configure).not.toHaveBeenCalled();
@@ -226,9 +223,10 @@ it.each([{ shared: true }, { incarnation: null }])(
   async (options) => {
     const f = fixture({ ...options, policy: true });
     render(<f.View />);
-    await screen.findByText('Live screen is not enabled');
+    const tab = within(screen.getByRole('tabpanel'));
+    expect(await tab.findByText('Live screen is not enabled')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
-    expect(screen.queryByText(restriction)).toBeNull();
+    expect(tab.queryByText(restriction)).toBeNull();
     expect(f.configure).not.toHaveBeenCalled();
   },
 );
@@ -244,7 +242,7 @@ it('retires an in-flight enable request when the runtime changes and requires a 
   );
   const view = render(<f.View />);
   fireEvent.click(await screen.findByRole('button', { name: 'Enable browser' }));
-  expect(f.configure).toHaveBeenCalledOnce();
+  await waitFor(() => expect(f.configure).toHaveBeenCalledOnce());
   const originalRequest = f.configure.mock.calls[0]?.[3]?.signal;
   expect(originalRequest?.aborted).toBe(false);
   f.environment.mockResolvedValue({ ...f.value, runtime_incarnation: 'runtime-two' });
@@ -270,11 +268,18 @@ it.each(['temporarily_unavailable', 'forbidden'] as const)(
   async (state) => {
     const f = fixture({ state });
     render(<f.View />);
-    const retry = await screen.findByRole('button', { name: 'Try again' });
+    const tab = within(screen.getByRole('tabpanel'));
+    const retry = await tab.findByRole('button', { name: 'Try again' });
+    if (state === 'temporarily_unavailable') {
+      const notice = tab.getByText('Live screen is temporarily unavailable.');
+      expect(notice).toBeVisible();
+      expect(retry.closest('.agent-computer__guidance')).toContainElement(notice);
+      expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    }
     fireEvent.click(retry);
     await waitFor(() => expect(f.environment).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText(restriction)).toBeNull();
-    expect(screen.queryByText('Live screen is not enabled')).toBeNull();
+    expect(tab.queryByText(restriction)).toBeNull();
+    expect(tab.queryByText('Live screen is not enabled')).toBeNull();
     expect(f.configure).not.toHaveBeenCalled();
   },
 );

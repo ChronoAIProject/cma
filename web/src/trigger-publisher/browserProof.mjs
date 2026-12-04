@@ -108,7 +108,10 @@ try {
     if (url.origin === 'https://cma.example' && path.endsWith('/badge.svg')) {
       const theme = url.searchParams.get('theme') === 'dark' ? 'dark' : 'light';
       const body = await readFile(
-        new URL(`./badges/open_in_cma-${theme}-available.svg`, import.meta.url),
+        new URL(
+          `../../../api/crates/layer1-public/tests/fixtures/trigger-badges/open_in_cma-${theme}-available.svg`,
+          import.meta.url,
+        ),
         'utf8',
       );
       return request.respond({ contentType: 'image/svg+xml', body });

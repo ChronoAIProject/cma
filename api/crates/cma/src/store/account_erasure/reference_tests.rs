@@ -90,6 +90,80 @@ async fn document_references_are_redacted_without_changing_the_owner() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn deleted_document_audit_redacts_recipient_without_changing_deletion_revision() {
+    let db = fixture().await;
+    let original = document();
+    let tombstone = DocumentTombstone {
+        owner_hash: digest(original.metadata.owner_subject.as_bytes()),
+        request_hash: digest(b"delete"),
+        expected_revision: original.metadata.revision,
+        receipt: DocumentDeletionReceipt {
+            id: original.metadata.id.clone(),
+            revision: original.metadata.revision + 1,
+            deleted_at: AT.into(),
+        },
+    };
+    let row = crate::document_artifacts::deletion::encode(&tombstone, &original).unwrap();
+    let collection = db.collection::<Document>("cma_document_artifacts");
+    collection.insert_one(row.clone()).await.unwrap();
+    assert_eq!(
+        redact(&db, "cma_document_artifacts", &row, &subjects())
+            .await
+            .unwrap(),
+        Redaction::Updated
+    );
+    assert_eq!(
+        redact(&db, "cma_document_artifacts", &row, &subjects())
+            .await
+            .unwrap(),
+        Redaction::Conflict
+    );
+    let current = collection
+        .find_one(doc! {"_id": &original.metadata.id})
+        .await
+        .unwrap()
+        .unwrap();
+    let (retained, audit) = crate::document_artifacts::deletion::decode_audit(&current)
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained, tombstone);
+    assert_eq!(audit.metadata.revision, original.metadata.revision);
+    assert_eq!(audit.revisions[0].metadata, original.revisions[0].metadata);
+    assert_eq!(
+        audit
+            .shares
+            .iter()
+            .map(|s| s.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["other"]
+    );
+    assert_eq!(
+        audit
+            .comments
+            .iter()
+            .map(|c| c.author_subject.as_str())
+            .collect::<Vec<_>>(),
+        ["other"]
+    );
+    assert_eq!(
+        audit.receipts["comment-receipt"]
+            .outcome
+            .comment
+            .as_ref()
+            .unwrap()
+            .author_subject,
+        "deleted-account"
+    );
+    assert!(MongoDocumentStore::new(db.clone())
+        .get(&original.metadata.id)
+        .await
+        .unwrap()
+        .is_none());
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn redaction_uses_revision_cas() {
     let db = fixture().await;
     let store = MongoDocumentStore::new(db.clone());
@@ -391,5 +465,81 @@ async fn last_budget_owner_redaction_preserves_a_readable_disabled_policy() {
     );
     assert_eq!(cleaned.settings.limits, settings.limits);
     assert_eq!(cleaned.revision, 2);
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn removes_settings_attribution_for_an_actor_without_an_owner_override() {
+    use layer2_core::{
+        PlatformSettingChange, PlatformSettingChanges, PlatformSettings, PlatformSettingsStore,
+    };
+    let db = fixture().await;
+    let settings = PlatformSettings::default();
+    let entries = PlatformSettingChanges::from([
+        (
+            "agent_log_retention".into(),
+            PlatformSettingChange {
+                actor: SubjectId::new("erased"),
+                at: AT.into(),
+                revision: 1,
+            },
+        ),
+        (
+            "visitor_sandboxes".into(),
+            PlatformSettingChange {
+                actor: SubjectId::new("surviving-operator"),
+                at: AT.into(),
+                revision: 2,
+            },
+        ),
+    ]);
+    let store = crate::store::MongoPlatformSettingsStore::open(db.client(), db.name())
+        .await
+        .unwrap();
+    let first = PlatformSettingChanges::from([(
+        "agent_log_retention".into(),
+        entries["agent_log_retention"].clone(),
+    )]);
+    assert_eq!(
+        store
+            .replace_with_changes(0, &settings, &first)
+            .await
+            .unwrap()
+            .changes,
+        first
+    );
+    assert_eq!(
+        store
+            .replace_with_changes(1, &settings, &entries)
+            .await
+            .unwrap()
+            .changes,
+        entries
+    );
+    let original = row(&db, "platform_settings", "platform").await;
+    assert!(super::references::settings_mentions(&original, &subjects()));
+    assert_eq!(
+        redact(&db, "platform_settings", &original, &subjects())
+            .await
+            .unwrap(),
+        Redaction::Updated,
+    );
+    assert_eq!(
+        redact(&db, "platform_settings", &original, &subjects())
+            .await
+            .unwrap(),
+        Redaction::Conflict,
+    );
+    let cleaned = row(&db, "platform_settings", "platform").await;
+    assert!(!super::references::settings_mentions(&cleaned, &subjects()));
+    let stored = crate::store::settings::read_settings(cleaned).unwrap();
+    assert_eq!(stored.revision, 3);
+    assert_eq!(stored.settings, settings);
+    assert_eq!(stored.changes.len(), 1);
+    assert_eq!(
+        stored.changes["visitor_sandboxes"],
+        entries["visitor_sandboxes"]
+    );
     db.drop().await.unwrap();
 }

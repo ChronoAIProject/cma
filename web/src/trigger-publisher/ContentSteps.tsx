@@ -1,8 +1,11 @@
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
 import { Presence } from '../ui/Presence';
 import type { SetStateAction } from 'react';
 import type { ProfileKind, TriggerContent } from '@cma/client';
 import { Input } from '../ui/Input';
+import { FormField } from '../ui/forms/FormField';
+import { fieldState } from '../ui/forms/fieldBinding';
 import { ChoiceGroup } from '../profiles/ChoiceGroup';
 import type { PublisherProfileChoice, TriggerPublisherClient } from './client';
 import { DraftBadge } from './BadgePreview';
@@ -22,7 +25,6 @@ export function TargetStep({
   disabled,
   onChange,
   onSelect,
-  onImageResolving,
 }: {
   readonly client: TriggerPublisherClient;
   readonly value: TriggerContent;
@@ -30,18 +32,11 @@ export function TargetStep({
   readonly errors: Readonly<Record<string, string>>;
   readonly disabled: boolean;
   readonly onChange: (value: SetStateAction<TriggerContent>) => void;
-  readonly onImageResolving: (resolving: boolean) => void;
   readonly onSelect: (kind: ProfileKind, choice: PublisherProfileChoice) => void;
 }) {
   if (value.target.inline !== undefined) {
     return (
-      <InlineTargetStep
-        value={value}
-        errors={errors}
-        disabled={disabled}
-        onChange={onChange}
-        onImageResolving={onImageResolving}
-      />
+      <InlineTargetStep value={value} errors={errors} disabled={disabled} onChange={onChange} />
     );
   }
   const sandbox = profiles.sandbox;
@@ -66,9 +61,9 @@ export function TargetStep({
       ))}
       <Presence>
         {sentence === '' ? null : (
-          <p className="trigger-result" role="status">
+          <AsyncStatus as="p" live="polite" className="trigger-result">
             {sentence}
-          </p>
+          </AsyncStatus>
         )}
       </Presence>
       <TrustDisclosures profiles={profiles} />
@@ -116,9 +111,9 @@ export function ReuseStep({
           onChange={(agent) => onChange({ ...value, agent })}
         />
       </div>
-      <p className="trigger-result" role="status">
+      <AsyncStatus as="p" live="polite" className="trigger-result">
         {reuseExplanation(value)}
-      </p>
+      </AsyncStatus>
     </>
   );
 }
@@ -147,46 +142,49 @@ export function PresentationStep({
               ? 'Sign-up hint (optional)'
               : name;
         const error = errors[name === 'first_message' ? name : `presentation.${name}`];
+        const fieldId = `trigger-${name}`;
         const text = name === 'first_message' ? value.first_message : (presentation[name] ?? '');
         const change = (text: string) =>
           name === 'first_message'
             ? onChange({ ...value, first_message: text })
             : field(name, text);
         return (
-          <div key={name} className="trigger-field">
-            <label htmlFor={`trigger-${name}`}>{label}</label>
-            {name === 'title' || name === 'signup_hint' ? (
-              <Input
-                id={`trigger-${name}`}
-                value={text}
-                disabled={disabled}
-                aria-invalid={error !== undefined}
-                onChange={(event) => change(event.target.value)}
-              />
-            ) : (
-              <textarea
-                id={`trigger-${name}`}
-                rows={name === 'first_message' ? 5 : 3}
-                value={text}
-                disabled={disabled}
-                aria-invalid={error !== undefined}
-                onChange={(event) => change(event.target.value)}
-              />
-            )}
-            <Presence>
-              {error === undefined ? null : (
-                <p className="trigger-error" role="alert">
-                  {error}
-                </p>
-              )}
-            </Presence>
-          </div>
+          <FormField
+            key={name}
+            id={fieldId}
+            label={label}
+            className="trigger-field"
+            errorClassName="trigger-error"
+            announceError
+            revision={text}
+            state={fieldState(text, error)}
+          >
+            {(binding) =>
+              name === 'title' || name === 'signup_hint' ? (
+                <Input
+                  {...binding}
+                  value={text}
+                  disabled={disabled}
+                  onChange={(event) => change(event.target.value)}
+                />
+              ) : (
+                <textarea
+                  {...binding}
+                  rows={name === 'first_message' ? 5 : 3}
+                  value={text}
+                  disabled={disabled}
+                  onChange={(event) => change(event.target.value)}
+                />
+              )
+            }
+          </FormField>
         );
       })}
       <QuickMessageFields
         value={value.quick_messages ?? []}
         disabled={disabled}
         error={errors.quick_messages}
+        errors={errors}
         onChange={(quick_messages) => onChange({ ...value, quick_messages })}
       />
       <fieldset className="trigger-badge-options" disabled={disabled}>

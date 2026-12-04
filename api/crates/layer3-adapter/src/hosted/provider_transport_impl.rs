@@ -2,6 +2,18 @@ use super::*;
 
 #[async_trait::async_trait]
 impl super::super::HostedControlTransport for super::ProviderHostedControlTransport {
+    fn stale_turn_producer(&self) -> Option<&dyn crate::stale_turn::StaleTurnProducer> {
+        self.qualified_stale_turn_producer()
+    }
+
+    async fn verify_retained_startup_policy(
+        &self,
+        handle: &RuntimeHandle,
+        readback: &crate::RetainedStartupPolicyReadback<'_>,
+    ) -> crate::Result<crate::RuntimeStartupPolicyObservation> {
+        self.verify_retained_policy(handle, readback).await
+    }
+
     async fn challenge_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
@@ -9,6 +21,18 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         owner: &crate::owner_protocol::TransportOwner,
     ) -> crate::Result<bool> {
         self.challenge_native_receiver(handle, binding, owner).await
+    }
+
+    async fn probe_retirement_receiver(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::provider::ProviderSandboxRequest,
+        home: &crate::HomeVolumeAttachment,
+        owner: &crate::owner_protocol::TransportOwner,
+        expected_uid: Option<&str>,
+    ) -> crate::Result<crate::RetirementReceiverProbe> {
+        self.probe_owned_retirement_receiver(handle, request, home, owner, expected_uid)
+            .await
     }
 
     fn desktop_ownership(&self) -> Option<&dyn crate::desktop_ownership::DesktopOwnedRuntime> {
@@ -98,7 +122,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             socket,
             &request.target.agent_id,
             proof.cwd,
-            (settings, None, true),
+            (settings, None, (true, None)),
             Some(request.target.conversation_id.clone()),
             match &proof.confirmation.native_state {
                 crate::agent_capacity_recovery::ConfirmedAgentState::Idle => None,
@@ -225,6 +249,39 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         response
     }
 
+    async fn exchange_bound_file_read(
+        &self,
+        handle: &RuntimeHandle,
+        pod: &crate::agent_sandbox::PodBinding,
+        request_sha256: &str,
+        request: crate::AgentFileReadRequest,
+    ) -> crate::Result<Option<ResponseFrame>> {
+        if self.native_transport == NativeRuntimeTransport::Direct {
+            return Ok(None);
+        }
+        let endpoint = crate::file_read_diagnostics::transport(
+            crate::wire::WireOperation::ReadAgentFile,
+            crate::file_read_diagnostics::TransportPhase::Endpoint,
+            self.endpoint(handle),
+        )
+        .await?;
+        if !endpoint
+            .native_binding()
+            .is_some_and(|(runtime, observed)| runtime == handle && observed == pod)
+            || !endpoint.native_identity().is_some_and(|identity| {
+                identity.sandbox_id.as_deref() == Some(request.sandbox_id.as_str())
+                    && identity.request_sha256.as_deref() == Some(request_sha256)
+            })
+        {
+            return Err(AdapterError::Rejected(
+                "runtime file read endpoint binding changed".into(),
+            ));
+        }
+        self.control_bound_file_read(&endpoint, request)
+            .await
+            .map(Some)
+    }
+
     async fn verify_checkpoint_hold(
         &self,
         handle: &RuntimeHandle,
@@ -261,9 +318,12 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         let mut timing = super::super::startup_timing::StartupTiming::new();
         let key = (handle.clone(), launch.request.agent_id.clone());
         let epochs = self.open_epochs(&key).await;
-        let endpoint = self.endpoint(handle).await?;
+        let endpoint =
+            crate::reopen_diagnostics::measure("open_endpoint", self.endpoint(handle)).await?;
         timing.completed("transport_endpoint");
-        let ownership = self.receiver_lease(&endpoint).await?;
+        let ownership =
+            crate::reopen_diagnostics::measure("open_receiver", self.receiver_lease(&endpoint))
+                .await?;
         let (mut receipt, socket) = self
             .open_and_connect(
                 handle,
@@ -294,14 +354,26 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         };
         self.pin_output_policy(&mut settings);
         let recovered_prompt = settings.recovered_prompt.take();
-        let opened = Bridge::open_with_relay_policy(
-            socket,
-            launch.request.agent_id.as_str(),
-            launch.request.cwd.clone(),
-            (settings, subscription, self.bounded_update_relay),
-            resume_conversation,
-            recovered_prompt,
-            updates,
+        let open_reply_loss = if resume_conversation.is_none() && recovered_prompt.is_none() {
+            self.open_reply_loss_for(handle).await
+        } else {
+            None
+        };
+        let opened = crate::reopen_diagnostics::measure(
+            "conversation_handshake",
+            Bridge::open_with_relay_policy(
+                socket,
+                launch.request.agent_id.as_str(),
+                launch.request.cwd.clone(),
+                (
+                    settings,
+                    subscription,
+                    (self.bounded_update_relay, open_reply_loss),
+                ),
+                resume_conversation,
+                recovered_prompt,
+                updates,
+            ),
         )
         .await?;
         timing.completed("conversation_handshake");

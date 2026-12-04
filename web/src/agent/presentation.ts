@@ -1,3 +1,4 @@
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { useEffect, useMemo, useState } from 'react';
 import type { AgentDetail, AgentStatus, AgentSummary } from '../api/types';
@@ -25,6 +26,10 @@ export function usePresentedRetainedInputs(
   legacy: AgentV2Session | undefined,
   pending: AgentCommand | undefined,
   onIdentityChange: (error: unknown) => boolean,
+  recoverInputError?: (
+    session: AgentV2Session,
+    key: string,
+  ) => (outcome?: 'accepted' | 'refused') => void,
 ) {
   const [checked, setChecked] = useState<{ session: AgentV2Session; key: string }>();
   const legacyInput = legacy?.journal.legacySuggestion.read();
@@ -44,11 +49,17 @@ export function usePresentedRetainedInputs(
   useEffect(() => {
     if (!session || key === undefined || !checkingInputReceipt) return;
     const controller = new AbortController();
+    const recovered = recoverInputError?.(session, key);
     const receipt =
       v2 === undefined
         ? session.recoverLegacySuggestion(controller.signal)
-        : session.recover(() => {}, controller.signal);
+        : session.recover(() => {
+            if (!controller.signal.aborted) recovered?.();
+          }, controller.signal);
     void receipt
+      .then((result) => {
+        if (v2 && result === 'refused' && !controller.signal.aborted) recovered?.('refused');
+      })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) onIdentityChange(error);
       })
@@ -56,9 +67,10 @@ export function usePresentedRetainedInputs(
         if (!controller.signal.aborted) setChecked({ session, key });
       });
     return () => controller.abort();
-  }, [checkingInputReceipt, key, onIdentityChange, session, v2]);
+  }, [checkingInputReceipt, key, onIdentityChange, recoverInputError, session, v2]);
 
   const retained = v2?.pending();
+  const inputCoolingDown = useRetryCooldown(retained?.inputRetryAt);
   return {
     readSuggestionRequest: () => v2?.journal.read() ?? legacy?.journal.legacySuggestion.read(),
     pendingMessage:
@@ -69,6 +81,7 @@ export function usePresentedRetainedInputs(
     acceptedInterruptionMessage: retained?.acceptedInterruption,
     pendingControl: retained?.control,
     checkingInputReceipt,
+    inputCoolingDown,
   };
 }
 
@@ -88,17 +101,20 @@ export function agentDisplayTitle(
   const metadata = agent.runtimeMetadata;
   const setupPreview =
     metadata?.descriptionSource === 'prompt_preview' && metadata.descriptionIsSetupPreview === true;
+  const ownerTitle = agent.ownerTitle?.trim();
+  if (ownerTitle) return ownerTitle;
   const configured = boundedTitle(agent.title);
-  return (
-    agent.ownerTitle?.trim() ||
+  const title =
     (configured !== agent.id && configured !== `Agent ${agent.id}` && configured) ||
     (!setupPreview &&
       boundedTitle(
         metadata?.description,
         metadata?.descriptionSource === 'prompt_preview' ? 48 : 64,
       )) ||
-    'Untitled task'
-  );
+    'Untitled task';
+  return title === 'Untitled agent' || title === agent.id || title === `Agent ${agent.id}`
+    ? 'Untitled task'
+    : title;
 }
 
 function boundedTitle(value: string | undefined, limit = 64): string | undefined {

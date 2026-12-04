@@ -2,7 +2,7 @@ import type { AgentCreationCategory, AgentProvenance } from '@cma/client';
 import { useEffect } from 'react';
 import { useCmaClient } from '../api/context';
 import { useOwnerViews } from '../resources/retainedOwnerViews';
-import { useAgentFact, type AgentFactState } from './useAgentFact';
+import { useAgentFact, type AgentFactState } from '../data/agentAuxiliary/facts';
 
 export type ProvenanceState = AgentFactState<AgentProvenance>;
 

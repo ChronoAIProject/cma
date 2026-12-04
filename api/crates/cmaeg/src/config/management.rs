@@ -1,6 +1,8 @@
 //! Secrets, origins and startup validation for the channel management plane.
 use super::*;
+use crate::effective_config::{self as capture, registry};
 use cmaeg_core::seal::MasterKeyRing;
+use std::env::VarError;
 use std::sync::Arc;
 
 /// Secrets and origins used by the channel management plane.
@@ -27,36 +29,47 @@ pub struct ManagementConfig {
 impl ManagementConfig {
     pub(super) fn from_env() -> Result<Self, ConfigError> {
         let public_url = required_origin(CMAEG_PUBLIC_URL)?;
-        let console_public_url = match env::var(CMAEG_CONSOLE_PUBLIC_URL) {
+        let console_public_url = match capture::protected(&registry::CMAEG_CONSOLE_PUBLIC_URL) {
             Ok(value) => Some(validate_origin(CMAEG_CONSOLE_PUBLIC_URL, &value)?),
-            Err(env::VarError::NotPresent) => None,
+            Err(VarError::NotPresent) => None,
             Err(_) => {
                 return Err(ConfigError::InvalidManagement {
                     detail: format!("{CMAEG_CONSOLE_PUBLIC_URL} must contain a valid origin"),
                 })
             }
         };
-        let public_api_url = env::var(CMAEG_PUBLIC_API_URL)
+        let public_api_url = capture::protected(&registry::CMAEG_PUBLIC_API_URL)
             .map(|value| validate_public_api_url(&value))
             .unwrap_or_else(|_| Ok(public_url.clone()))?;
         let public_api_aliases = super::origins::parse_public_api_aliases(
-            &env::var(CMAEG_PUBLIC_API_ALIASES).unwrap_or_default(),
+            &capture::protected(&registry::CMAEG_PUBLIC_API_ALIASES).unwrap_or_default(),
         )?;
-        let advertisement = env::var(CMAEG_ADVERTISE_PUBLIC_API_URL);
+        let advertisement = capture::unicode(&registry::CMAEG_ADVERTISE_PUBLIC_API_URL);
+        let source = capture::origin(&advertisement);
         let advertise_public_api_url = parse_api_advertisement(match &advertisement {
             Ok(value) => Some(value.as_str()),
-            Err(env::VarError::NotPresent) => None,
+            Err(VarError::NotPresent) => None,
             Err(_) => Some("invalid"),
         })?;
+        capture::resolved(
+            &registry::CMAEG_ADVERTISE_PUBLIC_API_URL,
+            advertise_public_api_url,
+            source,
+        );
         let cma_base_url = required_origin(CMAEG_CMA_BASE_URL)?;
         let nyxid_base_url = required_origin(CMAEG_NYXID_BASE_URL)?;
-        let key_spec = secrets::read(CMAEG_MASTER_KEYS, CMAEG_MASTER_KEYS_FILE)?;
+        let key_spec = secrets::read(
+            &registry::CMAEG_MASTER_KEYS,
+            &registry::CMAEG_MASTER_KEYS_FILE,
+        )?;
         let master_keys =
             MasterKeyRing::parse(&key_spec).map_err(|error| ConfigError::InvalidManagement {
                 detail: format!("{CMAEG_MASTER_KEYS} is not a valid key ring: {error}"),
             })?;
-        let cma_service_token =
-            secrets::read(CMAEG_CMA_SERVICE_TOKEN, CMAEG_CMA_SERVICE_TOKEN_FILE)?;
+        let cma_service_token = secrets::read(
+            &registry::CMAEG_CMA_SERVICE_TOKEN,
+            &registry::CMAEG_CMA_SERVICE_TOKEN_FILE,
+        )?;
         if cma_service_token.len() > 16_384
             || !cma_service_token
                 .bytes()
@@ -66,8 +79,8 @@ impl ManagementConfig {
                 detail: format!("{CMAEG_CMA_SERVICE_TOKEN} must contain a printable bearer token"),
             });
         }
-        let tools_nyxid_slug =
-            env::var(CMAEG_TOOLS_NYXID_SLUG).unwrap_or_else(|_| "cmaeg".to_owned());
+        let tools_nyxid_slug = capture::protected(&registry::CMAEG_TOOLS_NYXID_SLUG)
+            .unwrap_or_else(|_| "cmaeg".to_owned());
         if !(1..=32).contains(&tools_nyxid_slug.len())
             || !tools_nyxid_slug
                 .bytes()
@@ -101,10 +114,10 @@ impl ManagementConfig {
 /// Earlier CMA origins whose sealed channel IDs must keep naming their records
 /// after the gateway moves to another CMA address. Empty when none was used.
 pub(crate) fn cma_record_origin_aliases() -> Result<Vec<String>, ConfigError> {
-    let value = match env::var(CMAEG_CMA_RECORD_ORIGIN_ALIASES) {
+    let value = match capture::protected(&registry::CMAEG_CMA_RECORD_ORIGIN_ALIASES) {
         Ok(value) => value,
-        Err(env::VarError::NotPresent) => String::new(),
-        Err(env::VarError::NotUnicode(_)) => {
+        Err(VarError::NotPresent) => String::new(),
+        Err(VarError::NotUnicode(_)) => {
             return Err(ConfigError::InvalidManagement {
                 detail: format!("{CMAEG_CMA_RECORD_ORIGIN_ALIASES} must be valid UTF-8"),
             })
@@ -114,6 +127,17 @@ pub(crate) fn cma_record_origin_aliases() -> Result<Vec<String>, ConfigError> {
 }
 
 /// Enable only after quiescing every mutation source and upgrading all writers.
+pub(crate) fn channel_cancel_create_enabled() -> Result<bool, ConfigError> {
+    routing::write_flag("CMAEG_CHANNEL_CANCEL_CREATE_ENABLED")
+}
+pub(crate) fn channel_create_fence_required() -> Result<bool, ConfigError> {
+    routing::write_flag("CMAEG_CHANNEL_CREATE_FENCE_REQUIRED")
+}
+
 pub(crate) fn channel_mutation_custody_enabled() -> Result<bool, ConfigError> {
     super::routing::write_flag("CMAEG_CHANNEL_MUTATION_CUSTODY_ENABLED")
+}
+
+pub(crate) fn channel_update_receipts_enabled() -> Result<bool, ConfigError> {
+    routing::write_flag("CMAEG_CHANNEL_UPDATE_RECEIPTS_ENABLED")
 }

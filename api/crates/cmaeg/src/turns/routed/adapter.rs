@@ -5,8 +5,8 @@ use crate::{
     channels::resolver::ResolvedChannel,
     ingress::routing_store::{AdmittedPlan, EventIdentity, PlanStore, StoredTarget},
     providers::{
-        FrozenSubmission, ProviderClient, ProviderError, RecoveryIdentity, RecoverySnapshot,
-        RecoveryStream,
+        FrozenSubmission, FrozenSubmissionTelemetry, ProviderClient, ProviderError,
+        RecoveryIdentity, RecoverySnapshot, RecoveryStream,
     },
 };
 use cmaeg_core::channel::{ProviderBinding, Secret};
@@ -267,6 +267,16 @@ impl ExecutionPort for HttpExecutionPort {
         binding: &'a ProviderBinding,
         credential: &'a Secret,
     ) -> BoxFuture<'a, StartResult> {
+        self.start_observed(body, binding, credential, None, None)
+    }
+    fn start_observed<'a>(
+        &'a self,
+        body: &'a FrozenTurn,
+        binding: &'a ProviderBinding,
+        credential: &'a Secret,
+        timing: Option<crate::telemetry::timing::IngressTiming>,
+        on_submit: Option<Box<dyn FnOnce() + Send + 'a>>,
+    ) -> BoxFuture<'a, StartResult> {
         Box::pin(async move {
             match self
                 .providers
@@ -276,7 +286,11 @@ impl ExecutionPort for HttpExecutionPort {
                     &body.idempotency_key,
                     &body.metadata,
                     credential,
-                    self.providers.nyxid_trace_contract(binding),
+                    FrozenSubmissionTelemetry {
+                        nyxid_trace: self.providers.nyxid_trace_contract(binding),
+                        timing,
+                        on_submit,
+                    },
                 )
                 .await
             {

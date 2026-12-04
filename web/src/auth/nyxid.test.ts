@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { capabilitiesFrom, createNyxidAuthProvider, handleFor, legalTermsFrom } from './nyxid';
+import { SignOutConfirmationRequired } from './types';
+import { SIGN_OUT_NOTICE_KEY } from './signOutNotice';
 
 /**
  * The identity adapter decides what the whole app believes about who is
@@ -9,6 +11,7 @@ import { capabilitiesFrom, createNyxidAuthProvider, handleFor, legalTermsFrom } 
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  localStorage.removeItem(SIGN_OUT_NOTICE_KEY);
 });
 
 function stubFetch(impl: (url?: unknown, init?: RequestInit) => Promise<Response> | Response) {
@@ -20,6 +23,12 @@ function jsonResponse(status: number, body: unknown): Response {
     status,
     headers: { 'content-type': 'application/json' },
   });
+}
+
+function opaqueRedirect(): Response {
+  const response = new Response();
+  Object.defineProperty(response, 'type', { value: 'opaqueredirect' });
+  return response;
 }
 
 describe('handleFor', () => {
@@ -297,12 +306,67 @@ describe('silent sign-in', () => {
     expect(replace).toHaveBeenCalledTimes(1);
   });
 
-  it('navigates to server-owned logout and suppresses another tab attempt locally', async () => {
+  it('publishes confirmed server logout before navigating and suppresses silent sign-in', async () => {
     const { assign } = stubLocation('/agent-manager');
     const provider = await anonymous();
-    await provider.signOut();
-    expect(assign).toHaveBeenCalledWith('/auth/logout');
+    stubFetch((url) => {
+      expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
+      return url === '/auth/logout'
+        ? opaqueRedirect()
+        : jsonResponse(401, { authenticated: false, silent_sign_in: false });
+    });
+    const complete = await provider.signOut();
+    expect(fetch).toHaveBeenCalledWith(
+      '/auth/logout',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'X-CMA-Logout': '1' },
+        mode: 'same-origin',
+        redirect: 'manual',
+      }),
+    );
+    expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(complete).toBeTypeOf('function');
+    complete?.();
+    expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(assign).toHaveBeenCalledWith('/');
     expect(provider.signInSilently?.()).toBe(false);
+  });
+
+  it.each([200, 403, 405, 503])(
+    'keeps HTTP %s logout local without a fallback request',
+    async (status) => {
+      const { assign } = stubLocation('/agent-manager');
+      const provider = await anonymous();
+      stubFetch(() => jsonResponse(status, {}));
+      await expect(provider.signOut()).rejects.toThrow('Sign-out did not complete');
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
+      expect(assign).not.toHaveBeenCalled();
+    },
+  );
+
+  it('requires a separate user action before following an old GET-only server', async () => {
+    const { assign } = stubLocation('/agent-manager');
+    const provider = await anonymous();
+    stubFetch(() => new Response('', { status: 405, headers: { Allow: 'GET, HEAD' } }));
+    await expect(provider.signOut()).rejects.toBeInstanceOf(SignOutConfirmationRequired);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [200, { authenticated: true }],
+    [401, { authenticated: false, silent_sign_in: true }],
+    [401, { code: 'unexpected_response' }],
+    [503, { code: 'store_failed' }],
+  ])('requires a signed-out session result after a redirect (%s, %j)', async (status, body) => {
+    const { assign } = stubLocation('/agent-manager');
+    stubFetch((url) => (url === '/auth/logout' ? opaqueRedirect() : jsonResponse(status, body)));
+    await expect(createNyxidAuthProvider().signOut()).rejects.toThrow('Sign-out did not complete');
+    expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it('leaves visitor journeys, share links and pages it cannot return to', async () => {
@@ -338,17 +402,26 @@ describe('silent sign-in', () => {
     }
   });
 
-  it('preserves setup drafts and Sandbox tabs through the validated return target', async () => {
-    for (const [path, search] of [
-      ['/bots/new', '?setup=%7B%22name%22%3A%22Draft%22%7D'],
-      ['/sandboxes/sbx_1', '?tab=access'],
-    ]) {
-      sessionStorage.clear();
-      const { replace } = stubLocation(path!, search!);
-      expect((await anonymous()).signInSilently?.()).toBe(true);
-      const target = new URL(replace.mock.calls[0]![0] as string, 'https://cma.example');
-      expect(target.searchParams.get('return_to')).toBe(path! + search!);
-    }
+  it('keeps the silent Bot setup suggestion in its tab and returns to a clean path', async () => {
+    const draft = { v: 1, name: 'Fixture assistant', instructions: 'Review the fixtures.' };
+    const { replace } = stubLocation(
+      '/bots/new',
+      '?setup=' + encodeURIComponent(JSON.stringify(draft)),
+    );
+    expect((await anonymous()).signInSilently?.()).toBe(true);
+    const target = new URL(replace.mock.calls[0]![0] as string, 'https://cma.example');
+    expect(target.searchParams.get('return_to')).toBe('/bots/new');
+    expect(JSON.parse(sessionStorage.getItem('cma:bot-father-draft:v2')!)).toMatchObject({
+      owner: null,
+      draft: JSON.stringify(draft),
+    });
+  });
+
+  it('preserves Sandbox tabs through the validated return target', async () => {
+    const { replace } = stubLocation('/sandboxes/sbx_1', '?tab=access');
+    expect((await anonymous()).signInSilently?.()).toBe(true);
+    const target = new URL(replace.mock.calls[0]![0] as string, 'https://cma.example');
+    expect(target.searchParams.get('return_to')).toBe('/sandboxes/sbx_1?tab=access');
   });
 
   it('does not reuse a stale hint after rejection, an outage or malformed identity', async () => {

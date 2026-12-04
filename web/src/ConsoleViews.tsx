@@ -1,7 +1,27 @@
 import { LandingCharacter } from './landing/LandingCharacter';
 import { Button } from './ui/Button';
+import { Alert } from './ui/Alert';
 import { Presence } from './ui/Presence';
 import { IconNewChatOutline16 } from './ui/icons';
+import type { useConsoleAgentAccess } from './resources/consoleAgentAccess';
+import type { AppRoute } from './routing/routes';
+import { useContext } from 'react';
+import { RouteNavigationContext } from './routing/RouteNavigation';
+import { useDocumentTitle } from './ui/useDocumentTitle';
+
+export function useConsoleTitle(route: AppRoute, agentAvailable: boolean) {
+  const navigation = useContext(RouteNavigationContext);
+  useDocumentTitle(
+    route.kind === 'home' || route.kind === 'agent_manager'
+      ? 'Agent Manager'
+      : route.kind === 'not_found'
+        ? 'Page not found'
+        : undefined,
+    route.kind === 'sandbox' || (route.kind === 'agent' ? agentAvailable : navigation !== undefined)
+      ? 'inherit'
+      : 'product',
+  );
+}
 
 /**
  * The centre column's plain states: a view that cannot open for this
@@ -9,7 +29,7 @@ import { IconNewChatOutline16 } from './ui/icons';
  * of the console's routing so the routing reads as routing.
  */
 
-export function ConsoleActionError({ error }: { readonly error?: string }) {
+function ConsoleActionError({ error }: { readonly error?: string }) {
   return (
     <Presence>
       {error === undefined ? null : (
@@ -18,6 +38,32 @@ export function ConsoleActionError({ error }: { readonly error?: string }) {
         </p>
       )}
     </Presence>
+  );
+}
+
+export function ConsoleNotices({
+  error,
+  fileDownload,
+}: {
+  readonly error?: string;
+  readonly fileDownload: ReturnType<typeof useConsoleAgentAccess>['fileDownload'];
+}) {
+  return (
+    <>
+      <ConsoleActionError error={error} />
+      {fileDownload.message ? (
+        <Alert
+          tone="error"
+          actions={
+            <Button size="sm" onClick={fileDownload.dismiss}>
+              Dismiss
+            </Button>
+          }
+        >
+          {fileDownload.message}
+        </Alert>
+      ) : null}
+    </>
   );
 }
 

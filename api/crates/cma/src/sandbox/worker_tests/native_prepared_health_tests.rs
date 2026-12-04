@@ -4,6 +4,27 @@ use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, Respo
 use layer3_adapter::{
     AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeInspection, RuntimeStatusRequest,
 };
+use std::collections::VecDeque;
+
+#[path = "native_prepared_health_tests/retry_tests.rs"]
+mod retry_tests;
+
+enum ProbeFault {
+    Fail(AdapterError),
+    Delay(Duration),
+}
+
+async fn apply_fault(faults: &Mutex<VecDeque<ProbeFault>>) -> layer3_adapter::Result<()> {
+    let fault = faults.lock().unwrap().pop_front();
+    match fault {
+        Some(ProbeFault::Fail(error)) => Err(error),
+        Some(ProbeFault::Delay(duration)) => {
+            tokio::time::sleep(duration).await;
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Observation {
@@ -20,6 +41,8 @@ enum Observation {
 
 struct Probe {
     observation: Observation,
+    runtime_faults: Mutex<VecDeque<ProbeFault>>,
+    session_faults: Mutex<VecDeque<ProbeFault>>,
     inspections: AtomicUsize,
     plain_adoptions: AtomicUsize,
     separate_status: AtomicUsize,
@@ -49,6 +72,7 @@ impl HostedBackend for CoherentBackend {
         home: &HomeVolumeAttachment,
     ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
         self.probe.inspections.fetch_add(1, Ordering::SeqCst);
+        apply_fault(&self.probe.runtime_faults).await?;
         let Some(mut observation) = self.backend.adopt(handle, request).await? else {
             return Ok(None);
         };
@@ -117,6 +141,7 @@ impl HostedBackend for CoherentBackend {
     ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         assert!(resume.is_some(), "health must verify the original session");
         self.probe.reconnects.fetch_add(1, Ordering::SeqCst);
+        apply_fault(&self.probe.session_faults).await?;
         self.backend
             .open_agent(handle, launch, resume, settings, updates)
             .await
@@ -134,6 +159,8 @@ fn coherent(
 ) -> (Arc<dyn SandboxAdapter>, Arc<Probe>) {
     let probe = Arc::new(Probe {
         observation,
+        runtime_faults: Mutex::default(),
+        session_faults: Mutex::default(),
         inspections: AtomicUsize::new(0),
         plain_adoptions: AtomicUsize::new(0),
         separate_status: AtomicUsize::new(0),
@@ -254,8 +281,8 @@ async fn coherent_prepared_health_rejects_foreign_home_image_or_missing_status()
     }
 }
 
-#[tokio::test]
-async fn coherent_prepared_health_lost_status_remains_retryable_without_publication() {
+#[tokio::test(start_paused = true)]
+async fn coherent_prepared_health_recovers_lost_status_in_the_same_step() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let pools = pools(&harness, &[]);
     let prepared = ready(&harness, &pools, reservation(&harness).await).await;
@@ -263,11 +290,6 @@ async fn coherent_prepared_health_lost_status_remains_retryable_without_publicat
     harness
         .backend
         .lose_next_response(WireOperation::RuntimeStatus);
-    assert!(matches!(
-        check(adapter.as_ref(), &prepared).await,
-        Err(AdapterError::Unavailable(_))
-    ));
-    assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
     assert_eq!(check(adapter.as_ref(), &prepared).await.unwrap(), prepared);
     assert_eq!(probe.inspections.load(Ordering::SeqCst), 2);
     assert_eq!(probe.reconnects.load(Ordering::SeqCst), 1);

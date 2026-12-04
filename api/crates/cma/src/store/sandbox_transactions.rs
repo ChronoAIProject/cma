@@ -20,6 +20,7 @@ use mongodb::options::ReadConcern;
 mod channel_reuse;
 mod command_revival;
 mod commit;
+mod missing_runtime_stop_wake;
 mod repository_failure;
 mod sandbox_save;
 mod workspace_ready;
@@ -27,9 +28,46 @@ pub(super) enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
 }
+
+pub(super) async fn save_reviewed_retirement(
+    store: &MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    expected_revision: u64,
+    sandbox: &layer2_core::sandbox::Sandbox,
+    at: &str,
+    event: &SandboxEventKind,
+) -> Result<SandboxEvent, ApplyError> {
+    crate::store::work_publication::fence_transaction(store, session)
+        .await
+        .map_err(|error| match error {
+            crate::store::work_publication::FenceError::Domain(error) => ApplyError::Domain(error),
+            crate::store::work_publication::FenceError::Driver(error) => ApplyError::Driver(error),
+        })?;
+    match sandbox_save::apply(
+        store,
+        session,
+        (None, None),
+        expected_revision,
+        sandbox,
+        at,
+        event,
+    )
+    .await?
+    {
+        Receipt::SaveSandbox(event, None, false, None) => Ok(event),
+        _ => Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
+            "reviewed retirement did not produce a Sandbox event",
+        ))),
+    }
+}
 enum Receipt {
     Create(SandboxEvent),
-    SaveSandbox(SandboxEvent, Option<command_revival::Receipt>),
+    SaveSandbox(
+        SandboxEvent,
+        Option<command_revival::Receipt>,
+        bool,
+        Option<Box<super::retirement_stop_wake::RetryWake>>,
+    ),
     SaveWorkspace(SandboxEvent),
 }
 
@@ -138,6 +176,7 @@ async fn apply_transaction(
         }
         SandboxTransaction::SaveSandboxAndAppend {
             command_revival,
+            released_runtime,
             expected_revision,
             sandbox,
             event_at,
@@ -146,7 +185,7 @@ async fn apply_transaction(
             sandbox_save::apply(
                 store,
                 session,
-                command_revival.as_deref(),
+                (command_revival.as_deref(), released_runtime.as_ref()),
                 *expected_revision,
                 sandbox,
                 event_at,
@@ -283,7 +322,7 @@ async fn reconcile(
         }
         (
             SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
-            Receipt::SaveSandbox(event, revival),
+            Receipt::SaveSandbox(event, revival, origin_recorded, retirement_due),
         ) => {
             let stored = store
                 .sandboxes
@@ -295,9 +334,17 @@ async fn reconcile(
                 .as_ref()
                 .map(read_sandbox)
                 .transpose()?;
+            let mut expected = std::borrow::Cow::Borrowed(sandbox.as_ref());
+            if *origin_recorded {
+                expected.to_mut().lifecycle.runtime_image_origin =
+                    Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine);
+            }
+            if let Some(wake) = retirement_due {
+                wake.apply(expected.to_mut());
+            }
             Ok(
                 command_revival::matches(store, &mut session, revival.as_ref()).await?
-                    && crate::store::work_lease_update::sandbox_matches(stored.as_ref(), sandbox)
+                    && crate::store::work_lease_update::sandbox_matches(stored.as_ref(), &expected)
                     && reconcile_event_with_snapshot_session(store, event, &mut session)
                         .await?
                         .is_some(),

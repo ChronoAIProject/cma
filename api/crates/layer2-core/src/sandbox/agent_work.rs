@@ -64,6 +64,8 @@ pub enum AgentWorkStep {
     RemoveHome,
     RemoveWorktree,
     PublishDeleted,
+    RestartConversation,
+    RestartTeardown,
     None,
 }
 
@@ -85,6 +87,10 @@ impl AgentWorkStep {
         !matches!(self, Self::None)
     }
 
+    pub const fn fences_conversation_output(self) -> bool {
+        matches!(self, Self::RestartConversation | Self::RestartTeardown)
+    }
+
     pub const fn operation_name(self) -> &'static str {
         match self {
             Self::InstallSkill => "install_skill",
@@ -102,6 +108,8 @@ impl AgentWorkStep {
             Self::RemoveHome => "remove_home",
             Self::RemoveWorktree => "remove_worktree",
             Self::PublishDeleted => "publish_deleted",
+            Self::RestartConversation => "restart_conversation",
+            Self::RestartTeardown => "restart_teardown",
             Self::None => "none",
         }
     }
@@ -145,6 +153,9 @@ pub struct AgentWorkState {
     pub step: AgentWorkStep,
     pub ready_at: String,
     pub next_fence: u64,
+    /// Commands through this order were admitted before the latest owner restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_restart_command_order: Option<u64>,
     pub attempts: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease: Option<AgentWorkLease>,
@@ -167,6 +178,7 @@ impl AgentWorkState {
             step,
             ready_at,
             next_fence: 1,
+            pre_restart_command_order: None,
             attempts: 0,
             lease: None,
             receipts: Vec::new(),
@@ -227,6 +239,34 @@ impl AgentWorkState {
         if holder.trim().is_empty() || expires_at.as_str() <= now || !self.is_due(now) {
             return Err(SandboxModelError::invalid_value("agent.work.lease"));
         }
+        // WaitForWorkspace and FenceInteraction have no provider effects.
+        // PublishConnection and DispatchFirstMessage may reattach up to the
+        // 120s open timeout, never the 18-minute skill/worktree execution
+        // budget. Cap them separately so an interrupted or ambiguous
+        // publication never strands an 18-minute lease without expiring a live
+        // reconnect before its open timeout finishes.
+        use std::time::{Duration, SystemTime};
+        const PUBLICATION_ONLY_LEASE: Duration = Duration::from_secs(30);
+        const INTERACTION_STEP_LEASE: Duration = Duration::from_secs(150);
+        let max_lease = match self.step {
+            AgentWorkStep::WaitForWorkspace | AgentWorkStep::FenceInteraction => {
+                Some(PUBLICATION_ONLY_LEASE)
+            }
+            AgentWorkStep::PublishConnection | AgentWorkStep::DispatchFirstMessage => {
+                Some(INTERACTION_STEP_LEASE)
+            }
+            _ => None,
+        };
+        let expires_at = if let Some(max_lease) = max_lease {
+            let claimed_at = crate::seconds_from_rfc3339(now)
+                .ok_or_else(|| SandboxModelError::invalid_value("agent.work.lease"))?;
+            let limit = crate::rfc3339_at(
+                SystemTime::UNIX_EPOCH + Duration::from_secs(claimed_at) + max_lease,
+            );
+            expires_at.min(limit)
+        } else {
+            expires_at
+        };
         let fence = self.next_fence;
         self.next_fence = fence
             .checked_add(1)

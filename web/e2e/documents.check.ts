@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import './documents.autolink';
+import './documents.delete-revoke';
+import './documents.recipients';
 import { LocalDocuments, documentId } from './documents.fixture';
 for (const width of [1600, 390]) {
   for (const theme of ['light', 'dark']) {
@@ -76,7 +78,7 @@ for (const width of [1600, 390]) {
       expect(fixture.markdown).toContain('mermaid');
       expect(fixture.markdown).toContain('[font family="serif"]');
       await page.getByRole('button', { name: 'Comments', exact: true }).click();
-      const comments = page.getByRole('complementary', { name: 'Document comments' });
+      const comments = page.getByRole('region', { name: 'Document comments' });
       await comments.getByRole('textbox', { name: 'Add a comment' }).fill('Looks ready to review.');
       await comments.getByRole('button', { name: 'Comment', exact: true }).click();
       await expect(comments.getByText('Looks ready to review.')).toBeVisible();
@@ -86,9 +88,9 @@ for (const width of [1600, 390]) {
       });
       await comments.getByRole('button', { name: 'Close comments' }).click();
       await page.getByRole('button', { name: 'Share', exact: true }).click();
-      const search = page.getByRole('textbox', { name: 'Find share recipients' });
+      const search = page.getByRole('combobox', { name: 'Find share recipients' });
       const add = page.getByRole('button', { name: 'Add person' });
-      const select = page.getByRole('button', { name: 'Select Local Reviewer (Reviewer-A)' });
+      const select = page.getByRole('option', { name: /Local Reviewer.*Reviewer-A/ });
       await search.fill('unresolved');
       await expect(page.getByText('No matching people.')).toBeVisible();
       await expect(add).toBeDisabled();
@@ -123,6 +125,7 @@ for (const width of [1600, 390]) {
     });
   }
 }
+
 test('LOCAL shared document keeps fragment in headers and disables content editing', async ({
   page,
   baseURL,
@@ -173,16 +176,17 @@ for (const shortcut of ['Control+s', 'Meta+s']) {
     const back = page.getByRole('button', { name: 'Back to artifacts' });
     await expect(content).toBeVisible();
     await preview.click();
-    await expect(title).toBeDisabled();
+    const readingTitle = page.locator('header').getByRole('heading', { level: 1 });
+    await expect(title).toHaveCount(0);
     await expect(content).toHaveAttribute('contenteditable', 'false');
     await expect(save).toBeDisabled();
     await back.focus();
-    await title.evaluate((node: HTMLInputElement) => node.focus());
+    await readingTitle.evaluate((node: HTMLElement) => node.focus());
     await expect(back).toBeFocused();
     await page.keyboard.type('AccidentalTitle');
     await page.keyboard.press('Tab');
     await expect(edit).toBeFocused();
-    await expect(title).toHaveValue('Product brief');
+    await expect(readingTitle).toHaveText('Product brief');
     const cleanBody = await content.textContent();
     await content.click();
     await page.keyboard.type('Accidental body');
@@ -201,8 +205,8 @@ for (const shortcut of ['Control+s', 'Meta+s']) {
     await content.press('Enter');
     await page.keyboard.type('Retained draft body.');
     await preview.click();
-    await expect(title).toHaveValue('Draft title');
-    await expect(title).toBeDisabled();
+    await expect(readingTitle).toHaveText('Draft title');
+    await expect(title).toHaveCount(0);
     await expect(content).toContainText('Retained draft body.');
     await expect(status).toHaveText('Unsaved changes · Switch to Edit to save');
     await expect(save).toBeDisabled();
@@ -275,7 +279,8 @@ test('LOCAL Preview refuses an uncertain save retry and Edit retains its exact b
   const original = fixture.writes[0];
   expect(original?.key).toBeTruthy();
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
-  await expect(title).toBeDisabled();
+  await expect(page.getByRole('heading', { name: 'Unconfirmed title', level: 1 })).toBeVisible();
+  await expect(title).toHaveCount(0);
   await expect(content).toHaveAttribute('contenteditable', 'false');
   await expect(retry).toBeDisabled();
   await retry.dispatchEvent('click');
@@ -317,7 +322,7 @@ test('LOCAL create, formatting commands and image paste survive save and reopen'
   await content.press('ControlOrMeta+A');
   await content.pressSequentially('Hello document');
   await page.getByRole('button', { name: 'Font', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Serif', exact: true }).click();
+  await page.getByRole('option', { name: 'Serif', exact: true }).click();
   await content.pressSequentially(' Serif text');
   await content.press('Enter');
   await page.getByRole('button', { name: 'Insert content', exact: true }).click();

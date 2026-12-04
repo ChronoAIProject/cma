@@ -93,12 +93,85 @@ impl RetirementRecords for FixtureRecords {
         }
         Ok(outcome)
     }
+
+    async fn resume_close_retry(
+        &self,
+        parent: &Sandbox,
+        admitted: Option<&RetirementAction>,
+        child: Option<&Agent>,
+        at: &str,
+    ) -> Result<(), SandboxStoreError> {
+        use crate::store::native_retirement_action::{
+            close_retry_is_due_later, is_receiver_close_failure,
+        };
+        use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
+        if let Some(admitted) = admitted {
+            self.transition(parent, admitted, None).await?;
+        }
+        let Some(child) = child.filter(|child| close_retry_is_due_later(parent, child, at)) else {
+            return Ok(());
+        };
+        let store = self.store.get().unwrap();
+        let last = store
+            .agent_log_entry(&child.id, child.conversation.last_seq)
+            .await?;
+        if last
+            .as_ref()
+            .is_some_and(|last| is_receiver_close_failure(child, last))
+        {
+            let mut next = child.clone();
+            next.revision += 1;
+            next.work.ready_at = at.to_owned();
+            store.save_agent(child.revision, next).await?;
+        }
+        Ok(())
+    }
 }
 
 pub(in super::super) fn pod() -> layer3_adapter::RetirementPod {
     layer3_adapter::RetirementPod {
         uid: "fixture-original-pod".into(),
-        container_id: "fixture-runtime-container".into(),
-        restart_count: 0,
+        container_id: Some("fixture-runtime-container".into()),
+        restart_count: Some(0),
+    }
+}
+
+use crate::store::native_retirement_action::capture::{
+    CapturedRetirementObservation, RetirementCaptureConsumer,
+};
+
+#[derive(Default)]
+pub(super) struct UnavailableCapture(pub(super) AtomicUsize);
+
+#[async_trait::async_trait]
+impl RetirementCaptureConsumer for UnavailableCapture {
+    async fn offer(&self, _: &Sandbox, _: &Agent) -> Result<(), SandboxStoreError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(SandboxStoreError::Unavailable(
+            "capture store unavailable".into(),
+        ))
+    }
+
+    async fn observed(
+        &self,
+        _: &Sandbox,
+        _: &[Agent],
+    ) -> Result<Option<CapturedRetirementObservation>, SandboxStoreError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(SandboxStoreError::Unavailable(
+            "capture store unavailable".into(),
+        ))
+    }
+
+    async fn admit(
+        &self,
+        _: &Sandbox,
+        _: &RetirementAction,
+        _: &CapturedRetirementObservation,
+    ) -> Result<(), SandboxStoreError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(SandboxStoreError::Unavailable(
+            "capture store unavailable".into(),
+        ))
     }
 }

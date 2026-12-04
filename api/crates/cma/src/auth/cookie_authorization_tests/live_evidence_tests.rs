@@ -6,7 +6,7 @@ use super::{
 use crate::auth::persistence::test_observer::{ObservedAuthStore, ReadGate};
 
 async fn held_reader(
-    operation: &'static str,
+    joined: bool,
     short_expiry: bool,
 ) -> (
     Fixture,
@@ -29,16 +29,24 @@ async fn held_reader(
         Duration::ZERO,
     ));
     let auth = Arc::get_mut(&mut fixture.auth).unwrap();
-    // The initial read is named "join"; the held subject/login is after verification.
-    auth.browser_session_join_enabled = true;
-    auth.store = observed.clone();
+    if joined {
+        auth.enable_fixture_browser_session_join();
+    }
+    auth.set_fixture_store(observed.clone());
     let (app, login) = browser(&fixture).await;
     assert_eq!(call(&app, &login, "/auth/session").await.0, StatusCode::OK);
-    assert_eq!(fixture.auth.identity_store.active_receipts(), 0);
+    assert_eq!(fixture.auth.fixture_active_receipts(), 0);
     let gate = Arc::new(ReadGate::default());
-    *observed.held_read.lock().unwrap() = Some((operation, gate.clone()));
+    let provider = Arc::new(Gate::default());
+    fixture.control.introspection.write().await.gate = Some(provider.clone());
     let before = fixture.control.requests.load(Ordering::SeqCst);
     let pending = tokio::spawn(async move { call(&app, &login, "/auth/session").await });
+    tokio::time::timeout(Duration::from_secs(2), provider.reached.notified())
+        .await
+        .expect("live reader reaches provider verification");
+    *observed.held_read.lock().unwrap() = Some(("join", gate.clone()));
+    fixture.control.introspection.write().await.gate = None;
+    provider.release.notify_one();
     tokio::time::timeout(Duration::from_secs(2), gate.reached.notified())
         .await
         .expect("live reader reaches its post-verification durable boundary");
@@ -56,9 +64,9 @@ async fn state(fixture: &Fixture) -> SubjectAuthState {
 }
 
 #[tokio::test]
-async fn successful_downgrade_fences_the_exact_receipt_held_at_custody_or_login() {
-    for operation in ["subject", "login"] {
-        let (fixture, gate, pending) = held_reader(operation, false).await;
+async fn successful_downgrade_fences_the_receipt_held_at_the_final_read() {
+    for joined in [false, true] {
+        let (fixture, gate, pending) = held_reader(joined, false).await;
         *fixture.control.introspection.write().await =
             Reply::json(json!({"active":true,"sub":"owner","permissions":[]}));
         let replacement = fixture.request(state(&fixture).await).await.unwrap();
@@ -74,9 +82,9 @@ async fn successful_downgrade_fences_the_exact_receipt_held_at_custody_or_login(
 
 #[tokio::test]
 async fn original_provider_expiry_cannot_be_renewed_by_a_later_live_success() {
-    for operation in ["subject", "login"] {
+    for joined in [false, true] {
         for replace in [false, true] {
-            let (fixture, gate, pending) = held_reader(operation, true).await;
+            let (fixture, gate, pending) = held_reader(joined, true).await;
             tokio::time::pause();
             tokio::time::advance(Duration::from_secs(4)).await;
             tokio::time::resume();
@@ -98,19 +106,19 @@ async fn original_provider_expiry_cannot_be_renewed_by_a_later_live_success() {
 }
 
 #[tokio::test]
-async fn unchanged_live_receipt_survives_both_durable_read_boundaries() {
-    for operation in ["subject", "login"] {
-        let (fixture, gate, pending) = held_reader(operation, false).await;
+async fn unchanged_live_receipt_survives_final_read_in_both_modes() {
+    for joined in [false, true] {
+        let (fixture, gate, pending) = held_reader(joined, false).await;
         gate.release.notify_one();
         assert_eq!(pending.await.unwrap().0, StatusCode::OK);
-        assert_eq!(fixture.auth.identity_store.active_receipts(), 0);
+        assert_eq!(fixture.auth.fixture_active_receipts(), 0);
     }
 }
 
 #[tokio::test]
 async fn observed_provider_refusal_fences_a_held_live_receipt() {
-    for operation in ["subject", "login"] {
-        let (fixture, gate, pending) = held_reader(operation, false).await;
+    for joined in [false, true] {
+        let (fixture, gate, pending) = held_reader(joined, false).await;
         *fixture.control.introspection.write().await = Reply::json(json!({"active":false}));
         assert_unavailable(fixture.request(state(&fixture).await).await);
         gate.release.notify_one();
@@ -119,9 +127,9 @@ async fn observed_provider_refusal_fences_a_held_live_receipt() {
 }
 
 #[tokio::test]
-async fn equivalent_live_success_preserves_receipt_at_each_durable_boundary() {
-    for operation in ["subject", "login"] {
-        let (fixture, gate, pending) = held_reader(operation, false).await;
+async fn equivalent_live_success_preserves_receipt_in_both_reader_modes() {
+    for joined in [false, true] {
+        let (fixture, gate, pending) = held_reader(joined, false).await;
         let before = fixture.control.requests.load(Ordering::SeqCst);
         let replacement = fixture.request(state(&fixture).await).await.unwrap();
         assert!(replacement
@@ -130,18 +138,18 @@ async fn equivalent_live_success_preserves_receipt_at_each_durable_boundary() {
         assert_eq!(fixture.control.requests.load(Ordering::SeqCst) - before, 2);
         gate.release.notify_one();
         assert_eq!(pending.await.unwrap().0, StatusCode::OK);
-        assert_eq!(fixture.auth.identity_store.active_receipts(), 0);
+        assert_eq!(fixture.auth.fixture_active_receipts(), 0);
     }
 }
 
 #[tokio::test]
-async fn malformed_or_changed_subject_evidence_fences_each_held_boundary() {
-    for operation in ["subject", "login"] {
+async fn malformed_or_changed_subject_evidence_fences_both_reader_modes() {
+    for joined in [false, true] {
         for reply in [
             json!({"active":true,"sub":"owner","permissions":[false]}),
             json!({"active":true,"sub":"another-owner","permissions":["cma:sandbox:use"]}),
         ] {
-            let (fixture, gate, pending) = held_reader(operation, false).await;
+            let (fixture, gate, pending) = held_reader(joined, false).await;
             *fixture.control.introspection.write().await = Reply::json(reply);
             assert_unavailable(fixture.request(state(&fixture).await).await);
             gate.release.notify_one();
@@ -152,8 +160,8 @@ async fn malformed_or_changed_subject_evidence_fences_each_held_boundary() {
 
 #[tokio::test]
 async fn profile_only_success_does_not_rewrite_a_held_requests_authority() {
-    for operation in ["subject", "login"] {
-        let (fixture, gate, pending) = held_reader(operation, false).await;
+    for joined in [false, true] {
+        let (fixture, gate, pending) = held_reader(joined, false).await;
         *fixture.control.userinfo.write().await = Reply::json(json!({
             "sub":"owner","name":"New display","permissions":["cma:*"]
         }));
@@ -168,6 +176,6 @@ async fn profile_only_success_does_not_rewrite_a_held_requests_authority() {
         gate.release.notify_one();
         let (status, _) = pending.await.unwrap();
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(fixture.auth.identity_store.active_receipts(), 0);
+        assert_eq!(fixture.auth.fixture_active_receipts(), 0);
     }
 }

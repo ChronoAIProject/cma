@@ -1,27 +1,60 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { bot, botClient } from '../bots/fixtures.test-support';
+import { QueryIdentity, type QueryAuthority } from '../data/queryIdentity';
+import { renderServiceWithQueryClient as render } from '../data/services/test-support';
 import { GatewayConsumers } from './GatewayConsumers';
 
-afterEach(() => vi.restoreAllMocks());
-it('lists authoritative consumer names and short creation dates without polling', async () => {
-  const interval = vi.spyOn(window, 'setInterval');
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+it('lists authoritative consumer names and short creation dates', async () => {
   const client = botClient();
   const navigate = vi.fn();
-  render(<GatewayConsumers client={client} selected={bot.bot_id} onNavigate={navigate} />);
+  render(
+    <GatewayConsumers viewer="owner" client={client} selected={bot.bot_id} onNavigate={navigate} />,
+  );
   await act(async () => {});
   const row = screen.getByRole('button', { name: /Research assistant/ });
   expect(row).toHaveAttribute('aria-current', 'page');
   expect(row.querySelector('time')).toHaveAttribute('datetime', bot.created_at);
   expect(row).toHaveAccessibleName(
-    `${bot.name}, Created ${new Date(bot.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}`,
+    `${bot.name} ${new Date(bot.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}`,
   );
   expect(row.closest('[role=treeitem]')).toHaveAttribute('data-layout', 'line');
   await userEvent.click(row);
   expect(navigate).toHaveBeenCalledWith({ kind: 'bot', botId: bot.bot_id });
   expect(client.bots.list).toHaveBeenCalledOnce();
-  expect(interval).not.toHaveBeenCalled();
+});
+
+it('leaves the consumer list idle without polling', async () => {
+  vi.useFakeTimers();
+  const client = botClient();
+  render(<GatewayConsumers viewer="owner" client={client} onNavigate={vi.fn()} />);
+  await act(async () => {});
+  expect(screen.getByRole('tree', { name: 'Consumers' })).toBeVisible();
+  expect(client.bots.list).toHaveBeenCalledOnce();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(client.bots.list).toHaveBeenCalledOnce();
+});
+
+it('withdraws consumer rows and prevents refresh while session authority is paused', async () => {
+  const client = botClient();
+  const authority = { epoch: 1, ready: true, canRead: () => true };
+  const view = (value: QueryAuthority) => (
+    <QueryIdentity.Provider value={value}>
+      <GatewayConsumers viewer="owner" client={client} onNavigate={vi.fn()} />
+    </QueryIdentity.Provider>
+  );
+  const { rerender } = render(view(authority));
+  await screen.findByRole('button', { name: /Research assistant/ });
+
+  rerender(view({ ...authority, ready: false, canRead: () => false }));
+  expect(screen.queryByRole('button', { name: /Research assistant/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh consumers' })).toBeDisabled();
+  expect(client.bots.list).toHaveBeenCalledOnce();
 });
 
 it('keeps same-name consumers selectable without reading internal owner IDs', async () => {
@@ -31,16 +64,18 @@ it('keeps same-name consumers selectable without reading internal owner IDs', as
   const client = botClient({ list: vi.fn().mockResolvedValue({ items, next_after: null }) });
   const navigate = vi.fn();
   const { rerender } = render(
-    <GatewayConsumers client={client} selected="first" onNavigate={navigate} />,
+    <GatewayConsumers viewer="owner" client={client} selected="first" onNavigate={navigate} />,
   );
   const rows = await screen.findAllByRole('treeitem');
   const date = new Date(created_at).toLocaleDateString([], { month: 'short', day: 'numeric' });
   for (const row of rows) {
-    expect(row).toHaveAccessibleName(`${bot.name}, Created ${date}`);
+    expect(row).toHaveAccessibleName(`${bot.name} ${date}`);
+    expect(row).toHaveAccessibleDescription(`Created ${date}`);
     expect(row.textContent).not.toContain(owner);
     expect(row.textContent).not.toContain(created_at);
     expect(row.querySelector('time')).toHaveTextContent(date);
-    expect(row.querySelector('.sr-only')).toHaveTextContent(`, Created ${date}`);
+    expect(row.querySelector('.tree-row__age')).toHaveTextContent(date);
+    expect(row.querySelector('.tree-row__age')).not.toHaveAttribute('aria-hidden', 'true');
     expect(row).not.toHaveAttribute('aria-label');
     for (const title of row.querySelectorAll('[title]')) {
       expect(title.getAttribute('title')).not.toContain(owner);
@@ -53,7 +88,9 @@ it('keeps same-name consumers selectable without reading internal owner IDs', as
   expect(rows[1]).toHaveFocus();
   await userEvent.keyboard('{Enter}');
   expect(navigate).toHaveBeenLastCalledWith({ kind: 'bot', botId: 'second' });
-  rerender(<GatewayConsumers client={client} selected="second" onNavigate={navigate} />);
+  rerender(
+    <GatewayConsumers viewer="owner" client={client} selected="second" onNavigate={navigate} />,
+  );
   expect(rows[1]).toHaveAttribute('aria-selected', 'true');
   expect(rows[0]).toHaveAttribute('aria-selected', 'false');
   await userEvent.keyboard('{ArrowUp}{Enter}');
@@ -70,7 +107,7 @@ it('retains rows during failed pagination and retries the authoritative first pa
     .mockRejectedValueOnce(new Error('Connection unavailable'))
     .mockResolvedValueOnce({ items: [bot, second], next_after: null });
   const client = botClient({ list });
-  render(<GatewayConsumers client={client} onNavigate={vi.fn()} />);
+  render(<GatewayConsumers viewer="owner" client={client} onNavigate={vi.fn()} />);
   await screen.findByRole('button', { name: /Research assistant/ });
   await userEvent.click(screen.getByRole('button', { name: 'Load more consumers' }));
   expect(await screen.findByText('Connection unavailable')).toBeVisible();
@@ -89,7 +126,10 @@ it('aborts its public list read when the account or portal unmounts', async () =
       }),
   );
   const client = botClient({ list });
-  const { unmount } = render(<GatewayConsumers client={client} onNavigate={vi.fn()} />);
+  const { unmount } = render(
+    <GatewayConsumers viewer="owner" client={client} onNavigate={vi.fn()} />,
+  );
+  await act(async () => {});
   const signal = (list.mock.calls[0] as unknown as [{ signal: AbortSignal }])[0].signal;
   unmount();
   expect(signal.aborted).toBe(true);
@@ -100,11 +140,42 @@ it('aborts its public list read when the account or portal unmounts', async () =
 it('reuses Agent row keyboard navigation and selection without changing the list', async () => {
   const client = botClient();
   const navigate = vi.fn();
-  render(<GatewayConsumers client={client} selected={bot.bot_id} onNavigate={navigate} />);
+  render(
+    <GatewayConsumers viewer="owner" client={client} selected={bot.bot_id} onNavigate={navigate} />,
+  );
   const row = await screen.findByRole('treeitem');
   expect(row).toHaveAttribute('aria-selected', 'true');
   row.focus();
   await userEvent.keyboard('{Enter}');
   expect(navigate).toHaveBeenCalledWith({ kind: 'bot', botId: bot.bot_id });
   expect(client.bots.list).toHaveBeenCalledOnce();
+});
+
+it('announces a repeated read failure only when the retry settles', async () => {
+  const message = 'Repeated consumer read failure';
+  let rejectRetry!: (error: Error) => void;
+  const list = vi
+    .fn()
+    .mockRejectedValueOnce(new Error(message))
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRetry = reject;
+        }),
+    )
+    .mockResolvedValueOnce({ items: [], next_after: null });
+  render(<GatewayConsumers viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
+  const channel = () =>
+    within(document.querySelector<HTMLElement>('[data-live-announcer] [aria-live="assertive"]')!);
+  const original = await channel().findByText(message, { exact: true });
+  const retry = screen.getByRole('button', { name: 'Try again' });
+  await userEvent.click(retry);
+  expect(retry).toHaveFocus();
+  expect(channel().getByText(message, { exact: true })).toBe(original);
+  await act(async () => rejectRetry(new Error(message)));
+  await waitFor(() => expect(channel().getAllByText(message, { exact: true })).toHaveLength(2));
+  expect(retry).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  const consumers = within(screen.getByRole('region', { name: 'Consumers' }));
+  expect(await consumers.findByText('No consumers yet.')).toBeVisible();
 });

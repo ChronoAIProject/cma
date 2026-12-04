@@ -7,12 +7,14 @@
 
 pub mod account_deletion;
 pub mod activity;
+mod activity_coverage;
 pub mod activity_detail;
 pub mod activity_service;
 pub mod admission;
 pub mod agent_ownership;
 pub mod authz;
 pub mod billing_authority;
+pub mod binding_diagnostics;
 pub mod bot_setups;
 pub mod bots;
 pub mod budget;
@@ -40,8 +42,12 @@ pub mod platform_service;
 pub mod pressure;
 pub mod pressure_service;
 pub mod profiles;
+#[cfg(feature = "qualification-hooks")]
+pub mod qualification;
+pub mod released_runtime;
 pub mod resource_access;
 mod retry_schedule;
+pub mod runtime_switches;
 pub mod sandbox;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;
@@ -52,9 +58,11 @@ pub mod sequence;
 pub mod trigger_domain;
 
 pub use activity::{
-    ActivityAction, ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord, ActivitySummary,
-    ActivityTarget, DEFAULT_ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT,
+    ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord,
+    ActivityResult, ActivitySummary, ActivityTarget, ACTIVITY_OUTCOME_UNCONFIRMED,
+    DEFAULT_ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT,
 };
+pub use activity_coverage::{ActivityPage, ActivityRetention};
 pub use activity_detail::{ActivityDetail, DetailKey};
 pub use activity_service::{ActivityService, ActivityStore};
 pub use authz::{Authorization, Caller, Capability};
@@ -84,10 +92,12 @@ pub use platform::{
     CheckpointSettings, InactivitySettings, MarketplaceSettings, PlatformDefaults, PlatformLimits,
     PlatformSettings, RetentionSettings, TriggerSettings, DEFAULT_AGENT_PROFILE_ID,
     DEFAULT_CHECKPOINT_INTERVAL_SECONDS, DEFAULT_PROFILE_REVISION, DEFAULT_SANDBOX_PROFILE_ID,
-    DEFAULT_WORKSPACE_PROFILE_ID, MAX_PAUSE_AFTER_SECONDS, MIN_PAUSE_AFTER_SECONDS,
+    DEFAULT_WORKSPACE_PROFILE_ID, MAX_PAUSE_AFTER_SECONDS, MAX_SANDBOX_LIMIT,
+    MIN_PAUSE_AFTER_SECONDS,
 };
 pub use platform_service::{
-    PlatformSettingsService, PlatformSettingsStore, StoredPlatformSettings,
+    PlatformSettingChange, PlatformSettingChanges, PlatformSettingsService, PlatformSettingsStore,
+    StoredPlatformSettings,
 };
 pub use pressure::{
     CpuPressure, CpuPressurePolicy, CpuPressureSample, CpuPressureTransition,
@@ -99,3 +109,6 @@ pub use sequence::Sequences;
 
 pub mod dependency_diagnostics;
 pub mod event_workers;
+
+// Shared process diagnostics for the adapter, recorder and event transport.
+pub use layer3_adapter::terminal_observation;

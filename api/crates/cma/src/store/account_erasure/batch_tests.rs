@@ -28,6 +28,9 @@ async fn mode(db: &Database, enabled: bool) -> Result<BTreeMap<String, u64>, Err
             Options {
                 allocation_rollups_enabled: Some(false),
                 agent_shared_observation: Some(false),
+                retain_legal_consents: false,
+                sandbox_claims: false,
+                sandbox_claim_operations: None,
                 drain_qualification: Some(TransactionDrainQualification::fixture()),
                 billing_enabled: enabled,
                 transaction_drain_minimum_secs: 120,

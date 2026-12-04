@@ -42,8 +42,10 @@ pub struct ProviderHostedControlTransport {
     archive_factory: Option<Arc<dyn CheckpointArchiveStoreFactory>>,
     state: Arc<Mutex<TransportState>>,
     subscriptions: Option<Arc<dyn super::HostedSubscriptionSource>>,
+    open_reply_loss: Option<(String, Arc<dyn super::HostedOpenReplyLoss>)>,
     native_transport: NativeRuntimeTransport,
     legacy_receiver_image: Option<LegacyReceiverImage>,
+    stale_turn_image: Option<String>,
     runtime_capacity: Arc<RuntimeCapacityAuthority>,
     #[cfg(test)]
     native_http_budget: Arc<tokio::sync::Semaphore>,
@@ -459,6 +461,7 @@ pub use legacy_receiver::LegacyReceiverImage;
 mod native_status;
 #[path = "native_transport.rs"]
 mod native_transport;
+pub(crate) use native_transport::NativeHttpObservation;
 
 #[path = "provider_transport_impl.rs"]
 mod transport_impl;
@@ -481,3 +484,5 @@ mod binding;
 
 #[path = "provider_capacity_proof.rs"]
 mod capacity_proof;
+#[path = "provider_stale_turn.rs"]
+mod stale_turn;

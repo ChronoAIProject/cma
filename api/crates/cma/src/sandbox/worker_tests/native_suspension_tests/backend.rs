@@ -2,6 +2,7 @@
 use super::*;
 mod recovery;
 mod reopen_fixture;
+mod retained_policy;
 mod retirement;
 use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
 use layer3_adapter::provider::ProviderSandboxRequest;
@@ -31,6 +32,7 @@ pub(super) struct NativeBackend {
     pub lose_resume: Arc<AtomicBool>,
     pub lose_delete: Arc<AtomicBool>,
     pub reject_reopen: Arc<AtomicBool>,
+    pub fail_reopen_transiently: Arc<AtomicBool>,
     pub reopen_output: Arc<reopen_fixture::StartupOutput>,
     pub adoption_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
     pub hold_reopen: Arc<AtomicBool>,
@@ -38,12 +40,17 @@ pub(super) struct NativeBackend {
     pub reopen_release: Arc<Notify>,
     pub hold_delete: Arc<AtomicBool>,
     pub reject_credential: Arc<AtomicBool>,
+    pub fail_credential_transiently: Arc<AtomicBool>,
     pub recovery_plan: Arc<Mutex<serde_json::Value>>,
     pub recovery_code: Arc<Mutex<Option<&'static str>>>,
     pub recovery_response: Arc<Mutex<Option<Vec<u8>>>>,
     pub replace_after_history: Arc<AtomicBool>,
+    pub fail_close_transiently: Arc<AtomicBool>,
+    pub fail_retirement_status_preflight: Arc<AtomicBool>,
     pub status_override: Arc<Mutex<Option<layer3_adapter::RuntimeStatus>>>,
     pub close_transport:
+        Arc<Mutex<Option<Arc<layer3_adapter::hosted::ProviderHostedControlTransport>>>>,
+    pub inspection_transport:
         Arc<Mutex<Option<Arc<layer3_adapter::hosted::ProviderHostedControlTransport>>>>,
     pub deny_inventory: Arc<AtomicBool>,
     pub deny_teardown: Arc<AtomicBool>,
@@ -53,11 +60,13 @@ pub(super) struct NativeBackend {
         Arc<Mutex<Option<Arc<layer3_adapter::agent_sandbox::AgentSandboxClient>>>>,
     pub timeout_inventory: Arc<AtomicBool>,
     pub nonexecuting: Arc<AtomicBool>,
+    pub nonexecuting_inspection_pause: Arc<Mutex<Option<Arc<RetirementProbePause>>>>,
     pub proof_revision: Arc<AtomicU64>,
     pub change_before_suspend: Arc<AtomicBool>,
     pub run_before_suspend: Arc<AtomicBool>,
     pub interrupted_workspace: Arc<AtomicBool>,
     pub calls: ActionLog,
+    pub adoptions: Arc<AtomicUsize>,
     pub inputs: Arc<Mutex<Vec<layer3_adapter::ConversationInput>>>,
     pub inspected_generations: Arc<Mutex<Vec<u64>>>,
 }
@@ -79,34 +88,6 @@ impl NativeBackend {
     pub async fn request(&self) -> ProviderSandboxRequest {
         self.row.lock().await.as_ref().unwrap().request.clone()
     }
-    pub async fn stage_reserved_request(&self, request: ProviderSandboxRequest) {
-        let mut rows = self.row.lock().await;
-        let row = rows.as_mut().unwrap();
-        assert_eq!(row.request.image, request.image);
-        assert_eq!(row.request.volumes, request.volumes);
-        row.observation.generation = request.metadata["cma/runtime-generation"].parse().unwrap();
-        row.request = request;
-        // The retained provider object and failed Pod have not been replaced.
-    }
-    pub async fn restart_process(&self) {
-        self.retirement_incarnation.fetch_add(1, Ordering::SeqCst);
-        let rows = self.row.lock().await;
-        let pod = rows.as_ref().unwrap().pod.as_ref().unwrap();
-        self.inner.restart_persistent_process(pod).await.unwrap();
-    }
-    pub async fn lose_object(&self) {
-        self.row.lock().await.take();
-    }
-    pub async fn set_lifecycle(&self, state: &str) {
-        self.row
-            .lock()
-            .await
-            .as_mut()
-            .unwrap()
-            .observation
-            .lifecycle
-            .state = state.into();
-    }
     async fn pod(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<RuntimeHandle> {
         let rows = self.row.lock().await;
         let row = rows.as_ref().ok_or_else(absent)?;
@@ -120,6 +101,12 @@ fn absent() -> layer3_adapter::AdapterError {
 
 #[async_trait::async_trait]
 impl HostedBackend for NativeBackend {
+    fn retained_startup_policy(
+        &self,
+    ) -> Option<&dyn layer3_adapter::hosted::HostedRetainedStartupPolicy> {
+        Some(self)
+    }
+
     async fn run_recovery_command(
         &self,
         handle: &RuntimeHandle,
@@ -152,6 +139,11 @@ impl HostedBackend for NativeBackend {
         home: &layer3_adapter::HomeVolumeAttachment,
     ) -> layer3_adapter::Result<Option<layer3_adapter::hosted::NonexecutingRuntimeProof>> {
         use sha2::{Digest, Sha256};
+        let pause = self.nonexecuting_inspection_pause.lock().unwrap().take();
+        if let Some(pause) = pause {
+            pause.entered.notify_one();
+            pause.release.notified().await;
+        }
         self.inspected_generations
             .lock()
             .unwrap()
@@ -235,7 +227,12 @@ impl HostedBackend for NativeBackend {
             .into_iter()
             .find(|row| row.handle == pod)
             .unwrap();
-        observation.handle = RuntimeHandle::new("agent-sandbox:retained-crd:original-uid");
+        observation.handle = RuntimeHandle::new(if self.pools.is_some() {
+            // Match the original native Claim/Sandbox authority returned by Pools.
+            "agent-sandbox:warm-member:member-uid"
+        } else {
+            "agent-sandbox:retained-crd:original-uid"
+        });
         let handle = observation.handle.clone();
         *rows = Some(Row {
             request,
@@ -269,6 +266,7 @@ impl HostedBackend for NativeBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
     ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+        self.adoptions.fetch_add(1, Ordering::SeqCst);
         let pause = self.adoption_pause.lock().unwrap().take();
         if let Some(pause) = pause {
             pause.entered.notify_one();
@@ -308,6 +306,7 @@ impl HostedBackend for NativeBackend {
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
+        _for_retirement: bool,
     ) -> layer3_adapter::Result<()> {
         let rows = self.row.lock().await;
         let row = rows.as_ref().ok_or_else(absent)?;
@@ -359,15 +358,17 @@ impl HostedBackend for NativeBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
-        let close_transport = self.close_transport.lock().unwrap().clone();
-        if matches!(request, RequestFrame::CloseAgent(_)) {
-            if let Some(transport) = close_transport {
-                use layer3_adapter::hosted::HostedControlTransport;
-                self.calls.push("receiver-close-attempt");
-                return transport
-                    .exchange(&RuntimeHandle("local-runtime".into()), request)
-                    .await;
-            }
+        self.retirement_preflight(&request)?;
+        if let Some((transport, target)) = self.retirement_exchange(handle, &request) {
+            use layer3_adapter::hosted::HostedControlTransport;
+            return transport.exchange(&target, request).await;
+        }
+        if matches!(request, RequestFrame::CloseAgent(_))
+            && self.fail_close_transiently.load(Ordering::SeqCst)
+        {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "fixture close was interrupted".into(),
+            ));
         }
         if matches!(request, RequestFrame::PrepareWorkspace(_))
             && self.interrupted_workspace.load(Ordering::SeqCst)
@@ -380,12 +381,8 @@ impl HostedBackend for NativeBackend {
                 retryable: false,
             }));
         }
-        if matches!(request, RequestFrame::Credential(_))
-            && self.reject_credential.load(Ordering::SeqCst)
-        {
-            return Err(layer3_adapter::AdapterError::Rejected(
-                "fixture credential delivery rejected".into(),
-            ));
+        if matches!(request, RequestFrame::Credential(_)) {
+            self.credential_delivery_fault()?;
         }
         let mut response = self
             .inner
@@ -422,6 +419,15 @@ impl HostedBackend for NativeBackend {
         });
         Ok((channel, receipt))
     }
+    async fn probe_retirement_receiver(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        _: &layer3_adapter::HomeVolumeAttachment,
+        owner: &layer3_adapter::owner_protocol::TransportOwner,
+    ) -> layer3_adapter::Result<layer3_adapter::RetirementReceiverProbe> {
+        self.probe_retirement_fixture(handle, request, owner).await
+    }
     async fn challenge_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
@@ -432,15 +438,15 @@ impl HostedBackend for NativeBackend {
         self.challenge_retirement_fixture(handle, request, receiver)
             .await
     }
-    async fn retire_unreachable(
+    async fn retire_verified(
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &layer3_adapter::HomeVolumeAttachment,
-        pod: &layer3_adapter::RetirementPod,
+        pod: Option<&layer3_adapter::RetirementPod>,
     ) -> layer3_adapter::Result<()> {
-        self.check_retirement_fixture_pod(pod)?;
-        self.retire_verified_fixture(handle, request, home).await
+        self.retire_verified_fixture(handle, request, home, pod)
+            .await
     }
     async fn verify_retired(
         &self,

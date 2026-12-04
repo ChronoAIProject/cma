@@ -12,6 +12,19 @@ pub(super) async fn fence(
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     let stale = || ApplyError::Domain(SandboxStoreError::Conflict);
+    if let Some(lanes) = &store.released_lanes {
+        let released = refusal.released.as_ref().ok_or_else(stale)?;
+        let lane = sandbox.managed_runtime_lane().ok_or_else(stale)?;
+        let active = lane.version_in(released).ok_or_else(stale)?;
+        if sandbox.admitted_runtime_update_target() != Some(active) {
+            return Err(stale());
+        }
+        // The terminal refusal is valid only while the captured image is active.
+        lanes
+            .fence_snapshot(released, lane, session)
+            .await
+            .map_err(ApplyError::Domain)?;
+    }
     match (&store.agent_ownership, &refusal.owner) {
         (Some(ownership), Some(owner))
             if owner.agent_id == refusal.agent_id && owner.epoch != 0 =>

@@ -27,6 +27,10 @@
   gap: 24px;
   min-width: 0;
 }
+.usage-report {
+  /* Prevent measured chart widths from retaining the previous viewport's grid size. */
+  grid-template-columns: minmax(0, 1fr);
+}
 .usage-report-heading,
 .usage-section-heading {
   display: flex;
@@ -84,6 +88,12 @@
   grid-column: 1 / -1;
   order: 2;
   color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+.usage-filter-range-error {
+  grid-column: 1 / -1;
+  order: 2;
+  color: var(--dsw-alias-state-error-primary);
   font: var(--dsw-font-xs-13);
 }
 .usage-filter-submit {
@@ -204,6 +214,8 @@
   width: 100%;
   height: 240px;
   min-width: 0;
+  /* Contain absolutely positioned Recharts tooltips horizontally without clipping vertical overflow. */
+  overflow-x: clip;
 }
 .usage-metric-chart__legend {
   display: flex;
@@ -226,16 +238,27 @@
 }
 .usage-metric-detail {
   display: grid;
+  /* The history table scrolls inside its region, so its min-content width cannot size the detail. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   min-width: 0;
   padding: 16px;
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 12px;
 }
+.usage-metric-detail > h2 {
+  overflow-wrap: anywhere;
+}
+.usage-receipt {
+  overflow-wrap: anywhere;
+}
 .usage-detail-identity {
   display: grid;
   gap: 8px;
   min-width: 0;
+}
+.usage-history-sandbox {
+  overflow-wrap: anywhere;
 }
 .usage-metric-selector {
   display: flex;
@@ -249,7 +272,7 @@
   .usage-metric-cards {
     grid-template-columns: minmax(0, 1fr);
   }
-  .usage-metric-card {
+  dl.usage-metric-card {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
   }
@@ -299,12 +322,6 @@
     justify-content: space-between;
   }
 }
-@container (max-width: 319px) {
-  .usage-metric-filters,
-  .usage-metric-filters[data-admin='true'] {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 .usage-metric-filters[data-dropdowns='true'] {
   grid-template-columns: repeat(5, minmax(0, 1fr)) auto auto;
 }
@@ -323,6 +340,8 @@
   }
 }
 @container (max-width: 479px) {
+  .usage-metric-filters,
+  .usage-metric-filters[data-admin='true'],
   .usage-metric-filters[data-dropdowns='true'] {
     grid-template-columns: minmax(0, 1fr);
   }

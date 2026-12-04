@@ -1,10 +1,11 @@
 import { Presence } from '../ui/Presence';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, SandboxEvent, WorkspaceDetail } from '../api/types';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { readSandboxHistory } from './eventHistory';
+import { SandboxReadStatus } from './SandboxReadStatus';
 import { SandboxRuntimeFacts } from './SandboxRuntimeFacts';
 import { eventLabel } from '../vocabulary/status';
 import { ProvisioningProgress } from './ProvisioningProgress';
@@ -14,16 +15,20 @@ export function SandboxAdvanced({
   client,
   sandbox,
   onClose,
+  getReturnFocus,
 }: {
   readonly client: CmaWebClient;
   readonly sandbox: SandboxDetail;
   readonly onClose: () => void;
+  readonly getReturnFocus?: () => HTMLElement | null;
 }) {
   const [events, setEvents] = useState<readonly SandboxEvent[]>();
   const history = useRef<readonly SandboxEvent[]>([]);
   const [workspaces, setWorkspaces] = useState<readonly WorkspaceDetail[]>([]);
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const eventsHeading = useId();
   useEffect(() => {
     const abort = new AbortController();
     void readSandboxHistory(client, sandbox.id, abort.signal, history.current)
@@ -32,11 +37,14 @@ export function SandboxAdvanced({
           history.current = value;
           setEvents(value);
           setError(undefined);
+          setRetrying(false);
         }
       })
       .catch((cause: unknown) => {
-        if (!abort.signal.aborted)
+        if (!abort.signal.aborted) {
           setError(cause instanceof Error ? cause.message : 'Events unavailable.');
+          setRetrying(false);
+        }
       });
     void Promise.all(
       sandbox.workspaces.map((workspace) =>
@@ -51,8 +59,23 @@ export function SandboxAdvanced({
     return () => abort.abort();
   }, [client, sandbox, retry]);
   const operation = sandbox.lifecycle?.operation;
+  const eventStatus =
+    error !== undefined
+      ? undefined
+      : retrying || events === undefined
+        ? 'Loading events'
+        : events.length === 0
+          ? 'No events'
+          : `${events.length} ${events.length === 1 ? 'event' : 'events'} loaded.`;
   return (
-    <Modal open title="Technical details" onClose={onClose} placement="modal--wide">
+    <Modal
+      open
+      title="Technical details"
+      onClose={onClose}
+      getReturnFocus={getReturnFocus}
+      placement="modal--wide"
+      recoverFocusOnContentChange
+    >
       <div className="sandbox-advanced">
         <dl>
           <div>
@@ -78,6 +101,7 @@ export function SandboxAdvanced({
           sandboxId={sandbox.id}
           runtimeVersion={sandbox.runtimeVersion}
           update={sandbox.runtimeUpdate}
+          sandboxStatus={sandbox.status}
           copyable
         />
         {operation === undefined ? null : (
@@ -112,23 +136,26 @@ export function SandboxAdvanced({
             ) : null}
           </section>
         ))}
-        <section className="sandbox-page__band">
-          <h3>Events</h3>
+        <section className="sandbox-page__band" aria-labelledby={eventsHeading}>
+          <h3 id={eventsHeading}>Events</h3>
           <Presence>
             {error !== undefined ? (
               <div role="alert">
                 <p>{error}</p>
-                <Button onClick={() => setRetry((value) => value + 1)}>Try again</Button>
+                <Button
+                  onClick={() => {
+                    setError(undefined);
+                    setRetrying(true);
+                    setRetry((value) => value + 1);
+                  }}
+                >
+                  Try again
+                </Button>
               </div>
             ) : null}
           </Presence>
-          {events === undefined ? (
-            error === undefined ? (
-              <p>Loading events</p>
-            ) : null
-          ) : events.length === 0 ? (
-            <p>No events</p>
-          ) : (
+          <SandboxReadStatus message={eventStatus} visuallyHidden={!retrying && !!events?.length} />
+          {events !== undefined && events.length > 0 ? (
             <ol className="sandbox-page__events">
               {events.map((event) => (
                 <li key={event.seq}>
@@ -139,7 +166,7 @@ export function SandboxAdvanced({
                 </li>
               ))}
             </ol>
-          )}
+          ) : null}
         </section>
       </div>
     </Modal>

@@ -5,14 +5,16 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
-use environment_diagnostics::EnvironmentRead;
 use futures_util::StreamExt as _;
+use relay_diagnostics::{RecoveryTrigger, RelayDiagnostic};
+use reqwest::RequestBuilder;
 use tokio::time::Instant;
 
 pub(super) enum Failure {
     Signature,
     Connect,
     Transport,
+    WriteNotEntered,
 }
 
 pub(super) fn deadline() -> Instant {
@@ -24,12 +26,22 @@ pub(super) fn send(
     destination: Destination,
     request: &Request,
     body: &[u8],
+    browser_claim: Option<file_identity::ProjectedIdentity>,
     deadline: Instant,
-    environment: Option<&mut EnvironmentRead>,
+    diagnostic: Option<&mut RelayDiagnostic>,
 ) -> impl std::future::Future<Output = Result<reqwest::Response, Failure>> + use<> {
-    let outgoing = prepare(relay, destination, request, body, environment);
+    let outgoing = prepare(relay, destination, request, body, browser_claim, diagnostic);
     async move {
-        match tokio::time::timeout_at(deadline, outgoing?.send()).await {
+        let (request, write_tag) = outgoing?;
+        match tokio::time::timeout_at(deadline, request.send()).await {
+            Ok(Ok(response))
+                if response.status() == StatusCode::SERVICE_UNAVAILABLE
+                    && write_tag
+                        .as_ref()
+                        .is_some_and(|expected| expected.verify(response.headers())) =>
+            {
+                Err(Failure::WriteNotEntered)
+            }
             Ok(Ok(response)) => Ok(response),
             Ok(Err(error)) if error.is_connect() => Err(Failure::Connect),
             _ => Err(Failure::Transport),
@@ -42,28 +54,47 @@ fn prepare(
     destination: Destination,
     request: &Request,
     body: &[u8],
-    environment: Option<&mut EnvironmentRead>,
-) -> Result<reqwest::RequestBuilder, Failure> {
+    browser_claim: Option<file_identity::ProjectedIdentity>,
+    diagnostic: Option<&mut RelayDiagnostic>,
+) -> Result<(RequestBuilder, Option<authentication::WriteNotEntered>), Failure> {
     let mut headers = HeaderMap::new();
     for (name, value) in ingress::headers(request) {
-        if name != file_read::HANDOFF_HEADER && authentication::forwarded(name.as_str()) {
+        if !matches!(
+            name.as_str(),
+            file_read::HANDOFF_HEADER | file_write::NOT_ENTERED_HEADER | file_identity::HEADER
+        ) && authentication::forwarded(name.as_str())
+        {
             headers.append(name, value.clone());
         }
     }
-    let headers = relay
-        .authentication
-        .signed_headers(
+    let headers = match browser_claim {
+        Some(claim) => relay.authentication.signed_file_preview_headers(
+            &relay.coordinator.instance_id,
+            &destination.token,
+            request.uri(),
+            headers,
+            claim,
+        ),
+        None => relay.authentication.signed_headers(
             &relay.coordinator.instance_id,
             &destination.token,
             request.method(),
             request.uri(),
             headers,
             body,
-        )
-        .map_err(|_| Failure::Signature)?;
-    if let Some(environment) = environment {
-        environment.correlate_hop(headers[PROOF].as_bytes());
+        ),
     }
+    .map_err(|_| Failure::Signature)?;
+    if let Some(diagnostic) = diagnostic {
+        diagnostic.correlate_hop(headers[PROOF].as_bytes());
+    }
+    let write_tag = (relay.authentication.file_write_handoff_enabled()
+        && file_write::eligible(request.uri().path(), request.method(), body))
+    .then(|| {
+        relay
+            .authentication
+            .write_not_entered_verifier(headers[PROOF].as_bytes())
+    });
     let url = format!(
         "{}{}",
         destination.member.relay_address.trim_end_matches('/'),
@@ -72,21 +103,24 @@ fn prepare(
             .path_and_query()
             .map_or("/", |value| value.as_str())
     );
-    Ok(relay
-        .client
-        .request(request.method().clone(), url)
-        .headers(headers)
-        .body(body.to_vec()))
+    Ok((
+        relay
+            .client
+            .request(request.method().clone(), url)
+            .headers(headers)
+            .body(body.to_vec()),
+        write_tag,
+    ))
 }
 
-pub(super) fn handoff(outcome: &Result<reqwest::Response, Failure>) -> Option<&'static str> {
+pub(super) fn handoff(outcome: &Result<reqwest::Response, Failure>) -> Option<RecoveryTrigger> {
     match outcome {
-        Err(Failure::Connect) => Some("peer_connection_failed"),
+        Err(Failure::Connect) => Some(RecoveryTrigger::PeerConnectionFailed),
         Ok(response)
             if response.status() == StatusCode::SERVICE_UNAVAILABLE
                 && file_read::reported(response.headers()) =>
         {
-            Some("peer_owner_handoff")
+            Some(RecoveryTrigger::PeerOwnerHandoff)
         }
         _ => None,
     }
@@ -96,22 +130,25 @@ pub(super) fn finish(
     outcome: Result<reqwest::Response, Failure>,
     permit: capacity::Permit,
     deadline: Instant,
-    environment: Option<&EnvironmentRead>,
+    diagnostic: Option<&RelayDiagnostic>,
 ) -> Response {
     let response = match outcome {
         Ok(response) => response,
         Err(Failure::Signature) => {
-            return http::unavailable_with(environment, Refusal::PeerSignature)
+            return http::unavailable_with(diagnostic, Refusal::PeerSignature)
         }
         Err(Failure::Connect | Failure::Transport) => {
-            return http::unavailable_with(environment, Refusal::PeerTransport);
+            return http::unavailable_with(diagnostic, Refusal::PeerTransport);
+        }
+        Err(Failure::WriteNotEntered) => {
+            return http::unavailable_with(diagnostic, Refusal::PeerResponse);
         }
     };
     let status = response.status();
-    if let Some(environment) =
-        environment.filter(|_| status.is_client_error() || status.is_server_error())
+    if let Some(diagnostic) =
+        diagnostic.filter(|_| status.is_client_error() || status.is_server_error())
     {
-        environment.record(Refusal::PeerResponse);
+        diagnostic.record_status(Refusal::PeerResponse, status);
     }
     let headers = response.headers().clone();
     // Keep the original relay deadline and capacity permit through the body.
@@ -149,9 +186,32 @@ pub(super) fn finish(
                 | "proxy-authorization"
                 | "trailer"
                 | file_read::HANDOFF_HEADER
+                | file_write::NOT_ENTERED_HEADER
         ) {
             result.headers_mut().append(name, value.clone());
         }
     }
     result
+}
+
+pub(super) async fn forward(
+    relay: &Relay,
+    destination: Destination,
+    request: Request,
+    body: &[u8],
+    permit: capacity::Permit,
+    mut diagnostic: Option<RelayDiagnostic>,
+) -> Response {
+    let deadline = deadline();
+    let outcome = send(
+        relay,
+        destination,
+        &request,
+        body,
+        None,
+        deadline,
+        diagnostic.as_mut(),
+    )
+    .await;
+    finish(outcome, permit, deadline, diagnostic.as_ref())
 }

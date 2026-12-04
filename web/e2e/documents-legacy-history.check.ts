@@ -176,11 +176,11 @@ test('LOCAL successful Bot creation preserves dirty-document history without a n
   );
   entries.push(await entry());
   await wizard.getByRole('button', { name: 'Event Gateway connection', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Research channel', exact: true }).click();
+  await page.getByRole('option', { name: 'Research channel', exact: true }).click();
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
   await wizard.getByRole('button', { name: 'Admission policy', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Private chats only', exact: true }).click();
+  await page.getByRole('option', { name: 'Private chats only', exact: true }).click();
   await wizard.getByRole('button', { name: 'Continue', exact: true }).click();
   await wizard.getByRole('button', { name: 'Create consumer', exact: true }).click();
   await expect(page).toHaveURL(/\/bots\/bot_history$/);
@@ -191,8 +191,17 @@ test('LOCAL successful Bot creation preserves dirty-document history without a n
       new CustomEvent('cma:route-request', { detail: '/artifacts', cancelable: true }),
     ),
   );
+  await page.getByRole('button', { name: 'Yours', exact: true }).click();
   await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
-  entries.push(await entry());
+  const library = await entry();
+  entries.push({
+    ...library,
+    state: {
+      ...library.state,
+      // Opening a document saves the active filters on the outgoing entry.
+      artifactLibrary: { viewer: 'local-owner', scope: 'owned', query: '' },
+    },
+  });
   await page.getByRole('link', { name: /Product brief/ }).click();
   const title = page.getByRole('textbox', { name: 'Document title' });
   await title.fill('Draft after creation');

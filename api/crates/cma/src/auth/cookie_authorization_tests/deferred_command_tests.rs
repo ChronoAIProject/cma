@@ -55,7 +55,9 @@ async fn delayed_command_refuses_a_currently_erasing_actor_and_owner() {
         .unwrap();
     let command = envelope(reference);
     assert!(fixture.auth.authorize_command(&command).await.is_ok());
-    Arc::get_mut(&mut fixture.auth).unwrap().standing = Arc::new(DeletingCommandOwner);
+    Arc::get_mut(&mut fixture.auth)
+        .unwrap()
+        .set_fixture_standing(Arc::new(DeletingCommandOwner));
     assert_eq!(
         fixture.auth.authorize_command(&command).await,
         Err(CommandAuthorizationError::Revoked)
@@ -140,6 +142,54 @@ async fn new_sign_in_cannot_inherit_old_commands_even_if_subject_and_token_are_e
     fixture.seed().await; // same subject and fixture token, new random incarnation
     assert_eq!(
         fixture.auth.authorize_command(&envelope(reference)).await,
+        Err(CommandAuthorizationError::Revoked)
+    );
+}
+
+#[tokio::test]
+async fn command_admission_requires_session_renewal_before_the_worker_would_refresh() {
+    let fixture = Fixture::new().await;
+    let mut state = fixture.seed().await;
+    let personal = caller();
+    let admit = |credential| {
+        fixture
+            .auth
+            .personal_command_authority(&personal, credential)
+    };
+    let authority = admit("must-not-leak-access-token").await.unwrap();
+    state.tokens.as_mut().unwrap().expires_at = SystemTime::now() + Duration::from_secs(30);
+    state.revision += 1;
+    fixture.store.put_subject(state).await.unwrap();
+
+    assert_eq!(
+        admit("must-not-leak-access-token").await,
+        Err(CommandAuthorizationError::RenewalRequired)
+    );
+    assert_eq!(
+        fixture
+            .auth
+            .authorize_command(&envelope(authority.clone()))
+            .await,
+        Ok(caller())
+    );
+    let credential = "rotated-fixture-token";
+    assert_eq!(admit(credential).await, Ok(authority.clone()));
+
+    let mut state = fixture
+        .store
+        .subject(&caller().subject)
+        .await
+        .unwrap()
+        .unwrap();
+    state.tokens = None;
+    state.revision += 1;
+    fixture.store.put_subject(state).await.unwrap();
+    assert_eq!(
+        admit(credential).await,
+        Err(CommandAuthorizationError::Revoked)
+    );
+    assert_eq!(
+        fixture.auth.authorize_command(&envelope(authority)).await,
         Err(CommandAuthorizationError::Revoked)
     );
 }
@@ -240,10 +290,7 @@ async fn replacement_during_provider_verification_never_returns_a_usable_caller(
     gate.reached.notified().await;
     fixture.seed().await;
     gate.release.notify_one();
-    assert_eq!(
-        work.await.unwrap(),
-        Err(CommandAuthorizationError::Unavailable)
-    );
+    assert_eq!(work.await.unwrap(), Err(CommandAuthorizationError::Revoked));
 }
 
 #[tokio::test]

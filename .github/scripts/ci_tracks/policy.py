@@ -3,17 +3,37 @@
 from pathlib import Path, PurePosixPath
 import re
 
-AM = frozenset({"cma", "cma-image-manager", "cma-allocator-qualification"})
+# The standalone public-journey runner uses Agent Manager wire fixtures in tests,
+# so the AM test track owns it.
+AM = frozenset({"cma", "cma-allocator-qualification"})
+# The retiree can appear in the comparison base, but never enters a current test suite.
+AM_OPTIONAL = frozenset({"cma-journey-probe", "cma-image-manager"})
 EG = frozenset({"cmaeg"})
 SHARED = frozenset({"layer1-public", "layer2-core", "layer3-adapter",
                     "layer4-runtime", "cma-service-auth", "cmaeg-core"})
 TRACKS = frozenset({"am", "eg", "web"})
 BUILD_OWNERS = {
     "api/crates/cma/Dockerfile": {"am"},
-    "api/crates/cma-image-manager/Dockerfile": {"am"},
     "api/crates/layer4-runtime/Dockerfile": {"am"},
     "api/crates/cmaeg/Dockerfile": {"eg"},
 }
+RESPONSES_REPLAY_INPUTS = frozenset({
+    "web/scripts/responses-mongo-replay.mjs",
+    "web/src/api-client/command-stream-input.ts",
+    "web/src/api-client/config.ts",
+    "web/src/api-client/errors.ts",
+    "web/src/api-client/http-problem.ts",
+    "web/src/api-client/http.ts",
+    "web/src/api-client/resources.ts",
+    "web/src/api-client/responses-v2.ts",
+    "web/src/api-client/streaming.ts",
+})
+WEB_SCREENSHOT_WORKFLOWS = frozenset({
+    ".github/workflows/ci-web.yml",
+    ".github/workflows/ci-web-journeys.yml",
+    ".github/workflows/ci-web-screenshots.yml",
+})
+PUBLIC_CONTRACT_FIXTURES = "api/crates/layer1-public/tests/fixtures/public-contract/"
 
 
 def closure(seeds, edges):
@@ -40,6 +60,7 @@ class Workspace:
         if any(not re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in self.names):
             raise ValueError("invalid package name")
         self.directories = {}
+        self.build_scripts = {}
         for p in packages:
             manifest = Path(p["manifest_path"]).resolve()
             if manifest.name != "Cargo.toml":
@@ -48,6 +69,10 @@ class Workspace:
             if not relative.startswith("api/") or relative in self.directories:
                 raise ValueError("ambiguous package directory")
             self.directories[relative] = p["name"]
+            self.build_scripts[relative] = {
+                Path(target["src_path"]).resolve().relative_to(root).as_posix()
+                for target in p.get("targets", []) if "custom-build" in target["kind"]
+            }
         by_path = {str((root / path).resolve()): name
                    for path, name in self.directories.items()}
         self.dependencies = {name: set() for name in self.names}
@@ -66,9 +91,17 @@ class Workspace:
                 if dep.get("kind") != "dev":
                     self.production[p["name"]].add(target)
                 self.reverse[target].add(p["name"])
+        eg_roots = EG | {name for name in self.names - SHARED if name.startswith("cmaeg-")}
+        am_roots = AM | SHARED | (AM_OPTIONAL & self.names)
+        # Do not traverse through EG (e.g., via cma's dev-dependency on cmaeg) when
+        # computing AM package ownership; EG-only subcrates belong to the eg track.
+        am_dependencies = {
+            name: deps - eg_roots for name, deps in self.dependencies.items()
+            if name not in eg_roots
+        }
         self.owned = {
-            "am": closure(AM | SHARED, self.dependencies) - EG,
-            "eg": closure(EG, self.dependencies) | {"cmaeg-core", "cma-service-auth", "cma-allocator-qualification"},
+            "am": closure(am_roots, am_dependencies),
+            "eg": closure(eg_roots, self.dependencies) | {"cmaeg-core", "cma-service-auth", "cma-allocator-qualification"},
         }
         if self.owned["am"] | self.owned["eg"] != self.names:
             raise ValueError("workspace package has no product owner")
@@ -90,7 +123,13 @@ def select(paths, workspace=None, force_all=False):
         parts = PurePosixPath(path).parts
         if not path or path.startswith("/") or ".." in parts:
             raise ValueError("invalid changed path")
-        if path.startswith(".github/workflows/"):
+        if path.startswith(PUBLIC_CONTRACT_FIXTURES):
+            selected.add("web")
+            reasons.append("web-screenshot-fixtures")
+        if path in WEB_SCREENSHOT_WORKFLOWS:
+            selected.add("web")
+            reasons.append("web-screenshot-workflow")
+        elif path.startswith(".github/workflows/"):
             reasons.append("workflow-repo-only")
         elif path in BUILD_OWNERS:
             selected.update(BUILD_OWNERS[path])
@@ -101,6 +140,9 @@ def select(paths, workspace=None, force_all=False):
         elif path.startswith("web/"):
             selected.add("web")
             reasons.append("web-source")
+            if path.startswith("web/src/api-client/responses-v2/") or path in RESPONSES_REPLAY_INPUTS:
+                selected.add("am")
+                reasons.append("web-sdk-mongo-contract")
         elif path in {"api/Cargo.toml", "api/Cargo.lock", "api/rust-toolchain.toml"} or path.startswith("api/.cargo/"):
             selected.update({"am", "eg"})
             affected.update(SHARED)

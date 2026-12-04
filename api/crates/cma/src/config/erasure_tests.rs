@@ -2,6 +2,26 @@ use super::configured;
 use crate::store::account_erasure::Options;
 
 #[test]
+fn erasure_sandbox_claims_default_off_without_minting_writer_qualification() {
+    const KEY: &str = "CHRONO_ERASURE_SANDBOX_CLAIMS";
+    assert!(!Options::from_config(&configured(&[]).unwrap()).sandbox_claims);
+    let options = Options::from_config(&configured(&[(KEY, "true")]).unwrap());
+    assert!(options.sandbox_claims);
+    assert!(options.drain_qualification.is_none());
+    assert!(configured(&[(KEY, "yes")]).is_err());
+}
+
+#[test]
+fn legal_consent_retention_is_an_independent_opt_in() {
+    const KEY: &str = "CHRONO_ERASURE_RETAIN_LEGAL_CONSENTS";
+    assert!(!Options::from_config(&configured(&[]).unwrap()).retain_legal_consents);
+    let config = configured(&[(KEY, "true")]).unwrap();
+    assert!(Options::from_config(&config).retain_legal_consents);
+    assert!(config.legal_terms.is_none());
+    assert!(configured(&[(KEY, "yes")]).is_err());
+}
+
+#[test]
 fn record_erasure_uses_the_configured_delivery_and_optional_store_modes() {
     let mut config = configured(&[]).unwrap();
     let options = Options::from_config(&config);

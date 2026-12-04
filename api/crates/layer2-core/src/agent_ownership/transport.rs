@@ -1,23 +1,41 @@
 use super::{bounded, Authority, OwnershipError};
 use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
-    ReceiverConfirmationCustody, ReceiverRevocation, TransportAuthority, TransportOwner,
+    ReceiverConfirmationCustody, ReceiverRevocation, ReceiverSettlementFailure,
+    ReceiverSettlementWatch, TransportAuthority, TransportOwner,
 };
 use layer3_adapter::AdapterError;
 use std::{sync::Arc, time::Duration};
 
-#[path = "receiver_diagnostics.rs"]
-mod diagnostics;
-use diagnostics::{emit, Event};
+use super::receiver_diagnostics::{emit, Event};
 
 #[derive(Clone)]
 pub(super) struct RegisteredReceiver {
     revocation: Arc<dyn ReceiverRevocation>,
     confirmation: ReceiverConfirmationCustody,
+    settlement_watch: ReceiverSettlementWatch,
+}
+
+#[cfg(feature = "qualification-hooks")]
+pub(super) struct QualificationRevoke {
+    pub receiver: String,
+    pub fault: std::sync::Weak<dyn crate::qualification::ReceiverRevokeQualification>,
 }
 
 #[async_trait::async_trait]
 impl TransportAuthority for Authority {
+    #[cfg(feature = "qualification-hooks")]
+    fn qualification_revoke_fault(
+        &self,
+        receiver: &str,
+    ) -> Option<crate::qualification::RevokeQualificationFault> {
+        let registration = self.qualification_revoke.lock().unwrap();
+        let registration = registration
+            .as_ref()
+            .filter(|item| item.receiver == receiver)?;
+        registration.fault.upgrade()?.consume()
+    }
+
     fn retry_evidence(
         &self,
     ) -> Option<std::sync::Arc<layer3_adapter::owner_protocol::OwnershipEvidence>> {
@@ -47,8 +65,12 @@ impl TransportAuthority for Authority {
                 RegisteredReceiver {
                     revocation: receiver,
                     confirmation: ReceiverConfirmationCustody::NeverSent,
+                    settlement_watch: Default::default(),
                 },
             );
+        }
+        if let Some(sandbox_id) = receivers[&identity].revocation.sandbox_id() {
+            self.observe_diagnostic_sandbox(sandbox_id);
         }
         self.confirmed_receivers.lock().unwrap().remove(&identity);
         Ok(())
@@ -112,15 +134,23 @@ impl TransportAuthority for Authority {
         }
         let store = self.store.as_ref().ok_or_else(stale)?;
         let started = tokio::time::Instant::now();
+        let mut lease_returned = false;
         let result = async {
             let membership = bounded(store.membership()).await.inspect_err(|error| {
                 self.receiver_error("receiver_membership", error);
             })?;
-            let lease = bounded(store.renew(&self.token))
-                .await
-                .inspect_err(|error| {
-                    self.receiver_error("receiver_store_renew", error);
-                })?;
+            let lease = async {
+                if self.policy == super::MaintenancePolicy::ContainFailures {
+                    self.renew_store_owned().await
+                } else {
+                    bounded(store.renew(&self.token)).await
+                }
+            }
+            .await
+            .inspect_err(|error| {
+                self.receiver_error("receiver_store_renew", error);
+            })?;
+            lease_returned = true;
             if lease.token != self.token {
                 self.receiver_error("receiver_same_token", &OwnershipError::Stale);
                 return Err(OwnershipError::Stale);
@@ -137,6 +167,9 @@ impl TransportAuthority for Authority {
                 .inspect_err(|error| self.receiver_error("receiver_local_renew", error))
         }
         .await;
+        if lease_returned && store.receiver_diagnostics_enabled() {
+            super::receiver_diagnostics::challenge_lease_applied(&self.token, result.is_ok());
+        }
         if let Err(error) = &result {
             self.record_failure_and_revoke(OwnershipFailure::new(
                 OwnershipPhase::Renew,
@@ -145,6 +178,15 @@ impl TransportAuthority for Authority {
             .await;
         }
         result.map_err(|_| stale())
+    }
+
+    fn observe_settlement_failure(
+        &self,
+        receiver: &str,
+        failure: OwnershipFailure,
+        kind: ReceiverSettlementFailure,
+    ) {
+        self.log_receiver_settlement_failure(receiver, failure, kind);
     }
 
     async fn record_failure(&self, failure: OwnershipFailure) {
@@ -159,7 +201,11 @@ impl TransportAuthority for Authority {
             return;
         };
         let first = *self.receiver_failure.get_or_init(|| {
-            emit(&self.token, Event::First(failure));
+            emit(
+                &self.token,
+                &self.receiver_correlation(),
+                Event::First(failure),
+            );
             failure
         });
         let mut recording = self
@@ -168,6 +214,7 @@ impl TransportAuthority for Authority {
                 let (finished, receiver) = tokio::sync::watch::channel(false);
                 let store = store.clone();
                 let token = self.token.clone();
+                let fields = self.receiver_correlation();
                 // Expiry or another cancellation can discard this caller. The
                 // bounded diagnostic write owns no execution authority and survives it.
                 tokio::spawn(async move {
@@ -176,7 +223,7 @@ impl TransportAuthority for Authority {
                         Ok(()) => Event::Recorded,
                         Err(error) => Event::Unconfirmed(failure_reason(&error)),
                     };
-                    emit(&token, event);
+                    emit(&token, &fields, event);
                     finished.send_replace(true);
                 });
                 receiver
@@ -201,9 +248,40 @@ impl TransportAuthority for Authority {
 }
 
 impl Authority {
+    pub(super) fn receiver_settlement_failure(
+        &self,
+    ) -> Option<(String, ReceiverSettlementFailure)> {
+        self.receivers
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|(identity, receiver)| {
+                receiver
+                    .settlement_watch
+                    .terminal()
+                    .map(|failure| (identity.clone(), failure))
+            })
+    }
+
+    pub(super) fn settlement_error(&self) -> Option<OwnershipError> {
+        self.receiver_settlement_failure()
+            .map(|(_, failure)| settlement_error(failure))
+    }
+
+    pub(super) fn retain_settlement_error(&self, error: OwnershipError) -> OwnershipError {
+        // An interrupted diagnostic await may mask a terminal result. Preserve
+        // distinct validation errors from an independent ownership observation.
+        if matches!(error, OwnershipError::Unavailable(_)) {
+            self.settlement_error().unwrap_or(error)
+        } else {
+            error
+        }
+    }
+
     fn receiver_error(&self, stage: &'static str, error: &OwnershipError) {
         emit(
             &self.token,
+            &self.receiver_correlation(),
             Event::Operation {
                 stage,
                 reason: failure_reason(error),
@@ -240,38 +318,90 @@ impl Authority {
             .iter()
             .map(|(identity, receiver)| (identity.clone(), receiver.clone()))
             .collect();
+        let mut first_error = None;
         for (identity, receiver) in receivers {
-            let result = if after_local_drain {
-                receiver.revocation.settle(receiver.confirmation).await
+            let result = if self.policy == super::MaintenancePolicy::ContainFailures {
+                let custody = if after_local_drain {
+                    receiver.confirmation
+                } else {
+                    ReceiverConfirmationCustody::PossiblyDelivered
+                };
+                receiver
+                    .revocation
+                    .settle_typed(custody, &receiver.settlement_watch)
+                    .await
+                    .map_err(|failure| {
+                        receiver.settlement_watch.record(failure);
+                        settlement_error(failure)
+                    })
+            } else if after_local_drain {
+                receiver
+                    .revocation
+                    .settle(receiver.confirmation)
+                    .await
+                    .map_err(|_| unsettled())
             } else {
                 receiver
                     .revocation
                     .revoke()
                     .await
                     .map(|()| ReceiverCleanup::Acknowledged)
+                    .map_err(|_| unsettled())
             };
             match result {
                 Ok(ReceiverCleanup::Acknowledged) => {
                     // Confirmation admission is closed. A matching runtime ACK
                     // settles this token permanently, even if a sibling or
                     // durable release still needs another attempt.
-                    self.receivers.lock().unwrap().remove(&identity);
+                    let removed = self.receivers.lock().unwrap().remove(&identity).is_some();
                     self.confirmed_receivers.lock().unwrap().remove(&identity);
+                    if removed {
+                        self.log_receiver_cleanup_acknowledged(&identity, after_local_drain);
+                    }
                 }
                 Ok(ReceiverCleanup::NoReceiver)
                     if receiver.confirmation == ReceiverConfirmationCustody::NeverSent =>
                 {
                     // Keep only negative evidence in the retry set. Its
                     // incumbent runtime must still be proven on the next attempt.
+                    if let Some(registered) = self.receivers.lock().unwrap().get_mut(&identity) {
+                        registered.settlement_watch = Default::default();
+                    }
                 }
-                _ => {
-                    return Err(super::OwnershipError::Unavailable(
-                        "receiving runtime revocation failed".into(),
-                    ));
+                Err(error) => {
+                    self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
+                    first_error.get_or_insert(error);
+                }
+                Ok(ReceiverCleanup::NoReceiver) => {
+                    let error = if self.policy == super::MaintenancePolicy::ContainFailures {
+                        receiver
+                            .settlement_watch
+                            .record(ReceiverSettlementFailure::Invalid);
+                        settlement_error(ReceiverSettlementFailure::Invalid)
+                    } else {
+                        unsettled()
+                    };
+                    self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
+                    first_error.get_or_insert(error);
                 }
             }
         }
-        Ok(())
+        first_error.map_or(Ok(()), Err)
+    }
+}
+
+fn unsettled() -> OwnershipError {
+    OwnershipError::Unavailable("receiving runtime revocation failed".into())
+}
+
+fn settlement_error(failure: ReceiverSettlementFailure) -> OwnershipError {
+    match failure {
+        ReceiverSettlementFailure::Deadline | ReceiverSettlementFailure::Unavailable => unsettled(),
+        ReceiverSettlementFailure::IncompatibleProtocol => OwnershipError::IncompatibleProtocol,
+        ReceiverSettlementFailure::AuthorityLost => OwnershipError::Stale,
+        ReceiverSettlementFailure::Invalid | ReceiverSettlementFailure::Unclassified => {
+            OwnershipError::Invalid("receiver settlement validation failed".into())
+        }
     }
 }
 
@@ -279,7 +409,7 @@ fn stale() -> AdapterError {
     AdapterError::Rejected("Agent Manager transport ownership is stale or unavailable".into())
 }
 
-fn failure_reason(error: &OwnershipError) -> OwnershipFailureReason {
+pub(super) fn failure_reason(error: &OwnershipError) -> OwnershipFailureReason {
     match error {
         OwnershipError::Unavailable(detail)
             if detail == "ownership operation exceeded its deadline" =>

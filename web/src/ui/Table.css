@@ -92,9 +92,10 @@
   text-align: center;
 }
 
-/* Phones keep readable columns and scroll the box instead of crushing them. */
+/* Phones keep multiple columns readable and let single-column tables fit.
+ * Keep the condition's specificity at zero so surface width overrides still apply. */
 @media (max-width: 48rem) {
-  .table__grid {
+  .table__grid:where(:has(> thead > tr > th:nth-child(2))) {
     min-width: 40rem;
   }
 }

@@ -52,9 +52,8 @@ pub struct RelayClient {
     endpoint: Url,
     timeout: Duration,
     complete_replies: bool,
-    commonmark_relay: bool,
+    commonmark_relay: crate::config::CommonmarkRelay,
     native_media: bool,
-    pub(super) native_lark_outbound_media: bool,
     pub(super) native_lark_sticker_replies: bool,
     pub(super) native_lark_effects: bool,
     pub(super) native_split_text_refs: bool,
@@ -71,7 +70,7 @@ pub struct RelayClient {
     pub(super) native_telegram_structured_replies: bool,
     pub(super) native_whatsapp_structured_replies: bool,
     pub(super) native_telegram_albums: bool,
-    pub(super) native_lark_thread_start: bool,
+    pub(super) native_lark_thread_start_ready: bool,
     pub(super) native_lark_forms: bool,
     native_whatsapp_outbound_media: bool,
     native_whatsapp_templates: bool,
@@ -173,7 +172,14 @@ impl RelayClient {
     }
     /// Enable only after every serving NyxID replica supports the explicit routes.
     pub fn with_commonmark_relay(mut self, enabled: bool) -> Self {
-        self.commonmark_relay = enabled;
+        self.commonmark_relay.telegram = enabled;
+        self
+    }
+    pub(crate) fn with_commonmark_platforms(
+        mut self,
+        platforms: crate::config::CommonmarkRelay,
+    ) -> Self {
+        self.commonmark_relay = platforms;
         self
     }
     pub(super) fn commonmark_for(&self, address: &ReplyAddress) -> bool {
@@ -181,7 +187,7 @@ impl RelayClient {
             if self.commonmark_for_platform(*platform))
     }
     pub(super) fn commonmark_for_platform(&self, platform: cmaeg_core::channel::Platform) -> bool {
-        self.commonmark_relay && platform == cmaeg_core::channel::Platform::Telegram
+        self.commonmark_relay.enabled_for(platform)
     }
     pub fn with_interactions(
         mut self,
@@ -208,9 +214,8 @@ impl RelayClient {
             endpoint,
             timeout,
             complete_replies: false,
-            commonmark_relay: false,
+            commonmark_relay: Default::default(),
             native_media: false,
-            native_lark_outbound_media: false,
             native_lark_sticker_replies: false,
             native_lark_effects: false,
             native_split_text_refs: false,
@@ -227,7 +232,7 @@ impl RelayClient {
             native_telegram_structured_replies: false,
             native_whatsapp_structured_replies: false,
             native_telegram_albums: false,
-            native_lark_thread_start: false,
+            native_lark_thread_start_ready: false,
             native_lark_forms: false,
             native_whatsapp_outbound_media: false,
             native_whatsapp_templates: false,

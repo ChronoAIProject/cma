@@ -1,50 +1,12 @@
-import { useMemo } from 'react';
-import { ApiError, type EnvironmentFeature } from '@cma/client';
-import type { AgentFilesClient } from '../../api/agentFiles';
-import { useAuthorizedRead } from '../../resources/useAuthorizedRead';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { type EnvironmentFeature } from '@cma/client';
 import type { useAgentAccess } from '../../resources/agentAccess';
+import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import { ComputerToolsHelp } from './ComputerToolsHelp';
 
-export function useAgentEnvironment(
-  client: AgentFilesClient | undefined,
-  agentId: string,
-  active: boolean,
-  subject?: string,
-  runtimeVersion?: string,
-) {
-  const scope = useMemo(
-    () => ({ client, agentId, subject, runtimeVersion }),
-    [client, agentId, subject, runtimeVersion],
-  );
-  const read = useMemo(
-    () =>
-      !active || !scope.client?.environment
-        ? undefined
-        : async (signal: AbortSignal) => {
-            try {
-              const value = await scope.client!.environment!(scope.agentId, { signal });
-              signal.throwIfAborted();
-              if (value.agent_id !== scope.agentId)
-                throw new Error('Agent environment identity changed.');
-              return { value, revalidateAt: value.revalidate_at };
-            } catch (error) {
-              if (error instanceof ApiError && error.status === 404) return { value: undefined };
-              throw error;
-            }
-          },
-    [scope, active],
-  );
-  return useAuthorizedRead(read, false, { scope, applies: ownerRetryDeadline });
-}
-
-function ownerRetryDeadline(error: ApiError): boolean {
-  return (
-    error.status === 503 &&
-    error.code === 'agent_owner_unavailable' &&
-    error.retryAfterMs !== undefined
-  );
-}
+import { useAgentEnvironment } from '../../data/agentEnvironment';
+export { useAgentEnvironment };
 
 export function EnvironmentAvailability({
   environment: { state, reload },
@@ -61,15 +23,18 @@ export function EnvironmentAvailability({
       : `${subject === 'screen' ? 'Screen' : 'Operation output'} is unavailable.`;
   return (
     <>
-      <p role="status">
-        {state.status === 'ready'
-          ? `${subject === 'file' ? 'File' : subject === 'screen' ? 'Screen' : 'Operation'} availability was not reported.`
-          : state.status === 'loading'
-            ? pending
-            : state.transient
-              ? `We couldn’t check ${subject} availability.`
-              : unavailable}
-      </p>
+      <AsyncStatus
+        kind={state.status === 'loading' ? 'loading' : 'empty'}
+        message={
+          state.status === 'ready'
+            ? `${subject === 'file' ? 'File' : subject === 'screen' ? 'Screen' : 'Operation'} availability was not reported.`
+            : state.status === 'loading'
+              ? pending
+              : state.transient
+                ? `We couldn’t check ${subject} availability.`
+                : unavailable
+        }
+      />
       {state.status === 'error' ? (
         <Button size="sm" onClick={reload}>
           Try again
@@ -99,13 +64,16 @@ export function FileAvailability({
   )
     return (
       <>
-        <p role="status">
-          {access.state.status === 'loading'
-            ? 'Checking file access…'
-            : access.state.status === 'error'
-              ? 'We couldn’t check file access.'
-              : 'You do not have access to these files.'}
-        </p>
+        <AsyncStatus
+          kind={access.state.status === 'loading' ? 'loading' : 'empty'}
+          message={
+            access.state.status === 'loading'
+              ? 'Checking file access…'
+              : access.state.status === 'error'
+                ? 'We couldn’t check file access.'
+                : 'You do not have access to these files.'
+          }
+        />
         <Button size="sm" onClick={access.reload}>
           Check access again
         </Button>
@@ -123,7 +91,23 @@ export function FileAvailability({
         onReturnToConversation={onReturnToConversation}
       />
     );
-  return <p role="status">File access is unavailable for this Agent.</p>;
+  return <AsyncStatus kind="empty" message="File access is unavailable for this Agent." />;
+}
+
+function hasScreenAvailabilityRetry(feature: EnvironmentFeature): boolean {
+  return (
+    feature.state === 'temporarily_unavailable' &&
+    feature.reason !== 'browser_paused' &&
+    feature.reason !== 'browser_disconnected'
+  );
+}
+
+export function showScreenReconnect(feature?: EnvironmentFeature): boolean {
+  if (!feature) return true;
+  return (
+    feature.state === 'available' ||
+    (feature.state === 'temporarily_unavailable' && !hasScreenAvailabilityRetry(feature))
+  );
 }
 
 export function FeatureAvailability({
@@ -142,9 +126,10 @@ export function FeatureAvailability({
   if (name === 'Browser' && feature.reason === 'browser_paused')
     return (
       <>
-        <p role="status">
-          No live screen is available right now. You can continue reading this conversation.
-        </p>
+        <AsyncStatus
+          kind="empty"
+          message="No live screen is available right now. You can continue reading this conversation."
+        />
         {onRetry ? (
           <Button size="sm" onClick={onRetry}>
             Check again
@@ -153,15 +138,34 @@ export function FeatureAvailability({
       </>
     );
   if (name === 'Browser' && feature.reason === 'browser_disconnected')
-    return <p role="status">Browser disconnected.</p>;
+    return <AsyncStatus kind="empty" message="Browser disconnected." />;
+  if (name === 'Browser' && hasScreenAvailabilityRetry(feature))
+    return (
+      <div className="agent-computer__guidance">
+        <Alert
+          tone="info"
+          title="Live screen is temporarily unavailable."
+          actions={
+            onRetry && (
+              <Button size="sm" variant="primary" onClick={onRetry}>
+                Try again
+              </Button>
+            )
+          }
+        />
+      </div>
+    );
   if (feature.state === 'not_enabled' && (name === 'Browser' || name === 'Files'))
     return (
       <div className="agent-computer__guidance">
-        <p role="status">
-          {name === 'Browser'
-            ? 'Live screen is not enabled'
-            : 'File browsing is not available for this environment.'}
-        </p>
+        <AsyncStatus
+          kind="empty"
+          message={
+            name === 'Browser'
+              ? 'Live screen is not enabled'
+              : 'File browsing is not available for this environment.'
+          }
+        />
         {name === 'Browser' && policyDisabled ? (
           <p>
             This service does not currently allow you to enable a live screen for this environment.
@@ -191,11 +195,11 @@ export function FeatureAvailability({
     unsupported: `${display} is not supported by this environment.`,
     not_enabled: `${display} is not enabled for this environment.`,
     forbidden: `${display} access is not permitted.`,
-    temporarily_unavailable: `${display} is temporarily unavailable. Try again.`,
+    temporarily_unavailable: `${display} is temporarily unavailable.`,
   }[feature.state];
   return (
     <>
-      <p role="status">{name === 'Files' ? fileDescription : description}</p>
+      <AsyncStatus kind="empty" message={name === 'Files' ? fileDescription : description} />
       {onRetry && ['temporarily_unavailable', 'forbidden'].includes(feature.state) ? (
         <Button size="sm" onClick={onRetry}>
           Try again

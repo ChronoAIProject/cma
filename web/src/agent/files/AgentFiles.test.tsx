@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { FileExplorer } from './AgentFiles';
@@ -29,7 +29,11 @@ const original = {
   sha256: 'a'.repeat(64),
   content_base64: encode('hello'),
 };
-function fixture(readOnly = false, overrides: Partial<AgentFilesClient> = {}) {
+function fixture(
+  readOnly = false,
+  overrides: Partial<AgentFilesClient> = {},
+  beginDownload?: () => (message: string) => void,
+) {
   const client: AgentFilesClient = {
     list: vi.fn(async (_id, path) => (path === '' ? [file, hidden] : [])),
     read: vi.fn(async () => original),
@@ -44,16 +48,19 @@ function fixture(readOnly = false, overrides: Partial<AgentFilesClient> = {}) {
   };
   const onClose = vi.fn();
   const onAccessChanged = vi.fn();
-  render(
+  const explorer = (active: boolean, publish?: typeof beginDownload) => (
     <FileExplorer
       client={client}
       agentId="agent-one"
       readOnly={readOnly}
+      active={active}
       onClose={onClose}
       onAccessChanged={onAccessChanged}
-    />,
+      beginDownload={publish}
+    />
   );
-  return { client, onClose, onAccessChanged };
+  const view = render(explorer(true, beginDownload));
+  return { client, onClose, onAccessChanged, view, explorer };
 }
 it('loads only home root, reveals hidden folders on demand and opens text', async () => {
   const { client } = fixture();
@@ -108,6 +115,48 @@ it('view-only allows preview/download and exposes no mutations', async () => {
   expect(client.write).not.toHaveBeenCalled();
   expect(client.remove).not.toHaveBeenCalled();
 });
+it.each(['shared permission refresh', 'closed computer', 'standalone Files'] as const)(
+  'reports an abort during %s before the download promise settles',
+  async (scenario) => {
+    const publish = vi.fn();
+    const replacement = vi.fn(() => vi.fn());
+    const begin = vi.fn(() => publish);
+    const shared = scenario !== 'standalone Files';
+    const suspended = scenario === 'shared permission refresh';
+    let finish!: (blob: Blob) => void;
+    const pending = new Promise<Blob>((resolve) => {
+      finish = resolve;
+    });
+    const download = vi.fn<AgentFilesClient['download']>().mockReturnValue(pending);
+    const { view, explorer, onAccessChanged } = fixture(
+      true,
+      { download },
+      shared ? begin : undefined,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'hello.txt' }));
+    await screen.findByRole('textbox', { name: 'Contents of hello.txt' });
+    await userEvent.click(screen.getByRole('button', { name: 'Download file' }));
+    expect(download).toHaveBeenCalledOnce();
+    const signal = download.mock.calls[0]?.[2]?.signal;
+    expect(signal?.aborted).toBe(false);
+    view.rerender(explorer(false, suspended ? replacement : undefined));
+    expect(signal?.aborted).toBe(true);
+    const message = 'Download was interrupted. Try downloading the file again.';
+    if (suspended) expect(publish).toHaveBeenCalledExactlyOnceWith(message);
+    else expect(publish).not.toHaveBeenCalled();
+    expect(replacement).not.toHaveBeenCalled();
+
+    view.rerender(explorer(true, shared ? begin : undefined));
+    if (!suspended) {
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    }
+    await act(async () => finish(new Blob(['hello'])));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(publish).toHaveBeenCalledTimes(suspended ? 1 : 0);
+    expect(onAccessChanged).not.toHaveBeenCalled();
+  },
+);
 it('copies the selected absolute path without writing file contents', async () => {
   const user = userEvent.setup();
   const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
@@ -115,11 +164,14 @@ it('copies the selected absolute path without writing file contents', async () =
   await user.click(await screen.findByRole('button', { name: 'hello.txt' }));
   await user.click(screen.getByRole('button', { name: 'Copy path' }));
   expect(clipboard).toHaveBeenCalledExactlyOnceWith('/home/hello.txt');
-  expect(await screen.findByText('Path copied.')).toBeInTheDocument();
+  expect(
+    await within(screen.getByRole('region', { name: 'File preview' })).findByText('Path copied.'),
+  ).toBeVisible();
   expect(client.write).not.toHaveBeenCalled();
   expect(client.remove).not.toHaveBeenCalled();
 });
 it('confirms draft discard and deletion inline without nested dialogs', async () => {
+  const user = userEvent.setup();
   const { onClose, client } = fixture();
   await userEvent.click(await screen.findByRole('button', { name: 'hello.txt' }));
   fireEvent.change(await screen.findByRole('textbox', { name: 'Contents of hello.txt' }), {
@@ -130,9 +182,20 @@ it('confirms draft discard and deletion inline without nested dialogs', async ()
   expect(screen.getByRole('alert')).toHaveTextContent('Discard');
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Delete file' }));
+  const trigger = screen.getByRole('button', { name: 'Delete file' });
+  await user.click(trigger);
+  const cancel = screen.getByRole('button', { name: 'Cancel' });
+  expect(cancel).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Confirm' })).toHaveFocus();
+  await user.tab({ shift: true });
+  await user.keyboard('{Enter}');
+  expect(trigger).toHaveFocus();
   expect(client.remove).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('alert')).toHaveTextContent('Delete /home/hello.txt');
+  await user.tab();
+  await user.keyboard('{Enter}');
   await waitFor(() =>
     expect(client.remove).toHaveBeenCalledWith('agent-one', file.path, false, expect.any(Object)),
   );
@@ -238,6 +301,9 @@ it('clears file data and mutations after access revocation', async () => {
   expect(screen.queryByRole('button', { name: 'hello.txt' })).not.toBeInTheDocument();
   expect(screen.queryByRole('textbox', { name: /Contents/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Upload' })).not.toBeInTheDocument();
+  expect(screen.getByText('Access unavailable')).toBeVisible();
+  expect(screen.queryByText('View only')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh files' })).toBeDisabled();
 });
 it('uploads a selected file without overwriting an existing version', async () => {
   const { client } = fixture();
@@ -337,6 +403,49 @@ it('clears a failed listing alert once refreshing that folder succeeds', async (
   await userEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
   await screen.findByRole('button', { name: 'hello.txt' });
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'New file' })).toBeEnabled();
+});
+
+it('blocks file mutations when the runtime is unavailable and restores them after refresh succeeds', async () => {
+  let unavailable = true;
+  const nested = { ...file, path: 'project/hello.txt' };
+  const client: AgentFilesClient = {
+    list: vi.fn(async () => {
+      if (unavailable)
+        throw new AgentFileError('The Agent runtime is not ready.', 409, 'file_runtime_not_ready');
+      return [nested];
+    }),
+    read: vi.fn(async () => ({ ...original, path: nested.path })),
+    download: vi.fn(async () => new Blob(['hello'])),
+    write: vi.fn(async () => ({ path: nested.path, size_bytes: 5, sha256: 'b'.repeat(64) })),
+    remove: vi.fn(async () => {}),
+  };
+  render(
+    <FileExplorer
+      client={client}
+      agentId="agent-one"
+      initialDirectory="project"
+      readOnly={false}
+      onClose={vi.fn()}
+    />,
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent('The Agent runtime is not ready.');
+  expect(screen.getByText('Runtime unavailable')).toBeVisible();
+  expect(screen.queryByText('View only')).not.toBeInTheDocument();
+  expect(screen.queryByText('Access unavailable')).not.toBeInTheDocument();
+  for (const label of ['New file', 'New folder', 'Upload', 'Save', 'Delete file', 'Delete folder'])
+    expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh files' })).toBeEnabled();
+  const alert = screen.getByRole('alert');
+  await userEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
+  expect(screen.getByText('Runtime unavailable')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'New file' })).not.toBeInTheDocument();
+  unavailable = false;
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
+  await screen.findByRole('button', { name: 'hello.txt' });
+  expect(screen.queryByText('Runtime unavailable')).not.toBeInTheDocument();
+  for (const label of ['New file', 'New folder', 'Upload', 'Delete folder'])
+    expect(screen.getByRole('button', { name: label })).toBeEnabled();
 });
 it('keeps a save failure visible when an unrelated folder refresh succeeds', async () => {
   const write = vi
@@ -354,3 +463,34 @@ it('keeps a save failure visible when an unrelated folder refresh succeeds', asy
   await waitFor(() => expect(client.list).toHaveBeenCalledTimes(2));
   expect(screen.getByRole('alert')).toHaveTextContent('file changed');
 });
+
+it.each([
+  ['a'.repeat(256) + '.txt', 'a'.repeat(251) + '.txt'],
+  ['界'.repeat(86), '界'.repeat(85)],
+])(
+  'refuses a filename over the UTF-8 byte limit and allows the boundary',
+  async (invalid, valid) => {
+    const { client } = fixture();
+    await screen.findByRole('button', { name: 'hello.txt' });
+    await userEvent.click(screen.getByRole('button', { name: 'New file' }));
+    const input = screen.getByRole('textbox', { name: 'File name' });
+    fireEvent.change(input, { target: { value: invalid } });
+    const submit = screen.getByRole('button', { name: /^Create$/ });
+    expect(submit).toBeDisabled();
+    expect(input).toHaveAccessibleDescription(
+      'File and folder names must be at most 255 UTF-8 bytes.',
+    );
+    fireEvent.submit(submit.closest('form')!);
+    expect(client.write).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: valid } });
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+    await waitFor(() =>
+      expect(client.write).toHaveBeenCalledExactlyOnceWith(
+        'agent-one',
+        { path: valid, content_base64: '', directory: false },
+        expect.any(Object),
+      ),
+    );
+  },
+);

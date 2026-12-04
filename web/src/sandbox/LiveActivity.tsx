@@ -1,23 +1,36 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { ActivityEntry } from './activity';
-import { activityLimit } from './activity';
+import { activityDisplayEntries } from './activity';
 import './LiveActivity.css';
+
+const localDateTime = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+  timeZoneName: 'short',
+});
 
 export function LiveActivity({
   entries,
   syncedAt,
   stale = false,
   loading = false,
+  status,
 }: {
   readonly entries: readonly ActivityEntry[];
   readonly syncedAt?: string;
   readonly stale?: boolean;
   readonly loading?: boolean;
+  readonly status?: ReactNode;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const following = useRef(true);
-  const last = entries.at(-1)?.id;
-  const hasEntries = entries.length > 0;
+  const displayed = useMemo(() => activityDisplayEntries(entries), [entries]);
+  const last = displayed.at(-1)?.id;
+  const hasEntries = displayed.length > 0;
   useEffect(() => {
     const node = scroll.current;
     if (node === null || typeof ResizeObserver === 'undefined') return;
@@ -33,40 +46,40 @@ export function LiveActivity({
       scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [last]);
   return (
-    <section className="live-activity" aria-label="Live activity" aria-live="off">
+    <section className="live-activity" aria-label="Live activity">
       <div className="live-activity__heading">
         <strong>Live activity</strong>
         {syncedAt === undefined ? null : (
           <span>
-            Last synced: <time dateTime={syncedAt}>{new Date(syncedAt).toLocaleTimeString()}</time>
+            Last synced: <time dateTime={syncedAt}>{localDateTime.format(new Date(syncedAt))}</time>
           </span>
         )}
       </div>
-      {stale ? (
-        <p>Activity updates interrupted. Reconnecting.</p>
-      ) : loading ? (
-        <p>Syncing recorded activity.</p>
-      ) : null}
+      {status ??
+        (stale ? (
+          <p>Activity updates interrupted. Reconnecting.</p>
+        ) : loading ? (
+          <p>Syncing recorded activity.</p>
+        ) : null)}
       <div
         className="live-activity__scroll"
         ref={scroll}
         role="region"
         aria-label="Recorded activity"
+        aria-live="off"
         tabIndex={0}
         onScroll={(event) => {
           const node = event.currentTarget;
           following.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 24;
         }}
       >
-        {entries.length === 0 ? (
+        {displayed.length === 0 ? (
           <p>No activity recorded yet.</p>
         ) : (
           <ol>
-            {entries.slice(-activityLimit).map((entry) => (
+            {displayed.map((entry) => (
               <li key={entry.id}>
-                <time dateTime={entry.at} title={new Date(entry.at).toLocaleString()}>
-                  {new Date(entry.at).toLocaleTimeString()}
-                </time>
+                <time dateTime={entry.at}>{localDateTime.format(new Date(entry.at))}</time>
                 <span>{entry.message}</span>
               </li>
             ))}

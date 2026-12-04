@@ -7,11 +7,23 @@ pub const AGENT_TURN_NO_PROGRESS: &str = "agent_turn_no_progress";
 /// Public Agent failures are a closed vocabulary, including for retained history.
 /// Class and detail are both untrusted; neither supplies public diagnostic text.
 pub fn public_agent_turn_failure(failure: &TypedFailure) -> TypedFailure {
+    use super::turn_timeout::TurnTimeoutCause;
+    let policy = match failure.class.as_str() {
+        "agent_turn_timeout" => Some(TurnTimeoutCause::ServiceDeadline),
+        "approval_timeout" => Some(TurnTimeoutCause::ApprovalBudget),
+        "approval_denied" => Some(TurnTimeoutCause::ApprovalDenied),
+        "approval_expired" => Some(TurnTimeoutCause::ApprovalExpired),
+        "approval_wait_disconnected" => Some(TurnTimeoutCause::ApprovalDisconnected),
+        _ => None,
+    };
+    if let Some(policy) = policy {
+        return policy.failure();
+    }
     let (class, detail, continuation) = match failure.class.as_str() {
         "upstream_timeout" => ("upstream_timeout", "The upstream model service timed out.", true),
         "upstream_unavailable" => ("upstream_unavailable", "The upstream model service is temporarily unavailable.", true),
         "upstream_rate_limited" => ("upstream_rate_limited", "The upstream model service is limiting requests. Wait before sending another message.", true),
-        "insufficient_credits" => ("insufficient_credits", "The model request failed with HTTP 402 because its billing account has insufficient credits. Ask the Sandbox owner to top up the account used for model requests, then send a new message to continue. This failed turn will not be replayed automatically.", false),
+        "insufficient_credits" => ("insufficient_credits", "The Agent turn ended because the model billing account has insufficient credits (HTTP 402). Earlier work may have produced results. Review the conversation and ask the Sandbox owner to confirm and top up the account used for model requests. Then send a new message to continue. This failed turn will not be replayed automatically. Repeating a task may repeat effects that already occurred.", false),
         "owner_budget_exhausted" => ("owner_budget_exhausted", BudgetError::OwnerExhausted.guidance(), false),
         "turn_budget_exhausted" => ("turn_budget_exhausted", BudgetError::TurnExhausted.guidance(), false),
         "budget_unavailable" => ("budget_unavailable", BudgetError::Unavailable.guidance(), false),

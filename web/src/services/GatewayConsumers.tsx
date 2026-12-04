@@ -1,58 +1,30 @@
-import { useEffect, useState } from 'react';
-import type { Bot } from '@cma/client';
+import { useGatewayConsumers } from '../data/services/topology';
 import type { BotClient } from '../bots/model';
 import type { AppRoute } from '../routing/routes';
 import { TreeRow } from '../shell/TreeRow';
-import { keyboardNavigation } from '../shell/treePresentation';
+import { Tree } from '../ui/Tree';
 import { IconRefreshOutline16 } from '../ui/icons';
 import '../shell/Tree.css';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
-import { GatewayRecordMeta } from './GatewayRecordMeta';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { compactRecordDate, GatewayRecordMeta } from './GatewayRecordMeta';
 
 export function GatewayConsumers({
   client,
   selected,
+  viewer,
   onNavigate,
 }: {
   readonly client: BotClient;
   readonly selected?: string;
+  readonly viewer?: string;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [items, setItems] = useState<readonly Bot[]>([]);
-  const [cursor, setCursor] = useState<string>();
-  const [next, setNext] = useState<string>();
-  const [revision, setRevision] = useState(0);
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(true);
-  useEffect(() => {
-    const controller = new AbortController();
-    void client.bots
-      .list({ after: cursor, limit: 50, signal: controller.signal })
-      .then((page) => {
-        if (controller.signal.aborted) return;
-        setItems((previous) =>
-          cursor
-            ? [...new Map([...previous, ...page.items].map((item) => [item.bot_id, item])).values()]
-            : page.items,
-        );
-        setNext(page.next_after ?? undefined);
-        setError(undefined);
-      })
-      .catch((cause: unknown) => {
-        if (!controller.signal.aborted)
-          setError(cause instanceof Error ? cause.message : 'Consumers could not be loaded.');
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setBusy(false);
-      });
-    return () => controller.abort();
-  }, [client, cursor, revision]);
-  const refresh = () => {
-    setBusy(true);
-    setCursor(undefined);
-    setRevision((value) => value + 1);
-  };
+  const { items, next, busy, error, errorRevision, refresh, loadMore } = useGatewayConsumers(
+    client,
+    viewer,
+  );
   return (
     <section className="gateway-sidebar" aria-label="Consumers">
       <div className="gateway-sidebar__heading">
@@ -68,19 +40,20 @@ export function GatewayConsumers({
         </button>
       </div>
       {error ? (
-        <Alert tone="error" actions={<Button onClick={refresh}>Try again</Button>}>
-          {error}
+        <Alert tone="error" live={false} actions={<Button onClick={refresh}>Try again</Button>}>
+          <AsyncStatus kind="error" as="span" message={error} revision={errorRevision} />
         </Alert>
       ) : null}
-      {busy && items.length === 0 ? <p role="status">Loading consumers…</p> : null}
-      {!busy && !error && items.length === 0 ? (
-        <p className="gateway-sidebar__empty">No consumers yet.</p>
+      {busy && items.length === 0 ? (
+        <AsyncStatus kind="loading" message="Loading consumers…" />
       ) : null}
-      <div
+      {!busy && !error && items.length === 0 ? (
+        <AsyncStatus kind="empty" className="gateway-sidebar__empty" message="No consumers yet." />
+      ) : null}
+      <Tree
         className="agent-navigation"
-        role="tree"
         aria-label="Consumers"
-        onKeyDown={keyboardNavigation}
+        selectedKey={selected === undefined ? undefined : 'consumer:' + selected}
       >
         {items.map((item) => (
           <TreeRow
@@ -89,6 +62,7 @@ export function GatewayConsumers({
             level={1}
             layout="line"
             label={item.name}
+            description={`Created ${compactRecordDate(item.created_at)}`}
             icon={null}
             selected={selected === item.bot_id}
             onNavigate={onNavigate}
@@ -96,15 +70,9 @@ export function GatewayConsumers({
             meta={<GatewayRecordMeta compact createdAt={item.created_at} owner={item.owner} />}
           />
         ))}
-      </div>
+      </Tree>
       {next ? (
-        <Button
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            setCursor(next);
-          }}
-        >
+        <Button disabled={busy} onClick={loadMore}>
           Load more consumers
         </Button>
       ) : null}

@@ -164,7 +164,7 @@ for (const admin of [false, true]) {
       await expect(history.locator('summary')).toContainText(summary);
       if ((await history.getAttribute('open')) === null) await history.locator('summary').click();
       for (const [label, duration] of [
-        ['Missing intervals', missing],
+        ['Missing intervals across Sandboxes', missing],
         [
           'Projection from last known state',
           projected === 'None' ? 'None' : `${projected} (estimated)`,
@@ -203,12 +203,17 @@ for (const admin of [false, true]) {
     );
     daily = { ...daily, unknown_seconds: 3600, projected_tail_seconds: 120 };
     await surface.getByRole('button', { name: 'Refresh usage', exact: true }).click();
-    await assertHistory('Missing intervals confirmed', 'Confirmed missing duration', '1h', '2m');
+    await assertHistory(
+      'Missing intervals confirmed',
+      'Confirmed missing duration (sum across Sandboxes)',
+      '1h',
+      '2m',
+    );
     await expect(
       history.getByText(/Missing intervals are excluded.*does not mean zero/),
     ).toBeVisible();
     await surface.getByRole('button', { name: 'Usage time range' }).click();
-    await page.getByRole('menuitemradio', { name: 'Last 7 days', exact: true }).click();
+    await page.getByRole('option', { name: 'Last 7 days', exact: true }).click();
     await surface.getByRole('button', { name: 'Apply usage filters' }).click();
     await assertHistory(
       'Coverage unverified',
@@ -220,10 +225,15 @@ for (const admin of [false, true]) {
     await surface
       .getByRole('button', { name: admin ? 'Sandbox: All Sandboxes' : 'Sandbox: All my Sandboxes' })
       .click();
-    if (!admin) await surface.getByRole('button', { name: 'Choose sandbox' }).click();
-    await page
-      .getByRole('menuitemradio', { name: admin ? 'Research 00000' : /^Research Sandbox \(/ })
-      .click();
+    if (admin) {
+      await page.getByRole('menuitemradio', { name: 'Research 00000', exact: true }).click();
+    } else {
+      await surface.getByRole('button', { name: 'Choose sandbox' }).click();
+      await page
+        .getByRole('listbox', { name: 'Choose sandbox', exact: true })
+        .getByRole('option', { name: /^Research Sandbox \(/ })
+        .click();
+    }
     await surface.getByRole('button', { name: 'Apply usage filters' }).click();
     await assertHistory('Coverage verified', 'How this is calculated', 'None', 'None');
     expect(metrics.creates.at(-1)!.input.filters?.sandbox_id).toBe(
@@ -448,7 +458,7 @@ test('LOCAL Usage count copy follows applied searches through one, zero and mult
   });
   await page.goto('/usage');
   const surface = page.getByRole('dialog', { name: 'Your usage' });
-  const search = surface.getByRole('searchbox', { name: 'Usage Sandbox search' });
+  const search = surface.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
   const chart = surface.getByRole('region', { name: 'Allocation comparison chart' });
   await expect(surface.getByText('2 Sandboxes · 0 running', { exact: true })).toBeVisible();
   for (const [query, count, label] of [

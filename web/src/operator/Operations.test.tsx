@@ -1,12 +1,77 @@
 import { chooseOptionValue } from '../test/select';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { stubHorizontalStripLayout } from '../test/horizontalStrip';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { Operations, canOpenOperations } from './Operations';
 import { detail, now, operatorClient, sandboxRow } from './testFixtures';
 import { metricRow, reportFixture } from '../usage/metrics/testFixtures';
 
+afterEach(() => {
+  window.history.replaceState(null, '', '/');
+});
+
 describe('operator capabilities and record views', () => {
+  it('selects the next permitted tab and updates its route when configuration access is lost', async () => {
+    window.history.replaceState(null, '', '/operations?tab=effective_config');
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const view = render(
+      <Operations
+        client={client}
+        capabilities={['read_all_sandboxes', 'configure_platform', 'read_activity_log']}
+      />,
+    );
+    await user.tab();
+    expect(
+      screen.getByRole('tab', { name: 'Effective configuration', selected: true }),
+    ).toHaveFocus();
+
+    view.rerender(
+      <Operations client={client} capabilities={['read_all_sandboxes', 'read_activity_log']} />,
+    );
+    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toHaveFocus();
+    expect(screen.getByRole('tabpanel', { name: 'Activity' })).toBeVisible();
+    expect(window.location.search).toBe('?tab=activity');
+  });
+
+  it('clears Activity state and ignores an old response when the account changes', async () => {
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const base = (await client.admin.listActivitySummary({})).items[0]!;
+    const previous = { ...base, id: 'previous', actor: 'old-actor', actor_name: 'Previous actor' };
+    let resolveOldPage!: (page: { items: (typeof base)[]; next: null }) => void;
+    const oldPage = new Promise<{ items: (typeof base)[]; next: null }>((resolve) => {
+      resolveOldPage = resolve;
+    });
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [previous], next: 'old-next' })
+      .mockReturnValueOnce(oldPage)
+      .mockResolvedValueOnce({ items: [], next: null });
+    const operations = (principal: string) => (
+      <Operations
+        client={client}
+        capabilities={['read_activity_log']}
+        principal={{ principal, cacheKey: principal }}
+      />
+    );
+    const { rerender } = render(operations('first-account'));
+    await screen.findByText('Previous actor');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    const pendingSignal = client.admin.listActivitySummary.mock.lastCall?.[0]?.signal;
+    rerender(operations('second-account'));
+    expect(pendingSignal?.aborted).toBe(true);
+    await screen.findByText('No records to show in the retained history.');
+    await act(async () => resolveOldPage({ items: [previous], next: null }));
+    expect(screen.queryByText('Previous actor')).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('Activity actor'));
+    expect(screen.queryByText('Previous actor')).not.toBeInTheDocument();
+    expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: undefined }),
+    );
+  });
+
   it("shows people by name and keeps another owner's Agents under the right Workspace", async () => {
     const client = operatorClient();
     const user = userEvent.setup();
@@ -34,28 +99,57 @@ describe('operator capabilities and record views', () => {
     expect(client.admin.retireSandbox).not.toHaveBeenCalled();
   });
 
-  it('uses explicit unavailable names for unknown Activity users without exposing their IDs', async () => {
+  it('uses stable references for unresolved Activity actors without exposing their IDs', async () => {
     const client = operatorClient();
-    client.admin.listActivitySummary.mockResolvedValue({
-      items: [
-        {
-          id: 'act-test',
-          at: now,
-          actor: 'unknown-person-id',
-          actor_name: null,
-          action: 'read',
-          target: { kind: 'subject', id: 'unknown-target-id' },
-          target_name: null,
-          outcome: { status: 'succeeded' },
-        },
-      ],
-      next: null,
-    });
+    const user = userEvent.setup();
+    const base = (await client.admin.listActivitySummary({})).items[0]!;
+    const unresolved = {
+      ...base,
+      actor: 'unknown-person-id',
+      actor_name: null,
+      actor_reference: 'actor-0123456789abcdef',
+      target: { kind: 'subject' as const, id: 'unknown-target-id' },
+      target_name: null,
+    };
+    const service = {
+      ...base,
+      id: 'act-service',
+      actor: 'service-principal-id',
+      actor_name: null,
+      actor_reference: 'actor-fedcba9876543210',
+    };
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({
+        items: [
+          unresolved,
+          { ...base, id: 'act-anonymous', actor: null, actor_name: null },
+          service,
+        ],
+        next: 'page-2',
+      })
+      .mockResolvedValue({ items: [{ ...unresolved, id: 'act-next' }], next: null });
     render(<Operations client={client} capabilities={['read_activity_log']} />);
-    expect(await screen.findByRole('cell', { name: 'Name unavailable' })).toBeInTheDocument();
+
+    const label = 'Unresolved actor · actor-0123456789abcdef';
+    expect(await screen.findByRole('cell', { name: label })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'No actor recorded' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('cell', { name: 'Unresolved actor · actor-fedcba9876543210' }),
+    ).toBeInTheDocument();
     expect(screen.getByText('User Name unavailable')).toBeInTheDocument();
     expect(screen.queryByText('unknown-person-id')).not.toBeInTheDocument();
     expect(screen.queryByText('unknown-target-id')).not.toBeInTheDocument();
+    expect(screen.queryByText('service-principal-id')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() =>
+      expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cursor: 'page-2' }),
+      ),
+    );
+    expect(await screen.findByRole('cell', { name: label })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Refresh records' }));
+    expect(await screen.findByRole('cell', { name: label })).toBeInTheDocument();
   });
 
   it('removes a destructive confirmation when control permission is revoked', async () => {
@@ -64,11 +158,11 @@ describe('operator capabilities and record views', () => {
     const { rerender } = render(
       <Operations client={client} capabilities={['read_all_sandboxes', 'control_any_sandbox']} />,
     );
-    await user.click(await screen.findByRole('button', { name: 'Retire' }));
+    await user.click(await screen.findByRole('button', { name: 'Retire Research Sandbox' }));
     await user.click(screen.getByRole('checkbox'));
     rerender(<Operations client={client} capabilities={['read_all_sandboxes']} />);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Retire' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Retire Research Sandbox' })).toBeDisabled();
     expect(client.admin.retireSandbox).not.toHaveBeenCalled();
   });
   it('does not mount or fetch without an available view capability', () => {
@@ -94,12 +188,11 @@ describe('operator capabilities and record views', () => {
       'Activity',
     ]);
     expect(screen.queryByRole('tab', { name: 'Platform settings' })).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Sandboxes & usage' }), {
-      key: 'ArrowRight',
-    });
+    act(() => screen.getByRole('tab', { name: 'Sandboxes & usage' }).focus());
+    await userEvent.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'Activity' })).toHaveFocus();
     await screen.findByRole('cell', { name: 'Morgan Park' });
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Activity' }), { key: 'Home' });
+    await userEvent.keyboard('{Home}');
     expect(screen.getByRole('tab', { name: 'Sandboxes & usage' })).toHaveFocus();
     await screen.findByText('Research Sandbox');
     rerender(<Operations client={client} capabilities={['read_activity_log']} />);
@@ -153,7 +246,7 @@ describe('operator capabilities and record views', () => {
     render(
       <Operations client={client} capabilities={['read_all_sandboxes', 'control_any_sandbox']} />,
     );
-    await user.click(await screen.findByRole('button', { name: 'Retire' }));
+    await user.click(await screen.findByRole('button', { name: 'Retire Research Sandbox' }));
     const dialog = screen.getByRole('dialog');
     const confirm = within(dialog).getByRole('button', { name: 'Retire Sandbox' });
     expect(confirm).toBeDisabled();
@@ -177,7 +270,7 @@ describe('operator capabilities and record views', () => {
     render(
       <Operations client={client} capabilities={['read_all_sandboxes', 'control_any_sandbox']} />,
     );
-    await user.click(await screen.findByRole('button', { name: 'Retire' }));
+    await user.click(await screen.findByRole('button', { name: 'Retire Research Sandbox' }));
     await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: 'Retire Sandbox' }));
     const check = await screen.findByRole('button', { name: 'Check current state' });
@@ -194,7 +287,7 @@ describe('operator capabilities and record views', () => {
     const user = userEvent.setup();
     client.admin.listActivitySummary.mockResolvedValueOnce({ items: [], next: 'page-2' });
     render(<Operations client={client} capabilities={['read_activity_log']} />);
-    await screen.findByText('No records match these filters.');
+    await screen.findByText('No records to show in the retained history.');
     await user.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByRole('cell', { name: 'Morgan Park' });
     expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
@@ -237,8 +330,8 @@ describe('operator record tables', () => {
     render(<Operations client={client} capabilities={['read_all_sandboxes']} />);
     await screen.findByRole('cell', { name: /Second/ });
     expect(headers('Sandboxes and allocated usage')).toContain('CPU (core-hours)');
-    for (const button of screen.getAllByRole('button', { name: 'Retire' }))
-      expect(button).toBeDisabled();
+    for (const name of ['Retire Research Sandbox', 'Retire Second'])
+      expect(screen.getByRole('button', { name })).toBeDisabled();
     expect(client.admin.listSandboxes).not.toHaveBeenCalled();
     expect(client.usage.adminSandboxes).not.toHaveBeenCalled();
     expect(client.adminUsageMetrics.sandboxes).toHaveBeenCalledTimes(1);
@@ -270,17 +363,93 @@ describe('operator record tables', () => {
     render(<Operations client={client} capabilities={['read_activity_log']} />);
     await screen.findByText('Refused');
     expect(headers('Activity')).toEqual([
-      'Time (SGT)',
+      'Recorded time (SGT)',
       'Actor',
+      'Entry channel',
       'Action',
       'Target',
-      'Outcome',
+      'Request result',
       'Code',
+      'Request ID',
     ]);
     const tones = ['Succeeded', 'Refused', 'Failed'].map((word) =>
-      screen.getByText(word).closest('.badge')?.getAttribute('data-tone'),
+      within(screen.getByRole('table', { name: 'Activity' }))
+        .getByText(word)
+        .closest('.badge')
+        ?.getAttribute('data-tone'),
     );
     expect(tones).toEqual(['neutral', 'warning', 'error']);
     expect(screen.getByRole('cell', { name: 'quota_exceeded' })).toHaveAttribute('data-mono');
+  });
+
+  it('reveals deep-linked Platform settings on initial load, reload, and tab switches at narrow widths', async () => {
+    const layout = stubHorizontalStripLayout({
+      containerSelector: '.operator-tabs',
+      left: 0,
+      clientWidth: 375,
+      paddingLeft: 16,
+      paddingRight: 16,
+      itemWidths: {
+        'Sandboxes & usage': 170,
+        'Warm pools': 118,
+        Activity: 88,
+        'Platform settings': 152,
+        'Effective configuration': 190,
+      },
+    });
+    const allCapabilities = [
+      'read_all_sandboxes',
+      'configure_platform',
+      'read_activity_log',
+    ] as const;
+
+    try {
+      window.history.replaceState(null, '', '/operations?tab=settings');
+      const client = operatorClient();
+      const first = render(<Operations client={client} capabilities={allCapabilities} />);
+      const tablist = screen.getByRole('tablist', { name: 'Operations views' });
+      const settingsTab = screen.getByRole('tab', { name: 'Platform settings' });
+      expect(settingsTab).toHaveAttribute('aria-selected', 'true');
+      expect(tablist.scrollLeft).toBeGreaterThan(0);
+      expect(settingsTab.getBoundingClientRect().right).toBeLessThanOrEqual(
+        tablist.getBoundingClientRect().right,
+      );
+      expect(settingsTab.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+        tablist.getBoundingClientRect().left,
+      );
+
+      // Simulate a full page reload on /operations?tab=settings.
+      first.unmount();
+      render(<Operations client={client} capabilities={allCapabilities} />);
+      const reloadedList = screen.getByRole('tablist', { name: 'Operations views' });
+      const reloadedSettings = screen.getByRole('tab', { name: 'Platform settings' });
+      const reloadedSandboxes = screen.getByRole('tab', { name: 'Sandboxes & usage' });
+      expect(reloadedSettings).toHaveAttribute('aria-selected', 'true');
+      expect(reloadedList.scrollLeft).toBeGreaterThan(0);
+      expect(reloadedSettings.getBoundingClientRect().right).toBeLessThanOrEqual(
+        reloadedList.getBoundingClientRect().right,
+      );
+
+      // Switching back to the first tab via keyboard Home scrolls the strip back to reveal it.
+      act(() => reloadedSettings.focus());
+      await userEvent.keyboard('{Home}');
+      expect(reloadedSandboxes).toHaveAttribute('aria-selected', 'true');
+      expect(reloadedList.scrollLeft).toBe(0);
+      expect(reloadedSandboxes.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+        reloadedList.getBoundingClientRect().left,
+      );
+      await screen.findByText('Research Sandbox');
+
+      // Switching back to Platform settings reveals it again.
+      await userEvent.click(reloadedSettings);
+      expect(reloadedSettings).toHaveAttribute('aria-selected', 'true');
+      expect(reloadedList.scrollLeft).toBeGreaterThan(0);
+      expect(reloadedSettings.getBoundingClientRect().right).toBeLessThanOrEqual(
+        reloadedList.getBoundingClientRect().right,
+      );
+      await screen.findByRole('heading', { name: 'Platform settings' });
+    } finally {
+      layout.restore();
+    }
   });
 });

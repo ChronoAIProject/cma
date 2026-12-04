@@ -1,4 +1,5 @@
 import { AccountDeletion } from './account-deletion.js';
+import { AccountQuotas } from './account-quota.js';
 import { PrivacyExports } from './privacy-export.js';
 import { LegalConsents } from './legal-consent.js';
 import { reportBrowserFault, type BrowserFault } from './browser-telemetry.js';
@@ -44,12 +45,15 @@ import { ProfileAuthoring } from './profile-authoring/index.js';
 import { ResourceAccess } from './resource-access.js';
 import { ResourceRevocations } from './resource-revocations.js';
 import { AgentEventsV2 } from './agent-events-v2/index.js';
+import { RuntimeCanaries } from './runtime-canary.js';
+import { RetainedRuntimeTransitions } from './retained-runtime-transition.js';
 
 /** A configured client for the public CMA resource and discovery APIs. */
 export class Cma {
   readonly #config: ResolvedConfig;
   readonly documents: Documents;
   readonly accountDeletion: AccountDeletion;
+  readonly accountQuotas: AccountQuotas;
   readonly privacyExports: PrivacyExports;
   readonly legalConsent: LegalConsents;
   readonly taskExperience: TaskExperiencePolicy;
@@ -75,6 +79,8 @@ export class Cma {
   readonly workspaces: Workspaces;
   readonly worktrees: Worktrees;
   readonly admin: Administration;
+  readonly runtimeCanaries: RuntimeCanaries;
+  readonly retainedRuntime: RetainedRuntimeTransitions;
   readonly profileAuthoring: ProfileAuthoring;
   readonly triggerAuthoring: TriggerAuthoring;
   readonly triggers: TriggerAuthoring;
@@ -99,6 +105,7 @@ export class Cma {
     this.documents = new Documents(this.#config);
     this.accountDeletion = new AccountDeletion(this.#config);
     this.privacyExports = new PrivacyExports(this.#config);
+    this.accountQuotas = new AccountQuotas(this.#config);
     this.legalConsent = new LegalConsents(this.#config);
     this.taskExperience = new TaskExperiencePolicy(this.#config);
     this.usage = new SandboxUsage(this.#config);
@@ -123,6 +130,8 @@ export class Cma {
     this.workspaces = new Workspaces(this.#config);
     this.worktrees = new Worktrees(this.#config);
     this.admin = new Administration(this.#config);
+    this.runtimeCanaries = new RuntimeCanaries(this.#config);
+    this.retainedRuntime = new RetainedRuntimeTransitions(this.#config);
     this.profileAuthoring = new ProfileAuthoring(this.#config);
     this.triggerAuthoring = new TriggerAuthoring(this.#config);
     this.triggers = this.triggerAuthoring;

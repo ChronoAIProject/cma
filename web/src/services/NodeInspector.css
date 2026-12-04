@@ -44,7 +44,7 @@
 }
 .channel-config-nav button[aria-current] {
   background: var(--dsw-alias-interactive-bg-hover-accent);
-  color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-label-primary);
 }
 .channel-config-nav button:focus-visible {
   outline: none;
@@ -110,6 +110,9 @@
   line-height: 22px;
   overflow-wrap: anywhere;
 }
+.channel-inspector__ids {
+  list-style-position: inside;
+}
 .channel-inspector__test,
 .channel-inspector__danger {
   margin-top: 24px;
@@ -172,6 +175,7 @@
 .channel-value-field {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 8px;
   font-size: 14px;

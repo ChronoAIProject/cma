@@ -180,10 +180,7 @@ async fn provider_failure_is_unavailable_and_unconfigured_keys_do_not_reach_nyxi
         StatusCode::SERVICE_UNAVAILABLE
     );
 
-    let mut unconfigured = fixture.auth().await;
-    Arc::get_mut(&mut unconfigured)
-        .unwrap()
-        .agent_key_service_id = None;
+    let unconfigured = fixture.auth().await.with_agent_key_service(None);
     let app = router(unconfigured).await;
     let before = fixture.introspections.load(Ordering::SeqCst);
     assert_eq!(
@@ -225,6 +222,21 @@ async fn session_readiness_tracks_verified_key_lifetime_permissions_and_revocati
             ),
             (json!({"exp": 1}), StatusCode::UNAUTHORIZED, Value::Null),
             (json!({"exp": null}), StatusCode::UNAUTHORIZED, Value::Null),
+            (
+                json!({"exp": expiry.to_string()}),
+                StatusCode::UNAUTHORIZED,
+                Value::Null,
+            ),
+            (
+                json!({"active": null}),
+                StatusCode::SERVICE_UNAVAILABLE,
+                Value::Null,
+            ),
+            (
+                json!({"permissions": null}),
+                StatusCode::SERVICE_UNAVAILABLE,
+                Value::Null,
+            ),
         ] {
             let mut evidence = original.clone();
             evidence
@@ -236,6 +248,15 @@ async fn session_readiness_tracks_verified_key_lifetime_permissions_and_revocati
             let (observed, body) = get(&app, "/auth/session", &key).await;
             assert_eq!(observed, status);
             assert_eq!(body["api_commands"], ready);
+            match status {
+                StatusCode::OK => assert_eq!(body["authenticated"], true),
+                StatusCode::UNAUTHORIZED => assert_eq!(body["authenticated"], false),
+                StatusCode::SERVICE_UNAVAILABLE => {
+                    assert_eq!(body["code"], "store_failed");
+                    assert_eq!(body["retryable"], false);
+                }
+                _ => unreachable!(),
+            }
             // 连接检查不额外请求身份提供方。
             assert_eq!(fixture.introspections.load(Ordering::SeqCst), before + 1);
         }

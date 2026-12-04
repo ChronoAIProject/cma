@@ -1,4 +1,5 @@
 //! Limited consent-request capabilities, separate from all NyxID credentials.
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use std::sync::Arc;
 
 use layer2_core::sandbox::{AgentCreationProvenance, RuntimeBinding};
@@ -31,6 +32,7 @@ mod transport;
 #[cfg(test)]
 mod transport_tests;
 mod validation;
+pub(super) use origins::AccessRecordAuthority;
 use records::{OpenRecord, Scope};
 
 pub(super) const COLLECTION: &str = "agent_access_tools";
@@ -42,9 +44,7 @@ pub(crate) use layer2_core::sandbox::agent_access_tool::AgentAccessRequester as 
 pub(crate) struct MongoAgentAccessToolSource {
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     store: Arc<MongoSandboxStore>,
-    origin: String,
-    signing_key: ring::hmac::Key,
-    retained_origins: Vec<origins::Authority>,
+    records: AccessRecordAuthority,
 }
 
 impl MongoAgentAccessToolSource {
@@ -169,7 +169,7 @@ impl MongoAgentAccessToolSource {
             let result = match result {
                 Ok(value) => value,
                 Err(error) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     match error {
                         Error::Driver(error) => {
                             operation.diagnostic("read_write", driver_category(&error), attempt);

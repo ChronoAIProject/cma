@@ -306,26 +306,53 @@ async fn binding_drift_matrix_preserves_schema_in_both_modes() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable real MongoDB"]
-async fn existing_document_version_guards_still_refuse_in_both_modes() {
+async fn unsupported_document_versions_are_checked_by_readers_and_audit() {
+    use layer2_core::sandbox::binding::BindingStore;
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer2_core::{ActivityId, ActivityStore};
+
     let (client, name) = database().await;
     let db = client.database(&name);
+    super::activity_retention::prepare_activity_schema(&db, RETENTION).await;
+    crate::store::migrations::prepare_bindings_for_test(&db).await;
+    let mut unknown = super::activity_pages::document(0, DateTime::now());
+    unknown.insert("_id", "unknown");
+    unknown.insert("document_schema_version", 999_i64);
+    db.collection(ACTIVITY).insert_one(unknown).await.unwrap();
+    db.collection("provider_bindings")
+        .insert_one(doc! {"_id":"unknown","document_schema_version":999_i64})
+        .await
+        .unwrap();
     for collection in [ACTIVITY, "provider_bindings"] {
-        db.collection(collection)
-            .insert_one(doc! {"_id":"unknown","document_schema_version":999_i64})
-            .await
-            .unwrap();
-    }
-    for mode in [StartupSchemaMode::Observe, StartupSchemaMode::Enforce] {
         assert!(matches!(
-            open_activity(&client, &name, RETENTION, mode).await,
+            crate::store::schema::refuse_unknown_versions(&db, &[collection]).await,
             Err(StoreError::Malformed(_))
         ));
+    }
+    for mode in [StartupSchemaMode::Observe, StartupSchemaMode::Enforce] {
+        let activity = open_activity(&client, &name, RETENTION, mode)
+            .await
+            .unwrap();
         assert!(matches!(
-            BindingCollections::open(&db, &mut StartupObserver::new(mode)).await,
+            activity.attempt(&ActivityId("unknown".into())).await,
             Err(StoreError::Malformed(_))
+        ));
+        let store = crate::store::sandbox_mongo::MongoSandboxStore::open_with_schema(
+            &client,
+            &name,
+            crate::store::checkpoint_storage::test_storage(&name),
+            &mut StartupObserver::new(mode),
+            Default::default(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            store.binding("unknown").await,
+            Err(SandboxStoreError::Corrupt(_))
         ));
     }
     db.drop().await.unwrap();
 }
 
-mod production;
+pub(super) mod production;

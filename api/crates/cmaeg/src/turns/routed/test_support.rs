@@ -96,6 +96,7 @@ pub fn frozen(
         idempotency_key: target.launch.idempotency_key.clone(),
         input: vec![json!({"role":"user","content":"x".repeat(size)})],
         metadata: std::collections::BTreeMap::new(),
+        execution_binding: None,
         event_context: EventContextSnapshot {
             schema_version: 1,
             channel_id: plan.identity.channel_id.clone(),
@@ -139,7 +140,14 @@ impl Setup {
         request: LaunchRequest,
         source: &[u8],
     ) -> Self {
-        let server = Server::start().await;
+        Self::with_server(support, request, source, Server::start().await).await
+    }
+    pub async fn with_server(
+        support: RecoverySupport,
+        request: LaunchRequest,
+        source: &[u8],
+        server: Server,
+    ) -> Self {
         let candidate = Candidate::prepare(
             &request,
             &fixture::routed(&request),
@@ -271,7 +279,9 @@ pub fn recovery_frame(
                 matching_response_identity: true,
             }
         } else {
-            ResponsesEvent::InProgress
+            ResponsesEvent::InProgress {
+                native_agent_id: None,
+            }
         },
         raw: if terminal {
             json!({"type":"response.completed", "response_id":response, "sequence_number":sequence, "response":{"id":response}})

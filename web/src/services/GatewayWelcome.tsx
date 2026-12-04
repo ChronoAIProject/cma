@@ -1,4 +1,6 @@
 import { Button } from '../ui/Button';
+import type { Ref } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { DeliveryFlow } from './DeliveryFlow';
 import type { ChannelNode } from './channelTopology';
 import './ChannelMap.css';
@@ -46,10 +48,12 @@ export function GatewayWelcome({
   kind,
   onCreate,
   loading = false,
+  headingRef,
 }: {
   readonly kind: 'channel' | 'consumer';
   readonly onCreate?: () => void;
   readonly loading?: boolean;
+  readonly headingRef?: Ref<HTMLHeadingElement>;
 }) {
   return (
     <section
@@ -58,7 +62,9 @@ export function GatewayWelcome({
     >
       <div className="gateway-welcome__copy">
         <p className="gateway-welcome__eyebrow">Event Gateway</p>
-        <h1>{kind === 'channel' ? 'Connect events to action' : 'An agent for every event'}</h1>
+        <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+          {kind === 'channel' ? 'Connect events to action' : 'An agent for every event'}
+        </h1>
         <p>
           {kind === 'channel'
             ? 'Bring your sources and agents together. Choose a channel in the sidebar to explore its delivery map.'
@@ -69,7 +75,7 @@ export function GatewayWelcome({
             New {kind}
           </Button>
         ) : null}
-        {loading ? <p role="status">Loading {kind}s…</p> : null}
+        {loading ? <AsyncStatus kind="loading" message={`Loading ${kind}s…`} /> : null}
       </div>
       <div className="gateway-welcome__diagram" aria-label="Illustrative event journey">
         <DeliveryFlow groups={illustration} illustrative />

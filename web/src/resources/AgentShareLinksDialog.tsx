@@ -1,3 +1,7 @@
+import { useResourceMutations } from '../data/resourceMutations';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
@@ -34,14 +38,21 @@ interface Props {
   readonly ownerId: string | undefined;
   readonly agentId: string;
   readonly open: boolean;
+  readonly paused?: boolean;
   readonly onClose: () => void;
 }
 
 export function AgentShareLinksDialog(props: Props) {
-  return <AgentShareLinksContent key={JSON.stringify([props.ownerId, props.agentId])} {...props} />;
+  const { epoch } = useQuerySession();
+  return (
+    <AgentShareLinksContent
+      key={JSON.stringify([props.ownerId, props.agentId, epoch])}
+      {...props}
+    />
+  );
 }
 
-function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Props) {
+function AgentShareLinksContent({ client, ownerId, agentId, open, paused, onClose }: Props) {
   const [links, setLinks] = useState<readonly AgentShareLink[]>([]);
   const [organizations, setOrganizations] = useState<readonly OrganizationChoice[]>([]);
   const [audience, setAudience] = useState<'public' | 'organization' | 'users'>('public');
@@ -59,11 +70,13 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
   const loading = loaded?.context !== loadContext;
   const loadError = loading ? undefined : loaded.error;
   const [intent, setIntent] = useState<Intent>();
-  const [busy, setBusy] = useState<string>();
+  const { operation: busy, start } = useResourceMutations();
+  const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
+  const startRead = useTransientRead();
   const [confirm, setConfirm] = useState<string>();
   const [urls, setUrls] = useState<ReadonlyMap<string, string>>(new Map());
   const [copied, setCopied] = useState<string>();
-  const requests = useRef(new Set<AbortController>());
+  const activeMutation = useRef(false);
   const revokeKeys = useRef(new Map<string, string>());
   const [completed, setCompleted] = useState<string>();
   const [revocations, setRevocations] = useState<readonly RevocationIntent[]>(() => {
@@ -87,25 +100,22 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
     setConfirm(undefined);
   }, []);
   useEffect(() => {
-    const activeRequests = requests.current;
-    return () => {
-      for (const request of activeRequests) request.abort();
-    };
-  }, []);
-  useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(undefined), 2500);
     return () => clearTimeout(timer);
   }, [copied]);
   useEffect(() => {
-    if (!open) return;
-    const request = new AbortController();
-    void Promise.allSettled([
-      client.resourceAccess.listAgentShareLinks(agentId, { signal: request.signal }),
-      client.resourceAccess.organizations({ signal: request.signal }),
-    ])
+    if (!open || paused || !sessionReady || sessionSignal?.aborted) return;
+    let active = true;
+    const request = startRead(ownerId, (signal) =>
+      Promise.allSettled([
+        client.resourceAccess.listAgentShareLinks(agentId, { signal }),
+        client.resourceAccess.organizations({ signal }),
+      ]),
+    );
+    void request.result
       .then(([listResult, choicesResult]) => {
-        if (request.signal.aborted) return;
+        if (!active || sessionSignal?.aborted) return;
         if (listResult.status === 'rejected') throw listResult.reason;
         const list = listResult.value;
         const choices = choicesResult.status === 'fulfilled' ? choicesResult.value : { items: [] };
@@ -126,10 +136,14 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
         setLoaded({ context: loadContext });
       })
       .catch((cause: unknown) => {
-        if (!request.signal.aborted) setLoaded({ context: loadContext, error: failure(cause) });
+        if (active && !isTransientReadCancellation(cause, sessionSignal))
+          setLoaded({ context: loadContext, error: failure(cause) });
       });
-    return () => request.abort();
-  }, [client, agentId, open, loadContext]);
+    return () => {
+      active = false;
+      request.cancel();
+    };
+  }, [client, agentId, open, paused, loadContext, ownerId, startRead, sessionReady, sessionSignal]);
   const locked = busy !== undefined || intent !== undefined;
   const validAudience =
     audience === 'public' ||
@@ -137,9 +151,7 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
       ? organizations.some((item) => item.id === organization)
       : people.length > 0);
   const create = async () => {
-    if (requests.current.size > 0 || busy || (!intent && !validAudience)) return;
-    const request = new AbortController();
-    requests.current.add(request);
+    if (activeMutation.current || busy || (!intent && !validAudience)) return;
     const retained = intent ?? {
       key: crypto.randomUUID(),
       body: {
@@ -154,13 +166,16 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
       },
     };
     setIntent(retained);
-    setBusy('create');
+    activeMutation.current = true;
+    const request = start('create', (signal) =>
+      client.resourceAccess.createAgentShareLink(agentId, retained.body, {
+        idempotencyKey: retained.key,
+        signal,
+      }),
+    );
     setError(undefined);
     try {
-      const link = await client.resourceAccess.createAgentShareLink(agentId, retained.body, {
-        idempotencyKey: retained.key,
-        signal: request.signal,
-      });
+      const link = await request.result;
       if (request.signal.aborted) return;
       if (link.agent_id !== agentId || link.revoked_at !== null)
         throw new Error('The new share link could not be verified.');
@@ -175,14 +190,11 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
         setIntent(undefined);
       setError(failure(cause));
     } finally {
-      requests.current.delete(request);
-      if (!request.signal.aborted) setBusy(undefined);
+      activeMutation.current = false;
     }
   };
   const revoke = async (link: AgentShareLink) => {
-    if (requests.current.size > 0 || busy) return;
-    const request = new AbortController();
-    requests.current.add(request);
+    if (activeMutation.current || busy) return;
     let retained: RevocationIntent;
     try {
       const prior = ownerId
@@ -191,7 +203,6 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
       if (prior?.operation) {
         setRevocations((rows) => [...rows.filter((row) => row.shareId !== link.id), prior]);
         setConfirm(undefined);
-        requests.current.delete(request);
         return;
       }
       retained = prior ?? {
@@ -202,7 +213,6 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
       if (ownerId) saveRevocation(ownerId, agentId, retained);
       revokeKeys.current.set(link.id, retained.key);
     } catch {
-      requests.current.delete(request);
       setError(
         'Your revocation request could not be saved. Restore session storage before retrying.',
       );
@@ -222,15 +232,16 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
         );
       }
     };
-    setBusy(link.id);
+    activeMutation.current = true;
+    const request = start(link.id, (signal) =>
+      client.resourceAccess.revokeAgentShareLink(agentId, link.id, retained.revision, {
+        idempotencyKey: key,
+        signal,
+      }),
+    );
     setError(undefined);
     try {
-      const result = await client.resourceAccess.revokeAgentShareLink(
-        agentId,
-        link.id,
-        retained.revision,
-        { idempotencyKey: key, signal: request.signal },
-      );
+      const result = await request.result;
       if (request.signal.aborted) return;
       if (result.id !== link.id || result.agent_id !== agentId || result.revoked_at === null)
         throw new Error('Revocation could not be confirmed. Try again.');
@@ -268,8 +279,7 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
         }
       }
     } finally {
-      requests.current.delete(request);
-      if (!request.signal.aborted) setBusy(undefined);
+      activeMutation.current = false;
     }
   };
   const copy = async (id: string, url: string) => {
@@ -292,7 +302,7 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
           )?.display_name || 'Organization members';
   return (
     <Modal
-      open={open}
+      open={open && !paused}
       onClose={onClose}
       title="Share Agent session"
       description="Create separate links for different people and permissions. Only signed-in recipients can accept a link."
@@ -384,7 +394,11 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
           </Button>
         </form>
         {error ? <p role="alert">{error}</p> : null}
-        {completed ? <p role="status">{completed}</p> : null}
+        {completed ? (
+          <AsyncStatus as="p" live="polite">
+            {completed}
+          </AsyncStatus>
+        ) : null}
         {!loading && !loadError ? (
           <UnresolvedRevocations client={client} owner={ownerId} kind="agent" id={agentId} />
         ) : null}
@@ -402,7 +416,11 @@ function AgentShareLinksContent({ client, ownerId, agentId, open, onClose }: Pro
           ))}
         <section className="agent-share__links" aria-label="Active share links">
           <h3>Active links</h3>
-          {loading ? <p role="status">Loading share links…</p> : null}
+          {loading ? (
+            <AsyncStatus as="p" live="polite">
+              Loading share links…
+            </AsyncStatus>
+          ) : null}
           {loadError ? (
             <p role="alert">
               {loadError}{' '}

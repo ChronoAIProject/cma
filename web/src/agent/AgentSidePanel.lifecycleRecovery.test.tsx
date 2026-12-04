@@ -89,6 +89,7 @@ it.each(['unsupported', 'not_enabled'] as const)(
         state === 'unsupported'
           ? 'Live screen is not supported by this environment.'
           : 'Live screen is not enabled',
+        { selector: '.agent-computer *' },
       ),
     ).toBeVisible();
     expect(f.browser.configure).not.toHaveBeenCalled();

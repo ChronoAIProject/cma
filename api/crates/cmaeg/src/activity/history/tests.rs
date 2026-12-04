@@ -22,6 +22,7 @@ pub(super) fn setup() -> (Arc<test_repository::Memory>, ActivityHistory, i64) {
 pub(super) fn row(id: &str, at: i64) -> ChannelActivity {
     let activity = fixture::message("private-content-must-not-be-retained");
     ChannelActivity {
+        source_refusal: None,
         event_id: id.into(),
         quoted_context: None,
         kind: Some("message".into()),
@@ -113,6 +114,111 @@ async fn all_55_receipts_survive_restart_and_daily_byte_budget() {
         .unwrap()
         .contains("private-content-must-not-be-retained"));
 }
+
+#[tokio::test]
+async fn history_cursor_preserves_full_order_across_utc_midnight() {
+    use repository::{ActivityHistoryRepository, Position, StoredEvent};
+
+    let (memory, service, _) = setup();
+    let from = "2026-01-01T23:59:58Z";
+    let until = "2026-01-02T00:00:02Z";
+    let read_at = paging::timestamp("2026-01-02T00:01:00Z").unwrap();
+    memory.capture.lock().unwrap().since_ms = Some(paging::timestamp(from).unwrap());
+    let scope = scope("owner", "channel");
+    // Seed sealed receipts so the historical fixture does not age out against the wall clock.
+    for (id, timestamp) in [
+        ("second", "2026-01-01T23:59:59.999Z"),
+        ("fourth", "2026-01-02T00:00:01Z"),
+        ("first", "2026-01-01T23:59:58Z"),
+        ("third", "2026-01-02T00:00:00Z"),
+    ] {
+        let received_ms = paging::timestamp(timestamp).unwrap();
+        let event_key = event_key(&scope, id);
+        let expires_ms = received_ms + service.config.retention_ms();
+        let receipt = row(id, received_ms);
+        let root = payload::Root {
+            schema: 1,
+            scope: scope.clone(),
+            event_key: event_key.clone(),
+            received_ms,
+            expires_ms,
+            receipt: receipt.clone(),
+            inline: Some(receipt),
+            manifest: None,
+            legacy_partial: false,
+            detail_incomplete: false,
+            detail_truncated: false,
+        };
+        memory
+            .insert(StoredEvent {
+                scope: scope.clone(),
+                key: Position {
+                    received_ms,
+                    event_key,
+                },
+                sequence: 0,
+                version: 1,
+                expires_ms,
+                blob: root.encode(&service.keys).unwrap(),
+            })
+            .await
+            .unwrap();
+    }
+
+    let first = service
+        .page_with_clock(
+            "owner",
+            "channel",
+            HistoryQuery {
+                from: Some(from.into()),
+                until: Some(until.into()),
+                limit: Some(2),
+                cursor: None,
+            },
+            || read_at,
+        )
+        .await
+        .unwrap();
+    assert!(first.has_more);
+    let second = service
+        .page_with_clock(
+            "owner",
+            "channel",
+            HistoryQuery {
+                cursor: Some(first.next_cursor.clone().expect("first page cursor")),
+                ..Default::default()
+            },
+            || read_at,
+        )
+        .await
+        .unwrap();
+    assert!(!second.has_more);
+    assert!(second.next_cursor.is_none());
+    let mut ordered_receipts = Vec::new();
+    for page in [&first, &second] {
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.range.from, from);
+        assert_eq!(page.range.until, until);
+        assert!(page.coverage.complete_event_enumeration);
+        assert!(page.coverage.gaps.is_empty());
+        ordered_receipts.extend(page.items.iter().map(|item| {
+            (
+                item.activity.event_id.as_str(),
+                item.activity.received_at.as_str(),
+            )
+        }));
+    }
+    assert_eq!(
+        ordered_receipts,
+        [
+            ("fourth", "2026-01-02T00:00:01Z"),
+            ("third", "2026-01-02T00:00:00Z"),
+            ("second", "2026-01-01T23:59:59.999Z"),
+            ("first", "2026-01-01T23:59:58Z"),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn membership_is_frozen_for_late_inserts_and_ties_across_replicas() {
     let (memory, service, at) = setup();

@@ -33,7 +33,7 @@ impl AgentReadService {
         id: &AgentId,
     ) -> Result<AgentTranscript, AgentReadError> {
         let (lineage, held) = self
-            .owner_projection_authority(caller, id, crate::RuntimeCapability::Conversation)
+            .owner_detail_projection_authority(caller, id, crate::RuntimeCapability::Conversation)
             .await?;
         let mut result = self.read_transcript(&lineage.agent).await?;
         crate::sandbox::sanitize_agent_transcript(&mut result);
@@ -55,7 +55,7 @@ impl AgentReadService {
         id: &AgentId,
     ) -> Result<AgentUsageReading, AgentReadError> {
         let (lineage, held) = self
-            .owner_projection_authority(caller, id, crate::RuntimeCapability::Usage)
+            .owner_detail_projection_authority(caller, id, crate::RuntimeCapability::Usage)
             .await?;
         let result = self.read_usage(&lineage.agent).await?;
         self.finish_owner_projection(caller, id, &lineage, held, crate::RuntimeCapability::Usage)
@@ -107,7 +107,13 @@ impl AgentReadService {
         id: &AgentId,
     ) -> Result<AgentTranscript, AgentReadError> {
         let authorized = self
-            .authorized(context, credential, id, ResourceCapability::ViewHistory)
+            .authorized_detail_projection(
+                context,
+                credential,
+                id,
+                ResourceCapability::ViewHistory,
+                crate::RuntimeCapability::Conversation,
+            )
             .await?;
         let agent = authorized
             .snapshot
@@ -301,7 +307,13 @@ impl AgentReadService {
         id: &AgentId,
     ) -> Result<AgentUsageReading, AgentReadError> {
         let authorized = self
-            .authorized(context, credential, id, ResourceCapability::ViewDetails)
+            .authorized_detail_projection(
+                context,
+                credential,
+                id,
+                ResourceCapability::ViewDetails,
+                crate::RuntimeCapability::Usage,
+            )
             .await?;
         let agent = authorized
             .snapshot
@@ -316,41 +328,6 @@ impl AgentReadService {
         Ok(usage)
     }
 
-    pub(super) async fn authorized(
-        &self,
-        context: &CallerContext,
-        credential: Option<&str>,
-        id: &AgentId,
-        capability: ResourceCapability,
-    ) -> Result<AuthorizedResource, AgentReadError> {
-        if ![
-            Capability::UseOwnSandboxes,
-            Capability::UseBindingConversations,
-            Capability::ReadAllSandboxes,
-            Capability::ControlAnySandbox,
-        ]
-        .into_iter()
-        .any(|capability| context.caller.authorization.allows(capability))
-        {
-            return Err(AgentReadError::Forbidden);
-        }
-        self.access
-            .as_ref()
-            .ok_or_else(|| {
-                AgentReadError::Unavailable("resource access service is not composed".into())
-            })?
-            .authorize(
-                context,
-                credential,
-                &ResourceTarget::Agent {
-                    agent_id: id.clone(),
-                },
-                capability,
-                AccessPurpose::Read,
-            )
-            .await
-            .map_err(access_error)
-    }
     pub(super) async fn finish_read(
         &self,
         authorized: &AuthorizedResource,
@@ -371,6 +348,49 @@ impl AgentReadService {
             )
             .await
             .map_err(access_error)
+    }
+
+    pub(super) async fn finish_conversation_read(
+        &self,
+        caller: &Caller,
+        source: &Agent,
+        held: Option<&AuthorizedResource>,
+    ) -> Result<Agent, AgentReadError> {
+        let current = if let Some(held) = held {
+            self.access
+                .as_ref()
+                .ok_or_else(|| {
+                    AgentReadError::Unavailable("resource access service is not composed".into())
+                })?
+                .current_read_snapshot(
+                    held,
+                    &ResourceTarget::Agent {
+                        agent_id: source.id.clone(),
+                    },
+                    ResourceCapability::ViewHistory,
+                )
+                .await
+                .map_err(access_error)?
+                .lineage
+                .agent
+                .ok_or_else(|| corrupt("Agent is absent at release"))?
+        } else {
+            self.owned_lineage(caller, &source.id).await?.agent
+        };
+        require_granted(&current, crate::RuntimeCapability::Conversation)?;
+        if current.id != source.id
+            || current.created_at != source.created_at
+            || current.sandbox_id != source.sandbox_id
+            || current.workspace_id != source.workspace_id
+            || current.worktree_id != source.worktree_id
+            || current.creation_worktree_id() != source.creation_worktree_id()
+            || current.owner != source.owner
+        {
+            return Err(AgentReadError::Unavailable(
+                "conversation source changed".into(),
+            ));
+        }
+        Ok(current)
     }
 }
 
@@ -402,6 +422,7 @@ pub(super) fn lineage(value: ResourceLineage) -> Result<AgentLineage, AgentReadE
 }
 pub(super) fn access_error(error: ResourceAccessError) -> AgentReadError {
     match error {
+        ResourceAccessError::OwnerAgentSandboxMissing => AgentReadError::SandboxMissing,
         ResourceAccessError::Access(AccessError::NotFound)
         | ResourceAccessError::Store(ResourceAccessStoreError::NotFound) => {
             AgentReadError::NotFound

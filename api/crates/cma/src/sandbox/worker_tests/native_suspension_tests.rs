@@ -4,6 +4,7 @@ use layer2_core::sandbox::store::{AgentStore, WorkspaceStore};
 use layer2_core::sandbox::{AgentStatus, SandboxLifecycleOperation, SandboxRevivePhase};
 mod backend;
 mod binding_retirement_tests;
+mod custom_runtime_tests;
 mod nonexecuting_recovery_tests;
 mod recovery_request_tests;
 mod recovery_tests;
@@ -13,6 +14,7 @@ mod retained_reopen_tests;
 mod retire_action_matrix_tests;
 mod retirement_case6;
 pub(crate) use retirement_case6::exercise_native_retirement_finality;
+pub(crate) use retirement_case6::{restart_retirement_capture_fixture, restart_retirement_fixture};
 mod retirement_credentials_tests;
 mod retirement_retry_tests;
 mod retirement_tests;
@@ -31,6 +33,9 @@ struct Fixture {
     /// Native retirement admission; the production default is off.
     retirement_admission: std::sync::atomic::AtomicBool,
     reopen_output_refusal: bool,
+    publisher_reopen_fallback: bool,
+    park_runtime_update_sandbox: Option<SandboxId>,
+    retry_delay: Duration,
 }
 impl Fixture {
     async fn new() -> Self {
@@ -49,6 +54,9 @@ impl Fixture {
             backend,
             retirement_admission: std::sync::atomic::AtomicBool::new(true),
             reopen_output_refusal: false,
+            publisher_reopen_fallback: false,
+            park_runtime_update_sandbox: None,
+            retry_delay: Duration::from_secs(5),
         }
     }
     /// Exercise the production default, where finality admission is off.
@@ -98,8 +106,10 @@ impl Fixture {
         let mut config =
             SandboxWorkerConfig::new("restarted", "test", image, self.harness.policy.clone())
                 .with_home_policy(Some(self.home_policy()));
-        config.retry_delay = Duration::from_secs(5);
+        config.retry_delay = self.retry_delay;
         config.reopen_output_refusal_enabled = self.reopen_output_refusal;
+        config.native_publisher_reopen_fallback_enabled = self.publisher_reopen_fallback;
+        config.park_runtime_update_sandbox = self.park_runtime_update_sandbox.clone();
         config.retirement_finalizer = Some(Arc::new(
             crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::new(
                 self.harness.store.clone(),
@@ -147,7 +157,7 @@ impl Fixture {
                 AgentWorker, AgentWorkerConfig, AgentWorkerDependencies,
             };
             let mut config = AgentWorkerConfig::new("retiring-agent", "test");
-            config.retry_delay = Duration::from_secs(5);
+            config.retry_delay = self.retry_delay;
             let worker = AgentWorker::new(
                 AgentWorkerDependencies {
                     store: self.harness.store.clone(),

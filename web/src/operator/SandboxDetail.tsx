@@ -1,12 +1,53 @@
-import { useEffect, useState } from 'react';
+import { useId, useState } from 'react';
 import type { AdminSandboxDetail, SandboxEvent } from '@cma/client';
+import { runtimeUpdate } from '../api/rest/hierarchy';
+import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
 import type { OperatorClient } from './client';
-import { operatorFailure, type OperatorFailure } from './failure';
+import { operatorFailure } from './failure';
 import { FailureNotice, Timestamp, stateWord } from './records';
 import { ReferenceLink } from '../profiles/ReferenceLink';
+import { useOperatorSandbox } from '../data/operator';
+import { failureCategoryLabel } from '../vocabulary/status';
+
+function adminSandboxObservation(detail: AdminSandboxDetail): SandboxStatusObservation {
+  const { lifecycle } = detail;
+  return {
+    status: detail.sandbox.status,
+    lifecycle:
+      lifecycle === undefined
+        ? undefined
+        : {
+            operation:
+              lifecycle.operation === undefined
+                ? undefined
+                : {
+                    purpose: lifecycle.operation.purpose,
+                    startedAt: lifecycle.operation.started_at,
+                  },
+            result:
+              lifecycle.result === undefined
+                ? undefined
+                : {
+                    state: lifecycle.result.state,
+                    code: lifecycle.result.code,
+                    operationId: lifecycle.result.operation_id,
+                    startedAt: lifecycle.result.started_at,
+                    resultDueAt: lifecycle.result.result_due_at,
+                    continuing: lifecycle.result.continuing,
+                    actions: lifecycle.result.actions,
+                    retryAfterSeconds: lifecycle.result.retry_after_seconds,
+                    ownerSlotReleased: lifecycle.result.owner_slot_released,
+                    blockedRetirementStep: lifecycle.result.blocked_retirement_step,
+                  },
+          },
+    runtimeUpdate: detail.runtime_update == null ? undefined : runtimeUpdate(detail.runtime_update),
+  };
+}
 
 export function SandboxDetail({
   client,
@@ -17,54 +58,48 @@ export function SandboxDetail({
   readonly id: string;
   readonly onClose: () => void;
 }) {
-  const [state, setState] = useState<{
-    detail?: AdminSandboxDetail;
-    events: readonly SandboxEvent[];
-    error?: OperatorFailure;
-    loading: boolean;
-  }>({ events: [], loading: true });
-  const [reload, setReload] = useState(0);
   const [after, setAfter] = useState(0);
   const [alwaysOnBusy, setAlwaysOnBusy] = useState(false);
   const [alwaysOnError, setAlwaysOnError] = useState<string>();
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.all([
-      client.admin.readSandbox(id, { signal: controller.signal }),
-      client.admin.sandboxEvents(id, { after, limit: 50, signal: controller.signal }),
-    ]).then(
-      ([detail, events]) => {
-        if (!controller.signal.aborted) setState({ detail, events, loading: false });
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted)
-          setState((previous) => ({ ...previous, error: operatorFailure(error), loading: false }));
-      },
-    );
-    return () => controller.abort();
-  }, [client, id, after, reload]);
-  const detail = state.detail;
+  const alwaysOnNoteId = useId();
+  const read = useOperatorSandbox(client, id, after);
+  const detail = read.error === null ? read.data?.detail : undefined;
+  const state = {
+    loading: read.isPending || read.isFetching,
+    events: read.error === null ? (read.data?.events ?? []) : [],
+    error: read.isFetching || read.error === null ? undefined : operatorFailure(read.error),
+  };
+  const statusPresentation =
+    detail === undefined ? undefined : sandboxStatusPresentation(adminSandboxObservation(detail));
+  const alwaysOnTerminal =
+    detail !== undefined &&
+    (detail.sandbox.status === 'retiring' || detail.sandbox.status === 'retired');
+  const lastEvent = state.events.at(-1)?.seq ?? 0;
+  const canGoToFirstEvent = after !== 0 && !state.loading;
+  const canGoToNextEvent = !state.loading && state.events.length >= 50 && lastEvent > after;
   return (
     <Modal open title="Sandbox details" description={detail?.sandbox.name} onClose={onClose}>
       <div className="operator-detail">
         <Button
           size="sm"
-          disabled={state.loading}
+          aria-disabled={state.loading || undefined}
+          tabIndex={state.loading ? -1 : undefined}
           aria-label="Refresh details"
           title="Refresh details"
           icon={<IconRefreshOutline16 />}
           onClick={() => {
-            setState((previous) => ({ ...previous, loading: true, error: undefined }));
-            setReload((value) => value + 1);
+            if (state.loading) return;
+            setAlwaysOnError(undefined);
+            void read.refetch();
           }}
         />
         <FailureNotice failure={state.error} />
         {state.loading ? (
-          <div className="operator-skeleton" role="status" aria-label="Loading details">
+          <AsyncStatus className="operator-skeleton" live="polite" aria-label="Loading details">
             <span />
             <span />
             <span />
-          </div>
+          </AsyncStatus>
         ) : null}
         {detail === undefined ? null : (
           <>
@@ -72,7 +107,11 @@ export function SandboxDetail({
               <h3>Sandbox</h3>
               <dl>
                 <dt>Status</dt>
-                <dd className="operator-state">{stateWord(detail.sandbox.status)}</dd>
+                <dd>
+                  <Badge tone={statusPresentation!.tone} wrap>
+                    {statusPresentation!.label}
+                  </Badge>
+                </dd>
                 <dt>Owner</dt>
                 <dd>{detail.owner_name?.trim() || 'Name unavailable'}</dd>
                 <dt>Identifier</dt>
@@ -92,8 +131,10 @@ export function SandboxDetail({
                     <input
                       type="checkbox"
                       checked={detail.sandbox.profile.always_on === true}
-                      disabled={alwaysOnBusy || state.loading}
+                      disabled={alwaysOnBusy || state.loading || alwaysOnTerminal}
+                      aria-describedby={alwaysOnTerminal ? alwaysOnNoteId : undefined}
                       onChange={(event) => {
+                        if (alwaysOnTerminal) return;
                         const value = event.target.checked;
                         setAlwaysOnBusy(true);
                         setAlwaysOnError(undefined);
@@ -104,24 +145,14 @@ export function SandboxDetail({
                             {},
                           )
                           .then(() => {
-                            setState((previous) =>
-                              previous.detail === undefined
-                                ? previous
-                                : {
-                                    ...previous,
-                                    detail: {
-                                      ...previous.detail,
-                                      sandbox: {
-                                        ...previous.detail.sandbox,
-                                        profile: {
-                                          ...previous.detail.sandbox.profile,
-                                          always_on: value,
-                                        },
-                                        revision: previous.detail.sandbox.revision + 1,
-                                      },
-                                    },
-                                  },
-                            );
+                            read.update((previous) => ({
+                              ...previous,
+                              sandbox: {
+                                ...previous.sandbox,
+                                profile: { ...previous.sandbox.profile, always_on: value },
+                                revision: previous.sandbox.revision + 1,
+                              },
+                            }));
                           })
                           .catch((error: unknown) => {
                             setAlwaysOnError(
@@ -135,6 +166,13 @@ export function SandboxDetail({
                     />
                     Keep this Sandbox running when automatic pause is enabled
                   </label>
+                  {alwaysOnTerminal ? (
+                    <p id={alwaysOnNoteId} className="operator-notice">
+                      {detail.sandbox.status === 'retiring'
+                        ? 'Automatic pause no longer applies while this Sandbox is retiring.'
+                        : 'Automatic pause no longer applies to a retired Sandbox.'}
+                    </p>
+                  ) : null}
                   {alwaysOnError === undefined ? null : <p role="alert">{alwaysOnError}</p>}
                 </dd>
                 <dt>Created</dt>
@@ -144,7 +182,9 @@ export function SandboxDetail({
               </dl>
               {detail.sandbox.failure === undefined ? null : (
                 <p className="operator-failure">
-                  {detail.sandbox.failure.detail} <code>{detail.sandbox.failure.class}</code>
+                  <span>{failureCategoryLabel(detail.sandbox.failure.class)}</span>
+                  {' · '}
+                  <span>{detail.sandbox.failure.detail}</span>
                 </p>
               )}
             </section>
@@ -218,9 +258,10 @@ export function SandboxDetail({
               <div className="operator-actions">
                 <Button
                   size="sm"
-                  disabled={after === 0 || state.loading}
+                  aria-disabled={!canGoToFirstEvent || undefined}
+                  tabIndex={canGoToFirstEvent ? undefined : -1}
                   onClick={() => {
-                    setState((previous) => ({ ...previous, loading: true, error: undefined }));
+                    if (!canGoToFirstEvent) return;
                     setAfter(0);
                   }}
                 >
@@ -228,14 +269,11 @@ export function SandboxDetail({
                 </Button>
                 <Button
                   size="sm"
-                  disabled={
-                    state.loading ||
-                    state.events.length < 50 ||
-                    (state.events.at(-1)?.seq ?? 0) <= after
-                  }
+                  aria-disabled={!canGoToNextEvent || undefined}
+                  tabIndex={canGoToNextEvent ? undefined : -1}
                   onClick={() => {
-                    setState((previous) => ({ ...previous, loading: true, error: undefined }));
-                    setAfter(state.events.at(-1)?.seq ?? 0);
+                    if (!canGoToNextEvent) return;
+                    setAfter(lastEvent);
                   }}
                 >
                   Next events
@@ -254,7 +292,9 @@ function EventDetail({ event }: { readonly event: SandboxEvent }) {
   if ('failure' in kind)
     return (
       <p>
-        {kind.failure.detail} <code>{kind.failure.class}</code>
+        <span>{failureCategoryLabel(kind.failure.class)}</span>
+        {' · '}
+        <span>{kind.failure.detail}</span>
       </p>
     );
   if ('from' in kind)

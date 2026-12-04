@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { MetricTable } from './MetricTable';
@@ -14,6 +15,8 @@ it('keeps owner ranking and loaded totals while inventory pages and sorts change
     admin: true,
     active: true,
     measured: false,
+    allocationMetric: 'cpu' as const,
+    onAllocationMetricChange: vi.fn(),
     onSort: vi.fn(),
     onDetail: vi.fn(),
     onFailure: vi.fn(),
@@ -21,10 +24,10 @@ it('keeps owner ranking and loaded totals while inventory pages and sorts change
   const view = render(<MetricTable {...props} />);
   const actor = userEvent.setup();
   await actor.click(screen.getByRole('button', { name: 'Allocation chart grouping' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'By owner' }));
+  await actor.click(screen.getByRole('option', { name: 'By owner' }));
   await screen.findByText(/1 of 1 owners · largest allocation first/);
   await actor.click(screen.getByRole('button', { name: 'Owners shown' }));
-  await actor.click(screen.getByRole('menuitemradio', { name: 'All' }));
+  await actor.click(screen.getByRole('option', { name: 'All' }));
   await actor.click(screen.getByRole('button', { name: 'Next usage page' }));
   await waitFor(() =>
     expect(api.sandboxes).toHaveBeenLastCalledWith(
@@ -86,6 +89,8 @@ it.each([
     admin: false,
     active: true,
     measured: false,
+    allocationMetric: 'cpu' as const,
+    onAllocationMetricChange: vi.fn(),
     onSort: vi.fn(),
     onDetail: vi.fn(),
     onFailure: vi.fn(),
@@ -96,7 +101,7 @@ it.each([
   await within(table).findByRole('button', { name: 'Subtotal 0' });
   expect(
     within(table)
-      .getAllByRole('button', { name: /Subtotal/ })
+      .getAllByRole('button', { name: /^Subtotal/ })
       .map((b) => b.textContent),
   ).toEqual(supplied.map((row) => row.name));
   expect(within(table).getAllByText('Missing intervals confirmed')).toHaveLength(2);

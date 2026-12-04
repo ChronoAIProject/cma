@@ -14,7 +14,7 @@ pub(crate) async fn erase_records(
     targets: &[Target<'_>],
     cursor: &mut Cursor,
     now: &str,
-    options: Options,
+    options: Options<'_>,
 ) -> Result<Batch, Error> {
     if targets.is_empty() {
         return Ok(Batch::default());
@@ -34,7 +34,24 @@ pub(crate) async fn erase_records(
     {
         return Err(Error::Store("erasure cohort is invalid".into()));
     }
-    super::barrier::validate(options)?;
+    let qualification = super::barrier::validate(options)?;
+    if options.sandbox_claims && !qualification.allows_sandbox_claims() {
+        return Err(Error::cohort(
+            CohortBlock::SandboxClaimQualificationRequired,
+        ));
+    }
+    if options.sandbox_claims
+        && !options.sandbox_claim_operations.is_some_and(|operations| {
+            operations.keys().eq(cohort.iter())
+                && operations
+                    .values()
+                    .all(|id| layer2_core::document_artifacts::valid_id(id.as_str(), "acd_"))
+        })
+    {
+        return Err(Error::Store(
+            "missing or invalid Sandbox erasure operations".into(),
+        ));
+    }
     let operations = progress::operations();
     progress::prepare(cursor, cohort, options, &operations);
     cursor.capacity_subject = None;
@@ -86,7 +103,7 @@ struct RunInput<'a, 'b> {
     db: &'a Database,
     targets: &'a [Target<'b>],
     now: &'a str,
-    options: Options,
+    options: Options<'a>,
 }
 async fn run(
     input: RunInput<'_, '_>,
@@ -108,6 +125,8 @@ async fn run(
     .await?;
     if cursor.allocation_absent != Some(receipt.allocation_absent)
         || cursor.observer_absent != Some(receipt.observer_absent)
+        || cursor.usage_projections_absent != Some(receipt.usage_projections_absent)
+        || cursor.execution_namespaces != receipt.execution_namespaces
     {
         // A persisted absence marker cannot hide a namespace created later.
         cursor.operation = 0;
@@ -116,6 +135,10 @@ async fn run(
         cursor.indexes_ready = false;
         cursor.allocation_absent = Some(receipt.allocation_absent);
         cursor.observer_absent = Some(receipt.observer_absent);
+        cursor.usage_projections_absent = Some(receipt.usage_projections_absent);
+        cursor
+            .execution_namespaces
+            .clone_from(&receipt.execution_namespaces);
     }
     if !cursor.indexes_ready {
         super::indexes::ensure_with_receipt(db, &receipt).await?;
@@ -127,7 +150,11 @@ async fn run(
     if contexts.len() != targets.len() {
         *contexts = context::load_cohort_with_receipt(db, targets, &receipt).await?;
     }
-    let mut expanded = false;
+    let mut expanded = if receipt.usage_projections_absent {
+        false
+    } else {
+        context::discover_usage_projections(db, contexts).await?
+    };
     for context in contexts.iter_mut() {
         let target = targets
             .iter()
@@ -137,6 +164,12 @@ async fn run(
             .merge_inventory(db, target.inventory)
             .await
             .map_err(|error| error.attribute(&context.subject))?;
+        if options.sandbox_claims {
+            expanded |= context
+                .discover_live_sandboxes(db)
+                .await
+                .map_err(|error| error.attribute(&context.subject))?;
+        }
         context
             .refresh(db)
             .await
@@ -223,6 +256,22 @@ async fn run(
             batch.has_more = true;
             return Ok(());
         }
+        if rules
+            .iter()
+            .any(|rule| selectors::destructive(*rule) || matches!(rule, Erasure::Reference(_)))
+            && !super::sandbox_claims::confirm_page(
+                db,
+                contexts,
+                options
+                    .sandbox_claim_operations
+                    .filter(|_| options.sandbox_claims),
+            )
+            .await?
+        {
+            batch.has_more = true;
+            batch.waiting = true;
+            return Ok(());
+        }
         let mut ids = vec![];
         for row in rows {
             for rule in &rules {
@@ -250,6 +299,19 @@ async fn run(
                         .any(|context| batches::matches(entry, *rule, row, context))
             });
             if destructive {
+                if super::resource_execution::managed(entry.collection) {
+                    if !options
+                        .drain_qualification
+                        .is_some_and(TransactionDrainQualification::allows_execution_erasure)
+                    {
+                        return Err(Error::cohort(
+                            CohortBlock::ExecutionErasureQualificationRequired,
+                        ));
+                    }
+                    super::resource_execution::erase(db, entry.collection, row, contexts, batch)
+                        .await?;
+                    continue;
+                }
                 if entry.collection == "sandbox_billing_state" && guards::unsettled_billing(row) {
                     let context = contexts
                         .iter()

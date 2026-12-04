@@ -1,5 +1,6 @@
 use super::*;
 use layer2_core::sandbox::store::{AgentProvenanceStore, SandboxStore};
+use layer2_core::sandbox::ServiceConnectionSelection;
 use std::sync::Arc;
 
 pub(crate) async fn approved_fixture() -> (
@@ -8,6 +9,21 @@ pub(crate) async fn approved_fixture() -> (
     Arc<MongoSandboxStore>,
     AgentAccessRecord,
 ) {
+    approved_fixture_with_connection(None).await
+}
+
+pub(super) async fn approved_fixture_with_connection(
+    connection: Option<ServiceConnectionSelection>,
+) -> (
+    mongodb::Client,
+    String,
+    Arc<MongoSandboxStore>,
+    AgentAccessRecord,
+) {
+    let service = connection.as_ref().map_or_else(
+        || ServiceId::new("github"),
+        |selection| selection.service.clone(),
+    );
     let (client, database, store, state) =
         crate::store::agent_access_tools::tests::persisted().await;
     let creation = state.creation.unwrap();
@@ -30,18 +46,19 @@ pub(crate) async fn approved_fixture() -> (
             AgentAccessProposal {
                 retry_of: None,
                 request_key: "access-request-fixture".into(),
-                services: vec!["github".into()],
+                services: vec![service.to_string()],
                 reason: "Read owner repository".into(),
             },
         )
         .await
         .unwrap();
     record = store
-        .approve_agent_access(
+        .approve_agent_access_with_connection(
             &record.requester.owner,
             &record.requester.agent_id,
             &record.id,
-            vec![ServiceId::new("github")],
+            vec![service],
+            connection,
             &[],
             AgentAuthorizationRevision {
                 replay_principal: None,

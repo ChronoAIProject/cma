@@ -12,6 +12,9 @@ use std::{
 
 #[derive(Clone)]
 pub struct Journal {
+    pub(crate) external_outcomes: Option<Arc<crate::telemetry::external_outcome::Observer>>,
+    pub(crate) accepted_answer_receipts: bool,
+    pub(super) start_measurement: Option<crate::telemetry::provider_start::Measurement>,
     pub(super) partitions: Option<crate::replicas::partition::Partitions>,
     pub(super) activity: Option<Arc<crate::activity::ActivityStore>>,
     pub(super) execution_verifiers: Arc<ExecutionVerifiers>,
@@ -20,6 +23,17 @@ pub struct Journal {
     pub(super) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 impl Journal {
+    pub(super) fn observe_external(
+        &self,
+        scope: &crate::telemetry::external_outcome::Scope<'_>,
+        observation: crate::telemetry::external_outcome::Observation,
+        attempt: Option<crate::telemetry::external_outcome::Attempt>,
+    ) {
+        if let Some(observer) = &self.external_outcomes {
+            observer.record(scope, (self.clock)(), observation, attempt);
+        }
+    }
+
     pub(super) fn receipts<'a>(
         &'a self,
         scope: &'a str,
@@ -37,7 +51,10 @@ impl Journal {
 
     pub fn new(records: RecordClient, keys: Arc<MasterKeyRing>) -> Self {
         Self {
+            external_outcomes: None,
+            accepted_answer_receipts: false,
             partitions: None,
+            start_measurement: None,
             activity: None,
             execution_verifiers: Arc::default(),
             records: records.interactions(),
@@ -292,7 +309,11 @@ impl Journal {
                 durable_cursor: *durable_cursor,
             },
         )
-        .await
+        .await?;
+        if let Some(measurement) = &self.start_measurement {
+            measurement.completed(&lease.state.root);
+        }
+        Ok(())
     }
 }
 

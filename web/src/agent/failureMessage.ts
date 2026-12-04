@@ -1,13 +1,46 @@
+import { modelLimitMessage } from '../vocabulary/limits';
+import { defineVocabulary } from '../vocabulary/catalog';
+
 type FailureCategory =
   | 'upstream_unavailable'
   | 'upstream_timeout'
   | 'insufficient_credits'
+  | 'owner_budget_exhausted'
+  | 'turn_budget_exhausted'
+  | 'platform_budget_exhausted'
+  | 'budget_unavailable'
   | 'permission_denied'
-  | 'agent_log_capacity_exceeded';
+  | 'agent_log_capacity_exceeded'
+  | 'agent_turn_timeout'
+  | 'approval_timeout'
+  | 'approval_denied'
+  | 'approval_expired'
+  | 'approval_wait_disconnected';
+
+export const turnFailureCategory = defineVocabulary(
+  {
+    upstream_unavailable: 'Upstream service unavailable',
+    upstream_timeout: 'Upstream request timed out',
+    insufficient_credits: 'Insufficient model credits',
+    owner_budget_exhausted: 'Owner spending limit reached',
+    turn_budget_exhausted: 'Turn spending limit reached',
+    platform_budget_exhausted: 'Platform spending limit reached',
+    budget_unavailable: 'Budget status unavailable',
+    permission_denied: 'Permission denied',
+    agent_log_capacity_exceeded: 'Conversation storage limit reached',
+    agent_turn_timeout: 'Turn timed out',
+    approval_timeout: 'Approval wait timed out',
+    approval_denied: 'Approval denied',
+    approval_expired: 'Approval request expired',
+    approval_wait_disconnected: 'Approval request disconnected',
+  } satisfies Record<FailureCategory, string>,
+  'Unknown failure category',
+);
 
 export interface FailureMessage {
   readonly detail: string;
   readonly nextStep: string;
+  readonly url?: string;
   readonly technicalDetails?: {
     readonly category: FailureCategory;
     readonly httpStatus?: 402 | 503 | 524;
@@ -19,8 +52,41 @@ const nextStep =
 
 // Only normalized classes select copy. Upstream bodies are never presentation data,
 // even when they contain a recognizable status or appear to be plain text.
-export function failureMessage(category: unknown): FailureMessage {
+export function failureMessage(
+  category: unknown,
+  modelCreditsManagementUrl?: string,
+): FailureMessage {
   switch (category) {
+    case 'agent_turn_timeout':
+      return {
+        detail: 'This turn reached its time limit and has ended.',
+        nextStep,
+        technicalDetails: { category },
+      };
+    case 'approval_timeout':
+      return {
+        detail: 'The approval wait timed out. This turn has ended.',
+        nextStep,
+        technicalDetails: { category },
+      };
+    case 'approval_denied':
+      return {
+        detail: 'Approval was denied. This turn has ended.',
+        nextStep,
+        technicalDetails: { category },
+      };
+    case 'approval_expired':
+      return {
+        detail: 'The approval request expired. This turn has ended.',
+        nextStep,
+        technicalDetails: { category },
+      };
+    case 'approval_wait_disconnected':
+      return {
+        detail: 'The approval request disconnected and could not continue. This turn has ended.',
+        nextStep,
+        technicalDetails: { category },
+      };
     case 'upstream_unavailable':
       return {
         detail:
@@ -35,11 +101,21 @@ export function failureMessage(category: unknown): FailureMessage {
         nextStep,
         technicalDetails: { category, httpStatus: 524 },
       };
+    case 'owner_budget_exhausted':
+    case 'turn_budget_exhausted':
+    case 'platform_budget_exhausted':
+    case 'budget_unavailable':
+      return {
+        detail: `This turn has ended. ${modelLimitMessage(category)}`,
+        nextStep,
+        technicalDetails: { category, httpStatus: 402 },
+      };
     case 'insufficient_credits':
       return {
         detail:
-          'The Agent run failed because the model billing account has insufficient credits (402). Ask the Sandbox owner to top up the account used for model requests, then review the conversation before sending another message.',
+          'The Agent turn ended because the model billing account has insufficient credits (402). Earlier work may have produced results. Review the conversation and check credits in NyxID for the account used by this Agent. Ask the Sandbox owner for help if needed. Send a new message once credits are available.',
         nextStep,
+        url: modelCreditsManagementUrl,
         technicalDetails: { category, httpStatus: 402 },
       };
     case 'permission_denied':

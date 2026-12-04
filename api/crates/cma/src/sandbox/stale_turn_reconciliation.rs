@@ -6,8 +6,11 @@ use layer2_core::{
     agent_ownership::OwnershipCoordinator,
     sandbox::store::{SandboxStoreError, StaleTurnSettlement},
 };
-use layer3_adapter::{stale_turn::StaleTurnHold, SandboxAdapter};
-use mongodb::bson::DateTime;
+use layer3_adapter::{
+    stale_turn::{StaleTurnHold, StaleTurnProducer, MAX_SEAL_BYTES},
+    RuntimeHandle, SandboxAdapter,
+};
+use mongodb::bson::{DateTime, Document};
 use tokio::{
     sync::watch,
     task::JoinHandle,
@@ -18,7 +21,7 @@ use super::LiveAgentRegistry;
 use crate::{
     background::{self, BackgroundWork},
     store::{
-        stale_turns::{Candidate, Observation, ProofBudget, StaleTurnStore},
+        stale_turns::{Candidate, Observation, OwnedPosition, ProofBudget, StaleTurnStore},
         MongoSandboxStore,
     },
     worker_supervision::{self, Activity},
@@ -32,11 +35,17 @@ const MAX_INVESTIGATIONS: usize = 4;
 const HOLD_CAPACITY: usize = 512;
 const HOLD_INTERVAL: Duration = Duration::from_secs(60);
 
+#[cfg(test)]
+mod partial_tests;
+#[cfg(test)]
+pub(crate) use partial_tests::assert_partial_does_not_request_stop;
+
 pub(super) struct Worker {
     store: StaleTurnStore,
     ownership: Arc<OwnershipCoordinator>,
     registry: Arc<LiveAgentRegistry>,
     terminal_adapter: Option<Arc<dyn SandboxAdapter>>,
+    owned_position: OwnedPosition,
     work: BackgroundWork,
     reported: HashMap<Candidate, (&'static str, Instant)>,
 }
@@ -53,6 +62,7 @@ impl Worker {
             ownership,
             registry,
             terminal_adapter,
+            owned_position: OwnedPosition::default(),
             work: BackgroundWork::new(background::shared(), NAME, SWEEP_DEADLINE, INTERVAL),
             reported: HashMap::new(),
         }
@@ -96,31 +106,85 @@ impl Worker {
             outcome("ownership_unavailable");
             return Ok(());
         }
+        if self.terminal_adapter.is_some() {
+            return self.sweep_owned().await;
+        }
         let Some(lease) = self.store.claim().await.map_err(store_error)? else {
             outcome("scan_busy");
             return Ok(());
         };
         let page = self.store.page(&lease).await.map_err(store_error)?;
+        let examined = self.observe_page(&page.rows, lease.now).await?;
+        let last_examined = examined
+            .checked_sub(1)
+            .map(|index| command_key(&page.rows[index]))
+            .transpose()?;
+        let eof = page.eof && examined == page.rows.len();
+        if self
+            .store
+            .advance(&lease, last_examined, eof)
+            .await
+            .map_err(store_error)?
+        {
+            outcome("complete");
+        } else {
+            outcome("scan_lease_lost");
+        }
+        Ok(())
+    }
+
+    async fn sweep_owned(&mut self) -> Result<(), SandboxStoreError> {
+        let lane = self.owned_position.next_lane();
+        let agents: Vec<_> = self
+            .ownership
+            .owned()
+            .await
+            .into_iter()
+            .filter(|authority| authority.is_current())
+            .map(|authority| authority.token.agent_id.clone())
+            .collect();
+        let page = self
+            .store
+            .owned_page(&agents, &self.owned_position, lane)
+            .await
+            .map_err(store_error)?;
+        let examined = match page.rows.first() {
+            Some(row) => {
+                let now = *row.get_datetime("scan_now").map_err(|_| {
+                    SandboxStoreError::Corrupt("stale-turn scan clock is invalid".into())
+                })?;
+                self.observe_page(&page.rows, now).await?
+            }
+            None => 0,
+        };
+        self.owned_position
+            .advance(lane, &page, examined)
+            .map_err(store_error)?;
+        outcome("complete");
+        Ok(())
+    }
+
+    async fn observe_page(
+        &mut self,
+        rows: &[Document],
+        now: DateTime,
+    ) -> Result<usize, SandboxStoreError> {
         let stop_investigating = Instant::now() + INVESTIGATION_DEADLINE;
         self.reported
             .retain(|_, (_, until)| *until > Instant::now());
-        let mut last_examined = None;
         let mut examined = 0;
         let mut investigations = 0;
         let mut oldest = None;
-        for row in &page.rows {
+        for row in rows {
             if !self.ownership.is_ready()
                 || investigations == MAX_INVESTIGATIONS
                 || Instant::now() >= stop_investigating
             {
                 break;
             }
-            let key = row.get_str("_id").map_err(|_| {
-                SandboxStoreError::Corrupt("stale-turn scan cursor is invalid".into())
-            })?;
-            last_examined = Some(key);
+            command_key(row)?;
             examined += 1;
-            let Some(candidate) = Candidate::from_row(row, lease.now) else {
+            let Some(candidate) = Candidate::from_row(row, now) else {
                 continue;
             };
             if let Some(reason) = Candidate::early_hold(row) {
@@ -129,14 +193,24 @@ impl Worker {
             }
             investigations += 1;
             let mut budget = ProofBudget::default();
-            let observation = tokio::time::timeout_at(
-                stop_investigating,
-                self.store.observe(&candidate, lease.now, &mut budget),
-            )
+            let observation = tokio::time::timeout_at(stop_investigating, async {
+                if self.terminal_adapter.is_some() {
+                    self.store
+                        .observe_for_terminal(&candidate, now, &mut budget)
+                        .await
+                } else {
+                    self.store.observe(&candidate, now, &mut budget).await
+                }
+            })
             .await;
             let reason = match observation {
                 Ok(Ok(Observation::Progressing)) => {
                     self.reported.remove(&candidate);
+                    tracing::info!(
+                        command_id = %candidate.command,
+                        reason = "progressing",
+                        "Stale turn reconciliation decision"
+                    );
                     outcome("progressing");
                     continue;
                 }
@@ -149,7 +223,14 @@ impl Worker {
                     oldest = Some(oldest.map_or(age, |previous: u64| previous.max(age)));
                     let terminal = tokio::time::timeout_at(
                         stop_investigating,
-                        self.try_terminal(&candidate, lease.now, target, evidence, &mut budget),
+                        self.try_terminal(
+                            &candidate,
+                            now,
+                            target,
+                            evidence,
+                            &mut budget,
+                            |runtime| self.terminal_adapter.as_ref()?.stale_turn_producer(runtime),
+                        ),
                     )
                     .await;
                     match terminal {
@@ -171,27 +252,17 @@ impl Worker {
         if let Some(age) = oldest {
             metrics::histogram!("cma_stale_turn_oldest_eligible_age_seconds").record(age as f64);
         }
-        let eof = page.eof && examined == page.rows.len();
-        if self
-            .store
-            .advance(&lease, last_examined, eof)
-            .await
-            .map_err(store_error)?
-        {
-            outcome("complete");
-        } else {
-            outcome("scan_lease_lost");
-        }
-        Ok(())
+        Ok(examined)
     }
 
-    async fn try_terminal(
+    async fn try_terminal<'producer>(
         &self,
         candidate: &Candidate,
         now: DateTime,
         target: super::LiveAgentTarget,
         evidence: Box<crate::store::stale_turns::QuietTurn>,
         budget: &mut ProofBudget,
+        producer_for: impl FnOnce(&RuntimeHandle) -> Option<&'producer dyn StaleTurnProducer>,
     ) -> Result<(), &'static str> {
         let authority = self
             .ownership
@@ -206,28 +277,78 @@ impl Worker {
                 {
                     return Err("recorder_unavailable");
                 }
-                let adapter = self
-                    .terminal_adapter
-                    .as_ref()
-                    .ok_or("producer_seal_unavailable")?;
-                let expected = StaleTurnSettlement::target(
+                let expected = StaleTurnSettlement::receipt_target(
                     &evidence.snapshot,
                     &evidence.parent,
                     &evidence.command,
                     &authority.token,
                 )
                 .map_err(|_| "terminal_evidence_unavailable")?;
-                let producer = adapter
-                    .stale_turn_producer(&expected.runtime)
-                    .ok_or("producer_seal_unavailable")?;
-                let producer_evidence = producer
-                    .observe_stale_turn_seal(&expected, budget.remaining() as usize)
+                let producer =
+                    producer_for(&expected.runtime).ok_or("producer_seal_unavailable")?;
+                // Reserve the response allowance even if decoding fails or the
+                // probe is cancelled after reading part of the body.
+                let allowance = budget.remaining().min(MAX_SEAL_BYTES as i64);
+                if allowance == 0 {
+                    return Err("proof_byte_budget");
+                }
+                budget.charge(allowance).map_err(|error| error.outcome())?;
+                let producer_evidence = match producer
+                    .observe_stale_turn_seal(&expected, allowance as usize)
                     .await
-                    .map_err(|hold| match hold {
-                        StaleTurnHold::Unsupported => "producer_seal_unavailable",
-                        StaleTurnHold::Unconfirmed => "producer_seal_unconfirmed",
-                        StaleTurnHold::CanonicalResult => "canonical_result",
-                    })?;
+                {
+                    Ok(evidence) => evidence,
+                    Err(StaleTurnHold::Unsupported) => return Err("producer_seal_unavailable"),
+                    Err(StaleTurnHold::CanonicalResult) => return Err("canonical_result"),
+                    Err(StaleTurnHold::Unconfirmed) => {
+                        // A partial candidate may only read a stop already
+                        // admitted while the assembly was empty.
+                        if evidence
+                            .snapshot
+                            .checkpoint
+                            .as_ref()
+                            .is_some_and(|checkpoint| !checkpoint.assembly.is_empty())
+                        {
+                            return Err("output_uncommitted");
+                        }
+                        let fresh = self
+                            .store
+                            .observe(candidate, now, budget)
+                            .await
+                            .map_err(|error| error.outcome())?;
+                        let Observation::Quiet {
+                            target: current,
+                            evidence,
+                            ..
+                        } = fresh
+                        else {
+                            return Err("identity_changed");
+                        };
+                        let confirmed = StaleTurnSettlement::target(
+                            &evidence.snapshot,
+                            &evidence.parent,
+                            &evidence.command,
+                            &authority.token,
+                        )
+                        .map_err(|_| "terminal_evidence_unavailable")?;
+                        if current != target || confirmed != expected {
+                            return Err("identity_changed");
+                        }
+                        if !self
+                            .registry
+                            .owned_target_is_recording(&target, &authority.token)
+                        {
+                            return Err("recorder_unavailable");
+                        }
+                        return match producer.request_stale_turn_stop(&confirmed).await {
+                            Ok(()) => Err("producer_stop_pending"),
+                            Err(StaleTurnHold::CanonicalResult) => Err("canonical_result"),
+                            Err(StaleTurnHold::Unsupported | StaleTurnHold::Unconfirmed) => {
+                                Err("producer_seal_unconfirmed")
+                            }
+                        };
+                    }
+                };
                 let seal = producer_evidence.seal;
                 if !seal.matches(&expected) {
                     return Err("producer_seal_unconfirmed");
@@ -235,14 +356,14 @@ impl Worker {
                 let seal_bytes = serde_json::to_vec(&seal)
                     .map_err(|_| "producer_seal_unconfirmed")?
                     .len();
-                let bytes_read = i64::try_from(producer_evidence.bytes_read.max(seal_bytes))
-                    .map_err(|_| "proof_byte_budget")?;
-                budget.charge(bytes_read).map_err(|error| error.outcome())?;
+                if producer_evidence.bytes_read.max(seal_bytes) > allowance as usize {
+                    return Err("proof_byte_budget");
+                }
                 // Read a new majority snapshot after the probe. Only the attached
                 // recorder can drain retained frames and advance this checkpoint.
                 let fresh = self
                     .store
-                    .observe(candidate, now, budget)
+                    .observe_for_terminal(candidate, now, budget)
                     .await
                     .map_err(|error| error.outcome())?;
                 let evidence = match fresh {
@@ -290,12 +411,22 @@ impl Worker {
         {
             return;
         }
+        tracing::info!(
+            command_id = %candidate.command,
+            reason,
+            "Stale turn reconciliation decision"
+        );
         if self.reported.len() < HOLD_CAPACITY || self.reported.contains_key(&candidate) {
             self.reported
                 .insert(candidate, (reason, Instant::now() + HOLD_INTERVAL));
         }
         metrics::counter!("cma_stale_turn_hold_total", "reason" => reason).increment(1);
     }
+}
+
+fn command_key(row: &Document) -> Result<&str, SandboxStoreError> {
+    row.get_str("_id")
+        .map_err(|_| SandboxStoreError::Corrupt("stale-turn scan cursor is invalid".into()))
 }
 
 fn outcome(outcome: &'static str) {

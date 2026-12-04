@@ -1,11 +1,7 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { expectReadableText } from './themeContrast';
-import { registerTopographicFlowCases } from './topographic-flow.cases';
-
-registerTopographicFlowCases();
-
 async function settle(page: Page, width: number) {
   await expect
     .poll(() =>
@@ -15,8 +11,82 @@ async function settle(page: Page, width: number) {
   await page.evaluate(() => document.fonts.ready);
 }
 
+async function expectUnclippedFocus(control: Locator) {
+  await expect(control.and(control.page().locator(':focus-visible'))).toBeFocused();
+  await expect(control).not.toHaveCSS('box-shadow', 'none');
+  const inset = await control.evaluate((button) => {
+    const scrollport = button.closest('.sidebar__navigation');
+    if (!scrollport) throw new Error('Expected a sidebar navigation scrollport');
+    const port = scrollport.getBoundingClientRect();
+    const bounds = button.getBoundingClientRect();
+    const left = port.left + scrollport.clientLeft;
+    const top = port.top + scrollport.clientTop;
+    return Math.min(
+      bounds.left - left,
+      bounds.top - top,
+      left + scrollport.clientWidth - bounds.right,
+      top + scrollport.clientHeight - bounds.bottom,
+    );
+  });
+  // The outer shadow of the shared focus ring extends 4px past the button.
+  expect(inset).toBeGreaterThanOrEqual(4);
+}
+
 for (const theme of ['light', 'dark'] as const) {
-  for (const width of [1440, 390]) {
+  for (const width of [1600, 390]) {
+    test(`Account choices fit Large text in ${theme} at ${width}px`, async ({ page, baseURL }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((appearance) => {
+        localStorage.setItem('cma:appearance', appearance);
+        localStorage.setItem('cma:system-text-size', 'large');
+      }, theme);
+      await new LocalStartup().route(page, baseURL!);
+      await page.goto('/');
+      if (width === 390) await page.getByRole('button', { name: 'Show navigation' }).click();
+      await page.getByRole('button', { name: /Account menu for/ }).click();
+      const account = page.getByRole('menu', { name: 'Account' });
+      await page.evaluate(() => document.fonts.ready);
+      for (const group of ['Appearance', 'System text size']) {
+        const choices = account.getByRole('group', { name: group }).getByRole('menuitemradio');
+        await expect(choices).toHaveCount(3);
+        const layout = await choices.evaluateAll((items) =>
+          items.map((item) => {
+            const bounds = item.getBoundingClientRect();
+            const label = item.querySelector('.menu__itemlabel');
+            if (!label) throw new Error('Expected a visible choice label');
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const text = range.getBoundingClientRect();
+            return {
+              left: bounds.left,
+              right: bounds.right,
+              width: bounds.width,
+              top: bounds.top,
+              centerDelta: Math.abs((text.left + text.right - bounds.left - bounds.right) / 2),
+              fits:
+                label.scrollWidth <= label.clientWidth &&
+                label.scrollHeight <= label.clientHeight &&
+                text.left >= bounds.left &&
+                text.right <= bounds.right &&
+                text.top >= bounds.top &&
+                text.bottom <= bounds.bottom,
+            };
+          }),
+        );
+        for (const [index, item] of layout.entries()) {
+          expect(item.width).toBeCloseTo(layout[0]!.width, 0);
+          expect(item.top).toBe(layout[0]!.top);
+          if (index > 0) expect(item.left).toBeGreaterThan(layout[index - 1]!.right);
+          expect(item.centerDelta).toBeLessThan(1);
+          expect(item.fits).toBe(true);
+        }
+      }
+      await expect(
+        account.getByRole('menuitemradio', { name: 'Large', exact: true }),
+      ).toHaveAttribute('aria-checked', 'true');
+    });
+
     test(`LOCAL theme palette ${theme} at ${width}px preserves canonical account and Usage`, async ({
       page,
       baseURL,
@@ -70,32 +140,61 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(
         nav.locator('.sidebar__actions').getByRole('button', { name: 'Settings', exact: true }),
       ).toHaveCount(0);
-      await expect(nav.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(1);
+      await expect(nav.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
       await expect(
-        nav.locator('.sidebar__account').getByRole('button', { name: 'Settings', exact: true }),
+        nav.locator('.sidebar__account').getByRole('button', { name: /Account menu for/ }),
       ).toBeVisible();
       const filter = nav.getByRole('button', { name: 'Filter', exact: true });
+      const mode = nav.getByRole('group', { name: 'Navigation view' });
+      const environments = mode.getByRole('button', { name: 'Environments', exact: true });
+      const tasks = mode.getByRole('button', { name: 'Tasks', exact: true });
+      await expect(tasks).toHaveAttribute('aria-pressed', 'true');
+      await expect(environments).toHaveAttribute('aria-pressed', 'false');
+      await expectReadableText(mode);
+      const tasksFill = await tasks.evaluate((button) => getComputedStyle(button).backgroundColor);
+      const tasksShadow = await tasks.evaluate((button) => getComputedStyle(button).boxShadow);
+      await expect(environments).not.toHaveCSS('background-color', tasksFill);
+      await environments.hover();
+      await expect(environments).not.toHaveCSS('background-color', tasksFill);
+      await expectReadableText(mode);
+      await tasks.hover();
+      await expect(tasks).not.toHaveCSS('background-color', tasksFill);
+      await expectReadableText(mode);
       await filter.click();
       const filters = nav.getByRole('group', { name: 'Navigation filters' });
       await expect(filters.getByRole('button', { name: 'Navigation scope' })).toBeVisible();
       await expect(filters.getByRole('button', { name: 'Agent status filter' })).toBeVisible();
-      const mode = nav.getByRole('group', { name: 'Navigation view' });
-      const environments = mode.getByRole('button', { name: 'Environments', exact: true });
-      const tasks = mode.getByRole('button', { name: 'Tasks', exact: true });
-      await environments.focus();
+      await page.keyboard.press('Shift+Tab');
+      await expectUnclippedFocus(environments);
       await expectReadableText(filters);
       await page.screenshot({ path: info.outputPath(`tasks-panel-${theme}-${width}.png`) });
       await page.keyboard.press('Enter');
       await expect(environments).toBeFocused();
       await expect(environments).toHaveAttribute('aria-pressed', 'true');
+      await expect(tasks).toHaveAttribute('aria-pressed', 'false');
       await expect(filters).toBeHidden();
       await expect(filter).toHaveAttribute('aria-expanded', 'false');
-      await expect(environments).not.toHaveCSS('box-shadow', 'none');
+      await expect(environments).toHaveCSS('background-color', tasksFill);
+      await expect(tasks).not.toHaveCSS('background-color', tasksFill);
+      await expectUnclippedFocus(environments);
+      await expect(environments).not.toHaveCSS('box-shadow', tasksShadow);
+      await expectReadableText(mode);
       await page.screenshot({ path: info.outputPath(`environments-${theme}-${width}.png`) });
+      await environments.hover();
+      await expect(environments).not.toHaveCSS('background-color', tasksFill);
+      await expectReadableText(mode);
+      await filter.hover();
       await page.keyboard.press('Shift+Tab');
       await expect(tasks).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(tasks).toHaveAttribute('aria-pressed', 'true');
+      await expectUnclippedFocus(tasks);
+      await page.screenshot({ path: info.outputPath(`tasks-focus-${theme}-${width}.png`) });
+      await page.keyboard.press('Tab');
+      await expectUnclippedFocus(environments);
+      await page.keyboard.press('Tab');
+      await expectUnclippedFocus(filter);
+      await page.screenshot({ path: info.outputPath(`filter-focus-${theme}-${width}.png`) });
       const account = page.getByRole('button', { name: /Account menu for/ });
       await account.click();
       const menu = page.getByRole('menu', { name: 'Account' });

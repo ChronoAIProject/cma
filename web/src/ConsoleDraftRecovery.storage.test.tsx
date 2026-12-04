@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import './test/connectedAccounts';
 import { taskExperience } from './test/taskExperience';
@@ -68,6 +68,7 @@ function fixture() {
 it('reconciles an accepted draft and its ready attachment immediately after the storage retry', async () => {
   const f = fixture();
   const view = render(f.show());
+  await act(async () => vi.dynamicImportSettled());
   await flush();
   expect(f.transport.streaming).toBe(true);
   fireEvent.change(field(), { target: { value: 'Already accepted with an attachment' } });
@@ -75,7 +76,8 @@ it('reconciles an accepted draft and its ready attachment immediately after the 
     dataTransfer: { files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] },
   });
   await flush();
-  expect(screen.getByText('Ready', { exact: true })).toBeInTheDocument();
+  const attachments = screen.getByRole('list', { name: 'Attachments' });
+  expect(within(attachments).getByText('Ready', { exact: true })).toBeInTheDocument();
   expect(send()).toBeEnabled();
   f.fault.remove = true;
   fireEvent.click(send());
@@ -92,6 +94,7 @@ it('reconciles an accepted draft and its ready attachment immediately after the 
   f.fault.remove = false;
   f.fault.read = true;
   render(f.show());
+  await act(async () => vi.dynamicImportSettled());
   await flush();
   expect(screen.getByText(/saved Agent draft could not be recovered/)).toBeInTheDocument();
   expect(field()).toHaveValue('');
@@ -141,6 +144,7 @@ it.each(['pending', 'new revision', 'another command'] as const)(
     const saved = sessionStorage.getItem(draftKey());
     f.fault.read = true;
     render(f.show());
+    await act(async () => vi.dynamicImportSettled());
     await flush();
     expect(screen.getByText(/saved Agent draft could not be recovered/)).toBeInTheDocument();
     expect(send()).toBeDisabled();

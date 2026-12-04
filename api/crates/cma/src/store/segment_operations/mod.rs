@@ -43,6 +43,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     let mut options = ClientOptions::parse(uri)
         .await
         .map_err(|_| "database configuration")?;
+    crate::store::transaction_barrier::bind(&mut options, &name);
     options.server_selection_timeout = Some(Duration::from_secs(5));
     options.connect_timeout = Some(Duration::from_secs(5));
     let client = Client::with_options(options).map_err(|_| "database configuration")?;
@@ -55,6 +56,27 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     super::sandbox_mongo::require_transaction_topology(&database)
         .await
         .map_err(|_| "operator requires a supported replica set or mongos")?;
+    if let Operation::LegacyAnswer { agent, sequence } = &operation {
+        if !super::migrations::legacy_answer_proofs::inspect(&database)
+            .await?
+            .is_empty()
+        {
+            return Err("legacy answer preparation requires its completed schema migration");
+        }
+        let status = super::legacy_answer::advance(&client, &database, agent, *sequence)
+            .await
+            .map_err(|error| match error {
+                layer2_core::sandbox::store::SandboxStoreError::NotFound => {
+                    "no eligible completed legacy answer"
+                }
+                layer2_core::sandbox::store::SandboxStoreError::Corrupt(_)
+                | layer2_core::sandbox::store::SandboxStoreError::SequenceConflict => {
+                    "legacy answer source could not be verified"
+                }
+                _ => "legacy answer preparation refused or commit uncertain",
+            })?;
+        return Ok(json!({"operation":"legacy_answer_prepare","status":status}));
+    }
     // Unlike startup verify(), an operator action requires a complete schema.
     // Inspection must succeed before any audit/control transaction can write.
     if schema::pending_count(&database)
@@ -70,6 +92,18 @@ async fn execute(arguments: &[String]) -> Result<Value> {
                 .await
                 .map_err(|_| "gate refused or commit uncertain; inspect the original revision")?;
             serde_json::to_value(status).map_err(|_| "gate status encoding")
+        }
+        Operation::ActiveProof(agent) => {
+            if !crate::store::migrations::agent_log_active_proofs::inspect(&database)
+                .await?
+                .is_empty()
+            {
+                return Err("active log proof preparation requires its completed schema migration");
+            }
+            let revision =
+                super::agent_log_segments::active_proof::prepare(&client, &database, &agent)
+                    .await?;
+            Ok(json!({"operation":"active_proof_prepare","head_revision":revision}))
         }
         Operation::Audit { action, agent, id } => {
             let result = match action {
@@ -88,7 +122,9 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             };
             Ok(json!({"operation":operation,"status":status}))
         }
-        Operation::Role(_) => unreachable!("role print returned before database access"),
+        Operation::Role(_) | Operation::LegacyAnswer { .. } => {
+            unreachable!("handled before segment schema access")
+        }
     }
 }
 

@@ -22,6 +22,42 @@ pub(super) fn connection_broker(
     ))
 }
 
+pub(super) struct Connections {
+    pub broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
+    pub browser: Arc<crate::connections::BrowserConnections>,
+    pub prerequisite: Arc<crate::connections::ConnectionPrerequisite>,
+}
+
+pub(super) fn connections(
+    config: &Config,
+    auth: Arc<crate::auth::AuthState>,
+    subscriptions: Arc<crate::connections::CodexSubscriptions>,
+    stores: &Arc<crate::store::MongoStores>,
+    policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
+) -> Result<Connections, String> {
+    let broker = connection_broker(config, auth.clone(), subscriptions.clone())?;
+    let prerequisite =
+        crate::connections::ConnectionPrerequisite::new(auth, broker.clone(), policy.clone())
+            .with_exact_github(broker.clone());
+    let browser = crate::connections::BrowserConnections::new(
+        stores.clone(),
+        policy,
+        broker.clone(),
+        subscriptions,
+        (config.features.github_repository_preflight
+            || config.features.github_connection_recovery
+            || config.features.github_connection_approval)
+            .then(|| broker.clone()),
+        config.features.github_repository_preflight,
+        config.features.github_connection_approval,
+    );
+    Ok(Connections {
+        broker,
+        browser,
+        prerequisite,
+    })
+}
+
 pub(super) fn provider_tools(
     config: &Config,
     stores: &crate::store::MongoStores,
@@ -72,15 +108,21 @@ pub(super) fn sandbox_credentials(
     config: &Config,
     auth: Arc<crate::auth::AuthState>,
     stores: &crate::store::MongoStores,
+    broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
 ) -> Arc<dyn crate::sandbox::SandboxCredentialController> {
     use crate::sandbox::{
         ManagedSandboxCredentials, SandboxCredentialController, UnavailableSandboxCredentials,
     };
     let ordinary: Arc<dyn SandboxCredentialController> = match key_issuer(config) {
         Some(issuer) => {
+            let retirement_reauthorization = config.features.retirement_reauthorization
+                && auth.service_authorization_recovery_available();
             let tokens =
                 crate::sandbox::ServiceAccessOwnerTokens::new(auth, stores.sandbox_model.clone());
             ManagedSandboxCredentials::new(issuer, tokens, stores.sandbox_credentials.clone())
+                .with_exact_connections(broker)
+                .with_retirement_receipts(config.features.credential_retirement_receipts)
+                .with_retirement_reauthorization(retirement_reauthorization)
         }
         None => Arc::new(UnavailableSandboxCredentials),
     };
@@ -97,37 +139,54 @@ pub(super) fn authentication(
     activity: &Arc<layer2_core::ActivityService>,
     settings: Arc<layer2_core::PlatformSettingsService>,
 ) -> Result<Arc<crate::auth::AuthState>, String> {
-    let auth = Authentication {
-        mode: &config.auth_mode,
-        nyxid_public_url: &config.nyxid_public_url,
-        origins: &config.cors_origins,
-        service_id: &config.nyxid_service_id,
-        oauth_resource: &config.nyxid_oauth_api_resource,
-        resource_request: config.features.nyxid_resource_request,
-        silent_sign_in: config.features.silent_sign_in,
-        browser_session_join: config.browser_session_join_enabled,
-        identity_proxy: config.features.nyxid_proxy,
-        proxy_issuer: &config.nyxid_proxy_issuer,
-        proxy_jwks: &config.nyxid_proxy_jwks_url,
-        proxy_audience: &config.nyxid_proxy_audience,
-    }
-    .build(stores.auth.clone(), users, activity, settings)?
-    .with_binding_store(stores.sandbox_model.clone())
-    .with_platform_spend(stores.sandbox_model.clone())
-    .with_service_authorization(
-        config.features.service_authorization,
-        config.service_authorization.as_ref(),
-    )
-    .with_proxy_replay_principal(config.features.nyxid_proxy_replay_principal)
-    .with_legal_terms(config.legal_terms.clone())
-    .with_registration_capacity(stores.registration_capacity.clone())
-    .with_bot_father_username(
-        config
-            .bot_father
-            .as_ref()
-            .map(|father| father.username.clone()),
-    )?;
+    let auth = Authentication::for_agent_manager(config)
+        .build(stores.auth.clone(), users, activity, settings)?
+        .with_runtime_policy(config.runtime_policy())
+        .with_binding_store(stores.sandbox_model.clone())
+        .with_platform_spend(stores.sandbox_model.clone())
+        .with_service_authorization(
+            config.features.service_authorization,
+            config.service_authorization.as_ref(),
+        )
+        .with_proxy_replay_principal(config.features.nyxid_proxy_replay_principal)
+        .with_account_deletion_enabled(config.account_deletion_enabled)
+        .with_privacy_export_enabled(config.features.privacy_export_enabled)
+        .with_legal_terms(config.legal_terms.clone())
+        .with_registration_capacity(stores.registration_capacity.clone())
+        .with_bot_father_username(
+            config
+                .bot_father
+                .as_ref()
+                .map(|father| father.username.clone()),
+        )?;
+    // This service identity is already assigned to the Gateway. The
+    // projection separately verifies its audience and narrow read grant.
+    let auth = runtime_switch_reader(
+        auth,
+        config.activity_gateway_audit_subject.as_ref(),
+        config.nyxid_oauth_api_resource.as_ref(),
+    );
+    let auth = if config.features.retirement_reauthorization
+        && auth.service_authorization_recovery_available()
+    {
+        auth.with_retirement_wake(stores.sandbox_model.clone())
+    } else {
+        auth
+    };
     Ok(auth)
+}
+
+pub(super) fn runtime_switch_reader(
+    auth: Arc<crate::auth::AuthState>,
+    subject: Option<&layer2_core::SubjectId>,
+    audience: Option<&String>,
+) -> Arc<crate::auth::AuthState> {
+    match (subject, audience) {
+        (Some(subject), Some(audience)) => {
+            auth.with_runtime_switch_reader(subject.clone(), audience.clone())
+        }
+        _ => auth,
+    }
 }
 
 pub(super) fn account_authentication(
@@ -147,6 +206,8 @@ pub(super) fn account_authentication(
         silent_sign_in: config.silent_sign_in,
         browser_session_join: config.browser_session_join,
         identity_proxy: config.nyxid_proxy,
+        create_refusal_evidence: false,
+        proxy_require_request_proof: config.nyxid_proxy_require_request_proof,
         proxy_issuer: &config.nyxid_proxy_issuer,
         proxy_jwks: &config.nyxid_proxy_jwks_url,
         proxy_audience: &config.nyxid_proxy_audience,
@@ -166,12 +227,33 @@ struct Authentication<'a> {
     silent_sign_in: bool,
     browser_session_join: bool,
     identity_proxy: bool,
+    create_refusal_evidence: bool,
+    proxy_require_request_proof: bool,
     proxy_issuer: &'a Option<String>,
     proxy_jwks: &'a Option<String>,
     proxy_audience: &'a Option<String>,
 }
 
-impl Authentication<'_> {
+impl<'a> Authentication<'a> {
+    fn for_agent_manager(config: &'a Config) -> Self {
+        Self {
+            mode: &config.auth_mode,
+            nyxid_public_url: &config.nyxid_public_url,
+            origins: &config.cors_origins,
+            service_id: &config.nyxid_service_id,
+            oauth_resource: &config.nyxid_oauth_api_resource,
+            resource_request: config.features.nyxid_resource_request,
+            silent_sign_in: config.features.silent_sign_in,
+            browser_session_join: config.browser_session_join_enabled,
+            create_refusal_evidence: config.features.create_refusal_evidence,
+            identity_proxy: config.features.nyxid_proxy,
+            proxy_require_request_proof: config.features.nyxid_proxy_require_request_proof,
+            proxy_issuer: &config.nyxid_proxy_issuer,
+            proxy_jwks: &config.nyxid_proxy_jwks_url,
+            proxy_audience: &config.nyxid_proxy_audience,
+        }
+    }
+
     fn build(
         self,
         store: Arc<crate::store::MongoAuthStore>,
@@ -179,21 +261,33 @@ impl Authentication<'_> {
         activity: &Arc<layer2_core::ActivityService>,
         settings: Arc<layer2_core::PlatformSettingsService>,
     ) -> Result<Arc<crate::auth::AuthState>, String> {
-        use crate::auth::{AuthState, SignInRecords};
-        let auth = AuthState::with_store_and_nyxid_public_url(
-            self.mode.clone(),
-            Some(SignInRecords {
+        self.build_state(
+            store,
+            Some(crate::auth::SignInRecords {
                 users: Arc::clone(users),
                 activity: Arc::clone(activity),
             }),
+        )
+        .map(|auth| auth.with_platform_settings(settings))
+    }
+
+    fn build_state(
+        self,
+        store: Arc<dyn crate::auth::persistence::AuthStore>,
+        records: Option<crate::auth::SignInRecords>,
+    ) -> Result<Arc<crate::auth::AuthState>, String> {
+        let auth = crate::auth::AuthState::with_store_and_nyxid_public_url(
+            self.mode.clone(),
+            records,
             store,
             self.nyxid_public_url.clone(),
         )
-        .with_platform_settings(settings)
+        .with_create_refusal_evidence(self.create_refusal_evidence)
         .with_browser_origins(self.origins)
         .with_agent_key_service(self.service_id.clone())
         .with_oauth_api_resource(self.oauth_resource.clone())
         .with_resource_request_enabled(self.resource_request)
+        .with_proxy_require_request_proof(self.proxy_require_request_proof)
         .with_silent_sign_in(self.silent_sign_in)
         .with_browser_session_join(self.browser_session_join)
         .with_identity_proxy(
@@ -226,3 +320,7 @@ pub(super) fn agent_skills(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "credentials_tests.rs"]
+mod tests;

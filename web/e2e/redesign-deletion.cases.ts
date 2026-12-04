@@ -214,9 +214,13 @@ export function registerDeletionStatusCases() {
         await page.clock.runFor(10000);
         await fixture.settled();
         expect(fixture.reads).toHaveLength(reads);
-        await expect(
-          page.getByText('Sandbox delete request accepted. Cleanup continues in the background.'),
-        ).toBeVisible();
+        await expect(page.getByText('Deleting 1 environment')).toHaveCount(0);
+        await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
+        const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
+        await expect(progress.getByRole('code')).toHaveText(fixture.boundary.sandbox.id);
+        await page.keyboard.press('Escape');
+        await expect(progress).toHaveCount(0);
+        expect(fixture.reads).toHaveLength(reads);
         await page.evaluate(() => {
           localStorage.setItem(
             'cma:deletion-requests:local-owner:synthetic-other-agent',
@@ -232,12 +236,8 @@ export function registerDeletionStatusCases() {
           (theme) => document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark'),
           theme,
         );
-        await expect(
-          page.getByText('Sandbox delete request accepted. Cleanup continues in the background.'),
-        ).toHaveCount(0);
-        await expect(
-          page.getByText('Agent delete request accepted. Cleanup continues in the background.'),
-        ).toBeVisible();
+        await expect(page.getByText('Deleting 1 environment')).toHaveCount(0);
+        await expect(page.getByText('Deleting 1 Agent')).toBeVisible();
         expect(
           await page.evaluate(() => localStorage.getItem('cma:deletion:local-owner')),
         ).toBeNull();
@@ -281,7 +281,12 @@ export function registerDeletionStatusCases() {
             { theme, zoom },
           );
           await expect(dialog.getByText('Deleting', { exact: true })).toBeVisible();
-          await expect(dialog.getByText(/still uses one Sandbox slot/)).toBeVisible();
+          await expect(
+            dialog.getByText(
+              'Check Environments for your current Sandbox capacity while deletion finishes.',
+              { exact: true },
+            ),
+          ).toBeVisible();
           await captureDeletion(page, dialog, info, '12-delete-progress', theme, width, zoom);
           await dialog.getByRole('button', { name: 'Copy reference', exact: true }).click();
           await expect(dialog.getByText('Reference copied.', { exact: true })).toBeVisible();

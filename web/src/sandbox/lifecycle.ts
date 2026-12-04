@@ -1,4 +1,4 @@
-import type { AgentStatus, SandboxSummary, WorkspaceStatus } from '../api/types';
+import type { AgentStatus, SandboxLifecycle, SandboxSummary, WorkspaceStatus } from '../api/types';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from './presentation';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 
@@ -20,10 +20,59 @@ export function sandboxRetirementDuringRevive(sandbox: SandboxSummary): boolean 
   );
 }
 
-export function sandboxChildrenReadable(sandbox: SandboxSummary): boolean {
-  return ['active', 'credential_rotating', 'paused', 'pausing', 'reviving', 'rotating'].includes(
-    sandbox.status,
+export function sandboxPauseResult(sandbox: SandboxSummary) {
+  const { operation, result } = sandbox.lifecycle ?? {};
+  if (operation?.purpose === 'pause' && result?.startedAt === operation.startedAt) return result;
+  return undefined;
+}
+
+export function sandboxPauseWaitExceeded(sandbox: SandboxSummary) {
+  const result = sandboxPauseResult(sandbox);
+  return result?.state === 'recoverable_pending' && result.code === 'lifecycle_wait_exceeded'
+    ? result
+    : undefined;
+}
+
+export interface SandboxRetirementObservation {
+  readonly status?: SandboxSummary['status'];
+  readonly lifecycle?: {
+    readonly result?: Pick<
+      NonNullable<SandboxLifecycle['result']>,
+      'state' | 'code' | 'continuing'
+    >;
+  };
+}
+
+export function sandboxRetirementWaitExceeded(sandbox: SandboxRetirementObservation): boolean {
+  const result = sandbox.lifecycle?.result;
+  return (
+    sandbox.status === 'retiring' &&
+    result?.state === 'recoverable_pending' &&
+    result.code === 'lifecycle_wait_exceeded' &&
+    result.continuing
   );
+}
+
+export function sandboxRetirementFailed(sandbox: SandboxRetirementObservation): boolean {
+  const result = sandbox.lifecycle?.result;
+  return (
+    sandbox.status === 'retiring' &&
+    result?.state === 'failed' &&
+    result.code === 'retirement_retry_exhausted' &&
+    !result.continuing
+  );
+}
+
+export function sandboxChildrenReadable(sandbox: SandboxSummary): boolean {
+  return [
+    'active',
+    'credential_rotating',
+    'paused',
+    'pausing',
+    'reviving',
+    'rotating',
+    'failed',
+  ].includes(sandbox.status);
 }
 
 export function sandboxChildStatus(
@@ -37,6 +86,8 @@ export function sandboxChildStatus(
 
 export function sandboxUnavailableNotice(sandbox: SandboxSummary): string | undefined {
   if (sandboxChildrenAvailable(sandbox)) return undefined;
+  if (sandbox.status === 'failed')
+    return 'This Sandbox is unavailable. Review the recorded failure below.';
   if (
     sandboxChildrenReadable(sandbox) &&
     (sandbox.lifecycle?.operation !== undefined ||
@@ -51,8 +102,6 @@ export function sandboxUnavailableNotice(sandbox: SandboxSummary): string | unde
     return 'This Sandbox has been deleted. Its runtime is gone; retained history remains read-only.';
   if (sandbox.status === 'retiring')
     return 'This Sandbox is being deleted. Its Workspaces and Agents are unavailable during cleanup.';
-  if (sandbox.status === 'failed')
-    return 'This Sandbox is unavailable. Review the recorded failure below.';
   if (sandbox.status === 'active')
     return 'Sandbox action availability is not reported. Agent conversations and history remain available.';
   return 'Workspaces and Agents will be available when the Sandbox finishes preparation.';

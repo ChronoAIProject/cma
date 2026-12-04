@@ -1,9 +1,11 @@
+import { focusElement } from '../ui/focus/focusElement';
 import { useEffect, useId, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, WorkspaceDetail } from '../api/types';
 import { agentDisplayTitle } from '../agent/presentation';
 import { routePath, type AppRoute } from '../routing/routes';
 import { sandboxChildrenAvailable, sandboxUnavailableNotice } from '../sandbox/lifecycle';
+import { workspaceDeletionReason } from '../sandbox/deletionEligibility';
 import { sandboxCreateReason } from '../sandbox/sandboxHeaderActions';
 import type { TreeAction, TreePermissions } from '../shell/Tree';
 import { Alert } from '../ui/Alert';
@@ -20,18 +22,6 @@ import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { ResourceLink } from './ResourceLink';
 import { useOwnerWorkspace } from './useOwnerWorkspace';
 import '../sandbox/SandboxPage.css';
-
-/** Why the Workspace cannot be deleted now, in the order an owner can act on it. */
-function deleteReason(
-  sandbox: SandboxDetail,
-  workspace: WorkspaceDetail,
-  busy: boolean,
-  stale: boolean,
-) {
-  if (workspace.status === 'removing') return 'Deletion is already in progress.';
-  if (workspace.status === 'removed') return 'This Workspace has been deleted.';
-  return sandboxCreateReason(sandbox, { busy, stale, needsConnections: false });
-}
 
 function WorkspaceFacts({ workspace }: { readonly workspace: WorkspaceDetail }) {
   const { source } = workspace;
@@ -182,7 +172,7 @@ export function OwnerWorkspacePage({
   const reasonId = useId();
   useDocumentTitle(state.status === 'ready' ? state.workspace.name : 'Workspace');
   useEffect(() => {
-    heading.current?.focus();
+    focusElement(heading.current);
   }, [workspaceId, state.status]);
   if (state.status === 'loading')
     return (
@@ -209,7 +199,7 @@ export function OwnerWorkspacePage({
   const createReason =
     sandboxCreateReason(sandbox, { busy, stale, needsConnections: false }) ??
     (workspace.status === 'ready' ? undefined : 'The Workspace is not ready.');
-  const removal = deleteReason(sandbox, workspace, busy, stale);
+  const removal = workspaceDeletionReason(sandbox, workspace, { busy, stale });
   const menu: MenuEntry[] = permissions.removeWorkspace
     ? [
         {
@@ -247,7 +237,9 @@ export function OwnerWorkspacePage({
                 disabled={createReason !== undefined}
                 aria-describedby={createReason === undefined ? undefined : reasonId}
                 aria-label="New agent in this Workspace"
-                onClick={() => onAction({ kind: 'new_agent', workspaceId })}
+                onClick={() =>
+                  onAction({ kind: 'new_agent', workspaceId, workspaceLabel: workspace.name })
+                }
               >
                 New agent
               </Button>

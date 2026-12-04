@@ -40,17 +40,20 @@ pub(crate) fn admission_failure(error: CommandAdmissionError) -> Response {
         CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable) => InstanceProblem::SessionCapacityUnavailable.into_response(),
         CommandAdmissionError::Ledger(CommandLedgerError::AdmissionPaused) => InstanceProblem::AdmissionPaused.into_response(),
         CommandAdmissionError::Ledger(CommandLedgerError::Budget(reason)) => InstanceProblem::Budget(reason).into_response(),
+        CommandAdmissionError::Ledger(CommandLedgerError::OwnerBudgetExhausted { reset_at }) => crate::model_budget_problem::owner_exhausted(reset_at),
         CommandAdmissionError::Access(error) => ResourceProblem(error).into_response(),
         CommandAdmissionError::Input(error) => InstanceProblem::from(error).into_response(),
         CommandAdmissionError::Authority(CommandAuthorizationError::Revoked) => InstanceProblem::Forbidden.into_response(),
+        CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => failure(
+            StatusCode::UNAUTHORIZED, "session_renewal_required", "Refresh your sign-in, then retry with the same idempotency key."),
         CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => failure(
             StatusCode::CONFLICT, "idempotency_key_reused", "This Idempotency-Key already identifies different command input."),
         CommandAdmissionError::Ledger(CommandLedgerError::NotFound) => InstanceProblem::AgentNotFound.into_response(),
         CommandAdmissionError::Ledger(CommandLedgerError::NotAdmissible) => InstanceProblem::AgentNotReady.into_response(),
         CommandAdmissionError::Ledger(CommandLedgerError::QueueFull) => InstanceProblem::MessageQueueFull { limit: 64 }.into_response(),
         CommandAdmissionError::Ledger(CommandLedgerError::Invalid) | CommandAdmissionError::ModelMismatch => InstanceProblem::InvalidRequest.into_response(),
-        CommandAdmissionError::Ledger(CommandLedgerError::Conflict | CommandLedgerError::StaleClaim) => InstanceProblem::OperationInFlight.into_response(),
-        CommandAdmissionError::Ledger(CommandLedgerError::Corrupt | CommandLedgerError::Unavailable)
+        CommandAdmissionError::Ledger(CommandLedgerError::Conflict | CommandLedgerError::KnownAborted | CommandLedgerError::StaleClaim) => InstanceProblem::OperationInFlight.into_response(),
+        CommandAdmissionError::Ledger(CommandLedgerError::Corrupt | CommandLedgerError::Unavailable | CommandLedgerError::ControlBusy)
         | CommandAdmissionError::Authority(CommandAuthorizationError::Unavailable) => failure(StatusCode::SERVICE_UNAVAILABLE,
             "agent_command_unavailable", "Command admission or observation is unavailable. The outcome may be unknown; retain the same input and Idempotency-Key for recovery."),
     }

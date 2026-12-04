@@ -173,18 +173,15 @@ fn route_service(
     }
     let reset_routes = super::binding_conversation_reset_router(service.clone(), true);
     let result = match (endpoint, alias) {
-        (Some(endpoint), Some(alias)) => {
+        (Some(endpoint), alias) => {
+            let mut aliases = vec![alias.unwrap_or(endpoint).into()];
+            if alias.is_some() {
+                aliases.push("https://new-bot.example/event-gateway/mcp".into());
+            }
             super::binding_router_with_native_tools_aliases_and_preparation(
-                service,
-                endpoint,
-                &[
-                    alias.into(),
-                    "https://new-bot.example/event-gateway/mcp".into(),
-                ],
-                false,
+                service, endpoint, &aliases, false, true,
             )
         }
-        (Some(endpoint), None) => super::binding_router_with_native_tools(service, endpoint),
         (None, _) => Ok(binding_router(service)),
     };
     result.map(|routes| routes.merge(reset_routes))
@@ -251,6 +248,33 @@ async fn binding_routes_require_authentication_and_both_management_capabilities(
         assert_eq!(response.status(), status);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     }
+}
+
+#[tokio::test]
+async fn binding_route_refuses_missing_environment_and_allows_corrected_profile() {
+    let (app, store) = app();
+    let path = "/api/v1/cmaeg/bindings/binding-one";
+    let valid = body();
+    let mut invalid = valid.clone();
+    invalid["profile"]["environment"] = Value::Null;
+    invalid["profile_digest"] = json!(format!(
+        "sha256:{}",
+        content_digest(&invalid["profile"]).unwrap()
+    ));
+    let refused = app
+        .clone()
+        .oneshot(request("PUT", path, Some(invalid), Some(authority())))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_body(refused).await["code"], "invalid_binding");
+    assert!(store.binding("binding-one").await.unwrap().is_none());
+    let accepted = app
+        .oneshot(request("PUT", path, Some(valid), Some(authority())))
+        .await
+        .unwrap();
+    assert_eq!(accepted.status(), StatusCode::OK);
+    assert_eq!(json_body(accepted).await["state"], "provisioning");
 }
 
 #[tokio::test]

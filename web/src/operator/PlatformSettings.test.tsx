@@ -1,4 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { openSettingsEditors } from './settingsTestSupport';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError, type StoredPlatformSettings } from '@cma/client';
@@ -7,9 +9,39 @@ import { operatorClient, settings, stored } from './testFixtures';
 import { reviewSettingsDraft } from './settingsDraft';
 
 describe('platform settings', () => {
+  it('moves focus to the settings heading on retry and leaves subsequent focus alone', async () => {
+    const client = operatorClient();
+    client.admin.readSettings.mockRejectedValueOnce(new TypeError('Offline'));
+    let recover!: (value: StoredPlatformSettings) => void;
+    client.admin.readSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          recover = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Other control</button>
+        <PlatformSettings client={client} />
+      </>,
+    );
+    const retry = await screen.findByRole('button', { name: 'Retry settings' });
+    retry.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('heading', { name: 'Platform settings' })).toHaveFocus();
+    expect(screen.getByRole('status', { name: 'Loading settings' })).toBeVisible();
+    const other = screen.getByRole('button', { name: 'Other control' });
+    other.focus();
+    await act(async () => recover(stored));
+    expect(screen.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
+    expect(other).toHaveFocus();
+    expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+  });
   it('does not expose CMA snapshot scheduling or retired profile configuration', async () => {
     const client = operatorClient();
     render(<PlatformSettings client={client} />);
+    await openSettingsEditors();
     await screen.findByLabelText('Pause after (seconds)');
     expect(screen.queryByText('Snapshots')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Save progress every (minutes)')).not.toBeInTheDocument();
@@ -36,6 +68,7 @@ describe('platform settings', () => {
     const client = operatorClient();
     const user = userEvent.setup();
     render(<PlatformSettings client={client} />);
+    await openSettingsEditors();
     const pause = await screen.findByLabelText('Pause after (seconds)');
     await user.clear(pause);
     await user.type(pause, '600');
@@ -43,20 +76,24 @@ describe('platform settings', () => {
     await user.click(screen.getByLabelText('Orchestration paused'));
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...settings,
-        inactivity: { pause_after_seconds: 600 },
-        triggers: { enabled: false, orchestration_paused: true },
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...settings,
+          inactivity: { pause_after_seconds: 600 },
+          triggers: { enabled: false, orchestration_paused: true },
+        },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('shows one hours/minutes/seconds threshold when auto pause is enabled', async () => {
     const client = operatorClient();
     const user = userEvent.setup();
     render(<PlatformSettings client={client} />);
+    await openSettingsEditors();
     await screen.findByLabelText('Enable auto pause');
     expect(screen.queryByLabelText('Pause after hours')).not.toBeInTheDocument();
     await user.click(screen.getByLabelText('Enable auto pause'));
@@ -68,13 +105,16 @@ describe('platform settings', () => {
     await user.type(screen.getByLabelText('Pause after minutes'), '30');
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({
-      expected_revision: 4,
-      settings: {
-        ...settings,
-        inactivity: { pause_after_seconds: 1800, auto_pause_enabled: true },
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      {
+        expected_revision: 4,
+        settings: {
+          ...settings,
+          inactivity: { pause_after_seconds: 1800, auto_pause_enabled: true },
+        },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('retains the draft on conflict and rebases only edited values without automatically writing', async () => {
@@ -96,6 +136,7 @@ describe('platform settings', () => {
       new ApiError(409, 'Conflict', 'settings_conflict'),
     );
     render(<PlatformSettings client={client} />);
+    await openSettingsEditors();
     const pause = await screen.findByLabelText('Pause after (seconds)');
     await user.clear(pause);
     await user.type(pause, '600');
@@ -110,10 +151,13 @@ describe('platform settings', () => {
     expect(client.admin.replaceSettings).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText('Settings saved at revision 9.');
-    expect(client.admin.replaceSettings).toHaveBeenLastCalledWith({
-      expected_revision: 8,
-      settings: { ...current.settings, inactivity: { pause_after_seconds: 600 } },
-    });
+    expect(client.admin.replaceSettings).toHaveBeenLastCalledWith(
+      {
+        expected_revision: 8,
+        settings: { ...current.settings, inactivity: { pause_after_seconds: 600 } },
+      },
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('can explicitly discard a conflicted draft and load current values', async () => {
@@ -127,6 +171,7 @@ describe('platform settings', () => {
       new ApiError(409, 'Conflict', 'settings_conflict'),
     );
     render(<PlatformSettings client={client} />);
+    await openSettingsEditors();
     const pause = await screen.findByLabelText('Pause after (seconds)');
     await user.clear(pause);
     await user.type(pause, '600');
@@ -147,6 +192,7 @@ describe('platform settings', () => {
       .mockResolvedValue({ ...stored, revision: 5 });
     client.admin.replaceSettings.mockRejectedValue(new Error('Disconnected'));
     render(<PlatformSettings client={client} />);
+    await openSettingsEditors();
     await screen.findByLabelText('Pause after (seconds)');
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText(/current settings could not be read/);
@@ -166,11 +212,12 @@ describe('platform settings', () => {
       }),
     );
     render(<PlatformSettings client={client} />);
-    await screen.findByLabelText('Sandboxes per user');
+    await openSettingsEditors();
+    await screen.findByLabelText('Sandboxes per user', { selector: 'input' });
     const save = screen.getByRole('button', { name: 'Save settings' });
     await user.dblClick(save);
     expect(client.admin.replaceSettings).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText('Sandboxes per user')).toBeDisabled();
+    expect(screen.getByLabelText('Sandboxes per user', { selector: 'input' })).toBeDisabled();
     await act(async () =>
       reject(
         new ApiError(400, 'Too many Sandboxes', 'invalid_request', 'req-1', undefined, {
@@ -179,19 +226,23 @@ describe('platform settings', () => {
       ),
     );
     await waitFor(() =>
-      expect(screen.getByLabelText('Sandboxes per user')).toHaveAttribute('aria-invalid', 'true'),
+      expect(screen.getByLabelText('Sandboxes per user', { selector: 'input' })).toHaveAttribute(
+        'aria-invalid',
+        'true',
+      ),
     );
-    expect(screen.getByLabelText('Sandboxes per user')).toHaveAccessibleDescription(
-      'Review the settings fields before saving again.',
-    );
+    expect(
+      screen.getByLabelText('Sandboxes per user', { selector: 'input' }),
+    ).toHaveAccessibleDescription('Review the settings fields before saving again.');
     expect(screen.getByText('req-1')).toBeInTheDocument();
-    expect(screen.getByLabelText('Sandboxes per user')).toHaveValue(10);
+    expect(screen.getByLabelText('Sandboxes per user', { selector: 'input' })).toHaveValue(10);
   });
 
   it('bounds numeric values and does not save an invalid native form', async () => {
     const client = operatorClient();
     const user = userEvent.setup();
     render(<PlatformSettings client={client} />);
+    await openSettingsEditors();
     const pause = await screen.findByLabelText('Pause after (seconds)');
     fireEvent.change(pause, { target: { value: '59' } });
     expect(pause).toBeInvalid();
@@ -199,10 +250,10 @@ describe('platform settings', () => {
     expect(client.admin.replaceSettings).not.toHaveBeenCalled();
     fireEvent.change(pause, { target: { value: '' } });
     expect(pause).toBeInvalid();
-    fireEvent.change(screen.getByLabelText('Visitor launches per day'), {
+    fireEvent.change(screen.getByLabelText('Visitor launches per day', { selector: 'input' }), {
       target: { value: '4294967296' },
     });
-    expect(screen.getByLabelText('Visitor launches per day')).toBeInvalid();
+    expect(screen.getByLabelText('Visitor launches per day', { selector: 'input' })).toBeInvalid();
   });
 
   it('retains exact defaults without querying the retired marketplace', async () => {
@@ -212,11 +263,15 @@ describe('platform settings', () => {
       new ApiError(403, 'Disabled', 'marketplace_disabled'),
     );
     render(<PlatformSettings client={client} />);
-    await screen.findByLabelText('Sandboxes per user');
+    await openSettingsEditors();
+    await screen.findByLabelText('Sandboxes per user', { selector: 'input' });
     expect(client.listPublicProfiles).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText('Settings saved at revision 5.');
-    expect(client.admin.replaceSettings).toHaveBeenCalledWith({ expected_revision: 4, settings });
+    expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+      { expected_revision: 4, settings },
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it('retains newer root, section, and reference fields while reviewing edited values', () => {

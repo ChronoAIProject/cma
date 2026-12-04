@@ -292,6 +292,183 @@ async fn mongo_notification_retries_only_definitely_unwritten_ended_turn() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_notification_retries_a_proved_runtime_pre_write_failure_within_budget() {
+    use layer2_core::sandbox::agent_io::{
+        AgentResponseStatus, CommandClaim, CommandDispatch, CommandFailure, CommandObservation,
+    };
+    let (client, name, store, record) = notifying_fixture().await;
+    let mut lease = record.lease.clone().unwrap();
+    set_turn(&store, &record, Some(11)).await;
+    let selected = store.prepare_access_notification(&lease).await.unwrap();
+    let mut ended_turn = command(&selected);
+    ended_turn.status = AgentResponseStatus::Failed;
+    ended_turn.work.failure = Some(CommandFailure {
+        code: CommandFailureCode::TargetTurnChanged,
+        at: fixtures::NOW.into(),
+    });
+    store
+        .agent_commands
+        .insert_one(crate::store::agent_commands::command_document(&ended_turn).unwrap())
+        .await
+        .unwrap();
+    set_turn(&store, &record, None).await;
+    let mut current = store.prepare_access_notification(&lease).await.unwrap();
+    let mut failed = vec![ended_turn.receipt.envelope.command_id];
+
+    for attempt in 0..=MAX_NOTIFICATION_PRE_WRITE_RETRIES {
+        let mut command = command(&current);
+        let command_id = command.receipt.envelope.command_id.clone();
+        store
+            .agent_commands
+            .insert_one(crate::store::agent_commands::command_document(&command).unwrap())
+            .await
+            .unwrap();
+        let observed = store.prepare_access_notification(&lease).await.unwrap();
+        assert_eq!(
+            observed.progress.notification_command_id,
+            Some(command_id.clone())
+        );
+        assert_eq!(
+            observed.progress.notification_intent,
+            current.progress.notification_intent
+        );
+
+        command.status = AgentResponseStatus::Failed;
+        command.work.failure = Some(CommandFailure {
+            code: CommandFailureCode::RuntimeUnavailable,
+            at: fixtures::NOW.into(),
+        });
+        assert!(!proved_runtime_pre_write_failure(&command));
+        command.work.dispatch = Some(CommandDispatch {
+            claim: CommandClaim {
+                agent_id: record.requester.agent_id.clone(),
+                command_id: command_id.clone(),
+                holder: "notification-runtime".into(),
+                fence: 1,
+            },
+            operation_sequence: 1,
+            turn_sequence: 2,
+            runtime_generation: record.requester.runtime.provision_generation.unwrap(),
+            fenced_at: fixtures::NOW.into(),
+            delivery: AgentOperationDelivery::DispatchFenced,
+        });
+        for delivery in [
+            AgentOperationDelivery::DispatchFenced,
+            AgentOperationDelivery::RecoveryRequired,
+            AgentOperationDelivery::RuntimeLost,
+            AgentOperationDelivery::WriteConfirmed,
+            AgentOperationDelivery::ExecutionObserved,
+        ] {
+            command.work.observation = Some(CommandObservation {
+                event_cursor: 3,
+                delivery,
+            });
+            assert!(!proved_runtime_pre_write_failure(&command));
+        }
+        if attempt == 0 {
+            for event_cursor in [1, 2] {
+                command.work.observation = Some(CommandObservation {
+                    event_cursor,
+                    delivery: AgentOperationDelivery::PreWriteFailed,
+                });
+                store
+                    .agent_commands
+                    .replace_one(
+                        doc! {"_id":command_id.as_str()},
+                        crate::store::agent_commands::command_document(&command).unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    store.prepare_access_notification(&lease).await.unwrap(),
+                    observed
+                );
+            }
+        }
+        command.work.observation = Some(CommandObservation {
+            event_cursor: 3,
+            delivery: AgentOperationDelivery::PreWriteFailed,
+        });
+        assert!(proved_runtime_pre_write_failure(&command));
+        command.work.dispatch.as_mut().unwrap().delivery = AgentOperationDelivery::WriteConfirmed;
+        assert!(!proved_runtime_pre_write_failure(&command));
+        command.work.dispatch.as_mut().unwrap().delivery = AgentOperationDelivery::DispatchFenced;
+        store
+            .agent_commands
+            .replace_one(
+                doc! {"_id":command_id.as_str()},
+                crate::store::agent_commands::command_document(&command).unwrap(),
+            )
+            .await
+            .unwrap();
+
+        let settled = store
+            .settle_access_notification(&lease, &observed, &command_id)
+            .await
+            .unwrap();
+        assert_eq!(settled.id, record.id);
+        assert_eq!(settled.decision, observed.decision);
+        assert_eq!(
+            settled.progress.delivered_credential,
+            observed.progress.delivered_credential
+        );
+        if attempt == MAX_NOTIFICATION_PRE_WRITE_RETRIES {
+            assert_eq!(settled.phase, AgentAccessPhase::Failed);
+            assert_eq!(
+                settled.error.as_deref(),
+                Some("agent_notification_not_delivered")
+            );
+            assert_eq!(settled.progress, observed.progress);
+            assert!(settled.lease.is_none());
+            break;
+        }
+        failed.push(command_id.clone());
+        let next = settled.progress.notification_intent.as_ref().unwrap();
+        assert_eq!(next.attempt, u32::try_from(attempt + 2).unwrap());
+        assert_eq!(next.target_turn, None);
+        assert_eq!(next.previous_commands, failed);
+        assert!(settled.progress.notification_command_id.is_none());
+        assert_ne!(settled.notification_key(), observed.notification_key());
+        assert_eq!(
+            settled.notification_command().unwrap(),
+            observed.notification_command().unwrap()
+        );
+        assert_eq!(
+            store
+                .settle_access_notification(&lease, &observed, &command_id)
+                .await
+                .unwrap(),
+            settled
+        );
+
+        let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+        store
+            .release_access_request(&lease, std::time::Duration::ZERO)
+            .await
+            .unwrap();
+        let replacement = reopened
+            .claim_access_request("replacement-notifier")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(replacement.progress, settled.progress);
+        assert_eq!(
+            store.prepare_access_notification(&lease).await,
+            Err(AgentAccessError::Conflict)
+        );
+        lease = replacement.lease.clone().unwrap();
+        current = reopened.prepare_access_notification(&lease).await.unwrap();
+        assert_eq!(current, replacement);
+    }
+    assert_eq!(
+        store.agent_commands.count_documents(doc! {}).await.unwrap(),
+        4
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_turn_reselection_fences_an_inflight_old_admission_snapshot() {
     use layer2_core::sandbox::agent_io::{
         AgentCommandStore, CommandLedgerError, CommandReservation,
@@ -347,10 +524,10 @@ async fn mongo_notification_turn_reselection_fences_an_inflight_old_admission_sn
         matches!(result, Err(crate::store::agent_commands::ApplyError::Driver(error)) if is_transient(&error))
     );
     let _ = in_flight.abort_transaction().await;
-    // Even a delayed fresh transaction cannot admit the old observation.
+    // A fresh transaction rejects the old observation and acknowledges its abort.
     assert_eq!(
         store.reserve_command(request).await,
-        Err(CommandLedgerError::Conflict)
+        Err(CommandLedgerError::KnownAborted)
     );
     assert_eq!(
         store.agent_commands.count_documents(doc! {}).await.unwrap(),

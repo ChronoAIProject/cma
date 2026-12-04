@@ -21,16 +21,56 @@ const REQUEST_ID: &str = "x-request-id";
 // Peers already accept opaque, signed nonces. A prefix negotiates the reply
 // without adding a proof field or trusting a header from the public request.
 const FILE_HANDOFF_NONCE: &str = "file-handoff:";
+// Older receivers recognize this as a file handoff and verify the caller
+// independently. Older senders never issue the versioned nonce.
+const FILE_PREVIEW_IDENTITY_NONCE: &str = "file-handoff:preview-identity-v1:";
+const FILE_WRITE_HANDOFF_NONCE: &str = "file-write-handoff:";
+const WRITE_NOT_ENTERED: &[u8] = b"cma-file-write-not-entered-v1\0";
+
+pub(super) struct WriteNotEntered {
+    key: hmac::Key,
+    message: Vec<u8>,
+}
+
+impl WriteNotEntered {
+    pub(super) fn verify(&self, headers: &HeaderMap) -> bool {
+        let mut values = headers.get_all(file_write::NOT_ENTERED_HEADER).iter();
+        let Some(tag) = values.next().filter(|_| values.next().is_none()) else {
+            return false;
+        };
+        URL_SAFE_NO_PAD
+            .decode(tag.as_bytes())
+            .is_ok_and(|tag| hmac::verify(&self.key, &self.message, &tag).is_ok())
+    }
+}
 
 impl Proof {
+    fn new(sender: &str, owner: &OwnershipToken, nonce: String) -> Result<Self, ()> {
+        Ok(Self {
+            sender: sender.into(),
+            owner: owner.clone(),
+            nonce,
+            until: now()? + 10,
+        })
+    }
+
+    pub(super) fn issued_file_preview_identity(&self) -> bool {
+        self.nonce.starts_with(FILE_PREVIEW_IDENTITY_NONCE)
+    }
+
     pub(super) fn reports_file_handoff(&self) -> bool {
         self.nonce.starts_with(FILE_HANDOFF_NONCE)
+    }
+
+    pub(super) fn reports_file_write_handoff(&self) -> bool {
+        self.nonce.starts_with(FILE_WRITE_HANDOFF_NONCE)
     }
 }
 
 pub(super) struct Authentication {
     key: hmac::Key,
     nonces: Mutex<BTreeMap<String, u64>>,
+    file_write_handoff: std::sync::OnceLock<()>,
 }
 
 impl Authentication {
@@ -38,6 +78,30 @@ impl Authentication {
         Self {
             key,
             nonces: Mutex::default(),
+            file_write_handoff: Default::default(),
+        }
+    }
+
+    pub(super) fn enable_file_write_handoff(&self) {
+        self.file_write_handoff.get_or_init(|| ());
+    }
+
+    pub(super) fn file_write_handoff_enabled(&self) -> bool {
+        self.file_write_handoff.get().is_some()
+    }
+
+    pub(super) fn write_not_entered_tag(&self, proof: &[u8]) -> HeaderValue {
+        let mut context = hmac::Context::with_key(&self.key);
+        context.update(WRITE_NOT_ENTERED);
+        context.update(proof);
+        let encoded = URL_SAFE_NO_PAD.encode(context.sign().as_ref());
+        HeaderValue::from_str(&encoded).expect("base64 header")
+    }
+
+    pub(super) fn write_not_entered_verifier(&self, proof: &[u8]) -> WriteNotEntered {
+        WriteNotEntered {
+            key: self.key.clone(),
+            message: [WRITE_NOT_ENTERED, proof].concat(),
         }
     }
 
@@ -55,6 +119,32 @@ impl Authentication {
         owner: &OwnershipToken,
         method: &Method,
         uri: &Uri,
+        headers: HeaderMap,
+        body: &[u8],
+    ) -> Result<HeaderMap, ()> {
+        let proof = Proof::new(sender, owner, self.nonce(method, uri, body))?;
+        self.attach_proof(proof, method, uri, headers, body)
+    }
+
+    pub(super) fn signed_file_preview_headers(
+        &self,
+        sender: &str,
+        owner: &OwnershipToken,
+        uri: &Uri,
+        mut headers: HeaderMap,
+        projection: file_identity::ProjectedIdentity,
+    ) -> Result<HeaderMap, ()> {
+        let nonce = format!("{FILE_PREVIEW_IDENTITY_NONCE}{}", uuid::Uuid::new_v4());
+        let proof = Proof::new(sender, owner, nonce)?;
+        headers.insert(file_identity::HEADER, projection.into_header());
+        self.attach_proof(proof, &Method::GET, uri, headers, &[])
+    }
+
+    fn attach_proof(
+        &self,
+        proof: Proof,
+        method: &Method,
+        uri: &Uri,
         mut headers: HeaderMap,
         body: &[u8],
     ) -> Result<HeaderMap, ()> {
@@ -63,7 +153,7 @@ impl Authentication {
         headers.remove(REQUEST_ID);
         headers.insert(REQUEST_ID, HeaderValue::from_str(&id).map_err(|_| ())?);
         headers.remove(PROOF);
-        let proof = self.proof(sender, owner, method, uri, &headers, body)?;
+        let proof = self.encode_proof(proof, method, uri, &headers, body)?;
         headers.insert(PROOF, HeaderValue::from_str(&proof).map_err(|_| ())?);
         Ok(headers)
     }
@@ -79,30 +169,31 @@ impl Authentication {
         headers: &HeaderMap,
         body: &[u8],
     ) -> Result<String, ()> {
-        self.proof(sender, owner, method, uri, headers, body)
+        let proof = Proof::new(sender, owner, self.nonce(method, uri, body))?;
+        self.encode_proof(proof, method, uri, headers, body)
     }
 
-    fn proof(
+    fn nonce(&self, method: &Method, uri: &Uri, body: &[u8]) -> String {
+        let nonce = uuid::Uuid::new_v4();
+        if file_read::eligible(uri.path(), method) {
+            format!("{FILE_HANDOFF_NONCE}{nonce}")
+        } else if self.file_write_handoff_enabled()
+            && file_write::eligible(uri.path(), method, body)
+        {
+            format!("{FILE_WRITE_HANDOFF_NONCE}{nonce}")
+        } else {
+            nonce.to_string()
+        }
+    }
+
+    fn encode_proof(
         &self,
-        sender: &str,
-        owner: &OwnershipToken,
+        proof: Proof,
         method: &Method,
         uri: &Uri,
         headers: &HeaderMap,
         body: &[u8],
     ) -> Result<String, ()> {
-        let nonce = uuid::Uuid::new_v4();
-        let nonce = if file_read::eligible(uri.path(), method) {
-            format!("{FILE_HANDOFF_NONCE}{nonce}")
-        } else {
-            nonce.to_string()
-        };
-        let proof = Proof {
-            sender: sender.into(),
-            owner: owner.clone(),
-            nonce,
-            until: now()? + 10,
-        };
         let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&proof).map_err(|_| ())?);
         let signature = hmac::sign(&self.key, &message(&encoded, method, uri, headers, body)?);
         Ok(format!(
@@ -112,6 +203,26 @@ impl Authentication {
     }
 
     pub fn verify(
+        &self,
+        raw: &str,
+        method: &Method,
+        uri: &Uri,
+        headers: &HeaderMap,
+        body: &[u8],
+    ) -> Result<Proof, ()> {
+        let proof = self.verify_signature(raw, method, uri, headers, body)?;
+        let now = now()?;
+        let mut nonces = self.nonces.lock().unwrap();
+        nonces.retain(|_, until| *until > now);
+        if nonces.len() >= 8192 || nonces.contains_key(&proof.nonce) {
+            return Err(());
+        }
+        nonces.insert(proof.nonce.clone(), proof.until);
+        Ok(proof)
+    }
+
+    /// Classify a signed hop without consuming its nonce or granting authority.
+    pub(super) fn verify_signature(
         &self,
         raw: &str,
         method: &Method,
@@ -137,12 +248,6 @@ impl Authentication {
         if proof.until <= now || proof.until > now + 10 {
             return Err(());
         }
-        let mut nonces = self.nonces.lock().unwrap();
-        nonces.retain(|_, until| *until > now);
-        if nonces.len() >= 8192 || nonces.contains_key(&proof.nonce) {
-            return Err(());
-        }
-        nonces.insert(proof.nonce.clone(), proof.until);
         Ok(proof)
     }
 }

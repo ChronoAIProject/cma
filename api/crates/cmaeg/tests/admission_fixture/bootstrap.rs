@@ -127,7 +127,7 @@ pub async fn prepare(config: Config) -> Result<Arc<Shared>, &'static str> {
         "CMAEG_CMA_BASE_URL":config.advertised_origin,"CMAEG_NYXID_BASE_URL":config.advertised_origin,"CMAEG_CMA_SERVICE_TOKEN":service_bearer,
         "CMAEG_NYXID_CLIENT_ID":uuid::Uuid::new_v4().to_string(),"CMAEG_NYXID_CLIENT_SECRET":random_secret()?,
         "CMAEG_WEB_ORIGIN":"https://eg-diagnostic.invalid","CMAEG_PUBLIC_URL":"http://127.0.0.1:18999",
-        "CMAEG_ROUTED_CHANNEL_RECORDS":record_id,"CMAEG_ROUTED_ADMISSION_ENABLED":"true","CMAEG_ROUTED_RECOVERY_ENABLED":"true",
+        "CMAEG_ROUTED_CHANNEL_RECORDS":record_id,
         "CMAEG_REPLICAS_ENABLED":config.replicas_enabled.to_string(),"CMAEG_PROVIDERS":providers.to_string(),"CMAEG_ACCEPT_BUDGET_MS":"20000","CMAEG_DRAIN_SECONDS":"15",
         "RUST_LOG":"cmaeg=info,cmaeg::ingress::admission_trace=debug,cmaeg::records::mongo::replica_observation=debug"});
     private_json(

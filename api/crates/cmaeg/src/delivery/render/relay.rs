@@ -1,8 +1,9 @@
 use super::{
-    text::{chunks, escaped},
+    text::{chunks, discord, escaped, literal, TextStyle},
     RenderedPart, Renderer,
 };
 use crate::tools::Capabilities;
+use cmaeg_core::channel::Platform;
 use cmaeg_core::message::{
     Block, BlockRendering, BlockRenderingOutcome, ChoiceOption, OutboundMessage, RenderingOutcome,
     RenderingReport,
@@ -38,6 +39,31 @@ impl RelayText {
             report,
         )
     }
+
+    pub(in crate::delivery) fn whole_for_platform(
+        &self,
+        message: &OutboundMessage,
+        capabilities: &Capabilities,
+        platform: Platform,
+        commonmark: bool,
+    ) -> (RenderedPart, RenderingReport) {
+        match (platform, commonmark) {
+            (Platform::Discord, false) => DiscordText.whole(message, capabilities),
+            (platform, false) if super::literal_platform(platform) => {
+                LiteralText.whole(message, capabilities)
+            }
+            (platform, true) if super::literal_platform(platform) => {
+                let (text, report) = sections(message, capabilities);
+                (
+                    RenderedPart {
+                        text: discord(&text),
+                    },
+                    report,
+                )
+            }
+            _ => self.whole_with_commonmark(message, capabilities, commonmark),
+        }
+    }
 }
 impl Renderer for RelayText {
     fn render(
@@ -45,23 +71,106 @@ impl Renderer for RelayText {
         message: &OutboundMessage,
         capabilities: &Capabilities,
     ) -> (Vec<RenderedPart>, RenderingReport) {
-        let (text, mut report) = sections(message, capabilities);
-        let parts: Vec<_> = chunks(&text, (capabilities.max_text_chars as usize).clamp(2, 4000))
-            .into_iter()
-            .map(|text| RenderedPart { text })
-            .collect();
-        if parts.len() > 1 {
-            report.outcome = RenderingOutcome::Degraded;
-            // The sentinel names a whole-message transformation, outside block indices 0..15.
-            report.blocks.push(BlockRendering {
-                index: u16::MAX,
-                outcome: BlockRenderingOutcome::Degraded {
-                    how: format!("chunked:{}", parts.len()),
-                },
-            });
-        }
-        (parts, report)
+        render_parts(message, capabilities, TextStyle::Escaped)
     }
+}
+
+/// Text renderer for destinations that show plain text (Lark, Feishu) or
+/// parse their own Markdown (Discord). Mention neutralization and
+/// control/bidi filtering match `RelayText`; Markdown punctuation stays
+/// literal so URLs, masked links and intentional backslashes survive.
+pub struct LiteralText;
+impl LiteralText {
+    /// One logical message, for native edits that replace a whole message.
+    pub fn whole(
+        &self,
+        message: &OutboundMessage,
+        capabilities: &Capabilities,
+    ) -> (RenderedPart, RenderingReport) {
+        let (text, report) = sections(message, capabilities);
+        (
+            RenderedPart {
+                text: literal(&text),
+            },
+            report,
+        )
+    }
+}
+impl Renderer for LiteralText {
+    fn render(
+        &self,
+        message: &OutboundMessage,
+        capabilities: &Capabilities,
+    ) -> (Vec<RenderedPart>, RenderingReport) {
+        render_parts(message, capabilities, TextStyle::Literal)
+    }
+}
+
+pub(in crate::delivery) struct DiscordText;
+
+impl DiscordText {
+    pub(in crate::delivery) fn whole(
+        &self,
+        message: &OutboundMessage,
+        capabilities: &Capabilities,
+    ) -> (RenderedPart, RenderingReport) {
+        let (text, report) = sections(message, capabilities);
+        (
+            RenderedPart {
+                text: discord(&text),
+            },
+            report,
+        )
+    }
+}
+
+impl Renderer for DiscordText {
+    fn render(
+        &self,
+        message: &OutboundMessage,
+        capabilities: &Capabilities,
+    ) -> (Vec<RenderedPart>, RenderingReport) {
+        render_parts(message, capabilities, TextStyle::Discord)
+    }
+}
+
+pub(crate) struct LarkText;
+
+impl Renderer for LarkText {
+    fn render(
+        &self,
+        message: &OutboundMessage,
+        capabilities: &Capabilities,
+    ) -> (Vec<RenderedPart>, RenderingReport) {
+        render_parts(message, capabilities, TextStyle::LarkPost)
+    }
+}
+
+fn render_parts(
+    message: &OutboundMessage,
+    capabilities: &Capabilities,
+    style: TextStyle,
+) -> (Vec<RenderedPart>, RenderingReport) {
+    let (text, mut report) = sections(message, capabilities);
+    let parts: Vec<_> = chunks(
+        &text,
+        (capabilities.max_text_chars as usize).clamp(2, 4000),
+        style,
+    )
+    .into_iter()
+    .map(|text| RenderedPart { text })
+    .collect();
+    if parts.len() > 1 {
+        report.outcome = RenderingOutcome::Degraded;
+        // The sentinel names a whole-message transformation, outside block indices 0..15.
+        report.blocks.push(BlockRendering {
+            index: u16::MAX,
+            outcome: BlockRenderingOutcome::Degraded {
+                how: format!("chunked:{}", parts.len()),
+            },
+        });
+    }
+    (parts, report)
 }
 fn sections(message: &OutboundMessage, capabilities: &Capabilities) -> (String, RenderingReport) {
     let mut sections = Vec::new();

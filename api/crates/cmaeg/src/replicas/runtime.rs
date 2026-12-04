@@ -6,9 +6,16 @@ use super::{
     partition::Partitions,
     store::Store,
 };
-use crate::{http::ManagementState, ingress::routing_store::PlanStore, Config};
-use std::net::SocketAddr;
-use tokio::task::JoinHandle;
+use crate::{
+    http::ManagementState,
+    ingress::routing_store::{AdmissionError, PlanStore, RecoveryPage},
+    Config,
+};
+use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
+use tokio::{sync::Notify, task::JoinHandle};
+
+const REPAIR_BASE_DELAY: Duration = Duration::from_millis(250);
+const REPAIR_MAX_DELAY: Duration = Duration::from_secs(5);
 
 pub(crate) struct Runtime {
     pub partitions: Partitions,
@@ -22,7 +29,12 @@ impl Runtime {
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if state.records.database().is_some() {
             let store = Store::new((*state.records).clone(), state.master_keys.clone())?;
-            super::protocol::enforce(&store,origin,false).await.map_err(|_|"replica protocol floor requires replica mode and a compatible deployment identity")?;
+            super::protocol::enforce(&store, origin, false)
+                .await
+                .map_err(|error| match error {
+                    super::Error::Corrupt => "replica protocol floor or retained replica membership requires CMAEG_REPLICAS_ENABLED=true and a compatible deployment identity",
+                    _ => "cannot verify absence of replica protocol floor and membership; refusing non-replica startup",
+                })?;
         }
         Ok(())
     }
@@ -33,9 +45,6 @@ impl Runtime {
         control: Control,
         local_address: Option<SocketAddr>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        if !config.routing.recovery_enabled || !config.routing.admission_enabled {
-            return Err("replica mode requires durable routed admission and recovery".into());
-        }
         state.readiness.require_replica_membership();
         let store = Store::new((*state.records).clone(), state.master_keys.clone())?;
         let database = store
@@ -64,36 +73,11 @@ impl Runtime {
         let plans = PlanStore::new((*state.records).clone(), state.master_keys.clone())
             .with_admission_queue(std::sync::Arc::new(partitions.clone()));
         super::backfill::run(&store, &plans, &partitions.membership.deployment).await?;
-        let repair = tokio::spawn(async move {
-            let mut cursor = None;
-            loop {
-                let page = tokio::select! {
-                    biased;
-                    _ = control.requested()=>break,
-                    page = plans.recover_all_page(cursor.as_deref(),32)=>page,
-                };
-                match page {
-                    Ok(page) => {
-                        if !page.issues.is_empty() {
-                            tracing::warn!(
-                                count = page.issues.len(),
-                                "replica admission repair found unreadable retained records"
-                            );
-                        }
-                        if page.issues.is_empty() {
-                            cursor = page.next_cursor;
-                        }
-                    }
-                    Err(_) => tracing::warn!(
-                        "replica admission repair unavailable; retaining scan cursor"
-                    ),
-                }
-                tokio::select! {
-                    _ = control.requested()=>break,
-                    _ = tokio::time::sleep(std::time::Duration::from_millis(250))=>{},
-                }
-            }
-        });
+        let repair_wake = partitions.repair_wake();
+        let repair = tokio::spawn(run_repair_loop(control, repair_wake, move |cursor| {
+            let plans = plans.clone();
+            async move { plans.recover_all_page(cursor.as_deref(), 32).await }
+        }));
         Ok(Self {
             partitions,
             _membership: worker,
@@ -106,3 +90,59 @@ impl Drop for Runtime {
         self.repair.abort();
     }
 }
+
+async fn run_repair_loop<F, Fut>(control: Control, repair_wake: Arc<Notify>, mut fetch_page: F)
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: Future<Output = Result<RecoveryPage, AdmissionError>>,
+{
+    let mut cursor = None;
+    let mut delay = REPAIR_BASE_DELAY;
+    loop {
+        let page = tokio::select! {
+            biased;
+            _ = control.requested() => break,
+            page = fetch_page(cursor.clone()) => page,
+        };
+        let sleep_for = match page {
+            Ok(page) => {
+                if !page.issues.is_empty() {
+                    tracing::warn!(
+                        count = page.issues.len(),
+                        "replica admission repair found unreadable retained records"
+                    );
+                }
+                let has_work =
+                    !page.plans.is_empty() || !page.issues.is_empty() || page.next_cursor.is_some();
+                if page.issues.is_empty() {
+                    cursor = page.next_cursor;
+                }
+                if has_work {
+                    delay = REPAIR_BASE_DELAY;
+                    REPAIR_BASE_DELAY
+                } else {
+                    let current = delay;
+                    delay = delay.saturating_mul(2).min(REPAIR_MAX_DELAY);
+                    current
+                }
+            }
+            Err(_) => {
+                tracing::warn!("replica admission repair unavailable; retaining scan cursor");
+                delay = REPAIR_BASE_DELAY;
+                REPAIR_BASE_DELAY
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = control.requested() => break,
+            _ = repair_wake.notified() => {
+                delay = REPAIR_BASE_DELAY;
+            }
+            _ = tokio::time::sleep(sleep_for) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "runtime_tests.rs"]
+mod tests;

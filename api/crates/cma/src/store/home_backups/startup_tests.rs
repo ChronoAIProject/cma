@@ -186,6 +186,9 @@ async fn production_connection_accepts_existing_credentials_without_backup_grant
             shared_observation: false,
             startup_schema: crate::config::StartupSchemaMode::Observe,
             initial_settings: Default::default(),
+            released: None,
+            runtime_pointer_required: false,
+            startup_document_containment: false,
         },
     )
     .await;

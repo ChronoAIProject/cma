@@ -73,7 +73,11 @@ impl AgentSandboxBackend {
             };
             let observed = observation(&object)?;
             if observed.lifecycle.is_running() {
-                self.client.verify_explicit_runtime_policy(&object).await?;
+                crate::reopen_diagnostics::measure(
+                    "post_bind_policy",
+                    self.client.verify_explicit_runtime_policy(&object),
+                )
+                .await?;
                 return Ok(Some(observed));
             }
             if !observed.lifecycle.state.eq_ignore_ascii_case("pending") {
@@ -98,10 +102,11 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
     ) -> Result<()> {
+        self.check_startup_hold_before_wait(handle, request, None)
+            .await?;
         let mut timing = crate::agent_sandbox::resume_timing::ResumeTiming::new();
         let pod = self
-            .client
-            .wait_ready(handle, Duration::from_secs(180))
+            .wait_ready_with_breaker(handle, Duration::from_secs(180))
             .await?;
         timing.completed("wait_ready");
         if let Some(until) = request.funded_until {
@@ -287,9 +292,16 @@ impl NativeStatusInspection<'_> {
         // Consume graph errors and the bootstrap fallback before policy errors,
         // preserving the original authority/error precedence of this operation.
         let proof = proof?;
-        if !proof.matches(request, home)?
-            || !backend.acknowledged_assignment(handle, proof.pod(), request)?
-        {
+        let fallback = if !proof.matches(request, home)? {
+            Some("graph_mismatch")
+        } else {
+            backend.assignment_fallback(handle, proof.pod(), request)?
+        };
+        crate::reopen_diagnostics::native_branch(
+            fallback.unwrap_or("acknowledged_assignment"),
+            proof.pod(),
+        );
+        if fallback.is_some() {
             // An initial/replaced process must run the original bootstrap protocol.
             return Ok(None);
         }

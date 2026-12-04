@@ -1,3 +1,6 @@
+#[path = "ownership_retry_desktop_tests.rs"]
+mod desktop;
+
 use super::ownership_retry_wake_tests::fixture;
 use super::*;
 use crate::sandbox::ownership_retry_hint::{
@@ -141,6 +144,7 @@ async fn ownership_retry_hint_discovery_filters_dense_pages_and_matches_claim_pr
         }
     }));
     let measured_client = Client::with_options(options).unwrap();
+    crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
     let measured = MongoSandboxStore::open(&measured_client, &name)
         .await
         .unwrap()

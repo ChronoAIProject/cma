@@ -124,7 +124,7 @@ async fn revived_worker_delivers_each_queued_message_once_then_publishes_active(
             &agent.id,
             dispatched.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             rfc3339_at(queue_at + Duration::from_secs(1)),
         )
         .await
@@ -290,6 +290,7 @@ pub(super) fn ready_agent(sandbox: &Sandbox, now: SystemTime) -> Agent {
         capabilities: layer2_core::RuntimeCapabilities::new([RuntimeCapability::Conversation]),
         status: AgentStatus::Ready,
         conversation: ConversationState {
+            turn_timeout: None,
             preferences: Default::default(),
             managed_guidance_revision: 0,
             observations: Default::default(),

@@ -3,37 +3,32 @@ on:
   push:
     branches:
       - "develop"
-  pull_request:
-    branches:
-      - "develop"
-      - "main"
-    types:
-      - "opened"
-      - "reopened"
-      - "synchronize"
-      - "edited"
-      - "labeled"
-      - "unlabeled"
+      - "tl/release/**"
   # Required checks must also report on the develop merge queue's group refs.
   # Each entry's ref is unique, so a PR or push run never cancels it.
   merge_group:
     types:
       - "checks_requested"
+  schedule:
+    # Full verification often takes over an hour. Sample develop every 90 minutes.
+    - cron: "17 0-23/3 * * *"
+    - cron: "47 1-23/3 * * *"
+  workflow_dispatch: {}
 concurrency:
-  group: "ci-${{ github.workflow }}-${{ github.ref }}"
-  # A develop push run is the only writer of the image and cargo caches every
-  # PR restores, so a newer merge must not cancel it mid-build (14 of 15 were
-  # cancelled on 20 Nov). The group still runs one at a time, and a newer
-  # pending run still replaces an older pending one. PRs and release refs
-  # keep cancelling superseded runs.
-  cancel-in-progress: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/develop') }}"
+  # Keep one pending snapshot during push bursts while the active develop run finishes.
+  # Scheduled and manual verification use a separate group.
+  group: "ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'verification-' || '' }}${{ github.ref }}"
+  queue: single
+  cancel-in-progress: "${{ github.ref != 'refs/heads/develop' }}"
 permissions:
   contents: "read"
+  actions: "read"
   # ci-images.yml and ci-omarchy.yml request it for the runtime vulnerability
   # gate's tracking-issue lookup; a called workflow cannot exceed its caller.
   issues: "read"
 jobs:
   changes:
+    if: "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop'"
     name: "Select tracks"
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
@@ -42,13 +37,16 @@ jobs:
       am: "${{ steps.select.outputs.am }}"
       eg: "${{ steps.select.outputs.eg }}"
       web: "${{ steps.select.outputs.web }}"
+      approval_contract: "${{ steps.select.outputs.approval_contract }}"
+      two_am_features: "${{ steps.select.outputs.two_am_features }}"
       am_packages: "${{ steps.select.outputs.am_packages }}"
       eg_packages: "${{ steps.select.outputs.eg_packages }}"
       test_tracks: "${{ steps.select.outputs.test_tracks }}"
       deployables: "${{ steps.select.outputs.deployables }}"
+      pr_image_candidate: "${{ steps.select.outputs.pr_image_candidate }}"
     steps:
       -
-        uses: "actions/checkout@v5"
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
         with:
           fetch-depth: 0
       -
@@ -57,12 +55,12 @@ jobs:
         working-directory: "."
         run: "python3 -c 'import os,tomllib; v=tomllib.load(open(\"api/rust-toolchain.toml\",\"rb\"))[\"toolchain\"][\"channel\"]; open(os.environ[\"GITHUB_OUTPUT\"],\"a\").write(\"channel=\"+v+\"\\n\")'"
       -
-        uses: "dtolnay/rust-toolchain@stable"
+        uses: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca"
         with:
           toolchain: "${{ steps.toolchain.outputs.channel }}"
           components: "rustfmt, clippy"
       -
-        uses: "actions/setup-python@v6"
+        uses: "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1"
         with:
           python-version: "3.12"
       -
@@ -79,12 +77,14 @@ jobs:
     name: "CI / Version label"
     needs:
       - "changes"
-    if: "always()"
+    # Superseded workflows must not turn cancelled selection into a label error.
+    # Active selector failures still reach the validator and fail closed.
+    if: "!cancelled() && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop')"
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:
       -
-        uses: "actions/checkout@v5"
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
       -
         env:
           DEPLOYABLES: "${{ needs.changes.outputs.deployables }}"
@@ -92,14 +92,25 @@ jobs:
           GH_TOKEN: "${{ github.token }}"
         run: "python3 -B .github/scripts/ci_tracks/version_label.py"
   repo:
+    if: "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop'"
     name: "Repo checks"
     uses: "./.github/workflows/ci-repo.yml"
   rust-test-build:
     name: "Rust test build"
     needs:
       - "changes"
-    if: "needs.changes.outputs.am == 'true' || needs.changes.outputs.eg == 'true'"
+    if: "needs.changes.outputs.am == 'true' || needs.changes.outputs.eg == 'true' || needs.changes.outputs.approval_contract == 'true'"
     uses: "./.github/workflows/ci-rust-archive.yml"
+  approval-contract:
+    name: "External approval contract"
+    permissions:
+      contents: "read"
+      actions: "read"
+    needs:
+      - "changes"
+      - "rust-test-build"
+    if: "needs.changes.outputs.approval_contract == 'true'"
+    uses: "./.github/workflows/ci-approval-contract.yml"
   am:
     name: "Agent Manager checks"
     # A called workflow cannot hold more than this: its Rust jobs restore the
@@ -144,14 +155,17 @@ jobs:
     uses: "./.github/workflows/ci-images.yml"
     with:
       components: "[\"api\"]"
+      changed_deployables: "${{ needs.changes.outputs.deployables }}"
+      export_verification_image: true
   eg-images:
     name: "EG images"
     needs:
       - "changes"
-    if: "needs.changes.outputs.eg == 'true'"
+    if: "needs.changes.outputs.eg == 'true' || needs.changes.outputs.two_am_features == 'true'"
     uses: "./.github/workflows/ci-images.yml"
     with:
       components: "[\"cmaeg\"]"
+      export_verification_image: "${{ needs.changes.outputs.two_am_features == 'true' }}"
   web-images:
     name: "WEB images"
     needs:
@@ -168,24 +182,48 @@ jobs:
     uses: "./.github/workflows/ci-images.yml"
     with:
       components: "[\"runtime\"]"
+      changed_deployables: "${{ needs.changes.outputs.deployables }}"
+      export_verification_image: true
   omarchy:
     name: "Runtime Omarchy"
     needs:
       - "changes"
     if: "needs.changes.outputs.am == 'true' || needs.changes.outputs.eg == 'true'"
     uses: "./.github/workflows/ci-omarchy.yml"
+    with:
+      staging_lane_changed: ${{ contains(fromJSON(needs.changes.outputs.deployables), 'cma-runtime-omarchy') }}
+      export_verification_image: true
+  two-am-features:
+    name: "Two Agent Managers"
+    needs:
+      - "changes"
+      - "rust-test-build"
+      - "am-images"
+      - "runtime-images"
+      - "omarchy"
+      - "eg-images"
+    if: "!cancelled() && needs.changes.outputs.two_am_features == 'true'"
+    permissions:
+      contents: "read"
+      actions: "read"
+    uses: "./.github/workflows/ci-two-am.yml"
+    with:
+      am_image_result: "${{ needs.am-images.result }}"
+      runtime_image_result: "${{ needs.runtime-images.result }}"
+      omarchy_image_result: "${{ needs.omarchy.result }}"
+      eg_image_result: "${{ needs.eg-images.result }}"
   gate-repo:
     name: "CI / Repo"
     needs:
       - "changes"
       - "repo"
       - "version-label"
-    if: "always()"
+    if: "always() && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop')"
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:
       -
-        uses: "actions/checkout@v5"
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
       -
         name: "Validate track result"
         env:
@@ -196,16 +234,18 @@ jobs:
     needs:
       - "changes"
       - "rust-test-build"
+      - "approval-contract"
       - "am"
       - "am-images"
       - "runtime-images"
       - "omarchy"
-    if: "always()"
+      - "two-am-features"
+    if: "always() && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop')"
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:
       -
-        uses: "actions/checkout@v5"
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
       -
         name: "Validate track result"
         env:
@@ -220,12 +260,12 @@ jobs:
       - "eg-images"
       - "runtime-images"
       - "omarchy"
-    if: "always()"
+    if: "always() && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop')"
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:
       -
-        uses: "actions/checkout@v5"
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
       -
         name: "Validate track result"
         env:
@@ -237,12 +277,12 @@ jobs:
       - "changes"
       - "web"
       - "web-images"
-    if: "always()"
+    if: "always() && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || github.ref == 'refs/heads/develop')"
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:
       -
-        uses: "actions/checkout@v5"
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
       -
         name: "Validate track result"
         env:

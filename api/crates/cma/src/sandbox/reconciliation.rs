@@ -5,14 +5,15 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use layer2_core::sandbox::store::{
-    SandboxMaintenanceStore, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
-    SandboxRuntimeLossRequest, SandboxStore, SandboxStoreError,
+    ReconciliationSandbox, SandboxMaintenanceStore, SandboxReconciliationStore,
+    SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest, SandboxStoreError,
 };
 use layer2_core::sandbox::{AgentService, Sandbox, SandboxPolicySource, SandboxStatus};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339, SandboxId};
 use layer3_adapter::binding_diagnostics::{adapter_outcome, measure, Outcome, Stage};
 use layer3_adapter::{RuntimeAdoptionRequest, RuntimeObservation, SandboxAdapter};
 
+use self::transient::provider_error;
 use super::runtime_mapping::sandbox_spec;
 
 #[path = "reconciliation_supervision.rs"]
@@ -53,14 +54,10 @@ mod telemetry;
 mod transient;
 
 pub(crate) trait ReconciliationStore:
-    SandboxReconciliationStore + SandboxMaintenanceStore + SandboxStore
+    SandboxReconciliationStore + SandboxMaintenanceStore
 {
 }
-
-impl<T> ReconciliationStore for T where
-    T: SandboxReconciliationStore + SandboxMaintenanceStore + SandboxStore
-{
-}
+impl<T: SandboxReconciliationStore + SandboxMaintenanceStore> ReconciliationStore for T {}
 
 pub(crate) struct SandboxReconciler {
     store: Arc<dyn ReconciliationStore>,
@@ -72,7 +69,8 @@ pub(crate) struct SandboxReconciler {
     failed_runtime_recovery: Option<Arc<layer2_core::sandbox::SandboxRuntimeUpdateService>>,
     recovery_schedule: tokio::sync::Mutex<recovery::Schedule>,
     progress: tokio::sync::Mutex<Option<sweep::Progress>>,
-    binding_holds: binding_holds::BindingHolds,
+    binding_holds: Arc<binding_holds::BindingHolds>,
+    startup_native_home_hold_enabled: bool,
     platform_spend: Option<Arc<dyn platform::PlatformSpendSweep>>,
     platform_schedule: platform::PlatformSpendSchedule,
     background_work: crate::background::BackgroundWork,
@@ -105,6 +103,7 @@ impl SandboxReconciler {
             recovery_schedule: tokio::sync::Mutex::new(recovery::Schedule::default()),
             progress: tokio::sync::Mutex::new(None),
             binding_holds: Default::default(),
+            startup_native_home_hold_enabled: false,
             platform_spend: None,
             platform_schedule: Default::default(),
             background_work: crate::background::BackgroundWork::new(
@@ -128,6 +127,22 @@ impl SandboxReconciler {
     pub(crate) fn with_background_resumption(mut self, enabled: bool) -> Self {
         self.resume_background = enabled;
         self
+    }
+
+    pub(crate) fn with_runtime_policy(self, policy: Arc<cma_runtime_policy::SnapshotCell>) -> Self {
+        self.binding_holds.install_policy(policy);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_binding_hold_metrics(self, enabled: bool) -> Self {
+        self.binding_holds.set_metrics(enabled);
+        self
+    }
+
+    pub(crate) fn binding_diagnostics(&self) -> Arc<dyn crate::binding_diagnostics::LocalSource> {
+        self.binding_holds.enable_diagnostics();
+        self.binding_holds.clone()
     }
 
     pub(crate) fn with_profile_agents(mut self, agents: Arc<AgentService>) -> Self {
@@ -175,7 +190,11 @@ impl SandboxReconciler {
         {
             return Ok(());
         }
-        if let Some(current) = self.store.get_sandbox(&id).await? {
+        let current = self.store.reconciliation_sandbox(&id).await?;
+        if matches!(current, ReconciliationSandbox::Quarantined) {
+            return Ok(());
+        }
+        if let ReconciliationSandbox::Present(current) = current {
             current
                 .validate()
                 .map_err(|error| corrupt(&error.to_string()))?;
@@ -242,6 +261,7 @@ impl SandboxReconciler {
         sandbox: &Sandbox,
         inventory: &[RuntimeObservation],
         now: SystemTime,
+        startup: bool,
     ) -> Result<bool, SandboxStoreError> {
         // A durable suspension intent may have stopped the Pod before its DB
         // acknowledgement. Let the same worker retry and verify Pod absence.
@@ -266,7 +286,9 @@ impl SandboxReconciler {
                 if boundary.stale {
                     return Ok(false);
                 }
-                return self.recover_missing(sandbox, boundary.observed_at).await;
+                return self
+                    .recover_missing(sandbox, boundary.observed_at, startup)
+                    .await;
             }
             return Ok(true);
         };
@@ -316,7 +338,9 @@ impl SandboxReconciler {
             return Ok(false);
         }
         if sandbox.requires_runtime_loss_recovery() {
-            return self.recover_missing(sandbox, boundary.observed_at).await;
+            return self
+                .recover_missing(sandbox, boundary.observed_at, startup)
+                .await;
         }
         Ok(true)
     }
@@ -350,10 +374,11 @@ impl SandboxReconciler {
         let request = RuntimeAdoptionRequest::new(
             observation.generation,
             observation.handle.clone(),
-            sandbox_spec(sandbox, &self.deployment_id),
+            sandbox_spec(sandbox, &self.deployment_id)
+                .map_err(|error| corrupt(&error.to_string()))?,
         )
         .with_expected_image(&binding.runtime_version);
-        if measure(
+        let adopted = measure(
             Stage::Adoption,
             self.adapter.adopt_runtime(&request),
             |result| match result {
@@ -361,10 +386,8 @@ impl SandboxReconciler {
                 _ => adapter_outcome(result),
             },
         )
-        .await
-        .map_err(provider_error)?
-        .is_none()
-        {
+        .await;
+        if self.binding_result(sandbox, adopted).await?.is_none() {
             return Ok(false);
         }
         let mut next = sandbox.clone();
@@ -380,11 +403,8 @@ impl SandboxReconciler {
             let accepted = measure(
                 Stage::Status,
                 async {
-                    let status = self
-                        .adapter
-                        .runtime_status(&observation.handle)
-                        .await
-                        .map_err(provider_error)?;
+                    let status = self.adapter.runtime_status(&observation.handle).await;
+                    let status = self.binding_result(sandbox, status).await?;
                     if !next
                         .runtime_process_matches(&status)
                         .map_err(|error| corrupt(&error.to_string()))?
@@ -427,7 +447,9 @@ impl SandboxReconciler {
             measure(
                 Stage::DurableRead,
                 async {
-                    if self.store.get_sandbox(&sandbox.id).await?.as_ref() != Some(sandbox) {
+                    if !matches!(self.store.reconciliation_sandbox(&sandbox.id).await?,
+                        ReconciliationSandbox::Present(current) if current.as_ref() == sandbox)
+                    {
                         return Err(SandboxStoreError::Conflict);
                     }
                     Ok(())
@@ -455,14 +477,6 @@ fn fresh_recovery_boundary(sandbox: &Sandbox, floor: SystemTime) -> RecoveryBoun
         observed_at,
         stale: floor > observed_at || durable > observed_at,
     }
-}
-
-fn provider_error(error: layer3_adapter::AdapterError) -> SandboxStoreError {
-    let mapped = SandboxStoreError::Unavailable(format!(
-        "sandbox runtime authority is unavailable: {error}"
-    ));
-    transient::note(&error, &mapped);
-    mapped
 }
 
 fn corrupt(detail: &str) -> SandboxStoreError {

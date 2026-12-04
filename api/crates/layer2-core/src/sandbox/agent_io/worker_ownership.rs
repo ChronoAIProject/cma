@@ -28,15 +28,19 @@ impl AgentCommandWorker {
         id: &AgentCommandId,
         command: &AdmittedAgentCommand,
     ) -> Result<Duration, CommandLedgerError> {
-        let reconciled = match bounded(self.store.reconcile_command(id)).await {
+        let result = match bounded(self.store.reconcile_command(id)).await {
             Err(CommandLedgerError::StaleClaim)
                 if self.ownership.is_some() && command.receipt.envelope.continuation.is_some() =>
             {
                 let Some(scope) = self.scope(command, true).await else {
                     return Ok(UNCLAIMED_RECHECK_DELAY);
                 };
-                scope.run(bounded(self.store.reconcile_command(id))).await?
+                scope.run(bounded(self.store.reconcile_command(id))).await
             }
+            result => result,
+        };
+        let reconciled = match result {
+            Err(CommandLedgerError::NotFound) => return Ok(Duration::ZERO),
             result => result?,
         };
         Ok(super::reconcile_pacing::recheck_delay(
@@ -51,7 +55,7 @@ impl AgentCommandWorker {
         command: &AdmittedAgentCommand,
         code: CommandFailureCode,
     ) -> Result<Duration, CommandLedgerError> {
-        let writes_agent = matches!(command.receipt.envelope.actor, AgentActor::Trigger { .. });
+        let writes_agent = command.receipt.envelope.is_first_message();
         let Some(scope) = self.scope(command, writes_agent).await else {
             return Ok(UNCLAIMED_RECHECK_DELAY);
         };

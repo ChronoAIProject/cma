@@ -158,12 +158,9 @@ async fn execute(
     {
         Ok(value) => value,
         Err(error) => {
-            // This request has not attempted admission. Complete only its own
-            // acquired outer claim; finish leaves older fenced claims untouched.
-            // A failed lookup does not prove that no historical command exists.
-            return guard
-                .finish(Ok::<_, Response>(admission_problem(error)))
-                .await;
+            // A failed lookup cannot rule out an older accepted command. Keep
+            // this outer intent unfinished so fenced retries can recover it.
+            return admission_problem(error);
         }
     };
     if let Idempotency::Fenced(problem) = guard {
@@ -219,10 +216,24 @@ fn admission_problem(error: CommandAdmissionError) -> Response {
         CommandAdmissionError::Ledger(CommandLedgerError::Budget(reason)) => {
             InstanceProblem::Budget(reason).into_response()
         }
+        CommandAdmissionError::Ledger(CommandLedgerError::OwnerBudgetExhausted { reset_at }) => {
+            crate::model_budget_problem::owner_exhausted(reset_at)
+        }
         CommandAdmissionError::Access(error) => ResourceProblem(error).into_response(),
         CommandAdmissionError::Input(error) => InstanceProblem::from(error).into_response(),
         CommandAdmissionError::Authority(CommandAuthorizationError::Revoked) => {
             InstanceProblem::Forbidden.into_response()
+        }
+        CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => {
+            super::problem_response(
+                StatusCode::UNAUTHORIZED,
+                super::problem_document(
+                    StatusCode::UNAUTHORIZED,
+                    "session_renewal_required",
+                    "Refresh your sign-in, then retry with the same idempotency key.",
+                    "session_renewal_required",
+                ),
+            )
         }
         CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => {
             IdempotencyProblem::Reused.into_response()
@@ -239,10 +250,14 @@ fn admission_problem(error: CommandAdmissionError) -> Response {
         CommandAdmissionError::Ledger(CommandLedgerError::Invalid)
         | CommandAdmissionError::ModelMismatch => InstanceProblem::InvalidRequest.into_response(),
         CommandAdmissionError::Ledger(
-            CommandLedgerError::Conflict | CommandLedgerError::StaleClaim,
+            CommandLedgerError::Conflict
+            | CommandLedgerError::KnownAborted
+            | CommandLedgerError::StaleClaim,
         ) => InstanceProblem::OperationInFlight.into_response(),
         CommandAdmissionError::Ledger(
-            CommandLedgerError::Corrupt | CommandLedgerError::Unavailable,
+            CommandLedgerError::Corrupt
+            | CommandLedgerError::Unavailable
+            | CommandLedgerError::ControlBusy,
         )
         | CommandAdmissionError::Authority(CommandAuthorizationError::Unavailable) => {
             InstanceProblem::Unavailable.into_response()

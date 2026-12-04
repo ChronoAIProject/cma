@@ -4,6 +4,13 @@ use std::sync::Arc;
 use crate::{config::Config, store::MongoStores};
 
 pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String> {
+    // The one released-default authority, shared by every consumer of new work
+    // and by every store copy handed out while the stores open.
+    let released: Arc<dyn layer3_adapter::ReleasedRuntimeSource> =
+        Arc::new(layer3_adapter::PinnedReleasedRuntime::new(
+            config.runtime.sandbox_image.clone(),
+            config.runtime.machine_sandbox_image.clone(),
+        ));
     let mut stores = MongoStores::connect_with_policy(
         &config.mongodb_uri,
         &config.mongodb_database,
@@ -22,6 +29,9 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             initial_settings: crate::store::settings_defaults::InitialSettings::new(
                 config.features.visitor_two_sandbox_defaults,
             ),
+            released: Some(released.clone()),
+            runtime_pointer_required: config.runtime.runtime_pointer.is_some(),
+            startup_document_containment: config.features.startup_document_containment,
         },
     )
     .await
@@ -47,22 +57,35 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_global_sandbox_limit(config.global_sandbox_limit)
             .with_launch_admission_policy(config.features.launch_admission_policy()),
     );
-    // One released-default authority, shared by every consumer of new work.
-    stores.released_runtime = Arc::new(layer3_adapter::PinnedReleasedRuntime::new(
-        config.runtime.sandbox_image.clone(),
-        config.runtime.machine_sandbox_image.clone(),
-    ));
+    let mut sandbox_model = (*stores.sandbox_model).clone();
+    sandbox_model.retirement_stop_wake_enabled = config.features.retirement_reauthorization;
+    sandbox_model.missing_runtime_stop_enabled = config.features.native_retirement_finality_enabled;
+    sandbox_model.suggestion_control = config.runtime.suggestion_control.clone().map(|target| {
+        crate::store::suggestion_control::SuggestionControl::new(&sandbox_model, target)
+    });
+    sandbox_model.runtime_image_origin_enabled = config.features.runtime_image_origin_enabled;
+    let fresh_machine_image_origin_enabled = config.features.runtime_image_origin_enabled
+        && config.features.fresh_machine_image_origin_enabled;
+    sandbox_model.fresh_machine_image_origin_enabled = fresh_machine_image_origin_enabled;
+    Arc::make_mut(&mut stores.agent_lifecycle).fresh_machine_image_origin_enabled =
+        fresh_machine_image_origin_enabled;
+    sandbox_model.managed_machine_updates = config.features.managed_machine_updates;
+    sandbox_model.desktop_verified_runtime_image = config.desktop_verified_runtime_image.clone();
+    sandbox_model.prepared_guidance =
+        crate::agent_lifecycle::guidance::prepared_admission_instructions(&config.features);
+    let sandbox_model = sandbox_model
+        .configure_active_log_proofs(config.features.active_log_proofs)
+        .await?
+        .configure_legacy_answer_proofs(config.features.legacy_answer_proofs)
+        .await?;
     stores.sandbox_model = Arc::new(
-        (*stores.sandbox_model)
-            .clone()
-            .with_released_runtime(stores.released_runtime.clone()),
-    );
-    stores.sandbox_model = Arc::new(
-        (*stores.sandbox_model)
-            .clone()
+        sandbox_model
             .with_runtime_loss_bounded_proof(config.features.runtime_loss_bounded_proof_enabled)
+            .with_agent_inspection_parking(config.features.agent_inspection_parking)
             .with_ownership_retry_hints(config.features.ownership_retry_hints_enabled)
             .with_renewable_work(config.agent_manager_replicas.is_some())
+            .with_workspace_authority_retry(config.features.workspace_authority_retry)
+            .with_workspace_renewal_fence_reuse(config.features.workspace_renewal_fence_reuse)
             .with_title_effect_custody(config.agent_manager_replicas.is_some())
             .with_global_sandbox_limit(config.global_sandbox_limit)
             .with_public_owner_sandbox_limit(config.public_owner_sandbox_limit)
@@ -82,7 +105,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_bounded_title_reads(config.features.bounded_title_reads)
             .with_access_snapshot_session(config.features.access_snapshot_session)
             .with_resource_list_batch_reads(config.features.resource_list_batch_reads)
-            .with_sandbox_agent_projection(config.features.sandbox_agent_projection)
+            .with_runtime_policy(config.runtime_policy())
             .with_sandbox_snapshot_reads(config.features.sandbox_snapshot_reads)
             .with_sandbox_batched_reads(config.features.sandbox_batched_reads)
             .with_bounded_response_reads(config.features.bounded_response_reads)
@@ -95,15 +118,61 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
         stores.sandbox_model = Arc::new(
             (*stores.sandbox_model)
                 .clone()
-                .enable_agent_ownership(uuid::Uuid::new_v4().to_string())
+                .enable_agent_ownership_with_admission(
+                    uuid::Uuid::new_v4().to_string(),
+                    config.features.am_member_write_admission,
+                )
                 .await
                 .map_err(|_| "Agent Manager ownership store is unavailable")?,
         );
     }
+    if let (Some(policy), Some(path)) = (
+        &config.runtime.migration.policy,
+        &config.runtime.migration.bundle_path,
+    ) {
+        if policy.deployment_id != config.deployment_id || config.agent_manager_replicas.is_some() {
+            return Err(
+                "runtime migration policy requires the exact single-AM/OFF deployment".into(),
+            );
+        }
+        let verifier = Arc::new(layer2_core::sandbox::RuntimeActivityVerifier::new(
+            stores.sandbox_model.clone(),
+            policy.qualified_sources.first().cloned(),
+            policy.scoped_sandboxes.clone(),
+        ));
+        let authority = Arc::new(
+            super::runtime_migration::FileRuntimeMigrationAuthority::new(
+                policy.clone(),
+                path.clone(),
+                verifier.clone(),
+            ),
+        );
+        stores.sandbox_model = Arc::new(
+            (*stores.sandbox_model)
+                .clone()
+                .with_runtime_migration_authority(
+                    authority,
+                    verifier,
+                    config.runtime.migration.enabled,
+                ),
+        );
+    }
+    if config.features.pace_idle_agent_discovery {
+        Arc::make_mut(&mut stores.sandbox_model).agent_command_admitted =
+            Some(Arc::new(tokio::sync::Notify::new()));
+    }
+    Arc::make_mut(&mut stores.agent_lifecycle).global_sandbox_limit = config.global_sandbox_limit;
     Ok(Arc::new(
         stores
             .with_empty_discovery(config.features.empty_discovery)
-            .with_writer_policy(config.task_experience.clone()),
+            .with_writer_policy(config.task_experience.clone())
+            .with_creation_writer_epoch(
+                config.creation_writer_epoch.as_deref(),
+                config
+                    .creation_outcomes
+                    .as_ref()
+                    .is_some_and(|outcomes| outcomes.terminal_settlement),
+            ),
     ))
 }
 
@@ -131,5 +200,15 @@ pub(super) fn admission_ceilings(
     Arc::new(
         layer2_core::admission::AdmissionCeilingsService::new(stores.admission_ceilings.clone())
             .with_writes_enabled(config.features.admission_ceilings_writes_enabled),
+    )
+}
+
+pub(super) fn admission_control(
+    stores: &MongoStores,
+    config: &Config,
+) -> Arc<layer2_core::admission::AdmissionControlService> {
+    Arc::new(
+        layer2_core::admission::AdmissionControlService::new(stores.admission_control.clone())
+            .with_writes_enabled(config.features.admission_control_writes_enabled),
     )
 }

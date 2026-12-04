@@ -1,8 +1,9 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { AgentAccessPending } from './AgentAccessPending';
-import { useAuthorizedRead } from '../resources/useAuthorizedRead';
+import { useAuthorizedQueryScenario } from '../test/authorizedQueryScenario';
+import { renderWithQueryClient } from '../test/query';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -16,18 +17,19 @@ it('shows a busy countdown and automatically opens after a detail 429', async ()
     .mockRejectedValueOnce(new ApiError(429, 'Caller exhausted', undefined, undefined, 5000))
     .mockResolvedValue({ value: 'Agent ready' });
   function Page() {
-    const { state, reload } = useAuthorizedRead<string>(read);
+    const { state, reload } = useAuthorizedQueryScenario<string>(read);
     return state.status === 'ready' ? (
       <p>{state.value}</p>
     ) : (
-      <AgentAccessPending state={state} onRetry={reload} />
+      <AgentAccessPending access={{ state, reload }} onNavigate={vi.fn()} />
     );
   }
-  const page = render(<Page />);
+  const page = renderWithQueryClient(<Page />);
   await act(async () => {});
   expect(screen.queryByText('Agent unavailable')).not.toBeInTheDocument();
   expect(screen.getByText('Busy, retrying in 5s…')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Check access again' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Back to Agents' })).toBeEnabled();
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(screen.getByText('Busy, retrying in 3s…')).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(3000));
@@ -36,9 +38,13 @@ it('shows a busy countdown and automatically opens after a detail 429', async ()
   page.unmount();
 });
 it('keeps a confirmed refusal visible as an access error', () => {
-  render(
-    <AgentAccessPending state={{ status: 'error', message: 'Forbidden' }} onRetry={vi.fn()} />,
+  renderWithQueryClient(
+    <AgentAccessPending
+      access={{ state: { status: 'error', message: 'Forbidden' }, reload: vi.fn() }}
+      onNavigate={vi.fn()}
+    />,
   );
   expect(screen.getByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
-  expect(screen.getByText('Forbidden')).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('CMA could not open this Agent');
+  expect(screen.queryByText('Forbidden')).not.toBeInTheDocument();
 });

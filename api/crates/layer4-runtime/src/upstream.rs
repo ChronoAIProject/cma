@@ -2,24 +2,32 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::any;
 use axum::Router;
-use layer3_adapter::CredentialFrame;
+use layer3_adapter::{CredentialFrame, GithubCredentialRoute};
 use tokio::sync::RwLock;
 
 use crate::config::{ProxyConfig, RuntimeConfig};
 use crate::failure::{Result, RuntimeError};
 use crate::upstream_target::TargetBase;
+#[path = "github_scope_proxy.rs"]
+pub(crate) mod github_scope;
+#[path = "github_write_proxy.rs"]
+mod github_write;
+#[path = "upstream_headers.rs"]
+mod headers;
+pub(crate) use headers::{copy_request_headers, copy_response_headers, encoded, headers_contain};
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CREDENTIAL_BYTES: usize = 64 * 1024;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct Credential {
     value: String,
     generation: Option<u64>,
+    github_route: Option<GithubCredentialRoute>,
 }
 
 #[derive(Clone, Default)]
@@ -51,9 +59,20 @@ impl CredentialHolder {
                 "credential custody generation must be positive",
             ));
         }
+        if frame
+            .github_route
+            .as_ref()
+            .is_some_and(|route| frame.custody_generation.is_none() || !route.is_valid())
+        {
+            return Err(RuntimeError::rejected(
+                "credential_github_route_invalid",
+                "GitHub route requires a valid selector and credential generation",
+            ));
+        }
         let candidate = Credential {
             value: value.to_string(),
             generation: frame.custody_generation,
+            github_route: frame.github_route.clone(),
         };
         let mut current = self.inner.write().await;
         if let Some(installed) = current.as_ref() {
@@ -64,10 +83,10 @@ impl CredentialHolder {
                         "credential custody generation moved backwards",
                     ));
                 }
-                (Some(old), Some(new)) if new == old && installed.value != candidate.value => {
+                (Some(old), Some(new)) if new == old && installed != &candidate => {
                     return Err(RuntimeError::rejected(
                         "credential_generation_conflict",
-                        "credential custody generation was reused with another value",
+                        "credential custody generation was reused with another value or route",
                     ));
                 }
                 (Some(_), None) => {
@@ -87,6 +106,15 @@ impl CredentialHolder {
 
     async fn get(&self) -> Option<Credential> {
         self.inner.read().await.clone()
+    }
+
+    pub(crate) async fn has_github_repository_scope(&self) -> bool {
+        self.inner.read().await.as_ref().is_some_and(|credential| {
+            credential
+                .github_route
+                .as_ref()
+                .is_some_and(|route| route.repository_scope.is_some())
+        })
     }
 
     pub(crate) async fn tool_proxy_generation(&self) -> Option<u64> {
@@ -111,6 +139,7 @@ struct ProxyState {
     target: TargetBase,
     credential: CredentialHolder,
     client: reqwest::Client,
+    github_client: Option<reqwest::Client>,
     allowed_host: Option<&'static str>,
     model_proxy: bool,
     model_credit_required: bool,
@@ -133,13 +162,18 @@ pub(crate) struct PreparedProxies {
 impl PreparedProxies {
     pub(crate) async fn bind(config: &RuntimeConfig) -> Result<Self> {
         let mut proxies = Vec::new();
-        for proxy in [&config.model_proxy, &config.platform_proxy]
-            .into_iter()
-            .flatten()
-        {
-            proxies.push(
-                bind_proxy(proxy, config.model_credit_required && proxy.role == "model").await?,
-            );
+        if let Some(model) = &config.model_proxy {
+            proxies.push(bind_proxy(model, config.model_credit_required).await?);
+        }
+        if let Some(platform) = &config.platform_proxy {
+            proxies.push(bind_proxy(platform, false).await?);
+            if let Some(bind) = platform_loopback_alias(platform.bind) {
+                let alias = ProxyConfig {
+                    bind,
+                    ..platform.clone()
+                };
+                proxies.push(bind_proxy(&alias, false).await?);
+            }
         }
         let github = match &config.github_proxy {
             Some(config) => Some(crate::github_proxy::PreparedGithubProxy::bind(config).await?),
@@ -166,6 +200,17 @@ impl PreparedProxies {
         for proxy in self.proxies {
             spawn_proxy(proxy, credential.clone());
         }
+    }
+}
+
+// Preserve both fixed platform addresses across Runtime/Agent Manager upgrades.
+fn platform_loopback_alias(bind: std::net::SocketAddr) -> Option<std::net::SocketAddr> {
+    let legacy = std::net::SocketAddr::from(([127, 0, 0, 2], 9092));
+    let canonical = std::net::SocketAddr::from(([127, 0, 0, 1], 9092));
+    match bind {
+        addr if addr == legacy => Some(canonical),
+        addr if addr == canonical => Some(legacy),
+        _ => None,
     }
 }
 
@@ -227,6 +272,7 @@ fn proxy_router(
         target,
         credential,
         client,
+        github_client: (!model_proxy).then(github_write::client),
         allowed_host,
         model_proxy,
         model_credit_required,
@@ -243,6 +289,7 @@ fn proxy_client(builder: reqwest::ClientBuilder) -> reqwest::Client {
 }
 
 async fn forward(State(state): State<ProxyState>, request: Request) -> Response {
+    let received_at = tokio::time::Instant::now();
     if state
         .allowed_host
         .is_some_and(|host| !allowed_request_host(&request, host))
@@ -261,10 +308,79 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
             .into_response();
     };
     let (parts, body) = request.into_parts();
-    let target = match state.target.join(&parts.uri) {
-        Ok(target) => target,
-        Err(error) => return (StatusCode::BAD_REQUEST, error.detail).into_response(),
+    let route = credential.github_route.as_ref();
+    let github_write = state
+        .github_client
+        .as_ref()
+        .filter(|_| {
+            github_write::is_write(
+                state.allowed_host,
+                state.model_proxy,
+                &parts.method,
+                &parts.uri,
+                route,
+            )
+        })
+        .map(|client| {
+            let observation =
+                github_write::WriteObservation::new(route, credential.generation, received_at);
+            (client, observation)
+        });
+    let github_scope = credential.github_route.as_ref().and_then(|route| {
+        let scoped = route.repository_scope.as_ref()?;
+        github_scope::is_selected_route(state.allowed_host, state.model_proxy, &parts.uri, route)
+            .then_some((route, scoped))
+    });
+    if !github_scope::source_is_current(
+        &parts.headers,
+        github_scope.map(|(route, _)| route),
+        credential.generation,
+    ) {
+        if let Some((_, observation)) = &github_write {
+            observation
+                .pre_dispatch_refusal(github_write::Phase::Ingress, "source_connection_changed");
+        }
+        return (StatusCode::FORBIDDEN, "GitHub source connection changed").into_response();
+    }
+    let scope_read = state.allowed_host == Some("api.github.com")
+        && parts.uri.path() == github_scope::ACCESS_PATH
+        && parts.method == axum::http::Method::GET;
+    let scoped_uri = if scope_read {
+        let Some((_, scope)) = github_scope else {
+            return StatusCode::NO_CONTENT.into_response();
+        };
+        Some(github_scope::repository_metadata_uri(scope))
+    } else {
+        None
     };
+    let target = match (state.allowed_host, &credential.github_route) {
+        (Some("api.github.com"), Some(route)) => state
+            .target
+            .join_github(scoped_uri.as_ref().unwrap_or(&parts.uri), route),
+        (None, Some(route)) if !state.model_proxy => {
+            state.target.join_selected_platform(&parts.uri, route)
+        }
+        _ => state.target.join(&parts.uri),
+    };
+    let target = match target {
+        Ok(target) => target,
+        Err(error) => {
+            return match &github_write {
+                Some((_, observation)) => observation.failure(
+                    github_write::Phase::Ingress,
+                    StatusCode::BAD_REQUEST,
+                    &error.code,
+                    &error.detail,
+                    false,
+                    None,
+                ),
+                None => (StatusCode::BAD_REQUEST, error.detail).into_response(),
+            };
+        }
+    };
+    if let Some((client, observation)) = github_write {
+        return github_write::forward(client, target, parts, body, &credential, &observation).await;
+    }
     let body = match axum::body::to_bytes(body, MAX_REQUEST_BYTES).await {
         Ok(body) => body,
         Err(_) => {
@@ -290,23 +406,19 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
             .into_response();
     }
     let mut outbound = reqwest::Request::new(parts.method, target);
-    copy_request_headers(&parts.headers, outbound.headers_mut());
-    let bearer = match HeaderValue::from_str(&format!("Bearer {}", credential.value)) {
-        Ok(value) => value,
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "runtime credential is not a usable header",
-            )
-                .into_response()
-        }
-    };
-    outbound.headers_mut().insert(header::AUTHORIZATION, bearer);
+    if scope_read {
+        github_scope::metadata_request_headers(outbound.headers_mut());
+    } else {
+        copy_request_headers(&parts.headers, outbound.headers_mut());
+    }
+    if let Err(error) = insert_bearer(&mut outbound, &credential) {
+        return unusable_credential(error);
+    }
     *outbound.body_mut() = Some(body.to_vec().into());
     let response = match state.client.execute(outbound).await {
         Ok(response) => response,
         Err(error) => {
-            tracing::warn!(%error, "credential proxy upstream request failed");
+            tracing::warn!(error = %error.without_url(), "credential proxy upstream request failed");
             return (StatusCode::BAD_GATEWAY, "upstream request failed").into_response();
         }
     };
@@ -320,6 +432,18 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
             .into_response();
     }
     let status = response.status();
+    if let Some((route, scope)) = github_scope.filter(|_| scope_read) {
+        return github_scope::access_report(
+            response,
+            route,
+            scope,
+            credential.generation.unwrap_or_default(),
+            credential.value.as_bytes(),
+        )
+        .await;
+    }
+    // NyxID resolves GitHub write refusals using the original provider response.
+    // The projected OAuth headers alone cannot distinguish scope from other refusals.
     let headers = response.headers().clone();
     let stream =
         crate::upstream_guard::guarded(response.bytes_stream(), credential.value.into_bytes());
@@ -327,6 +451,23 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
     *proxied.status_mut() = status;
     copy_response_headers(&headers, proxied.headers_mut());
     proxied
+}
+
+fn insert_bearer(
+    request: &mut reqwest::Request,
+    credential: &Credential,
+) -> std::result::Result<(), header::InvalidHeaderValue> {
+    let bearer = HeaderValue::from_str(&format!("Bearer {}", credential.value))?;
+    request.headers_mut().insert(header::AUTHORIZATION, bearer);
+    Ok(())
+}
+
+fn unusable_credential(_: header::InvalidHeaderValue) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "runtime credential is not a usable header",
+    )
+        .into_response()
 }
 
 fn allowed_request_host(request: &Request, host: &str) -> bool {
@@ -349,71 +490,6 @@ fn allowed_request_host(request: &Request, host: &str) -> bool {
             .uri()
             .authority()
             .is_none_or(|authority| matches(authority.as_str()))
-}
-
-pub(crate) fn copy_request_headers(source: &HeaderMap, target: &mut HeaderMap) {
-    for (name, value) in source {
-        if !owned_header(name.as_str()) {
-            target.insert(name, value.clone());
-        }
-    }
-    target.insert(
-        header::ACCEPT_ENCODING,
-        HeaderValue::from_static("identity"),
-    );
-}
-
-pub(crate) fn copy_response_headers(source: &HeaderMap, target: &mut HeaderMap) {
-    for (name, value) in source {
-        if !hop_header(name.as_str()) && name != header::CONTENT_LENGTH {
-            target.insert(name, value.clone());
-        }
-    }
-}
-
-fn owned_header(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "authorization"
-            | "open-sandbox-api-key"
-            | "host"
-            | "content-length"
-            | "accept-encoding"
-            | "connection"
-            | "proxy-authorization"
-            | "proxy-authenticate"
-            | "te"
-            | "trailer"
-            | "transfer-encoding"
-            | "upgrade"
-    )
-}
-
-fn hop_header(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "connection"
-            | "keep-alive"
-            | "proxy-authenticate"
-            | "proxy-authorization"
-            | "te"
-            | "trailer"
-            | "transfer-encoding"
-            | "upgrade"
-    )
-}
-
-pub(crate) fn encoded(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_ENCODING)
-        .is_some_and(|value| value.as_bytes() != b"identity")
-}
-
-pub(crate) fn headers_contain(headers: &HeaderMap, credential: &[u8]) -> bool {
-    headers.iter().any(|(name, value)| {
-        crate::upstream_guard::contains(name.as_str().as_bytes(), credential)
-            || crate::upstream_guard::contains(value.as_bytes(), credential)
-    })
 }
 
 #[cfg(test)]

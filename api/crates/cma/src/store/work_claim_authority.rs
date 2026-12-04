@@ -3,6 +3,15 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
+pub(super) const LEDGER_MAINTENANCE_FIELD: &str = "ledger_maintenance";
+
+pub(super) fn without_ledger_maintenance(mut filter: Document) -> Document {
+    // Any persisted hold blocks ordinary work. Only a future authorized
+    // maintenance transition can decide when the Sandbox can serve again.
+    filter.insert(LEDGER_MAINTENANCE_FIELD, doc! {"$exists": false});
+    filter
+}
+
 /// Combine with the original revision/parent fence at the acquisition write.
 /// Caller time may narrow discovery, but cannot steal a live claim or run work
 /// before its persisted due time. The stored canonical string format is intact.
@@ -12,22 +21,33 @@ pub(super) fn eligible(until: &str) -> Result<Document, SandboxStoreError> {
         .and_then(|millis| i64::try_from(millis).ok())
         .map(DateTime::from_millis)
         .ok_or(SandboxStoreError::Conflict)?;
-    Ok(doc! {
+    Ok(availability_filter(Some(until)))
+}
+
+pub(super) fn due_unleased() -> Document {
+    availability_filter(None)
+}
+
+fn availability_filter(until: Option<DateTime>) -> Document {
+    let mut conditions = vec![
+        due("work_ready_at"),
+        doc! {"$or":[
+            {"$in":[{"$type":"$work_lease_expires_at"},["missing","null"]]},
+            due("work_lease_expires_at"),
+        ]},
+    ];
+    if let Some(until) = until {
+        conditions.push(doc! {"$gt":[until,"$$NOW"]});
+    }
+    doc! {
         "work_pending":true,
         "work_ready_at":{"$regex":CANONICAL_TIME},
         "$or":[
             {"work_lease_expires_at":Bson::Null},
             {"work_lease_expires_at":{"$regex":CANONICAL_TIME}},
         ],
-        "$expr":{"$and":[
-            due("work_ready_at"),
-            {"$or":[
-                {"$in":[{"$type":"$work_lease_expires_at"},["missing","null"]]},
-                due("work_lease_expires_at"),
-            ]},
-            {"$gt":[until,"$$NOW"]},
-        ]},
-    })
+        "$expr":{"$and":conditions},
+    }
 }
 
 pub(super) const CANONICAL_TIME: &str = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$";
@@ -61,11 +81,11 @@ pub(super) fn sandbox_claim(
         .as_ref()
         .map(|operation| Bson::String(operation.authority().operation_id.clone()))
         .unwrap_or(Bson::Null);
-    Ok(doc! {"$and":[filter,{
+    Ok(without_ledger_maintenance(doc! {"$and":[filter,{
         "record.lifecycle.operation.authority.operation_id":operation.clone(),
         "$expr":{"$eq":[{"$ifNull":["$record.lifecycle.operation.authority.operation_id",Bson::Null]},
             {"$literal":operation}]},
-    }]})
+    }]}))
 }
 
 pub(super) fn workspace_claim(

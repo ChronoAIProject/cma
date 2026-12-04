@@ -21,6 +21,10 @@ export class ApiError extends CmaError {
     readonly extensions: Readonly<Record<string, unknown>> = {},
     /** Untrusted status Link for a pending revocation; validate before use. */
     readonly statusLink?: string,
+    /** Stable RFC 9457 problem-type URI, when supplied. */
+    readonly problemType?: string,
+    /** The problem detail field, when supplied independently of the title. */
+    readonly problemDetail?: string,
   ) {
     super('ApiError', message);
   }

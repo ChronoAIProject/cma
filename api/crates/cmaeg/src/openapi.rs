@@ -21,6 +21,8 @@ use utoipa::OpenApi;
         crate::native_media::Capabilities,
     )),
     paths(
+        http::effective_config::read,
+        http::effective_config::head,
         crate::github::http::capabilities,
         crate::github::http::create_app,
         crate::github::http::list_apps,
@@ -55,8 +57,15 @@ use utoipa::OpenApi;
         http::management::list_channels,
         http::management::permission_catalog,
         http::creation::recover_channel,
+        http::creation::cancel_create_capability,
+        http::creation::cancel_create,
+        http::record_management::read,
+        http::record_management::retire,
         http::management::get_channel,
+        http::configuration_view::read,
         http::partitions::inspect,
+        http::profile_revisions::baseline,
+        http::profile_revisions::publish,
         http::partition_resets::reset,
         http::management::update_channel,
         http::management::delete_channel,
@@ -73,6 +82,8 @@ use utoipa::OpenApi;
         http::events::receive_event,
         http::event_attestation::attest_event,
         http::tools::reply_to_event,
+        http::side_messages::capability,
+        http::side_messages::send,
         http::form_preparation::prepare_form_reply,
         http::form_preparation::read_form_preparation,
         http::tools::update_message,
@@ -90,6 +101,8 @@ use utoipa::OpenApi;
         http::media::download_media,
         http::reply_targets::create_reply_target,
         http::reply_targets::reply_to_target,
+        http::reply_targets::reply_accepted_answer,
+        http::reply_targets::read_accepted_answer_receipt,
     )
 )]
 pub struct ApiDoc;
@@ -101,6 +114,7 @@ impl utoipa::Modify for ManagementSecurity {
         let components = document.components.get_or_insert_with(Default::default);
         for (name, description) in [
             ("creatorBearer", "NyxID creator bearer token"),
+            ("settingsBearer", "NyxID Event Gateway token with the cma:admin:settings permission"),
             ("serviceBearer", "CMA service token; rekey only"),
             ("agentBearer", "NyxID bot agent key; tools only"),
             (

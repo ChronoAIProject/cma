@@ -66,6 +66,9 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
                         && receipt.sha256 == format!("{:x}", Sha256::digest(bytes))
                 })
         }
+        (RequestFrame::RenameAgentFile(request), ResponseFrame::RenameAgentFile(receipt)) => {
+            receipt.path == request.path && receipt.new_path == request.new_path
+        }
         (RequestFrame::DeleteAgentFile(request), ResponseFrame::DeleteAgentFile(receipt)) => {
             receipt.path == request.path
         }
@@ -210,6 +213,23 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
                 && receipt.receipt.request_sha256 == request.request.request_sha256
                 && receipt.receipt.agent_id == request.request.agent_id
         }
+        (
+            RequestFrame::ProveAgentProcessClosed(request),
+            ResponseFrame::ProveAgentProcessClosed(proof),
+        ) => request == proof,
+        (
+            RequestFrame::CloseConfirmedAgentOpen(request),
+            ResponseFrame::CloseConfirmedAgentOpen(receipt),
+        ) => {
+            let close = &request.request.close;
+            receipt.authority_fence == request.authority_fence
+                && receipt.receipt.operation_id == close.operation_id
+                && receipt.receipt.request_sha256 == close.request_sha256
+                && receipt.receipt.agent_id == close.agent_id
+        }
+        (RequestFrame::FenceAgentRestart(request), ResponseFrame::FenceAgentRestart(receipt)) => {
+            request == receipt
+        }
         (RequestFrame::CaptureAgent(_), ResponseFrame::CaptureAgent(snapshot)) => {
             !snapshot.conversation_id.is_empty()
                 && valid_sha256(&snapshot.archive_sha256)
@@ -246,9 +266,14 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
                 )
         }
         (RequestFrame::Restore(_), ResponseFrame::Restore(receipt)) => receipt.accepted,
-        (RequestFrame::Credential(request), ResponseFrame::Credential(receipt)) => {
-            receipt.operation_id == request.operation_id && receipt.installed
-        }
+        (RequestFrame::Credential(request), ResponseFrame::Credential(receipt))
+        | (
+            RequestFrame::CredentialForReceiver {
+                credential: request,
+                ..
+            },
+            ResponseFrame::Credential(receipt),
+        ) => receipt.operation_id == request.operation_id && receipt.installed,
         (RequestFrame::Resources, ResponseFrame::Resources(reading)) => reading
             .stall_permille
             .is_none_or(|permille| permille <= 1_000),

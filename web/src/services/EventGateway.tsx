@@ -1,34 +1,36 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { TreeRow } from '../shell/TreeRow';
-import { keyboardNavigation } from '../shell/treePresentation';
+import { Tree } from '../ui/Tree';
+import { useTreeFocus } from '../shell/useTreeFocus';
 import type { SidebarNewAgent } from '../shell/Sidebar';
+import { useChannelCatalogue } from '../data/services/channels/catalogue';
 import { IconBranchOutline16, IconRefreshOutline16 } from '../ui/icons';
 import '../shell/Tree.css';
 import { Button } from '../ui/Button';
 import { routePath } from '../routing/routes';
 import { PageHeader, type Crumb } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { focusElement } from '../ui/focus/focusElement';
 import { can, type Denied, type ServiceSession } from './client';
-import { PageStatus, usePage } from './data';
-import {
-  ChannelEditor,
-  DeleteChannel,
-  hasChannelAddress,
-  type Channel,
-  type ChannelListItem,
-} from './ChannelEditor';
-import { ChannelMap } from './ChannelMap';
-import { NodeInspector } from './NodeInspector';
-import { ChannelNodeTests } from './ChannelNodeTests';
-import { ChannelOutboundMessage } from './ChannelOutboundMessage';
-import { channelNodes, selectionKey, type ChannelSelection } from './channelTopology';
-import { ChannelActivityView } from './ChannelActivity';
-import { ChannelActivityPreview } from './ChannelActivityPreview';
-import { useChannelActivity } from './useChannelActivity';
+import { PageStatus } from './data';
+import { ChannelEditor, type Channel } from './ChannelEditor';
 import { GatewayWelcome } from './GatewayWelcome';
-import { GatewayRecordMeta } from './GatewayRecordMeta';
-import { ExistingChannel } from './ExistingChannel';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { compactRecordDate, GatewayRecordMeta } from './GatewayRecordMeta';
+import { ChannelDetail } from './ChannelDetail';
+import { ChannelLifecycleStatus } from './ChannelLifecycleStatus';
+import { channelEvidenceState } from './channelEvidence';
+import { hasChannelAddress } from './channelTypes';
+import { useChannelRecords } from './useChannelRecords';
+import { duplicateChannelLabels } from './channelLabels';
 import { RelayCapabilitiesProvider } from './RelayCapabilities';
+import {
+  clearNewChannelDraft,
+  readNewChannelDraft,
+  setNewChannelDraftOpen,
+} from './channelForm/newChannelDraft';
+import { RecoverChannelCreation } from './channelForm/RecoverChannelCreation';
 import './EventGateway.css';
 
 export interface EventGatewaySlots {
@@ -46,109 +48,261 @@ interface EventGatewayProps {
 export function EventGateway(props: EventGatewayProps) {
   const identity = JSON.stringify([props.session.subject, [...props.session.permissions].sort()]);
   return (
-    <RelayCapabilitiesProvider key={identity} denied={props.denied}>
-      <EventGatewayBody {...props} />
+    <RelayCapabilitiesProvider key={identity} denied={props.denied} session={props.session}>
+      <ChannelRegistry {...props} />
     </RelayCapabilitiesProvider>
   );
 }
+
+function ChannelRegistry(props: EventGatewayProps) {
+  const channels = useChannelCatalogue(props.session, props.denied);
+  if (channels.refused) return null;
+  // A same-owner identity recheck withdraws observations temporarily. Keep
+  // the editor mounted under the withheld service session until it settles.
+  return (
+    <EventGatewayBody
+      {...props}
+      active={props.active !== false && !channels.withdrawn}
+      channels={channels}
+    />
+  );
+}
+
 function EventGatewayBody({
   session,
   denied,
   children,
   onNavigate,
   active = true,
-}: EventGatewayProps) {
-  const channels = usePage<ChannelListItem>('event-gateway', '/v1/channels', denied);
+  channels,
+}: EventGatewayProps & { readonly channels: ReturnType<typeof useChannelCatalogue> }) {
+  const canCreate = can(session, 'channels:create');
+  const [recovered, setRecovered] = useState(() =>
+    canCreate ? readNewChannelDraft(session.subject) : undefined,
+  );
   const [selected, setSelected] = useState<string>();
+  const [selectionRevision, setSelectionRevision] = useState(0);
+  const focusedSelectionRevision = useRef(0);
   const [visited, setVisited] = useState<readonly string[]>([]);
-  const [creating, setCreating] = useState(false);
-  const [createStarted, setCreateStarted] = useState(false);
+  const [creating, setCreating] = useState(recovered?.open ?? false);
+  const contentId = useId();
+  const [createOrigin, setCreateOrigin] = useState<HTMLElement | null>(null);
+  const [restoreRevision, setRestoreRevision] = useState(0);
+  const restoredRevision = useRef(0);
+  useEffect(() => {
+    // The drawer restores its opener during passive cleanup. Move focus after
+    // it releases the main content so that creation owns the next focus.
+    if (!active) return;
+    const content = document.getElementById(contentId);
+    if (creating) {
+      focusElement(content?.querySelector<HTMLElement>('.gateway-create-header h1'));
+    } else if (restoreRevision !== restoredRevision.current) {
+      restoredRevision.current = restoreRevision;
+      focusElement(createOrigin);
+      if (document.activeElement === createOrigin) return;
+      const welcome = content?.querySelector<HTMLButtonElement>('.gateway-welcome button');
+      const heading = content?.querySelector<HTMLElement>('.gateway-detail:not([hidden]) h1');
+      focusElement(welcome ?? heading);
+    }
+  }, [active, creating, restoreRevision, createOrigin, contentId]);
+  useEffect(() => {
+    if (!active || creating || selectionRevision === focusedSelectionRevision.current) return;
+    focusedSelectionRevision.current = selectionRevision;
+    // Like creation focus, this runs after the drawer has released the workspace.
+    const content = document.getElementById(contentId);
+    focusElement(content?.querySelector<HTMLElement>('.gateway-detail:not([hidden]) h1'));
+  }, [active, creating, selectionRevision, contentId]);
+  const [createStarted, setCreateStarted] = useState(recovered !== undefined);
+  const [createPending, setCreatePending] = useState(false);
   const [created, setCreated] = useState<Channel>();
   const [deleted, setDeleted] = useState<readonly string[]>([]);
-  const rows = channels.value?.items ?? [];
+  const evidence = useChannelRecords(channels.value, created);
+  const refresh = () => {
+    evidence.beginRefresh();
+    channels.refresh();
+  };
+  const requestRefresh = () => {
+    if (!channels.busy) refresh();
+  };
+  const stale = channels.busy || Boolean(channels.error);
+  const rows =
+    channels.value?.items ??
+    (channels.error ? [...evidence.records.values()].map((value) => value.channel) : []);
   const items = (
     created && !rows.some((row) => row.record_id === created.record_id) ? [created, ...rows] : rows
-  ).filter((row) => !deleted.includes(row.record_id));
+  )
+    .filter((row) => !deleted.includes(row.record_id))
+    .map((row) => evidence.records.get(row.record_id)!.channel);
+  const labels = duplicateChannelLabels(items);
   // Nothing is open until somebody chooses a channel: the page opens on the
   // welcome surface until a channel is selected.
-  const current = items.find((row) => row.record_id === selected);
-  const canCreate = can(session, 'event-gateway', 'channels:create');
+  const workspaces = [...new Set([...visited, ...(selected ? [selected] : [])])]
+    .filter((id) => !deleted.includes(id))
+    .flatMap((id) => {
+      const record = evidence.records.get(id);
+      return record ? [record.channel] : [];
+    });
+  const current = workspaces.find((row) => row.record_id === selected);
   useDocumentTitle(creating ? 'New channel' : (current?.definition.name ?? 'Event Gateway'));
   const retain = () => {
     if (current) setVisited((previous) => [...new Set([...previous, current.record_id])]);
   };
   const select = (id: string) => {
+    if (sidebarRoot.current?.closest('[role="dialog"][aria-modal="true"]'))
+      setSelectionRevision((value) => value + 1);
     retain();
     setVisited((previous) => [...new Set([...previous, id])]);
     setSelected(id);
     setCreating(false);
+    setNewChannelDraftOpen(session.subject, false);
     onNavigate?.();
   };
   const startCreate = () => {
     retain();
+    setCreateOrigin(document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setCreateStarted(true);
     setCreating(true);
+    setNewChannelDraftOpen(session.subject, true);
     onNavigate?.();
   };
+  const exitCreate = () => {
+    setRestoreRevision((value) => value + 1);
+    setCreating(false);
+    setNewChannelDraftOpen(session.subject, false);
+  };
+  const cancelCreate = () => {
+    setRestoreRevision((value) => value + 1);
+    setCreating(false);
+    if (createPending || recovered?.record) {
+      setNewChannelDraftOpen(session.subject, false);
+      return;
+    }
+    setCreateStarted(false);
+    setRecovered(undefined);
+    clearNewChannelDraft(session.subject);
+  };
+  const finishCreate = (channel?: Channel) => {
+    if (channel) {
+      setCreated(channel);
+      setSelected(channel.record_id);
+    }
+    setCreating(false);
+    setCreateStarted(false);
+    setCreatePending(false);
+    setRecovered(undefined);
+    refresh();
+  };
+  const showChannels = () => {
+    retain();
+    setSelected(undefined);
+  };
+  const homeHref = routePath({ kind: 'event_gateway' });
   // A channel's breadcrumb returns home; its editor stays mounted.
   const channelsCrumb: Crumb = {
     label: 'Channels',
-    href: routePath({ kind: 'event_gateway' }),
-    onSelect: () => {
-      retain();
-      setSelected(undefined);
-    },
+    href: homeHref,
+    onSelect: showChannels,
   };
+  const welcome = !creating && !current;
+  const welcomeError = welcome && !channels.value ? channels.error : undefined;
+  const sidebarError = welcomeError ? undefined : channels.error;
+  const contentRoot = useRef<HTMLDivElement>(null);
+  const welcomeHeading = useRef<HTMLHeadingElement>(null);
+  const sidebarRoot = useRef<HTMLElement>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const channelFocus = useTreeFocus(active && !channels.withdrawn, refreshButton);
+  const welcomeRecovery = useFocusRecovery({
+    rootRef: contentRoot,
+    keys: welcomeError ? ['retry'] : [],
+    fallbackRef: welcomeHeading,
+    active,
+  });
+  const sidebarRecovery = useFocusRecovery({
+    rootRef: sidebarRoot,
+    keys: sidebarError ? ['retry'] : [],
+    fallbackRef: refreshButton,
+    active,
+  });
   const sidebar = (
-    <section className="gateway-sidebar" aria-label="Channels">
+    <section
+      ref={sidebarRoot}
+      className="gateway-sidebar"
+      aria-label="Channels"
+      hidden={channels.withdrawn}
+      inert={channels.withdrawn || undefined}
+    >
       <div className="gateway-sidebar__heading">
         <button
+          ref={refreshButton}
           type="button"
           className="navigation-filters__toggle"
-          disabled={channels.busy}
-          onClick={channels.refresh}
+          aria-disabled={channels.busy}
+          onClick={requestRefresh}
           aria-label="Refresh channels"
           title="Refresh channels"
         >
           <IconRefreshOutline16 />
         </button>
       </div>
-      {/* The welcome surface shows loading; the rail retains failures. */}
-      <PageStatus error={channels.error} retry={channels.refresh} />
+      <PageStatus
+        busy={channels.busy}
+        showSkeleton={false}
+        error={sidebarError}
+        errorRevision={channels.errorRevision}
+        retry={requestRefresh}
+        retryRef={sidebarRecovery.itemRef('retry')}
+      />
       {channels.value && items.length === 0 ? (
-        <p className="gateway-sidebar__empty">No channels yet.</p>
+        <AsyncStatus
+          kind="empty"
+          className="gateway-sidebar__empty"
+          message="No channels yet."
+          revision={channels.valueRevision}
+        />
       ) : null}
-      <div
-        className="agent-navigation"
-        role="tree"
-        aria-label="Channels"
-        onKeyDown={keyboardNavigation}
-      >
-        {items.map((channel) => (
-          <TreeRow
-            key={channel.record_id}
-            nodeId={`channel:${channel.record_id}`}
-            level={1}
-            layout="line"
-            label={channel.definition.name}
-            icon={null}
-            selected={!creating && current?.record_id === channel.record_id}
-            onNavigate={() => {}}
-            onActivate={() => select(channel.record_id)}
-            meta={
-              <GatewayRecordMeta
-                compact
-                createdAt={
-                  channel.created_at ??
-                  (typeof channel.definition.created_at === 'string'
-                    ? channel.definition.created_at
-                    : undefined)
+      <div {...channelFocus}>
+        <Tree
+          className="agent-navigation"
+          aria-label="Channels"
+          selectedKey={!creating && current ? `channel:${current.record_id}` : undefined}
+        >
+          {items.map((channel) => {
+            const createdAt =
+              channel.created_at ??
+              (typeof channel.definition.created_at === 'string'
+                ? channel.definition.created_at
+                : undefined);
+            return (
+              <TreeRow
+                key={channel.record_id}
+                nodeId={`channel:${channel.record_id}`}
+                level={1}
+                layout="line"
+                label={labels.get(channel.record_id) ?? channel.definition.name}
+                description={`Created ${compactRecordDate(createdAt)}`}
+                icon={null}
+                selected={!creating && current?.record_id === channel.record_id}
+                onNavigate={() => {}}
+                onActivate={() => select(channel.record_id)}
+                meta={
+                  <>
+                    <ChannelLifecycleStatus
+                      compact
+                      state={channelEvidenceState(evidence.records.get(channel.record_id)!)}
+                      addressAvailable={hasChannelAddress(channel)}
+                      stale={stale || Boolean(evidence.records.get(channel.record_id)!.stale)}
+                    />
+                    <GatewayRecordMeta
+                      compact
+                      createdAt={createdAt}
+                      owner={channel.owner ?? channel.definition.owner}
+                    />
+                  </>
                 }
-                owner={channel.owner ?? channel.definition.owner}
               />
-            }
-          />
-        ))}
+            );
+          })}
+        </Tree>
       </div>
       {channels.value?.next_cursor ? (
         <Button disabled={channels.busy} onClick={channels.more}>
@@ -159,64 +313,99 @@ function EventGatewayBody({
   );
   const createActive = active && creating;
   const content = (
-    <div className="gateway-content">
+    <div
+      ref={contentRoot}
+      className="gateway-content"
+      id={contentId}
+      hidden={channels.withdrawn}
+      inert={channels.withdrawn || undefined}
+    >
       {createStarted ? (
         <section className="gateway-detail gateway-detail--create" hidden={!createActive}>
           <PageHeader
             wrapIdentity
-            breadcrumb={[{ label: 'Event Gateway' }, { label: 'New channel' }]}
+            breadcrumb={[
+              {
+                label: 'Event Gateway',
+                href: homeHref,
+                onSelect: () => {
+                  showChannels();
+                  exitCreate();
+                },
+              },
+              { label: 'New channel' },
+            ]}
             title="New channel"
+            placement="gateway-create-header"
             description="Connect an event source to your agent."
           />
-          <ChannelEditor
-            active={createActive}
-            ownerSubject={session.subject}
-            denied={denied}
-            onDone={(channel) => {
-              if (channel) {
-                setCreated(channel);
-                setSelected(channel.record_id);
-              }
-              setCreating(false);
-              setCreateStarted(false);
-              channels.refresh();
-            }}
-          />
-          <Button onClick={() => setCreating(false)}>Cancel</Button>
+          {recovered?.record ? (
+            <RecoverChannelCreation
+              owner={session.subject}
+              record={recovered.record}
+              denied={denied}
+              onFound={finishCreate}
+            />
+          ) : (
+            <ChannelEditor
+              active={createActive}
+              ownerSubject={session.subject}
+              recoverDraft
+              initialDraft={recovered}
+              onPendingChange={setCreatePending}
+              denied={denied}
+              onDone={finishCreate}
+            />
+          )}
+          <Button onClick={cancelCreate}>Cancel</Button>
         </section>
       ) : null}
-      {items
-        .filter((row) => row.record_id === current?.record_id || visited.includes(row.record_id))
-        .map((channel) => (
-          <section
-            key={channel.record_id}
-            hidden={creating || channel.record_id !== current?.record_id}
-            className="gateway-detail"
-            aria-label={`${channel.definition.name} details`}
-          >
-            <ChannelDetail
-              channel={channel}
-              active={active && !creating && channel.record_id === current?.record_id}
-              channelsCrumb={channelsCrumb}
-              session={session}
-              denied={denied}
-              onChanged={(updated) => {
-                if (updated && updated.record_id === created?.record_id) setCreated(updated);
-                channels.refresh();
-              }}
-              onDeleted={() => {
-                setDeleted((previous) => [...previous, channel.record_id]);
-                if (created?.record_id === channel.record_id) setCreated(undefined);
-                channels.refresh();
-              }}
-            />
-          </section>
-        ))}
-      {!creating && !current ? (
+      {workspaces.map((channel) => (
+        <section
+          key={channel.record_id}
+          hidden={creating || channel.record_id !== current?.record_id}
+          className="gateway-detail"
+          aria-label={`${channel.definition.name} details`}
+        >
+          <ChannelDetail
+            evidence={evidence.records.get(channel.record_id)!}
+            stale={stale}
+            onRead={evidence.observe}
+            onUnavailable={evidence.unavailable}
+            refresh={refresh}
+            active={active && !creating && channel.record_id === current?.record_id}
+            channelsCrumb={channelsCrumb}
+            session={session}
+            denied={denied}
+            onChanged={(updated) => {
+              if (updated) evidence.observe(updated);
+              if (updated && updated.record_id === created?.record_id) setCreated(updated);
+              refresh();
+            }}
+            onDeleted={() => {
+              setDeleted((previous) => [...previous, channel.record_id]);
+              if (created?.record_id === channel.record_id) setCreated(undefined);
+              refresh();
+            }}
+          />
+        </section>
+      ))}
+      {welcomeError ? (
+        <div className="gateway-empty">
+          <PageStatus
+            busy={channels.busy}
+            error={welcomeError}
+            errorRevision={channels.errorRevision}
+            retry={requestRefresh}
+            retryRef={welcomeRecovery.itemRef('retry')}
+          />
+        </div>
+      ) : welcome ? (
         <GatewayWelcome
           kind="channel"
           onCreate={canCreate ? startCreate : undefined}
           loading={channels.busy && !channels.value}
+          headingRef={welcomeHeading}
         />
       ) : null}
     </div>
@@ -225,12 +414,17 @@ function EventGatewayBody({
     children({
       sidebar,
       content,
-      createAction: canCreate
-        ? { label: 'New channel', icon: <IconBranchOutline16 />, onCreate: startCreate }
-        : undefined,
+      createAction:
+        canCreate && !channels.withdrawn
+          ? { label: 'New channel', icon: <IconBranchOutline16 />, onCreate: startCreate }
+          : undefined,
     })
   ) : (
-    <div className="gateway-layout">
+    <div
+      className="gateway-layout"
+      hidden={channels.withdrawn}
+      inert={channels.withdrawn || undefined}
+    >
       <div>
         {canCreate ? (
           <button type="button" className="sidebar__new" onClick={startCreate}>
@@ -241,176 +435,6 @@ function EventGatewayBody({
         {sidebar}
       </div>
       {content}
-    </div>
-  );
-}
-
-function ChannelDetail({
-  channel,
-  active,
-  channelsCrumb,
-  session,
-  denied,
-  onChanged,
-  onDeleted,
-}: {
-  readonly channel: ChannelListItem;
-  readonly channelsCrumb: Crumb;
-  readonly active: boolean;
-  readonly session: ServiceSession;
-  readonly denied: Denied;
-  readonly onChanged: (channel?: Channel) => void;
-  readonly onDeleted: () => void;
-}) {
-  return (
-    <>
-      <PageHeader
-        wrapIdentity
-        breadcrumb={[{ label: 'Event Gateway' }, channelsCrumb, { label: channel.definition.name }]}
-        title={channel.definition.name}
-        meta={
-          <span className="page-header__chip">
-            {channel.provider.slug} · {channel.provider.level} · Version {channel.version}
-          </span>
-        }
-      />
-      {hasChannelAddress(channel) ? (
-        <AddressedChannel
-          channel={channel}
-          active={active}
-          session={session}
-          denied={denied}
-          onChanged={onChanged}
-          onDeleted={onDeleted}
-        />
-      ) : (
-        <ExistingChannel channel={channel} denied={denied}>
-          {(resolved) => (
-            <AddressedChannel
-              channel={resolved}
-              active={active}
-              session={session}
-              denied={denied}
-              onChanged={onChanged}
-              onDeleted={onDeleted}
-            />
-          )}
-        </ExistingChannel>
-      )}
-    </>
-  );
-}
-function AddressedChannel({
-  channel,
-  active,
-  session,
-  denied,
-  onChanged,
-  onDeleted,
-}: {
-  readonly channel: Channel;
-  readonly active: boolean;
-  readonly session: ServiceSession;
-  readonly denied: Denied;
-  readonly onChanged: (channel?: Channel) => void;
-  readonly onDeleted: () => void;
-}) {
-  const inspectorId = useId();
-  const [inspecting, setInspecting] = useState(false);
-  const [sendAvailable, setSendAvailable] = useState(false);
-  const [inspectorSection, setInspectorSection] = useState<'overview' | 'activity'>('overview');
-  const [selection, setSelection] = useState<ChannelSelection>({ kind: 'channel' });
-  const [editorSelection, setEditorSelection] = useState<
-    Exclude<ChannelSelection, { kind: 'toolsets' }>
-  >({ kind: 'channel' });
-  const [confirmed, setConfirmed] = useState<Channel>();
-  const current = confirmed && confirmed.version >= channel.version ? confirmed : channel;
-  const activity = useChannelActivity(current.channel_id, session.subject, active);
-  const nodes = channelNodes(current);
-  const editable = can(session, 'event-gateway', 'channels:update');
-  const newProducer =
-    editable && selection.kind === 'producer' && selection.index === nodes.producers.length;
-  const exists =
-    selection.kind === 'channel' ||
-    selection.kind === 'toolsets' ||
-    newProducer ||
-    [...nodes.producers, ...nodes.consumers].some((node) => node.key === selectionKey(selection));
-  const selected: ChannelSelection = exists ? selection : { kind: 'channel' };
-  return (
-    <div className="channel-workspace">
-      <ChannelMap
-        channel={current}
-        toolsets={nodes.toolsets}
-        selection={selected}
-        activityPreview={<ChannelActivityPreview feed={activity} />}
-        onActivity={() => {
-          setSelection({ kind: 'channel' });
-          setEditorSelection({ kind: 'channel' });
-          setInspectorSection('activity');
-          setInspecting(true);
-        }}
-        onSelect={(next) => {
-          setInspectorSection('overview');
-          setSelection(next);
-          if (next.kind !== 'toolsets') setEditorSelection(next);
-          setInspecting(true);
-        }}
-        inspectorId={inspectorId}
-        canAddProducer={editable}
-      />
-      <NodeInspector
-        channel={current}
-        selection={selected}
-        id={inspectorId}
-        open={active && inspecting}
-        initialSection={inspectorSection}
-        sendAvailable={sendAvailable}
-        testsAvailable={!newProducer}
-        onClose={() => setInspecting(false)}
-        send={
-          editable ? (
-            <ChannelOutboundMessage
-              owner={session.subject}
-              onAvailability={setSendAvailable}
-              channel={current}
-              selection={selected}
-              denied={denied}
-            />
-          ) : undefined
-        }
-        tests={
-          can(session, 'event-gateway', 'channels:test') ? (
-            <div hidden={newProducer}>
-              <ChannelNodeTests
-                channelId={current.channel_id}
-                channelVersion={current.version}
-                selection={selected}
-                denied={denied}
-              />
-            </div>
-          ) : undefined
-        }
-        activity={selected.kind === 'channel' ? <ChannelActivityView feed={activity} /> : undefined}
-        danger={
-          selected.kind === 'channel' && can(session, 'event-gateway', 'channels:delete') ? (
-            <DeleteChannel channel={current} denied={denied} onDone={onDeleted} />
-          ) : undefined
-        }
-      >
-        {editable ? (
-          <ChannelEditor
-            channel={current}
-            section={selected.kind === 'toolsets' ? editorSelection : selected}
-            denied={denied}
-            onDone={(updated) => {
-              if (updated) setConfirmed(updated);
-              onChanged(updated);
-            }}
-          />
-        ) : (
-          <p className="channel-field-hint">You have read-only access to this configuration.</p>
-        )}
-      </NodeInspector>
     </div>
   );
 }

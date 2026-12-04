@@ -1,7 +1,91 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { renderTree } from '../shell/Tree.test-support';
 import { navigationFixture, parkedRuntimeUpdateFixture } from '../test/hierarchy';
 import { TaskCrew } from './TaskCrew';
+
+it.each(['working', 'ready'] as const)('shows parent artwork for a %s Agent', (status) => {
+  const [item] = navigationFixture('active', status);
+  const [workspace] = item!.workspaces;
+  const agents = workspace!.agents.map((agent) => ({
+    ...agent,
+    taskStatus: status === 'working' ? ('working' as const) : ('completed' as const),
+    taskAcceptance: {
+      task_id: 'task-fixture',
+      turn_sequence: 1,
+      verdict: { status: 'succeeded' as const },
+      unconfirmed_outputs: [],
+    },
+  }));
+  const parked = parkedRuntimeUpdateFixture();
+  const updating = { ...parked, runtimeUpdate: undefined };
+  for (const [sandbox, poster, label] of [
+    [item!.sandbox, status === 'working' ? 'working' : 'love', ''],
+    [updating, 'preparing', 'Updating runtime'],
+    [{ ...updating, status: 'active' }, 'preparing', 'Updating runtime'],
+    [parked, 'failed', 'Runtime update failed'],
+  ] as const) {
+    const items = [{ sandbox, workspaces: [{ ...workspace!, agents }] }];
+    const crew = render(<TaskCrew navigation={{ status: 'ready', items }} onNavigate={vi.fn()} />);
+    const tree = renderTree({ view: 'agent', items, route: { kind: 'agent', agentId: 'agt_1' } });
+    for (const role of ['button', 'treeitem']) {
+      const row = screen.getByRole(role, { name: new RegExp(`^Agent one.*${label}`) });
+      expect(row.querySelector('img')?.getAttribute('src')).toContain(`/${poster}/poster-`);
+    }
+    crew.unmount();
+    tree.unmount();
+  }
+});
+
+it('renders only a real reply and its source time, never a resource timestamp or placeholder', () => {
+  const navigation = { status: 'ready' as const, items: navigationFixture('active', 'working') };
+  const { rerender } = render(<TaskCrew navigation={navigation} onNavigate={vi.fn()} />);
+  expect(screen.queryByText(/Updated|Replied|Open the conversation for details/)).toBeNull();
+  expect(screen.queryByText('Atlas')).toBeNull();
+  const text = '<img src=x onerror=synthetic> **Stored reply**';
+  rerender(
+    <TaskCrew
+      navigation={navigation}
+      onNavigate={vi.fn()}
+      previews={{
+        agt_1: {
+          text,
+          truncated: false,
+          messageSequence: 9,
+          turnSequence: 3,
+          appendedAt: '2026-11-23T10:00:00Z',
+        },
+      }}
+    />,
+  );
+  expect(screen.getByText(text)).toBeVisible();
+  const card = screen.getByRole('button', { name: 'Agent one, Working' });
+  expect(card.querySelectorAll('img')).toHaveLength(1);
+  expect(card.querySelector('time')).toHaveAttribute('datetime', '2026-11-23T10:00:00Z');
+  expect(within(card).queryByText('Working')).toBeNull();
+  expect(screen.getByText('Working')).toBeVisible();
+});
+
+it('clears real reply content when the navigation observation becomes stale', () => {
+  render(
+    <TaskCrew
+      navigation={{ status: 'ready', items: navigationFixture(), refreshError: 'Stale' }}
+      onNavigate={vi.fn()}
+      previews={{
+        agt_1: {
+          text: 'Previously read reply',
+          truncated: false,
+          messageSequence: 9,
+          turnSequence: 3,
+          appendedAt: '2026-11-23T10:00:00Z',
+        },
+      }}
+    />,
+  );
+  expect(screen.queryByText('Previously read reply')).toBeNull();
+  expect(screen.queryByText(/Replied/)).toBeNull();
+  expect(screen.getByText('Status unavailable')).toBeVisible();
+});
 
 it('uses the existing lifecycle presentation and navigates only on an explicit card click', () => {
   const onNavigate = vi.fn();
@@ -62,4 +146,27 @@ it('keeps loading and failed reads distinct from an empty authorized list', () =
     />,
   );
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+it.each([
+  [{ title: undefined }, 'Untitled task'],
+  [{ title: '  ' }, 'Untitled task'],
+  [{ title: 'Agent agt_1' }, 'Untitled task'],
+  [{ title: 'Untitled agent' }, 'Untitled task'],
+  [{ title: ' ', runtimeMetadata: { description: 'Generated title' } }, 'Generated title'],
+  [{ title: 'Configured title', ownerTitle: 'My task' }, 'My task'],
+])('uses the same preparing task name in the crew and sidebar: %j', (names, title) => {
+  const items = navigationFixture('active', 'starting').map((item) => ({
+    ...item,
+    workspaces: item.workspaces.map((workspace) => ({
+      ...workspace,
+      agents: workspace.agents.map((agent) => ({ ...agent, ...names })),
+    })),
+  }));
+  const crew = render(<TaskCrew navigation={{ status: 'ready', items }} onNavigate={vi.fn()} />);
+  renderTree({ view: 'agent', items });
+  expect(within(crew.container).getByRole('button', { name: title + ', Preparing' })).toBeVisible();
+  expect(
+    screen.getByRole('treeitem', { name: new RegExp('^' + title + ', Preparing') }),
+  ).toBeVisible();
 });

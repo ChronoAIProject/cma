@@ -35,6 +35,7 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
             proof: native_proof,
             snapshot: before.clone(),
             target_runtime_version: "image-latest".into(),
+            released_runtime: None,
             automatic: false,
             requested_at: NOW.into(),
         })
@@ -102,12 +103,7 @@ async fn explicit_recovery_pins_requested_latest_while_automatic_recovery_keeps_
         let (store, id) = fixture();
         let store = Arc::new(store);
         let before = store.get_sandbox(&id).await.unwrap().unwrap();
-        let latest = if automatic {
-            before.runtime.as_ref().unwrap().runtime_version.clone()
-        } else {
-            "image-latest".into()
-        };
-        let service = SandboxRuntimeUpdateService::new(store.clone(), latest)
+        let service = SandboxRuntimeUpdateService::new(store.clone(), "image-latest".into())
             .with_unpublished_recovery(Arc::new(VerifyOriginalProcesses));
         let after = if automatic {
             service.recover_failed_unpublished(&id).await.unwrap()
@@ -135,7 +131,7 @@ async fn explicit_recovery_pins_requested_latest_while_automatic_recovery_keeps_
 
 #[tokio::test]
 async fn automatic_recovery_does_not_race_an_explicit_upgrade_for_an_obsolete_target() {
-    let (store, id) = fixture();
+    let (store, id) = stalled_reopen_fixture();
     let store = Arc::new(store);
     let before = store.get_sandbox(&id).await.unwrap().unwrap();
     let service = SandboxRuntimeUpdateService::new(store.clone(), "new-deployment-image".into())
@@ -159,6 +155,7 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         proof: proof(&snapshot),
         snapshot: snapshot.clone(),
         target_runtime_version: "image-latest".into(),
+        released_runtime: None,
         automatic: false,
         requested_at: NOW.into(),
     };
@@ -218,6 +215,7 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         store
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
+                released_runtime: None,
                 expected_revision: current.revision,
                 sandbox: Box::new(next.clone()),
                 event_at: NOW.into(),

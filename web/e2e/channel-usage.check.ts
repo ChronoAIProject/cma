@@ -15,6 +15,16 @@ test('LOCAL channel history retains manual origin and drafts while current autho
   );
   let detached = false;
   let manager = true;
+  const agentId = 'agt_contract';
+  const agentTitle = 'Channel review';
+  const organization = 'org_review';
+  const inventoryPath = `/organizations/${organization}/agents`;
+  const channelUsage = () => ({
+    active: !detached,
+    has_history: true,
+    first_used_at: detached ? localTime : null,
+    last_used_at: detached ? localTime : null,
+  });
   const binding = {
     binding_id: 'binding-review',
     bridge_id: 'bridge-review',
@@ -42,9 +52,68 @@ test('LOCAL channel history retains manual origin and drafts while current autho
   await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
     route.fulfill({
       json: {
-        capabilities: ['view_details', 'view_history', ...(manager ? ['manage_bridge'] : [])],
+        owner: { kind: 'organization', organization_id: organization },
+        capabilities: [
+          'view_details',
+          'view_history',
+          'interact',
+          ...(manager ? ['manage_bridge'] : []),
+        ],
         revalidate_at: null,
         policy_revision: manager ? 1 : 2,
+      },
+    }),
+  );
+  await page.route('**/api/v1/organizations', (route) =>
+    route.fulfill({
+      json: { items: [{ id: organization, display_name: 'Review', role: 'member' }] },
+    }),
+  );
+  await page.route(`**/api/v1/agents/${agentId}`, (route) =>
+    route.fulfill({
+      json: {
+        access: 'shared',
+        id: agentId,
+        title: agentTitle,
+        status: 'ready',
+        created_at: localTime,
+        updated_at: localTime,
+      },
+    }),
+  );
+  await page.route('**/api/v1/agents/provenance?*', (route) => {
+    const { searchParams } = new URL(route.request().url());
+    expect(searchParams.get('organization')).toBe(organization);
+    const active = searchParams.get('channel_active');
+    const matches = active === null || active === String(!detached);
+    return route.fulfill({
+      json: {
+        items: matches
+          ? [
+              {
+                agent_id: agentId,
+                title: agentTitle,
+                status: 'ready',
+                created_at: localTime,
+                updated_at: localTime,
+                creation_origin: 'manual',
+                channel_usage: channelUsage(),
+              },
+            ]
+          : [],
+      },
+    });
+  });
+  const incarnation = 'a'.repeat(64);
+  await page.route(`**/api/v2/agents/${agentId}/events/head`, (route) =>
+    route.fulfill({
+      json: {
+        object: 'cma.agent.event_head',
+        schema_version: 1,
+        agent_id: agentId,
+        incarnation,
+        through_cursor: `ag1.${incarnation}.0`,
+        active_turn: null,
       },
     }),
   );
@@ -77,29 +146,40 @@ test('LOCAL channel history retains manual origin and drafts while current autho
     return route.fulfill({
       json: {
         agent_id: 'agt_contract',
-        channel_usage: {
-          active: !detached,
-          has_history: true,
-          first_used_at: detached ? localTime : null,
-          last_used_at: detached ? localTime : null,
-        },
+        channel_usage: channelUsage(),
         ...(manager ? { bindings: detached ? [] : [binding] } : {}),
       },
     });
   });
+  const inventory = page.locator('.agent-inventory');
+  const agentLink = inventory.getByRole('link', { name: agentTitle, exact: true });
+  async function selectChannelFilter(active: boolean, label: string) {
+    await inventory.getByRole('button', { name: 'Channel activity', exact: true }).click();
+    const filteredRead = page.waitForResponse((response) => {
+      const { pathname, searchParams } = new URL(response.url());
+      return (
+        pathname === '/api/v1/agents/provenance' &&
+        searchParams.get('channel_active') === String(active)
+      );
+    });
+    await page.getByRole('option', { name: label, exact: true }).click();
+    const response = await filteredRead;
+    expect(response.ok()).toBe(true);
+    if (!active) expect(new URL(response.url()).searchParams.get('channel_history')).toBe('true');
+    await expect(agentLink).toBeVisible();
+  }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/agents/agt_contract');
+  await page.goto(inventoryPath);
+  await selectChannelFilter(true, 'Currently linked to a channel');
+  await expect(inventory.getByText('Linked to a channel', { exact: true })).toBeVisible();
+  await agentLink.click();
   const composer = page.getByRole('textbox', { name: 'Message' });
   await composer.fill('Keep this draft while checking channel history');
   const node = await composer.elementHandle();
-  const tree = page.locator('.resource-tree');
-  await expect(tree.getByText('Channel linked', { exact: true })).toBeVisible();
-  await tree.getByLabel('Agent channel activity', { exact: true }).selectOption('active');
-  await expect(tree.locator('a[href="/agents/agt_contract"]')).toBeVisible();
-  await page.getByRole('button', { name: 'More Agent actions' }).click();
-  await page.getByRole('menuitem', { name: 'Show Agent details' }).click();
-  await expect(page.getByText('Linked to a channel', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Channel history', exact: true }).click();
+  await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
+  const details = page.getByRole('complementary', { name: 'Agent details', exact: true });
+  await expect(details.getByText('Linked to a channel', { exact: true })).toBeVisible();
+  await details.getByRole('button', { name: 'Channel history', exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Channel history' });
   await expect(modal.getByRole('heading', { name: 'Channel attached' })).toBeVisible();
   await modal.getByText('Binding changes for event 1').click();
@@ -111,10 +191,19 @@ test('LOCAL channel history retains manual origin and drafts while current autho
   await modal.getByRole('button', { name: 'Next channel events' }).click();
   await expect(modal.getByRole('heading', { name: 'Channel detached' })).toBeVisible();
   const modalNode = await modal.elementHandle();
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const refreshedPage = page.waitForResponse((response) => {
+    const { pathname, searchParams } = new URL(response.url());
+    return (
+      pathname === `/api/v1/agents/${agentId}/channel-usage/history` &&
+      searchParams.get('cursor') === '2'
+    );
+  });
+  await modal.getByRole('button', { name: 'Refresh channel history' }).click();
+  expect((await refreshedPage).ok()).toBe(true);
   await expect(modal.getByRole('heading', { name: 'Channel detached' })).toBeVisible();
   expect(await modal.evaluate((element, previous) => element === previous, modalNode)).toBe(true);
   await modal.getByText('Binding changes for event 3').click();
+  await expect(modal.getByText('binding-review', { exact: true })).toBeVisible();
   await expect(modal.getByRole('button', { name: 'Next channel events' })).toBeDisabled();
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {
@@ -145,15 +234,21 @@ test('LOCAL channel history retains manual origin and drafts while current autho
   await expect(modal.getByText('Current access does not allow channel history.')).toBeVisible();
   await expect(modal.getByText('binding-review', { exact: true })).toHaveCount(0);
   await modal.getByRole('button', { name: 'Close', exact: true }).click();
+  expect(await composer.evaluate((element, previous) => element === previous, node)).toBe(true);
+  await expect(composer).toHaveValue('Keep this draft while checking channel history');
   detached = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(page.getByText(/Previously linked to a channel/)).toBeVisible();
-  await tree.getByLabel('Agent channel activity', { exact: true }).selectOption('detached');
-  await expect(tree.getByText('Channel history', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Channel history', exact: true })).toHaveCount(0);
-  await expect(page.getByText('Created manually', { exact: true }).first()).toBeVisible();
-  expect(await composer.evaluate((element, previous) => element === previous, node)).toBe(true);
-  await expect(composer).toHaveValue('Keep this draft while checking channel history');
+  await expect(details.getByText(/Previously linked to a channel/)).toBeVisible();
+  await expect(details.getByRole('button', { name: 'Channel history', exact: true })).toHaveCount(
+    0,
+  );
+  await expect(details.getByText('Created manually', { exact: true })).toBeVisible();
+  await page.goto(inventoryPath);
+  await selectChannelFilter(false, 'Previously linked, now detached');
+  await expect(
+    inventory.getByText('Previously linked to a channel', { exact: true }),
+  ).toBeVisible();
+  expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
 });

@@ -11,6 +11,7 @@ use axum::{
 use layer2_core::StoreError;
 
 mod account_deletion;
+pub mod account_quota;
 pub mod admin;
 pub(crate) mod admission_problem;
 pub use account_deletion::{account_deletion_problem, account_deletion_router};
@@ -20,6 +21,7 @@ mod bot_setups;
 mod bots;
 pub mod legal_consent;
 pub mod privacy_export;
+pub mod repository_connection_facts;
 pub use bot_setups::bot_setup_router;
 pub use bots::bot_router;
 mod agent_access_requests;
@@ -50,7 +52,7 @@ mod agent_artifacts_tests;
 mod agent_channel_usage;
 pub(crate) mod sandbox_metrics;
 mod sandbox_usage;
-pub use sandbox_metrics::sandbox_metrics_router;
+pub use sandbox_metrics::{sandbox_metrics_router, UsageReportViewDisabled};
 pub use sandbox_usage::sandbox_usage_router;
 mod agent_provider_associations;
 pub use agent_provider_associations::agent_provider_associations_router;
@@ -66,6 +68,7 @@ mod agent_worktree_recovery;
 mod dependency_diagnostics;
 mod message_feedback;
 mod message_feedback_reasons;
+mod owner_agent_restart;
 mod suggestion_shapes;
 mod suggestions;
 pub use agent_channel_usage::agent_channel_usage_router;
@@ -75,9 +78,11 @@ mod agent_channel_usage_tests;
 mod agent_provenance;
 mod agent_provenance_inventory;
 pub use agent_provenance_inventory::agent_provenance_inventory_router;
+mod agent_original_request;
 #[cfg(test)]
 mod agent_provenance_inventory_tests;
 mod agent_reads;
+mod agent_reply_preview;
 pub(crate) mod agent_retained_output;
 mod agent_shared_shapes;
 mod agent_source;
@@ -85,6 +90,8 @@ pub use agent_provenance::agent_provenance_router;
 mod agent_history;
 mod agent_lifecycle;
 mod desktop_creation;
+pub mod retained_runtime_transition;
+pub mod runtime_canary;
 pub use desktop_creation::DesktopCreationScope;
 #[cfg(test)]
 mod agent_provenance_tests;
@@ -103,6 +110,7 @@ pub use desktop::{
 };
 mod documents;
 pub use documents::documents_router;
+pub mod create_refusal;
 mod embed;
 #[cfg(test)]
 mod embed_tests;
@@ -164,6 +172,7 @@ mod gateway_interactions;
 mod gateway_records;
 pub use gateway_connections::gateway_connection_record_router;
 pub use gateway_interactions::gateway_interaction_router;
+pub mod creation_outcomes;
 #[cfg(test)]
 mod gateway_records_tests;
 mod hierarchy_shared_shapes;
@@ -176,6 +185,7 @@ pub(crate) mod instances_problem;
 mod instances_tests;
 mod launch_events;
 mod launch_quota;
+mod launch_subject;
 mod launches;
 mod public_names;
 mod sandbox_always_on;
@@ -207,7 +217,7 @@ pub use agent_lifecycle::{
     AgentLifecycleOperationReadError, AgentLifecycleOperationReader, AgentLifecycleOperationView,
     AgentLifecyclePermissions, AgentLifecycleProfile, AgentLifecycleProvisioner,
     AgentLifecycleProvisioningError, AgentLifecycleRepository, AgentLifecycleSkill,
-    AgentLifecycleTitleMode,
+    AgentLifecycleTitleMode, GitHubRepositoryNeed, RepositoryAccessRefusal, RepositoryScopeRepair,
 };
 pub use agent_source::agent_source_router;
 pub use agents::{
@@ -470,5 +480,5 @@ mod tests;
 pub mod event_workers;
 pub use agent_models::{
     agent_models_router, AgentModelCatalog, AgentModelCatalogError, AgentModelRuntimeSupport,
-    AgentModelView, AgentModelsView,
+    AgentModelView, AgentModelsView, CatalogueSnapshot, ModelRuntimeStatus,
 };

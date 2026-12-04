@@ -1,4 +1,4 @@
-use super::agent_work_identity::immutable_agent_fields_changed;
+use super::agent_work_identity::{immutable_agent_fields_changed, validate_agent_delta};
 use crate::sandbox::{
     Agent, AgentStatus, AgentStopReason, AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep,
     Worktree,
@@ -12,6 +12,9 @@ use super::agent_work_transition_validation::{
     classify_publication, validate_position, PublicationKind,
 };
 use super::agent_worktree_validation::validate_worktree_delta;
+use super::retired_cleanup::{
+    retired_sandbox_cleanup_is_absent, validate_retired_initial_worktree_cleanup,
+};
 use super::{agent_work_prepared_pair::paired_intent, AgentWorkMutation, SandboxStoreError};
 
 /// Stores must read and write-fence both parents in the same transaction as this publication.
@@ -76,32 +79,11 @@ pub fn validate_agent_work_mutation_with_sandbox(
         actual_last_seq,
         mutation,
         retiring_sandbox_process_is_absent(current, sandbox)
-            || retired_sandbox_cleanup_is_absent(current, sandbox),
+            || missing_runtime_stop_is_eligible(current, sandbox)
+            || retired_sandbox_cleanup_is_absent(current, sandbox)
+            || validate_retired_initial_worktree_cleanup(current, current_worktree, sandbox)
+                .is_ok(),
     )
-}
-
-/// Completed retirement has removed the entire runtime, not just an Agent process.
-/// A stopped Agent may retain its interrupted turn as history; it cannot execute again.
-pub fn retired_sandbox_cleanup_is_absent(agent: &Agent, sandbox: &Sandbox) -> bool {
-    matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed)
-        && matches!(
-            agent.work.step,
-            AgentWorkStep::EnsureProcessClosed
-                | AgentWorkStep::RemoveHome
-                | AgentWorkStep::RemoveWorktree
-        )
-        && agent.work.cleanup_debt.is_empty()
-        && agent.conversation.queued_messages.is_empty()
-        && agent.sandbox_id == sandbox.id
-        && agent.owner == sandbox.owner
-        && sandbox.status == SandboxStatus::Retired
-        && sandbox.retired_at.is_some()
-        && sandbox.runtime.is_none()
-        && sandbox.lifecycle.suspended_runtime.is_none()
-        && sandbox.lifecycle.runtime_provision.is_none()
-        && sandbox.lifecycle.operation.is_none()
-        && sandbox.lifecycle.checkpoint_capture.is_none()
-        && sandbox.validate().is_ok()
 }
 
 /// A retired-runtime close is not a runtime request receipt or a completed turn.
@@ -159,6 +141,10 @@ pub fn retiring_sandbox_process_is_absent(agent: &Agent, sandbox: &Sandbox) -> b
                 }))
 }
 
+pub use super::missing_runtime_stop::{
+    missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
+};
+
 fn validate_mutation(
     current: &Agent,
     current_worktree: &Worktree,
@@ -167,6 +153,44 @@ fn validate_mutation(
     retired_process_absent: bool,
 ) -> Result<(), SandboxStoreError> {
     validate_common(current, current_worktree, actual_last_seq, mutation)?;
+    if current.work.step == AgentWorkStep::FenceInteraction
+        && mutation.agent.work.step == AgentWorkStep::PublishStopped
+    {
+        validate_position(current, current_worktree, retired_process_absent)?;
+        validate_histories(current, &mutation.agent, &mutation.appended_at)?;
+        let mut expected = current.clone();
+        expected
+            .complete_confirmed_initial_open_close(
+                &mutation.holder,
+                mutation.fence,
+                mutation.appended_at.clone(),
+            )
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        if mutation.agent != expected
+            || mutation.worktree.is_some()
+            || mutation.sandbox_event.is_some()
+            || !matches!(
+                mutation.agent_logs.as_slice(),
+                [
+                    crate::sandbox::AgentLogKind::WorkStepCompleted {
+                        step: AgentWorkStep::FenceInteraction
+                    },
+                    crate::sandbox::AgentLogKind::WorkStepCompleted {
+                        step: AgentWorkStep::CloseProcess
+                    },
+                ]
+            )
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        return Ok(());
+    }
+    if current.work.step == AgentWorkStep::RestartConversation
+        && mutation.agent.status == AgentStatus::Ready
+    {
+        return super::agent_restart_ready::validate(current, current_worktree, mutation);
+    }
+
     if let Some(result) =
         super::agent_log_capacity::validate_failure(current, current_worktree, mutation)
     {
@@ -182,7 +206,7 @@ fn validate_mutation(
     if current.work.live_skills != mutation.agent.work.live_skills {
         return Err(SandboxStoreError::Conflict);
     }
-    validate_position(current, current_worktree)?;
+    validate_position(current, current_worktree, retired_process_absent)?;
     validate_histories(current, &mutation.agent, &mutation.appended_at)?;
     let kind = classify_publication(current, &mutation.agent)?;
     validate_work_delta(
@@ -410,83 +434,6 @@ fn advance_ready_at(
         }
         (_, _, Some(_)) => Err(SandboxStoreError::Conflict),
         _ => Ok(mutation.appended_at.clone()),
-    }
-}
-
-fn validate_agent_delta(
-    current: &Agent,
-    next: &Agent,
-    mutation: &AgentWorkMutation,
-    kind: PublicationKind,
-) -> Result<(), SandboxStoreError> {
-    let identity_changed = current.conversation.conversation_id
-        != next.conversation.conversation_id
-        || current.conversation.runtime_generation != next.conversation.runtime_generation;
-    let opened = kind == PublicationKind::Advance
-        && current.work.step == AgentWorkStep::OpenConversation
-        && current.conversation.conversation_id.is_none()
-        && current.conversation.runtime_generation.is_none()
-        && next.conversation.conversation_id.is_some()
-        && next.conversation.runtime_generation == Some(1);
-    let conversation_unchanged =
-        super::agent_work_identity::first_message_matches(current, next, mutation, kind)?
-            && current.conversation.active_turn == next.conversation.active_turn
-            && current.conversation.operation == next.conversation.operation
-            && current.conversation.queued_messages == next.conversation.queued_messages
-            && (!identity_changed || opened);
-    if !conversation_unchanged {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let unchanged = current.status == next.status
-        && current.failure == next.failure
-        && current.ready_at == next.ready_at
-        && current.stopped_at == next.stopped_at
-        && current.requested_stop_reason == next.requested_stop_reason
-        && current.stop_reason == next.stop_reason
-        && current.deleted_at == next.deleted_at;
-    let exact = match kind {
-        PublicationKind::Intent
-        | PublicationKind::StartupNotice
-        | PublicationKind::Retry
-        | PublicationKind::Advance => unchanged,
-        PublicationKind::Ready => {
-            current.failure == next.failure
-                && next.ready_at.as_deref() == Some(&mutation.appended_at)
-                && current.stopped_at == next.stopped_at
-                && current.requested_stop_reason == next.requested_stop_reason
-                && current.stop_reason == next.stop_reason
-                && current.deleted_at == next.deleted_at
-        }
-        PublicationKind::StartupFailure => {
-            current.failure.is_none()
-                && next.failure.is_some()
-                && current.ready_at == next.ready_at
-                && current.stopped_at == next.stopped_at
-                && current.requested_stop_reason == next.requested_stop_reason
-                && current.stop_reason == next.stop_reason
-                && current.deleted_at == next.deleted_at
-        }
-        PublicationKind::Stop => {
-            current.failure == next.failure
-                && current.ready_at == next.ready_at
-                && next.stopped_at.as_deref() == Some(&mutation.appended_at)
-                && next.requested_stop_reason.is_none()
-                && next.stop_reason.as_ref() == current.requested_stop_reason.as_ref()
-                && current.deleted_at == next.deleted_at
-        }
-        PublicationKind::Delete => {
-            current.failure == next.failure
-                && current.ready_at == next.ready_at
-                && current.stopped_at == next.stopped_at
-                && current.requested_stop_reason == next.requested_stop_reason
-                && current.stop_reason == next.stop_reason
-                && next.deleted_at.as_deref() == Some(&mutation.appended_at)
-        }
-    };
-    if exact {
-        Ok(())
-    } else {
-        Err(SandboxStoreError::Conflict)
     }
 }
 

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createProcessFixture } from "./p1-browser-process-fixture.mjs";
+import "./p1-browser-workflow-cases.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile, cp, symlink, rm, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,9 +21,11 @@ import {
 } from "./p1-browser-ci.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const require = createRequire(new URL("../../web/package.json", import.meta.url));
-const yaml = require("js-yaml");
-const workflow = yaml.load(await readFile(new URL("../workflows/ci-web.yml", import.meta.url), "utf8"));
+test("the guarded shell suite includes Agent status copy cases", async () => {
+  const shell = await readFile(join(root, "web/e2e/shell-layout.check.ts"), "utf8");
+  assert.match(shell, /^import '\.\/agent-status-copy\.cases';$/m);
+});
+
 const env = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => !/^(CMA_|PW_|PLAYWRIGHT_|NODE_OPTIONS|RUNNER_TEMP)/.test(key)),
 );
@@ -35,7 +37,6 @@ const options = {
   origin: "http://127.0.0.1:4311",
   output: "/synthetic/output",
   setup: "/synthetic/setup.mjs",
-  p7: true,
   server: "/synthetic/server.mjs",
 };
 const original = () => ({
@@ -47,12 +48,12 @@ const original = () => ({
     "design-correction.check.ts",
     "task-home-states.check.ts",
     "theme-palette.check.ts",
+    "sign-in-landing-focus.check.ts",
     "future.check.ts",
   ],
   webServer: {
     command: "npm run dev -- --host 127.0.0.1 --port 4644 --strictPort",
     reuseExistingServer: false,
-    env: { VITE_HOME_TOPOGRAPHIC_FLOW_ENABLED: "true" },
   },
 });
 
@@ -82,14 +83,18 @@ test("wrapper preserves full design, future registrations, projects, timeouts an
   const palette = configure(original(), { ...options, suite: "palette" });
   // The design config is split, never narrowed: the remainder keeps future
   // registrations and together the suites run every configured entry once.
-  assert.deepEqual(config.testMatch, ["design-correction.check.ts", "task-home-states.check.ts", "future.check.ts"]);
+  assert.deepEqual(config.testMatch, [
+    "design-correction.check.ts",
+    "task-home-states.check.ts",
+    "sign-in-landing-focus.check.ts",
+    "future.check.ts",
+  ]);
   assert.deepEqual(palette.testMatch, ["theme-palette.check.ts"]);
   assert.deepEqual([...config.testMatch, ...palette.testMatch].sort(), [...input.testMatch].sort());
   assert.equal(palette.webServer.cwd, options.web);
   assert.equal(palette.globalSetup, options.setup);
   assert.deepEqual(config.projects, input.projects);
   assert.equal(config.timeout, input.timeout);
-  assert.equal(config.webServer.env.VITE_HOME_TOPOGRAPHIC_FLOW_ENABLED, "true");
   assert.equal(config.webServer.cwd, options.web);
   assert.match(config.webServer.command, /server.mjs/);
   assert.deepEqual(JSON.parse(config.webServer.env.CMA_P1_DEV_ARGS), [
@@ -123,7 +128,6 @@ test("configuration mutations cannot remove coverage or reuse a server", () => {
     (c) => (c.forbidOnly = false),
     (c) => (c.webServer.reuseExistingServer = true),
     (c) => (c.webServer.command = c.webServer.command.replace("--strictPort", "")),
-    (c) => (c.webServer.env = {}),
     ...["grep", "grepInvert", "shard", "testIgnore", "globalSetup", "globalTeardown"].map(
       (key) => (c) => (c[key] = "override"),
     ),
@@ -139,7 +143,12 @@ test("configuration mutations cannot remove coverage or reuse a server", () => {
       assert.throws(() => configure(input, { ...options, suite }));
     }
   }
-  for (const entry of ["design-correction.check.ts", "task-home-states.check.ts", "theme-palette.check.ts"])
+  for (const entry of [
+    "design-correction.check.ts",
+    "task-home-states.check.ts",
+    "theme-palette.check.ts",
+    "sign-in-landing-focus.check.ts",
+  ])
     for (const suite of ["design", "palette"]) {
       const input = original();
       input.testMatch = input.testMatch.filter((match) => match !== entry);
@@ -213,54 +222,6 @@ test("only exactly discovered and successfully executed cases qualify", () => {
   }
 });
 
-function verifyWorkflow(job) {
-  assert.equal(job.defaults.run["working-directory"], "web");
-  assert.equal(job["continue-on-error"], undefined);
-  const steps = job.steps;
-  const mechanics = steps.filter((step) => step.name === "Design, shell and auth gate mechanics");
-  assert.equal(mechanics.length, 1);
-  assert.equal(mechanics[0].run, "node --test ../.github/scripts/p1-browser-ci.test.mjs");
-  // Every suite needs its own bounded step; a split suite cannot silently stop running.
-  for (const suite of Object.keys(suites)) {
-    const selected = steps.filter((step) => step.id === `p1_${suite}`);
-    assert.equal(selected.length, 1);
-    const step = selected[0];
-    assert.equal(step.run, `node ../.github/scripts/p1-browser-ci.mjs ${suite}`);
-    assert.ok(steps.indexOf(mechanics[0]) < steps.indexOf(step));
-    assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "agent_v2"));
-    assert.ok(steps.indexOf(step) > steps.findIndex((s) => s.name === "New agent request failure evidence"));
-    for (const checked of [step, mechanics[0]]) {
-      for (const key of ["if", "continue-on-error", "env", "working-directory"])
-        assert.equal(checked[key], undefined);
-      assert.ok(checked["timeout-minutes"] > 0 && checked["timeout-minutes"] <= 10);
-    }
-    const artifact = steps[steps.indexOf(step) + 1];
-    assert.equal(artifact.if, `failure() && steps.p1_${suite}.outcome == 'failure'`);
-    assert.equal(artifact.uses, "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02");
-    assert.equal(artifact.with.path, "${{ runner.temp }}/cma-p1-browser/" + suite);
-    assert.equal(artifact.with["if-no-files-found"], "error");
-    assert.equal(artifact.with["retention-days"], 1);
-  }
-}
-test("workflow executes the guard and all suites, fails closed and uploads matching evidence", () => {
-  verifyWorkflow(workflow.jobs.web);
-  for (const mutate of [
-    (j) => (j.steps = j.steps.filter((s) => s.id !== "p1_shell")),
-    (j) => (j.steps = j.steps.filter((s) => s.id !== "p1_palette")),
-    (j) => (j.steps.find((s) => s.id === "p1_palette").run = "node ../.github/scripts/p1-browser-ci.mjs design"),
-    (j) => (j.steps.find((s) => s.name === "Design, shell and auth gate mechanics").run = "true"),
-    (j) => (j.steps.find((s) => s.id === "p1_design").run += " --list"),
-    (j) => (j.steps.find((s) => s.id === "p1_design")["continue-on-error"] = true),
-    (j) => (j.steps.find((s) => s.id === "p1_design").if = "false"),
-    (j) => (j.steps.find((s) => s.name === "Design browser failure evidence").with.path = "wrong"),
-    (j) => delete j.steps.find((s) => s.name === "Design browser failure evidence").with["if-no-files-found"],
-  ]) {
-    const job = structuredClone(workflow.jobs.web);
-    mutate(job);
-    assert.throws(() => verifyWorkflow(job));
-  }
-});
-
 async function temporary(t) {
   const directory = await mkdtemp(join(tmpdir(), "cma-p1-control-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -285,7 +246,7 @@ const exists = (path) =>
 async function closed(port) {
   await assert.rejects(fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(1000) }));
 }
-test("dev identity rejects a wrong checkout, HTML fallback and missing enabled flag", async (t) => {
+test("dev identity rejects a wrong checkout and HTML fallback", async (t) => {
   let mode = "valid";
   const server = createServer((req, res) => {
     res.end(
@@ -296,15 +257,14 @@ test("dev identity rejects a wrong checkout, HTML fallback and missing enabled f
           : req.url === "/@vite/env"
             ? JSON.stringify({ __CHRONO_BUILD_SHA__: mode === "stale" ? "old" : "checkout" }, null, 2)
             : JSON.stringify({
-                VITE_HOME_TOPOGRAPHIC_FLOW_ENABLED: mode === "off" ? "false" : "true",
               }),
     );
   });
   const port = await listen(server);
   t.after(() => new Promise((done) => server.close(done)));
-  await verifyDevIdentity(`http://127.0.0.1:${port}`, "checkout", true);
-  for (mode of ["stale", "html", "off"])
-    await assert.rejects(verifyDevIdentity(`http://127.0.0.1:${port}`, "checkout", true));
+  await verifyDevIdentity(`http://127.0.0.1:${port}`, "checkout");
+  for (mode of ["stale", "html"])
+    await assert.rejects(verifyDevIdentity(`http://127.0.0.1:${port}`, "checkout"));
 });
 
 async function fixture(t, body) {
@@ -333,7 +293,7 @@ async function fixture(t, body) {
     join(web, "vite.config.mjs"),
     "export default {define:{__CHRONO_BUILD_SHA__:JSON.stringify(process.env.CHRONO_BUILD_SHA)}};",
   );
-  const design = ["design-correction", "task-home-states", "theme-palette"];
+  const design = ["design-correction", "task-home-states", "theme-palette", "sign-in-landing-focus"];
   for (const name of design) await cp(join(web, "e2e/shell-layout.check.ts"), join(web, `e2e/${name}.check.ts`));
   await writeFile(
     join(web, "e2e/design-correction.config.ts"),
@@ -436,8 +396,7 @@ for (const suite of ["shell", "design", "palette"])
     const receipt = await runSuite(suite, f);
     assert.equal(receipt.status, "passed");
     assert.equal(receipt.revision, f.revision);
-    // The synthetic design config has three entries; the split runs two and one.
-    assert.equal(receipt.cases.length, { shell: 1, design: 2, palette: 1 }[suite]);
+    assert.equal(receipt.cases.length, { shell: 1, design: 3, palette: 1 }[suite]);
     assert.equal(receipt.productionPreviewClosed, suite === "shell");
     await closed(receipt.port);
     await assert.rejects(runSuite(suite, f), /EEXIST/);

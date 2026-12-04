@@ -117,21 +117,24 @@ async fn final_sample_includes_completed_and_cancelled_worker_drain_reads() {
             let signal = shutdown.subscribe();
             let shared = counters();
             let (started, ready) = tokio::sync::oneshot::channel();
-            shutdown.push(tokio::spawn(TEST_COUNTERS.scope(shared, async move {
-                let mut read = Read::find("agents");
-                read.document(137);
-                started.send(()).unwrap();
-                crate::shutdown::signalled(signal).await;
-                // The periodic exporter exits before this worker releases its
-                // guard, just as it does when an in-flight read is draining.
-                timer.await.unwrap();
-                if completes {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    read.complete();
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            })));
+            shutdown.push(
+                "fixture",
+                tokio::spawn(TEST_COUNTERS.scope(shared, async move {
+                    let mut read = Read::find("agents");
+                    read.document(137);
+                    started.send(()).unwrap();
+                    crate::shutdown::signalled(signal).await;
+                    // The periodic exporter exits before this worker releases its
+                    // guard, just as it does when an in-flight read is draining.
+                    timer.await.unwrap();
+                    if completes {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        read.complete();
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                })),
+            );
             ready.await.unwrap();
             assert_eq!(snapshot("agents"), [0; 4]);
             let aborted = shutdown.drain().with_subscriber(subscriber).await;

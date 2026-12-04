@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
@@ -21,7 +22,7 @@ it('offers only dropdown filters, preserves Custom validation and clears to defa
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Usage time range' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Custom (up to 30 days)' }));
+  await userEvent.click(screen.getByRole('option', { name: 'Custom (up to 30 days)' }));
   fireEvent.change(screen.getByLabelText('Usage range from'), {
     target: { value: '2020-01-01T00:00' },
   });
@@ -104,4 +105,22 @@ it('narrows Sandbox discovery by the draft owner and applies one report while th
   });
   expect(api.create).toHaveBeenCalledTimes(2);
   expect(api.create.mock.calls[0]![0].filters).not.toHaveProperty('owner');
+});
+
+it.each([' Live', 'Live '])('finds a status with surrounding whitespace %j', async (search) => {
+  const actor = userEvent.setup();
+  const apply = vi.fn();
+  render(
+    <OpsMetricFilters
+      api={metricsClient(true)}
+      selection={defaultSelection}
+      active
+      onApply={apply}
+    />,
+  );
+  await actor.click(screen.getByRole('button', { name: 'Usage Sandbox status' }));
+  await actor.type(screen.getByRole('textbox', { name: 'Search usage sandbox status' }), search);
+  await actor.click(screen.getByRole('option', { name: 'Live' }));
+  await actor.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ status: 'active' }));
 });

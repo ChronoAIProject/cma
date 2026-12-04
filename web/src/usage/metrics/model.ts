@@ -5,9 +5,17 @@ import type {
   UsageMetricSort,
   UsageMetricStatus,
 } from '@cma/client';
+import type {
+  UsageInitialCreate,
+  UsageInitialData,
+  UsageInitialProjection,
+  UsageInitialReport,
+  UsageInitialView,
+  UsageInitialViewInput,
+} from '@cma/client';
 import { statusLabel } from '../../vocabulary/status';
 
-export type MetricsClient = Pick<
+type LegacyMetricsClient = Pick<
   Cma['usageMetrics'],
   | 'create'
   | 'report'
@@ -18,6 +26,18 @@ export type MetricsClient = Pick<
   | 'options'
   | 'ownerAllocations'
 >;
+type InitialMetricsClient = Partial<
+  Pick<Cma['usageMetrics'], 'createInitial' | 'initialReport' | 'latestInitial' | 'receipt'>
+>;
+export type MetricsClient = LegacyMetricsClient & InitialMetricsClient;
+export type {
+  UsageInitialCreate,
+  UsageInitialData,
+  UsageInitialProjection,
+  UsageInitialReport,
+  UsageInitialView,
+  UsageInitialViewInput,
+};
 export type Metric = 'cpu' | 'memory' | 'disk';
 export type Group = 'total' | 'owner' | 'sandbox';
 export type Range = '1h' | '24h' | '7d' | '30d' | 'custom';
@@ -98,7 +118,9 @@ export function metricQuery(
     to - from > 2592000 ||
     to > now / 1000
   ) {
-    throw new Error('Choose a valid range of up to 30 days, ending no later than now.');
+    throw new Error(
+      'From must be earlier than To. Choose a range of up to 30 days, ending no later than now.',
+    );
   }
   return {
     from,

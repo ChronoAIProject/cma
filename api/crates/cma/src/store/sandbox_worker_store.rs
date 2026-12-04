@@ -1,5 +1,6 @@
 //! Mongo work discovery, lease claims, and terminal sandbox purge.
 
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::store::{
     SandboxStore, SandboxStoreError, SandboxWorkerStore, MAX_PAGE_SIZE,
@@ -13,6 +14,7 @@ use super::sandbox_mongo::{
     DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::read_sandbox;
+use super::work_claim_authority::without_ledger_maintenance;
 
 #[async_trait::async_trait]
 impl SandboxWorkerStore for MongoSandboxStore {
@@ -32,6 +34,34 @@ impl SandboxWorkerStore for MongoSandboxStore {
         super::native_prepared::completed_installation_digest(self, sandbox).await
     }
 
+    async fn canary_runtime_image(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<Option<layer3_adapter::RuntimeImage>, SandboxStoreError> {
+        let database = self.client.database(&self.sandboxes.namespace().db);
+        super::agent_lifecycle_operations::canary_admission::runtime_image(&database, sandbox).await
+    }
+
+    async fn admitted_runtime_release(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<Option<layer3_adapter::ReleasedRuntime>, SandboxStoreError> {
+        let database = self.client.database(&self.sandboxes.namespace().db);
+        super::agent_lifecycle_operations::released::admitted_release(
+            &database,
+            self.released_lanes.as_ref(),
+            sandbox,
+        )
+        .await
+    }
+
+    async fn runtime_loss_image(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        super::sandbox_reconciliation::runtime_loss_image(self, sandbox).await
+    }
+
     async fn due_sandbox_work(
         &self,
         now: &str,
@@ -45,7 +75,7 @@ impl SandboxWorkerStore for MongoSandboxStore {
             .empty(
                 super::empty_discovery::Kind::Sandboxes,
                 &self.sandboxes,
-                doc! {"work_pending":true},
+                super::sandbox_quarantine::exclude(doc! {"work_pending":true}),
             )
             .await
         {
@@ -53,16 +83,18 @@ impl SandboxWorkerStore for MongoSandboxStore {
         }
         let mut cursor = self
             .sandboxes
-            .find(crate::store::work_schema::query(doc! {
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "work_pending": true,
-                "$nor": [{"record.lifecycle.retirement_archive.verified": {"$type":"null"}}],
-                "work_ready_at": { "$lte": now },
-                "$or": [
-                    { "work_lease_expires_at": Bson::Null },
-                    { "work_lease_expires_at": { "$lte": now } },
-                ],
-            }))
+            .find(crate::store::work_schema::query(
+                super::sandbox_quarantine::exclude(without_ledger_maintenance(doc! {
+                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                    "work_pending": true,
+                    "$nor": [{"record.lifecycle.retirement_archive.verified": {"$type":"null"}}],
+                    "work_ready_at": { "$lte": now },
+                    "$or": [
+                        { "work_lease_expires_at": Bson::Null },
+                        { "work_lease_expires_at": { "$lte": now } },
+                    ],
+                })),
+            ))
             .projection(doc! { "_id": 1 })
             .sort(doc! { "work_ready_at": 1, "_id": 1 })
             .limit(i64::from(limit))
@@ -93,9 +125,8 @@ impl SandboxWorkerStore for MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Sandbox>, SandboxStoreError> {
-        let acquisition = super::work_claim_authority::eligible(&lease_expires_at)?;
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let Some(mut sandbox) = self.get_sandbox(id).await? else {
+            let Some(mut sandbox) = self.ordinary_work_sandbox(id).await? else {
                 return Ok(None);
             };
             if !sandbox.work.is_due(&now)
@@ -104,14 +135,15 @@ impl SandboxWorkerStore for MongoSandboxStore {
             {
                 return Ok(None);
             }
-            if self.renewable_work {
-                sandbox.work.authority_protocol =
-                    Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
-            }
+            let expires_at =
+                sandbox
+                    .work
+                    .claim_expiry(self.renewable_work, &now, lease_expires_at.clone())?;
+            let acquisition = super::work_claim_authority::eligible(&expires_at)?;
             let expected = sandbox.revision;
             sandbox
                 .work
-                .claim(holder.to_string(), &now, lease_expires_at.clone())
+                .claim(holder.to_string(), &now, expires_at)
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             sandbox.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
             sandbox.updated_at = now.clone();
@@ -124,7 +156,7 @@ impl SandboxWorkerStore for MongoSandboxStore {
                         return Ok(Some(sandbox));
                     }
                     let stored = self
-                        .get_sandbox(id)
+                        .ordinary_work_sandbox(id)
                         .await?
                         .ok_or(SandboxStoreError::Conflict)?;
                     if stored
@@ -221,16 +253,16 @@ impl SandboxWorkerStore for MongoSandboxStore {
             match purge_in_transaction(self, id, expected_revision, &mut session).await {
                 Ok(()) => {}
                 Err(PurgeError::Conflict) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(SandboxStoreError::Conflict);
                 }
                 Err(PurgeError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     last_transient = Some(error.to_string());
                     continue;
                 }
                 Err(PurgeError::Driver(error)) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(SandboxStoreError::Unavailable(error.to_string()));
                 }
             }
@@ -258,6 +290,23 @@ impl SandboxWorkerStore for MongoSandboxStore {
     }
 }
 
+impl MongoSandboxStore {
+    async fn ordinary_work_sandbox(
+        &self,
+        id: &SandboxId,
+    ) -> Result<Option<layer2_core::sandbox::Sandbox>, SandboxStoreError> {
+        self.sandboxes
+            .find_one(super::sandbox_quarantine::exclude(
+                without_ledger_maintenance(doc! { "_id": id.as_str() }),
+            ))
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .as_ref()
+            .map(read_sandbox)
+            .transpose()
+    }
+}
+
 enum PurgeError {
     Conflict,
     Driver(mongodb::error::Error),
@@ -277,12 +326,14 @@ async fn purge_in_transaction(
         })?;
     let aggregate = store
         .sandboxes
-        .find_one(crate::store::work_schema::query(doc! {
-            "_id": id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "revision": signed(expected_revision, "sandbox purge revision")
-                .map_err(|_| PurgeError::Conflict)?,
-        }))
+        .find_one(crate::store::work_schema::query(
+            super::account_erasure::sandbox_claims::without_claim(doc! {
+                "_id": id.as_str(),
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "revision": signed(expected_revision, "sandbox purge revision")
+                    .map_err(|_| PurgeError::Conflict)?,
+            }),
+        ))
         .session(&mut *session)
         .await
         .map_err(PurgeError::Driver)?;
@@ -312,6 +363,14 @@ async fn purge_in_transaction(
         return Err(PurgeError::Conflict);
     }
     let sandbox = read_sandbox(&aggregate).map_err(|_| PurgeError::Conflict)?;
+    let agent_documents = super::turn_timeouts::purge::load_purgeable_agents(store, id, session)
+        .await
+        .map_err(|error| match error {
+            super::turn_timeouts::purge::PurgeAgentsError::Conflict => PurgeError::Conflict,
+            super::turn_timeouts::purge::PurgeAgentsError::Driver(error) => {
+                PurgeError::Driver(error)
+            }
+        })?;
     if sandbox.retirement_archive_pending()
         || sandbox.status != SandboxStatus::Retired
         || sandbox.runtime.is_some()
@@ -354,30 +413,21 @@ async fn purge_in_transaction(
         super::sandbox_events::TransactionEventError::Domain(_) => PurgeError::Conflict,
     })?;
 
-    let mut cursor = store
-        .agents
-        .find(doc! { "sandbox_id": id.as_str() })
-        .projection(doc! { "_id": 1, "title_effect_floor": 1, "title_effect_custody": 1 })
-        .session(&mut *session)
-        .await
-        .map_err(PurgeError::Driver)?;
-    let agent_documents = cursor
-        .stream(&mut *session)
-        .try_collect::<Vec<_>>()
-        .await
-        .map_err(PurgeError::Driver)?;
-    super::agent_title_effect::purge::require_finality(store, &agent_documents, session)
-        .await
-        .map_err(|error| match error {
-            super::agent_log_integrity::TransactionLogError::Driver(error) => {
-                PurgeError::Driver(error)
-            }
-            super::agent_log_integrity::TransactionLogError::Domain(_) => PurgeError::Conflict,
-        })?;
+    super::agent_title_effect::purge::require_finality(
+        store,
+        &agent_documents,
+        Some(&sandbox),
+        session,
+    )
+    .await
+    .map_err(|error| match error {
+        super::agent_log_integrity::TransactionLogError::Driver(error) => PurgeError::Driver(error),
+        super::agent_log_integrity::TransactionLogError::Domain(_) => PurgeError::Conflict,
+    })?;
     let agent_ids = agent_documents
         .iter()
-        .filter_map(|document| document.get_str("_id").ok())
-        .collect::<Vec<_>>();
+        .map(|document| document.get_str("_id").map_err(|_| PurgeError::Conflict))
+        .collect::<Result<Vec<_>, _>>()?;
     if !agent_ids.is_empty() {
         store
             .agent_log
@@ -392,10 +442,20 @@ async fn purge_in_transaction(
             .await
             .map_err(PurgeError::Driver)?;
     }
+    let deleted_agents = store
+        .agents
+        .delete_many(doc! { "sandbox_id": id.as_str(), "record.sandbox_id": id.as_str() })
+        .session(&mut *session)
+        .await
+        .map_err(PurgeError::Driver)?;
+    if deleted_agents.deleted_count
+        != u64::try_from(agent_documents.len()).map_err(|_| PurgeError::Conflict)?
+    {
+        return Err(PurgeError::Conflict);
+    }
     for collection in [
         &store.checkpoints,
         &store.sandbox_events,
-        &store.agents,
         &store.agent_reuse_bindings,
         &store.worktrees,
         &store.workspaces,
@@ -410,11 +470,11 @@ async fn purge_in_transaction(
         .sandboxes
         .delete_one(crate::store::work_schema::query(
             super::work_publication::sandbox(
-                doc! {
+                super::account_erasure::sandbox_claims::without_claim(doc! {
                     "_id": id.as_str(),
                     "revision": signed(expected_revision, "sandbox purge revision")
                         .map_err(|_| PurgeError::Conflict)?,
-                },
+                }),
                 id.as_str(),
             )
             .map_err(|_| PurgeError::Conflict)?,

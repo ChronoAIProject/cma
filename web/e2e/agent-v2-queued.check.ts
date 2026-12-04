@@ -2,6 +2,185 @@ import { test, expect } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
 
+import './agent-v2-queued-ack.cases';
+import './agent-v2-command-review.cases';
+
+test('LOCAL: a parked message still needs review after reload without replay or resubmission', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const commandReads: string[] = [];
+  const responseReads: string[] = [];
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route('**/api/v2/commands/cmd_1', (route) => {
+      commandReads.push(route.request().method());
+      return route.fulfill({
+        json: {
+          ...commandStatus(fixture.started),
+          observed_cursor: null,
+          delivery: 'dispatch_fenced',
+          review_required: true,
+        },
+      });
+    });
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith('/api/v2/responses/resp_1')) responseReads.push(pathname);
+    });
+
+    await page.goto('/agents/agt_contract');
+    const review = page
+      .getByRole('region', { name: 'Message status', exact: true })
+      .getByText('Needs review', { exact: true });
+    await expect(review).toHaveCount(0);
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill('An admitted message');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect(review).toBeVisible();
+    await expect(page.locator('[data-live-announcer] [aria-live="polite"]')).toContainText(
+      'Needs review',
+    );
+    expect(commandReads).toEqual(['GET']);
+
+    await page.reload();
+    await expect(review).toBeVisible();
+    expect(commandReads).toEqual(['GET', 'GET']);
+    expect(fixture.writes.map(({ path }) => path)).toEqual([
+      '/api/v2/agents/agt_contract/responses',
+    ]);
+    expect(fixture.receiptReads).toEqual([]);
+    expect(responseReads).toEqual([]);
+    expect(fixture.boundary.writes).toEqual([]);
+    expect(fixture.boundary.unexpected).toEqual([]);
+    expect(fixture.boundary.errors).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
+for (const theme of ['light', 'dark']) {
+  test(`LOCAL ${theme}: preserve a conflicting queued edit through reload and original-key recovery`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const fixture = new LocalAgentV2();
+    fixture.queued.enabled = true;
+    fixture.append(
+      { type: 'turn_started', turn_sequence: 1 },
+      { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+    );
+    const edits: { key: string | undefined; body: unknown }[] = [];
+    const text = 'Revised instruction\n保留原文';
+    let conflict = true;
+    try {
+      await fixture.route(page, baseURL!);
+      await page.route('**/responses/resp_1/queued-input', async (route) => {
+        const body = route.request().postDataJSON() as {
+          text: string;
+          source_command_id: string;
+          expected_command_revision: number;
+        };
+        edits.push({ key: route.request().headers()['idempotency-key'], body });
+        if (conflict)
+          return route.fulfill({
+            status: 409,
+            json: {
+              error: {
+                type: 'invalid_request_error',
+                code: 'queued_input_conflict',
+                message: 'The source command or current authority changed.',
+                param: null,
+              },
+            },
+          });
+        fixture.queued.admit(body.text);
+        fixture.queued.revision = body.expected_command_revision + 1;
+        await route.fulfill({
+          json: {
+            object: 'cma.response.queued_input',
+            edit: {
+              ...commandStatus(fixture.started, true),
+              turn_sequence: null,
+              observed_cursor: null,
+              delivery: null,
+            },
+            response: fixture.queued.items()[0]!.response,
+            target: {
+              response_id: 'resp_1',
+              source_command_id: body.source_command_id,
+              expected_command_revision: body.expected_command_revision,
+            },
+            command_revision: fixture.queued.revision,
+            text: body.text,
+          },
+        });
+      });
+      await page.goto('/agents/agt_contract');
+      const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+      await composer.fill('Original queued message');
+      await page.getByRole('button', { name: 'Queue message', exact: true }).click();
+      await composer.fill('Keep my separate draft');
+      await page.getByRole('button', { name: 'Edit queued message content' }).click();
+      await page.getByRole('textbox', { name: 'Queued message', exact: true }).fill(text);
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      const saved = page.getByRole('textbox', { name: 'Edit awaiting confirmation' });
+      await expect(saved).toHaveValue(text);
+      await page.reload();
+      await expect(saved).toHaveValue(text);
+      await expect(saved).toHaveAttribute('readonly', '');
+      await expect(composer).toHaveValue('Keep my separate draft');
+      await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
+      expect(edits).toHaveLength(1);
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await page.getByRole('button', { name: 'Copy edit', exact: true }).click();
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+      await page.evaluate(
+        (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
+        theme === 'dark',
+      );
+      for (const width of [1440, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        await saved.scrollIntoViewIfNeeded();
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+        ).toBe(true);
+        await page.screenshot({
+          path: info.outputPath(`pending-edit-${theme}-${width}.png`),
+          animations: 'disabled',
+        });
+      }
+      expect(edits).toHaveLength(1);
+      const recover = page.getByRole('button', { name: 'Recover request', exact: true });
+      await recover.click();
+      await expect.poll(() => edits.length).toBe(2);
+      await expect(saved).toHaveValue(text);
+      await expect(recover).toBeEnabled();
+      conflict = false;
+      await recover.click();
+      await expect(saved).toHaveCount(0);
+      expect(edits).toHaveLength(3);
+      expect(edits[0]!.body).toEqual({
+        source_command_id: 'cmd_1',
+        expected_command_revision: 7,
+        text,
+      });
+      expect(edits[0]!.key).toBeTruthy();
+      expect(edits[1]).toEqual(edits[0]);
+      expect(edits[2]).toEqual(edits[0]);
+      await expect(composer).toHaveValue('Keep my separate draft');
+      expect(fixture.writes).toHaveLength(1);
+      expect(fixture.boundary.writes).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+      expect(fixture.boundary.errors).toEqual([]);
+      expect(fixture.errors).toEqual([]);
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}
+
 for (const theme of ['light', 'dark']) {
   test(`LOCAL ${theme}: cancel a queued message and recover its exact lost receipt`, async ({
     page,
@@ -57,7 +236,7 @@ for (const theme of ['light', 'dark']) {
       const recover = page.getByRole('button', { name: 'Recover request', exact: true });
       await expect(recover).toBeEnabled();
       await expect(field).toHaveValue('Keep this editable draft');
-      await expect(page.getByRole('status').filter({ hasText: /^Thinking$/ })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: /^Working$/ })).toBeVisible();
       fixture.queued.conflict = true;
       await page.reload();
       await expect(recover).toBeEnabled();
@@ -72,7 +251,7 @@ for (const theme of ['light', 'dark']) {
         page.getByRole('article', { name: 'Queued message 1', exact: true }),
       ).toHaveCount(0);
       await expect(recover).toHaveCount(0);
-      await expect(page.getByRole('status').filter({ hasText: /^Thinking$/ })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: /^Working$/ })).toBeVisible();
       const writes = fixture.writes.filter((write) => write.path.endsWith('/queued-cancellation'));
       expect(writes).toHaveLength(3);
       expect(writes[1]).toEqual(writes[0]);

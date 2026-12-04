@@ -11,10 +11,13 @@ export default defineConfig({
   testDir: '.',
   testMatch: [
     'credential-setup.check.ts',
+    'public-entry-consent.check.ts',
     'public-entry-lifecycle.check.ts',
     'public-entry-reload.check.ts',
     'public-entry-multiroute.check.ts',
     'public-entry-wire.check.ts',
+    'public-entry-popup.check.ts',
+    'public-entry-identity.check.ts',
   ],
   workers: 1,
   retries: 0,

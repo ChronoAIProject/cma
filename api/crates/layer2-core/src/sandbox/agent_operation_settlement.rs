@@ -30,6 +30,23 @@ impl AgentOperationService {
         &self,
         prepared: PreparedAgentOperation,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
+        let trace_configuration = |stage: &'static str| {
+            if matches!(
+                prepared.input,
+                layer3_adapter::ConversationInput::Configure { .. }
+            ) {
+                use sha2::{Digest, Sha256};
+                tracing::debug!(
+                    target: "layer2_core::sandbox::settings_dispatch",
+                    parent: None,
+                    agent_sha256 = %format_args!("{:x}", Sha256::digest(prepared.target.agent_id.as_str())),
+                    sequence = prepared.operation_sequence,
+                    stage,
+                    "agent configuration dispatch"
+                );
+            }
+        };
+        trace_configuration("started");
         let classification = match self.runtimes.resolve(&prepared.target).await {
             Ok(connection) => match connection
                 .capabilities
@@ -124,13 +141,34 @@ impl AgentOperationService {
                         }
                     }
                 }
-                Err(capability) => SendClassification::PreWrite(format!(
-                    "runtime capability changed before dispatch: {capability:?}"
-                )),
+                Err(capability) => {
+                    self.classify_runtime_refusal(format!(
+                        "runtime capability changed before dispatch: {capability:?}"
+                    ))
+                    .await
+                }
             },
-            Err(error) => SendClassification::PreWrite(error.to_string()),
+            Err(error) => self.classify_runtime_refusal(error.to_string()).await,
         };
+        if matches!(classification, SendClassification::Confirmed) {
+            trace_configuration("confirmed");
+        }
         self.settle_operation(prepared, classification).await
+    }
+
+    async fn classify_runtime_refusal(&self, detail: String) -> SendClassification {
+        if self.funded_message.is_none() {
+            return SendClassification::PreWrite(detail);
+        }
+        match self.resolve_failed_funded_send(detail).await {
+            ConversationSendOutcome::WriteConfirmed => SendClassification::Confirmed,
+            ConversationSendOutcome::PreWriteFailure(error) => {
+                SendClassification::PreWrite(error.to_string())
+            }
+            ConversationSendOutcome::Ambiguous(error) => {
+                SendClassification::Ambiguous(error.to_string())
+            }
+        }
     }
 
     async fn settle_operation(

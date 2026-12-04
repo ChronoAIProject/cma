@@ -135,7 +135,10 @@ async fn suspension_retry_revalidates_spec_before_observing_original_pod_absence
         );
         let result = reads.client.wait_suspended(&handle, &desired).await;
         if changed {
-            assert!(matches!(result, Err(AdapterError::Rejected(_))));
+            assert!(matches!(
+                result,
+                Err(AdapterError::AdmittedSandboxSpecDrift)
+            ));
             assert_eq!(reads.order(), ["sandbox", "pods", "sandbox"]);
         } else {
             result.unwrap();
@@ -149,9 +152,12 @@ async fn deletion_retry_requires_complete_fresh_absence_after_a_lingering_origin
     for partial in [false, true] {
         let (handle, _, pods) = pod_read_tests::ready();
         let mut absent_pods = list("PodList");
+        let mut pod_reads = vec![(200, pods)];
         if partial {
             absent_pods["metadata"]["continue"] = json!("another-page");
+            pod_reads.push((200, absent_pods.clone()));
         }
+        pod_reads.push((200, absent_pods));
         let reads = Observations::new(
             vec![
                 (404, missing()),
@@ -159,17 +165,52 @@ async fn deletion_retry_requires_complete_fresh_absence_after_a_lingering_origin
                 (200, list("SandboxList")),
                 (200, list("SandboxList")),
             ],
-            vec![(200, pods), (200, absent_pods)],
+            pod_reads,
         );
         let result = reads.client.delete(&handle).await;
+        let mut expected = vec!["sandbox", "pvc", "sandbox", "pods", "sandbox", "pods"];
         if partial {
             assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+            expected.push("pods");
+            assert!(reads.calls.lock().unwrap()[6]
+                .query()
+                .unwrap()
+                .contains("continue=another-page"));
         } else {
             result.unwrap();
         }
+        assert_eq!(reads.order(), expected);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn wait_ready_fails_fast_on_terminal_container_waiting_reasons() {
+    for reason in [
+        "CrashLoopBackOff",
+        "ImagePullBackOff",
+        "ErrImagePull",
+        "CreateContainerConfigError",
+        "InvalidImageName",
+    ] {
+        let (handle, mut object, mut pods) = pod_read_tests::ready();
+        object["status"]["conditions"][0]["status"] = json!("False");
+        pods["items"][0]["status"]["conditions"][0]["status"] = json!("False");
+        pods["items"][0]["status"]["containerStatuses"][0]["ready"] = json!(false);
+        pods["items"][0]["status"]["containerStatuses"][0]["state"] =
+            json!({"waiting": {"reason": reason}});
+        let reads = Observations::new(vec![(200, object)], vec![(200, pods)]);
+        let started = tokio::time::Instant::now();
+        let error = reads
+            .client
+            .wait_ready(&handle, Duration::from_secs(180))
+            .await
+            .unwrap_err();
         assert_eq!(
-            reads.order(),
-            ["sandbox", "pvc", "sandbox", "pods", "sandbox", "pods"]
+            error,
+            AdapterError::Unavailable(format!("Sandbox runtime container is stuck in {reason}")),
+            "{reason}"
         );
+        assert_eq!(started.elapsed(), Duration::ZERO, "{reason}");
+        assert_eq!(reads.calls.lock().unwrap().len(), 2, "{reason}");
     }
 }

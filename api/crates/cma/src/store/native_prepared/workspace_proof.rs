@@ -7,7 +7,7 @@ use layer3_adapter::{
 use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
-const FIELD: &str = "workspace_completion_v1";
+pub(super) const FIELD: &str = "workspace_completion_v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

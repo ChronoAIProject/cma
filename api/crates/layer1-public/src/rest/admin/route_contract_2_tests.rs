@@ -141,6 +141,70 @@ async fn runtime_inventory_and_activity_each_require_their_exact_capability() {
 }
 
 #[tokio::test]
+async fn activity_actor_references_survive_view_changes_and_name_resolution_failures() {
+    let fixture = fixture(true);
+    let mut expected = std::collections::BTreeMap::new();
+    for subject in [
+        Some("operator-a"),
+        Some("unknown-directory-subject"),
+        Some("fixture-service-principal"),
+        None,
+    ] {
+        let mut record = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded);
+        record.actor = subject.map(SubjectId::new);
+        expected.insert(record.id.0.clone(), subject);
+        fixture.activity.append(&record).await.unwrap();
+    }
+
+    let mut references = std::collections::BTreeMap::new();
+    for query in ["", "?view=summary"] {
+        let response = send(
+            &fixture.app,
+            Method::GET,
+            &format!("/api/v1/admin/activity{query}"),
+            None,
+            [Capability::ReadActivityLog],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response_json(response).await;
+        let rows = body["items"].as_array().unwrap();
+        assert_eq!(rows.len(), expected.len());
+        for row in rows {
+            let id = row["id"].as_str().unwrap();
+            match expected[id] {
+                Some(subject) => {
+                    let reference = row["actor_reference"].as_str().unwrap();
+                    assert!(reference.starts_with("actor-"));
+                    assert_eq!(reference.len(), 22);
+                    assert!(!reference.contains(subject));
+                    match references.insert(id.to_owned(), reference.to_owned()) {
+                        Some(previous) => assert_eq!(previous, reference),
+                        None => assert!(query.is_empty()),
+                    }
+                    if subject == "operator-a" {
+                        assert_eq!(row["actor_name"], "Morgan Park");
+                    } else {
+                        assert!(row["actor_name"].is_null());
+                    }
+                }
+                None => {
+                    assert!(row["actor"].is_null());
+                    assert!(row.get("actor_reference").is_none());
+                }
+            }
+        }
+    }
+    assert_eq!(
+        references
+            .values()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        3
+    );
+}
+
+#[tokio::test]
 async fn activity_summary_is_explicit_preserves_full_records_and_refuses_bad_queries() {
     let available = fixture(true);
     let mut row = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded)
@@ -159,7 +223,9 @@ async fn activity_summary_is_explicit_preserves_full_records_and_refuses_bad_que
         .await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = response_json(response).await;
+        assert!(body.get("coverage").is_none());
         assert_eq!(body["items"][0]["actor_name"], "Morgan Park");
+        assert!(body["items"][0].get("recorded_at").is_none());
         assert_eq!(body["items"][0].get("detail").is_none(), summary);
         if !summary {
             assert_eq!(
@@ -194,4 +260,90 @@ async fn activity_summary_is_explicit_preserves_full_records_and_refuses_bad_que
         .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{suffix}");
     }
+}
+
+#[tokio::test]
+async fn activity_coverage_is_policy_only_and_requires_activity_permission() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let fixture = fixture(false);
+    fixture.names.reads_unavailable.store(true, Relaxed);
+    fixture.activity.retention_days.store(14, Relaxed);
+    let row = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded)
+        .by(SubjectId::new("operator-a"));
+    fixture.activity.append(&row).await.unwrap();
+    for view in ["", "view=summary&"] {
+        let path = format!("/api/v1/admin/activity?{view}recorded_from=2020-01-01T00%3A00%3A00Z");
+        let denied = send(
+            &fixture.app,
+            Method::GET,
+            &path,
+            None,
+            [Capability::ReadUserDirectory],
+        )
+        .await;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(denied).await.get("coverage").is_none());
+        let response = send(
+            &fixture.app,
+            Method::GET,
+            &path,
+            None,
+            [Capability::ReadActivityLog],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let body = response_json(response).await;
+        assert_eq!(body["items"][0]["id"], row.id.0);
+        assert!(body["items"][0]["actor_name"].is_null());
+        let coverage = &body["coverage"];
+        assert_eq!(coverage["status"], "unknown");
+        assert_eq!(coverage["scope"], "request_audit");
+        assert_eq!(coverage["retention_days"], 14);
+        assert_eq!(coverage["effective_retention_verified"], false);
+        assert_eq!(
+            coverage["gaps"],
+            json!(["legacy_unknown", "retention_boundary"])
+        );
+        assert!(coverage["policy_retained_from"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z'));
+    }
+}
+
+#[tokio::test]
+async fn activity_audit_filter_keeps_security_events_and_requires_read_authority() {
+    let fixture = fixture(true);
+    for row in [
+        ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded),
+        ActivityRecord::new(
+            ActivityAction::Read,
+            ActivityOutcome::Refused("forbidden".into()),
+        ),
+        ActivityRecord::new(ActivityAction::Configure, ActivityOutcome::Succeeded),
+    ] {
+        fixture.activity.append(&row).await.unwrap();
+    }
+    let path = "/api/v1/admin/activity?view=summary&exclude_successful_reads=true";
+    let denied = send(&fixture.app, Method::GET, path, None, []).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let response = send(
+        &fixture.app,
+        Method::GET,
+        path,
+        None,
+        [Capability::ReadActivityLog],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response_json(response).await;
+    let items = body["items"].as_array().unwrap();
+    assert!(items.iter().any(|row| row["action"] == "configure"));
+    assert!(items
+        .iter()
+        .any(|row| row["outcome"]["status"] == "refused"));
+    assert!(items
+        .iter()
+        .all(|row| { row["action"] != "read" || row["outcome"]["status"] != "succeeded" }));
 }

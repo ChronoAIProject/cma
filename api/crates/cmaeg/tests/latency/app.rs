@@ -66,6 +66,7 @@ impl App {
     pub async fn with_console() -> Self {
         Self::build(true).await
     }
+    #[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
     async fn build(console: bool) -> Self {
         let restore_delay = std::env::var("CMAEG_LATENCY_RESTORE_DELAY_MS")
             .map(|value| value.parse::<u64>().unwrap())
@@ -158,7 +159,7 @@ impl App {
             native_lark_conversation_history: None,
             discord_conversation_history: None,
             complete_replies_enabled: false,
-            commonmark_relay_enabled: false,
+            commonmark_relay: Default::default(),
             whatsapp_templates_enabled: false,
             discord_interactions_enabled: false,
             native_discord_media_controls_enabled: false,
@@ -180,7 +181,6 @@ impl App {
             lark_effects: None,
             telegram_effects: None,
             native_media_enabled: false,
-            native_lark_outbound_media_enabled: false,
             native_lark_sticker_replies_enabled: false,
             native_lark_media_controls_enabled: false,
             native_lark_multi_image_controls_enabled: false,
@@ -190,7 +190,7 @@ impl App {
             native_telegram_structured_replies_enabled: false,
             native_whatsapp_structured_replies_enabled: false,
             native_telegram_albums_enabled: false,
-            native_lark_thread_start_enabled: false,
+            native_lark_thread_start_ready: false,
             native_whatsapp_outbound_media_enabled: false,
             whatsapp_reactions: None,
             native_whatsapp_templates_enabled: false,

@@ -28,6 +28,8 @@ pub struct SandboxRuntimeUpdateRequest {
     pub completed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<TypedFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_transition: Option<Box<super::RetainedRuntimeTransition>>,
 }
 
 impl SandboxRuntimeUpdateState {
@@ -62,7 +64,7 @@ impl Sandbox {
     }
 
     pub fn supports_retained_runtime_update(&self) -> bool {
-        self.profile.content.runtime_image.is_none()
+        self.has_managed_runtime_image()
             && self.lifecycle.home.as_ref().is_some_and(|home| {
                 !home.released
                     && home.native_pool.is_some()
@@ -71,6 +73,12 @@ impl Sandbox {
                         .is_some_and(|attachment| attachment.request.policy.is_native_vct())
             })
             && self.retained_runtime_binding().is_some()
+    }
+
+    /// Once a scoped startup policy has been applied, changing its image or
+    /// policy requires another scoped retained transition on the same home.
+    pub fn requires_retained_runtime_transition(&self) -> bool {
+        self.lifecycle.retained_startup_policy.is_some()
     }
 
     pub fn runtime_update_request(&self) -> Option<&SandboxRuntimeUpdateRequest> {
@@ -104,20 +112,27 @@ impl Sandbox {
         at: String,
     ) -> Result<bool, SandboxModelError> {
         self.validate()?;
-        if !valid_version(&target) || seconds_from_rfc3339(&at).is_none() {
+        if !self.has_managed_runtime_image()
+            || self.requires_retained_runtime_transition()
+            || !valid_version(&target)
+            || seconds_from_rfc3339(&at).is_none()
+        {
             return Err(invalid());
         }
         if let Some(request) = self
             .runtime_update_request()
             .filter(|r| r.completed_at.is_none())
         {
-            if request.target_version != target {
+            if request.retained_transition.is_some() || request.target_version != target {
                 return Err(invalid());
             }
             if request.failure.is_none() {
                 return Ok(false);
             }
-            if self.work.lease.is_some()
+            // Retained scoped clearance authorizes the original attempt only.
+            // An ordinary explicit retry cannot renew that activity admission.
+            if self.lifecycle.runtime_migration_admission.is_some()
+                || self.work.lease.is_some()
                 || self.admitted_runtime_update_target() != Some(target.as_str())
             {
                 return Err(invalid());
@@ -159,9 +174,26 @@ impl Sandbox {
             started_at: None,
             completed_at: None,
             failure: None,
+            retained_transition: None,
         });
         self.touch_runtime_update(at)?;
         Ok(true)
+    }
+
+    /// The runtime prerequisites for a daily check, before considering the release,
+    /// clock or existing request. Agent idleness is verified at rotation admission.
+    pub(super) fn daily_runtime_update_blocked_reason(&self) -> Option<&'static str> {
+        if let Some(reason) = self.status.runtime_update_blocked_reason() {
+            Some(reason)
+        } else if !self.supports_retained_runtime_update() {
+            Some("Automatic updates require a retained managed home.")
+        } else if self.requires_retained_runtime_transition() {
+            Some("Runtime updates for this retained startup policy require a deployment operator grant.")
+        } else if !self.managed_desktop_runtime_confirmed() {
+            Some("The current Desktop runtime could not be confirmed.")
+        } else {
+            None
+        }
     }
 
     /// Persist a daily watermark so restarts and new deployments cannot repeat a
@@ -171,9 +203,7 @@ impl Sandbox {
         target: &str,
         at: &str,
     ) -> Result<bool, SandboxModelError> {
-        if !self.supports_retained_runtime_update()
-            || !matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
-        {
+        if self.daily_runtime_update_blocked_reason().is_some() {
             return Ok(false);
         }
         if !valid_version(target) {
@@ -258,6 +288,23 @@ impl Sandbox {
     }
 }
 
+impl SandboxStatus {
+    pub fn runtime_update_blocked_reason(self) -> Option<&'static str> {
+        Some(match self {
+        Self::Provisioning => "Runtime updates are unavailable while the Sandbox is provisioning.",
+        Self::Installing => "Runtime updates are unavailable while the Sandbox is installing software.",
+        Self::Pausing => "Runtime updates are unavailable while the Sandbox is pausing.",
+        Self::Reviving => "Runtime updates are unavailable while the Sandbox is resuming.",
+        Self::CredentialRotating => "Runtime updates are unavailable during Sandbox credential rotation.",
+        Self::Rotating => "Runtime updates are unavailable during Sandbox runtime rotation.",
+        Self::Failed => "Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure.",
+        Self::Retiring => "The Sandbox is retiring. Runtime updates are unavailable.",
+        Self::Retired => "The Sandbox is retired. Runtime updates are unavailable.",
+        Self::Active | Self::Paused => return None,
+    })
+    }
+}
+
 /// Must be evaluated in the same transaction that fences every Agent.
 /// Deleted publication already requires the owned worktree to be Removed;
 /// retained turn and output-checkpoint fields are immutable terminal history.
@@ -289,7 +336,7 @@ pub fn runtime_update_agents_are_idle(agents: &[Agent]) -> bool {
     })
 }
 
-fn valid_version(value: &str) -> bool {
+pub(super) fn valid_version(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
 }
 fn invalid() -> SandboxModelError {

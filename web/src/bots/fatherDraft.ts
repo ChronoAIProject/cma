@@ -1,3 +1,11 @@
+import { botSetupHandoffKey } from '../state/persisted';
+import {
+  clearVerifiedHandoff,
+  handoffGeneration,
+  readVerifiedHandoff,
+  stageVerifiedHandoff,
+} from '../state/verifiedHandoff';
+
 /** An untrusted suggestion, never an identity, permission grant, or creation command. */
 export interface FatherDraft {
   readonly v: 1;
@@ -5,7 +13,6 @@ export interface FatherDraft {
   readonly instructions: string;
 }
 
-const pendingKey = 'cma:bot-father-draft:v1';
 const bytes = (value: string) => new TextEncoder().encode(value).length;
 
 export function validateFatherDraft(value: unknown): FatherDraft {
@@ -43,29 +50,50 @@ export function parseFatherDraft(search: string): FatherDraft | undefined {
   }
 }
 
-/** Called only when the visitor chooses sign-in; OAuth returns to the clean local path. */
-export function retainFatherDraftForSignIn(): void {
+let discardedLink: string | undefined;
+
+/** Capture the suggestion before OAuth leaves for a clean return path. */
+export function retainFatherDraftForSignIn(generation: number): void {
+  if (generation !== handoffGeneration()) return;
   if (window.location.pathname !== '/bots/new') return;
-  const draft = parseFatherDraft(window.location.search);
-  if (draft !== undefined) sessionStorage.setItem(pendingKey, JSON.stringify(draft));
+  const draft = readSetupLink();
+  if (draft !== undefined)
+    stageVerifiedHandoff(botSetupHandoffKey, JSON.stringify(draft), generation);
 }
 
-export function readFatherDraft(): FatherDraft | undefined {
-  const linked = parseFatherDraft(window.location.search);
+export function readFatherDraft(owner: string): FatherDraft | undefined {
+  const linked = readSetupLink();
   if (linked !== undefined) return linked;
-  const saved = sessionStorage.getItem(pendingKey);
-  return saved === null ? undefined : validateFatherDraft(JSON.parse(saved));
+  const saved = readVerifiedHandoff(botSetupHandoffKey, owner);
+  return saved === undefined ? undefined : validateFatherDraft(JSON.parse(saved));
 }
 
-export function clearFatherDraft(): void {
-  sessionStorage.removeItem(pendingKey);
+function readSetupLink() {
+  if (discardedLink !== undefined && window.location.href === discardedLink) return undefined;
+  discardedLink = undefined;
+  return parseFatherDraft(window.location.search);
+}
+
+export function clearFatherDraftLink(): void {
   if (window.location.pathname === '/bots/new') {
     const url = new URL(window.location.href);
+    if (!url.searchParams.has('setup')) return;
     url.searchParams.delete('setup');
-    window.history.replaceState(
-      window.history.state,
-      '',
-      `${url.pathname}${url.search}${url.hash}`,
-    );
+    try {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${url.pathname}${url.search}${url.hash}`,
+      );
+    } catch {
+      discardedLink = window.location.href;
+      console.warn('Could not remove the previous Bot setup link from browser history.');
+    }
   }
+}
+
+export function clearFatherDraft(generation: number): void {
+  if (generation !== handoffGeneration()) return;
+  clearVerifiedHandoff(botSetupHandoffKey, generation);
+  clearFatherDraftLink();
 }

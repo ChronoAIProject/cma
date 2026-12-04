@@ -182,6 +182,7 @@ impl<S: FixtureStore> Harness<S> {
                     operation_id: "credential-1".into(),
                     value: RuntimeCredential::new("opaque-sandbox-key"),
                     custody_generation: Some(3),
+                    github_route: None,
                 },
             )
             .await
@@ -468,7 +469,7 @@ impl layer2_core::sandbox::AgentUpdateRecorder for NoopRecorder {
         _id: &AgentId,
         _runtime_generation: u64,
         _assembly: &mut layer2_core::sandbox::AgentMessageAssembly,
-        _update: ConversationUpdate,
+        _update: &ConversationUpdate,
         _appended_at: String,
     ) -> Result<
         layer2_core::sandbox::AgentUpdateOutcome,

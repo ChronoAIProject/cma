@@ -1,8 +1,11 @@
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ProtocolError } from '@cma/client';
 import { readGate, retryLifecycleRead } from '../api/readRetry';
+import { BusinessReadError } from '../api/rest/businessReadProblem';
 import { AgentLifecycleCreateError } from '../api/client';
+import { recordPreparationObservation } from '../preparation/preparationObservation';
 import { discardSubmittedTaskDraft } from './taskDraft';
 import { lifecycleFailure, type LifecycleFailure } from './lifecycleFailure';
 import type {
@@ -26,18 +29,33 @@ export function useLifecycleIntent(
   workspaceId?: string,
   sandboxId?: string,
   binding?: AgentBinding,
+  enabled = true,
+  authorizedReadStartedAt?: number,
 ) {
+  const boundAgentId = binding?.agentId;
   const storageScope = { owner, workspaceId, sandboxId };
   const scope = JSON.stringify([owner ?? null, workspaceId ?? null, sandboxId ?? null, binding]);
   const [loadedScope, setLoadedScope] = useState(scope);
   const [saved, setSaved] = useState(() => loadLifecycleIntent(storageScope, binding));
   const current = useRef(saved.intent);
   const active = useRef<AbortController | undefined>(undefined);
+  const submitVersion = useRef(0);
+  const observedWait = useRef<AgentLifecycleOperationView | undefined>(undefined);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<LifecycleFailure>();
+  const retryAt = failure?.kind === 'limit' ? failure.retryAt : undefined;
+  const coolingDown = useRetryCooldown(retryAt);
   const [operation, setOperation] = useState<AgentLifecycleOperationView>();
   const [connection, setConnection] = useState<AgentLifecycleOperationView['connection']>();
-  const [pollVersion, setPollVersion] = useState(0);
+  const statusRead = useRef<{ retry: () => void; recover: (startedAt: number) => void }>(undefined);
+  const interruption = useRef<{
+    client: CmaWebClient;
+    scope: string;
+    requestKey: string | undefined;
+    operationId: string;
+    refusedAt: number;
+    automaticAttempted: boolean;
+  }>(undefined);
   if (loadedScope !== scope) {
     // Another location is another retained request with its own slot. Read
     // that slot and drop every observation of the previous one; nothing from
@@ -54,20 +72,21 @@ export function useLifecycleIntent(
   }, [saved.intent]);
   // An unsettled request belongs to the scope that sent it. Leaving that scope
   // abandons only its response; its key stays retained there for recovery.
-  const generation = useMemo(() => ({ scope, client }), [scope, client]);
+  const generation = useMemo(() => ({ scope, client, enabled }), [scope, client, enabled]);
   const live = useRef<typeof generation | undefined>(undefined);
   useLayoutEffect(() => {
-    live.current = generation;
+    live.current = generation.enabled ? generation : undefined;
     return () => {
       if (live.current === generation) live.current = undefined;
       active.current?.abort();
       active.current = undefined;
+      observedWait.current = undefined;
     };
   }, [generation]);
-  const retain = (expected: Intent | undefined, intent?: Intent) => {
+  const retain = (expected: Intent | undefined, intent?: Intent, beforeRemove?: () => void) => {
     if (live.current !== generation) return false;
     try {
-      retainLifecycleIntent(storageScope, expected, intent);
+      retainLifecycleIntent(storageScope, expected, intent, beforeRemove);
       current.current = intent;
       setSaved({ intent });
       return true;
@@ -82,20 +101,33 @@ export function useLifecycleIntent(
   };
   const receipt = saved.intent?.receipt;
   useEffect(() => {
-    if (!receipt || !client.readAgentLifecycle) return;
+    if (!enabled || !receipt || !client.readAgentLifecycle) return;
     const abort = new AbortController();
     const requestKey = current.current?.key;
     const currentRequest = () =>
       !abort.signal.aborted &&
+      live.current === generation &&
       current.current?.key === requestKey &&
       current.current?.receipt?.id === receipt.id;
+    const held = interruption.current;
+    if (
+      held?.client !== client ||
+      held.scope !== scope ||
+      held.requestKey !== requestKey ||
+      held.operationId !== receipt.id
+    )
+      interruption.current = undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
     let phase: string | undefined;
     let phaseStartedAt = Date.now();
     let retryDelay = 500;
+    let previousObservation: AgentLifecycleOperationView | undefined;
     const gate = readGate(client, JSON.stringify(['lifecycle', scope, receipt.id]));
     const poll = async () => {
+      inFlight = true;
       const readStartedAt = Date.now();
+      const version = submitVersion.current;
       try {
         const value = await gate.run(abort.signal, (signal) =>
           client.readAgentLifecycle!(receipt.id, { signal }),
@@ -110,7 +142,16 @@ export function useLifecycleIntent(
           phase = value.phase;
           phaseStartedAt = Date.now();
         }
+        interruption.current = undefined;
+        recordPreparationObservation(value, previousObservation);
+        previousObservation = value;
         setOperation(value);
+        observedWait.current =
+          version === submitVersion.current &&
+          !active.current &&
+          value.status === 'waiting_for_connection'
+            ? value
+            : undefined;
         if (owner && value.status === 'failed' && value.failure?.code === 'sandbox_limit_reached')
           void refreshSandboxCapacity(client, owner);
         setFailure(undefined);
@@ -126,6 +167,7 @@ export function useLifecycleIntent(
         }
       } catch (error: unknown) {
         if (!currentRequest()) return;
+        observedWait.current = undefined;
         setFailure(
           lifecycleFailure(error, 'status', current.current?.body.initial_message !== undefined),
         );
@@ -133,28 +175,80 @@ export function useLifecycleIntent(
           // Lost access or identity invalidates the visible observation, but
           // never erases the retained command or submits a replacement.
           setOperation(undefined);
+          previousObservation = undefined;
           setConnection(undefined);
+          if (
+            boundAgentId !== undefined &&
+            error instanceof BusinessReadError &&
+            error.problem.shape === 'problem' &&
+            error.status === 503 &&
+            error.code === 'store_failed' &&
+            error.problem.retryable === false
+          ) {
+            interruption.current = {
+              client,
+              scope,
+              requestKey,
+              operationId: receipt.id,
+              refusedAt: performance.now(),
+              automaticAttempted: interruption.current?.automaticAttempted ?? false,
+            };
+          } else interruption.current = undefined;
           return;
         }
+        if (interruption.current) return;
         timer = setTimeout(() => void poll(), retryDelay);
         retryDelay = Math.min(retryDelay * 2, 5000);
+      } finally {
+        inFlight = false;
       }
     };
-    void poll();
+    const retry = () => {
+      if (!currentRequest() || inFlight) return;
+      observedWait.current = undefined;
+      clearTimeout(timer);
+      void poll();
+    };
+    statusRead.current = {
+      retry,
+      recover(startedAt) {
+        // A separate authorized read can reopen observation once. A refusal
+        // itself never schedules another lifecycle GET.
+        const held = interruption.current;
+        if (
+          !held ||
+          held.automaticAttempted ||
+          startedAt <= held.refusedAt ||
+          inFlight ||
+          !currentRequest()
+        )
+          return;
+        held.automaticAttempted = true;
+        retry();
+      },
+    };
+    if (!interruption.current) void poll();
     return () => {
       abort.abort();
-      if (timer !== undefined) clearTimeout(timer);
+      statusRead.current = undefined;
+      clearTimeout(timer);
     };
-  }, [client, receipt, pollVersion, owner, scope]);
+  }, [client, receipt, owner, scope, enabled, generation, boundAgentId]);
+  useEffect(() => {
+    if (failure && authorizedReadStartedAt !== undefined)
+      statusRead.current?.recover(authorizedReadStartedAt);
+  }, [authorizedReadStartedAt, failure, enabled]);
   const submit = async (body?: AgentLifecycleCreateInput, draftRevision?: string) => {
     if (
       live.current !== generation ||
       active.current ||
+      (retryAt !== undefined && retryAt > Date.now()) ||
       !client.createAgentLifecycle ||
       saved.error
     )
       return;
-    if (body && current.current) return;
+    // A delayed connection action may only continue the request it was opened for.
+    if (body ? current.current : saved.intent?.key !== current.current?.key) return;
     const intent =
       current.current ??
       (body
@@ -163,6 +257,8 @@ export function useLifecycleIntent(
     if (!intent || !retain(current.current, intent)) return;
     const abort = new AbortController();
     active.current = abort;
+    submitVersion.current += 1;
+    observedWait.current = undefined;
     setPending(true);
     setFailure(undefined);
     try {
@@ -202,6 +298,18 @@ export function useLifecycleIntent(
       if (!abort.signal.aborted) setPending(false);
     }
   };
+  const waitingIntent =
+    owner &&
+    !pending &&
+    !failure &&
+    !saved.error &&
+    saved.intent?.receipt?.id === operation?.id &&
+    !saved.intent?.agentId &&
+    !operation?.agent_id &&
+    operation?.status === 'waiting_for_connection' &&
+    operation.connection?.target.type === 'sandbox_profile'
+      ? saved.intent
+      : undefined;
   return {
     intent: saved.intent,
     pending,
@@ -209,9 +317,37 @@ export function useLifecycleIntent(
       saved.error === undefined ? failure : { kind: 'message' as const, message: saved.error },
     operation,
     connection,
-    setConnection,
+    setConnection: (value: AgentLifecycleOperationView['connection']) => {
+      if (live.current === generation && saved.intent?.key === current.current?.key)
+        setConnection(value);
+    },
     submit,
-    retryStatus: () => setPollVersion((value) => value + 1),
+    retryStatus: () => {
+      statusRead.current?.retry();
+    },
+    canDiscardWaiting: waitingIntent !== undefined,
+    discardWaiting: () => {
+      if (
+        !owner ||
+        !waitingIntent ||
+        current.current !== waitingIntent ||
+        active.current ||
+        observedWait.current !== operation ||
+        !retain(waitingIntent, undefined, () =>
+          discardSubmittedTaskDraft(
+            owner,
+            waitingIntent.body,
+            waitingIntent.draftRevision,
+            'discarded',
+          ),
+        )
+      )
+        return false;
+      observedWait.current = undefined;
+      setOperation(undefined);
+      setConnection(undefined);
+      return true;
+    },
     clear: () => {
       const intent = saved.intent;
       if (!intent || !retain(intent)) return false;
@@ -243,6 +379,6 @@ export function useLifecycleIntent(
       live.current = undefined;
       active.current?.abort();
     },
-    blocked: saved.error !== undefined,
+    blocked: saved.error !== undefined || coolingDown,
   };
 }

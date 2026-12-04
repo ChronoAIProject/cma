@@ -32,6 +32,12 @@ pub struct RecordHead {
     pub version: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DiscoveryHead {
+    pub head: RecordHead,
+    pub is_replica: bool,
+}
+
 /// A versioned authority row that must be written with a guarded interaction
 /// root. This is crate-private because only routed admission may use it.
 #[derive(Clone, Debug)]
@@ -84,9 +90,18 @@ impl fmt::Display for RecordError {
 impl std::error::Error for RecordError {}
 
 #[derive(Debug, Clone)]
+enum ChannelCreateAuthority {
+    Legacy,
+    Fenced(Arc<str>),
+    Quarantined,
+}
+
+#[derive(Debug, Clone)]
 pub struct RecordClient {
     database: Option<super::mongo::MongoRecords>,
     channel_mutation_custody: bool,
+    channel_create_authority: ChannelCreateAuthority,
+    channel_cancel_enabled: bool,
     client: Client,
     base_url: Url,
     /// Earlier CMA origins whose sealed record URLs still name records here.
@@ -101,6 +116,8 @@ pub struct RecordClient {
     whatsapp_reaction_fixture: bool,
     #[cfg(test)]
     media_continuations_fixture: bool,
+    #[cfg(test)]
+    replica_discovery_ids: Arc<std::collections::BTreeSet<String>>,
 }
 
 impl RecordClient {
@@ -134,6 +151,8 @@ impl RecordClient {
         Ok(Self {
             database: None,
             channel_mutation_custody: false,
+            channel_create_authority: ChannelCreateAuthority::Legacy,
+            channel_cancel_enabled: false,
             client,
             base_url,
             retained_origins: Arc::from([]),
@@ -147,7 +166,18 @@ impl RecordClient {
             whatsapp_reaction_fixture: false,
             #[cfg(test)]
             media_continuations_fixture: false,
+            #[cfg(test)]
+            replica_discovery_ids: Arc::new(std::collections::BTreeSet::new()),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_replica_discovery_ids(
+        mut self,
+        ids: impl IntoIterator<Item = String>,
+    ) -> Self {
+        self.replica_discovery_ids = Arc::new(ids.into_iter().collect());
+        self
     }
 
     pub fn with_channel_mutation_custody(mut self, enabled: bool) -> Self {
@@ -156,6 +186,43 @@ impl RecordClient {
     }
     pub(crate) fn channel_mutation_custody(&self) -> bool {
         self.channel_mutation_custody
+    }
+
+    pub(crate) fn channel_creates_fenced(&self) -> bool {
+        matches!(
+            self.channel_create_authority,
+            ChannelCreateAuthority::Fenced(_)
+        )
+    }
+
+    pub(crate) fn require_channel_create_authority(&self) -> Result<(), RecordError> {
+        if matches!(
+            self.channel_create_authority,
+            ChannelCreateAuthority::Quarantined
+        ) {
+            return Err(RecordError::Unavailable(
+                "Channel create writer authority unavailable".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn quarantine_channel_creates(mut self) -> Self {
+        self.channel_create_authority = ChannelCreateAuthority::Quarantined;
+        // Keep the guarded path for mutations of already-created Channels.
+        self.channel_mutation_custody = true;
+        self
+    }
+
+    pub(crate) fn channel_cancellation_enabled(&self) -> bool {
+        self.channel_cancel_enabled && self.channel_creates_fenced()
+    }
+
+    pub(crate) fn with_channel_create_fences(mut self, issuer: &str, receipts: bool) -> Self {
+        self.channel_create_authority = ChannelCreateAuthority::Fenced(Arc::from(issuer));
+        self.channel_cancel_enabled = receipts;
+        self.channel_mutation_custody = true;
+        self
     }
     pub fn with_database(mut self, database: super::mongo::MongoRecords) -> Self {
         self.database = Some(database);

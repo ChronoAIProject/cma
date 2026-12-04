@@ -1,4 +1,5 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
@@ -10,9 +11,10 @@ afterEach(() => vi.useRealTimers());
 
 // Recharts geometry is checked in the local browser fixture; these tests prove API orchestration.
 vi.mock('./MetricChart', () => ({
-  MetricChart: ({ series }: { series: { metric: string; report_id: string } }) => (
-    <section aria-label={`${series.metric} chart`} data-report={series.report_id} />
-  ),
+  MetricChart: ({ series }: { series?: { metric: string; report_id: string } }) =>
+    series ? (
+      <section aria-label={`${series.metric} chart`} data-report={series.report_id} />
+    ) : null,
 }));
 function renderDashboard(api = metricsClient(true), admin = true) {
   const onSelection = vi.fn();
@@ -153,6 +155,103 @@ it.each([410, 429, 503])(
     expect(api.series).not.toHaveBeenCalled();
   },
 );
+it('explains an unavailable report after a 410 and refreshes with the same selection', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(asOf * 1000);
+  const selection = { ...defaultSelection, status: 'active' as const, search: 'Research' };
+  const ready = reportFixture(true, 'replacement-report');
+  const pending = {
+    ...ready,
+    report_id: 'unavailable-report',
+    status: 'pending',
+    report_complete: false,
+    summary: null,
+  };
+  const projection = {
+    first_page: { limit: 50, sort: selection.sort, order: selection.order },
+    total_metrics: [],
+  };
+  const api = Object.assign(metricsClient(true), {
+    createInitial: vi.fn(),
+    latestInitial: vi
+      .fn()
+      .mockResolvedValueOnce({
+        view: {
+          report: pending,
+          generated_at: null,
+          stale: false,
+          refresh: { state: 'pending', report_id: pending.report_id, retry_after_seconds: 2 },
+        },
+      })
+      .mockResolvedValue({
+        view: {
+          report: ready,
+          generated_at: ready.as_of,
+          stale: false,
+          refresh: { state: 'idle', report_id: null, retry_after_seconds: 0 },
+        },
+        initial: {
+          projection,
+          rows: {
+            report_id: ready.report_id,
+            as_of: asOf,
+            items: [metricRow],
+            next: null,
+            total_count: 1,
+          },
+          charts: [],
+        },
+      }),
+    initialReport: vi.fn().mockRejectedValue(new ApiError(410, 'Expired', 'report_expired')),
+  });
+  const onSelection = vi.fn();
+  render(
+    <MetricsDashboard
+      api={api}
+      history={{ events: vi.fn() }}
+      admin
+      selection={selection}
+      onSelection={onSelection}
+    />,
+  );
+  await act(async () => {});
+  await act(async () => vi.advanceTimersByTimeAsync(2200));
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent('Usage report failed or expired');
+  expect(alert).toHaveTextContent('Refresh to create a new report. Your selection is preserved.');
+  expect(api.initialReport).toHaveBeenCalledOnce();
+  expect(api.initialReport).toHaveBeenCalledWith(
+    pending.report_id,
+    projection,
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  expect(api.sandboxes).not.toHaveBeenCalled();
+  expect(screen.queryByText('No Sandboxes match this selection.')).not.toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(180000));
+  expect(api.latestInitial).toHaveBeenCalledOnce();
+  expect(api.initialReport).toHaveBeenCalledOnce();
+  expect(api.createInitial).not.toHaveBeenCalled();
+  expect(api.create).not.toHaveBeenCalled();
+
+  const original = api.latestInitial.mock.calls[0]![0];
+  fireEvent.click(within(alert).getByRole('button', { name: 'Refresh usage report' }));
+  await act(async () => {});
+  expect(api.latestInitial).toHaveBeenCalledTimes(2);
+  expect(api.latestInitial.mock.calls[1]![0]).toEqual({
+    ...original,
+    selection: { ...original.selection, refresh: true },
+  });
+  expect(original.selection).toMatchObject({
+    window: selection.range,
+    filters: { statuses: ['active'], search: selection.search },
+    refresh: false,
+  });
+  expect(api.initialReport).toHaveBeenCalledOnce();
+  expect(onSelection).not.toHaveBeenCalled();
+  expect(screen.queryByText('Usage report failed or expired')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Research Sandbox' })).toBeVisible();
+  expect(api.create).not.toHaveBeenCalled();
+});
 it('does not read usage when closed', () => {
   const api = metricsClient(false);
   render(

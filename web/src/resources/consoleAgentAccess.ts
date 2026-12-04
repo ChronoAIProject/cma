@@ -1,17 +1,70 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
+import { useIdentityUncertain } from '../auth/context';
+import { parseRoute, type AppRouter } from '../routing/routes';
 
 /** Keep personal routing and retained origin data inside the same access boundary. */
 export function useConsoleAgentAccess(
   client: CmaWebClient,
   agentId: string | undefined,
   viewerId: string,
+  authEpoch: number,
+  navigate: AppRouter['navigate'],
+  visible: boolean,
 ) {
   const ownerViews = useOwnerViews();
-  const agentAccess = useAgentAccess(client.resourceViews, agentId, viewerId, client);
+  const authority = useMemo(() => ({ client, authEpoch }), [client, authEpoch]);
+  const agentAccess = useAgentAccess(client.resourceViews, agentId, viewerId, authority);
+  const denied =
+    agentAccess.state.status === 'error' &&
+    (agentAccess.state.httpStatus === 403 || agentAccess.state.httpStatus === 404);
+  const identityUncertain = useIdentityUncertain();
+  const mayRedirect = visible && !identityUncertain;
+  useEffect(() => {
+    if (import.meta.env.VITE_DENIED_AGENT_HOME_ENABLED !== 'true' || !mayRedirect || !denied)
+      return;
+    // The retained Agent view can receive a refusal while another service is active.
+    const current = parseRoute(window.location.pathname);
+    if (current.kind === 'agent' && current.agentId === agentId)
+      navigate({ kind: 'agent_manager' }, { replace: true });
+  }, [agentId, denied, mayRedirect, navigate]);
+  const downloadScope = useMemo(
+    () => ({ authority, agentId, viewerId }),
+    [authority, agentId, viewerId],
+  );
+  const [downloadNotice, setDownloadNotice] = useState<{
+    scope: typeof downloadScope;
+    attempt?: object;
+    message?: string;
+  }>({ scope: downloadScope });
+  if (downloadNotice.scope !== downloadScope) setDownloadNotice({ scope: downloadScope });
+  const beginDownload = useCallback(() => {
+    const attempt = {};
+    setDownloadNotice((current) =>
+      current.scope === downloadScope ? { scope: downloadScope, attempt } : current,
+    );
+    return (message: string) => {
+      setDownloadNotice((current) =>
+        current.scope === downloadScope && current.attempt === attempt
+          ? { scope: downloadScope, message }
+          : current,
+      );
+    };
+  }, [downloadScope]);
+  const reload = agentAccess.reload;
+  const onFileAccessChanged = useCallback(
+    (message?: string) => {
+      if (message)
+        setDownloadNotice((current) =>
+          current.scope === downloadScope ? { scope: downloadScope, message } : current,
+        );
+      reload();
+    },
+    [downloadScope, reload],
+  );
   // A returning personal view already owns a transport. Its reopen path checks
   // identity itself; preparing another selection would add competing reads.
   const [opening, setOpening] = useState({
@@ -38,13 +91,27 @@ export function useConsoleAgentAccess(
       : undefined;
   const personalAgentId =
     client.resourceViews === undefined || agentAccess.personalReady ? agentId : undefined;
+  const detail = agentAccess.state.status === 'ready' ? agentAccess.state.value.detail : undefined;
+  const retired = detail?.access !== 'shared' && detail?.sandbox.status === 'retired';
   useOpeningPreparation(
     client,
     agentId,
     viewerId,
     personalAgentId !== undefined && !accessUncertain,
-    opening.retained || shared !== undefined || agentAccess.state.status === 'error',
+    opening.retained ||
+      shared !== undefined ||
+      agentAccess.state.status === 'error' ||
+      (client.resourceViews !== undefined && detail === undefined) ||
+      retired,
     agentAccess.personalLineage,
   );
-  return { agentAccess, accessUncertain, shared, personalAgentId };
+  const fileDownload = {
+    message: downloadNotice.scope === downloadScope ? downloadNotice.message : undefined,
+    dismiss: () =>
+      setDownloadNotice((current) =>
+        current === downloadNotice ? { scope: downloadScope } : current,
+      ),
+    sidePanel: { beginFileDownload: beginDownload, onAccessChanged: onFileAccessChanged },
+  };
+  return { agentAccess, accessUncertain, shared, personalAgentId, fileDownload };
 }

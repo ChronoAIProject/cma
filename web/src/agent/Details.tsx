@@ -1,3 +1,4 @@
+import { focusTarget } from '../ui/focus';
 import { Resources } from './Resources';
 import type { SandboxResourceAvailability } from './sandboxInput';
 import { useEffect, useRef } from 'react';
@@ -41,9 +42,9 @@ export function AgentDetails({
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement;
-    heading.current?.focus();
+    focusTarget(heading.current);
     return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      if (previous instanceof HTMLElement && previous.isConnected) focusTarget(previous);
     };
   }, [open]);
   if (detail === undefined) {
@@ -125,11 +126,12 @@ export function AgentDetails({
         <AgentFiles
           key={`files:${detail.id}`}
           agentId={detail.id}
+          viewerId={viewerId}
           active={open}
           workingDirectory={agentWorkingDirectory(workingDirectory, detail)}
         />
         <AgentShareLinks key={`sharing:${detail.id}`} agentId={detail.id} active={open} />
-        <DetailsServiceAccess detail={detail} onOpenSandbox={onOpenSandbox} />
+        <DetailsServiceAccess detail={detail} owner={viewerId} onOpenSandbox={onOpenSandbox} />
         <SkillsSettings
           key={`skills:${detail.id}`}
           viewerId={viewerId}

@@ -9,7 +9,7 @@ use axum::{
     extract::{Path, State},
     http::{Method, StatusCode},
     response::{IntoResponse, Response},
-    routing::put,
+    routing::{get, put},
     Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -31,6 +31,8 @@ use tokio::sync::Notify;
 #[derive(Clone, Default)]
 pub(super) struct Peer {
     pub pause: Arc<AtomicBool>,
+    /// Hold the next binding PUT response after applying its provider effect.
+    pub hold_bind_reply: Arc<AtomicBool>,
     pub started: Arc<Notify>,
     pub resume: Arc<Notify>,
     pub finished: Arc<Notify>,
@@ -41,6 +43,7 @@ pub(super) struct Peer {
     pub lose_ack: Arc<AtomicU64>,
     /// Answer every binding DELETE with this definite refusal.
     pub refuse_delete: Arc<Mutex<Option<(StatusCode, &'static str)>>>,
+    pub refuse_bind: Arc<Mutex<Option<StatusCode>>>,
 }
 pub(super) struct Fixture {
     pub peer: Peer,
@@ -62,6 +65,7 @@ impl Fixture {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let app = Router::new()
             .route("/bindings/{id}", put(provider).delete(provider))
+            .route("/api/v1/gateway/channel-records", get(list))
             .route(
                 "/api/v1/gateway/channel-records/{id}",
                 put(save).get(load).delete(delete),
@@ -87,11 +91,29 @@ impl Fixture {
         }
     }
     pub async fn state(&self) -> ManagementState {
+        self.state_with_custody(self.custody).await
+    }
+    pub async fn state_with_custody(&self, custody: bool) -> ManagementState {
         let records = match &self.mongo {
             Some(mongo) => mongo.records(&self.base).await,
             None => RecordClient::new(&self.base, "fixture-service").unwrap(),
-        }
-        .with_channel_mutation_custody(self.custody);
+        };
+        self.with_records(records, custody)
+    }
+    pub async fn state_with_tracking(
+        &self,
+        tracking: crate::worker_credentials::WorkerCredentials,
+    ) -> ManagementState {
+        let records = self
+            .mongo
+            .as_ref()
+            .unwrap()
+            .records_with_tracking(&self.base, Some(tracking))
+            .await;
+        self.with_records(records, self.custody)
+    }
+    fn with_records(&self, records: RecordClient, custody: bool) -> ManagementState {
+        let records = records.with_channel_mutation_custody(custody);
         let registry = ProviderRegistry::parse(&json!([{"slug":"cma_codex","base_url":self.base,"kind":"responses_http","paths":{"agent_card":"/card","binding":"/bindings/{binding_id}","conversation":"/bindings/{binding_id}/conversations/{conversation_id}","responses":"/responses"},"max_inflight":8}]).to_string()).unwrap();
         ManagementState::new(
             Arc::new(
@@ -163,9 +185,15 @@ async fn provider(
         if let Some((status, code)) = *peer.refuse_delete.lock().unwrap() {
             return (status, Json(json!({"code": code}))).into_response();
         }
+    } else if let Some(status) = *peer.refuse_bind.lock().unwrap() {
+        return (status, Json(json!({"code": "invalid_binding"}))).into_response();
     }
     let value = body.map(|Json(value)| value).unwrap_or(Value::Null);
-    if peer.pause.swap(false, Ordering::SeqCst) {
+    if method == Method::PUT && peer.hold_bind_reply.swap(false, Ordering::SeqCst) {
+        apply(&peer, &id, &method, value);
+        peer.started.notify_one();
+        peer.resume.notified().await;
+    } else if peer.pause.swap(false, Ordering::SeqCst) {
         let (done, wait) = tokio::sync::oneshot::channel();
         let remote = peer.clone();
         let effect_id = id.clone();
@@ -241,4 +269,13 @@ async fn delete(
     }
     rows.remove(&id);
     StatusCode::NO_CONTENT.into_response()
+}
+
+async fn list(State(peer): State<Peer>) -> Json<Value> {
+    let rows = peer.rows.lock().unwrap();
+    let items: Vec<_> = rows
+        .iter()
+        .map(|(id, row)| json!({"record_id": id, "owner": row["owner"], "version": row["version"]}))
+        .collect();
+    Json(json!({"items": items}))
 }

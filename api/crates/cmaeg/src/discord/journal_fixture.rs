@@ -31,15 +31,21 @@ pub struct Row {
     pub expiry: Option<i64>,
 }
 type OnSaved = Arc<dyn Fn(&str) + Send + Sync>;
+/// Signals entry into the channel-record read, then holds it until notified.
+pub type ChannelGate = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 pub struct Memory {
     pub rows: Mutex<BTreeMap<String, Row>>,
+    pub record_reads: Mutex<BTreeMap<String, usize>>,
     pub channel: Mutex<Vec<u8>>,
+    pub channel_gets: AtomicUsize,
     pub now: Arc<AtomicI64>,
     pub user: Mutex<Value>,
     pub reaction_users: Mutex<BTreeMap<String, Value>>,
     pub user_rate_limited: AtomicBool,
     pub user_calls: AtomicUsize,
+    pub application: Mutex<Value>,
+    pub application_calls: AtomicUsize,
     pub gateway: Mutex<Value>,
     pub discord_channels: Mutex<BTreeMap<String, Value>>,
     pub channel_calls: Mutex<Vec<String>>,
@@ -47,6 +53,8 @@ pub struct Memory {
     pub channel_elapsed_ms: AtomicI64,
     pub fault: Mutex<Option<(String, bool)>>,
     pub on_saved: Mutex<Option<OnSaved>>,
+    pub channel_gate: Mutex<Option<ChannelGate>>,
+    pub next_write_gate: Mutex<Option<ChannelGate>>,
 }
 pub struct Fixture {
     pub memory: Arc<Memory>,
@@ -76,6 +84,7 @@ impl Fixture {
         ));
         let memory = Arc::new(Memory {
             rows: Mutex::new(BTreeMap::new()),
+            record_reads: Mutex::new(BTreeMap::new()),
             channel: Mutex::new(
                 seal_blob(
                     &keys,
@@ -83,16 +92,21 @@ impl Fixture {
                 )
                 .unwrap(),
             ),
+            channel_gets: AtomicUsize::new(0),
             now: now.clone(),
             user: Mutex::new(json!({"id":"77","bot":true})),
             reaction_users: Mutex::default(),
             user_rate_limited: AtomicBool::new(false),
             user_calls: AtomicUsize::new(0),
+            application: Mutex::new(json!({"flags": 0})),
+            application_calls: AtomicUsize::new(0),
             gateway: Mutex::new(
                 json!({"url":"wss://gateway.discord.gg/","shards":1,"session_start_limit":{"total":10,"remaining":10,"reset_after":86_400_000,"max_concurrency":1}}),
             ),
             fault: Mutex::new(None),
             on_saved: Mutex::new(None),
+            channel_gate: Mutex::new(None),
+            next_write_gate: Mutex::new(None),
             discord_channels: Mutex::default(),
             channel_calls: Mutex::default(),
             channel_status: Mutex::new(StatusCode::OK),
@@ -110,6 +124,7 @@ impl Fixture {
             )
             .route("/api/v1/gateway/interaction-records", get(list))
             .route("/api/v10/users/@me", get(user))
+            .route("/api/v10/applications/@me", get(application))
             .route("/api/v10/users/{id}", get(reaction_user))
             .route("/api/v10/gateway/bot", get(gateway))
             .route("/api/v10/channels/{id}", get(discord_channel))
@@ -193,6 +208,13 @@ async fn user(State(state): State<Arc<Memory>>, headers: HeaderMap) -> Response 
 async fn gateway(State(state): State<Arc<Memory>>) -> Response {
     Json(state.gateway.lock().unwrap().clone()).into_response()
 }
+async fn application(State(state): State<Arc<Memory>>, headers: HeaderMap) -> Response {
+    state.application_calls.fetch_add(1, Ordering::SeqCst);
+    if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some(&format!("Bot {TOKEN}")) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(state.application.lock().unwrap().clone()).into_response()
+}
 async fn discord_channel(
     State(state): State<Arc<Memory>>,
     Path(id): Path<String>,
@@ -221,6 +243,12 @@ async fn discord_channel(
     }
 }
 async fn channel(State(state): State<Arc<Memory>>) -> Response {
+    state.channel_gets.fetch_add(1, Ordering::SeqCst);
+    let gate = state.channel_gate.lock().unwrap().clone();
+    if let Some((entered, held)) = gate {
+        entered.notify_one();
+        held.notified().await;
+    }
     Json(json!({"version":1,"blob":STANDARD.encode(state.channel.lock().unwrap().as_slice())}))
         .into_response()
 }
@@ -246,6 +274,12 @@ async fn list(State(state): State<Arc<Memory>>, Query(query): Query<PageQuery>) 
     Json(json!({"items":items})).into_response()
 }
 async fn load(State(state): State<Arc<Memory>>, Path(id): Path<String>) -> Response {
+    *state
+        .record_reads
+        .lock()
+        .unwrap()
+        .entry(id.clone())
+        .or_default() += 1;
     let rows = state.rows.lock().unwrap();
     match rows.get(&id).filter(|r| {
         r.expiry
@@ -262,6 +296,11 @@ async fn save(
     Path(id): Path<String>,
     Json(input): Json<Value>,
 ) -> Response {
+    let gate = state.next_write_gate.lock().unwrap().take();
+    if let Some((entered, held)) = gate {
+        entered.notify_one();
+        held.notified().await;
+    }
     let fault = {
         let mut slot = state.fault.lock().unwrap();
         if slot.as_ref().is_some_and(|(target, _)| target == &id) {

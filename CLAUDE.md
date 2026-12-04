@@ -23,8 +23,7 @@ traffic. A Sandbox is not an Agent: multiple Agents may work concurrently in
 distinct Worktrees inside one Sandbox.
 
 **Consumers.** CMA is a backend service for product frontends and backends.
-Its own `web/` frontend contains the Agent Manager, Image Manager and Event
-Gateway portals, operational dashboard, Trigger publisher, public visitor
+Its own `web/` frontend contains the Agent Manager and Event Gateway portals, operational dashboard, Trigger publisher, public visitor
 journey, and reference client for the public interfaces. The main working
 surface is one Agent conversation in its Worktree, Workspace, and Sandbox.
 There is no terminal plane, separate Chat model, sponsorship, or contribution-specific workflow.
@@ -55,11 +54,14 @@ The repository root contains **exactly** these entries. Nothing else may exist a
 ```
 .github/     CI workflows and repository automation
 api/         backend — a single Rust project (workspace root lives here)
+config/      checked-in switch registry schema and catalog
 web/         frontend — a single React project
 CLAUDE.md
 AGENTS.md
 CONTRIBUTING.md
 README.md
+LICENSE
+NOTICE
 .gitignore
 .dockerignore
 ```
@@ -84,7 +86,7 @@ required by an external protocol.
 - 1.4 **CMA Agent** — the agent (e.g. a codex process) opened in one worktree; one worktree has one and only one agent.
 
 **2. CMA Environment Config (internal persistence)**
-Users select an image and inline Agent settings. Profiles are private immutable
+New configurations use the deployment runtime and inline Agent settings. Profiles are private immutable
 configuration records, not a user creation or marketplace concept. Historical
 profile APIs and records remain compatibility/recovery surfaces; they must not
 be reintroduced into the normal portal journey.
@@ -96,14 +98,12 @@ be reintroduced into the normal portal journey.
 **3. Mutability.** A Sandbox pins its immutable environment at provisioning.
 Owners add Workspaces from inline empty-directory or GitHub configuration and
 Agents from inline settings within its recorded limits. Existing-workspace
-Agent creation retains the parent image and service scope. Image Manager owns
-image builds, immutable versions and private/shared/public visibility.
+Agent creation retains the parent image and service scope.
 
 **4. Interaction.** A user always interacts with one agent, in one worktree, in one workspace, in one sandbox. The research use case is exactly: an agent in a worktree of `/home/cma/trureturing` (cloned from `https://github.com/the-omega-institute/trureturing`) inside a sandbox with the required software installed.
 
 **5. CMA Trigger.** An external button that brings the clicking user to an agent
-**of their own** (never the trigger owner's). New authoring selects an image,
-inline Agent settings and optional GitHub workspace. The backend stores the
+**of their own** (never the trigger owner's). New authoring selects inline Agent settings and optional GitHub workspace. The backend stores the
 immutable target under a trigger id and gives the owner integration snippets
 for web pages and Markdown. The owner lists permitted embedding origins.
 Historical profile-based targets retain their recorded reuse policy for replay.
@@ -135,7 +135,6 @@ api/crates/
   cma/               binary: composition, persistence and production adapters
   cmaeg-core/        pure CMA Event Gateway protocol library
   cmaeg/             CMA Event Gateway service binary
-  cma-image-manager/ independent image build, catalog and sharing service
   cma-service-auth/  technical NyxID transport with per-service sessions
 ```
 
@@ -296,22 +295,18 @@ A dependency edge not in this list is a CI failure, not a review comment.
 
 ### Service extraction in progress
 
-The revised authorized split is Event Gateway, Agent Manager and Image Manager,
-specified in private maintainer guidance. There is no CMA Sandbox Manager.
+The deployed services are Event Gateway and Agent Manager. There is no CMA Sandbox Manager.
 Agent Manager integrates directly with infra-owned agent-sandbox CRDs/controllers,
 including resources, persistent mounts and exact CMA Sandbox/Pod UID authority.
 It never adopts, pauses or reclaims another application's workloads.
 
-Image Manager owns builds, catalog versions, sharing and image lifecycle in
-the configured image registry, using its own
-Google identity. The service names are `cma-agent-manager`,
-`cma-event-gateway` and `cma-image-manager`. Each has independent NyxID
+The service names are `cma-agent-manager` and `cma-event-gateway`. Each has independent NyxID
 permissions, schema and migrations. The current authorized deployment shares the
-existing the configured service database database credential through explicit `shared-schema` mode;
+configured service database credential through explicit `shared-schema` mode;
 service stores still access only their named collections. Default `isolated` mode
 requires separate collection-scoped credentials. No cross-service collection
 access or domain/store implementation dependency is allowed. The old local `cma-sandbox-manager`
-foundation is superseded and must not become a fourth deployment.
+foundation is superseded.
 
 Agent Manager retains Agent homes, models, prompts, ACP and runtime/conversation
 recovery. New Agent creation uses the deployment runtime and an empty workspace;
@@ -370,7 +365,7 @@ repository. Infrastructure lives outside GitHub. The ignored `infra/`, `sdk/`
 and `docs/` root paths must stay untracked.
 
 Build recipes live only at `web/Dockerfile`, `api/crates/cma/Dockerfile`,
-`api/crates/cmaeg/Dockerfile`, `api/crates/cma-image-manager/Dockerfile`, and
+`api/crates/cmaeg/Dockerfile`, `api/crates/cma-journey-probe/Dockerfile`, and
 `api/crates/layer4-runtime/Dockerfile`. Their build context remains the repository
 root. Use build arguments for environment-specific image inputs; never encode
 private registry or project identities in a recipe. Synthetic deployment data
@@ -416,12 +411,12 @@ does not need to repair a deployment by clicking a revive control.
 
 ### Runtime identity and persistent homes
 
-Changing the configured runtime image does not immediately replace existing live
-Sandboxes. Reconciliation adopts each retained runtime using its recorded image;
-new allocations use the configured image. API/web upgrade and rollback preserve
-the existing runtime, native conversation, admitted turns, approvals and dirty
-work. An incompatible feature stays disabled until retained runtime coexistence
-and uninterrupted interaction are proved.
+Existing live Sandboxes retain their recorded image across a runtime release.
+Reconciliation adopts each retained runtime using that image. New managed
+allocations use the released default for their lane under §6. API/web upgrade
+and rollback preserve the existing runtime, native conversation, admitted turns,
+approvals and dirty work. An incompatible feature stays disabled until retained
+runtime coexistence and uninterrupted interaction are proved.
 
 Managed native homes support two explicit update policies: the owner's Sandbox
 Details update command, and a daily check at 02:00 Asia/Singapore. The first
@@ -433,7 +428,8 @@ the original conversations on the same PVC/home. IDs and original pool/claim/hom
 authority remain unchanged. An initially paused Sandbox returns to paused unless
 new owner work supersedes that intent. Failures retain their exact phase and
 pinned target for retry; a recovery stalled at conversation reopen on a
-superseded target is retried on the latest runtime instead. Custom-image
+superseded target offers the latest qualified image for explicit Retry. Retry
+admission requires the exact confirmed image and rejects a changed target. Custom-image
 Sandboxes are excluded.
 
 An owner/control/message/creation revival from Paused uses the latest managed
@@ -542,19 +538,26 @@ one-hour controller budget, because a production rollout takes far longer than s
 and the deploy job's timeout outlives it; staging's release and bootstrap budgets are
 unchanged. Deployment configuration, including
 which components production enables, is maintained privately.
-Production selects only the application components (`am`, `eg`, `web`), never the
-`runtime` or `runtime-omarchy` images: until a reviewed production runtime-promotion
-design exists, runtime images stay pinned in Agent Manager's privately maintained
-configuration, and an approved release set that holds one is refused rather than
-narrowed. Staging still deploys runtime images together with Agent Manager.
-`CHRONO_SANDBOX_IMAGE` is the single released default for new allocations,
-managed-runtime updates and owner-requested revival under §5. It is pinned to a
-verified CI artifact by explicit release promotion; publishing a CI tag alone
-never changes that authority, and no registry tag scan chooses a newer image. Existing live
-Sandboxes retain their image until an admitted update reaches idle. Deployment
-alone never starts immediate image-drift rotation. Persisted update requests
-require a compatible reader during rollback; older binaries that reject the new
-lifecycle metadata cannot safely be restored after admission.
+Production selects the application components (`am`, `eg`, `web`) and can select
+the Agent runtime after pointer publication is enabled. The runtime must come
+from the approved release's history and have an exact staging verification
+receipt. The Machine runtime is qualified in staging. Until pointer following
+is activated, staging deploys runtime images together with Agent Manager.
+
+For new managed allocations, managed-runtime updates and owner-requested revival
+under §5, each lane uses the active digest that Agent Manager has durably
+recorded as its released default. `CHRONO_SANDBOX_IMAGE` and
+`CHRONO_MACHINE_SANDBOX_IMAGE` bootstrap empty Agent and Machine Included lanes,
+respectively, and supply the fixed defaults in deployments without durable lane
+authority. After pointer following is activated, the CD runtime lanes advance
+their own environment's pointers to verified, finalized digests. Agent Manager
+verifies the digest named by its environment's pointer, prewarms the matching
+native pool, and promotes that digest only after the pool is ready. Freezing
+following preserves the active digest. Existing live Sandboxes retain their
+image until an admitted update reaches idle. Deployment alone never starts
+immediate image-drift rotation. Persisted update requests require a compatible
+reader during rollback; older binaries that reject the new lifecycle metadata
+cannot safely be restored after admission.
 
 Full procedure in private maintainer guidance.
 
@@ -562,9 +565,26 @@ Full procedure in private maintainer guidance.
 
 ## 7. Frontend design authority
 
-the shared tokens and components in `web/src/styles` and `web/src/ui` is the **single source of truth** for all frontend design and style. No colour, spacing value, type scale, component pattern, or interaction rule may be introduced in `web/` that is not in that document.
+The shared tokens and components in `web/src/styles` and `web/src/ui` are the **single source of truth** for frontend design and style. Use them for colours, spacing, typography, component patterns, and interactions. Preserve shared control props and styling when changing their implementation.
 
-Keep component contracts and their tests aligned with deliberate design changes.
+- Route application data reads through domain hooks in `web/src/data/`. This layer uses the existing API client and owns query keys, authority, caching, cancellation, retries, and polling. Keep TanStack Query imports inside it, with the root provider and test wiring exceptions named in ESLint.
+- Keep shared client state and browser storage access in `web/src/state/`. Import Zustand there. Keep component-local state with its component and keep shareable view state in the route.
+- Use interactive controls from `web/src/ui/`. Keep React Aria Components and the live announcer inside that layer. Use the shared action, focus recovery, and field contracts where the applicable lint rules cover the surface.
+- Use the shared native `Form` and `FormField` contracts for migrated forms. Use React Hook Form in the form owners named in ESLint and the shared adapters in `web/src/ui/forms/`. Use structured validation to attach field or indexed errors and preserve the API-client parser as the submission boundary. Follow the migrated Trigger form for multi-step validation and draft recovery.
+
+Agent streaming, journal storage, replay, and recovery are transport-owned exceptions to the frontend migration. Keep them in `web/src/agent/controller.ts` and `web/src/agent/transport/`, including the raw network and storage access they require.
+
+Defer a generic stream-to-query bridge until the Agent transport owner provides a reviewed contract for publishing committed observations. The contract must carry the originating authority and session-read lifetime or provide equivalent safeguards. The bridge must check that authority both when it queues an observation and when it applies the queued observations to the query cache.
+
+These exceptions cover the existing Agent transport and stop flows.
+
+- Keep the existing `AbortController` instances in `web/src/agent/actions.ts` for replay, Agent commands, and recovery of pending sends. These operations own their cancellation lifetimes.
+- Keep the existing `role="status"` regions in `web/src/agent/ActiveThinking.tsx` and `web/src/agent/DesktopPanel.tsx` for Agent stop notices. They report an interrupted response, a wait for the Agent to stop during Desktop takeover, or a lack of stop access.
+- Keep the per-turn submission state and conditional stop notice in `web/src/agent/ResponseStop.tsx`. They prevent duplicate stop requests and let the conversation announce progress when it owns the notice.
+- Keep the existing `AbortController` in `web/src/agent/presentation.ts`. It cancels retained-input journal recovery when the active session or command changes.
+- Keep the visibility listener in `web/src/agent/readinessWait.ts`. It wakes preparation and replay waits on return to the foreground while preserving their retry spacing.
+
+Apply these rules to new work and to surfaces as they migrate. ESLint defines covered paths and exceptions. The migration count checks guard against increases in existing per-directory usage. Keep component contracts and their tests aligned with deliberate design changes.
 
 ---
 

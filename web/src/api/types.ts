@@ -66,6 +66,8 @@ export interface SandboxLifecycle {
     readonly continuing: boolean;
     readonly actions: readonly ('observe' | 'retire')[];
     readonly retryAfterSeconds?: number;
+    readonly ownerSlotReleased?: boolean;
+    readonly blockedRetirementStep?: string;
   };
   readonly pause: SandboxLifecycleEligibility;
   readonly revive: SandboxLifecycleEligibility;
@@ -120,6 +122,9 @@ export interface SandboxSummary {
 }
 
 export interface SandboxRuntimeUpdate {
+  readonly currentVersionConfirmed?: boolean;
+  readonly imageOrigin?:
+    'managed_agent' | 'managed_desktop' | 'managed_machine' | 'user_selected' | 'unknown';
   readonly currentVersion: string | null;
   readonly latestVersion: string;
   readonly updateAvailable: boolean;
@@ -127,12 +132,15 @@ export interface SandboxRuntimeUpdate {
   readonly canUpdate: boolean;
   readonly blockedReason?: string;
   readonly targetVersion?: string;
+  readonly retryTargetVersion?: string;
   readonly requestedAt?: string;
   readonly startedAt?: string;
   readonly completedAt?: string;
   readonly failure?: { readonly code: string; readonly message: string };
   readonly schedule: { readonly timezone: 'Asia/Singapore'; readonly localTime: '02:00' };
   readonly preservesHome: boolean;
+  readonly automaticUpdateEligible?: boolean;
+  readonly automaticUpdateBlockedReason?: string;
 }
 
 export interface WorkspaceSummary {
@@ -285,6 +293,7 @@ export interface AgentDetail {
   readonly firstMessage?: FirstMessageState;
   readonly failure?: Failure;
   readonly stopReason?: string;
+  readonly restartAvailable?: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly readyAt?: string;
@@ -294,6 +303,7 @@ export interface AgentDetail {
 
 export interface AgentTranscriptMessage {
   readonly sequence: number;
+  readonly commandId?: string;
   readonly role: 'user' | 'assistant';
   readonly content: string;
   readonly appendedAt: string;

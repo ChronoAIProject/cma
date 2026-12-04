@@ -1,4 +1,3 @@
-use super::attachments::runtime::UnusedRuntime;
 use super::*;
 use crate::{Authorization, Caller, Capability};
 
@@ -20,7 +19,15 @@ async fn desktop_fixture(
     bound: bool,
     agent_status: AgentStatus,
 ) -> DesktopService {
-    let store = Arc::new(store::InMemorySandboxStore::default());
+    desktop_service(
+        desktop_sandbox(machine, status, bound),
+        isolated,
+        agent_status,
+    )
+    .await
+}
+
+fn desktop_sandbox(machine: bool, status: SandboxStatus, bound: bool) -> Sandbox {
     let mut root = sandbox();
     root.status = status;
     if machine {
@@ -40,6 +47,19 @@ async fn desktop_fixture(
         provision_generation: Some(1),
         bound_at: NOW.into(),
     });
+    if bound {
+        root.lifecycle.runtime_generation_high_water = 1;
+    }
+    root
+}
+
+async fn desktop_service(
+    root: Sandbox,
+    isolated: bool,
+    agent_status: AgentStatus,
+) -> DesktopService {
+    let store = Arc::new(store::InMemorySandboxStore::default());
+    let adapter = open_fencing::fixture_adapter(root.id.clone());
     store.create_sandbox(root).await.unwrap();
     store.create_workspace(workspace()).await.unwrap();
     store.create_worktree(worktree()).await.unwrap();
@@ -52,10 +72,7 @@ async fn desktop_fixture(
     store.create_agent(a).await.unwrap();
     DesktopService::new(
         AgentReadService::new(store.clone(), Arc::new(Resources)).with_sessions(store),
-        Arc::new(UnusedRuntime {
-            status: None,
-            file_root: None,
-        }),
+        adapter,
     )
 }
 
@@ -152,3 +169,6 @@ async fn desktop_startup_requires_an_active_owned_machine_and_refuses_terminal_a
 
 #[path = "desktop/admission_tests.rs"]
 mod admission;
+
+#[path = "desktop/open_fencing_tests.rs"]
+mod open_fencing;

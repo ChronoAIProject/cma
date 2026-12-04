@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { capture } from './agent-settings-layout.fixture';
 import './agent-settings-lifecycle.cases';
+import './agent-settings-model-refresh.cases';
 import './agent-settings-recovery.cases';
 import { LocalStartup } from './agent-startup-fixtures';
 
@@ -189,14 +190,20 @@ test('LOCAL composer settings apply only after a confirmed runtime response and 
   await details.getByRole('button', { name: /^Agent settings:/ }).click();
   const chip = details.getByRole('button', { name: /^Model and reasoning effort/ });
   await expect(chip).toHaveText('GPT-6 High');
+  await expect(chip).not.toHaveAttribute('aria-controls', /.+/);
   await chip.click();
   const card = page.getByRole('dialog', { name: 'Model and reasoning effort' });
+  await expect(card).toHaveAttribute('id', /.+/);
+  const cardId = await card.getAttribute('id');
+  if (!cardId) throw new Error('Expected the model dialog ID');
+  await expect(chip).toHaveAttribute('aria-controls', cardId);
   const effort = card.getByRole('slider', { name: 'Reasoning effort' });
   await expect(effort).toBeFocused();
   await effort.press('ArrowLeft');
   await expect(effort).toHaveAttribute('aria-valuetext', 'Medium');
   await effort.press('Escape');
   await expect(card).toHaveCount(0);
+  await expect(chip).not.toHaveAttribute('aria-controls', /.+/);
   await expect(chip).toHaveText('GPT-6 Medium');
   await details.getByRole('button', { name: 'Permission mode', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Guarded', exact: true }).click();
@@ -206,6 +213,8 @@ test('LOCAL composer settings apply only after a confirmed runtime response and 
     details.getByRole('button', { name: 'Permission mode', exact: true }),
   ).toBeDisabled();
   await chip.click();
+  await expect(card).toHaveAttribute('id', cardId);
+  await expect(chip).toHaveAttribute('aria-controls', cardId);
   await expect(card.getByRole('button', { name: 'Model', exact: true })).toBeDisabled();
   await expect(effort).toHaveAttribute('aria-disabled', 'true');
   await effort.press('Escape');

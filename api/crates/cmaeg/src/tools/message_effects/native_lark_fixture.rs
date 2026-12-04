@@ -256,6 +256,7 @@ impl Fixture {
             panic!()
         };
         reply.message_id = "om_sent".into();
+        let confirmed_at = now();
         let receipt = native_lark::receipts::Receipt {
             kind: "native_lark_receipt_v1".into(),
             original: crate::ingress::routing_store::EventIdentity {
@@ -272,8 +273,8 @@ impl Fixture {
             provider: consumer.provider.clone(),
             partition_key: self.app.event.partition_key.clone(),
             conversation_id: self.app.event.conversation_id.clone(),
-            confirmed_at: now(),
-            retained_until: now() + native_lark::receipts::RETENTION,
+            confirmed_at,
+            retained_until: confirmed_at + native_lark::receipts::RETENTION,
         };
         native_lark::receipts::Store::new(
             self.app.state.resolver.record_client(),

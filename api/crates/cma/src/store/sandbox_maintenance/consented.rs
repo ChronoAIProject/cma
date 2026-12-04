@@ -1,4 +1,5 @@
 //! Admit owner-approved quiescence and its workflow receipt in one transaction.
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::agent_access::AgentAccessError;
 use layer2_core::sandbox::store::{
     apply_sandbox_lifecycle_command, SandboxLifecycleCommand, SandboxLifecycleCommandApplication,
@@ -121,7 +122,7 @@ impl MongoSandboxStore {
             let receipt = match apply(self, lease, action, &mut session).await {
                 Ok(receipt) => receipt,
                 Err(error) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     if error.transient() {
                         continue;
                     }
@@ -129,7 +130,7 @@ impl MongoSandboxStore {
                 }
             };
             if receipt.maintenance.event.is_none() {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Ok(receipt.maintenance.outcome);
             }
             match commit_transaction(&mut session).await {
@@ -194,7 +195,8 @@ async fn apply(
         .await
         .map_err(|error| match error {
             access::Error::Domain(error) => Error::Access(error),
-            access::Error::Driver(error) => driver(error),
+            access::Error::Driver(error) | access::Error::Discovery(error) => driver(error),
+            access::Error::DiscoveryStopped => Error::Access(AgentAccessError::Unavailable),
         })?;
     let document = store
         .sandboxes
@@ -209,6 +211,8 @@ async fn apply(
             sandbox: current.clone(),
             event: None,
             outcome,
+            refusal: None,
+            next_legacy_proof: None,
         },
         access,
     };
@@ -324,7 +328,10 @@ async fn apply(
                 requested_at.clone(),
                 SandboxReviveCause::ExplicitRequest,
             );
-            command.managed_runtime_version = store.managed_agent_release();
+            command.managed_runtime_version = store
+                .managed_resume_destination(&current, session)
+                .await
+                .map_err(domain)?;
             match apply_sandbox_lifecycle_command(current.clone(), &command).map_err(domain)? {
                 SandboxLifecycleCommandApplication::Commit {
                     expected_revision,
@@ -417,6 +424,8 @@ async fn apply(
             sandbox,
             event: Some(event),
             outcome: SandboxMaintenanceOutcome::Scheduled,
+            refusal: None,
+            next_legacy_proof: None,
         },
         access: record,
     })
@@ -437,7 +446,7 @@ async fn reconcile(
     receipt: &Receipt,
     time: Timestamp,
 ) -> Result<bool, AgentAccessError> {
-    if !super::transaction::reconcile(store, &receipt.maintenance, time)
+    if !super::reconcile(store, &receipt.maintenance, time)
         .await
         .map_err(|_| AgentAccessError::Unavailable)?
     {

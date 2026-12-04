@@ -5,12 +5,21 @@ use std::time::Duration;
 
 pub(super) const MAX_ASSIGNMENTS: usize = 1024;
 
-#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Assignment {
     pub(super) pod: PodBinding,
     pub(super) request: ProviderSandboxRequest,
-    request_sha256: String,
+    pub(super) request_sha256: String,
+    pub(super) file_read: tokio::sync::Mutex<super::file_read::FileReadBinding>,
 }
+
+impl PartialEq for Assignment {
+    fn eq(&self, other: &Self) -> bool {
+        self.pod == other.pod
+            && self.request == other.request
+            && self.request_sha256 == other.request_sha256
+    }
+}
+impl Eq for Assignment {}
 
 impl Assignment {
     fn for_request(pod: &PodBinding, request: &ProviderSandboxRequest) -> Result<Option<Self>> {
@@ -26,22 +35,79 @@ impl Assignment {
             pod: pod.clone(),
             request: request.clone(),
             request_sha256: crate::provider_request_digest(request)?,
+            file_read: Default::default(),
         }))
     }
 }
 
 impl AgentSandboxBackend {
+    pub(super) async fn bind(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> Result<()> {
+        if let Some(until) = request.funded_until {
+            self.client
+                .set_runtime_deadline(handle, request, until)
+                .await?;
+        }
+        self.check_startup_hold_before_wait(handle, request, None)
+            .await?;
+        let mut timing = crate::agent_sandbox::provision_timing::ProvisionTiming::new();
+        let pod = if self.client.native_claim_guard_enabled() {
+            match self.client.wait_ready_for_create(handle).await {
+                Ok(pod) => pod,
+                Err(AdapterError::NativeClaimNotReady(
+                    crate::agent_sandbox::NativeClaimGuardReason::CrashLoop,
+                )) if self.client.runtime_startup_breaker_enabled() => {
+                    if let Some(hold) = self.observe_waiting_crash_for_handle(handle).await {
+                        return Err(hold);
+                    }
+                    return Err(AdapterError::NativeClaimNotReady(
+                        crate::agent_sandbox::NativeClaimGuardReason::CrashLoop,
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            self.wait_ready_with_breaker(handle, Duration::from_secs(180))
+                .await?
+        };
+        timing.completed("wait_ready");
+        if let Some(until) = request.funded_until {
+            // Readiness can consume the remaining window; never bind expired work.
+            crate::agent_sandbox::funding::deadline(until)?;
+        }
+        let result = self.assign_and_bind(handle, &pod, request).await;
+        timing.completed("assign_and_bind");
+        result
+    }
+
     pub(super) fn acknowledged_assignment(
         &self,
         handle: &RuntimeHandle,
         pod: &PodBinding,
         request: &ProviderSandboxRequest,
     ) -> Result<bool> {
-        Ok(Assignment::for_request(pod, request)?
-            .as_ref()
-            .is_some_and(|candidate| {
-                self.assignments.lock().unwrap().get(handle) == Some(candidate)
-            }))
+        Ok(self.assignment_fallback(handle, pod, request)?.is_none())
+    }
+
+    pub(super) fn assignment_fallback(
+        &self,
+        handle: &RuntimeHandle,
+        pod: &PodBinding,
+        request: &ProviderSandboxRequest,
+    ) -> Result<Option<&'static str>> {
+        let Some(candidate) = Assignment::for_request(pod, request)? else {
+            return Ok(Some("missing_pod_incarnation"));
+        };
+        let assignments = self.assignments.lock().unwrap();
+        Ok(match assignments.get(handle).map(Arc::as_ref) {
+            None => Some("missing_assignment"),
+            Some(current) if current == &candidate => None,
+            Some(current) if current.pod != candidate.pod => Some("changed_pod"),
+            Some(_) => Some("changed_request"),
+        })
     }
 
     pub(super) fn forget_assignment(&self, handle: &RuntimeHandle) {
@@ -57,18 +123,25 @@ impl AgentSandboxBackend {
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
     ) -> Result<Option<RuntimeObservation>> {
-        let object = timed(
-            Stage::NativeIdentity,
-            self.client
-                .validate_native_request_with_home(handle, request, home),
+        let object = crate::reopen_diagnostics::measure(
+            "pre_bind_graph",
+            timed(
+                Stage::NativeIdentity,
+                self.client
+                    .validate_native_request_with_home(handle, request, home),
+            ),
         )
         .await?;
-        self.bind_adopted(handle, request, &object).await?;
+        self.bind_adopted(handle, request, &object, Some(home))
+            .await?;
         // Binding may wait or deliver bootstrap. Its earlier observation cannot
         // authorize the returned runtime after either boundary completes.
-        timed(
-            Stage::NativeIdentity,
-            self.refreshed_adoption_observation(handle, request, Some(home)),
+        crate::reopen_diagnostics::measure(
+            "post_bind_refresh",
+            timed(
+                Stage::NativeIdentity,
+                self.refreshed_adoption_observation(handle, request, Some(home)),
+            ),
         )
         .await
     }
@@ -78,27 +151,28 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         observed: &DynamicObject,
+        retained_home: Option<&HomeVolumeAttachment>,
     ) -> Result<()> {
         // The caller has freshly validated the original Claim/Sandbox/PVC and
         // complete request. A receipt never replaces that current authority proof.
-        if self.client.runtime_startup_breaker_enabled()
-            && self.startup_breaker.failure(handle).is_some()
-        {
-            if let Some(hold) = self
-                .startup_hold_before_wait(handle, request, observed)
-                .await
-            {
-                return Err(hold);
-            }
-        }
-        let pod = timed(
-            Stage::NativeReadiness,
-            self.client.wait_ready(handle, Duration::from_secs(180)),
+        self.check_startup_hold_before_wait(handle, request, Some(observed))
+            .await?;
+        let pod = crate::reopen_diagnostics::measure(
+            "fallback_readiness",
+            timed(
+                Stage::NativeReadiness,
+                self.wait_ready_with_breaker(handle, Duration::from_secs(180)),
+            ),
         )
         .await?;
         let candidate = Assignment::for_request(&pod, request)?;
         let acknowledged = candidate.as_ref().is_some_and(|candidate| {
-            self.assignments.lock().unwrap().get(handle) == Some(candidate)
+            self.assignments
+                .lock()
+                .unwrap()
+                .get(handle)
+                .map(Arc::as_ref)
+                == Some(candidate)
         });
         if acknowledged {
             // Policy is a live admission authority. Check it before binding
@@ -106,7 +180,137 @@ impl AgentSandboxBackend {
             self.client.verify_explicit_runtime_policy(observed).await?;
             return self.bind_transport(handle, request).await;
         }
-        self.assign_and_bind(handle, &pod, request).await
+        if self.client.runtime_startup_breaker_enabled() {
+            if let Some(home) = retained_home {
+                self.recover_startup_hold(handle, request, home, &pod).await;
+            }
+        }
+        crate::reopen_diagnostics::measure(
+            "assignment_and_bind",
+            self.assign_and_bind(handle, &pod, request),
+        )
+        .await
+    }
+
+    async fn recover_startup_hold(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+        pod: &PodBinding,
+    ) {
+        let Some(incarnation) = crate::agent_sandbox::startup_incarnation(pod) else {
+            return;
+        };
+        if !self.startup_breaker.needs_recovery(handle, &incarnation)
+            || self.assignments.lock().unwrap().contains_key(handle)
+        {
+            return;
+        }
+        let Ok(identity) = super::super::deployment::provider_request_identity(request) else {
+            return;
+        };
+        let Some(history) = self.client.startup_history(pod).await else {
+            return;
+        };
+        // Read the retained authority and the exact current binding again after
+        // reading history. A stale generation or a replacement must not open a hold.
+        let Ok(proof) = self
+            .client
+            .native_runtime_proof(handle, request, home)
+            .await
+        else {
+            return;
+        };
+        if proof.pod() != pod || !proof.matches(request, home).unwrap_or(false) {
+            return;
+        }
+        // A serving or assignment proof acquired during the read wins. The
+        // breaker itself serializes concurrent observations and their deadline.
+        let assignments = self.assignments.lock().unwrap();
+        if !assignments.contains_key(handle) {
+            self.startup_breaker.recover(
+                handle,
+                &incarnation,
+                identity.sandbox_id,
+                identity.generation,
+                history,
+            );
+        }
+    }
+
+    pub(super) async fn check_startup_hold_before_wait(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        observed: Option<&DynamicObject>,
+    ) -> Result<()> {
+        if !self.client.runtime_startup_breaker_enabled()
+            || self.startup_breaker.failure(handle).is_none()
+        {
+            return Ok(());
+        }
+        let owned;
+        let observed = match observed {
+            Some(observed) => observed,
+            None => {
+                let Ok(Some(object)) = self.client.get(handle).await else {
+                    return Ok(());
+                };
+                owned = object;
+                &owned
+            }
+        };
+        if let Some(hold) = self
+            .startup_hold_before_wait(handle, request, observed)
+            .await
+        {
+            return Err(hold);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn wait_ready_with_breaker(
+        &self,
+        handle: &RuntimeHandle,
+        timeout: Duration,
+    ) -> Result<PodBinding> {
+        match self.client.wait_ready_outcome(handle, timeout).await? {
+            crate::agent_sandbox::WaitReadyOutcome::Ready(pod) => Ok(pod),
+            crate::agent_sandbox::WaitReadyOutcome::WaitingBlocked {
+                reason,
+                boot,
+                termination,
+            } => {
+                if self.client.runtime_startup_breaker_enabled() {
+                    if let Some(boot) = boot.as_deref() {
+                        self.startup_breaker.reset_boot(handle, boot);
+                        self.startup_breaker
+                            .observe_waiting(handle, boot, termination);
+                        if let Some(hold) = self.startup_breaker.hold_before_wait(handle) {
+                            return Err(hold);
+                        }
+                    }
+                }
+                Err(AdapterError::Unavailable(format!(
+                    "Sandbox runtime container is stuck in {reason}"
+                )))
+            }
+        }
+    }
+
+    async fn observe_waiting_crash_for_handle(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> Option<AdapterError> {
+        if !self.startup_breaker.has_uninspected_delivery(handle) {
+            return self.startup_breaker.hold_before_wait(handle);
+        }
+        let (boot, termination) = self.client.startup_waiting_evidence(handle).await?;
+        self.startup_breaker.reset_boot(handle, &boot);
+        self.startup_breaker
+            .observe_waiting(handle, &boot, termination);
+        self.startup_breaker.hold_before_wait(handle)
     }
 
     async fn startup_hold_before_wait(
@@ -166,7 +370,7 @@ impl AgentSandboxBackend {
             self.client.assign_pool_runtime(handle, pod, request),
         )
         .await?;
-        if assigned.is_some() {
+        if let Some((receipt, confirmation)) = assigned {
             if let (Some(incarnation), Some(identity)) = (incarnation, identity) {
                 self.startup_breaker.delivered(
                     handle,
@@ -181,7 +385,16 @@ impl AgentSandboxBackend {
                 if assignments.len() >= MAX_ASSIGNMENTS {
                     assignments.pop_first();
                 }
-                assignments.insert(handle.clone(), candidate);
+                assignments.insert(handle.clone(), Arc::new(candidate));
+            }
+            if let Some(bootstrap) = confirmation {
+                if let Err(error) = self
+                    .client
+                    .confirm_staging_startup_failure(handle, pod, bootstrap, &receipt)
+                    .await
+                {
+                    tracing::warn!(%error, "staging startup failure confirmation did not complete");
+                }
             }
         }
         self.bind_transport(handle, request).await
@@ -206,3 +419,15 @@ impl AgentSandboxBackend {
 #[cfg(test)]
 #[path = "startup_headroom_tests.rs"]
 mod startup_headroom_tests;
+
+impl AgentSandboxBackend {
+    pub fn new(client: AgentSandboxClient, transport: Arc<dyn HostedControlTransport>) -> Self {
+        Self {
+            client,
+            transport,
+            assignments: Default::default(),
+            single_exchange_file_reads: false,
+            startup_breaker: Default::default(),
+        }
+    }
+}

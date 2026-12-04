@@ -75,7 +75,11 @@ it('waits for actual file availability and starts one read when the runtime beco
   await waitFor(() => expect(boundary).toHaveBeenCalledTimes(1));
   expect(fileClient.list).not.toHaveBeenCalled();
   await act(async () => resolve(Response.json(environment('temporarily_unavailable'))));
-  expect(await screen.findByText('We couldn’t check file availability.')).toBeVisible();
+  expect(
+    await screen.findByText('We couldn’t check file availability.', {
+      selector: '.agent-computer *',
+    }),
+  ).toBeVisible();
   expect(fileClient.list).not.toHaveBeenCalled();
   fireEvent.focus(window);
   await waitFor(() => expect(boundary).toHaveBeenCalledTimes(2));
@@ -132,7 +136,9 @@ it('refreshes unavailable files when readiness changes and preserves an edited f
     sandbox: { ...AGENT_DETAIL.sandbox, status: 'installing' as const },
   };
   const view = render(panel(client, 'files', vi.fn(), starting));
-  await screen.findByText('File browsing is not available for this environment.');
+  await screen.findByText('File browsing is not available for this environment.', {
+    selector: '.agent-computer *',
+  });
   expect(fileClient.list).not.toHaveBeenCalled();
   available = true;
   view.rerender(panel(client));
@@ -203,11 +209,13 @@ it('refreshes the desktop browser after Agent readiness even when files were alr
   });
   const starting = { ...AGENT_DETAIL, status: 'starting' as const, readyAt: undefined };
   const view = render(panel(client, 'browser', vi.fn(), starting));
-  await screen.findByText('Live screen is not enabled');
+  await screen.findByText('Live screen is not enabled', { selector: '.agent-computer *' });
   ready = true;
   view.rerender(panel(client, 'browser'));
   expect(await screen.findByAltText('Agent browser page')).toBeVisible();
-  expect(screen.queryByText('Live screen is not enabled')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Live screen is not enabled', { selector: '.agent-computer *' }),
+  ).not.toBeInTheDocument();
 });
 
 it.each(['failure', 'expiry'] as const)(
@@ -322,7 +330,12 @@ it('keeps stored settings visible and defers only models until ready, including 
   });
   const draw = (runtimeReady: boolean) => (
     <CmaClientProvider client={client}>
-      <SessionSettings agentId="agt_1" active busy runtimeReady={runtimeReady} />
+      <SessionSettings
+        agentId="agt_1"
+        active
+        applyBlockedBy="startup"
+        runtimeReady={runtimeReady}
+      />
     </CmaClientProvider>
   );
   const view = render(draw(false));

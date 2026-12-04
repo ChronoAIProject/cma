@@ -1,12 +1,14 @@
 import { SidebarContext } from '../shell/sidebarContext';
 import { useContext, useState, type ReactNode, type Ref } from 'react';
 import type { AgentStatus } from '../api/types';
-import { statusLabel } from '../vocabulary/status';
-import { activityWords, type ActivityStatus } from './activityStatus';
+import { AgentMascot } from '../brand/AgentMascot';
+import { agentVisual } from '../brand/agentVisual';
+import type { SandboxStatusObservation } from '../sandbox/presentation';
+import type { ActivityStatus } from './activityStatus';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import type { TaskAcceptance } from '@cma/client';
-import { acceptanceForTurn, taskAcceptanceLabel, taskAcceptanceReason } from './taskAcceptance';
+import { acceptanceForTurn, taskAcceptanceStatus } from './taskAcceptance';
 import { Menu, type MenuEntry } from '../ui/Menu';
 import type { Crumb } from '../ui/PageHeader';
 import {
@@ -20,12 +22,12 @@ import './AgentHeader.css';
 import { SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
 import { OPEN_RUNTIME_UPDATE, OPEN_SANDBOX_TO_RESUME } from '../shell/treeActions';
 
-export const AGENT_DETAILS = 'agent-details';
-
 /** The conversation's compact, always-visible toolbar. Panels never own the stream. */
 export function AgentHeader({
   title,
   status,
+  parentSandbox,
+  readOnly = false,
   activityStatus,
   turnId,
   taskAcceptance,
@@ -46,6 +48,8 @@ export function AgentHeader({
 }: {
   readonly title: string;
   readonly status: AgentStatus;
+  readonly parentSandbox?: SandboxStatusObservation;
+  readonly readOnly?: boolean;
   readonly activityStatus?: ActivityStatus;
   readonly turnId?: string;
   readonly taskAcceptance?: TaskAcceptance;
@@ -70,8 +74,15 @@ export function AgentHeader({
   readonly onReviewEnvironment?: () => void;
 }) {
   const acceptance = status === 'ready' ? acceptanceForTurn(taskAcceptance, turnId) : undefined;
-  const acceptanceLabel = taskAcceptanceLabel(acceptance);
-  const acceptanceReason = taskAcceptanceReason(acceptance);
+  const visual = agentVisual({
+    status: detailsUnavailable ? undefined : status,
+    sandbox: parentSandbox,
+    task:
+      taskAcceptanceStatus(acceptance) ??
+      (activityStatus === 'completed' ? undefined : activityStatus),
+    acceptance,
+    turnId,
+  });
   const [open, setMenuOpen] = useState(false);
   const setOpen = (value: boolean) => {
     setMenuOpen(value);
@@ -87,7 +98,7 @@ export function AgentHeader({
     const item = [...menu, ...moreActions].find((item) => item.id === id && !('type' in item));
     return item ? { ...item, label } : { id, label, disabled: true, reason };
   };
-  const items: MenuEntry[] = [
+  const taskItems: MenuEntry[] = [
     action('rename-agent', 'Rename', 'Only the task owner can rename it.'),
     action(
       'update-prompt',
@@ -123,6 +134,8 @@ export function AgentHeader({
     ...(remove && !('type' in remove) ? [{ ...remove, label: 'Delete task', danger: true }] : []),
     ...(removeEnvironment ? [removeEnvironment] : []),
   ];
+  const taskItemIds = new Set(taskItems.map(({ id }) => id));
+  const suppliedItems = menu.filter(({ id }) => !taskItemIds.has(id));
   return (
     <header className="agent-toolbar">
       <div className="agent-toolbar__identity">
@@ -139,20 +152,19 @@ export function AgentHeader({
           <button
             type="button"
             className="agent-toolbar__title"
-            title={`${title} · ${activityStatus === undefined ? statusLabel(status) : activityWords[activityStatus]}`}
+            title={title}
             aria-label={detailsOpen ? 'Hide Agent details' : 'Show Agent details'}
             disabled={detailsUnavailable}
             onClick={() => onDetailsOpenChange(!detailsOpen)}
           >
-            <span title={title}>{title}</span>
+            <span>{title}</span>
             <IconChevronDownOutline14 />
           </button>
         </h1>
-        {acceptanceLabel ? (
-          <span title={acceptanceReason}>
-            <Badge tone={acceptanceReason ? 'warning' : 'neutral'}>{acceptanceLabel}</Badge>
-          </span>
-        ) : null}
+      </div>
+      <div className="agent-toolbar__status" title={visual.detail}>
+        <AgentMascot visual={visual} size={32} />
+        {readOnly ? <Badge tone="neutral">Read only</Badge> : null}
       </div>
       <div className="agent-toolbar__actions">
         {onShare ? (
@@ -179,7 +191,7 @@ export function AgentHeader({
           align="end"
           placement="agent-toolbar__menu"
           label="More Agent actions"
-          items={items}
+          items={[...suppliedItems, ...taskItems]}
           anchor={
             <Button
               size="sm"
@@ -206,7 +218,12 @@ export function AgentHeader({
               id === 'export_retained_conversation'
             )
               onMoreAction?.(id);
-            else onMenuSelect?.(id);
+            else {
+              const item = suppliedItems.find((entry) => entry.id === id);
+              if (item && !('type' in item) && item.href !== undefined)
+                window.location.assign(item.href);
+              else onMenuSelect?.(id);
+            }
           }}
         />
       </div>

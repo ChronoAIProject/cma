@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
 import './Button.css';
 
 /**
@@ -7,8 +7,8 @@ import './Button.css';
  * A capsule, not a rectangle. The variants are fill families rather than
  * loudness levels: `primary` is the one action a surface exists for, `ghost`
  * is everything else and is the default, `outline` is the answer that is not
- * the primary one beside it, `toolbar` is a control sitting on chrome rather
- * than on a page, and `danger` is a tinted destructive action.
+ * the primary one beside it, `toolbar` is a control sitting on dark chrome,
+ * and `danger` is a tinted destructive action.
  *
  * Height lives on the control and every control is `box-sizing: border-box`,
  * because `outline` carries a 1px border and the others do not: under
@@ -23,7 +23,7 @@ export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'toolbar' | 'dange
 /** `md` is the 40px control; `sm` the 32px one for dense rows. */
 export type ButtonSize = 'md' | 'sm';
 
-interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className'> {
+interface ButtonProps extends Omit<ComponentPropsWithRef<'button'>, 'className'> {
   readonly children?: ReactNode;
   readonly variant?: ButtonVariant;
   readonly size?: ButtonSize;

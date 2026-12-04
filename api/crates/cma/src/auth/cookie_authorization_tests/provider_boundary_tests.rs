@@ -21,7 +21,7 @@ fn endpoints(fixture: &Fixture, userinfo: bool) -> (&RwLock<Reply>, &RwLock<Repl
 }
 
 async fn assert_record_erased(fixture: &Fixture) {
-    assert_eq!(fixture.auth.identity_store.active_receipts(), 0);
+    assert_eq!(fixture.auth.fixture_active_receipts(), 0);
 }
 
 #[tokio::test]
@@ -169,7 +169,7 @@ async fn userinfo_error_claims_without_introspection_are_also_rejected() {
     let (fixture, app, login) = warm().await;
     fixture
         .auth
-        .metadata
+        .fixture_metadata()
         .write()
         .await
         .as_mut()
@@ -202,9 +202,21 @@ async fn started_bodies_that_stall_or_disconnect_cannot_use_warm_evidence() {
                 });
                 drop(reply);
                 let before = fixture.control.requests.load(Ordering::SeqCst);
-                let (status, body) = call(&app, &login, "/auth/session").await;
-                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-                assert_eq!(body["code"], "store_failed");
+                let mut headers = HeaderMap::new();
+                headers.insert(
+                    header::COOKIE,
+                    format!("cma_session={login}").parse().unwrap(),
+                );
+                super::protected_outage_tests::assert_transient(
+                    super::protected_outage_tests::request(
+                        &app,
+                        &headers,
+                        axum::http::Method::GET,
+                        "/auth/session",
+                    )
+                    .await,
+                    3,
+                );
                 assert!(fixture.control.requests.load(Ordering::SeqCst) - before <= 2);
                 assert_record_erased(&fixture).await;
             }
@@ -316,7 +328,13 @@ async fn oversized_stream_is_rejected_before_deserialization_or_waiting_for_its_
             reply.stream_tail = Some((Duration::from_secs(10), Ok("{}".into())));
         }
         drop(reply);
-        let response = fixture.auth.http.get(endpoint).send().await.unwrap();
+        let response = fixture
+            .auth
+            .fixture_http()
+            .get(endpoint)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(response.content_length().is_none(), chunked);
         let result = tokio::time::timeout(
             Duration::from_secs(2),
@@ -332,7 +350,7 @@ async fn oversized_stream_is_rejected_before_deserialization_or_waiting_for_its_
 }
 
 #[tokio::test]
-async fn reqwest_body_timeout_is_invalid_evidence_not_retryable_transport() {
+async fn reqwest_body_timeout_is_incomplete_without_inline_retry() {
     let fixture = Fixture::new().await;
     let endpoint = fixture
         .auth
@@ -348,7 +366,7 @@ async fn reqwest_body_timeout_is_invalid_evidence_not_retryable_transport() {
     let result = crate::auth::identity_http::json(
         fixture
             .auth
-            .http
+            .fixture_http()
             .get(endpoint)
             .timeout(Duration::from_millis(100)),
         tokio::time::Instant::now() + Duration::from_secs(5),
@@ -357,7 +375,7 @@ async fn reqwest_body_timeout_is_invalid_evidence_not_retryable_transport() {
     .await;
     assert!(matches!(
         result,
-        Err(ProviderVerificationError::Unavailable(_))
+        Err(ProviderVerificationError::Incomplete { .. })
     ));
 }
 
@@ -380,7 +398,7 @@ async fn malformed_http_headers_are_not_connection_outages() {
             // response, rather than observe a connection reset from the fixture.
             tokio::time::sleep(Duration::from_secs(10)).await;
         });
-        let mut metadata = fixture.auth.metadata.write().await;
+        let mut metadata = fixture.auth.fixture_metadata().write().await;
         if userinfo {
             metadata.as_mut().unwrap().userinfo_endpoint = Some(endpoint);
         } else {

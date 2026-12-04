@@ -1,3 +1,5 @@
+import { ApiError } from '@cma/client';
+import { limitMessage } from '../vocabulary/limits';
 import { profileFailure, type ProfileFailure } from '../profiles/failure';
 import {
   CredentialAccountError,
@@ -6,6 +8,7 @@ import {
 } from '../auth/credentialSetup';
 
 export interface CreationFailure extends ProfileFailure {
+  readonly code: string;
   readonly credentialSetupRequired: boolean;
 }
 
@@ -13,7 +16,7 @@ const messages: Readonly<Record<string, string>> = {
   forbidden: 'You do not have permission to create this resource.',
   invalid_sandbox_name: 'Use a nonempty sandbox name no longer than 64 bytes.',
   sandbox_name_conflict: 'A sandbox already has this name. Choose another name.',
-  workspace_name_conflict: 'This workspace name is already in use. Choose another profile.',
+  workspace_name_conflict: 'This workspace name is already in use. Choose another workspace name.',
   sandbox_not_ready: 'The sandbox is not ready. Wait for preparation or choose another sandbox.',
   workspace_not_ready:
     'The workspace is not ready. Wait for preparation or choose another workspace.',
@@ -41,12 +44,14 @@ export function creationFailure(error: unknown, unresolved = false): CreationFai
     typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
       ? error.code
       : '';
+  const limit = error instanceof ApiError ? limitMessage(error) : undefined;
   const recoveryMessage =
     unresolved && !failure.uncertain
       ? 'This retry was refused. The original creation is still unresolved. Retry uses the same request.'
       : undefined;
   return {
     ...failure,
+    code,
     uncertain: unresolved || failure.uncertain,
     credentialSetupRequired:
       needsSandboxCredentialSetup(error) || error instanceof CredentialAccountError,
@@ -56,7 +61,7 @@ export function creationFailure(error: unknown, unresolved = false): CreationFai
         ? error.message
         : needsSandboxCredentialSetup(error)
           ? credentialSetupMessage
-          : messages[code]) ??
+          : (limit ?? messages[code])) ??
       (failure.uncertain
         ? failure.message
         : 'Creation was refused. Review the selected profile and location before trying again.'),

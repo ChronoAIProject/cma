@@ -9,10 +9,13 @@ async function filters(page: Page) {
 }
 async function choose(page: Page, picker: string, option: string) {
   await page.getByRole('button', { name: picker, exact: true }).click();
-  await page.getByRole('menuitemradio', { name: option, exact: true }).click();
+  await page.getByRole('option', { name: option, exact: true }).click();
 }
 async function environments(page: Page) {
-  await page.getByRole('button', { name: 'Environments', exact: true }).click();
+  await page
+    .getByRole('group', { name: 'Navigation view' })
+    .getByRole('button', { name: 'Environments', exact: true })
+    .click();
   await filters(page);
 }
 function noEffects(fixture: LocalSandboxFilters) {
@@ -24,7 +27,7 @@ function noEffects(fixture: LocalSandboxFilters) {
 
 for (const [width, height, entry] of [
   [1440, 900, 'pointer'],
-  [1280, 800, 'settings'],
+  [1280, 800, 'collapsed keyboard'],
   [800, 600, 'keyboard'],
   [390, 844, 'pointer'],
 ] as const) {
@@ -96,11 +99,12 @@ for (const [width, height, entry] of [
     });
     expect(scroll).toBeGreaterThan(0);
     await mode.screenshot({ path: info.outputPath('tasks.png') });
-    if (entry === 'settings') {
+    if (entry === 'collapsed keyboard') {
       await navigation(page, false);
       await expect(mode).toBeHidden();
-      await page.getByRole('button', { name: 'Settings', exact: true }).press('Enter');
-      await page.getByRole('menuitem', { name: 'Manage environments', exact: true }).press('Enter');
+      await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
+      await expect(mode).toBeVisible();
+      await environments.press('Enter');
     } else if (entry === 'keyboard') await environments.press('Enter');
     else await environments.click();
     await expect(environments).toBeFocused();
@@ -139,14 +143,10 @@ test('LOCAL distinct startup states preserve filters through Tasks, reload and c
   await environments(page);
   for (const status of ['Provisioning', 'Installing']) {
     await page.getByRole('button', { name: 'Sandbox status filter' }).click();
-    await expect(
-      page.getByRole('menuitemradio', { name: 'Provisioning', exact: true }),
-    ).toHaveCount(1);
-    await expect(page.getByRole('menuitemradio', { name: 'Installing', exact: true })).toHaveCount(
-      1,
-    );
-    await expect(page.getByRole('menuitemradio', { name: 'Starting', exact: true })).toHaveCount(0);
-    await page.getByRole('menuitemradio', { name: status, exact: true }).click();
+    await expect(page.getByRole('option', { name: 'Provisioning', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('option', { name: 'Installing', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('option', { name: 'Starting', exact: true })).toHaveCount(0);
+    await page.getByRole('option', { name: status, exact: true }).click();
     const group = page.getByRole('region', { name: `${status} sandboxes`, exact: true });
     await expect(group.locator('.resource-tree__count')).toHaveText('1');
     await expect(group.getByRole('treeitem')).toHaveCount(1);
@@ -391,7 +391,7 @@ for (const scope of ['Personal', 'Shared', 'Synthetic research (Organization)'])
     await expect(liveRows).toHaveCount(2);
     expect(await liveRows.allTextContents()).toEqual(liveNames);
     await page.getByRole('button', { name: 'Sandbox status filter' }).click();
-    const updateOption = page.getByRole('menuitemradio', { name: 'Updating runtime', exact: true });
+    const updateOption = page.getByRole('option', { name: 'Updating runtime', exact: true });
     await expect(updateOption).toHaveCount(1);
     await updateOption.click();
     const updating = page.getByRole('region', { name: 'Updating runtime sandboxes', exact: true });
@@ -408,7 +408,7 @@ for (const scope of ['Personal', 'Shared', 'Synthetic research (Organization)'])
     ).toContainText('credential_rotating fixture');
     await expect(page.getByText('retired fixture', { exact: true })).toHaveCount(0);
     await page
-      .getByText('Deletion progress (1)', { exact: true })
+      .getByText('Cleaning up 1 sandboxes', { exact: true })
       .filter({ visible: true })
       .click();
     await expect(
@@ -507,7 +507,10 @@ test('LOCAL observed lifecycle transitions move a focused Sandbox exactly once w
   fixture.sandboxes[index] = { ...fixture.sandboxes[index]!, status: 'retiring' };
   await page.clock.runFor(15_100);
   await expect(row).toHaveCount(0);
-  await page.getByText('Deletion progress (2)', { exact: true }).filter({ visible: true }).click();
+  await page
+    .getByText('Cleaning up 2 sandboxes', { exact: true })
+    .filter({ visible: true })
+    .click();
   await expect(page.getByRole('button', { name: 'View status for Moving fixture' })).toBeVisible();
   noEffects(fixture);
 });

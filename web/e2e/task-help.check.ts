@@ -127,13 +127,17 @@ test('LOCAL Home, full capacity and uncertain task help preserve the draft and o
   await page.goBack();
   await expect(draft).toHaveValue('Keep this original task through help and recovery');
   await expect(page.getByRole('region', { name: 'Sandbox capacity' })).toContainText(
-    'All 1 Sandbox environment slots are in use',
+    'Environment limit reached',
   );
-  await page.getByRole('link', { name: 'Help with environments and capacity' }).click();
+  await page.getByRole('link', { name: 'Help starting a task', exact: true }).click();
+  await page.getByRole('link', { name: 'Docs', exact: true }).click();
+  await page.getByRole('link', { name: /^Environments and capacity/ }).click();
   await expect(
     page.getByRole('heading', { name: 'Environments and capacity', exact: true }),
   ).toBeFocused();
   await expect(page.getByRole('article')).toContainText('A pending deletion is not a free slot');
+  await page.goBack();
+  await page.goBack();
   await page.goBack();
   await expect(draft).toHaveValue('Keep this original task through help and recovery');
   expect(writes).toEqual([]);
@@ -153,7 +157,7 @@ test('LOCAL Home, full capacity and uncertain task help preserve the draft and o
   await page.goBack();
   await expect(recover).toBeEnabled();
   expect(writes).toHaveLength(1);
-  await expect(page.getByRole('region', { name: 'Submitted task' })).toContainText(
+  await expect(page.getByRole('region', { name: 'Original request', exact: true })).toContainText(
     'Keep this original task through help and recovery',
   );
   await recover.click();
@@ -178,8 +182,20 @@ test('LOCAL Artifacts links to output guidance without changing documents', asyn
   await expect(page.getByRole('article')).toContainText(
     'Registration alone does not guarantee a successful download',
   );
-  await expect(page.getByRole('article')).toContainText(
-    'unconfirmed save is not evidence of a saved revision',
+  const savedDocument = page
+    .getByRole('article')
+    .locator('section')
+    .filter({
+      has: page.getByRole('heading', { name: 'Find a saved document', exact: true }),
+    });
+  await expect(savedDocument).toContainText(
+    'After editing, select Save and check that the document is saved.',
+  );
+  await expect(savedDocument).toContainText(
+    'For a document you own, use Export saved document (JSON) when available.',
+  );
+  await expect(savedDocument).toContainText(
+    'The JSON contains the latest saved Markdown and a SHA-256 checksum.',
   );
   await page.goBack();
   await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();

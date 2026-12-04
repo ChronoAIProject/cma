@@ -1,10 +1,12 @@
 //! Versioned sidecars are opened explicitly by activation-aware composition.
 //! Legacy store construction does not create collections or execution records.
 
+use crate::store::transaction_terminal::GuardedTerminal as _;
 mod collections;
 #[cfg(test)]
 mod compat_tests;
 mod effects;
+pub(in crate::store) mod erasure;
 mod leases;
 #[cfg(test)]
 mod mongo_tests;
@@ -32,6 +34,7 @@ use collections::Collections;
 pub struct MongoResourceExecutionStore {
     sandbox: MongoSandboxStore,
     collections: Collections,
+    write_erasure_keys: bool,
 }
 
 enum TxnError {
@@ -112,7 +115,7 @@ impl MongoResourceExecutionStore {
             let output = match result {
                 Ok(output) => output,
                 Err(error) => {
-                    if session.abort_transaction().await.is_err() {
+                    if session.abort_guarded().await.is_err() {
                         tracing::warn!("resource execution transaction abort was not acknowledged");
                     }
                     match error {

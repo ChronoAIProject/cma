@@ -1,12 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
+import { focusElement } from '../ui/focus/focusElement';
 import { Presence } from '../ui/Presence';
 import type { Channel } from './ChannelEditor';
+import { OpenProducerConfiguration } from './ConfigurationSections';
 import { Choice, TextField, Toggle } from './channelForm/Fields';
 import { object, list, text, type ChannelSelection } from './channelTopology';
-import { segment, serviceRequest, ServiceError, type Denied } from './client';
+import { ServiceError, type Denied } from './client';
+import { outboundPath, requestOutboundReceipt } from '../data/services/outbound';
 import { useRelayCapabilities } from './RelayCapabilities';
+import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { OutboundMediaFields, OutboundMediaReview } from './OutboundMediaFields';
 import {
   composeOutboundMessage,
@@ -15,11 +20,12 @@ import {
   type OutboundMediaDraft,
 } from './outboundMedia';
 
-import { useOutboundJournal, validOutboundReceipt, type OutboundReceipt } from './outboundJournal';
+import { useOutboundJournal } from './outboundJournal';
 import { outboundSeparateMessageEnabled, outboundStatus } from './outboundStatus';
 import { PreviousOutboundDelivery } from './PreviousOutboundDelivery';
 
 interface Props {
+  readonly writable?: boolean;
   readonly owner: string;
   readonly channel: Channel;
   readonly selection: ChannelSelection;
@@ -30,7 +36,9 @@ interface Props {
 export function ChannelOutboundMessage(props: Props) {
   return <Composer key={JSON.stringify([props.owner, props.channel.record_id])} {...props} />;
 }
-function Composer({ owner, channel, selection, denied, onAvailability }: Props) {
+function Composer({ owner, channel, selection, denied, onAvailability, writable = true }: Props) {
+  const canWrite = useChannelWriteGuard(writable);
+  const configureRoutes = useContext(OpenProducerConfiguration);
   const capabilities = useRelayCapabilities();
   const journal = useOutboundJournal(owner, channel.record_id);
   const { draft, receipt, uncertain = false, preparationExpired = false } = journal.intent ?? {};
@@ -42,15 +50,29 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const active = useRef<AbortController | undefined>(undefined);
+  const statusElement = useRef<HTMLParagraphElement>(null);
+  const fromAction = useRef<{ focus: Element | null; message?: string }>(undefined);
+  useLayoutEffect(() => {
+    if (pending || !fromAction.current) return;
+    const before = fromAction.current;
+    fromAction.current = undefined;
+    if (
+      before.message !== status?.message &&
+      (document.activeElement === before.focus || document.activeElement === document.body)
+    )
+      focusElement(statusElement.current);
+  }, [pending, status?.message]);
   useEffect(() => () => active.current?.abort(), []);
   const source =
     selection.kind === 'producer' ? object(channel.definition.sources[selection.index]) : {};
   const routes = list(source.route_ids).filter(
-    (value): value is string => typeof value === 'string',
+    (value): value is string => typeof value === 'string' && value.trim().length > 0,
   );
   const selectedRoute = routes.includes(route) ? route : (routes[0] ?? '');
-  const base = `/v1/channels/${segment(channel.channel_id)}/outbound-messages`;
+  const base = outboundPath(channel.channel_id);
   const enabled = capabilities.authoring?.outbound_messages_writes_enabled === true;
+  const relay = source.type === 'nyxid_relay';
+  const canCompose = enabled && relay && routes.length > 0;
   const mediaEnabled =
     capabilities.authoring?.native_media_writes_enabled === true &&
     ['telegram', 'lark', 'feishu', 'discord', 'whatsapp'].includes(
@@ -65,9 +87,10 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
   const hasMedia = (draft?.body.message.native_attachments?.length ?? media.length) > 0;
   const mediaUnavailable = hasMedia && !mediaEnabled;
   const canReview =
-    !!selectedRoute && (!!message.trim() || media.length > 0) && !mediaError && !mediaUnavailable;
+    canCompose && (!!message.trim() || media.length > 0) && !mediaError && !mediaUnavailable;
 
   async function act(action: 'prepare' | 'send' | 'read' | 'cancel') {
+    if ((action === 'prepare' || action === 'send') && !canWrite()) return;
     if (active.current || (journal.error && action !== 'read')) return;
     if (
       action === 'send' &&
@@ -77,10 +100,12 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
         !outboundStatus(receipt, uncertain, preparationExpired).send)
     )
       return;
-    if (action === 'cancel' && !status?.cancel) return;
+    const request =
+      action === 'prepare' ? { action } : receipt && { action, deliveryId: receipt.delivery_id };
+    if (!request || (action === 'cancel' && !status?.cancel)) return;
     // A retained preparation recovers its exact existing operation. New writes
     // still require current capabilities; a gate change cannot hide its status.
-    if (action === 'prepare' && !draft && (!enabled || !canReview)) return;
+    if (action === 'prepare' && !draft && !canReview) return;
     const captured = draft ?? {
       key: crypto.randomUUID(),
       body: {
@@ -98,41 +123,18 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
       return;
     const abort = new AbortController();
     active.current = abort;
+    // A send can synchronously remove its focused control when uncertainty is retained.
+    if (action === 'send' || action === 'cancel') focusElement(statusElement.current);
+    fromAction.current = { focus: document.activeElement, message: status?.message };
     setPending(true);
     setError('');
-    const timeout =
-      action === 'send' && captured.body.message.native_attachments?.length ? 65000 : 15000;
-    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(timeout)]);
     try {
-      let value: OutboundReceipt;
-      if (action === 'prepare') {
-        value = await serviceRequest('event-gateway', base, {
-          method: 'POST',
-          signal,
-          headers: { 'Idempotency-Key': captured.key },
-          body: JSON.stringify(captured.body),
-        });
-      } else {
-        if (!receipt) return;
-        value = await serviceRequest(
-          'event-gateway',
-          `${base}/${segment(receipt.delivery_id)}${action === 'send' ? '/send' : ''}`,
-          {
-            method: action === 'read' ? 'GET' : action === 'cancel' ? 'DELETE' : 'POST',
-            signal,
-            ...(action === 'send' ? { body: JSON.stringify(captured.body.message) } : {}),
-          },
-        );
-      }
+      const value = await requestOutboundReceipt(
+        base,
+        { ...request, draft: captured },
+        abort.signal,
+      );
       if (abort.signal.aborted) return;
-      if (
-        !validOutboundReceipt(value) ||
-        value.route_id !== captured.body.route_id ||
-        (receipt && value.delivery_id !== receipt.delivery_id)
-      )
-        throw new Error(
-          'The message status could not be verified. Your original request is saved.',
-        );
       journal.retain({
         ...journal.intent,
         draft: captured,
@@ -175,11 +177,7 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
     }
   }
   const available = Boolean(
-    receipt ||
-    draft ||
-    journal.previous ||
-    journal.recoveryError ||
-    (enabled && source.type === 'nyxid_relay'),
+    receipt || draft || journal.previous || journal.recoveryError || (enabled && relay),
   );
   useEffect(() => {
     onAvailability?.(available);
@@ -198,8 +196,17 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
         Send through a saved NyxID conversation that permits initiated messages. Review the message
         before sending it.
       </p>
-      {!receipt && !draft && enabled ? (
-        <fieldset disabled={pending || !!journal.error} className="channel-form-section">
+      {!receipt && !draft && enabled && relay && !routes.length ? (
+        <div>
+          <p>No saved destinations. Add a NyxID route ID to this producer and save it.</p>
+          {configureRoutes ? <Button onClick={configureRoutes}>Configure routes</Button> : null}
+        </div>
+      ) : null}
+      {!receipt && !draft && canCompose ? (
+        <fieldset
+          disabled={!writable || pending || !!journal.error}
+          className="channel-form-section"
+        >
           <Choice
             label="Saved destination"
             value={selectedRoute}
@@ -212,12 +219,13 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
             <OutboundMediaReview items={nativeAttachments(media)} />
           ) : null}
           {mediaError && mediaEnabled ? (
-            <p className="channel-field-hint" role="status">
+            <AsyncStatus as="p" live="polite" className="channel-field-hint">
               {mediaError}
-            </p>
+            </AsyncStatus>
           ) : null}
         </fieldset>
-      ) : (
+      ) : null}
+      {receipt || draft ? (
         <div>
           <p className="channel-field-hint">
             Destination: {draft?.body.route_id ?? receipt?.route_id}
@@ -225,16 +233,20 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
           <p>{draft?.body.message.text}</p>
           <OutboundMediaReview items={draft?.body.message.native_attachments ?? []} />
         </div>
-      )}
+      ) : null}
       {mediaUnavailable ? (
-        <p className="channel-field-hint" role="status">
+        <AsyncStatus as="p" live="polite" className="channel-field-hint">
           Your attachments are retained. Media sending is currently unavailable on this gateway.
-        </p>
+        </AsyncStatus>
       ) : null}
       <Presence>
         {journal.error || error ? <Alert tone="warning">{journal.error ?? error}</Alert> : null}
       </Presence>
-      {status ? <p role="status">{status.message}</p> : null}
+      {status ? (
+        <p ref={statusElement} role="status" tabIndex={-1}>
+          {status.message}
+        </p>
+      ) : null}
       {status?.separateMessage && enabled && outboundSeparateMessageEnabled() ? (
         <Toggle
           label="I understand that the previous message may have been sent and another message could duplicate it."
@@ -244,9 +256,9 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
         />
       ) : null}
       <div className="channel-form-actions">
-        {!receipt && (draft || enabled) ? (
+        {!receipt && (draft || canCompose) ? (
           <Button
-            disabled={pending || !!journal.error || (!draft && (!enabled || !canReview))}
+            disabled={!writable || pending || !!journal.error || (!draft && !canReview)}
             onClick={() => void act('prepare')}
           >
             {draft ? 'Check saved request' : 'Review message'}
@@ -254,7 +266,7 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
         ) : null}
         {status?.send ? (
           <Button
-            disabled={pending || !!journal.error || !enabled || mediaUnavailable}
+            disabled={!writable || pending || !!journal.error || !enabled || mediaUnavailable}
             onClick={() => void act('send')}
           >
             Send message
@@ -266,7 +278,7 @@ function Composer({ owner, channel, selection, denied, onAvailability }: Props) 
           </Button>
         ) : null}
         {status?.check ? (
-          <Button disabled={pending} onClick={() => void act('read')}>
+          <Button aria-disabled={pending} onClick={() => void act('read')}>
             Check delivery status
           </Button>
         ) : null}

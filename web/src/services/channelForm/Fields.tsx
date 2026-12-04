@@ -1,7 +1,11 @@
-import { useFieldValidity } from './useFieldValidity';
-import { useId, type ReactNode } from 'react';
+import { useCallback, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { usePresenceExiting } from '../../ui/Presence';
+import { useEditableList } from '../../ui/focus/useEditableList';
+import { useFocusRecovery } from '../../ui/focus/useFocusRecovery';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
+import { FormField } from '../../ui/forms/FormField';
+import { fieldState } from '../../ui/forms/fieldBinding';
 import { Picker } from '../../ui/Picker';
 import { useServerFieldError, useValidationPath } from './ValidationPath';
 import { text } from './model';
@@ -13,22 +17,31 @@ export function Section({
   description,
   children,
   navigation,
+  focusRootRef,
 }: {
   path?: string;
   title: string;
   description?: string;
   children: ReactNode;
   navigation?: boolean;
+  focusRootRef?: RefObject<HTMLFieldSetElement | null>;
 }) {
   const validationPath = useValidationPath(path);
   const { id, ref, navigable, depth } = useConfigurationSection(title, navigation);
+  const attach = useCallback(
+    (element: HTMLFieldSetElement | null) => {
+      ref.current = element;
+      if (focusRootRef) focusRootRef.current = element;
+    },
+    [ref, focusRootRef],
+  );
   return (
     <fieldset
       data-validation-path={validationPath}
       className="channel-form-section"
       id={id}
-      ref={ref}
-      tabIndex={navigable ? -1 : undefined}
+      ref={attach}
+      tabIndex={navigable || focusRootRef ? -1 : undefined}
       data-config-section={navigable || undefined}
     >
       <legend>{title}</legend>
@@ -51,6 +64,7 @@ export function TextField({
   pattern,
   minLength,
   maxLength,
+  type = 'text',
 }: {
   path?: string;
   label: string;
@@ -63,66 +77,54 @@ export function TextField({
   pattern?: string;
   minLength?: number;
   maxLength?: number;
+  type?: 'text' | 'url';
 } & (
   { readOnly: true; onChange?: never } | { readOnly?: false; onChange: (value: string) => void }
 )) {
   const validationPath = useValidationPath(path);
-  const id = useId();
+  const revision = text(value);
   const serverError = useServerFieldError(validationPath);
-  const message = validationMessage ?? serverError;
-  const ref = useFieldValidity(message);
   const description = [required ? 'Required.' : undefined, hint].filter(Boolean).join(' ');
   return (
-    <div className="channel-value-field" data-validation-path={validationPath} ref={ref}>
-      <label htmlFor={id}>{label}</label>
-      {multiline ? (
-        <textarea
-          id={id}
-          aria-describedby={
-            [description ? `${id}-hint` : '', message ? `${id}-error` : '']
-              .filter(Boolean)
-              .join(' ') || undefined
-          }
-          aria-invalid={message ? true : undefined}
-          value={text(value)}
-          onChange={onChange ? (e) => onChange(e.target.value) : undefined}
-          readOnly={readOnly}
-          rows={3}
-          minLength={minLength}
-          maxLength={maxLength ?? 32768}
-          required={required}
-        />
-      ) : (
-        <Input
-          id={id}
-          aria-describedby={
-            [description ? `${id}-hint` : '', message ? `${id}-error` : '']
-              .filter(Boolean)
-              .join(' ') || undefined
-          }
-          aria-invalid={message ? true : undefined}
-          value={text(value)}
-          onChange={onChange ? (e) => onChange(e.target.value) : undefined}
-          readOnly={readOnly}
-          pattern={pattern}
-          minLength={minLength}
-          maxLength={maxLength}
-          type={secret ? 'password' : 'text'}
-          autoComplete={secret ? 'new-password' : 'off'}
-          required={required}
-        />
-      )}
-      {message ? (
-        <p id={`${id}-error`} className="channel-field-error">
-          {message}
-        </p>
-      ) : null}
-      {description ? (
-        <p id={`${id}-hint`} className="channel-field-hint">
-          {description}
-        </p>
-      ) : null}
-    </div>
+    <FormField
+      className="channel-value-field"
+      hintClassName="channel-field-hint"
+      errorClassName="channel-field-error"
+      data-validation-path={validationPath}
+      label={label}
+      hint={description}
+      errorFirst
+      revision={revision}
+      state={fieldState(revision, validationMessage ?? serverError)}
+    >
+      {(binding) =>
+        multiline ? (
+          <textarea
+            {...binding}
+            value={revision}
+            onChange={onChange ? (e) => onChange(e.target.value) : undefined}
+            readOnly={readOnly}
+            rows={3}
+            minLength={minLength}
+            maxLength={maxLength ?? 32768}
+            required={required}
+          />
+        ) : (
+          <Input
+            {...binding}
+            value={revision}
+            onChange={onChange ? (e) => onChange(e.target.value) : undefined}
+            readOnly={readOnly}
+            pattern={pattern}
+            minLength={minLength}
+            maxLength={maxLength}
+            type={secret ? 'password' : type}
+            autoComplete={secret ? 'new-password' : 'off'}
+            required={required}
+          />
+        )
+      }
+    </FormField>
   );
 }
 export function NumberField({
@@ -147,39 +149,32 @@ export function NumberField({
   validationMessage?: string;
 }) {
   const validationPath = useValidationPath(path);
-  const id = useId();
+  const revision = typeof value === 'number' && Number.isFinite(value) ? value : '';
   const serverError = useServerFieldError(validationPath);
-  const message = validationMessage ?? serverError;
-  const ref = useFieldValidity(message);
   return (
-    <div className="channel-value-field" data-validation-path={validationPath} ref={ref}>
-      <label htmlFor={id}>{label}</label>
-      <Input
-        id={id}
-        type="number"
-        aria-invalid={message ? true : undefined}
-        aria-describedby={
-          [hint ? `${id}-hint` : '', message ? `${id}-error` : ''].filter(Boolean).join(' ') ||
-          undefined
-        }
-        value={typeof value === 'number' && Number.isFinite(value) ? value : ''}
-        min={min}
-        max={max}
-        step={step}
-        onChange={(e) => onChange(e.target.valueAsNumber)}
-        required
-      />
-      {hint ? (
-        <p id={`${id}-hint`} className="channel-field-hint">
-          {hint}
-        </p>
-      ) : null}
-      {message ? (
-        <p id={`${id}-error`} className="channel-field-error">
-          {message}
-        </p>
-      ) : null}
-    </div>
+    <FormField
+      className="channel-value-field"
+      hintClassName="channel-field-hint"
+      errorClassName="channel-field-error"
+      data-validation-path={validationPath}
+      label={label}
+      hint={hint}
+      revision={revision}
+      state={fieldState(revision, validationMessage ?? serverError)}
+    >
+      {(binding) => (
+        <Input
+          {...binding}
+          type="number"
+          value={revision}
+          min={min}
+          max={max}
+          step={step}
+          onChange={(e) => onChange(e.target.valueAsNumber)}
+          required
+        />
+      )}
+    </FormField>
   );
 }
 export function Choice({
@@ -188,15 +183,22 @@ export function Choice({
   value,
   options,
   onChange,
+  hint,
+  validationMessage,
+  groupErrorId,
 }: {
   path?: string;
   label: string;
   value: unknown;
   options: readonly (string | { value: string; label: string; unavailable?: string })[];
   onChange: (v: string) => void;
+  hint?: string;
+  validationMessage?: string;
+  groupErrorId?: string;
 }) {
   const validationPath = useValidationPath(path);
-  const id = useId();
+  const serverError = useServerFieldError(validationPath);
+  const message = validationMessage ?? serverError;
   const entries = options.map((v) =>
     typeof v === 'string' ? { value: v, label: v.replaceAll('_', ' ') } : v,
   );
@@ -204,38 +206,71 @@ export function Choice({
   if (current && !entries.some((v) => v.value === current))
     entries.push({ value: current, label: current });
   return (
-    <div className="channel-value-field" data-validation-path={validationPath}>
-      <label htmlFor={id}>{label}</label>
-      <Picker id={id} label={label} value={current} options={entries} onChange={onChange} />
-    </div>
+    <FormField
+      className="channel-value-field"
+      hintClassName="channel-field-hint"
+      errorClassName="channel-field-error"
+      data-validation-path={validationPath}
+      label={label}
+      hint={hint}
+      revision={current}
+      state={fieldState(current, message)}
+      groupErrorId={groupErrorId}
+      errorFirst
+    >
+      {(binding) => (
+        <Picker
+          field={binding}
+          label={label}
+          value={current}
+          options={entries}
+          onChange={onChange}
+        />
+      )}
+    </FormField>
   );
 }
 export function Toggle({
+  path,
   label,
   value,
   onChange,
   disabled,
   hint,
+  groupErrorId,
 }: {
+  path?: string;
   label: string;
   value: unknown;
   onChange: (v: boolean) => void;
   disabled?: boolean;
   hint?: string;
+  groupErrorId?: string;
 }) {
+  const validationPath = useValidationPath(path);
+  const checked = value === true;
+  const revision = Number(checked);
   return (
-    <label className="channel-toggle-field">
-      <input
-        type="checkbox"
-        checked={value === true}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      <span>
-        <span>{label}</span>
-        {hint ? <small>{hint}</small> : null}
-      </span>
-    </label>
+    <FormField
+      layout="checkbox"
+      className="channel-toggle-field"
+      data-validation-path={validationPath}
+      label={label}
+      hint={hint}
+      revision={revision}
+      state={fieldState(revision)}
+      groupErrorId={groupErrorId}
+    >
+      {(binding) => (
+        <input
+          {...binding}
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+      )}
+    </FormField>
   );
 }
 export function StringList({
@@ -245,6 +280,9 @@ export function StringList({
   onChange,
   max = 64,
   requiredItems = false,
+  validationMessage,
+  itemValidationMessage,
+  itemMaxLength,
 }: {
   path?: string;
   label: string;
@@ -252,27 +290,52 @@ export function StringList({
   onChange: (v: string[]) => void;
   max?: number;
   requiredItems?: boolean;
+  validationMessage?: string;
+  itemValidationMessage?: (item: string, index: number) => string | undefined;
+  itemMaxLength?: number;
 }) {
+  const errorId = useId();
+  const serverError = useServerFieldError(useValidationPath(path));
+  const error = validationMessage ?? serverError;
+  const rootRef = useRef<HTMLFieldSetElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const exiting = usePresenceExiting();
+  const list = useEditableList(value, onChange);
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: list.keys,
+    fallbackRef: addButton,
+    active: !exiting,
+  });
   return (
-    <Section title={label} path={path}>
-      {value.map((item, index) => (
-        <div className="channel-form-row" key={index}>
+    <Section key={list.scope} title={label} path={path} focusRootRef={rootRef}>
+      {error ? (
+        <p id={errorId} className="channel-field-error">
+          {error}
+        </p>
+      ) : null}
+      {list.keys.map((key, index) => (
+        <div className="channel-form-row" key={key} ref={itemRef(key)}>
           <TextField
             path={path ? `${path}/${index}` : undefined}
             required={requiredItems}
             label={`${label} ${index + 1}`}
-            value={item}
-            onChange={(next) => onChange(value.map((v, i) => (i === index ? next : v)))}
+            value={value[index] ?? ''}
+            maxLength={itemMaxLength}
+            validationMessage={itemValidationMessage?.(value[index] ?? '', index)}
+            onChange={(next) => list.update(index, next)}
           />
-          <Button
-            onClick={() => onChange(value.filter((_, i) => i !== index))}
-            aria-label={`Remove ${label} ${index + 1}`}
-          >
+          <Button onClick={() => list.remove(index)} aria-label={`Remove ${label} ${index + 1}`}>
             Remove
           </Button>
         </div>
       ))}
-      <Button disabled={value.length >= max} onClick={() => onChange([...value, ''])}>
+      <Button
+        ref={addButton}
+        aria-describedby={error ? errorId : undefined}
+        disabled={value.length >= max}
+        onClick={() => list.add('')}
+      >
         Add {label}
       </Button>
     </Section>

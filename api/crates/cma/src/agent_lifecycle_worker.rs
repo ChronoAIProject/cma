@@ -1,6 +1,10 @@
 //! Periodic bounded discovery and cancellable, renewable worker claims.
 use super::*;
 use crate::store::HEARTBEAT;
+use layer1_public::rest::{creation_outcomes::RefusalCode, AgentLifecycleFailure};
+use layer2_core::sandbox::store::CreationFence;
+
+pub(super) const PREPARATION_FAILED: &str = "Agent runtime preparation failed";
 
 // Warm creation should observe committed readiness promptly. Bound the faster
 // polling window; sequential reads and the worker-slot limit cap its load.
@@ -13,6 +17,33 @@ pub(super) fn readiness_delay(started: tokio::time::Instant) -> Duration {
 }
 
 impl InlineAgentLifecycle {
+    async fn record_terminal_failure(
+        &self,
+        owner: &SubjectId,
+        lease: &LifecycleLease,
+        fence: Option<&CreationFence>,
+        message: &str,
+        failure: Option<AgentLifecycleFailure>,
+        code: RefusalCode,
+    ) -> Result<(), layer2_core::StoreError> {
+        if let Some(fence) = fence {
+            if (code == RefusalCode::SandboxLimitReached
+                || self.operations.creation_terminal_settlement_enabled())
+                && self
+                    .operations
+                    .fail_fenced_creation(owner, lease, fence, message, failure.clone(), code)
+                    .await?
+            {
+                return Ok(());
+            }
+        }
+        // A created association is already authoritative. A failure after
+        // allocation must update the operation without rewriting that proof.
+        self.operations
+            .fail_with_metadata(lease, message, failure)
+            .await
+    }
+
     pub(crate) fn drain_handle(&self) -> LifecycleDrain {
         self.tasks.clone()
     }
@@ -61,7 +92,7 @@ impl InlineAgentLifecycle {
                     | AgentStatus::Paused => return Ok(()),
                     _ => {
                         return Err(AgentLifecycleProvisioningError::Conflict(
-                            "Agent runtime preparation failed".into(),
+                            PREPARATION_FAILED.into(),
                         ))
                     }
                 }
@@ -88,12 +119,55 @@ impl InlineAgentLifecycle {
         }
     }
 
-    async fn run_worker(&self, operation_id: &str) -> Result<(), layer2_core::StoreError> {
+    pub(super) async fn run_worker(
+        &self,
+        operation_id: &str,
+    ) -> Result<(), layer2_core::StoreError> {
         let Some(record) = self.operations.claim(operation_id).await? else {
             return Ok(());
         };
         let lease = record.lease()?;
+        let creation_fence = record.creation_fence.clone().map(|mut fence| {
+            fence.lifecycle_lease = Some((lease.id.clone(), lease.token.clone()));
+            fence
+        });
+        if layer1_public::rest::creation_outcomes::is_covered_key(&record.key)
+            != creation_fence.is_some()
+        {
+            return Err(layer2_core::StoreError::Malformed(
+                "lifecycle creation fence is missing or unsupported".into(),
+            ));
+        }
+        if creation_fence
+            .as_ref()
+            .is_some_and(|fence| !self.operations.supports_creation(fence))
+        {
+            return Err(layer2_core::StoreError::Unavailable(
+                "lifecycle creation epoch is unsupported".into(),
+            ));
+        }
         let attempts = record.attempts;
+        let canary_profiles = match record.verify_canary_worker() {
+            Ok(profiles) => profiles,
+            Err(error) => {
+                return self
+                    .record_terminal_failure(
+                        &SubjectId::new(record.owner),
+                        &lease,
+                        creation_fence.as_ref(),
+                        &error.to_string(),
+                        None,
+                        RefusalCode::CreationFailed,
+                    )
+                    .await;
+            }
+        };
+        let quota_refusals = record.sandbox_quota_refusals;
+        let fresh_sandbox = record.input.request.sandbox_id.is_none()
+            && record.input.request.workspace_id.is_none()
+            && record.sandbox_id.is_none()
+            && record.agent_id.is_none()
+            && canary_profiles.is_none();
         let capacity = record.input.captured_capacity(self.bounds);
         let limits = record.input.captured_limits();
         let first_message = validation::admitted_first_message(&record.input);
@@ -107,6 +181,7 @@ impl InlineAgentLifecycle {
         );
         let work = async {
             let mut input = ProvisionInput {
+                creation_fence: creation_fence.clone(),
                 behavior: record.input.behavior,
                 first_message,
                 request,
@@ -119,9 +194,16 @@ impl InlineAgentLifecycle {
                 existing_sandbox_id: record.sandbox_id,
                 existing_agent_id: record.agent_id,
                 actor: record.input.actor,
+                canary_profiles,
+                repository_access_pin: record.repository_access_pin,
             };
-            self.preflight_repository(&caller, &mut input, record.repository_commit.as_deref())
-                .await?;
+            self.preflight_repository(
+                &caller,
+                &mut input,
+                record.repository_commit.as_deref(),
+                record.public_repository.as_ref(),
+            )
+            .await?;
             self.provision(&caller, input).await
         };
         tokio::pin!(work);
@@ -150,30 +232,75 @@ impl InlineAgentLifecycle {
                 connection_target,
             }) => {
                 self.operations
-                    .wait_for_connection(&lease, services, connection_target)
+                    .wait_for_connection(&lease, services, connection_target, None)
+                    .await
+            }
+            Err(AgentLifecycleProvisioningError::RepositoryAccessRequired {
+                connection_target,
+                reason,
+                repair,
+            }) => {
+                self.operations
+                    .wait_for_repository_access(
+                        &lease,
+                        connection_target,
+                        reason,
+                        repair.map(|detail| *detail),
+                    )
                     .await
             }
             Err(error) => {
+                // The serialized Sandbox admission can refuse a slot seen at
+                // HTTP preflight. Requeue only that confirmed quota refusal.
+                if fresh_sandbox
+                    && matches!(
+                        &error,
+                        AgentLifecycleProvisioningError::SandboxLimitReached { .. }
+                    )
+                    && self
+                        .operations
+                        .retry_sandbox_quota(&lease, quota_refusals)
+                        .await?
+                {
+                    return Ok(());
+                }
                 let failure = self
                     .failure_metadata_enabled
                     .get()
                     .copied()
                     .unwrap_or(false)
                     .then_some(match &error {
-                        AgentLifecycleProvisioningError::SandboxLimitReached { limit, live } => {
-                            Some(
-                                layer1_public::rest::AgentLifecycleFailure::SandboxLimitReached {
-                                    limit: *limit,
-                                    live: *live,
-                                },
-                            )
-                        }
+                        AgentLifecycleProvisioningError::SandboxLimitReached {
+                            limit,
+                            live,
+                            quota_usage,
+                        } => Some(
+                            layer1_public::rest::AgentLifecycleFailure::SandboxLimitReached {
+                                limit: *limit,
+                                live: *live,
+                                quota_usage: *quota_usage,
+                            },
+                        ),
                         _ => None,
                     })
                     .flatten();
-                self.operations
-                    .fail_with_metadata(&lease, &error.to_string(), failure)
-                    .await
+                let code = if matches!(
+                    error,
+                    AgentLifecycleProvisioningError::SandboxLimitReached { .. }
+                ) {
+                    RefusalCode::SandboxLimitReached
+                } else {
+                    RefusalCode::CreationFailed
+                };
+                self.record_terminal_failure(
+                    &caller.subject,
+                    &lease,
+                    creation_fence.as_ref(),
+                    &error.to_string(),
+                    failure,
+                    code,
+                )
+                .await
             }
         }
     }

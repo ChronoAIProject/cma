@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { useAuth } from '../auth/context';
 import { ProfileMenu } from '../profile/ProfileMenu';
-import type { AppRoute } from '../routing/routes';
+import { RouteBoundary } from '../routing/RouteBoundary';
+import { routePath, type AppRoute } from '../routing/routes';
 import { serviceFor } from '../services/ServiceMenu';
 import { AppFrame } from './AppFrame';
 import { Sidebar, type SidebarNewAgent } from './Sidebar';
@@ -30,16 +31,20 @@ export function PortalFrame({
 }) {
   const { state, signOut, signIn } = useAuth();
   const navigationLocked = landing || route.kind === 'home';
+  const gateway = serviceFor(route) === 'event_gateway';
+  const mainId = useId();
+  const Content = gateway ? 'main' : 'div';
   return (
     <AppFrame
       phoneTitle={
         landing || route.kind === 'home'
           ? 'ChronoAI Managed Agent'
-          : serviceFor(route) === 'event_gateway'
+          : gateway
             ? 'Event Gateway'
             : 'Agent Manager'
       }
       detailsOpen={false}
+      mainContent={gateway ? { id: mainId, path: routePath(route) } : undefined}
       sidebarCollapsed={sidebarCollapsed}
       sidebarLocked={navigationLocked}
       onSidebarCollapsedChange={onSidebarCollapsedChange}
@@ -80,12 +85,14 @@ export function PortalFrame({
         />
       )}
       center={
-        <div
+        <Content
+          id={gateway ? mainId : undefined}
+          tabIndex={gateway ? -1 : undefined}
           className={landing || route.kind === 'home' ? 'portal-home' : 'service-page'}
           data-layout={fullWidth ? 'workspace' : undefined}
         >
-          {children}
-        </div>
+          <RouteBoundary route={route}>{children}</RouteBoundary>
+        </Content>
       }
     />
   );

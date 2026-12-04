@@ -1,4 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fireEvent, screen, within } from '@testing-library/react';
+import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MetricFilters } from './MetricFilters';
@@ -7,7 +10,8 @@ import { MetricsNotice } from './MetricsNotice';
 import { defaultSelection, type Selection } from './model';
 import { metricsClient } from './testFixtures';
 
-const rangeError = 'Choose a valid range of up to 30 days, ending no later than now.';
+const rangeError =
+  'From must be earlier than To. Choose a range of up to 30 days, ending no later than now.';
 const pendingNotice = 'Changes apply when you select Apply filters.';
 const reversed: Selection = {
   ...defaultSelection,
@@ -17,9 +21,25 @@ const reversed: Selection = {
 };
 async function chooseRange(name: string) {
   await userEvent.click(screen.getByRole('button', { name: 'Usage time range' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name }));
+  await userEvent.click(screen.getByRole('option', { name }));
 }
 const submit = () => userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+
+it('points to the searchable ID in the Sandbox row', () => {
+  render(
+    <MetricFilters
+      api={metricsClient(false)}
+      selection={defaultSelection}
+      admin={false}
+      active
+      onApply={vi.fn()}
+    />,
+  );
+  const search = screen.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
+  const hint = 'Copy the ID below the Sandbox name.';
+  expect(screen.getByText(hint)).toBeVisible();
+  expect(search).toHaveAccessibleDescription(hint);
+});
 
 describe.each(['owner', 'operations'] as const)('%s range validation', (surface) => {
   function setup(selection = defaultSelection) {
@@ -74,18 +94,51 @@ describe.each(['owner', 'operations'] as const)('%s range validation', (surface)
     },
   );
 
+  it('focuses the date correction and keeps its accessible error until the range is valid', async () => {
+    const f = setup(reversed);
+    const from = screen.getByLabelText('Usage range from');
+    const to = screen.getByLabelText('Usage range to');
+    const apply = screen.getByRole('button', { name: 'Apply usage filters' });
+
+    apply.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(from).toHaveFocus();
+    for (const date of [from, to]) {
+      expect(date).toHaveAttribute('aria-invalid', 'true');
+      expect(date).toHaveAccessibleDescription(rangeError);
+    }
+
+    fireEvent.change(to, { target: { value: '2020-01-02T00:00' } });
+    expect(to).toHaveAccessibleDescription(rangeError);
+    expect(screen.getByRole('alert')).toHaveTextContent(rangeError);
+    apply.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(from).toHaveFocus();
+    expect(f.onApply).not.toHaveBeenCalled();
+
+    fireEvent.change(to, { target: { value: '2020-01-04T00:00' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    for (const date of [from, to]) {
+      expect(date).not.toHaveAttribute('aria-invalid');
+      expect(date).not.toHaveAccessibleDescription();
+    }
+    apply.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(f.onApply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ range: 'custom' }));
+  });
+
   it('preserves errors across unrelated renders and edits, then resets on external selection changes', async () => {
     const f = setup(reversed);
     await submit();
     f.rerender(f.view(reversed));
     expect(screen.getByRole('alert')).toHaveTextContent(rangeError);
     if (surface === 'owner')
-      fireEvent.change(screen.getByRole('searchbox', { name: 'Usage Sandbox search' }), {
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Sandbox name or ID starts with' }), {
         target: { value: 'research' },
       });
     else {
       await userEvent.click(screen.getByRole('button', { name: 'Usage Sandbox status' }));
-      await userEvent.click(screen.getByRole('menuitemradio', { name: 'Live' }));
+      await userEvent.click(screen.getByRole('option', { name: 'Live' }));
     }
     expect(screen.getByRole('alert')).toHaveTextContent(rangeError);
     await submit();
@@ -135,5 +188,23 @@ describe.each(['owner', 'operations'] as const)('%s range validation', (surface)
     expect(within(form).queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByText('Report request failed.')).toBeVisible();
     expect(f.onApply).not.toHaveBeenCalled();
+  });
+});
+
+describe('usage filter scroll stability stylesheet contract', () => {
+  it('stacks filter grids cleanly below 480px and reserves vertical scrollbar gutters', () => {
+    const metricsCss = readFileSync(
+      resolve(process.cwd(), 'src/usage/metrics/Metrics.css'),
+      'utf8',
+    );
+    const modalCss = readFileSync(resolve(process.cwd(), 'src/ui/Modal.css'), 'utf8');
+    const opsCss = readFileSync(resolve(process.cwd(), 'src/operator/Operations.css'), 'utf8');
+
+    expect(metricsCss).not.toMatch(/@container\s*\(max-width:\s*319px\)/);
+    expect(metricsCss).toMatch(
+      /@container\s*\(max-width:\s*479px\)\s*\{\s*\.usage-metric-filters,\s*\.usage-metric-filters\[data-admin='true'\],\s*\.usage-metric-filters\[data-dropdowns='true'\]\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    );
+    expect(modalCss).toMatch(/\.usage-dialog\s+\.modal__body\s*\{[^}]*scrollbar-gutter:\s*stable/);
+    expect(opsCss).toMatch(/\.operator-scroll\s*\{[^}]*scrollbar-gutter:\s*stable/);
   });
 });

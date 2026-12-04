@@ -1,5 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { LocalDocuments, documentId } from './documents.fixture';
+import {
+  deleteSpareDocument,
+  documentCapacityAppearance,
+  routeDocumentCapacity,
+} from './documents-capacity.fixture';
 
 async function start(page: Page) {
   await page.goto('/artifacts');
@@ -9,8 +15,205 @@ async function start(page: Page) {
 }
 type Attempt = { key: string | undefined; body: unknown };
 
+test('LOCAL document quota reflects recovery after deleting an owned document', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalDocuments();
+  await fixture.route(page, baseURL!);
+  let deleted = false;
+  let released = false;
+  let refusalKey: string | undefined;
+  await page.route('**/api/v1/documents/quota**', async (route) => {
+    const id = new URL(route.request().url()).searchParams.get('deleted_document_id');
+    await route.fulfill({
+      json: {
+        state: 'ready',
+        max_document_bytes: 1048576,
+        deletion_available: true,
+        document_count: { used: released ? 0 : 1, limit: 1 },
+        retained_bytes: { used: released ? 0 : 100, limit: 500 },
+        retained_objects: { used: released ? 0 : 1, limit: 10 },
+        reclaim_state:
+          id === documentId && deleted ? (released ? 'released' : 'pending') : undefined,
+      },
+    });
+  });
+  await page.route(`**/api/v1/documents/${documentId}`, async (route) => {
+    const request = route.request();
+    if (request.method() !== 'DELETE') return route.fallback();
+    expect(request.postDataJSON()).toEqual({ expected_revision: fixture.document.revision });
+    expect(request.headers()['idempotency-key']).toBeTruthy();
+    deleted = true;
+    fixture.exists = false;
+    await route.fulfill({
+      json: { id: documentId, revision: 4, deleted_at: fixture.document.created_at },
+    });
+  });
+  await page.route('**/api/v1/documents', async (route) => {
+    const request = route.request();
+    if (request.method() !== 'POST') return route.fallback();
+    if (!released) {
+      refusalKey = request.headers()['idempotency-key'];
+      await route.fulfill({
+        status: 429,
+        json: { code: 'document_capacity', limit_reasons: ['document_count'] },
+      });
+      return;
+    }
+    expect(request.headers()['idempotency-key']).toBe(refusalKey);
+    await route.fallback();
+  });
+  await start(page);
+  const creation = page.getByRole('dialog', { name: 'New document' });
+  await expect(creation.getByText('Limits reached: document count.')).toBeVisible();
+  await creation.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: `Delete ${fixture.document.title}` }).click();
+  await page
+    .getByRole('dialog', { name: 'Delete document?' })
+    .getByRole('button', { name: 'Delete document', exact: true })
+    .click();
+  await expect(
+    page.getByText('Document deleted. Quota release has yet to be confirmed.'),
+  ).toBeVisible();
+  await expect(page.getByText(/Document slots: 1 of 1/)).toBeVisible();
+  released = true;
+  await page.getByRole('button', { name: 'Refresh document usage' }).click();
+  await expect(page.getByText('Quota for the deleted document was released.')).toBeVisible();
+  await expect(page.getByText(/Document slots: 0 of 1/)).toBeVisible();
+  await page.getByRole('button', { name: 'Resume creation' }).click();
+  await expect(creation.getByRole('textbox', { name: 'Title' })).toHaveValue(
+    'Original private title',
+  );
+  await creation.getByRole('button', { name: 'Retry creation' }).click();
+  await expect(page).toHaveURL(`/artifacts/${documentId}`);
+  expect(fixture.boundary.unexpected).toEqual([]);
+});
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL document count refusal keeps the creation draft at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await documentCapacityAppearance(page, width, theme);
+      const { attempts, fixture, holdRefusal } = await routeDocumentCapacity(page, baseURL!, {
+        count: 2,
+      });
+      await start(page);
+      await expect(page).toHaveURL(`/artifacts/${documentId}`);
+      expect(attempts[0]?.projected).toBe(2);
+      await page.getByRole('button', { name: 'Back to artifacts' }).click();
+      await page.getByRole('button', { name: 'New document', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'New document' });
+      const title = dialog.getByRole('textbox', { name: 'Title', exact: true });
+      await title.fill('Draft at capacity');
+      const release = holdRefusal();
+      await dialog.getByRole('button', { name: 'Create document', exact: true }).focus();
+      await page.keyboard.press('Enter');
+      const creating = dialog.getByRole('button', { name: 'Creating…', exact: true });
+      await expect(creating).toBeFocused();
+      await expect(creating).toBeDisabled();
+      await page.keyboard.press('Enter');
+      release();
+      const notice = dialog
+        .getByRole('alert')
+        .filter({ hasText: 'document count or storage limit' });
+      await expect(notice).toContainText('Download your draft title');
+      await expect(dialog.getByRole('button', { name: 'Retry creation' })).toBeFocused();
+      await expect(title).toHaveValue('Draft at capacity');
+      await expect(title).toBeDisabled();
+      expect(attempts[1]?.projected).toBe(3);
+      expect(attempts).toHaveLength(2);
+      expect(fixture.writes).toHaveLength(1);
+      const exported = page.waitForEvent('download');
+      await notice.getByRole('button', { name: 'Download draft' }).click();
+      const file = await exported;
+      expect(file.suggestedFilename()).toBe('document-title.txt');
+      expect(await readFile((await file.path())!, 'utf8')).toBe('Draft at capacity');
+      await expect
+        .poll(() => notice.evaluate((node) => node.scrollWidth <= node.clientWidth))
+        .toBe(true);
+
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await page.reload();
+      await page.getByRole('button', { name: 'Resume creation' }).click();
+      await expect(notice).toBeVisible();
+      await expect(title).toHaveValue('Draft at capacity');
+      await deleteSpareDocument(page);
+      await dialog.getByRole('button', { name: 'Retry creation', exact: true }).click();
+      await expect(page).toHaveURL(`/artifacts/doc_${'c'.repeat(32)}`);
+      await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue(
+        'Draft at capacity',
+      );
+      expect(attempts[1]?.key).toBeTruthy();
+      expect(attempts[2]).toEqual({ ...attempts[1], projected: 2 });
+      expect(fixture.writes).toHaveLength(2);
+      expect(fixture.boundary.errors).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+    });
+  }
+}
+
+for (const status of [503, 408, 409]) {
+  test(`LOCAL creation HTTP ${status} followed by refusal cannot unlock the original request`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalDocuments();
+    await fixture.route(page, baseURL!);
+    const attempts: Attempt[] = [];
+    await page.route('**/api/v1/documents', async (route) => {
+      const request = route.request();
+      if (request.method() !== 'POST') return route.fallback();
+      attempts.push({ key: request.headers()['idempotency-key'], body: request.postDataJSON() });
+      if (attempts.length <= 2)
+        return route.fulfill({
+          status: attempts.length === 1 ? status : 403,
+          json: { detail: 'Synthetic creation refusal' },
+        });
+      return route.fallback();
+    });
+    await start(page);
+    const dialog = page.getByRole('dialog', { name: 'New document' });
+    const retry = dialog.getByRole('button', { name: 'Retry creation', exact: true });
+    await expect(retry).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: 'Edit as a new request' })).toHaveCount(0);
+    await dialog.getByText('Get help with this request', { exact: true }).click();
+    const details = dialog.getByLabel('Request help details');
+    const identity = (await details.innerText()).split('\n').slice(0, 4).join('\n');
+    expect(attempts[0]!.key).toBeTruthy();
+    expect(identity).toContain(`Creation request reference: ${attempts[0]!.key}`);
+    await retry.click();
+    await expect(dialog.getByText('The original creation is still unconfirmed.')).toBeVisible();
+    await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Edit as a new request' })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await page.getByRole('button', { name: 'Resume creation', exact: true }).click();
+    await expect(dialog.getByText('The original creation is still unconfirmed.')).toBeVisible();
+    await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue(
+      'Original private title',
+    );
+    await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Edit as a new request' })).toHaveCount(0);
+    await dialog.getByText('Get help with this request', { exact: true }).click();
+    await expect(details).toContainText(identity);
+    await expect(details).toContainText('Last attempt: Refused\nHTTP status: 403');
+    expect(attempts).toHaveLength(2);
+    expect(fixture.writes).toEqual([]);
+    await retry.click();
+    await expect(page).toHaveURL(`/artifacts/${documentId}`);
+    expect(attempts).toEqual([attempts[0], attempts[0], attempts[0]]);
+    expect(fixture.writes).toHaveLength(1);
+    expect(fixture.boundary.writes).toEqual([]);
+    expect(fixture.boundary.errors).toEqual([]);
+    expect(fixture.boundary.unexpected).toEqual([]);
+  });
+}
+
 for (const mobile of [false, true]) {
-  test(`LOCAL creation retains its request through help, cancel and delayed retry (${mobile ? 'mobile' : 'desktop'})`, async ({
+  test(`LOCAL creation retains its request through help, cancel, reload and delayed retry (${mobile ? 'mobile' : 'desktop'})`, async ({
     page,
     baseURL,
   }) => {
@@ -94,6 +297,8 @@ for (const mobile of [false, true]) {
     await expect(dialog).toBeHidden();
     await expect(page.getByText('Creation request: Original private title')).toBeVisible();
     expect(attempts).toHaveLength(1);
+    await page.reload();
+    await expect(page.getByText('Creation request: Original private title')).toBeVisible();
     await page.getByRole('button', { name: 'Resume creation', exact: true }).click();
     await expect(title).toHaveValue('Original private title');
     expect(attempts).toHaveLength(1);

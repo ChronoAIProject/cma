@@ -1,6 +1,8 @@
+import { renderWithQueryClient as render } from '../test/query';
 import { chooseOptionValue } from '../test/select';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 import { ApiError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { creationClient } from '../test/creation';
@@ -9,11 +11,16 @@ import { BotCreate, type CreationIntent } from './BotCreate';
 import { useCreationIntent } from './creationIntent';
 import { bot, botClient } from './fixtures.test-support';
 import type { BotClient } from './model';
+import { requestNavigation } from '../routing/navigationGuard';
+import { routePath } from '../routing/routes';
+import { createQueryClient } from '../data/queryClient';
+import { deferred } from '../data/testing/deferred.test-support';
 
-function Form({ client, navigate }: { client: BotClient; navigate: () => void }) {
+function Form({ client, navigate }: { client: BotClient; navigate: BotCreateNavigate }) {
   const { intent, retain } = useCreationIntent('owner');
   return (
     <BotCreate
+      viewer="owner"
       client={client}
       profiles={creationClient()}
       intent={intent}
@@ -21,6 +28,14 @@ function Form({ client, navigate }: { client: BotClient; navigate: () => void })
       onNavigate={navigate}
     />
   );
+}
+
+type BotCreateNavigate = ComponentProps<typeof BotCreate>['onNavigate'];
+
+function reloadWarns() {
+  const event = new Event('beforeunload', { cancelable: true });
+  fireEvent(window, event);
+  return event.defaultPrevented;
 }
 
 beforeEach(() => {
@@ -37,6 +52,53 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('announces a manual connection refresh and settles on the first result', async () => {
+  const ready = [{ connection_ref: 'connection-fixture', label: 'Research channel' }];
+  const failed = deferred<typeof ready>();
+  const recovered = deferred<typeof ready>();
+  const connections = vi
+    .fn<BotClient['bots']['connections']>()
+    .mockResolvedValueOnce(ready)
+    .mockImplementationOnce(() => failed.promise)
+    .mockImplementationOnce(() => recovered.promise);
+  const user = userEvent.setup();
+  render(<Form client={botClient({ connections })} navigate={vi.fn()} />, {
+    queryClient: createQueryClient(),
+  });
+  await user.type(screen.getByLabelText('Consumer name'), 'Research bot');
+  await chooseOption(user, 'Event Gateway connection', 'Research channel');
+  const refresh = screen.getByRole('button', { name: 'Refresh Event Gateway connections' });
+  const next = screen.getByRole('button', { name: 'Continue' });
+  expect(next).toBeEnabled();
+
+  await user.click(refresh);
+  expect(await screen.findByText('Refreshing Event Gateway connections…')).toHaveRole('status');
+  expect(next).toBeDisabled();
+  expect(refresh).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(connections).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    failed.reject(new ApiError(503, 'Connection list unavailable. Try again.')),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Connection list unavailable. Try again.',
+  );
+  expect(refresh).not.toHaveAttribute('aria-disabled', 'true');
+  expect(next).toBeDisabled();
+
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('Refreshing Event Gateway connections…')).toHaveRole('status');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  await act(async () => recovered.resolve(ready));
+  expect(await screen.findByText('Event Gateway connections refreshed.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Event Gateway connection' })).toHaveTextContent(
+    'Research channel',
+  );
+  expect(next).toBeEnabled();
+  expect(refresh).toHaveFocus();
+  expect(connections).toHaveBeenCalledTimes(3);
 });
 
 async function fill() {
@@ -63,6 +125,33 @@ async function fill() {
   return user;
 }
 
+it('guards dirty Consumer edits when navigating or reloading without persisting the draft', async () => {
+  const user = userEvent.setup();
+  const create = vi.fn();
+  const navigate = vi.fn();
+  render(
+    <Form
+      client={botClient({ create })}
+      navigate={(route) => requestNavigation({ url: routePath(route), state: null }, navigate)}
+    />,
+  );
+  expect(reloadWarns()).toBe(false);
+
+  await user.type(screen.getByLabelText('Consumer name'), 'Unsaved name');
+  expect(reloadWarns()).toBe(true);
+  await user.click(screen.getByRole('link', { name: 'Consumers' }));
+  expect(navigate).not.toHaveBeenCalled();
+  const prompt = () => within(screen.getByRole('dialog', { name: 'Leave without saving?' }));
+  await user.click(prompt().getByRole('button', { name: 'Stay' }));
+  expect(screen.getByLabelText('Consumer name')).toHaveValue('Unsaved name');
+
+  await user.click(screen.getByRole('link', { name: 'Consumers' }));
+  await user.click(prompt().getByRole('button', { name: 'Leave without saving' }));
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(create).not.toHaveBeenCalled();
+  expect(sessionStorage.length).toBe(0);
+});
+
 it('requires all choices and preserves the exact inline create request after an uncertain response', async () => {
   const create = vi
     .fn()
@@ -70,12 +159,26 @@ it('requires all choices and preserves the exact inline create request after an 
     .mockResolvedValue({ ...bot, state: 'creating' });
   const navigate = vi.fn();
   const client = botClient({ create });
-  const view = render(<Form client={client} navigate={navigate} />);
+  const navigateFromForm: BotCreateNavigate = (route) =>
+    requestNavigation({ url: routePath(route), state: null }, () => navigate(route));
+  const view = render(<Form client={client} navigate={navigateFromForm} />);
   const user = await fill();
   await user.click(screen.getByRole('button', { name: 'Create consumer' }));
   await screen.findByRole('button', { name: 'Recover creation' });
+  expect(reloadWarns()).toBe(true);
+  await user.click(screen.getByRole('link', { name: 'Consumers' }));
+  const prompt = () =>
+    within(screen.getByRole('dialog', { name: 'Leave with creation unconfirmed?' }));
+  expect(navigate).not.toHaveBeenCalled();
+  await user.click(prompt().getByRole('button', { name: 'Stay' }));
+  expect(screen.getByRole('button', { name: 'Recover creation' })).toBeEnabled();
+  await user.click(screen.getByRole('link', { name: 'Consumers' }));
+  await user.click(prompt().getByRole('button', { name: 'Leave' }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({ kind: 'bots' });
+
   view.unmount();
-  render(<Form client={client} navigate={navigate} />);
+  render(<Form client={client} navigate={navigateFromForm} />);
+  expect(reloadWarns()).toBe(true);
   expect(create).toHaveBeenCalledTimes(1);
   expect(
     screen.getByText('https://github.com/example/project', { selector: 'dd' }),
@@ -101,7 +204,8 @@ it('requires all choices and preserves the exact inline create request after an 
     groups: 'deny',
   });
   expect(create.mock.calls[0]?.[0].reply.ack_after_ms).toBe(1001);
-  expect(navigate).toHaveBeenCalledWith({ kind: 'bot', botId: bot.bot_id });
+  expect(navigate).toHaveBeenNthCalledWith(2, { kind: 'bot', botId: bot.bot_id });
+  expect(reloadWarns()).toBe(false);
   expect(sessionStorage.length).toBe(0);
 });
 
@@ -122,6 +226,42 @@ it('shows the public problem detail and permits correction after an explicit ref
   await user.click(screen.getByRole('button', { name: 'Create consumer' }));
   await screen.findByText('This Event Gateway connection already has a route.');
   expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
+});
+
+it('uses the UTF-8 name limit and accepts Enter once the current connection is valid', async () => {
+  const user = userEvent.setup();
+  const create = vi.fn();
+  const client = botClient({ create });
+  render(<Form client={client} navigate={vi.fn()} />);
+  const name = screen.getByLabelText('Consumer name');
+  await user.type(name, '猫'.repeat(27));
+  await chooseOption(user, 'Event Gateway connection', 'Research channel');
+  expect(name).toHaveAccessibleDescription(/80 bytes/);
+  expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  await user.clear(name);
+  await user.type(name, `${'猫'.repeat(26)}AB{Enter}`);
+  await screen.findByRole('heading', { name: 'Configure the Agent inline' });
+  expect(create).not.toHaveBeenCalled();
+});
+
+it('creates a default-image consumer without contacting the catalog', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const create = vi.fn().mockResolvedValue(bot);
+  const navigate = vi.fn();
+  render(
+    <Form
+      client={botClient({ create })}
+      navigate={(route) => requestNavigation({ url: routePath(route), state: null }, navigate)}
+    />,
+  );
+  const user = await fill();
+  expect(screen.queryByRole('group', { name: 'Runtime image' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Create consumer' }));
+  expect(create.mock.calls[0]?.[0]).not.toHaveProperty('image');
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog', { name: 'Leave without saving?' })).not.toBeInTheDocument();
 });
 
 it('submits image-free inline Agent setup without any profile authoring choice', async () => {
@@ -187,6 +327,7 @@ it.each([false, true])(
     const create = vi.fn().mockResolvedValue(bot);
     render(
       <BotCreate
+        viewer="owner"
         client={botClient({ create })}
         profiles={creationClient()}
         intent={intent}

@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { renderWithQueryClient as render } from '../test/query';
 import { ChannelActivity } from './ChannelActivity';
 import type { ActivityPage } from './useChannelActivity';
 
@@ -17,7 +18,7 @@ class Feed extends EventTarget {
   close() {
     this.closed = true;
   }
-  snapshot(value: ActivityPage, type = 'activity') {
+  snapshot(value: unknown, type = 'activity') {
     this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(value) }));
   }
 }
@@ -27,7 +28,9 @@ function expandDetails() {
   }
 }
 
-const snapshot = (state: 'queued' | 'produced' = 'queued'): ActivityPage => ({
+type Mutable<T> = { -readonly [Key in keyof T]: Mutable<T[Key]> };
+
+const snapshot = (state: 'queued' | 'produced' = 'queued'): Mutable<ActivityPage> => ({
   cursor: state,
   retention_days: 7,
   limit: 50,
@@ -55,6 +58,18 @@ const snapshot = (state: 'queued' | 'produced' = 'queued'): ActivityPage => ({
       ],
     },
   ],
+});
+
+it('shows a source refusal from the activity stream without an Agent status', () => {
+  vi.stubGlobal('EventSource', Feed);
+  render(<ChannelActivity owner="owner" channelId="channel" active />);
+  const page = snapshot();
+  page.items[0]!.source_refusal = 'attachment_unsupported';
+  page.items[0]!.consumers = [];
+  act(() => Feed.instances[0]!.snapshot(page));
+  expect(screen.getByText('Refused at source')).toBeVisible();
+  expect(screen.getByText('This attachment could not be processed.')).toBeVisible();
+  expect(screen.queryByText('Agent completed')).not.toBeInTheDocument();
 });
 
 it('labels the bound from confirmed delivery and replaces it when exact production arrives', () => {
@@ -266,6 +281,84 @@ it('retains the last authoritative evidence and offers retry for malformed snaps
   expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeVisible();
 });
 
+it.each(['activity', 'reset'])(
+  'rejects a malformed source in an %s frame and reconnects',
+  async (type) => {
+    vi.stubGlobal('EventSource', Feed);
+    render(<ChannelActivity owner="owner" channelId="channel" active />);
+    const feed = Feed.instances[0]!;
+    act(() => feed.snapshot(snapshot()));
+    const receipt = screen.getByRole('article');
+    const replacement = snapshot('produced');
+    const next = { ...replacement.items[0]!, event_id: 'event-two' };
+    act(() =>
+      feed.snapshot(
+        {
+          ...replacement,
+          items: [
+            next,
+            {
+              ...next,
+              event_id: 'malformed-event',
+              source: { type: 'nyxid_relay', platform: { name: 'telegram' } },
+            },
+          ],
+        },
+        type,
+      ),
+    );
+
+    expect(feed.closed).toBe(true);
+    expect(screen.getByRole('article')).toBe(receipt);
+    expect(screen.getByText('Queued')).toBeVisible();
+    expect(screen.queryByText('event-two')).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Live activity disconnected', { selector: '[role="status"]' }),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+    expect(Feed.instances).toHaveLength(2);
+    act(() => Feed.instances[1]!.snapshot({ ...replacement, items: [next] }));
+    expect(screen.getByText('Live activity', { selector: '[role="status"]' })).toBeVisible();
+    expect(screen.getByText('event-two')).toBeVisible();
+    expect(screen.queryByText('event-one')).not.toBeInTheDocument();
+  },
+);
+
+it('renders an older snapshot with optional receipt fields omitted', () => {
+  vi.stubGlobal('EventSource', Feed);
+  render(<ChannelActivity owner="owner" channelId="channel" active />);
+  const { items, ...page } = snapshot();
+  const { consumers, ...event } = items[0]!;
+  const { consumer_id, state } = consumers[0]!;
+  act(() =>
+    Feed.instances[0]!.snapshot({
+      ...page,
+      items: [
+        {
+          ...event,
+          consumers: [
+            {
+              consumer_id,
+              state,
+              deliveries: [
+                {
+                  step: 'answer',
+                  destination: 'origin',
+                  outcome: 'unknown',
+                  observed_at: event.received_at,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect(screen.getByText('Live activity', { selector: '[role="status"]' })).toBeVisible();
+  expect(screen.getByText('Event received · custom')).toBeVisible();
+  expect(screen.getByText('Recipient not reported')).toBeVisible();
+});
+
 it('keeps native recoverable reconnects alive beyond five errors and accepts the next snapshot', () => {
   vi.stubGlobal('EventSource', Feed);
   render(<ChannelActivity owner="owner" channelId="channel" active />);
@@ -278,7 +371,10 @@ it('keeps native recoverable reconnects alive beyond five errors and accepts the
     expect(screen.getByText('Reconnecting live activity…')).toBeVisible();
   }
   expect(screen.getByText('Queued')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Refresh activity' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   act(() => feed.snapshot(snapshot('produced')));
   expect(screen.getByText('Live activity')).toBeVisible();
   expect(screen.getByText('Response produced', { selector: 'span' })).toBeVisible();
@@ -348,21 +444,27 @@ it('shows asynchronous WhatsApp recipient outcomes separately from API acceptanc
   expect(Feed.instances).toHaveLength(1);
 });
 
-it('refreshes the same read-only stream once and disables refresh until a snapshot arrives', async () => {
+it('keeps the focused activity refresh available for retry when the read settles', async () => {
   vi.stubGlobal('EventSource', Feed);
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   const { rerender } = render(<ChannelActivity owner="owner" channelId="first" active />);
   act(() => Feed.instances[0]!.snapshot(snapshot()));
-  await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  const actor = userEvent.setup();
+  const refresh = screen.getByRole('button', { name: 'Refresh activity' });
+  refresh.focus();
+  await actor.keyboard('{Enter}');
   expect(Feed.instances[0]!.closed).toBe(true);
   expect(Feed.instances[1]!.url).toBe(Feed.instances[0]!.url);
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
+  expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  expect(refresh).toHaveFocus();
   expect(screen.getByText('event-one')).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await actor.keyboard('{Enter} ');
+  await actor.click(refresh);
   expect(Feed.instances).toHaveLength(2);
   act(() => Feed.instances[1]!.snapshot(snapshot('produced')));
-  expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeEnabled();
+  expect(refresh).toHaveAttribute('aria-disabled', 'false');
+  expect(refresh).toHaveFocus();
   rerender(<ChannelActivity owner="owner" channelId="second" active />);
   expect(Feed.instances[1]!.closed).toBe(true);
   expect(screen.queryByText('event-one')).not.toBeInTheDocument();

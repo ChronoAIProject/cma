@@ -1,9 +1,9 @@
 use super::{
     event::{key, normalized_consumer, now, EventKey, EventState},
-    gate::Ungated,
+    gate::{SendGate, Ungated},
     intents::{DeliveryCommand, DeliveryOutcome, ReplySource},
     send::{unsupported, SendContext, Sender},
-    step::{finish, outcome_event, reply, timer_step},
+    step::{finish, next_timer_at, outcome_event, reply, timer_step},
 };
 use crate::{
     turns::{observer::DeliveryStep, outcomes::TurnOutcome, TurnTracker},
@@ -13,6 +13,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use tracing::Instrument;
 const MAX_EVENTS: usize = 8192;
+const EVENT_RETENTION: Duration = Duration::from_secs(30);
 pub(super) async fn run(
     mut commands: super::queue::Receiver<DeliveryCommand>,
     sender: Arc<Sender>,
@@ -21,9 +22,12 @@ pub(super) async fn run(
 ) {
     // Each event/consumer belongs to one worker; the fixed state cap includes every consumer.
     let mut events = HashMap::<EventKey, EventState>::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(50));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
+        let wake_at = if commands.is_closed() {
+            None
+        } else {
+            next_wake_at(&events, &config)
+        };
         tokio::select! {
             biased;
             command = commands.recv() => {
@@ -31,7 +35,11 @@ pub(super) async fn run(
                 let trace = command.trace();
                 handle(command, &mut events, &sender, &config, &tracker).instrument(trace).await;
             }
-            _ = tick.tick(), if !commands.is_closed() => {
+            _ = async {
+                if let Some(deadline) = wake_at {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if wake_at.is_some() => {
                 expire(&mut events);
                 timers(&mut events, &sender, &config).await;
             }
@@ -57,8 +65,8 @@ async fn handle(
                 first_send_done: true,
                 gate: reply.gate.as_ref(),
             };
-            let result = match &reply.default_destination {
-                Some((destination, operation)) => {
+            let (result, confirmed_part_ids) = match &reply.default_destination {
+                Some((destination, operation)) => (
                     sender
                         .default_reply(
                             &context,
@@ -67,13 +75,20 @@ async fn handle(
                             destination,
                             operation,
                         )
-                        .await
+                        .await,
+                    Vec::new(),
+                ),
+                None => {
+                    let (result, effects) =
+                        sender.reply(&context, &reply.event, &reply.message).await;
+                    (result, effects.confirmed_part_ids)
                 }
-                None => sender.reply(&context, &reply.event, &reply.message).await.0,
             };
             let step = match reply.source {
                 ReplySource::Tool => DeliveryStep::ToolReply,
                 ReplySource::Stream => DeliveryStep::Answer,
+                ReplySource::Failure => DeliveryStep::Failure,
+                ReplySource::Acknowledgement => DeliveryStep::Ack,
             };
             sender
                 .observe_at(
@@ -89,7 +104,11 @@ async fn handle(
                         .default_destination
                         .as_ref()
                         .map(|(destination, _)| destination),
-                    reply.answer_response_id.as_deref(),
+                    super::activity_observation::Observation {
+                        answer_response_id: reply.answer_response_id.as_deref(),
+                        confirmed_part_ids,
+                        ..Default::default()
+                    },
                 )
                 .await;
             let _ = reply.receipt.send(result);
@@ -151,6 +170,8 @@ async fn handle(
             let step = match source {
                 ReplySource::Tool => DeliveryStep::ToolReply,
                 ReplySource::Stream => DeliveryStep::Answer,
+                ReplySource::Failure => DeliveryStep::Failure,
+                ReplySource::Acknowledgement => DeliveryStep::Ack,
             };
             let result = reply(sender, state, &message, step, None).await;
             if matches!(
@@ -164,30 +185,28 @@ async fn handle(
             }
             let _ = receipt.send(result);
         }
+        DeliveryCommand::RetireStream { turn } => {
+            if let Some(event) = stream_event(sender, &turn) {
+                retire_stream(events, &stream_key(&event), &event);
+            }
+        }
         DeliveryCommand::StreamOutcome {
             turn,
             outcome,
             answer_response_id,
+            accepted_deadline,
+            recovery,
         } => {
             tracing::info!(outcome = outcome.kind(), "provider turn outcome");
-            // This is an already-admitted internal turn. Tool ingress separately enforces
-            // ref expiry; a long turn may still deliver with its retained channel key.
-            let Ok(opened) = cmaeg_core::seal::open::<cmaeg_core::seal::EventRefPayload>(
-                &sender.keys,
-                cmaeg_core::seal::TokenKind::EventRef,
-                turn.event_ref.as_str(),
-            ) else {
+            let Some(event) = stream_event(sender, &turn) else {
                 return;
             };
-            if opened.payload.validate().is_err()
-                || opened.payload.channel_id != turn.channel.id
-                || opened.payload.event_id != turn.activity.event_id
-                || opened.payload.record_id != turn.channel.pointer.record_id
-                || opened.payload.conversation_id != turn.conversation_id
-                || normalized_consumer(opened.payload.consumer.as_ref())
-                    != normalized_consumer(turn.consumer.as_ref())
-            {
-                return;
+            let id = stream_key(&event);
+            if let Some(authority) = &recovery {
+                if authority.current().await.is_none() {
+                    retire_stream(events, &id, &event);
+                    return;
+                }
             }
             let progress = match &outcome {
                 TurnOutcome::Accepted { response_id, .. } => Some(crate::activity::Change::state(
@@ -209,8 +228,8 @@ async fn handle(
                         sender
                             .observer
                             .checkpoint(
-                                &opened.payload.record_id,
-                                &opened.payload.event_id,
+                                &event.record_id,
+                                &event.event_id,
                                 crate::activity::Change::state(
                                     consumer,
                                     crate::activity::ConsumerState::Produced,
@@ -237,14 +256,9 @@ async fn handle(
             if let Some(change) = progress {
                 sender
                     .observer
-                    .checkpoint(&opened.payload.record_id, &opened.payload.event_id, change)
+                    .checkpoint(&event.record_id, &event.event_id, change)
                     .await;
             }
-            let id = key(
-                opened.payload.channel_id.as_str(),
-                opened.payload.event_id.as_str(),
-                opened.payload.consumer.as_ref(),
-            );
             if !reserve(events, &id) {
                 tracing::warn!("delivery event capacity reached");
                 return;
@@ -253,15 +267,24 @@ async fn handle(
                 turn.activity.source,
                 cmaeg_core::activity::SourceKind::Custom
             );
-            if custom {
-                let buffered = sender.custom.stream(&opened.payload, &outcome);
+            let sync_authorized = match &recovery {
+                Some(authority)
+                    if matches!(&event.reply, cmaeg_core::seal::ReplyAddress::Sync { .. }) =>
+                {
+                    authority.permits_sync().await
+                }
+                Some(_) => false,
+                None => true,
+            };
+            if custom && sync_authorized {
+                let buffered = sender.custom.stream(&event, &outcome);
                 if outcome.terminal() {
-                    sender.custom.observe_local(&opened.payload, buffered).await;
+                    sender.custom.observe_local(&event, buffered).await;
                 }
             }
             let state = events
                 .entry(id)
-                .or_insert_with(|| EventState::new(turn.channel.clone(), opened.payload));
+                .or_insert_with(|| EventState::new(turn.channel.clone(), event));
             state.tool_replied |= tracker.has_tool_reply(turn.event_ref.as_str(), now());
             if state.terminal {
                 return;
@@ -269,11 +292,21 @@ async fn handle(
             if custom {
                 if matches!(outcome, TurnOutcome::Accepted { .. }) {
                     state.terminal_at = None;
+                    state.accepted_deadline = state
+                        .accepted_deadline
+                        .max(accepted_deadline.map(Instant::from_std));
                 }
                 if let Some(delivered) = sender
                     .custom
                     .outcome(
-                        &state.channel,
+                        recovery
+                            .as_deref()
+                            .map_or(&Ungated as &dyn SendGate, |gate| gate),
+                        if recovery.is_some() {
+                            &turn.channel
+                        } else {
+                            &state.channel
+                        },
                         &state.event,
                         &outcome,
                         answer_response_id.as_deref(),
@@ -302,17 +335,82 @@ async fn handle(
         }
     }
 }
+fn stream_event(
+    sender: &Sender,
+    turn: &crate::ingress::launch::LaunchRequest,
+) -> Option<cmaeg_core::seal::EventRefPayload> {
+    use cmaeg_core::seal::{open, EventRefPayload, TokenKind};
+
+    // A retained turn can outlive the EventRef's separate tool admission window.
+    let event = open::<EventRefPayload>(&sender.keys, TokenKind::EventRef, turn.event_ref.as_str())
+        .ok()?
+        .payload;
+    event.validate().ok()?;
+    (event.channel_id == turn.channel.id
+        && event.event_id == turn.activity.event_id
+        && event.record_id == turn.channel.pointer.record_id
+        && event.conversation_id == turn.conversation_id
+        && normalized_consumer(event.consumer.as_ref())
+            == normalized_consumer(turn.consumer.as_ref()))
+    .then_some(event)
+}
+
+fn stream_key(event: &cmaeg_core::seal::EventRefPayload) -> EventKey {
+    key(
+        event.channel_id.as_str(),
+        event.event_id.as_str(),
+        event.consumer.as_ref(),
+    )
+}
+
+fn retire_stream(
+    events: &mut HashMap<EventKey, EventState>,
+    id: &EventKey,
+    event: &cmaeg_core::seal::EventRefPayload,
+) {
+    if let Some(state) = events.get_mut(id).filter(|state| {
+        !state.terminal
+            && state.event.record_id == event.record_id
+            && state.event.conversation_id == event.conversation_id
+    }) {
+        finish(state);
+    }
+}
+
 fn reserve(events: &mut HashMap<EventKey, EventState>, id: &EventKey) -> bool {
     if events.len() >= MAX_EVENTS {
         expire(events);
     }
     events.contains_key(id) || events.len() < MAX_EVENTS
 }
+fn next_wake_at(
+    events: &HashMap<EventKey, EventState>,
+    config: &DeliveryConfig,
+) -> Option<Instant> {
+    events
+        .values()
+        .filter_map(|state| {
+            let expiry = state
+                .terminal_at
+                .or(state.accepted_deadline)
+                .and_then(|at| at.checked_add(EVENT_RETENTION));
+            let timer = next_timer_at(state, config);
+            match (expiry, timer) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            }
+        })
+        .min()
+}
 fn expire(events: &mut HashMap<EventKey, EventState>) {
+    let now = Instant::now();
     events.retain(|_, state| {
+        // Retain a queued terminal outcome through the ordinary retention window,
+        // even when a full queue prevented the turn from submitting retirement.
         state
             .terminal_at
-            .is_none_or(|at| at.elapsed() < Duration::from_secs(30))
+            .or(state.accepted_deadline)
+            .is_none_or(|at| now.saturating_duration_since(at) < EVENT_RETENTION)
     });
 }
 async fn timers(
@@ -326,3 +424,7 @@ async fn timers(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "worker_tests.rs"]
+mod tests;

@@ -16,6 +16,8 @@ mod parent_wake_tests;
 mod claims;
 mod execution;
 mod lifecycle_publication;
+mod retry_hint_capture;
+mod scheduled_wait;
 
 struct BootstrapHarness<S = InMemorySandboxStore> {
     harness: Harness<S>,
@@ -132,7 +134,9 @@ impl<S: FixtureStore> BootstrapHarness<S> {
             .store
             .admit_agent(AgentAdmission {
                 binding: None,
-                created_by: None,
+                created_by: first.map(|_| layer2_core::resource_access::ResourceActor::Human {
+                    subject: h.workspace.owner.clone(),
+                }),
                 owner: h.workspace.owner.clone(),
                 workspace_id: h.workspace.id.clone(),
                 agent_id: AgentId::generate(),
@@ -146,8 +150,11 @@ impl<S: FixtureStore> BootstrapHarness<S> {
                     RuntimeCapability::Resources,
                 ]),
                 title: None,
-                first_message: first
-                    .map(|text| FirstMessageRecord::new(&key, text, &stamp).unwrap()),
+                first_message: first.map(|text| {
+                    let mut message = FirstMessageRecord::new(&key, text, &stamp).unwrap();
+                    message.purpose = Some(layer2_core::sandbox::FirstMessagePurpose::Task);
+                    message
+                }),
                 origin,
                 creation_key: key,
                 event_at: stamp,
@@ -161,7 +168,7 @@ impl<S: FixtureStore> BootstrapHarness<S> {
         created.creation().agent.clone()
     }
 
-    async fn ready(&self) {
+    async fn activate_sandbox(&self) {
         let h = &self.harness;
         // Publishing a ready Workspace requires an installing or active Sandbox.
         let current = h
@@ -176,6 +183,11 @@ impl<S: FixtureStore> BootstrapHarness<S> {
             .save_sandbox(current.revision, parent)
             .await
             .unwrap();
+    }
+
+    async fn ready(&self) {
+        self.activate_sandbox().await;
+        let h = &self.harness;
         let current = h
             .store
             .get_workspace(&h.workspace.id)
@@ -394,7 +406,7 @@ async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatch
             &agent.id,
             working.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             layer2_core::now_rfc3339(),
         )
         .await

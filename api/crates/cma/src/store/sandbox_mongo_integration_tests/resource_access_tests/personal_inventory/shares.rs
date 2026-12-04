@@ -4,7 +4,7 @@ use public::request;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn personal_agent_list_share_batches_preserve_covering_limits_and_refuse_overflow() {
-    let f = fixture::Fixture::new(2, false).await;
+    let f = fixture::Fixture::new(2, true).await;
     let target = ResourceTarget::Agent {
         agent_id: AgentId("agt_list_0000".into()),
     };
@@ -49,6 +49,11 @@ async fn personal_agent_list_share_batches_preserve_covering_limits_and_refuse_o
     for (id, fields) in [
         ("aaa_other_agent", doc! {"selector_id":"other"}),
         ("aaa_other_parent", doc! {"sandbox_id":"other"}),
+        ("aaa_crossed_agent", doc! {"selector_id":"agt_list_0001"}),
+        (
+            "aaa_crossed_sandbox",
+            doc! {"selector_kind":"sandbox","selector_id":"sbx_list_0001"},
+        ),
         ("aaa_revoked", doc! {"revoked":true}),
     ] {
         let mut document = source.clone();

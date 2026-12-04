@@ -19,10 +19,91 @@ const LEASE_END: &str = "2026-09-05T00:01:00Z";
 mod capacity_tests;
 mod prepared_open_ready_tests;
 mod prepared_pair_tests;
+mod process_cleanup_tests;
 mod retired_runtime_tests;
 mod sign_in_tests;
 mod startup_failure_tests;
 mod startup_hold_tests;
+
+#[test]
+fn restart_positions_require_prior_readiness_and_the_matching_stop_intent() {
+    use super::agent_work_transition_validation::validate_position;
+
+    for (step, stop_reason) in [
+        (AgentWorkStep::RestartConversation, None),
+        (AgentWorkStep::RestartTeardown, Some(AgentStopReason::Owner)),
+    ] {
+        let (mut agent, mut worktree) = claimed(step, AgentStatus::Starting, WorktreeStatus::Ready);
+        agent.requested_stop_reason = stop_reason.clone();
+        assert_eq!(
+            validate_position(&agent, &worktree, false),
+            Err(SandboxStoreError::Conflict),
+            "{step:?} before first readiness"
+        );
+        agent.ready_at = Some(NOW.into());
+        assert_eq!(
+            validate_position(&agent, &worktree, false),
+            Ok(()),
+            "{step:?}"
+        );
+
+        agent.requested_stop_reason = stop_reason.is_none().then_some(AgentStopReason::Owner);
+        assert_eq!(
+            validate_position(&agent, &worktree, false),
+            Err(SandboxStoreError::Conflict),
+            "{step:?} with the other step's stop intent"
+        );
+        agent.requested_stop_reason = stop_reason;
+
+        worktree.status = WorktreeStatus::Creating;
+        assert_eq!(
+            validate_position(&agent, &worktree, false),
+            Err(SandboxStoreError::Conflict),
+            "{step:?} with an unfinished Worktree"
+        );
+        worktree.status = WorktreeStatus::Ready;
+        agent.status = AgentStatus::Ready;
+        assert_eq!(
+            validate_position(&agent, &worktree, false),
+            Err(SandboxStoreError::Conflict),
+            "{step:?} outside Starting"
+        );
+    }
+}
+
+#[test]
+fn unfinished_worktree_cleanup_requires_proof_that_the_retired_process_is_absent() {
+    use super::agent_work_transition_validation::validate_position;
+
+    let (stopped, mut worktree) = claimed(
+        AgentWorkStep::EnsureProcessClosed,
+        AgentStatus::Stopped,
+        WorktreeStatus::Creating,
+    );
+    assert_eq!(
+        validate_position(&stopped, &worktree, false),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(validate_position(&stopped, &worktree, true), Ok(()));
+
+    let (failed, _) = claimed(
+        AgentWorkStep::EnsureProcessClosed,
+        AgentStatus::Failed,
+        WorktreeStatus::Creating,
+    );
+    assert_eq!(
+        validate_position(&failed, &worktree, true),
+        Err(SandboxStoreError::Conflict)
+    );
+    worktree.status = WorktreeStatus::Ready;
+    assert_eq!(validate_position(&failed, &worktree, false), Ok(()));
+
+    worktree.status = WorktreeStatus::Removed;
+    assert_eq!(
+        validate_position(&stopped, &worktree, true),
+        Err(SandboxStoreError::Conflict)
+    );
+}
 
 #[test]
 fn warm_home_intent_preserves_the_prepared_skill_selection_and_session() {
@@ -438,6 +519,64 @@ fn startup_failure_preserves_debt_and_requires_matching_failure_evidence() {
 }
 
 #[test]
+fn owner_stop_settlement_interrupts_only_the_captured_turn() {
+    let (mut current, worktree) = claimed(
+        AgentWorkStep::PublishStopped,
+        AgentStatus::Working,
+        WorktreeStatus::Ready,
+    );
+    current.requested_stop_reason = Some(AgentStopReason::Owner);
+    add_startup_receipts(&mut current);
+    current.conversation.active_turn = Some(2);
+    current
+        .work
+        .receipts
+        .push(receipt(&current, AgentWorkStep::CloseProcess));
+
+    let mut stopped = current.clone();
+    let interrupted = stopped.settle_owner_stop_turn().unwrap();
+    assert_eq!(
+        interrupted,
+        AgentLogKind::TurnInterrupted { turn_sequence: 2 }
+    );
+    assert_eq!(stopped.settle_owner_stop_turn(), None);
+    stopped
+        .work
+        .advance("worker", fence(&current), AgentWorkStep::None, AT.into())
+        .unwrap();
+    stopped
+        .transition(
+            AgentStatus::Stopped,
+            AT.into(),
+            Some(AgentStopReason::Owner),
+        )
+        .unwrap();
+    let proposal = publication(
+        &current,
+        stopped,
+        vec![
+            interrupted,
+            AgentLogKind::Stopped {
+                reason: "owner".into(),
+            },
+        ],
+        Some(SandboxEventKind::AgentStatusChanged {
+            agent_id: current.id.clone(),
+            from: AgentStatus::Working,
+            to: AgentStatus::Stopped,
+        }),
+        None,
+    );
+    assert_valid(&current, &worktree, &proposal);
+    let mut wrong_turn = proposal.clone();
+    wrong_turn.agent_logs[0] = AgentLogKind::TurnInterrupted { turn_sequence: 3 };
+    assert_conflict(&current, &worktree, &wrong_turn);
+    let mut stale = current.clone();
+    stale.conversation.active_turn = None;
+    assert_conflict(&stale, &worktree, &proposal);
+}
+
+#[test]
 fn stop_and_delete_publications_consume_only_their_exact_terminal_state() {
     let (mut stopping, ready_worktree) = claimed(
         AgentWorkStep::PublishStopped,
@@ -771,6 +910,7 @@ fn claimed(
         capabilities: crate::RuntimeCapabilities::new([crate::RuntimeCapability::Conversation]),
         status,
         conversation: ConversationState {
+            turn_timeout: None,
             preferences: Default::default(),
             managed_guidance_revision: 0,
             observations: Default::default(),

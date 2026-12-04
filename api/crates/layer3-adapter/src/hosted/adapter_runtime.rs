@@ -1,10 +1,16 @@
-use crate::file_read_diagnostics::{measure, Stage};
 use std::collections::BTreeSet;
 
 use super::runtime_identity::{exact_identity_predicate, identity_rejection};
 use super::{HostedAdapter, RuntimeState};
 use crate::hosted::deployment::{provider_request_identity, ProviderIdentity};
+use crate::provider::ProviderSandboxRequest;
 use crate::{AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation, SandboxSpec};
+
+#[path = "adapter_runtime_status.rs"]
+mod status;
+
+#[path = "adapter_runtime_transition.rs"]
+mod transition;
 
 impl HostedAdapter {
     pub(super) async fn provision_receipted_exact(
@@ -12,9 +18,7 @@ impl HostedAdapter {
         request: &crate::RuntimeProvisionRequest,
         operation_id: &str,
     ) -> crate::Result<crate::RuntimeProvisionReceipt> {
-        let mut rendered = self
-            .deployment
-            .render_runtime(&request.spec, request.generation)?;
+        let mut rendered = self.deployment.render_request(request)?;
         rendered.funded_until = request.funded_until;
         self.verify_spec_home(&request.spec).await?;
         if let Some(home) = &request.spec.home_volume {
@@ -40,35 +44,6 @@ impl HostedAdapter {
             .await?;
         Ok(receipt)
     }
-    pub(super) async fn inspect_runtime_status(
-        &self,
-        handle: &RuntimeHandle,
-    ) -> crate::Result<crate::RuntimeStatus> {
-        let state = self.known_state(handle).await?;
-        let home = state
-            .home_volume
-            .as_ref()
-            .ok_or_else(|| AdapterError::Unsupported("runtime has no persistent home".into()))?;
-        measure(Stage::HomeBeforeStatus, self.verify_home(home)).await?;
-        let request = crate::RuntimeStatusRequest {
-            sandbox_id: state.provision.sandbox_id,
-            generation: state.provision.generation,
-            home_identity: home.identity()?,
-        };
-        let response = self
-            .exchange(
-                handle,
-                crate::wire::RequestFrame::RuntimeStatus(request.clone()),
-            )
-            .await?;
-        let crate::wire::ResponseFrame::RuntimeStatus(status) = response else {
-            return Err(AdapterError::unexpected_reply("runtime status"));
-        };
-        status.validate_for(&request)?;
-        measure(Stage::HomeAfterStatus, self.verify_home(home)).await?;
-        Ok(status)
-    }
-
     pub(super) fn retained_request(
         &self,
         request: &RuntimeAdoptionRequest,
@@ -92,7 +67,7 @@ impl HostedAdapter {
         self.verify_adoption_home_route(request)?;
         if observe_only {
             self.backend
-                .verify_suspended(&request.handle, &rendered)
+                .verify_suspended(&request.handle, &rendered, false)
                 .await?;
         } else {
             self.backend.suspend(&request.handle, &rendered).await?;
@@ -101,96 +76,18 @@ impl HostedAdapter {
         self.verify_spec_home(&request.spec).await
     }
 
-    pub(super) async fn resume_exact(
+    pub(super) async fn inspect_retained_exact(
         &self,
         request: &RuntimeAdoptionRequest,
-        successor: &crate::RuntimeProvisionRequest,
-    ) -> crate::Result<RuntimeHandle> {
-        self.transition_exact(request, successor, false).await
-    }
-
-    pub(super) async fn upgrade_exact(
-        &self,
-        request: &RuntimeAdoptionRequest,
-        successor: &crate::RuntimeProvisionRequest,
-    ) -> crate::Result<RuntimeHandle> {
-        self.transition_exact(request, successor, true).await
-    }
-
-    async fn transition_exact(
-        &self,
-        request: &RuntimeAdoptionRequest,
-        successor: &crate::RuntimeProvisionRequest,
-        upgrade: bool,
-    ) -> crate::Result<RuntimeHandle> {
-        let mut allowed = request.spec.clone();
-        allowed.reaches.clone_from(&successor.spec.reaches);
-        if upgrade {
-            if successor.spec.runtime_image.is_none()
-                || request.expected_image.is_none()
-                || !request.spec.home_volume.as_ref().is_some_and(|home| {
-                    home.request.policy.is_native_vct() && home.receipt.native_authority.is_some()
-                })
-            {
-                return Err(AdapterError::Rejected(
-                    "runtime upgrade requires an explicit image and original native VCT home"
-                        .into(),
-                ));
-            }
-            allowed
-                .runtime_image
-                .clone_from(&successor.spec.runtime_image);
-        }
-        if successor.generation <= request.generation || successor.spec != allowed {
-            return Err(AdapterError::Rejected(
-                "runtime transition must advance generation and retain its admitted specification"
-                    .into(),
-            ));
-        }
-        let previous = self.retained_request(request, request.generation)?;
-        // Preserve the persisted image even when the deployment default changed.
-        let mut resumed = request.clone();
-        resumed.spec = successor.spec.clone();
-        resumed.generation = successor.generation;
-        if upgrade {
-            resumed
-                .expected_image
-                .clone_from(&successor.spec.runtime_image);
-        }
-        let mut next = self.retained_request(&resumed, successor.generation)?;
-        next.funded_until = successor.funded_until;
-        self.backend
-            .validate_funding(&next, Some(&request.handle))
-            .await?;
-        let previous_identity = provider_request_identity(&previous)?;
-        let next_identity = provider_request_identity(&next)?;
+    ) -> crate::Result<crate::RetainedStartupPolicyPredecessor> {
+        let rendered = self.retained_request(request, request.generation)?;
+        let home = request.spec.home_volume.as_deref().ok_or_else(|| {
+            crate::AdapterError::Rejected("retained policy inspection requires a home".into())
+        })?;
         self.verify_spec_home(&request.spec).await?;
         self.verify_adoption_home_route(request)?;
-        {
-            let mut states = self.states.lock().await;
-            if let Some(state) = states.get(&request.handle) {
-                if state.provision != previous_identity && state.provision != next_identity {
-                    return Err(AdapterError::Rejected(
-                        "resume conflicts with another runtime generation".into(),
-                    ));
-                }
-            }
-            states.remove(&request.handle);
-        }
-        let home = request.spec.home_volume.as_deref().ok_or_else(|| {
-            AdapterError::Rejected("runtime transition requires its persisted home".into())
-        })?;
-        if upgrade {
-            self.backend
-                .upgrade_with_home(&request.handle, &previous, &next, home)
-                .await?;
-        } else {
-            self.backend
-                .resume_with_home(&request.handle, &previous, &next, home)
-                .await?;
-        }
-        self.verify_spec_home(&request.spec).await?;
-        self.attach_state(request.handle.clone(), &successor.spec, next_identity)
+        crate::hosted::retained_startup_policy::require(self.backend.as_ref())?
+            .inspect_retained_startup_policy(&request.handle, &rendered, home)
             .await
     }
 
@@ -235,24 +132,72 @@ impl HostedAdapter {
         &self,
         adoption: &RuntimeAdoptionRequest,
     ) -> crate::Result<Option<RuntimeObservation>> {
-        if invalid_handle(&adoption.handle) {
-            return Err(AdapterError::Rejected(
-                "runtime adoption handle is invalid".into(),
-            ));
-        }
+        validate_adoption_handle(&adoption.handle)?;
         let request = self
             .deployment
             .render_adoption(adoption, adoption.generation)?;
-        self.verify_spec_home(&adoption.spec).await?;
-        self.verify_adoption_home_route(adoption)?;
+        self.verify_home_before_adoption(adoption).await?;
         let expected = provider_request_identity(&request)?;
+        let observed = self.adopt_rendered(adoption, &request, expected).await?;
+        if observed.is_some() {
+            crate::reopen_diagnostics::measure(
+                "adopt_final_home",
+                self.verify_spec_home(&adoption.spec),
+            )
+            .await?;
+        }
+        Ok(observed)
+    }
+
+    pub(super) async fn inspect_native_fallback(
+        &self,
+        adoption: &RuntimeAdoptionRequest,
+        request: &ProviderSandboxRequest,
+        expected: ProviderIdentity,
+    ) -> crate::Result<Option<crate::RuntimeInspection>> {
+        validate_adoption_handle(&adoption.handle)?;
+        self.verify_home_before_adoption(adoption).await?;
+        let state = RuntimeState::from_adoption(&adoption.spec, expected.clone());
+        let Some(observation) = self.adopt_rendered(adoption, request, expected).await? else {
+            return Ok(None);
+        };
+        // Check the full state before combining the final adoption and initial
+        // Status home proofs. Status rechecks it on both sides of dispatch.
+        self.require_adopted_state(&adoption.handle, &state).await?;
+        let status = self
+            .inspect_status_with_state(&adoption.handle, &state, true)
+            .await?;
+        Ok(Some(crate::RuntimeInspection {
+            observation,
+            status: Some(status),
+        }))
+    }
+
+    async fn verify_home_before_adoption(
+        &self,
+        adoption: &RuntimeAdoptionRequest,
+    ) -> crate::Result<()> {
+        crate::reopen_diagnostics::measure(
+            "adopt_initial_home",
+            self.verify_spec_home(&adoption.spec),
+        )
+        .await?;
+        self.verify_adoption_home_route(adoption)
+    }
+
+    async fn adopt_rendered(
+        &self,
+        adoption: &RuntimeAdoptionRequest,
+        request: &ProviderSandboxRequest,
+        expected: ProviderIdentity,
+    ) -> crate::Result<Option<RuntimeObservation>> {
         let observed = match adoption.spec.home_volume.as_deref() {
             Some(home) => {
                 self.backend
-                    .adopt_with_home(&adoption.handle, &request, home)
+                    .adopt_with_home(&adoption.handle, request, home)
                     .await?
             }
-            None => self.backend.adopt(&adoption.handle, &request).await?,
+            None => self.backend.adopt(&adoption.handle, request).await?,
         };
         let Some(observation) = observed else {
             return Ok(None);
@@ -264,9 +209,11 @@ impl HostedAdapter {
         {
             return Err(identity_rejection(predicate));
         }
-        self.attach_adopted_state(adoption.handle.clone(), &adoption.spec, expected)
-            .await?;
-        self.verify_spec_home(&adoption.spec).await?;
+        crate::reopen_diagnostics::measure(
+            "adopt_state",
+            self.attach_adopted_state(adoption.handle.clone(), &adoption.spec, expected),
+        )
+        .await?;
         Ok(Some(observation))
     }
 
@@ -291,12 +238,7 @@ impl HostedAdapter {
                 "provider returned an invalid runtime handle".into(),
             ));
         }
-        let candidate = RuntimeState {
-            own_credential: spec.own_credential,
-            home_directory: spec.home_directory.clone(),
-            provision,
-            home_volume: spec.home_volume.clone(),
-        };
+        let candidate = RuntimeState::from_adoption(spec, provision);
         let mut states = self.states.lock().await;
         if let Some(state) = states.get(&handle) {
             if state == &candidate {
@@ -325,12 +267,7 @@ impl HostedAdapter {
                 "provider returned an invalid runtime handle".into(),
             ));
         }
-        let candidate = RuntimeState {
-            own_credential: spec.own_credential,
-            home_directory: spec.home_directory.clone(),
-            provision,
-            home_volume: spec.home_volume.clone(),
-        };
+        let candidate = RuntimeState::from_adoption(spec, provision);
         let mut states = self.states.lock().await;
         match states.get(&handle) {
             None => {
@@ -387,6 +324,27 @@ impl HostedAdapter {
             })?
             .verify(home)
             .await
+    }
+}
+
+impl RuntimeState {
+    fn from_adoption(spec: &SandboxSpec, provision: ProviderIdentity) -> Self {
+        Self {
+            own_credential: spec.own_credential,
+            home_directory: spec.home_directory.clone(),
+            provision,
+            home_volume: spec.home_volume.clone(),
+        }
+    }
+}
+
+fn validate_adoption_handle(handle: &RuntimeHandle) -> crate::Result<()> {
+    if invalid_handle(handle) {
+        Err(AdapterError::Rejected(
+            "runtime adoption handle is invalid".into(),
+        ))
+    } else {
+        Ok(())
     }
 }
 

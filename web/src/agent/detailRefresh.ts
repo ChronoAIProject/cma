@@ -9,9 +9,13 @@ import {
 import type { CmaWebClient } from '../api/client';
 import type { AgentResourceState } from './controllerTypes';
 import { transientReadFailure, type AgentLoadLineage } from './loadAgent';
-import { reopenAgent } from './reopenAgent';
+import { useQuerySession } from '../data/queryIdentity';
+import { isTransientReadCancellation } from '../data/transientRead';
+import { useAgentDetailRefreshRead } from '../data/agentDetails/refresh';
 import { agentReadRetryAt } from './controllerError';
+import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { rateLimitDelay } from './transport/readRetry';
+import { discardOpeningReads } from './transport/openingReads';
 
 interface Options {
   readonly client: CmaWebClient;
@@ -41,26 +45,45 @@ export function useAgentDetailRefresh({
   reload,
   onIdentityChange,
 }: Options) {
+  const startRead = useAgentDetailRefreshRead();
+  const { ready: sessionReady, signal: sessionSignal, epoch } = useQuerySession();
+  // Keep the view lifetime and retry deadline through same-account session renewal.
+  const authority = useRef({ startRead, ready: sessionReady, signal: sessionSignal });
+  const resume = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    authority.current = { startRead, ready: sessionReady, signal: sessionSignal };
+    if (sessionReady) resume.current?.();
+  }, [startRead, sessionReady, sessionSignal]);
   const metadataVersion = useRef(0);
   const trigger = useRef<(() => void) | undefined>(undefined);
   useLayoutEffect(() => {
     if (suspended || !ready || agentId === undefined) return;
     let active = true;
-    let inFlight: AbortController | undefined;
+    let inFlight: ReturnType<typeof startRead> | undefined;
     let queued = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let retryAt = 0;
+    let pendingRetry = false;
     const read = async (retry = false) => {
       const retained = stateRef.current;
       if (!active || retained.status !== 'ready' || retained.detail.id !== agentId) return;
-      const controller = new AbortController();
-      inFlight = controller;
+      const readAuthority = authority.current;
+      if (!readAuthority.ready || readAuthority.signal?.aborted) {
+        if (retry) pendingRetry = true;
+        else queued = true;
+        return;
+      }
+      const request = readAuthority.startRead(client, retained, viewerId, lineage);
+      inFlight = request;
       queued = false;
+      pendingRetry = false;
       try {
-        const next = await reopenAgent(client, retained, controller.signal, lineage);
-        if (!active || controller.signal.aborted) return;
+        const next = await request.result;
+        if (!active) return;
+        readAuthority.signal?.throwIfAborted();
         setState((current) => {
           if (
+            readAuthority.signal?.aborted ||
             current.status !== 'ready' ||
             current.detail.id !== next.detail.id ||
             current.workspace.id !== next.workspace.id ||
@@ -70,15 +93,40 @@ export function useAgentDetailRefresh({
           )
             return current;
           metadataVersion.current += 1;
-          return { ...current, detail: next.detail, workspace: next.workspace };
+          return {
+            ...current,
+            detail: next.detail,
+            workspace: next.workspace,
+            ...(current.workspaceUnavailable ? { workspaceUnavailable: false } : {}),
+          };
         });
       } catch (error: unknown) {
-        if (!active || controller.signal.aborted) return;
-        // Cancel any sibling projection read when Promise.all rejects.
-        controller.abort();
+        if (!active) return;
+        if (isTransientReadCancellation(error, readAuthority.signal)) {
+          if (readAuthority.signal?.aborted) {
+            if (retry) pendingRetry = true;
+            else queued = true;
+          }
+          return;
+        }
         queued = false;
         if (onIdentityChange(error)) return;
         if (transientReadFailure(error)) {
+          if (error instanceof WorkspaceReadUnavailable) {
+            setState((current) => {
+              if (
+                readAuthority.signal?.aborted ||
+                current.status !== 'ready' ||
+                current.detail.id !== agentId ||
+                current.workspace.id !== retained.workspace.id ||
+                current.v2 !== retained.v2 ||
+                current.workspaceUnavailable
+              )
+                return current;
+              metadataVersion.current += 1;
+              return { ...current, workspaceUnavailable: true };
+            });
+          }
           const delay = rateLimitDelay(error, 5000);
           // Keep the server floor even after the single automatic retry is exhausted.
           retryAt = Date.now() + delay;
@@ -97,19 +145,32 @@ export function useAgentDetailRefresh({
         }
       } finally {
         inFlight = undefined;
-        if (active && queued && retryTimer === undefined) void read();
+        if (active) resume.current?.();
       }
+    };
+    resume.current = () => {
+      if (
+        !active ||
+        inFlight ||
+        retryTimer !== undefined ||
+        !authority.current.ready ||
+        authority.current.signal?.aborted
+      )
+        return;
+      if (pendingRetry) void read(true);
+      else if (queued && Date.now() >= retryAt) void read();
     };
     trigger.current = () => {
       // Triggers during a backoff share its single retry rather than bypassing it.
       if (retryTimer !== undefined || Date.now() < retryAt) return;
       if (inFlight) queued = true;
-      else void read();
+      else void read(pendingRetry);
     };
     return () => {
       active = false;
       trigger.current = undefined;
-      inFlight?.abort();
+      resume.current = undefined;
+      inFlight?.cancel();
       clearTimeout(retryTimer);
     };
   }, [
@@ -124,6 +185,7 @@ export function useAgentDetailRefresh({
     setState,
     reload,
     onIdentityChange,
+    epoch,
   ]);
   const refreshDetail = useCallback(() => trigger.current?.(), []);
   return { refreshDetail, metadataVersion };
@@ -131,6 +193,7 @@ export function useAgentDetailRefresh({
 
 /** Explicit Retry keeps the established full-load and cooldown behavior. */
 export function useAgentReload(
+  client: CmaWebClient,
   agentId: string | undefined,
   stateRef: RefObject<AgentResourceState>,
   setState: Dispatch<SetStateAction<AgentResourceState>>,
@@ -140,9 +203,11 @@ export function useAgentReload(
 ) {
   return useCallback(() => {
     if (agentReadRetryAt(stateRef.current) > Date.now()) return;
+    // A deliberate recheck needs a fresh history read even if navigation warmed this Agent.
+    if (agentId !== undefined) discardOpeningReads(client, agentId);
     setActionError(undefined);
     setStreamError(undefined);
     setState(agentId === undefined ? { status: 'idle' } : { status: 'loading' });
     setRevision((value) => value + 1);
-  }, [agentId, setState, stateRef, setRevision, setActionError, setStreamError]);
+  }, [client, agentId, setState, stateRef, setRevision, setActionError, setStreamError]);
 }

@@ -1,5 +1,6 @@
 //! The immutable cohort marker also admits the new Launch reservation format.
 
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use mongodb::{
     bson::{doc, Document},
     Client, ClientSession, Collection,
@@ -83,7 +84,7 @@ pub(super) async fn activate(
                 }
             },
             Err(error) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 if matches!(&error, Error::Driver(error) if is_transient(error) || is_duplicate_key(error))
                 {
                     continue;
@@ -107,9 +108,9 @@ async fn activate_once(
         .await
         .map_err(|error| match error {
             crate::store::settings_barrier::Error::Driver(error) => Error::Driver(error),
-            crate::store::settings_barrier::Error::Unreadable => {
-                Error::Unreadable(super::unavailable("activation settings are unreadable"))
-            }
+            crate::store::settings_barrier::Error::Unreadable => Error::Unreadable(
+                layer2_core::StoreError::Malformed("activation settings are unreadable".into()),
+            ),
         })?;
     if read(admissions, Some(&mut *session)).await? {
         return Ok(());

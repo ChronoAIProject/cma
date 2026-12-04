@@ -1,6 +1,12 @@
+mod aggregate_projections;
 mod binding_fence;
+mod initial_snapshot;
+mod ownership;
+mod projection_lifecycle;
+mod projection_scale;
 mod publication_fence;
 mod publication_races;
+mod report_expiry;
 mod transaction_retries;
 use super::*;
 use futures_util::TryStreamExt;
@@ -266,6 +272,7 @@ fn fixture_row(state: &SandboxUsage) -> Row {
             display_name: None,
         },
         status: state.status.clone(),
+        lifecycle: None,
         runtime_version: None,
         agent_count: 1,
         last_activity_at: Some(state.created_at),
@@ -435,3 +442,4 @@ mod on_demand_views;
 mod hotfix_cpu;
 
 mod allocation_write_order;
+mod lifecycle;

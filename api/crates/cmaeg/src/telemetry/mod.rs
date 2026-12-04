@@ -1,19 +1,17 @@
 //! Process metrics registration; the HTTP listener lives on a separate address.
 pub(crate) mod delivery;
+pub(crate) mod external_outcome;
 pub mod http;
 pub(crate) mod http_failure;
 pub mod names;
 pub mod operations;
+pub mod provider_start;
 pub mod timing;
 pub(crate) mod turn_trace;
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder, PrometheusHandle};
 use std::sync::OnceLock;
 static REGISTRY: OnceLock<Result<PrometheusHandle, String>> = OnceLock::new();
-pub fn channel_hash(id: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(id.as_bytes());
-    hash[..8].iter().map(|byte| format!("{byte:02x}")).collect()
-}
+pub use cmaeg_execution::channel_hash;
 pub fn install() -> Result<PrometheusHandle, String> {
     REGISTRY
         .get_or_init(|| {
@@ -65,6 +63,14 @@ pub fn install() -> Result<PrometheusHandle, String> {
             metrics::describe_counter!(
                 "cmaeg_delivery_outcomes_total",
                 "Logical delivery step results; local buffering is not external confirmation"
+            );
+            metrics::describe_counter!(
+                external_outcome::ATTEMPTS,
+                "External outcome recovery attempts by stage, action and observed result"
+            );
+            metrics::describe_gauge!(
+                external_outcome::LAST_SUCCESS,
+                "Timestamp of the last completed bounded replica uncertainty scan"
             );
             for stage in ["inbound", "worker"] {
                 for name in [

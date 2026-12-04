@@ -61,7 +61,7 @@ impl SandboxResourceReader for NoResources {
         panic!("preflight cannot access runtime resources")
     }
 }
-pub(super) fn auth(subject: &str) -> Arc<crate::auth::AuthState> {
+pub(in crate::agent_manager::relay) fn auth(subject: &str) -> Arc<crate::auth::AuthState> {
     crate::auth::AuthState::in_memory(
         crate::auth::AuthMode::Trusted {
             subject: subject.into(),
@@ -69,7 +69,7 @@ pub(super) fn auth(subject: &str) -> Arc<crate::auth::AuthState> {
         None,
     )
 }
-pub(super) fn context(subject: &str) -> CallerContext {
+pub(in crate::agent_manager::relay) fn context(subject: &str) -> CallerContext {
     let subject = SubjectId::new(subject);
     CallerContext {
         caller: Caller::new(
@@ -91,7 +91,7 @@ pub(super) fn context(subject: &str) -> CallerContext {
 }
 
 #[derive(Default)]
-pub(super) struct CountedStore {
+pub(in crate::agent_manager::relay) struct CountedStore {
     pub inner: test_support::MemoryOwnershipStore,
     pub calls: AtomicUsize,
 }
@@ -144,6 +144,13 @@ impl OwnershipStore for CountedStore {
 }
 
 pub(super) async fn router(f: &Fixture) -> (axum::Router, Arc<CountedStore>) {
+    router_with_policy(f, f.policy.clone()).await
+}
+
+pub(in crate::agent_manager::relay) async fn router_with_policy(
+    f: &Fixture,
+    policy: Arc<dyn PublicAuthorization>,
+) -> (axum::Router, Arc<CountedStore>) {
     let store = Arc::new(CountedStore::default());
     let coordinator = OwnershipCoordinator::register(
         store.clone(),
@@ -167,14 +174,20 @@ pub(super) async fn router(f: &Fixture) -> (axum::Router, Arc<CountedStore>) {
     )
     .unwrap();
     relay.enable_settings_owner_routing();
-    relay.install_public_access(f.policy.clone()).unwrap();
-    let router = relay.routes(axum::Router::new().route(
-        "/api/v1/agents/{agent}/{*operation}",
-        axum::routing::any(|| async {
-            panic!("denied public caller reached effect handler");
-            #[allow(unreachable_code)]
-            StatusCode::OK
-        }),
-    ));
+    assert!(relay.public_access.set(policy).is_ok());
+    async fn denied() -> StatusCode {
+        panic!("denied public caller reached effect handler")
+    }
+    let router = relay.routes(
+        axum::Router::new()
+            .route(
+                "/api/v1/agents/{agent}/{*operation}",
+                axum::routing::any(denied),
+            )
+            .route(
+                "/api/v1/agents/{id}/files/content",
+                axum::routing::get(denied),
+            ),
+    );
     (router, store)
 }

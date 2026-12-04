@@ -1,10 +1,11 @@
-import { useCallback, useEffect } from 'react';
-import type { UsageMetricReport } from '@cma/client';
+import { AsyncStatus } from '../../ui/AsyncStatus';
+import { useEffect } from 'react';
+import type { UsageMetricReport, UsageMetricSeries } from '@cma/client';
 import { MetricChart } from './MetricChart';
 import { MetricsNotice } from './MetricsNotice';
-import { useUsageRead } from './useReport';
+import { useUsageCharts } from '../../data/usageMembers';
 import type { Group, Metric, MetricsClient } from './model';
-import type { MetricsFailure } from './failure';
+import { invalidatesUsageReport, type MetricsFailure } from './failure';
 
 export function MetricCharts({
   api,
@@ -12,6 +13,7 @@ export function MetricCharts({
   group,
   metric,
   active,
+  initialCharts,
   onFailure,
 }: {
   readonly api: MetricsClient;
@@ -19,36 +21,47 @@ export function MetricCharts({
   readonly group: Group;
   readonly metric?: Metric;
   readonly active: boolean;
+  readonly initialCharts?: readonly UsageMetricSeries[];
   readonly onFailure: (failure: MetricsFailure) => void;
 }) {
-  const load = useCallback(
-    (signal: AbortSignal) =>
-      Promise.all(
-        (metric ? [metric] : (['cpu', 'memory', 'disk'] as const)).map((value) =>
-          api.series(report.report_id, { signal, metric: value, group_by: group, top: 10 }),
-        ),
-      ),
-    [api, report.report_id, group, metric],
+  const requestedMetrics: readonly Metric[] = metric ? [metric] : ['cpu', 'memory', 'disk'];
+  const initial =
+    group === 'total' &&
+    initialCharts &&
+    requestedMetrics.every((requested) =>
+      initialCharts.some((series) => series.metric === requested),
+    )
+      ? initialCharts.filter((series) => requestedMetrics.includes(series.metric))
+      : undefined;
+  const charts = useUsageCharts(
+    api,
+    report.report_id,
+    group,
+    metric,
+    active && initial === undefined,
   );
-  const charts = useUsageRead(load, active, api);
   useEffect(() => {
-    if (charts.error?.denied || charts.error?.expired) onFailure(charts.error);
+    if (charts.error && invalidatesUsageReport(charts.error)) onFailure(charts.error);
   }, [charts.error, onFailure]);
   return (
     <section aria-label="Measured resource charts">
       <MetricsNotice failure={charts.error} onRetry={charts.retry} />
-      {charts.loading && <p role="status">Loading measured charts…</p>}
+      {charts.loading && (
+        <AsyncStatus as="p" live="polite">
+          Loading measured charts…
+        </AsyncStatus>
+      )}
       {group === 'owner' && <p>Top owners and Other cover the entire selected cohort.</p>}
-      {charts.data?.map((series) => (
+      {requestedMetrics.map((metric) => (
         <MetricChart
-          key={series.metric}
-          series={series}
+          key={JSON.stringify([report.scope, report.query, group, metric])}
+          series={(initial ?? charts.data)?.find((series) => series.metric === metric)}
           capacity={
             group === 'total'
               ? report.summary?.total_allocated_capacity[
-                  series.metric === 'cpu'
+                  metric === 'cpu'
                     ? 'cpu_cores'
-                    : series.metric === 'memory'
+                    : metric === 'memory'
                       ? 'memory_bytes'
                       : 'disk_bytes'
                 ]

@@ -12,15 +12,66 @@ fn custom_request(opted: bool) -> LaunchRequest {
 }
 
 #[tokio::test]
+async fn fresh_routed_sync_requires_relay_before_either_admission_path_writes() {
+    for explicit in [true, false] {
+        let mut request = custom_request(explicit);
+        Arc::make_mut(&mut request.channel).definition.reply.sinks =
+            vec![cmaeg_core::channel::Sink::Sync {}];
+        fixture::rewrite_ref(&mut request, |event| {
+            event.reply = cmaeg_core::seal::ReplyAddress::Sync {
+                waiter: "original-waiter".into(),
+            };
+        });
+        let mut setup = Setup::new(&request, false).await;
+        Arc::get_mut(setup.state.routed.as_mut().unwrap())
+            .unwrap()
+            .profile_writes_enabled = true;
+        assert!(crate::channels::profile_assignment::requires_guard(
+            &request.channel.definition,
+            true
+        ));
+        let routed = setup.state.routed.as_ref().unwrap();
+        let body = b"original Custom body";
+        let source = VerifiedIngress {
+            quote: crate::ingress::quoted_context::Intake::Legacy,
+            body: body.to_vec(),
+            oversized: false,
+            attributes_signed: true,
+            received_at: None,
+        };
+        let result = if explicit {
+            routed
+                .admit(&request, source, setup.state.activity.as_ref(), false, None)
+                .await
+                .map(|_| ())
+        } else {
+            routed
+                .admit_compatibility(&request, source, setup.state.activity.as_ref())
+                .await
+                .map(|_| ())
+        };
+        let problem = result.unwrap_err();
+        assert_eq!(
+            problem.status, 503,
+            "explicit durable={explicit}: {problem:?}"
+        );
+        assert_eq!(
+            problem.detail.as_deref(),
+            Some("routed_sync_delivery_unavailable")
+        );
+        assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), 0);
+        assert_eq!(setup.legacy.0.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
 async fn self_service_custom_selects_without_operator_record_allowlist_and_replays_once() {
     let request = custom_request(true);
     let mut setup = Setup::new(&request, false).await;
     assert!(setup.state.routed.as_ref().unwrap().records.is_empty());
     let first = admitted(setup.launch(request, b"immutable Custom body", true).await);
     let writes = setup.server.memory.writes.load(Ordering::SeqCst);
-    Arc::get_mut(setup.state.routed.as_mut().unwrap())
-        .unwrap()
-        .admission_enabled = false;
+    drop(setup._scheduler.take());
     let replay = admitted(
         setup
             .launch(custom_request(true), b"immutable Custom body", true)
@@ -82,11 +133,7 @@ async fn opted_custom_never_falls_back_when_store_replay_routing_or_admission_ar
                 .replay_providers
                 .clear(),
             "routing" => {}
-            "paused" => {
-                Arc::get_mut(setup.state.routed.as_mut().unwrap())
-                    .unwrap()
-                    .admission_enabled = false
-            }
+            "paused" => drop(setup._scheduler.take()),
             _ => unreachable!(),
         }
         let mut request = request;
@@ -219,7 +266,7 @@ async fn fresh_existing_agent_media_requires_continuation_but_accepted_replay_su
     let writes = setup.server.memory.writes.load(Ordering::SeqCst);
     let routing = Arc::get_mut(setup.state.routed.as_mut().unwrap()).unwrap();
     routing.custom_media_providers.clear();
-    routing.admission_enabled = false;
+    drop(setup._scheduler.take());
     let replay = admitted(
         setup
             .launch(existing_agent_media_request(), b"media body", true)

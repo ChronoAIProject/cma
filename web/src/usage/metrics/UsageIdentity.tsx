@@ -1,3 +1,4 @@
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import './UsageIdentity.css';
 import { useState } from 'react';
 import { Button } from '../../ui/Button';
@@ -10,21 +11,30 @@ export function compactIdentity(value: string): string {
 export function UsageIdentity({
   value,
   label,
+  context,
 }: {
   readonly value: string;
   readonly label: string;
+  readonly context?: string;
 }) {
   const [feedback, setFeedback] = useState('');
+  const copyLabel = context ? `Copy ${label} for ${context}` : `Copy ${label}`;
   return (
     <div className="usage-identity">
-      <code title={value} tabIndex={0} aria-label={`${label}: ${value}`}>
-        {compactIdentity(value)}
-      </code>
+      <span
+        className="usage-identity__value"
+        role="group"
+        title={value}
+        tabIndex={0}
+        aria-label={`${label}: ${value}`}
+      >
+        <code aria-hidden="true">{compactIdentity(value)}</code>
+      </span>
       <Button
         size="sm"
         icon={<IconCopyOutline16 />}
-        aria-label={`Copy ${label}`}
-        title={`Copy ${label}`}
+        aria-label={copyLabel}
+        title={copyLabel}
         onClick={() => {
           void Promise.resolve()
             .then(() => navigator.clipboard.writeText(value))
@@ -35,9 +45,9 @@ export function UsageIdentity({
         }}
       />
       {feedback && (
-        <span className="usage-identity__feedback" role="status">
+        <AsyncStatus as="span" live="polite" className="usage-identity__feedback">
           {feedback}
-        </span>
+        </AsyncStatus>
       )}
       {feedback.startsWith('Copy unavailable') && (
         <code className="usage-identity__full">{value}</code>

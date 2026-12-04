@@ -12,16 +12,36 @@ COPY api/crates/cmaeg/assets/docs/ /build/api/crates/cmaeg/assets/docs/
 ARG CHRONO_BUILD=dev
 ARG CHRONO_BUILD_SHA=development
 ARG CHRONO_WEB_REPLICA_RECOVERY_ENABLED=false
+ARG CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED=false
+ARG VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED=false
+ARG VITE_DENIED_AGENT_HOME_ENABLED=false
 ENV CHRONO_BUILD=$CHRONO_BUILD \
     CHRONO_BUILD_SHA=$CHRONO_BUILD_SHA \
     CHRONO_BUILD_ARTIFACT=promotable \
-    CHRONO_WEB_REPLICA_RECOVERY_ENABLED=$CHRONO_WEB_REPLICA_RECOVERY_ENABLED
+    CHRONO_WEB_REPLICA_RECOVERY_ENABLED=$CHRONO_WEB_REPLICA_RECOVERY_ENABLED \
+    CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED=$CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED \
+    VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED=$VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED \
+    VITE_DENIED_AGENT_HOME_ENABLED=$VITE_DENIED_AGENT_HOME_ENABLED
 RUN npm run build \
     && mkdir -p /build/image/current \
     && mv dist /build/image/html \
     && cp -al /build/image/html/assets /build/image/current/assets
 
-FROM nginxinc/nginx-unprivileged:1.29-alpine-slim AS runtime
+FROM nginxinc/nginx-unprivileged:1.29-alpine-slim AS runtime-filesystem
+# Pull security fixes published after the base image was cut. Without this the
+# image ships known-fixed CVEs and the vulnerability gate fails, correctly.
+# CI and release builds change this value on every attempt so Docker cannot
+# reuse an OS refresh layer after the package repository publishes a fix.
+ARG OS_SECURITY_REFRESH=local
+USER root
+RUN test -n "${OS_SECURITY_REFRESH}" \
+    && apk upgrade --no-cache \
+    && apk add --no-network ca-certificates-bundle \
+    && apk del --no-network apk-tools
+
+# Copy the refreshed filesystem so package-manager bytes are absent from image layers.
+FROM scratch AS runtime
+COPY --from=runtime-filesystem / /
 ARG CHRONO_BUILD=dev
 ARG CHRONO_BUILD_SHA=development
 ARG CHRONO_WEB_REPLICA_RECOVERY_ENABLED=false
@@ -31,14 +51,6 @@ LABEL org.opencontainers.image.title="CMA Web" \
       org.opencontainers.image.version="${CHRONO_BUILD}" \
       io.chronoai.web.replica-recovery-enabled="${CHRONO_WEB_REPLICA_RECOVERY_ENABLED}"
 
-# Pull security fixes published after the base image was cut. Without this the
-# image ships known-fixed CVEs and the vulnerability gate fails, correctly.
-# CI and release builds change this value on every attempt so Docker cannot
-# reuse an OS refresh layer after the package repository publishes a fix.
-ARG OS_SECURITY_REFRESH=local
-USER root
-RUN test -n "${OS_SECURITY_REFRESH}" \
-    && apk upgrade --no-cache
 USER 101:101
 # Includes the bounded pre-module /browser-telemetry.js diagnostic bootstrap.
 # The retained-assets volume overlays html/assets in deployed Pods. Keep the
@@ -53,5 +65,11 @@ COPY --from=build /build/image/ /usr/share/nginx/
 # writes (32 MiB decoded), and compression of immutable JavaScript/CSS assets.
 # nginx.conf pins an 8 KiB request-line buffer; public login URLs stay <=4 KiB.
 COPY web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --chmod=0755 web/scripts/web-clear-drain.sh /docker-entrypoint.d/40-clear-web-drain.sh
+COPY --chmod=0755 web/scripts/web-prestop.sh /usr/local/bin/cma-web-prestop
 EXPOSE 8080
 # Operators configure health probes outside this repository.
+WORKDIR /
+STOPSIGNAL SIGQUIT
+ENTRYPOINT ["/docker-entrypoint.sh"]
+CMD ["nginx", "-g", "daemon off;"]

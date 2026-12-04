@@ -1,6 +1,8 @@
 import type { AgentStatus, AgentUsage, AgentRuntimeMetadata } from '../api/types';
 import type { SessionCommand } from './slashCommands';
 import type { FailureMessage } from './failureMessage';
+import type { ExternalApprovalProjection } from '../api-client/agent-events-v2/external-approval';
+import type { ExternalApprovalRequest, ExternalApprovalReviewPolicy } from './externalApproval';
 
 export interface ConversationMessage {
   readonly order?: number;
@@ -13,7 +15,9 @@ export interface ConversationMessage {
   readonly content: string;
   readonly status: 'streaming' | 'complete' | 'error';
   readonly at?: string;
+  readonly progressAt?: string;
   readonly liveOnly?: boolean;
+  readonly livePrefixUnverified?: boolean;
   readonly finalAnswer?: boolean;
   /** Render-only retained text; never a durable message or a successful answer. */
   readonly retainedPartial?: {
@@ -23,12 +27,15 @@ export interface ConversationMessage {
   };
   /** Exact durable Responses command that owns this message, when available. */
   readonly commandId?: string;
+  readonly responseId?: string;
 }
 
 export interface ToolCall {
   readonly startedAt?: string;
   readonly finishedAt?: string;
+  readonly progressAt?: string;
   readonly output?: { readonly text: string; readonly truncated: boolean };
+  readonly exitCode?: number;
   readonly order?: number;
   readonly sequence?: number;
   readonly id: string;
@@ -40,6 +47,8 @@ export interface ToolCall {
 }
 
 export interface ReasoningBlock {
+  readonly startedAt?: string;
+  readonly progressAt?: string;
   readonly order?: number;
   readonly sequence?: number;
   readonly id: string;
@@ -55,6 +64,7 @@ export interface PlanEntry {
 
 /** One turn's latest reported plan; a provider restates the whole plan on every change. */
 export interface PlanSnapshot {
+  readonly progressAt?: string;
   readonly incomplete?: boolean;
   readonly order?: number;
   readonly sequence?: number;
@@ -63,7 +73,9 @@ export interface PlanSnapshot {
   readonly entries: readonly PlanEntry[];
 }
 
-export interface ApprovalRequest {
+export interface NativeApprovalRequest {
+  readonly source?: 'native';
+  readonly runId?: string;
   readonly order?: number;
   readonly sequence?: number;
   readonly id: string;
@@ -71,6 +83,8 @@ export interface ApprovalRequest {
   readonly message?: string;
   readonly decision?: string;
 }
+
+export type ApprovalRequest = NativeApprovalRequest | ExternalApprovalRequest;
 
 export interface RecoveryNotice {
   readonly retainedOutput?: { readonly available: boolean };
@@ -90,6 +104,8 @@ export interface RecoveryNotice {
 }
 
 export interface ConversationState {
+  /** An attachment started mid-turn without a continuous live reply prefix. */
+  readonly livePrefixUnverifiedRun?: string;
   /** Runs whose live tail is no longer contiguous after a reconnect. */
   readonly liveGapRuns?: ReadonlySet<string>;
   readonly turnOutcomes?: Readonly<Record<string, 'completed' | 'failed' | 'interrupted'>>;
@@ -104,6 +120,8 @@ export interface ConversationState {
   readonly toolCalls: readonly ToolCall[];
   readonly reasoning: readonly ReasoningBlock[];
   readonly approvals: readonly ApprovalRequest[];
+  readonly externalApprovalProjection?: ExternalApprovalProjection;
+  readonly externalApprovalReviewPolicy?: ExternalApprovalReviewPolicy;
   readonly plans: readonly PlanSnapshot[];
   readonly recovery: readonly RecoveryNotice[];
   readonly usage?: AgentUsage;

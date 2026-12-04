@@ -1,7 +1,7 @@
-import { TopographicBackdrop } from '../decoration/TopographicBackdrop';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LandingCharacter } from './LandingCharacter';
+import { AgentMascot } from '../brand/AgentMascot';
 import { Button } from '../ui/Button';
 import { LegalNotice } from '../auth/LegalNotice';
 import type { LegalTerms } from '../auth/types';
@@ -37,9 +37,11 @@ const STEPS = [
 ] as const;
 
 export function SignInLanding({
+  as: Root = 'main',
   onSignIn,
   legalTerms,
 }: {
+  readonly as?: 'main' | 'div';
   readonly onSignIn: (returnTo?: string) => Promise<void>;
   /** Published terms the person accepts by continuing. */
   readonly legalTerms?: LegalTerms;
@@ -73,7 +75,7 @@ export function SignInLanding({
   }, [entering]);
   const busy = entering !== undefined;
   return (
-    <main
+    <Root
       className={`auth-gate sign-in-landing${busy ? ' sign-in-landing--entering' : ''}`}
       aria-busy={busy}
     >
@@ -99,9 +101,9 @@ export function SignInLanding({
                 See how it works
               </a>
             </div>
-            <p className="sign-in-landing__note" role="status">
+            <AsyncStatus as="p" live="polite" className="sign-in-landing__note">
               {busy ? 'Opening NyxID sign-in…' : 'Sign in with NyxID. You’ll come straight back.'}
-            </p>
+            </AsyncStatus>
             {legalTerms === undefined ? null : (
               <LegalNotice terms={legalTerms} className="sign-in-landing__note" />
             )}
@@ -116,19 +118,16 @@ export function SignInLanding({
               ) : null}
             </Presence>
           </div>
-          <div className="brand-home sign-in-landing__brand">
-            <TopographicBackdrop placement="landing" />
-            <LandingCharacter key={String(failed)} />
+          <div className="sign-in-landing__brand">
+            <AgentMascot visual={{ action: 'ready', label: 'Ready' }} size={96} decorative />
           </div>
         </section>
 
-        <section
-          id="sign-in-landing-how"
-          className="sign-in-landing__section"
-          aria-labelledby="sign-in-landing-how-title"
-        >
+        <section className="sign-in-landing__section" aria-labelledby="sign-in-landing-how">
           <p className="sign-in-landing__kicker">How it works</p>
-          <h2 id="sign-in-landing-how-title">From a first thought to work in motion</h2>
+          <h2 id="sign-in-landing-how" tabIndex={-1}>
+            From a first thought to work in motion
+          </h2>
           <ol className="sign-in-landing__grid">
             {STEPS.map((step, index) => (
               <li key={step.title} className="sign-in-landing__card">
@@ -164,15 +163,9 @@ export function SignInLanding({
                 </Button>
               </article>
             ))}
-            <article className="sign-in-landing__card sign-in-landing__card--soon">
-              <h3>
-                Image Manager <span className="sign-in-landing__soon">Coming soon</span>
-              </h3>
-              <p>Build runtime images and share them privately, with your team, or publicly.</p>
-            </article>
           </div>
         </section>
       </div>
-    </main>
+    </Root>
   );
 }

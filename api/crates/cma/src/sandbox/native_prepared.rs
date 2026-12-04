@@ -9,6 +9,7 @@ use layer3_adapter::{
 
 mod completion;
 mod hierarchy;
+mod ready;
 mod refill;
 mod worker;
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
@@ -83,7 +84,15 @@ async fn prepare_step_inner(
             None => {
                 let home = SandboxHome::reserve(&record.id, home_policy.clone())
                     .map_err(|e| rejected(&e.to_string()))?;
-                let request = RuntimeProvisionRequest::new(1, spec);
+                // Prepared work was admitted against its durable plan's release.
+                let request = RuntimeProvisionRequest::new(1, spec).with_released(
+                    layer3_adapter::ReleasedRuntime {
+                        revision: 0,
+                        agent: record.plan.runtime_version.clone(),
+                        machine: None,
+                        lane_revisions: None,
+                    },
+                );
                 let home = super::home_native::reserve(adapter, &request, home).await?;
                 if home.native_pool.is_none() {
                     return Err(rejected(
@@ -132,14 +141,16 @@ async fn prepare_step_inner(
         return Ok(next);
     }
 
+    if record.state == WarmSandboxState::Ready {
+        if !ready::verify(adapter, record, &spec).await? {
+            next.state = WarmSandboxState::Retiring;
+        }
+        return Ok(next);
+    }
     let Some(handle) = verify_runtime(adapter, record, &spec).await? else {
         next.state = WarmSandboxState::Retiring;
         return Ok(next);
     };
-    if record.state == WarmSandboxState::Ready {
-        hierarchy::verify_session(adapter, record, &handle).await?;
-        return Ok(next);
-    }
     if record.installed_request_sha256.is_none() {
         let execution = record.plan.execution;
         let request = InstallRequest::with_timeouts(

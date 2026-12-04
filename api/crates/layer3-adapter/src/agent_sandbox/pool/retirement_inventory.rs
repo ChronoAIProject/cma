@@ -1,11 +1,19 @@
 //! Complete absence evidence for spare capacity; user resources are never deleted.
 use super::{
     cleanup_inventory::complete, rejected, runtime_upgrade::RuntimeUpgradeProof, AgentSandboxPools,
-    NativePoolBinding, NativePoolHomeOrigin, Result,
+    NativePoolBinding, NativePoolClaim, NativePoolHomeOrigin, Result,
 };
 use crate::HomeVolumeAttachment;
 use kube::{api::DynamicObject, ResourceExt};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) struct RetirementInventory {
+    pub(super) claims: Vec<DynamicObject>,
+    pub(super) members: Vec<DynamicObject>,
+    pub(super) pods: Vec<DynamicObject>,
+    pub(super) volumes: Vec<k8s_openapi::api::core::v1::PersistentVolumeClaim>,
+    pub(super) pools: Vec<DynamicObject>,
+}
 
 impl AgentSandboxPools {
     pub(super) async fn prove_retirement_homes(
@@ -50,27 +58,27 @@ impl AgentSandboxPools {
     pub(super) fn verify_retained_claim_inventory(
         &self,
         binding: &NativePoolBinding,
-        origins: &[&NativePoolHomeOrigin],
+        expected_claims: &[&NativePoolClaim],
         claims: &[DynamicObject],
     ) -> Result<()> {
         let mut seen_claims = BTreeSet::new();
         for claim in claims {
             let recorded_pool = recorded_claim_pool(claim, binding, &self.config.deployment)?;
-            let expected = origins.iter().find(|o| {
-                claim.uid().as_deref() == Some(&o.claim.uid) || claim.name_any() == o.claim.name
-            });
+            let expected = expected_claims
+                .iter()
+                .find(|o| claim.uid().as_deref() == Some(&o.uid) || claim.name_any() == o.name);
             if let Some(expected) = expected {
                 super::claims::verify_claim(
                     claim,
-                    &super::model::claim(&self.config, &expected.claim.request)?,
+                    &super::model::claim(&self.config, &expected.request)?,
                 )?;
-                if claim.uid().as_deref() != Some(&expected.claim.uid)
-                    || super::claims::receipt(&expected.claim.request, claim)?.sandbox_name
-                        != expected.claim.sandbox_name
+                if claim.uid().as_deref() != Some(&expected.uid)
+                    || super::claims::receipt(&expected.request, claim)?.sandbox_name
+                        != expected.sandbox_name
                 {
                     return Err(rejected("native retirement retained Claim changed"));
                 }
-                seen_claims.insert(expected.claim.uid.clone());
+                seen_claims.insert(expected.uid.clone());
             } else if claim
                 .data
                 .pointer("/spec/warmPoolRef/name")
@@ -89,7 +97,7 @@ impl AgentSandboxPools {
                 ));
             }
         }
-        if seen_claims.len() != origins.len() {
+        if seen_claims.len() != expected_claims.len() {
             return Err(rejected(
                 "native retirement inventory lost a retained Claim",
             ));
@@ -103,6 +111,11 @@ impl AgentSandboxPools {
         homes: &[HomeVolumeAttachment],
     ) -> Result<bool> {
         let retained = self.prove_retirement_homes(binding, homes).await?;
+        let inventory = self.retirement_inventory_snapshot().await?;
+        self.verify_retirement_inventory(binding, homes, &retained, &inventory)
+    }
+
+    pub(super) async fn retirement_inventory_snapshot(&self) -> Result<RetirementInventory> {
         let (claims, members, pods, volumes, pools) = tokio::join!(
             complete(&self.claims),
             complete(&self.members),
@@ -110,13 +123,32 @@ impl AgentSandboxPools {
             complete(&self.volumes),
             complete(&self.pools)
         );
-        let claims = claims?;
-        let members = members?;
-        let pods = pods?;
-        let volumes = volumes?;
-        let pools = pools?;
+        Ok(RetirementInventory {
+            claims: claims?,
+            members: members?,
+            pods: pods?,
+            volumes: volumes?,
+            pools: pools?,
+        })
+    }
+
+    pub(super) fn verify_retirement_inventory(
+        &self,
+        binding: &NativePoolBinding,
+        homes: &[HomeVolumeAttachment],
+        retained: &BTreeMap<String, DynamicObject>,
+        inventory: &RetirementInventory,
+    ) -> Result<bool> {
+        let RetirementInventory {
+            claims,
+            members,
+            pods,
+            volumes,
+            pools,
+        } = inventory;
         let origins = homes.iter().map(origin).collect::<Result<Vec<_>>>()?;
-        self.verify_retained_claim_inventory(binding, &origins, &claims)?;
+        let expected_claims = origins.iter().map(|o| &o.claim).collect::<Vec<_>>();
+        self.verify_retained_claim_inventory(binding, &expected_claims, claims)?;
         for pool in pools {
             if pool.name_any() == binding.name {
                 if pool.uid().as_deref() != Some(&binding.uid) {
@@ -132,7 +164,7 @@ impl AgentSandboxPools {
             }
         }
         let mut seen_members = BTreeSet::new();
-        for member in &members {
+        for member in members {
             if let Some(expected) = member.uid().and_then(|uid| retained.get(&uid)) {
                 if member.name_any() != expected.name_any()
                     || member.resource_version() != expected.resource_version()
@@ -159,7 +191,7 @@ impl AgentSandboxPools {
             ));
         }
         let mut seen_volumes = BTreeSet::new();
-        for volume in &volumes {
+        for volume in volumes {
             if let Some(expected) = origins.iter().find(|o| {
                 volume.uid().as_deref() == Some(&o.pvc_uid)
                     || o.storage_reference().ok().as_deref() == Some(&volume.name_any())
@@ -167,7 +199,7 @@ impl AgentSandboxPools {
                 self.validate_native_volume(volume, expected)?;
                 seen_volumes.insert(expected.pvc_uid.clone());
             } else if associated(volume, binding)
-                || dependent_capacity(volume, &members, &retained, binding)?
+                || dependent_capacity(volume, members, retained, binding)?
             {
                 return Ok(false);
             }
@@ -175,7 +207,7 @@ impl AgentSandboxPools {
         if seen_volumes.len() != origins.len() {
             return Err(rejected("native retirement inventory lost a retained PVC"));
         }
-        for pod in &pods {
+        for pod in pods {
             let retained_parent = owners(pod).iter().any(|o| {
                 retained.get(&o.uid).is_some_and(|member| {
                     member.name_any() == o.name
@@ -191,7 +223,7 @@ impl AgentSandboxPools {
                     ));
                 }
             } else if associated(pod, binding)
-                || dependent_capacity(pod, &members, &retained, binding)?
+                || dependent_capacity(pod, members, retained, binding)?
             {
                 return Ok(false);
             }
@@ -207,7 +239,7 @@ fn origin(home: &HomeVolumeAttachment) -> Result<&NativePoolHomeOrigin> {
         .ok_or_else(|| rejected("native retirement home authority is absent"))
 }
 
-fn recorded_claim_pool(
+pub(super) fn recorded_claim_pool(
     claim: &DynamicObject,
     binding: &NativePoolBinding,
     deployment: &str,
@@ -233,10 +265,11 @@ fn recorded_claim_pool(
         .map_err(|_| rejected("native retirement Claim authority is invalid"))?;
     Ok(request.pool.uid == binding.uid
         || request.pool.name == binding.name
+        || request.pool.template_name == binding.template_name
         || request.pool.template_uid == binding.template_uid)
 }
 
-fn owners<K: kube::Resource>(
+pub(super) fn owners<K: kube::Resource>(
     resource: &K,
 ) -> &[k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference] {
     resource
@@ -246,7 +279,7 @@ fn owners<K: kube::Resource>(
         .unwrap_or_default()
 }
 
-fn associated<K: kube::Resource>(resource: &K, binding: &NativePoolBinding) -> bool {
+pub(super) fn associated<K: kube::Resource>(resource: &K, binding: &NativePoolBinding) -> bool {
     let pool_hash = super::super::pods::name_hash(&binding.name);
     let template_hash = super::super::pods::name_hash(&binding.template_name);
     let labels = resource.labels();
@@ -274,7 +307,7 @@ fn associated<K: kube::Resource>(resource: &K, binding: &NativePoolBinding) -> b
         })
 }
 
-fn dependent_capacity<K: kube::Resource>(
+pub(super) fn dependent_capacity<K: kube::Resource>(
     resource: &K,
     members: &[DynamicObject],
     retained: &BTreeMap<String, DynamicObject>,

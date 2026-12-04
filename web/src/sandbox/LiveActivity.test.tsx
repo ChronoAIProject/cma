@@ -4,7 +4,7 @@ import { ApiError } from '@cma/client';
 import type { SandboxEvent } from '../api/types';
 import type { CmaWebClient } from '../api/client';
 import { agentClient } from '../test/agent';
-import { activityEntries, activityEntry, activityLimit } from './activity';
+import { activityDisplayEntries, activityEntries, activityEntry, activityLimit } from './activity';
 import { LiveActivity } from './LiveActivity';
 import { SandboxActivity } from './SandboxActivity';
 
@@ -18,6 +18,53 @@ const event = (seq: number, kind: SandboxEvent['kind'] = { type: 'created' }): S
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('orders a display copy by real time then source and numeric sequence without changing ingestion', () => {
+  const rows = [
+    { id: 'sandbox-10', at, message: 'Sandbox tenth' },
+    { id: 'sandbox-2', at, message: 'Sandbox second' },
+    { id: 'agent-12', at, message: 'Agent twelfth' },
+    { id: 'agent-3', at, message: 'Agent third' },
+    { id: 'sandbox-20', at: '2026-09-08T23:59:59Z', message: 'Earlier timestamp' },
+  ];
+  const original = structuredClone(rows);
+  render(<LiveActivity entries={rows} />);
+  expect(
+    screen.getAllByRole('listitem').map((row) => row.querySelector('span')?.textContent),
+  ).toEqual([
+    'Earlier timestamp',
+    'Agent third',
+    'Agent twelfth',
+    'Sandbox second',
+    'Sandbox tenth',
+  ]);
+  expect(rows).toEqual(original);
+  expect(activityDisplayEntries(rows).map(({ id }) => id)).toEqual([
+    'sandbox-20',
+    'agent-3',
+    'agent-12',
+    'sandbox-2',
+    'sandbox-10',
+  ]);
+});
+
+it('keeps the existing retained window and equal-identity order when sorting display rows', () => {
+  const rows = Array.from({ length: activityLimit + 1 }, (_, index) => ({
+    id: `sandbox-${index + 1}`,
+    at: new Date(Date.parse(at) - index * 1000).toISOString(),
+    message: String(index),
+  }));
+  const displayed = activityDisplayEntries(rows);
+  expect(displayed).toHaveLength(activityLimit);
+  expect(displayed[0]?.id).toBe('sandbox-101');
+  expect(displayed.at(-1)?.id).toBe('sandbox-2');
+  expect(displayed.some(({ id }) => id === 'sandbox-1')).toBe(false);
+  const equal = [
+    { id: 'agent-2', at, message: 'First observation' },
+    { id: 'agent-2', at, message: 'Second observation' },
+  ];
+  expect(activityDisplayEntries(equal)).toEqual(equal);
 });
 
 it('translates only lifecycle vocabulary, never payloads or unknown values', () => {
@@ -53,6 +100,26 @@ it('translates only lifecycle vocabulary, never payloads or unknown values', () 
   ).toBe('Remove agent files: completed');
 });
 
+it('distinguishes a scheduled provisioning retry from a terminal Sandbox failure', () => {
+  const events = [
+    event(1, {
+      type: 'work_step_failed',
+      step: { kind: 'provision_runtime' },
+      failure: { class: 'retryable_transient', detail: 'private runtime diagnostic' },
+    }),
+    event(2, {
+      type: 'failed',
+      failure: { class: 'configuration', detail: 'private configuration diagnostic' },
+    }),
+  ];
+
+  render(<LiveActivity entries={activityEntries(events, 'sandbox')} />);
+  expect(screen.getByText('Start sandbox environment: retry scheduled')).toBeVisible();
+  expect(screen.queryByText('Start sandbox environment: needs attention')).toBeNull();
+  expect(screen.getByText('Sandbox needs attention')).toBeVisible();
+  expect(screen.queryByText(/private .* diagnostic/)).toBeNull();
+});
+
 it('caps translated entries and display rows without retaining raw payloads', () => {
   const entries = activityEntries(
     Array.from({ length: 160 }, (_, n) => event(n + 1)),
@@ -72,6 +139,38 @@ it('caps translated entries and display rows without retaining raw payloads', ()
     '0',
   );
   expect(screen.getByText(/Last synced/).querySelector('time')).toHaveAttribute('datetime', at);
+});
+
+it('shows absolute local dates and full times as text for identical times on different days', () => {
+  const before = '2026-09-08T00:00:00Z';
+  const dateTime = (value: string) =>
+    new Intl.DateTimeFormat(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      timeZoneName: 'short',
+    }).format(new Date(value));
+  render(
+    <LiveActivity
+      entries={[
+        { id: 'sandbox-1', at: before, message: 'Sandbox created' },
+        { id: 'sandbox-2', at, message: 'Sandbox: Live' },
+      ]}
+      syncedAt={at}
+    />,
+  );
+  const records = screen.getByRole('region', { name: 'Recorded activity' });
+  const timestamps = within(records).getAllByRole('time');
+  expect(timestamps[0]).toHaveTextContent(dateTime(before));
+  expect(timestamps[1]).toHaveTextContent(dateTime(at));
+  expect(timestamps[0]).toHaveAttribute('datetime', before);
+  expect(timestamps[1]).toHaveAttribute('datetime', at);
+  expect(timestamps[0]?.textContent).not.toEqual(timestamps[1]?.textContent);
+  expect(screen.getByText(/Last synced/)).toHaveTextContent(dateTime(at));
+  expect(records).not.toHaveTextContent(/today|yesterday|ago/i);
 });
 
 it('preserves manual scrolling and follows new entries only at the bottom', () => {
@@ -116,6 +215,28 @@ it('catches up in bounded batches, caps memory and advances sync time only when 
   );
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(screen.getAllByRole('listitem')).toHaveLength(100);
+});
+
+it('shows Sandbox Activity by event time, using sequence order for ties across pages', async () => {
+  const readSandboxEvents = vi
+    .fn<CmaWebClient['readSandboxEvents']>()
+    .mockResolvedValueOnce([
+      { ...event(1, { type: 'workspace_ready' }), appendedAt: '2026-09-09T00:00:02Z' },
+      { ...event(2), appendedAt: '2026-09-09T00:00:01Z' },
+    ])
+    .mockResolvedValueOnce([
+      { ...event(3, { type: 'workspace_created' }), appendedAt: '2026-09-09T08:00:01+08:00' },
+      { ...event(4, { type: 'status_changed', to: 'active' }), appendedAt: '2026-09-09T00:00:03Z' },
+    ])
+    .mockResolvedValue([]);
+  render(<SandboxActivity client={agentClient({ readSandboxEvents })} sandboxId="sbx_1" settled />);
+  await screen.findByText('Sandbox: Live');
+
+  const list = within(screen.getByRole('region', { name: 'Recorded activity' }));
+  expect(
+    list.getAllByRole('listitem').map((row) => row.querySelector('span')?.textContent),
+  ).toEqual(['Sandbox created', 'Workspace created', 'Workspace ready', 'Sandbox: Live']);
+  expect(readSandboxEvents.mock.calls.map(([, options]) => options?.cursor)).toEqual([0, 2, 4]);
 });
 
 it.each([401, 403, 404])(
@@ -229,4 +350,34 @@ it('shows a settled snapshot of activity once and clears the old sandbox on navi
   ).not.toBeInTheDocument();
   await act(async () => {});
   expect(client.readSandboxEvents).toHaveBeenCalledTimes(3);
+});
+
+it('announces synchronization and recovery through one status without moving focus', async () => {
+  vi.useFakeTimers();
+  let release!: (events: SandboxEvent[]) => void;
+  const first = new Promise<SandboxEvent[]>((resolve) => {
+    release = resolve;
+  });
+  const readSandboxEvents = vi
+    .fn()
+    .mockReturnValueOnce(first)
+    .mockRejectedValueOnce(new Error('Connection interrupted'))
+    .mockResolvedValue([]);
+  render(<SandboxActivity client={agentClient({ readSandboxEvents })} sandboxId="sbx_1" />);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  const status = screen.getByRole('status');
+  expect(status).toHaveTextContent('Syncing recorded activity.');
+  const history = screen.getByRole('region', { name: 'Recorded activity' });
+  expect(history).toHaveAttribute('aria-live', 'off');
+  history.focus();
+  await act(async () => release([]));
+  expect(status).toHaveTextContent('Recorded activity is up to date.');
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(status).toHaveTextContent('Activity updates interrupted. Reconnecting.');
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(status).toHaveTextContent('Activity updates restored.');
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(status).toHaveTextContent('Activity updates restored.');
+  expect(screen.getByRole('status')).toBe(status);
+  expect(history).toHaveFocus();
 });

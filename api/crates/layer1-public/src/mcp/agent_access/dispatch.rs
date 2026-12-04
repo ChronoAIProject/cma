@@ -20,11 +20,34 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             Err(_) => return rpc_error(id, -32602, "Invalid tool arguments"),
         };
         if matches!(call.name.as_str(), "publish_document" | "update_document") {
-            return super::documents::invoke(state, capability, id, &call.name, call.arguments)
-                .await;
+            // Setup RPCs share this future, so avoid embedding tool execution state.
+            return Box::pin(super::documents::invoke(
+                state,
+                capability,
+                id,
+                &call.name,
+                call.arguments,
+            ))
+            .await;
         }
         if call.name == "describe_deliverable" {
-            return super::deliverables::invoke(state, capability, id, call.arguments).await;
+            return Box::pin(super::deliverables::invoke(
+                state,
+                capability,
+                id,
+                call.arguments,
+            ))
+            .await;
+        }
+        if call.name == super::computer_recovery::NAME {
+            return Box::pin(super::computer_recovery::invoke(
+                state,
+                capability,
+                &requester,
+                id,
+                call.arguments,
+            ))
+            .await;
         }
         if call.name != TOOL {
             return rpc_error(id, -32602, "Unknown tool");
@@ -48,7 +71,7 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
                     AgentAccessError::NotFound | AgentAccessError::Forbidden => {
                         "This Agent can no longer request access"
                     }
-                    AgentAccessError::OwnerAuthorityRequired | AgentAccessError::ServiceConnectionRequired => {
+                    AgentAccessError::OwnerAuthorityRequired | AgentAccessError::ServiceConnectionRequired | AgentAccessError::StaleGithubApproval => {
                         "The owner must authorize the requested service and backing resources"
                     }
                     AgentAccessError::Unavailable => {
@@ -126,6 +149,12 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
                     .as_array_mut()
                     .expect("static tool list")
                     .push(super::deliverables::tool());
+            }
+            if state.computer_recovery.is_some() {
+                tools["tools"]
+                    .as_array_mut()
+                    .expect("static tool list")
+                    .push(super::computer_recovery::tool());
             }
             result(id, tools)
         }

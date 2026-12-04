@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { compileTaskTemplate, templateDefinition, type TaskTemplateId } from './taskTemplateModel';
@@ -7,21 +7,51 @@ import { TaskDraftRecovery } from './TaskDraftRecovery';
 
 export function useTaskTemplateDraftSwitch(
   draft: ReturnType<typeof useTaskDraft>,
-  focus: (template: boolean) => void,
+  form: RefObject<HTMLFormElement | null>,
+  input: RefObject<HTMLTextAreaElement | null>,
   clearValidation: () => void,
 ) {
   const [confirmation, setConfirmation] = useState<'partial' | 'replace'>();
   const [copy, setCopy] = useState<'copied' | 'failed'>();
+  const [announcement, setAnnouncement] = useState('');
+  const frame = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
+  const focus = (id?: TaskTemplateId) => {
+    const previous = document.activeElement;
+    const fromMenu = previous?.closest('[role="menu"][aria-label="Task templates"]');
+    const trigger = form.current?.querySelector('.task-home__template-chip');
+    setAnnouncement(
+      id ? `Template changed to ${templateDefinition(id).name}.` : 'Switched to a free-text task.',
+    );
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    // The menu restores its trigger as it closes. Treat that specific focus
+    // return as part of the selection, while respecting unrelated navigation.
+    frame.current = requestAnimationFrame(() => {
+      frame.current = undefined;
+      const active = document.activeElement;
+      if (active !== previous && active !== document.body && !(fromMenu && active === trigger))
+        return;
+      const target = id
+        ? form.current?.querySelector<HTMLInputElement>('[data-template-field]')
+        : input.current;
+      target?.focus();
+    });
+  };
   const select = (id: TaskTemplateId) => {
     if (!draft.selectTemplate(id)) return;
     clearValidation();
-    focus(true);
+    focus(id);
   };
   const switchToText = () => {
     if (!draft.clearTemplate()) return;
     setConfirmation(undefined);
     clearValidation();
-    focus(false);
+    focus();
   };
   const clear = () => {
     setCopy(undefined);
@@ -68,13 +98,16 @@ export function useTaskTemplateDraftSwitch(
     clear,
     feedback: (
       <>
+        <p className="sr-only" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </p>
         <TaskDraftRecovery
           drafts={draft.recoverable}
           onRestore={(id) => {
             const saved = draft.recoverable.find((value) => value.id === id);
             if (!saved || !draft.restoreSavedDraft(id)) return;
             clearValidation();
-            focus(Boolean(saved.draft.template));
+            focus(saved.draft.template?.id);
           }}
         />
         {!draft.template &&

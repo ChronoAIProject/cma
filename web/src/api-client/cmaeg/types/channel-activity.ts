@@ -45,6 +45,8 @@ export const ActivityDeliverySchema = object({
   confirmed_at: optional(nullable(text)),
   answer_response_id: optional(nullable(text)),
   platform_message_id: optional(nullable(text)),
+  effect_id: optional(nullable(text)),
+  confirmed_part_ids: optional(array(text)),
   recipients: array(ActivityRecipientSchema),
 });
 export type ActivityDelivery = Output<typeof ActivityDeliverySchema>;
@@ -110,6 +112,7 @@ export type QuotedContextSummary = Output<typeof QuotedContextSummarySchema>;
 export const ChannelActivitySchema = object({
   quoted_context: optional(nullable(QuotedContextSummarySchema)),
   event_id: text,
+  source_refusal: optional(nullable(text)),
   /** Payload category only; absent on historical receipts. */
   kind: optional(nullable(text)),
   /** CloudEvent type; event data is never included. */

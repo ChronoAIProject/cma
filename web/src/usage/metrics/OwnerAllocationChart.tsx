@@ -1,6 +1,6 @@
 import './OwnerAllocationChart.css';
+import { UsageChart } from './UsageChart';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Picker } from '../../ui/Picker';
 import { Button } from '../../ui/Button';
 import { OwnerAllocationTable } from './OwnerAllocationTable';
@@ -8,8 +8,8 @@ import { OwnerAllocationName, ownerAllocationText } from './OwnerAllocationName'
 import { MetricsNotice } from './MetricsNotice';
 import { displayQuantity, type Metric, type MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
-import type { MetricsFailure } from './failure';
-import { useOwnerAllocations } from './useOwnerAllocations';
+import { invalidatesUsageReport, type MetricsFailure } from './failure';
+import { useOwnerAllocations } from '../../data/usage';
 import { allocationCoverage } from './allocationCoverage';
 import { AllocationCoverageNote } from './AllocationCoverageStatus';
 
@@ -57,7 +57,7 @@ export function OwnerAllocationChart({
   const unit = metric === 'cpu' ? 'core-hours' : 'GiB-hours';
   const coverage = { complete: data.items.slice(0, size).every((item) => item.complete) };
   useEffect(() => {
-    if (data.error?.denied || data.error?.expired) onFailure(data.error);
+    if (data.error && invalidatesUsageReport(data.error)) onFailure(data.error);
   }, [data.error, onFailure]);
   const reset = () => {
     if (scroll.current) scroll.current.scrollTop = 0;
@@ -115,8 +115,8 @@ export function OwnerAllocationChart({
                 className="usage-owner-allocation__window"
                 style={{ top: start * ROW, height: rows.length * ROW }}
               >
-                <div aria-hidden="true" className="usage-owner-allocation__bars">
-                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <UsageChart className="usage-owner-allocation__bars">
+                  {({ Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis }) => (
                     <BarChart
                       data={rows}
                       layout="vertical"
@@ -152,8 +152,8 @@ export function OwnerAllocationChart({
                         isAnimationActive={false}
                       />
                     </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                  )}
+                </UsageChart>
                 <ol
                   className="usage-owner-allocation__labels"
                   aria-label="Owner allocation values"
@@ -169,7 +169,8 @@ export function OwnerAllocationChart({
                       <OwnerAllocationName label={row.label} disambiguator={row.disambiguator} />
                       <span className="usage-owner-allocation__sr">
                         {displayQuantity(row.allocated_hours)} {unit};{' '}
-                        {sandboxCount(row.sandbox_count)}; {allocationCoverage(row).label}
+                        {sandboxCount(row.sandbox_count)};{' '}
+                        {allocationCoverage(row, 'sandboxes').label}
                       </span>
                     </li>
                   ))}
@@ -177,8 +178,8 @@ export function OwnerAllocationChart({
               </div>
             </div>
           </div>
-          <div className="usage-owner-allocation__axis" aria-hidden="true">
-            <ResponsiveContainer width="100%" height={36} minWidth={0}>
+          <UsageChart className="usage-owner-allocation__axis">
+            {({ Bar, BarChart, XAxis, YAxis }) => (
               <BarChart
                 data={[{ value: max }]}
                 layout="vertical"
@@ -199,8 +200,8 @@ export function OwnerAllocationChart({
                 <YAxis type="category" hide />
                 <Bar dataKey="value" fill="transparent" isAnimationActive={false} />
               </BarChart>
-            </ResponsiveContainer>
-          </div>
+            )}
+          </UsageChart>
         </div>
       )}
       {count === 'all' && data.next && (

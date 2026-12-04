@@ -4,67 +4,68 @@ use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{
     apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
     AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome,
-    AgentConnectionRecoveryRequest, AgentStore, AgentWorkDiscovery, AgentWorkMutation,
-    AgentWorkerStore, Page, PageRequest, SandboxStoreError, StartupWorkFilter, MAX_PAGE_SIZE,
+    AgentConnectionRecoveryRequest, AgentStore, AgentWorkClaimError, AgentWorkDiscovery,
+    AgentWorkMutation, AgentWorkerStore, Page, PageRequest, SandboxStoreError, StartupWorkFilter,
+    MAX_PAGE_SIZE,
 };
-use mongodb::bson::{doc, Bson};
+use layer2_core::sandbox::Agent;
+use mongodb::bson::doc;
 use std::time::Duration;
 
-use super::child_writer_claims::{persist, ChildWriterClaim};
-use super::sandbox_mongo::{MongoSandboxStore, TRANSACTION_ATTEMPTS};
+use super::sandbox_mongo::MongoSandboxStore;
+
+mod claim;
+mod creation_admission;
 
 #[async_trait::async_trait]
 impl AgentWorkerStore for MongoSandboxStore {
+    async fn agent_restart_teardown(
+        &self,
+        claimed: &Agent,
+    ) -> Result<layer2_core::sandbox::store::AgentRestartTeardown, SandboxStoreError> {
+        super::agent_control_transaction::restart_teardown::load(self, claimed).await
+    }
+
+    async fn publish_agent_restart_teardown(
+        &self,
+        publication: layer2_core::sandbox::store::AgentRestartTeardownPublication,
+    ) -> Result<(), SandboxStoreError> {
+        super::agent_control_transaction::restart_teardown::publish(self, &publication).await
+    }
+
+    async fn agent_restart_work(
+        &self,
+        claimed: &Agent,
+    ) -> Result<layer2_core::sandbox::store::AgentRestartWork, SandboxStoreError> {
+        super::agent_control_transaction::load_restart_work(self, claimed).await
+    }
+
+    async fn restart_connection_open(
+        &self,
+        agent: &Agent,
+    ) -> Result<Option<layer3_adapter::AgentOpenRequest>, SandboxStoreError> {
+        super::agent_control_transaction::load_restart_connection(self, agent).await
+    }
+
+    async fn prepare_agent_restart_dispatch(
+        &self,
+        request: layer2_core::sandbox::store::AgentRestartDispatch,
+    ) -> Result<Agent, SandboxStoreError> {
+        super::agent_control_transaction::prepare_restart_dispatch(self, &request).await
+    }
+
+    async fn has_owner_stop_receipt(
+        &self,
+        agent: &layer2_core::sandbox::Agent,
+    ) -> Result<bool, SandboxStoreError> {
+        super::agent_control_receipt::observe_owner_stop_receipt(self, agent).await
+    }
+
     async fn agent_create_admission(
         &self,
         agent: &layer2_core::sandbox::Agent,
     ) -> Result<Option<layer2_core::sandbox::store::AgentCreateAdmission>, SandboxStoreError> {
-        let layer2_core::sandbox::AgentOrigin::Lifecycle { operation_id } = &agent.origin else {
-            return Ok(None);
-        };
-        let Some(record) = self
-            .lifecycle_operations
-            .find_one(doc! { "_id": operation_id })
-            .projection(
-                doc! { "created_at": 1, "owner": 1, "input.request.desktop": 1,
-                "input.request.machine_included": 1 },
-            )
-            .max_time(Duration::from_millis(200))
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        else {
-            return Ok(None);
-        };
-        if record.get_str("owner").ok() != Some(agent.owner.as_str()) {
-            return Ok(None);
-        }
-        let admitted_at_ms = record
-            .get_datetime("created_at")
-            .ok()
-            .map(|value| value.timestamp_millis());
-        let request = record
-            .get_document("input")
-            .ok()
-            .and_then(|input| input.get_document("request").ok());
-        let valid_bool = |key: &str| {
-            request
-                .and_then(|request| request.get(key))
-                .is_none_or(|value| matches!(value, Bson::Boolean(_)))
-        };
-        let (desktop, machine_included) = match request {
-            Some(request) if valid_bool("desktop") && valid_bool("machine_included") => (
-                Some(request.get_bool("desktop").unwrap_or(false)),
-                Some(request.get_bool("machine_included").unwrap_or(false)),
-            ),
-            _ => (None, None),
-        };
-        Ok(admitted_at_ms.map(
-            |admitted_at_ms| layer2_core::sandbox::store::AgentCreateAdmission {
-                admitted_at_ms,
-                desktop,
-                machine_included,
-            },
-        ))
+        creation_admission::read(self, agent).await
     }
 
     async fn agent_command_admission_generation(
@@ -240,8 +241,11 @@ impl AgentWorkerStore for MongoSandboxStore {
         match apply_agent_connection_recovery(&current, &request)? {
             AgentConnectionRecoveryApplication::Complete(outcome) => Ok(outcome),
             AgentConnectionRecoveryApplication::Persist(agent) => {
-                match self.save_agent(current.revision, *agent).await {
-                    Ok(()) => Ok(AgentConnectionRecoveryOutcome::Scheduled),
+                match super::agents::save::save_connection_recovery(self, &current, *agent).await {
+                    Ok(()) => {
+                        self.agent_admitted.notify_one();
+                        Ok(AgentConnectionRecoveryOutcome::Scheduled)
+                    }
                     Err(SandboxStoreError::Conflict) => {
                         let current = self
                             .get_agent(&request.agent_id)
@@ -292,7 +296,7 @@ impl AgentWorkerStore for MongoSandboxStore {
                 .await
                 .map_err(|_| {
                     SandboxStoreError::Unavailable(
-                        "ownership hint discovery exceeded its deadline".into(),
+                        crate::sandbox::OWNED_AGENT_DISCOVERY_DEADLINE.into(),
                     )
                 })??
             } else {
@@ -304,12 +308,24 @@ impl AgentWorkerStore for MongoSandboxStore {
             }
             return Ok(ids);
         }
+        let scope = super::agent_failure_pacing::discovery::probe_scope(self, now, false).await?;
+        if scope.is_empty() {
+            if unrestricted {
+                self.empty_discovery
+                    .observed(super::empty_discovery::Kind::Agents, true);
+            }
+            return Ok(Vec::new());
+        }
         let mut read = super::mongo_read_telemetry::Read::find(self.agents.name());
-        let mut cursor = self
-            .agents
-            .aggregate(super::agent_failure_pacing::discovery::filtered_pipeline(
-                self, now, limit, filter,
-            ))
+        let mut aggregate = self.agents.aggregate(
+            super::agent_failure_pacing::discovery::filtered_pipeline_scoped(
+                self, now, limit, filter, scope,
+            ),
+        );
+        if let Some(hint) = super::agent_failure_pacing::discovery::pipeline_hint(scope) {
+            aggregate = aggregate.hint(hint);
+        }
+        let mut cursor = aggregate
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let mut ids = Vec::new();
@@ -340,74 +356,58 @@ impl AgentWorkerStore for MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Agent>, SandboxStoreError> {
-        for _ in 0..TRANSACTION_ATTEMPTS {
-            let Some(row) = self
-                .agents
-                .find_one(doc! {"_id": id.as_str()})
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            else {
-                return Ok(None);
-            };
-            let mut agent = super::agents::read_agent(&row)?;
-            if super::agent_worker_transaction::pending_adoption::witness::blocks_claim(
-                self, &row, &agent,
-            )? {
-                let retired =
-                    super::agent_worker_transaction::pending_adoption::retirement::retire_expired(
-                        self, &row, &agent, &now,
-                    )
-                    .await?;
-                if retired && self.segment_adoption_enabled {
-                    continue;
-                }
-                return Ok(None);
-            }
-            if self.ownership_retry_hints_active() {
-                use crate::sandbox::ownership_retry_hint::{AdvisoryDecision, OwnershipRetryHints};
-                if self.preflight(id).await == AdvisoryDecision::Hold {
-                    return Ok(None);
-                }
-            }
-            self.recover_agent_work_owner(&mut agent).await?;
-            if agent
-                .work
-                .lease
-                .as_ref()
-                .is_some_and(|lease| lease.expires_at > now)
-            {
-                return Ok(None);
-            }
-            match super::agent_failure_pacing::decision(self, &row, &agent, &now).await? {
-                super::agent_failure_pacing::Decision::Hold => return Ok(None),
-                super::agent_failure_pacing::Decision::Wake => {
-                    agent.work.ready_at = now.clone();
-                }
-                super::agent_failure_pacing::Decision::Ordinary => {}
-            }
-            if !agent.work.is_due(&now) {
-                return Ok(None);
-            }
-            let expected = agent.revision;
-            agent
-                .work
-                .claim(holder.to_string(), &now, lease_expires_at.clone())
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            agent.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-            match persist(
-                self,
-                expected,
-                ChildWriterClaim::Agent(Box::new(agent.clone())),
-            )
+        self.claim_agent_work_observed(id, holder, now, lease_expires_at)
             .await
-            {
-                Ok(true) => return Ok(Some(agent)),
-                Ok(false) => return Ok(None),
-                Err(SandboxStoreError::Conflict) => tokio::task::yield_now().await,
-                Err(error) => return Err(error),
-            }
-        }
-        Err(SandboxStoreError::Conflict)
+            .map_err(|error| error.store_error)
+    }
+
+    fn agent_inspection_parking_enabled(&self) -> bool {
+        self.agent_inspection_parking
+    }
+
+    async fn agent_inspection_parked(&self, id: &AgentId) -> Result<bool, SandboxStoreError> {
+        super::agent_inspection_park::parked(self, id).await
+    }
+
+    async fn park_agent_inspection(
+        &self,
+        owner: &layer2_core::agent_ownership::OwnershipToken,
+        claimed: &Agent,
+        binding: &layer2_core::sandbox::RuntimeBinding,
+        failure: layer2_core::agent_ownership::OwnershipFailure,
+    ) -> Result<bool, SandboxStoreError> {
+        super::agent_inspection_park::park(self, owner, claimed, binding, failure).await
+    }
+
+    async fn confirm_agent_inspection(
+        &self,
+        claimed: &Agent,
+        binding: &layer2_core::sandbox::RuntimeBinding,
+    ) -> Result<(), SandboxStoreError> {
+        super::agent_inspection_park::confirm(self, claimed, binding).await
+    }
+
+    async fn claim_agent_work_observed(
+        &self,
+        id: &AgentId,
+        holder: &str,
+        now: String,
+        lease_expires_at: String,
+    ) -> Result<Option<layer2_core::sandbox::Agent>, AgentWorkClaimError> {
+        self.claim_agent_work_rechecking(id, holder, now, lease_expires_at, None)
+            .await
+    }
+
+    async fn retry_workspace_wait_claim(
+        &self,
+        id: &AgentId,
+        holder: &str,
+        now: String,
+        lease_expires_at: String,
+        revision: u64,
+    ) -> Result<Option<Agent>, AgentWorkClaimError> {
+        self.claim_agent_work_rechecking(id, holder, now, lease_expires_at, Some(revision))
+            .await
     }
 
     async fn commit_agent_skill_result(

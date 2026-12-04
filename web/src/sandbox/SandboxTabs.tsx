@@ -1,4 +1,5 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useState, type ReactNode, type Ref } from 'react';
+import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import type { SandboxTab } from './sandboxTabRoute';
 import './SandboxTabs.css';
 
@@ -6,6 +7,7 @@ export interface SandboxTabPanel {
   readonly id: SandboxTab;
   readonly label: string;
   readonly content: ReactNode;
+  readonly buttonRef?: Ref<HTMLButtonElement>;
   /**
    * Render only after the tab is first selected.
    *
@@ -35,63 +37,23 @@ export function SandboxTabs({
   readonly selected: SandboxTab;
   readonly onSelect: (tab: SandboxTab) => void;
 }) {
-  const id = useId();
-  const buttons = useRef(new Map<SandboxTab, HTMLButtonElement>());
   const [visited, setVisited] = useState<ReadonlySet<SandboxTab>>(() => new Set([selected]));
   // A selection can also arrive from outside, such as View progress.
   if (!visited.has(selected)) setVisited(new Set([...visited, selected]));
-  const move = (event: KeyboardEvent, index: number) => {
-    const next =
-      event.key === 'ArrowRight'
-        ? (index + 1) % tabs.length
-        : event.key === 'ArrowLeft'
-          ? (index + tabs.length - 1) % tabs.length
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? tabs.length - 1
-              : undefined;
-    const target = next === undefined ? undefined : tabs[next];
-    if (target === undefined) return;
-    event.preventDefault();
-    onSelect(target.id);
-    buttons.current.get(target.id)?.focus();
-  };
   return (
-    <div className="sandbox-tabs">
-      <div className="sandbox-tabs__list" role="tablist" aria-label={label}>
-        {tabs.map((tab, index) => (
-          <button
-            key={tab.id}
-            ref={(element) => {
-              if (element === null) buttons.current.delete(tab.id);
-              else buttons.current.set(tab.id, element);
-            }}
-            id={`${id}-tab-${tab.id}`}
-            type="button"
-            role="tab"
-            aria-selected={tab.id === selected}
-            aria-controls={`${id}-panel-${tab.id}`}
-            tabIndex={tab.id === selected ? 0 : -1}
-            onClick={() => onSelect(tab.id)}
-            onKeyDown={(event) => move(event, index)}
-          >
+    <Tabs className="sandbox-tabs" selected={selected} onSelect={onSelect}>
+      <TabList className="sandbox-tabs__list" label={label}>
+        {tabs.map((tab) => (
+          <Tab key={tab.id} id={tab.id} ref={tab.buttonRef} reveal>
             {tab.label}
-          </button>
+          </Tab>
         ))}
-      </div>
+      </TabList>
       {tabs.map((tab) => (
-        <div
-          key={tab.id}
-          className="sandbox-tabs__panel"
-          id={`${id}-panel-${tab.id}`}
-          role="tabpanel"
-          aria-labelledby={`${id}-tab-${tab.id}`}
-          hidden={tab.id !== selected}
-        >
+        <TabPanel key={tab.id} id={tab.id} className="sandbox-tabs__panel" keepMounted>
           {tab.lazy === true && !visited.has(tab.id) ? null : tab.content}
-        </div>
+        </TabPanel>
       ))}
-    </div>
+    </Tabs>
   );
 }

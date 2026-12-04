@@ -77,6 +77,12 @@ pub struct AgentObservationRefresh {
     pub snapshot: Option<Result<ResourceAccessSnapshot, AgentReadError>>,
 }
 
+#[derive(Clone)]
+pub struct ObservedCommand {
+    pub record: super::agent_io::AdmittedAgentCommand,
+    pub review_required: bool,
+}
+
 #[async_trait::async_trait]
 pub trait AgentObservationStore: Send + Sync {
     fn ready(&self) -> bool;
@@ -95,8 +101,7 @@ pub trait AgentObservationStore: Send + Sync {
     async fn commands(
         &self,
         _ids: &[crate::ids::AgentResponseId],
-    ) -> Result<Vec<Result<super::agent_io::AdmittedAgentCommand, AgentReadError>>, AgentReadError>
-    {
+    ) -> Result<Vec<Result<ObservedCommand, AgentReadError>>, AgentReadError> {
         Err(unavailable())
     }
     /// Current read custody and resource facts for release requests only. No
@@ -151,6 +156,7 @@ pub async fn observation_scope<F: std::future::Future>(
 struct Lane {
     authority: Arc<AgentObservationAuthority>,
     flight: Arc<tokio::sync::Mutex<()>>,
+    output_waiters: Arc<Mutex<output::GenerationWaiters>>,
     hint_task: Option<tokio::task::JoinHandle<()>>,
     subscribers: BTreeMap<u64, Subscriber>,
 }
@@ -273,6 +279,7 @@ impl AgentObservationService {
         let lane = registry.lanes.entry(agent).or_insert_with(|| Lane {
             authority: authority.clone(),
             flight: Arc::new(tokio::sync::Mutex::new(())),
+            output_waiters: Arc::default(),
             hint_task: self.hint_task(&authorization.id),
             subscribers: BTreeMap::new(),
         });
@@ -333,6 +340,8 @@ impl AgentObservationSubscription {
         self.id
     }
     pub async fn changed(&mut self) -> Result<AgentEventStreamHeader, AgentReadError> {
+        use super::agent_event_read_diagnostics as diagnostics;
+        diagnostics::phase("shared_observation_update");
         self.authorization
             .clone()
             .bounded(async {
@@ -346,14 +355,24 @@ impl AgentObservationSubscription {
                     .ok_or_else(unavailable)?
             })
             .await
+            .inspect_err(diagnostics::failed)
     }
     pub fn current(&self) -> bool {
-        !self.receiver.borrow().as_ref().is_some_and(Result::is_err)
-            && self.authority.current()
-            && self
+        !self.receiver.borrow().as_ref().is_some_and(Result::is_err) && !self.custody_lost()
+    }
+
+    /// Reports observation infrastructure loss independently of the caller's
+    /// policy decision and of subscriber admission limits.
+    pub fn custody_lost(&self) -> bool {
+        !self.authority.current()
+            || self
                 .service
                 .upgrade()
-                .is_some_and(|service| service.store.ready())
+                .is_none_or(|service| !service.store.ready())
+            || matches!(
+                self.receiver.borrow().as_ref(),
+                Some(Err(AgentReadError::Unavailable(_)))
+            )
     }
 }
 impl Drop for AgentObservationSubscription {

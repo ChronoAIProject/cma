@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
+import { browserProjects } from './browser-projects';
 
 const preview = new URL(process.env.CMA_AGENT_V2_PREVIEW_URL ?? 'http://127.0.0.1:4359');
 if (
@@ -19,16 +20,49 @@ const port = Number(preview.port) || 80;
 const baseURL = `http://127.0.0.1:${port}`;
 process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1';
 export default defineConfig({
+  projects: browserProjects(),
   testDir: '.',
   testMatch: [
     'agent-v2.check.ts',
+    'agent-admission-recovery.check.ts',
+    'agent-detail-recovery.check.ts',
+    'agent-draft-binding.check.ts',
+    'agent-attachment-preview.check.ts',
+    'agent-draft-identity-refresh.check.ts',
     'agent-v2-cjk.check.ts',
+    'agent-v2-tool-exit-codes.check.ts',
+    'agent-code-copy.check.ts',
+    'agent-active-turn.check.ts',
+    'answer-feedback-focus.check.ts',
+    'agent-session-reads.check.ts',
+    'contextual-suggestions.check.ts',
     'agent-v2-queued.check.ts',
+    'agent-v2-queued-edit.check.ts',
     'agent-v2-composer.check.ts',
+    'agent-concrete-models.check.ts',
+    'agent-v2-attachment-copy.check.ts',
+    'agent-v2-attachment-names.check.ts',
     'agent-deferred-send.check.ts',
+    'agent-connection-retry.check.ts',
     'agent-terminal-recovery.check.ts',
+    'agent-stop-status.check.ts',
+    'agent-receipt-error.check.ts',
     'agent-history-export.check.ts',
+    'agent-reading-position.check.ts',
+    'agent-partial-reply.check.ts',
+    'agent-short-viewport.check.ts',
     'agent-recovery-consistency.check.ts',
+    'agent-navigation-focus.check.ts',
+    'agent-tree-keyboard.check.ts',
+    'navigation-tree.check.ts',
+    'migration/s3s-02.check.ts',
+    'migration/s2b-10d.check.ts',
+    'assistant-avatar.check.ts',
+    'agent-computer-close-focus.check.ts',
+    'file-preview.check.ts',
+    'file-rename.check.ts',
+    'file-create-form.check.ts',
+    'file-upload-recovery.check.ts',
   ],
   workers: 1,
   retries: 0,
@@ -50,6 +84,5 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: 'off',
     serviceWorkers: 'block',
-    launchOptions: { executablePath: process.env.CMA_E2E_BROWSER_PATH },
   },
 });

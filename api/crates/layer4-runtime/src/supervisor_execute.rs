@@ -9,6 +9,7 @@ impl Supervisor {
             RequestFrame::Install(_)
                 | RequestFrame::BootstrapRestore(_)
                 | RequestFrame::Credential(_)
+                | RequestFrame::CredentialForReceiver { .. }
                 | RequestFrame::Restore(_)
                 | RequestFrame::ResumeCheckpointWriters(_)
                 | RequestFrame::Resources
@@ -23,6 +24,9 @@ impl Supervisor {
                 Some((&r.sandbox_id, r.runtime_generation, &r.boot_id))
             }
             RequestFrame::WriteAgentFile(r) => {
+                Some((&r.sandbox_id, r.runtime_generation, &r.boot_id))
+            }
+            RequestFrame::RenameAgentFile(r) => {
                 Some((&r.sandbox_id, r.runtime_generation, &r.boot_id))
             }
             RequestFrame::DeleteAgentFile(r) => {
@@ -53,11 +57,37 @@ impl Supervisor {
             RequestFrame::ListAgentFiles(request) => Ok(ResponseFrame::ListAgentFiles(
                 crate::agent_filesystem::list(&self.config, request)?,
             )),
-            RequestFrame::ReadAgentFile(request) => Ok(ResponseFrame::ReadAgentFile(
-                crate::agent_filesystem::read(&self.config, request)?,
-            )),
+            RequestFrame::ReadAgentFile(request) => {
+                if let Some(home_identity) = &request.home_identity {
+                    let status = self
+                        .runtime_status(layer3_adapter::RuntimeStatusRequest {
+                            sandbox_id: request.sandbox_id.clone(),
+                            generation: request.runtime_generation,
+                            home_identity: home_identity.clone(),
+                        })
+                        .await?;
+                    // The confined file reader checks full-home mount support
+                    // before opening the path.
+                    if !status.installation_ready
+                        || !status.credential_ready
+                        || status.restore_pending
+                    {
+                        return Err(RuntimeError::rejected(
+                            "filesystem_runtime_unready",
+                            "runtime is not ready for filesystem access",
+                        ));
+                    }
+                }
+                Ok(ResponseFrame::ReadAgentFile(crate::agent_filesystem::read(
+                    &self.config,
+                    request,
+                )?))
+            }
             RequestFrame::WriteAgentFile(request) => Ok(ResponseFrame::WriteAgentFile(
                 crate::agent_filesystem::write(&self.config, request)?,
+            )),
+            RequestFrame::RenameAgentFile(request) => Ok(ResponseFrame::RenameAgentFile(
+                crate::agent_filesystem::rename_file(&self.config, request)?,
             )),
             RequestFrame::DeleteAgentFile(request) => Ok(ResponseFrame::DeleteAgentFile(
                 crate::agent_filesystem::delete(&self.config, request)?,
@@ -70,7 +100,32 @@ impl Supervisor {
             }
             RequestFrame::Install(request) => self.install(request).await,
             RequestFrame::BootstrapRestore(request) => self.bootstrap_restore(request).await,
-            RequestFrame::Credential(frame) => self.credential(frame).await,
+            RequestFrame::Credential(frame) if frame.github_route.is_none() => {
+                self.credential(frame).await
+            }
+            RequestFrame::Credential(_) => Err(RuntimeError::rejected(
+                "credential_receiver_required",
+                "a bound credential requires the negotiated runtime receiver",
+            )),
+            RequestFrame::CredentialForReceiver {
+                receiver,
+                boot_id,
+                credential,
+            } => {
+                if credential.github_route.is_none()
+                    || receiver.sandbox_id != self.config.sandbox_id
+                    || receiver.generation != self.config.generation
+                    || Some(&receiver.home_identity) != self.config.home_identity.as_ref()
+                    || boot_id != self.boot_id
+                {
+                    return Err(RuntimeError::rejected(
+                        "credential_receiver_changed",
+                        "credential receiver does not match the negotiated runtime",
+                    ));
+                }
+                self.runtime_status(receiver).await?;
+                self.credential(credential).await
+            }
             RequestFrame::RecoverWorkspacePrepare(_)
             | RequestFrame::PrepareWorkspace(_)
             | RequestFrame::WorkspaceSetup(_)
@@ -131,7 +186,10 @@ impl Supervisor {
             RequestFrame::Resources => Ok(ResponseFrame::Resources(
                 self.resources.sample(std::time::Instant::now()).into(),
             )),
-            RequestFrame::WorkspaceRemovalSupport(_)
+            RequestFrame::ProveAgentProcessClosed(_)
+            | RequestFrame::FenceAgentRestart(_)
+            | RequestFrame::CloseConfirmedAgentOpen(_)
+            | RequestFrame::WorkspaceRemovalSupport(_)
             | RequestFrame::ReconcileWorkspaceRemoval(_)
             | RequestFrame::RuntimeStatus(_)
             | RequestFrame::ToolProxyStatus(_) => {
