@@ -8,7 +8,13 @@ fn preemption_parent(parent: &mut Sandbox, status: SandboxStatus) {
     let at_ms = i64::try_from(seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
     match status {
         Pausing | Paused | Reviving | Rotating => {
-            seed_retained_retirement_predecessor(parent, status, MEMBER, at_ms);
+            let (home, binding) =
+                crate::store::MongoSandboxStore::native_retained_home_and_runtime_fixture(
+                    parent.id.as_str(),
+                );
+            seed_retained_retirement_predecessor_with_native_pair(
+                parent, status, MEMBER, at_ms, home, binding,
+            );
         }
         Failed => {
             parent
@@ -93,6 +99,9 @@ pub(super) async fn exercise_retirement_preemption(payable: bool) {
                 "op_lease",
                 mongodb::bson::serialize_to_document(lease).unwrap(),
             );
+        }
+        if let Some(rollback_image) = &parent.lifecycle.rollback_image {
+            projection.insert("rollback_image", rollback_image.as_str());
         }
         if let Some(origin) = &prior_release {
             projection.insert("owner_slot_released", true);

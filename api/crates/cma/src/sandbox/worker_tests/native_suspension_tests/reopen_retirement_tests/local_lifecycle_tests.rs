@@ -301,6 +301,23 @@ mod b5_reopen_mongo {
             .await
             .unwrap()
             .unwrap();
+        let expected_agent = readback.get_agent(&agent.id).await.unwrap().unwrap();
+        let admitted_child_lease = expected_agent
+            .operation_lease()
+            .expect("admit_reopen_fixture must hydrate the child ReviveSandbox lease");
+        assert_eq!(admitted_child_lease.op_id, ctx.lease.op_id);
+        assert_eq!(
+            admitted_child_lease.op_kind,
+            layer2_core::sandbox::lifecycle::MajorOpKind::ReviveSandbox
+        );
+        assert_eq!(admitted_child_lease.op_fence, 1);
+        assert_eq!(admitted_child_lease.op_fence, ctx.lease.op_fence);
+        assert_eq!(admitted_child_lease.owner_member, ctx.lease.owner_member);
+        assert_eq!(expected_agent.operation_fence(), 1);
+        assert_eq!(expected_agent.operation_fence(), ctx.lease.op_fence);
+        let mut hydrated_agent = agent.clone();
+        hydrated_agent.hydrate_operation_lease(expected_agent.operation_lease().cloned());
+        assert_eq!(expected_agent, hydrated_agent);
         let retained = reviving.retained_runtime_binding().unwrap();
         let home = reviving.retained_home_recovery().unwrap();
         let handle = RuntimeHandle::new(retained.runtime_id.clone());
@@ -374,7 +391,10 @@ mod b5_reopen_mongo {
         let attachment = doc! {"_id": agent.id.as_str(), "runtime_attachment": {"$exists": true}};
         let agents = db.collection::<Document>("agents");
         assert!(agents.find_one(attachment).await.unwrap().is_none());
-        assert_eq!(readback.get_agent(&agent.id).await.unwrap(), Some(agent));
+        assert_eq!(
+            readback.get_agent(&agent.id).await.unwrap(),
+            Some(expected_agent)
+        );
         let command_id = &command.receipt.envelope.command_id;
         let parked = readback.get_command(command_id).await.unwrap();
         assert_eq!(parked, Some(command));

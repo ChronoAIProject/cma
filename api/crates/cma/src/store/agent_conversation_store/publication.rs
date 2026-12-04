@@ -1,6 +1,5 @@
 //! Conversation publication and capacity settlement share one atomic writer.
 use super::*;
-use crate::store::agent_log_integrity::trusted_summary_at_head;
 use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentStatus, AgentUpdateOutcome};
 use mongodb::bson::{Bson, Document, Timestamp};
@@ -13,6 +12,41 @@ pub(super) async fn apply_mutation(
     session: &mut mongodb::ClientSession,
 ) -> Result<ConversationReceipt, ApplyError> {
     apply_mutation_with_capacity(caller, store, mutation, session, None, None, true).await
+}
+
+pub(super) fn reconcile_unknown_commit_boxed(
+    store: MongoSandboxStore,
+    receipt: ConversationReceipt,
+    previous_revision: u64,
+    writer: &'static str,
+    snapshot_time: Timestamp,
+    error: mongodb::error::Error,
+) -> futures_util::future::BoxFuture<'static, Result<Vec<AgentLogEntry>, SandboxStoreError>> {
+    Box::pin(async move {
+        let commit_error = error.to_string();
+        let unresolved_error = commit_error.clone();
+        wait_for_reconciliation("agent conversation commit", async move {
+            if reconcile_conversation_after_commit(&store, &receipt, snapshot_time).await? {
+                crate::telemetry::work::admission_writer_committed(
+                    &receipt.agent,
+                    previous_revision,
+                    &receipt.logs,
+                    writer,
+                    "reconciled",
+                );
+                publish_work(&store, &receipt.logs, "reconciled");
+                Ok(receipt.logs)
+            } else {
+                Err(SandboxStoreError::Unavailable(format!(
+                    "agent conversation commit remained unknown: {unresolved_error}"
+                )))
+            }
+        })
+        .await
+        .map_err(|deadline| {
+            SandboxStoreError::Unavailable(format!("{deadline}; ambiguous commit: {commit_error}"))
+        })?
+    })
 }
 
 pub(in crate::store) async fn apply_mutation_with_capacity(
@@ -37,25 +71,15 @@ pub(in crate::store) async fn apply_mutation_with_capacity(
     before(store, &current, mutation, session).await?;
     // These alternative proof futures are large in debug builds. Keep their
     // state off the nested Trigger/conversation publication stack.
-    let summary = if exact_checkpoint.is_some() {
-        Box::pin(trusted_summary_at_head(
-            store,
-            &current,
-            &current_row,
-            session,
-        ))
-        .await?
-    } else {
-        Box::pin(trusted_summary(
-            store,
-            &current,
-            &current_row,
-            caller,
-            session,
-            false,
-        ))
-        .await?
-    };
+    let summary = scoped::adoption::trusted_summary_boxed(
+        exact_checkpoint.is_some(),
+        store,
+        &current,
+        &current_row,
+        caller,
+        session,
+    )
+    .await?;
     let (actual_last_seq, latest_turn, log_summary, semantic) = match summary {
         Some(summary) => {
             let semantic = summary.semantic().cloned().ok_or_else(|| {
@@ -76,22 +100,18 @@ pub(in crate::store) async fn apply_mutation_with_capacity(
         }
         None => {
             let mut entries = Vec::new();
-            let summary = Box::pin(scan_complete_log_with_session(
+            let summary = scoped::adoption::scan_complete_log_boxed(
                 caller,
                 store,
                 &mutation.agent.id,
                 current.conversation.last_seq,
                 session,
-                |entry| {
-                    entries.push(entry);
-                    Ok(())
-                },
-            ))
+                &mut entries,
+            )
             .await?;
-            let semantic = Box::pin(crate::store::agent_log_integrity::audit_checkpoint(
-                store, &current, &entries, session,
-            ))
-            .await?;
+            let semantic =
+                scoped::adoption::audit_checkpoint_boxed(store, &current, &entries, session)
+                    .await?;
             (
                 summary.entry_count(),
                 semantic.latest_turn(),
@@ -166,14 +186,14 @@ pub(in crate::store) async fn apply_mutation_with_capacity(
     )
     .map_err(ApplyError::Domain)?;
 
-    let command_dispatch = Box::pin(bind_domain(
+    let command_dispatch = scoped::adoption::bind_domain_boxed(
         store,
         &current,
         latest_turn,
         mutation,
         capacity.is_some(),
         session,
-    ))
+    )
     .await?;
     replace_agent(
         store,

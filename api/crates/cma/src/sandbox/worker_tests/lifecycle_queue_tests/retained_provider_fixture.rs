@@ -19,10 +19,26 @@ use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeHandle};
 use tokio::time::Instant;
 
-pub(in crate::sandbox::worker_tests) async fn retained_fixture_scope<F: Future>(
+pub(in crate::sandbox::worker_tests) fn retained_fixture_scope<'a, F: Future + 'a>(
+    store: &'a MongoSandboxStore,
+    claim: &'a OperationContext,
+    provider_version: &'a str,
+    effect: F,
+) -> impl Future<Output = F::Output> + 'a {
+    retained_fixture_scope_with_validity(
+        store,
+        claim,
+        provider_version,
+        Duration::from_secs(1),
+        effect,
+    )
+}
+
+async fn retained_fixture_scope_with_validity<F: Future>(
     store: &MongoSandboxStore,
     claim: &OperationContext,
     provider_version: &str,
+    valid_for: Duration,
     effect: F,
 ) -> F::Output {
     let store = Arc::new(store.clone());
@@ -84,8 +100,9 @@ pub(in crate::sandbox::worker_tests) async fn retained_fixture_scope<F: Future>(
     } else {
         None
     };
-    let custody = Arc::new(RetainedFixtureReceiver {
+    let custody = Arc::new(TimedRetainedFixtureReceiver {
         store: store.clone(),
+        valid_for,
     });
     with_fixture_receiver_scope(store, claim, routing, custody, stopped, effect)
         .await
@@ -95,9 +112,22 @@ pub(in crate::sandbox::worker_tests) async fn retained_fixture_scope<F: Future>(
 
 /// Direct batch fixtures start after a synthetic provider Resume. Reserve
 /// its original exact permit so receiver confirmation exercises production.
-pub(in crate::sandbox::worker_tests) async fn retained_dispatch_fixture_scope<F: Future>(
+pub(in crate::sandbox::worker_tests) fn retained_dispatch_fixture_scope<'a, F: Future + 'a>(
+    store: &'a MongoSandboxStore,
+    claim: &'a OperationContext,
+    effect: F,
+) -> impl Future<Output = F::Output> + 'a {
+    retained_dispatch_fixture_scope_with_validity(store, claim, Duration::from_secs(1), effect)
+}
+
+/// Same as `retained_dispatch_fixture_scope`, with a caller-specified receiver
+/// confirmation window for scenarios that hold the reply past a short lease.
+pub(in crate::sandbox::worker_tests) async fn retained_dispatch_fixture_scope_with_validity<
+    F: Future,
+>(
     store: &MongoSandboxStore,
     claim: &OperationContext,
+    valid_for: Duration,
     effect: F,
 ) -> F::Output {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
@@ -135,11 +165,72 @@ pub(in crate::sandbox::worker_tests) async fn retained_dispatch_fixture_scope<F:
             Confirmed::Applied(Some(permit)),
         );
     }
-    retained_fixture_scope(store, claim, "fixture-version", effect).await
+    retained_fixture_scope_with_validity(store, claim, "fixture-version", valid_for, effect).await
 }
 
 pub(super) struct RetainedFixtureReceiver {
     pub(super) store: Arc<MongoSandboxStore>,
+}
+
+struct TimedRetainedFixtureReceiver {
+    store: Arc<MongoSandboxStore>,
+    valid_for: Duration,
+}
+
+async fn confirm_fixture_operation(
+    store: &MongoSandboxStore,
+    valid_for: Duration,
+    scope: &WorkScope<'_>,
+    claim: &OperationContext,
+) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
+    if scope.member_instance_id != claim.lease.owner_member {
+        return Ok(None);
+    }
+    let (handle, generation, home_identity, boot_id) = match &claim.quiescence_target {
+        QuiescenceTarget::RetainedRuntime {
+            runtime_id,
+            boot_id,
+            home_identity,
+        } => (
+            RuntimeHandle(runtime_id.clone()),
+            claim.runtime_generation,
+            home_identity.clone(),
+            boot_id.clone(),
+        ),
+        QuiescenceTarget::Allocation { .. }
+            if claim.lease.op_kind == MajorOpKind::ReviveSandbox =>
+        {
+            let Some(dispatch) = store.read_revive_receiver_dispatch(claim).await? else {
+                return Ok(None);
+            };
+            (
+                RuntimeHandle(dispatch.runtime_id),
+                claim.runtime_generation,
+                dispatch.home_identity,
+                dispatch.boot_id,
+            )
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(SandboxOperationAuthority::Receiver(
+        ConfirmedSandboxReceiver {
+            handle,
+            acknowledgement: SandboxOwnerAcknowledgement {
+                owner: SandboxTransportOwner {
+                    protocol: OWNER_PROTOCOL_VERSION,
+                    runtime: RuntimeIdentity {
+                        sandbox_id: claim.sandbox_id.to_string(),
+                        generation,
+                        home_identity,
+                        boot_id,
+                    },
+                    epoch: claim.owner_epoch,
+                    instance_id: claim.lease.owner_member.clone(),
+                },
+            },
+            valid_until: Instant::now() + valid_for,
+        },
+    )))
 }
 
 #[async_trait::async_trait]
@@ -149,53 +240,17 @@ impl SandboxReceiverCustody for RetainedFixtureReceiver {
         scope: &WorkScope<'_>,
         claim: &OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
-        if scope.member_instance_id != claim.lease.owner_member {
-            return Ok(None);
-        }
-        let (handle, generation, home_identity, boot_id) = match &claim.quiescence_target {
-            QuiescenceTarget::RetainedRuntime {
-                runtime_id,
-                boot_id,
-                home_identity,
-            } => (
-                RuntimeHandle(runtime_id.clone()),
-                claim.runtime_generation,
-                home_identity.clone(),
-                boot_id.clone(),
-            ),
-            QuiescenceTarget::Allocation { .. }
-                if claim.lease.op_kind == MajorOpKind::ReviveSandbox =>
-            {
-                let Some(dispatch) = self.store.read_revive_receiver_dispatch(claim).await? else {
-                    return Ok(None);
-                };
-                (
-                    RuntimeHandle(dispatch.runtime_id),
-                    claim.runtime_generation,
-                    dispatch.home_identity,
-                    dispatch.boot_id,
-                )
-            }
-            _ => return Ok(None),
-        };
-        Ok(Some(SandboxOperationAuthority::Receiver(
-            ConfirmedSandboxReceiver {
-                handle,
-                acknowledgement: SandboxOwnerAcknowledgement {
-                    owner: SandboxTransportOwner {
-                        protocol: OWNER_PROTOCOL_VERSION,
-                        runtime: RuntimeIdentity {
-                            sandbox_id: claim.sandbox_id.to_string(),
-                            generation,
-                            home_identity,
-                            boot_id,
-                        },
-                        epoch: claim.owner_epoch,
-                        instance_id: claim.lease.owner_member.clone(),
-                    },
-                },
-                valid_until: Instant::now() + Duration::from_secs(1),
-            },
-        )))
+        confirm_fixture_operation(&self.store, Duration::from_secs(1), scope, claim).await
+    }
+}
+
+#[async_trait::async_trait]
+impl SandboxReceiverCustody for TimedRetainedFixtureReceiver {
+    async fn confirm_operation(
+        &self,
+        scope: &WorkScope<'_>,
+        claim: &OperationContext,
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
+        confirm_fixture_operation(&self.store, self.valid_for, scope, claim).await
     }
 }

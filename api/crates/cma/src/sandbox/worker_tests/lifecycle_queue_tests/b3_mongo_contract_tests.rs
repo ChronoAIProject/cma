@@ -91,18 +91,27 @@ async fn op7_admission_pins_retained_image_and_followup_in_one_write() {
     crate::store::MongoSandboxStore::verify_op7_admission_pins_retained_image_and_followup().await;
 }
 
+fn c1b_paused_update_replay() -> futures_util::future::LocalBoxFuture<'static, ()> {
+    Box::pin(super::super::lifecycle_queue_conflict_tests::verify_c1b_paused_update_replay())
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn c1b_paused_update_replays_pinned_two_stage_intent() {
-    super::super::lifecycle_queue_conflict_tests::verify_c1b_paused_update_replay().await;
+    c1b_paused_update_replay().await;
 }
 
-pub(in crate::sandbox::worker_tests) async fn complete_c1b_retained_revive(
+pub(in crate::sandbox::worker_tests) fn complete_c1b_retained_revive<'a>(
     store: Arc<MongoSandboxStore>,
-    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
-    reviving: &Sandbox,
-) -> Sandbox {
-    complete_retained_revive_on_boot(store, ctx, reviving, &"b".repeat(32)).await
+    ctx: &'a crate::sandbox::worker::fenced_timeout::OperationContext,
+    reviving: &'a Sandbox,
+) -> futures_util::future::LocalBoxFuture<'a, Sandbox> {
+    Box::pin(complete_retained_revive_on_boot(
+        store,
+        ctx,
+        reviving,
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    ))
 }
 
 /// Publish the original-image Revive through the production receipt, with the
@@ -140,21 +149,17 @@ pub(in crate::sandbox::worker_tests) async fn complete_retained_revive_on_boot(
         ..Default::default()
     });
     let worker = retained_worker(store.clone(), adapter).await;
-    let (handle, observed) = retained_fixture_scope(
+    let resume = resume_retained_boxed(
+        &worker,
         &store,
         ctx,
-        "fixture-version",
-        worker.resume_retained_sandbox(
-            &store,
-            ctx,
-            reviving,
-            &source.runtime_version,
-            ctx.runtime_generation,
-            None,
-        ),
-    )
-    .await
-    .unwrap();
+        reviving,
+        &source.runtime_version,
+        ctx.runtime_generation,
+    );
+    let (handle, observed) = retained_fixture_scope(&store, ctx, "fixture-version", resume)
+        .await
+        .unwrap();
     let now = store
         .sandbox_phases("reviving")
         .server_time_ms()
@@ -183,13 +188,11 @@ pub(in crate::sandbox::worker_tests) async fn complete_retained_revive_on_boot(
         Vec::new(),
     )
     .unwrap();
-    let receipt = retained_dispatch_fixture_scope(
-        &store,
-        ctx,
-        worker.dispatch_retained_reopen(&store, ctx, reviving, &handle, &observed, batch),
-    )
-    .await
-    .unwrap();
+    let reopen =
+        dispatch_retained_reopen_boxed(&worker, &store, ctx, reviving, &handle, &observed, batch);
+    let receipt = retained_dispatch_fixture_scope(&store, ctx, reopen)
+        .await
+        .unwrap();
     assert_eq!(
         receipt
             .publish(&store, ctx, now, &layer2_core::now_rfc3339())
@@ -198,6 +201,40 @@ pub(in crate::sandbox::worker_tests) async fn complete_retained_revive_on_boot(
         Confirmed::Applied(())
     );
     store.get_sandbox(&reviving.id).await.unwrap().unwrap()
+}
+
+fn resume_retained_boxed<'a>(
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    ctx: &'a crate::sandbox::worker::fenced_timeout::OperationContext,
+    reviving: &'a Sandbox,
+    image: &'a str,
+    generation: u64,
+) -> futures_util::future::LocalBoxFuture<
+    'a,
+    Result<
+        (layer3_adapter::RuntimeHandle, layer3_adapter::RuntimeStatus),
+        crate::sandbox::worker::lifecycle::support::RetainedEffectError,
+    >,
+> {
+    Box::pin(worker.resume_retained_sandbox(store, ctx, reviving, image, generation, None))
+}
+
+fn dispatch_retained_reopen_boxed<'a>(
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    ctx: &'a crate::sandbox::worker::fenced_timeout::OperationContext,
+    reviving: &'a Sandbox,
+    handle: &'a layer3_adapter::RuntimeHandle,
+    observed: &'a layer3_adapter::RuntimeStatus,
+    batch: crate::sandbox::worker::lifecycle::reopen_owned::RetainedReopenBatch,
+) -> futures_util::future::LocalBoxFuture<
+    'a,
+    layer3_adapter::Result<
+        crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveBatch,
+    >,
+> {
+    Box::pin(worker.dispatch_retained_reopen(store, ctx, reviving, handle, observed, batch))
 }
 
 #[tokio::test]

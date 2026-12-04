@@ -177,6 +177,18 @@ fn valid_release_op(value: &Bson) -> bool {
             .is_some_and(|id| !id.trim().is_empty() && !id.chars().any(char::is_control))
 }
 
+fn close_agents_boxed<'a, 'session>(
+    store: &'a MongoSandboxStore,
+    scope: &'a mut TransactionScope<'session>,
+    origin: &'a Origin,
+    at: &'a str,
+    lease: &'a Document,
+) -> futures_util::future::BoxFuture<'a, Result<(), ApplyError>> {
+    Box::pin(super::capture::close_agents(
+        store, scope, origin, at, lease,
+    ))
+}
+
 pub(super) async fn close_hierarchy(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,
@@ -194,7 +206,7 @@ pub(super) async fn close_hierarchy(
     )
     .ok_or_else(|| child_error("invalid retirement child lease"))?;
     let lease = mongodb::bson::serialize_to_document(&lease).map_err(child_error)?;
-    super::capture::close_agents(store, scope, origin, at, &lease).await?;
+    close_agents_boxed(store, scope, origin, at, &lease).await?;
     scope
         .close_retirement_workspaces(store, origin, at, &lease)
         .await

@@ -321,6 +321,17 @@ pub(in crate::store) fn settled_home_fields(
     Ok(fields)
 }
 
+fn seal_in_transaction_boxed<'a, 'session>(
+    store: &'a MongoSandboxStore,
+    scope: &'a mut TransactionScope<'session>,
+    request: &'a RetireRequest<'a>,
+) -> futures_util::future::BoxFuture<
+    'a,
+    Result<RetirementOutcome, crate::store::sandbox_transactions::ApplyError>,
+> {
+    Box::pin(seal_in_transaction(store, scope, request))
+}
+
 impl MongoSandboxStore {
     pub(crate) async fn seal_retirement_with_wake(
         &self,
@@ -348,7 +359,7 @@ impl MongoSandboxStore {
                     let mut scope = TransactionScope::start(tx)
                         .await
                         .map_err(RetirementAttemptError::Start)?;
-                    seal_in_transaction(&write_store, &mut scope, &request)
+                    seal_in_transaction_boxed(&write_store, &mut scope, &request)
                         .await
                         .map_err(RetirementAttemptError::Body)
                 },

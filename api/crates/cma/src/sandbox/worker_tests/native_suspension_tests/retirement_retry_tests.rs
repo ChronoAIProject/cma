@@ -617,7 +617,6 @@ pub(super) async fn exercise_distinct_home_finality() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adopting_a_new_process()
 {
-    use super::retirement_case6::faults::RecordingRetirementProvider;
     use super::status_reuse_tests::ReviveRuntime;
     use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
     use crate::store::MongoSandboxStore;
@@ -627,7 +626,14 @@ async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adop
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
     let store = Arc::new(store);
     let mut paused = MongoSandboxStore::retained_pause_fixture_sandbox();
-    let provider = RecordingRetirementProvider::new(&mut paused).await;
+    let key_sha256 = "c".repeat(64);
+    let credential = paused.credential.current.as_mut().unwrap();
+    credential.provider_key_id = format!("provided-{key_sha256}");
+    credential.provider_state_version = 1;
+    credential.expires_at.clear();
+    paused.credential.source =
+        layer2_core::sandbox::SandboxCredentialSource::Provided { key_sha256 };
+    let provider = open_retirement_provider(&mut paused).await;
     let original_home = paused.lifecycle.home.clone();
     let attachment = original_home.as_ref().unwrap().attachment().unwrap();
     let original = paused.runtime.take().unwrap();
@@ -672,11 +678,21 @@ async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adop
         attachment: &attachment,
         shard,
     };
-    // Sibling boxed phases: the Resume frame returns before retirement and its
-    // outbox settlement are entered.
+    // Sibling boxed phases: the Resume frame returns before retirement sealing,
+    // and the seal frame returns before outbox settlement and publication.
     lost_resume_phase(&fixture).await;
-    retirement_phase(&fixture).await;
+    let (receipt, now) = seal_retirement_phase(&fixture).await;
+    settle_retirement_phase(&fixture, receipt, now).await;
     database.drop().await.unwrap();
+}
+
+fn open_retirement_provider<'a>(
+    paused: &'a mut layer2_core::sandbox::Sandbox,
+) -> futures_util::future::LocalBoxFuture<
+    'a,
+    super::retirement_case6::faults::RecordingRetirementProvider,
+> {
+    Box::pin(super::retirement_case6::faults::RecordingRetirementProvider::new(paused))
 }
 
 /// Borrowed scenario state shared by the two sibling phases of the lost
@@ -733,10 +749,32 @@ fn lost_resume_phase<'a>(
     Box::pin(assert_lost_resume_reply(fixture))
 }
 
-fn retirement_phase<'a>(
+fn seal_retirement_boxed<'a>(
+    store: &'a crate::store::MongoSandboxStore,
+    request: &'a crate::sandbox::native_retire::RetireRequest<'a>,
+) -> futures_util::future::LocalBoxFuture<
+    'a,
+    Result<
+        crate::sandbox::native_retire::RetirementOutcome,
+        layer2_core::sandbox::store::SandboxStoreError,
+    >,
+> {
+    Box::pin(store.seal_retirement(request))
+}
+
+fn seal_retirement_phase<'a>(
     fixture: &'a LostResume<'a>,
+) -> futures_util::future::LocalBoxFuture<'a, (crate::sandbox::native_retire::RetirementReceipt, i64)>
+{
+    Box::pin(seal_after_lost_resume(fixture))
+}
+
+fn settle_retirement_phase<'a>(
+    fixture: &'a LostResume<'a>,
+    receipt: crate::sandbox::native_retire::RetirementReceipt,
+    now: i64,
 ) -> futures_util::future::LocalBoxFuture<'a, ()> {
-    Box::pin(retire_after_lost_resume(fixture))
+    Box::pin(settle_after_sealed_retirement(fixture, receipt, now))
 }
 
 async fn assert_lost_resume_reply(fixture: &LostResume<'_>) {
@@ -766,24 +804,16 @@ async fn assert_lost_resume_reply(fixture: &LostResume<'_>) {
     assert_eq!(pending.retained_runtime_binding(), Some(original));
 }
 
-async fn retire_after_lost_resume(fixture: &LostResume<'_>) {
-    use crate::outbox::home::tests::settle_claimed_home;
-    use crate::sandbox::native_retire::{
-        original_native_runtime_id, RetireRequest, RetireTarget, RetirementOutcome,
-        RetirementPublication,
-    };
-    use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
-    use layer2_core::OutboxStatus;
+async fn seal_after_lost_resume(
+    fixture: &LostResume<'_>,
+) -> (crate::sandbox::native_retire::RetirementReceipt, i64) {
+    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 
     let LostResume {
         store,
         ctx,
         paused,
-        provider,
-        original,
         original_home,
-        attachment,
-        shard,
         ..
     } = *fixture;
     let now = store
@@ -791,16 +821,14 @@ async fn retire_after_lost_resume(fixture: &LostResume<'_>) {
         .server_time_ms()
         .await
         .unwrap();
-    let RetirementOutcome::Sealed(receipt) = store
-        .seal_retirement(&RetireRequest {
-            sandbox_id: &paused.id,
-            owner: &paused.owner,
-            op_id: "fixture-retire-after-lost-resume",
-            member: &ctx.lease.owner_member,
-            now_ms: now,
-        })
-        .await
-        .unwrap()
+    let request = RetireRequest {
+        sandbox_id: &paused.id,
+        owner: &paused.owner,
+        op_id: "fixture-retire-after-lost-resume",
+        member: &ctx.lease.owner_member,
+        now_ms: now,
+    };
+    let RetirementOutcome::Sealed(receipt) = seal_retirement_boxed(store, &request).await.unwrap()
     else {
         panic!("retirement must preempt the admitted Revive");
     };
@@ -809,6 +837,31 @@ async fn retire_after_lost_resume(fixture: &LostResume<'_>) {
     assert_eq!(retiring.status, SandboxStatus::Retiring);
     assert!(retiring.runtime.is_none());
     assert_eq!(retiring.lifecycle.home, *original_home);
+    (receipt, now)
+}
+
+async fn settle_after_sealed_retirement(
+    fixture: &LostResume<'_>,
+    receipt: crate::sandbox::native_retire::RetirementReceipt,
+    now: i64,
+) {
+    use crate::outbox::home::tests::settle_claimed_home;
+    use crate::sandbox::native_retire::{
+        original_native_runtime_id, RetireTarget, RetirementPublication,
+    };
+    use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
+    use layer2_core::OutboxStatus;
+
+    let LostResume {
+        store,
+        paused,
+        provider,
+        original,
+        original_home,
+        attachment,
+        shard,
+        ..
+    } = *fixture;
 
     let outbox = store.outbox_debts();
     let due = outbox.due_in(&[shard], now, 2).await.unwrap();

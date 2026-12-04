@@ -101,7 +101,7 @@ impl SandboxMaintenanceStore for MongoSandboxStore {
         let result = if fast_ineligible::is_fast_ineligible(self, &request).await {
             Ok(SandboxMaintenanceOutcome::NotEligible)
         } else {
-            let receipt = schedule_receipt(self, MaintenanceRequest::Inactivity(request)).await;
+            let receipt = schedule_inactivity_receipt(self, request).await;
             if prepare {
                 if let Some(agent) = receipt
                     .as_ref()
@@ -224,6 +224,55 @@ async fn schedule(
     Ok(schedule_receipt(store, request).await?.outcome)
 }
 
+fn schedule_inactivity_receipt<'a>(
+    store: &'a MongoSandboxStore,
+    request: SandboxInactivityPauseRequest,
+) -> futures_util::future::BoxFuture<'a, Result<transaction::MaintenanceReceipt, SandboxStoreError>>
+{
+    Box::pin(schedule_receipt(
+        store,
+        MaintenanceRequest::Inactivity(request),
+    ))
+}
+
+pub(self) fn stage_retained_pause_boxed<'a, 'session: 'a>(
+    store: &'a MongoSandboxStore,
+    scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
+    expected: &'a Sandbox,
+    request: crate::store::sandbox_controls::atomic_pause_revive::RetainedPause<'a>,
+    admitted_at_ms: Option<i64>,
+) -> futures_util::future::BoxFuture<
+    'a,
+    Result<
+        (
+            &'session mut mongodb::ClientSession,
+            Sandbox,
+            layer2_core::sandbox::lifecycle::ActiveOpLease,
+        ),
+        crate::store::sandbox_transactions::ApplyError,
+    >,
+> {
+    Box::pin(store.stage_retained_pause_with_agents_at(scope, expected, request, admitted_at_ms))
+}
+
+fn schedule_owned_boxed<'a>(
+    store: &'a MongoSandboxStore,
+    request: MaintenanceRequest,
+    custody: Option<desktop_custody::Custody>,
+) -> futures_util::future::BoxFuture<'a, Result<transaction::MaintenanceReceipt, SandboxStoreError>>
+{
+    Box::pin(schedule_owned(store, request, custody))
+}
+
+fn apply_attempt_boxed<'a>(
+    store: &'a MongoSandboxStore,
+    request: &'a MaintenanceRequest,
+    session: &'a mut mongodb::ClientSession,
+    policy: IntegrityFailurePolicy,
+) -> futures_util::future::BoxFuture<'a, Result<transaction::MaintenanceReceipt, ApplyError>> {
+    Box::pin(apply_attempt(store, request, session, policy))
+}
+
 async fn schedule_receipt(
     store: &MongoSandboxStore,
     request: MaintenanceRequest,
@@ -236,7 +285,7 @@ async fn schedule_receipt(
         })
         .await;
     }
-    schedule_owned(store, request, None).await
+    schedule_owned_boxed(store, request, None).await
 }
 
 async fn schedule_owned(
@@ -266,7 +315,7 @@ async fn schedule_owned(
                 });
             }
         }
-        let receipt = match apply_attempt(
+        let receipt = match apply_attempt_boxed(
             store,
             &request,
             &mut session,

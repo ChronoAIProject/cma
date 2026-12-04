@@ -22,27 +22,53 @@ pub(super) fn seed_retained_retirement_predecessor(
     member: &str,
     at_ms: i64,
 ) {
-    use layer2_core::sandbox::{
-        RuntimeBinding, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
-    };
-
     let at = sandbox.created_at.clone();
-    sandbox.status = SandboxStatus::Active;
-    settle_fixture_sandbox_work(at.clone(), sandbox);
-    if sandbox.lifecycle.home.is_none() {
-        sandbox.lifecycle.home = Some(super::retirement_retry_tests::confirmed_home(
-            &sandbox.id,
-            "fixture-retained-home",
-        ));
-    }
-    sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.runtime = Some(RuntimeBinding {
+    let home = sandbox.lifecycle.home.take().unwrap_or_else(|| {
+        super::retirement_retry_tests::confirmed_home(&sandbox.id, "fixture-retained-home")
+    });
+    let binding = layer2_core::sandbox::RuntimeBinding {
         runtime_id: format!("fixture-runtime-{}", sandbox.id),
         runtime_version: runtime_image(),
         boot_id: Some("a".repeat(32)),
         provision_generation: Some(1),
-        bound_at: at.clone(),
-    });
+        bound_at: at,
+    };
+    seed_retained_retirement_predecessor_with_pair(sandbox, status, member, at_ms, home, binding);
+}
+
+pub(super) fn seed_retained_retirement_predecessor_with_native_pair(
+    sandbox: &mut Sandbox,
+    status: SandboxStatus,
+    member: &str,
+    at_ms: i64,
+    home: Box<layer2_core::sandbox::SandboxHome>,
+    binding: layer2_core::sandbox::RuntimeBinding,
+) {
+    assert_eq!(
+        crate::sandbox::native_retire::original_native_runtime_id(&home),
+        Some(binding.runtime_id.clone())
+    );
+    seed_retained_retirement_predecessor_with_pair(sandbox, status, member, at_ms, home, binding);
+}
+
+fn seed_retained_retirement_predecessor_with_pair(
+    sandbox: &mut Sandbox,
+    status: SandboxStatus,
+    member: &str,
+    at_ms: i64,
+    home: Box<layer2_core::sandbox::SandboxHome>,
+    mut binding: layer2_core::sandbox::RuntimeBinding,
+) {
+    use layer2_core::sandbox::{SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState};
+
+    let at = sandbox.created_at.clone();
+    sandbox.status = SandboxStatus::Active;
+    settle_fixture_sandbox_work(at.clone(), sandbox);
+    sandbox.lifecycle.home = Some(home);
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    binding.provision_generation = Some(1);
+    binding.bound_at = at.clone();
+    sandbox.runtime = Some(binding);
 
     if status == SandboxStatus::Rotating {
         let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));

@@ -14,6 +14,7 @@ use crate::store::{
     agents::{agent_replacement_fields, read_agent},
     sandbox_mongo::MongoSandboxStore,
 };
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::{
         AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
@@ -177,6 +178,26 @@ pub(in crate::store) async fn publish_retirement(
     Ok((fence, terminal.seq))
 }
 
+fn apply_legacy_boxed<'a>(
+    caller: ScanCaller,
+    store: &'a MongoSandboxStore,
+    mutation: &'a AgentConversationMutation,
+    session: &'a mut mongodb::ClientSession,
+    capacity: Option<&'a AgentConversationCapacitySettlement>,
+    exact_checkpoint: Option<&'a AgentMessageCheckpoint>,
+    full_checkpoint: bool,
+) -> BoxFuture<'a, Result<ConversationReceipt, ApplyError>> {
+    Box::pin(domain::publication::apply_mutation_with_capacity(
+        caller,
+        store,
+        mutation,
+        session,
+        capacity,
+        exact_checkpoint,
+        full_checkpoint,
+    ))
+}
+
 pub(in crate::store) async fn apply(
     source: PublicationSource,
     store: &MongoSandboxStore,
@@ -222,7 +243,7 @@ pub(in crate::store) async fn apply(
             | PublicationSource::StaleTurn
             | PublicationSource::TurnPolicy => ScanCaller::Checkpoint,
         };
-        return Box::pin(domain::publication::apply_mutation_with_capacity(
+        return apply_legacy_boxed(
             caller,
             store,
             mutation,
@@ -230,7 +251,7 @@ pub(in crate::store) async fn apply(
             capacity,
             exact_checkpoint,
             checkpoint.is_none(),
-        ))
+        )
         .await;
     }
     Box::pin(apply_segmented(

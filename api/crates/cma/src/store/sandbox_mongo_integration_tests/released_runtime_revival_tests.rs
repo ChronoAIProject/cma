@@ -950,3 +950,18 @@ pub(super) fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox
 }
+
+impl crate::store::MongoSandboxStore {
+    pub(crate) fn native_retained_home_and_runtime_fixture(
+        id: &str,
+    ) -> (
+        Box<layer2_core::sandbox::SandboxHome>,
+        layer2_core::sandbox::RuntimeBinding,
+    ) {
+        let sandbox = retained_sandbox(id);
+        (
+            sandbox.lifecycle.home.expect("retained fixture home"),
+            sandbox.runtime.expect("retained fixture runtime"),
+        )
+    }
+}

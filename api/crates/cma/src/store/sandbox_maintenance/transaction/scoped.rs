@@ -31,15 +31,15 @@ impl MaintenancePlan {
         Self::complete(MaintenanceReceipt::refused(sandbox, refusal))
     }
 
-    async fn apply(
+    fn apply<'a>(
         self,
-        store: &MongoSandboxStore,
-        transaction: MaintenanceTransaction<'_>,
-        request: &MaintenanceRequest,
-    ) -> Result<MaintenanceReceipt, ApplyError> {
+        store: &'a MongoSandboxStore,
+        transaction: MaintenanceTransaction<'a>,
+        request: &'a MaintenanceRequest,
+    ) -> futures_util::future::BoxFuture<'a, Result<MaintenanceReceipt, ApplyError>> {
         match self.0 {
-            Plan::Complete(receipt) => Ok(*receipt),
-            Plan::Numbered(admission) => admission.stage(store, transaction, request).await,
+            Plan::Complete(r) => Box::pin(std::future::ready(Ok(*r))),
+            Plan::Numbered(a) => Box::pin((*a).stage(store, transaction, request)),
         }
     }
 }
@@ -182,22 +182,22 @@ impl NumberedAdmission {
                 } else {
                     RetainedPauseCause::SpendStop
                 };
-                let (session, sandbox, _) = store
-                    .stage_retained_pause_with_agents_at(
-                        transaction.into_scope()?,
-                        current,
-                        RetainedPause {
-                            operation_id: &admission.id,
-                            owner_member: &admission.member,
-                            owner_epoch: admission.epoch,
-                            at: &pause.requested_at,
-                            cause,
-                            notice: candidate.lifecycle.paused_notice,
-                        },
-                        Some(admission.at_ms),
-                    )
-                    .await
-                    .map_err(lifecycle_error)?;
+                let (session, sandbox, _) = super::super::stage_retained_pause_boxed(
+                    store,
+                    transaction.into_scope()?,
+                    current,
+                    RetainedPause {
+                        operation_id: &admission.id,
+                        owner_member: &admission.member,
+                        owner_epoch: admission.epoch,
+                        at: &pause.requested_at,
+                        cause,
+                        notice: candidate.lifecycle.paused_notice,
+                    },
+                    Some(admission.at_ms),
+                )
+                .await
+                .map_err(lifecycle_error)?;
                 (session, sandbox)
             }
             request if let Some(target) = request.image_update_target() => {

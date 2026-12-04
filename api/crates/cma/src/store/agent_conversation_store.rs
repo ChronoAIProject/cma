@@ -17,9 +17,9 @@ use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::ReadConcern;
 use sha2::{Digest, Sha256};
 
-use super::agent_log::{scan_complete_log_with_session, scan_complete_log_with_snapshot_session};
+use super::agent_log::scan_complete_log_with_snapshot_session;
 use super::agent_log_integrity::{
-    ensure_append_batch_size, prepare_append, trusted_summary, AppendCapacity, TransactionLogError,
+    ensure_append_batch_size, prepare_append, AppendCapacity, TransactionLogError,
 };
 use super::agents::{agent_replacement_fields, read_agent};
 use super::contention;
@@ -139,7 +139,7 @@ async fn commit_conversation_inner(
     store.prepare_fleet_log(&mutation.agent.id).await;
     let _writer = store.agent_writes.lock(&mutation.agent.id).await;
     let _platform = store.conversation_platform_guard(&mutation).await;
-    let adoption = Box::pin(scoped::adoption::prepare(store, &mutation, None)).await?;
+    let adoption = scoped::adoption::prepare_boxed(store, &mutation, None).await?;
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
         contention::backoff(attempt).await;
@@ -159,7 +159,7 @@ async fn commit_conversation_inner(
             }
             Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
         };
-        let applied = Box::pin(scoped::apply(
+        let applied = scoped::adoption::apply_boxed(
             scoped::PublicationSource::Conversation,
             store,
             &mutation,
@@ -167,7 +167,7 @@ async fn commit_conversation_inner(
             None,
             adoption.as_ref(),
             &mut scope,
-        ))
+        )
         .await;
         scope.release();
         let receipt = match applied {
@@ -238,38 +238,15 @@ async fn commit_conversation_inner(
                         "agent conversation commit remained unknown without an operation time: {error}"
                     ))
                 })?;
-                let commit_error = error.to_string();
-                let unresolved_error = commit_error.clone();
-                let store = store.clone();
-                return wait_for_reconciliation("agent conversation commit", async move {
-                    if Box::pin(reconcile_conversation_after_commit(
-                        &store,
-                        &receipt,
-                        snapshot_time,
-                    ))
-                    .await?
-                    {
-                        crate::telemetry::work::admission_writer_committed(
-                            &receipt.agent,
-                            previous_revision,
-                            &receipt.logs,
-                            writer,
-                            "reconciled",
-                        );
-                        publish_work(&store, &receipt.logs, "reconciled");
-                        Ok(receipt.logs)
-                    } else {
-                        Err(SandboxStoreError::Unavailable(format!(
-                            "agent conversation commit remained unknown: {unresolved_error}"
-                        )))
-                    }
-                })
-                .await
-                .map_err(|deadline| {
-                    SandboxStoreError::Unavailable(format!(
-                        "{deadline}; ambiguous commit: {commit_error}"
-                    ))
-                })?;
+                return publication::reconcile_unknown_commit_boxed(
+                    store.clone(),
+                    receipt,
+                    previous_revision,
+                    writer,
+                    snapshot_time,
+                    error,
+                )
+                .await;
             }
             CommitOutcome::Failed(error) => {
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
