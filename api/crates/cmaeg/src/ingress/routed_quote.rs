@@ -5,6 +5,15 @@ use crate::ingress::{
     routing_store::EventIdentity,
 };
 impl RoutedIngress {
+    fn new_quote_projection(&self) -> Option<u8> {
+        // Mixed-version tests let a pre-quote writer race the current writer.
+        #[cfg(test)]
+        if self.legacy_quote_writer {
+            return None;
+        }
+        Some(1)
+    }
+
     pub(crate) async fn whatsapp_quote_batch_conflict(
         &self,
         channel: &crate::channels::resolver::ResolvedChannel,
@@ -22,7 +31,7 @@ impl RoutedIngress {
             let existing = self.plans.load(&identity).await?;
             let projects_quote = existing
                 .as_ref()
-                .map_or(self.quoted_context_enabled, |plan| {
+                .map_or(self.new_quote_projection().is_some(), |plan| {
                     plan.quote_projection.is_some()
                 });
             if projects_quote {
@@ -111,9 +120,7 @@ impl RoutedIngress {
             .map_err(admission_problem)?;
         let version = existing
             .as_ref()
-            .map_or(self.quoted_context_enabled.then_some(1), |p| {
-                p.quote_projection
-            });
+            .map_or(self.new_quote_projection(), |p| p.quote_projection);
         if version.is_some() && matches!(intake, Intake::Ambiguous) {
             return Err(admission_problem(AdmissionError::Conflict));
         }

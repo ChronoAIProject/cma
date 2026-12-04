@@ -1,6 +1,6 @@
 use super::{
-    depends_on, names, prerequisites, probe, ConfigError, CMAEG_NATIVE_DISCORD_ENABLED,
-    CMAEG_ROUTED_RECOVERY_ENABLED, STAGING, STAGING_SECRETS,
+    depends_on, names, prerequisites, probe, ConfigError, CMAEG_NATIVE_DISCORD_ENABLED, STAGING,
+    STAGING_SECRETS,
 };
 use std::collections::BTreeMap;
 
@@ -91,19 +91,8 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         .map_err(error)?;
     crate::channels::mutation::enabled_from_env().map_err(error)?;
     c::owner_keys::Settings::from_env().map_err(|error| error.to_string())?;
-    let routing = &config.routing;
     let discord = &config.native_discord;
     observed.extend([
-        (
-            "CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED",
-            routing.custom_durable_execution_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED",
-            routing.quoted_context_enabled,
-        ),
-        ("CMAEG_ROUTED_ADMISSION_ENABLED", routing.admission_enabled),
-        (CMAEG_ROUTED_RECOVERY_ENABLED, routing.recovery_enabled),
         (CMAEG_NATIVE_DISCORD_ENABLED, discord.enabled),
         (
             "CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED",
@@ -136,10 +125,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_TELEGRAM_MESSAGE_EVENTS_WRITES_ENABLED",
             config.native_telegram_message_events_writes_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_WRITES_ENABLED",
-            config.native_lark_writes_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED",
@@ -183,10 +168,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_whatsapp_writes_enabled,
         ),
         (
-            "CMAEG_NATIVE_LARK_THREAD_START_ENABLED",
-            config.native_lark_thread_start_enabled,
-        ),
-        (
             "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
             config.native_media_presentations_enabled,
         ),
@@ -201,10 +182,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED",
             config.native_telegram_albums_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED",
-            config.native_lark_outbound_media_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED",
@@ -260,5 +237,86 @@ pub(super) fn check(off: &[&str]) {
     for (name, enabled) in observed {
         let expected = !off.iter().any(|gate| depends_on(name, gate));
         assert_eq!(enabled, expected, "{name} with {off:?} switched off");
+    }
+}
+
+const RETIRED_ROUTING_SWITCHES: &[&str] = &[
+    "CMAEG_ROUTED_RECOVERY_ENABLED",
+    "CMAEG_ROUTED_ADMISSION_ENABLED",
+    "CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED",
+    "CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED",
+];
+
+#[test]
+fn retired_routing_keys_are_never_looked_up_by_graduated_flags() {
+    use crate::effective_config::registry::flags;
+    use std::env::VarError;
+
+    for key in RETIRED_ROUTING_SWITCHES {
+        assert!(flags::get(key).is_none(), "{key} still has a descriptor");
+        assert!(prerequisites(key).is_none(), "{key} is still graduated");
+    }
+    for name in names() {
+        assert!(super::flag(name, &mut |key| {
+            assert!(!RETIRED_ROUTING_SWITCHES.contains(&key), "read {key}");
+            Err(VarError::NotPresent)
+        })
+        .unwrap());
+    }
+}
+
+#[test]
+fn retired_routing_switches_are_ignored_during_startup_configuration() {
+    let origins = [
+        ("CMAEG_PUBLIC_URL", "https://gateway.example"),
+        ("CMAEG_CMA_BASE_URL", "https://manager.example"),
+        ("CMAEG_NYXID_BASE_URL", "https://identity.example"),
+    ];
+    probe(
+        "retired routing inputs",
+        &origins,
+        &["CMAEG_MASTER_KEYS", "CMAEG_CMA_SERVICE_TOKEN"],
+        &[],
+        "retired-routing",
+    );
+}
+
+pub(super) fn check_retired_routing_inputs() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let check = |discord_enabled| {
+        let config = crate::config::Config::from_env().unwrap();
+        assert!(config.routing.execution_records.contains("selected-record"));
+        assert!(!config.routing.execution_records.contains("other-record"));
+        let discord = config.native_discord;
+        assert_eq!(discord.enabled, discord_enabled);
+        assert_eq!(discord.discovery_enabled, discord_enabled);
+        assert_eq!(discord.rich_content_enabled, discord_enabled);
+        assert_eq!(discord.forwards_enabled, discord_enabled);
+        config.routing
+    };
+    std::env::set_var("CMAEG_ROUTED_CHANNEL_RECORDS", "selected-record");
+    let baseline = check(true);
+    for value in ["true", "false", "", "TRUE", "1", "invalid"]
+        .map(OsStr::new)
+        .into_iter()
+        .chain([OsStr::from_bytes(&[0xff])])
+    {
+        for key in RETIRED_ROUTING_SWITCHES {
+            std::env::set_var(key, value);
+            assert_eq!(check(true), baseline, "{key}={value:?}");
+            std::env::remove_var(key);
+        }
+        for key in RETIRED_ROUTING_SWITCHES {
+            std::env::set_var(key, value);
+        }
+        assert_eq!(check(true), baseline, "all retired keys set to {value:?}");
+        std::env::set_var(CMAEG_NATIVE_DISCORD_ENABLED, "false");
+        assert_eq!(check(false), baseline);
+        std::env::remove_var(CMAEG_NATIVE_DISCORD_ENABLED);
+        for key in RETIRED_ROUTING_SWITCHES {
+            std::env::remove_var(key);
+        }
     }
 }

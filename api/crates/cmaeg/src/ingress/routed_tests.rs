@@ -38,7 +38,7 @@ struct Setup {
     server: Server,
     state: IngressState,
     legacy: Arc<Legacy>,
-    _scheduler: Scheduler,
+    _scheduler: Option<Scheduler>,
 }
 impl Setup {
     async fn new(request: &LaunchRequest, selected: bool) -> Self {
@@ -84,7 +84,7 @@ impl Setup {
             server,
             state,
             legacy,
-            _scheduler: scheduler,
+            _scheduler: Some(scheduler),
         }
     }
     async fn launch(&self, request: LaunchRequest, bytes: &[u8], signed: bool) -> LaunchOutcome {

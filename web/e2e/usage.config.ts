@@ -12,6 +12,7 @@ export default defineConfig({
   testDir: '.',
   testMatch: [
     'account-usage.check.ts',
+    'retained-modal-memory.check.ts',
     'account-deletion-progress.check.ts',
     'account-deletion-scope.check.ts',
     'account-export-pagination.check.ts',

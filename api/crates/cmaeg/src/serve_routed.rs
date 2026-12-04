@@ -1,4 +1,4 @@
-//! Opt-in service composition for durable routed admission and execution.
+//! Service composition for durable routed admission and execution.
 mod lifecycle;
 pub(crate) use lifecycle::Worker;
 
@@ -29,12 +29,9 @@ pub(crate) struct Composition {
     pub provider_start: Option<crate::telemetry::provider_start::Measurement>,
 }
 pub(crate) fn start_workers(
-    composition: Option<Composition>,
+    composition: Composition,
     readiness: crate::http::readiness::Readiness,
 ) -> Vec<Worker> {
-    let Some(composition) = composition else {
-        return Vec::new();
-    };
     let mut workers = vec![Worker::start(composition.scheduler, readiness.clone())];
     if let Some(scheduler) = composition.media_scheduler {
         workers.push(Worker::start(scheduler, readiness));
@@ -45,9 +42,9 @@ pub(crate) fn start_workers(
 pub(crate) async fn start_metrics(
     address: std::net::SocketAddr,
     metrics: metrics_exporter_prometheus::PrometheusHandle,
-    composition: Option<&Composition>,
+    composition: &Composition,
 ) -> Result<crate::http::metrics::MetricsServer, std::io::Error> {
-    let measurement = composition.and_then(|routed| routed.provider_start.clone());
+    let measurement = composition.provider_start.clone();
     crate::http::metrics::MetricsServer::start_with_provider_start(address, metrics, measurement)
         .await
 }
@@ -65,11 +62,8 @@ pub(crate) async fn compose(
     config: &Config,
     state: &mut ManagementState,
     deps: Deps,
-) -> Result<Option<Composition>, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<Composition, Box<dyn std::error::Error + Send + Sync>> {
     config.routing.validate()?;
-    if !config.routing.recovery_enabled {
-        return Ok(None);
-    }
     if config.routing.binding_preparation_enabled
         && !state
             .providers
@@ -190,7 +184,7 @@ pub(crate) async fn compose(
         delivery
     };
     let sync_delivery = delivery.stream_relay_enabled();
-    state.routed_custom_sync_enabled = sync_delivery && config.routing.admission_enabled;
+    state.routed_custom_sync_enabled = sync_delivery;
     let tools = delivery.tool_replies();
     let tool_replies = Arc::new(if deps.partitions.is_some() {
         tools
@@ -254,12 +248,17 @@ pub(crate) async fn compose(
             .with_idle_sweep_max(std::time::Duration::from_secs(1))
             .with_wake(partitions.discovery_wake());
     }
-    let replay_providers = config
+    let replay_providers: std::collections::BTreeSet<_> = config
         .providers
         .iter()
         .filter(|provider| provider.paths.recovery.is_some())
         .map(|provider| provider.slug.as_str().to_owned())
         .collect();
+    // Both record transports persist routed plans. The write path checks storage availability.
+    state.custom_durable_execution_enabled = crate::effective_config::effect(
+        &crate::effective_config::registry::CUSTOM_DURABLE_EXECUTION,
+        !replay_providers.is_empty(),
+    );
     let provider_start = plans.start_measurement.clone();
     let ingress = Arc::new(
         RoutedIngress::new(
@@ -276,18 +275,16 @@ pub(crate) async fn compose(
             config.routing.binding_preparation_enabled,
             config.routing.binding_replacement_bindings.clone(),
         )
-        .with_admissions_enabled(config.routing.admission_enabled)
-        .with_quoted_context(config.routing.quoted_context_enabled)
         .with_sync_delivery(sync_delivery)
         .with_stream_monitor(Some(stream_monitor))
         .with_custom_media_providers(state.custom_existing_agent_media_providers.clone()),
     );
-    Ok(Some(Composition {
+    Ok(Composition {
         ingress,
         tool_replies,
         scheduler,
         media_scheduler,
         replica_routes,
         provider_start,
-    }))
+    })
 }

@@ -13,32 +13,23 @@
 //! Gates that still need a per-environment companion setting, an operator-run
 //! migration or an explicit operator attestation are absent from this list and
 //! stay default-off.
-use super::{routing::CMAEG_ROUTED_RECOVERY_ENABLED, ConfigError};
+use super::ConfigError;
 use std::env::VarError;
 
 pub(crate) const CMAEG_NATIVE_DISCORD_ENABLED: &str = "CMAEG_NATIVE_DISCORD_ENABLED";
 
-/// Routed admission, durable Custom selection, quoted context and the native
-/// Discord runtime are refused without durable routed recovery.
-const RECOVERY: &[&str] = &[CMAEG_ROUTED_RECOVERY_ENABLED];
-/// Native Discord discovery, rich content and forwards are refused without
-/// the native Discord runtime and durable routed recovery.
-const NATIVE_DISCORD: &[&str] = &[CMAEG_NATIVE_DISCORD_ENABLED, CMAEG_ROUTED_RECOVERY_ENABLED];
+/// Discovery, rich content and forwards require the native Discord runtime.
+const NATIVE_DISCORD: &[&str] = &[CMAEG_NATIVE_DISCORD_ENABLED];
 const NONE: &[&str] = &[];
 
 /// Each graduated gate, and the gates that must be on for its unset default
 /// to be on.
 pub(crate) const GRADUATED: &[(&str, &[&str])] = &[
-    ("CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED", RECOVERY),
     ("CMAEG_NATIVE_DISCORD_DISCOVERY_ENABLED", NATIVE_DISCORD),
-    (CMAEG_NATIVE_DISCORD_ENABLED, RECOVERY),
+    (CMAEG_NATIVE_DISCORD_ENABLED, NONE),
     ("CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED", NATIVE_DISCORD),
     ("CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED", NATIVE_DISCORD),
-    ("CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED", NONE),
-    ("CMAEG_NATIVE_LARK_THREAD_START_ENABLED", NONE),
-    ("CMAEG_NATIVE_LARK_WRITES_ENABLED", NONE),
     ("CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED", NONE),
-    ("CMAEG_NATIVE_QUOTED_CONTEXT_ENABLED", RECOVERY),
     ("CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED", NONE),
     ("CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED", NONE),
     (
@@ -69,8 +60,6 @@ pub(crate) const GRADUATED: &[(&str, &[&str])] = &[
     ("CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED", NONE),
     ("CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED", NONE),
     ("CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED", NONE),
-    ("CMAEG_ROUTED_ADMISSION_ENABLED", RECOVERY),
-    (CMAEG_ROUTED_RECOVERY_ENABLED, NONE),
     ("CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED", NONE),
     ("CMAEG_THREAD_CONTRACT_WRITES_ENABLED", NONE),
 ];

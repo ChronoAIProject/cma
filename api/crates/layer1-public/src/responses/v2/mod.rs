@@ -80,7 +80,6 @@ pub struct ResponsesV2State {
     bindings: Option<Arc<layer2_core::sandbox::binding::BindingAccessService>>,
     event_router: Option<Arc<dyn BindingEventRouter>>,
     paged_events: bool,
-    retained_context_lookup: bool,
     control_receipt_lookup: bool,
     read_only_input_receipts: bool,
     durable_recovery_slots: Arc<Semaphore>,
@@ -149,14 +148,6 @@ impl ResponsesV2State {
         self
     }
 
-    /// Enables the single-read retained-context path only for an explicit
-    /// rollout. The legacy path remains the default until its security and
-    /// latency evidence is accepted.
-    pub fn with_retained_context_lookup(mut self, enabled: bool) -> Self {
-        self.retained_context_lookup = enabled;
-        self
-    }
-
     pub fn new(
         agent_page_origin: crate::agent_page::AgentPageOrigin,
         commands: Arc<AgentCommandService>,
@@ -169,7 +160,6 @@ impl ResponsesV2State {
             bindings: None,
             event_router: None,
             paged_events: false,
-            retained_context_lookup: false,
             control_receipt_lookup: false,
             read_only_input_receipts: false,
             // Independent polling costs more than a shared observation.

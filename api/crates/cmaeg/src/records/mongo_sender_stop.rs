@@ -36,6 +36,18 @@ pub struct SenderStopRecordV1 {
 }
 
 impl SenderStopRecords {
+    /// Absence is the only supported downgrade to local barriers. A marker
+    /// read failure, incompatible version or failed open must fail closed.
+    pub async fn open_if_installed(client: &RecordClient) -> Result<Option<Self>, RecordError> {
+        let Some(db) = client.database() else {
+            return Ok(None);
+        };
+        if !marker_installed(&db).await.map_err(failure)? {
+            return Ok(None);
+        }
+        Self::open(client).await.map(Some)
+    }
+
     pub async fn open(client: &RecordClient) -> Result<Self, RecordError> {
         let db = client.database().ok_or_else(|| {
             RecordError::Rejected("sender stop records are unsupported by HTTP storage".into())

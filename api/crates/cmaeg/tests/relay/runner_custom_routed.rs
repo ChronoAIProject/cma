@@ -72,8 +72,6 @@ async fn run(replicas: bool, durable: bool) {
         20_000,
         &relay.base,
         &[
-            ("CMAEG_ROUTED_RECOVERY_ENABLED", "true"),
-            ("CMAEG_ROUTED_ADMISSION_ENABLED", "true"),
             ("CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED", "true"),
             ("CMAEG_CHANNEL_MUTATION_CUSTODY_ENABLED", "true"),
             (

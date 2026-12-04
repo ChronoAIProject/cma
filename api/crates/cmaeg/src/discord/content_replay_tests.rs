@@ -4,7 +4,7 @@ use super::{
     inbox_scan::InboxStore,
     journal_fixture::{definition, Fixture},
     normalization_tests::{channel, raw},
-    Dispatch, InboxLaunch, InboxReader,
+    Dispatch, GatewayError, InboxLaunch, InboxReader,
 };
 use crate::connections::store::index_id;
 use cmaeg_core::{activity::ActivityKind, channel::PartitionKey, seal::ReplyAddress};
@@ -61,6 +61,20 @@ async fn new_snapshots_replay_with_writer_off_and_old_mixed_messages_never_chang
         drop(journal);
         f.api.rich_content = !enabled;
         let journal = f.acquire().await.unwrap();
+        let mut with_quote = Dispatch {
+            name: dispatch.name.clone(),
+            sequence: dispatch.sequence,
+            data: dispatch.data.clone(),
+        };
+        with_quote.data["type"] = 19.into();
+        with_quote.data["message_reference"] =
+            json!({"type":0,"message_id":"600","channel_id":"99"});
+        assert!(matches!(
+            journal
+                .persist_message(&journal.authority, &with_quote)
+                .await,
+            Err(GatewayError::Protocol)
+        ));
         // Same native identity restores custody before today's parsing/gates.
         dispatch.sequence = 200;
         dispatch.data["embeds"] = json!([{}]);

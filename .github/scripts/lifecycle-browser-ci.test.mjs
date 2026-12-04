@@ -7,6 +7,7 @@ const workflow = readFileSync(
   new URL("../workflows/ci-web.yml", import.meta.url),
   "utf8",
 );
+const journeys = readFileSync(new URL("../workflows/ci-web-journeys.yml", import.meta.url), "utf8");
 const suites = [
   {
     name: "Local Artifacts and Settings focus contracts",
@@ -88,7 +89,7 @@ function verify(workflow, config, suite) {
   }
   assert.equal(job.match(/name: "Production build"/g)?.length, 1);
   assert.ok(
-    workflow.includes("../.github/scripts/lifecycle-browser-ci.test.mjs"),
+    journeys.includes("../.github/scripts/lifecycle-browser-ci.test.mjs"),
   );
   const upload = job
     .split(`if: "failure() && steps.${suite.id}.outcome == 'failure'"`)[1]
@@ -237,14 +238,14 @@ function verifyDesktopKeyboard(workflow, config) {
 }
 
 test("Web runs the shell keyboard regressions after the production build", () =>
-  verifyDesktopKeyboard(workflow, desktopConfig));
+  verifyDesktopKeyboard(journeys, desktopConfig));
 test("shell keyboard regressions cannot be omitted or filtered", () => {
   for (const file of keyboardFiles)
     assert.throws(() =>
-      verifyDesktopKeyboard(workflow, desktopConfig.replace(`'${file}'`, "'other.check.ts'")),
+      verifyDesktopKeyboard(journeys, desktopConfig.replace(`'${file}'`, "'other.check.ts'")),
     );
   assert.throws(() =>
-    verifyDesktopKeyboard(workflow.replace(desktopCommand, `${desktopCommand} --grep subset`), desktopConfig),
+    verifyDesktopKeyboard(journeys.replace(desktopCommand, `${desktopCommand} --grep subset`), desktopConfig),
   );
 });
 

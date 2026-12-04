@@ -273,14 +273,7 @@ fn diagnostic_configuration_defaults_off_independently_of_buffered_reads() {
         })
         .unwrap();
         assert_eq!(flags.context_diagnostics, value == Some("true"));
-        assert!(!flags.retained_context_lookup);
     }
-    let flags = FeatureFlags::from_lookup(&mut |key| {
-        Ok((key == "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED").then(|| "true".into()))
-    })
-    .unwrap();
-    assert!(flags.retained_context_lookup);
-    assert!(!flags.context_diagnostics);
     for invalid in ["", "TRUE", "1", "private-invalid-option"] {
         let error = FeatureFlags::from_lookup(&mut |key| {
             Ok((key == "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED").then(|| invalid.into()))

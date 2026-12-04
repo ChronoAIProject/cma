@@ -99,7 +99,7 @@ pub(super) fn sender(f: &Fixture) -> (Sender, Arc<Api>) {
                 .with_transport(api.clone()),
             Arc::new(Store::new(f.server.records.clone(), sender.keys.clone())),
         )
-        .with_native_lark_thread_start(true)
+        .with_native_lark_thread_start_readiness(true)
         .with_native_lark_effects(true)
         .with_interactions(f.store.clone());
     (sender, api)
