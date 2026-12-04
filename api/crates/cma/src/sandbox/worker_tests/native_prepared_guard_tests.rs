@@ -687,9 +687,15 @@ async fn prepared_phase_r() {
                 !reached.is_empty(),
                 "{mode:?} sweep never reached the provider"
             );
+            // A sweep that reclaims a lapsed lease advances the write fence,
+            // so each request carries its own sweep's current fence.
+            let swept = fixture.stored(&id).await;
+            let swept = swept.in_flight_operation().unwrap().op_fence;
             for request in &reached {
                 assert_eq!(request.mode, mode, "{request:?}");
-                assert_eq!(request.rollback.write_fence, fenced.op_fence, "{request:?}");
+                let fence = request.rollback.write_fence;
+                assert_eq!(fence, swept, "{request:?}");
+                assert!((fenced.op_fence..=swept).contains(&fence), "{request:?}");
                 // Withheld returns no finality; Mismatched returns the
                 // deliberately wrong receipt for this exact request.
                 let expected = (mode == PreparedFinality::Mismatched).then_some(false);

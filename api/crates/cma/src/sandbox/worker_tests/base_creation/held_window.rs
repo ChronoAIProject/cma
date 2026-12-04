@@ -1,9 +1,9 @@
 //! Every command an eligible scoped sweep sent, including the sweeps that
 //! found no claim of the original operation, and the facts the held-abort
 //! test asserts over all of them and over the whole held window.
-use super::super::phase_c_log::{Attempt, Operation, Sent};
-use super::PhaseCProbe;
-use mongodb::bson::Document;
+use super::super::phase_c_log::{Attempt, Operation, Sent, WRITE_CONFLICT};
+use super::{FencedNativeFixture, PhaseCProbe, PinnedCreate};
+use mongodb::bson::{doc, Document};
 
 /// One eligible scoped sweep: its outcome, its distinct discovery read and
 /// claim write, the Phase C transactions it ran itself, and its window.
@@ -133,5 +133,50 @@ impl PhaseCProbe {
             sent.len(),
             kills.len()
         );
+    }
+}
+
+impl PhaseCProbe {
+    /// A counted sweep that found the original lease lapsed: its claims of
+    /// the original operation conflicted with the held transaction and none
+    /// committed. It ended no session, started no other transaction,
+    /// touched no roster row and staged no Phase C, nor did any earlier
+    /// sweep of this result. The original operation, fence and deadline
+    /// remain, with the original transaction and its session record.
+    pub(in super::super) async fn assert_lapsed_sweep(
+        &self,
+        fixture: &FencedNativeFixture,
+        create: &PinnedCreate,
+        original: &Attempt,
+        swept: &Sweep,
+    ) {
+        assert_ne!(swept.discovery.0, swept.claim.0, "{swept:?}");
+        assert!(swept.claim.2.starts_with("failed "), "{swept:?}");
+        let conflict = format!("Error code {WRITE_CONFLICT} (WriteConflict)");
+        assert!(swept.outcome.contains(&conflict), "{swept:?}");
+        assert!(swept.kills.is_empty(), "kill without a claim: {swept:?}");
+        assert!(swept.attempts.is_empty(), "fresh Phase C: {swept:?}");
+        assert_eq!(swept.roster, 0, "{swept:?}");
+        // Its other transactions retried the same claim: the window counts
+        // no other transaction and no other commit, and the unchanged fence
+        // below shows that no claim committed.
+        swept.window.assert_quiet(swept);
+        let id = create.sandbox.id.as_str();
+        let rows = fixture.database().collection::<Document>("sandboxes");
+        let row = rows.find_one(doc! {"_id": id}).await.unwrap().unwrap();
+        let lease = row.get_document("op_lease").unwrap();
+        let op = &create.operation;
+        assert_eq!(lease.get_str("op_id").ok(), Some(op.op_id.as_str()));
+        let fence = i64::try_from(op.op_fence).unwrap();
+        assert_eq!(lease.get_i64("op_fence").ok(), Some(fence), "{row:?}");
+        let deadline = Some(op.deadline_at_ms);
+        assert_eq!(lease.get_i64("deadline_at_ms").ok(), deadline, "{row:?}");
+        let phases = fixture.store.sandbox_phases("provisioning");
+        let server = phases.server_time_ms().await.unwrap();
+        let until = lease.get_i64("lease_until_ms").unwrap();
+        assert!(until <= server, "the lease is live: {row:?}");
+        self.assert_transaction_outstanding(original).await;
+        self.assert_session_recorded(fixture, create, original)
+            .await;
     }
 }
