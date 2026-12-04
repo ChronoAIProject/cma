@@ -119,6 +119,24 @@ describe('mcpServerUrlError', () => {
   });
 });
 
+it.each(['keyboard', 'pointer'])(
+  'focuses Add MCP server after %s removal of the only server',
+  async (method) => {
+    const user = userEvent.setup();
+    render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+    await user.click(screen.getByText('Advanced Agent tools and environment'));
+    const add = screen.getByRole('button', { name: 'Add MCP server' });
+    await user.click(add);
+    const remove = screen.getByRole('button', { name: 'Remove server 1' });
+    if (method === 'keyboard') {
+      remove.focus();
+      await user.keyboard('{Enter}');
+    } else await user.click(remove);
+    expect(remove).not.toBeInTheDocument();
+    expect(add).toHaveFocus();
+  },
+);
+
 describe('MCP server URL validation in ChannelEditor', () => {
   it('rejects bare https:// and malformed endpoints across recreated rows, and saves valid HTTPS endpoints', async () => {
     const channel = channelFixture();

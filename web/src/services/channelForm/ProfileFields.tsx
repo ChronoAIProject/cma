@@ -1,5 +1,7 @@
+import { useRef } from 'react';
 import { AdvancedFields } from './AdvancedFields';
 import { Button } from '../../ui/Button';
+import { recoverFocus } from '../../ui/plate';
 import { Choice, NumberField, Section, StringList, TextField } from './Fields';
 import { maxMcpServerUrlBytes, mcpServerUrlError } from './mcpServerUrl';
 import {
@@ -102,6 +104,7 @@ export function ProfileFields({
   const setModel = (key: string, next: unknown) => set('model', { ...model, [key]: next });
   const skills = records(context.skills),
     servers = records(context.mcp_servers);
+  const addServer = useRef<HTMLButtonElement>(null);
   return (
     <>
       <Section
@@ -349,12 +352,13 @@ export function ProfileFields({
                   />
                 ) : null}
                 <Button
-                  onClick={() =>
+                  onClick={() => {
+                    if (servers.length === 1) recoverFocus(addServer.current);
                     set('context', {
                       ...context,
                       mcp_servers: servers.filter((_, i) => i !== index),
-                    })
-                  }
+                    });
+                  }}
                 >
                   Remove server {index + 1}
                 </Button>
@@ -362,6 +366,7 @@ export function ProfileFields({
             );
           })}
           <Button
+            ref={addServer}
             disabled={servers.length >= 8}
             onClick={() =>
               set('context', {
