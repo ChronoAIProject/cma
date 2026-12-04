@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { RelayDiscovery } from '../RelayCapabilities';
+import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
 import {
   fitPartition,
@@ -24,10 +24,14 @@ const unknown: RelayDiscovery = { status: 'failed' };
 const custom = defaultSource('custom');
 const relay = defaultSource('nyxid_relay');
 
-function newChannel() {
+function newChannel(discovery: RelayDiscovery = { status: 'legacy' }) {
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
-  render(<ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />);
+  render(
+    <RelayCapabilitiesContext value={discovery}>
+      <ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />
+    </RelayCapabilitiesContext>,
+  );
   fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
   return fetcher;
 }
@@ -106,6 +110,44 @@ it('defaults a new Custom event channel to a grouping the gateway accepts', asyn
     'true',
   );
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['legacy', legacy],
+  ['extended', extended],
+  ['unknown', unknown],
+] as const)(
+  'resets a disabled grouping when the last Custom producer becomes messaging (%s capabilities)',
+  (_, discovery) => {
+    const fetcher = newChannel(discovery);
+    choose('Group incoming messages by', 'Each conversation');
+    choose('Producer 1 connection type', 'Custom event');
+    choose('Group incoming messages by', 'Each event subject');
+    choose('Producer 1 connection type', 'NyxID messaging connection');
+
+    const grouping = screen.getByRole('button', { name: 'Group incoming messages by' });
+    expect(grouping).toHaveTextContent('Each sender in each conversation');
+    fireEvent.click(grouping);
+    const selected = screen.getByRole('option', { selected: true });
+    expect(selected).toHaveTextContent('Each sender in each conversation');
+    expect(selected).not.toHaveAttribute('aria-disabled', 'true');
+    const unsupported = screen.getByRole('option', { name: /Each event subject/ });
+    expect(unsupported).toHaveAttribute('aria-disabled', 'true');
+    expect(unsupported).not.toHaveAttribute('aria-selected', 'true');
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
+
+it.each([legacy, extended, unknown])('preserves enabled grouping choices (%j)', (discovery) => {
+  for (const [sources, key] of [
+    [[relay], 'conversation'],
+    [[relay], 'fixed'],
+    [[relay, custom], 'event_subject'],
+    [[custom], 'per_event'],
+  ] as const) {
+    const draft = { sources, partition: { version: 1, key } };
+    expect(fitPartition(discovery, draft)).toBe(draft);
+  }
 });
 
 it('does not promise automatic answers once the last reply destination is removed', async () => {
