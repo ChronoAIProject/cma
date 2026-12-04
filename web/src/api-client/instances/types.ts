@@ -10,6 +10,7 @@ import {
   array,
   boolean,
   enumeration,
+  enumerationOrUnknown,
   integer,
   nullable,
   object,
@@ -40,7 +41,7 @@ export const workspaceStatus = enumeration('preparing', 'ready', 'failed', 'remo
 export type WorkspaceStatus = Output<typeof workspaceStatus>;
 export const worktreeStatus = enumeration('creating', 'ready', 'failed', 'removing', 'removed');
 export type WorktreeStatus = Output<typeof worktreeStatus>;
-export const agentStatus = enumeration(
+const agentStatusValues = [
   'starting',
   'ready',
   'working',
@@ -49,7 +50,9 @@ export const agentStatus = enumeration(
   'stopped',
   'deleted',
   'failed',
-);
+] as const;
+export const agentStatus = enumeration(...agentStatusValues);
+export const agentInventoryStatus = enumerationOrUnknown(...agentStatusValues);
 export type AgentStatus = Output<typeof agentStatus>;
 export const failure = object({ class: text, detail: text, remediation: optional(text) });
 export type Failure = Output<typeof failure>;

@@ -1,10 +1,31 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RelayCapabilitiesContext } from '../RelayCapabilities';
 import { ChannelEditor } from '../ChannelEditor';
 import { channelInput, enterChannelField } from './fields.test-support';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([
+  [2, 'Add producer'],
+  [3, 'Remove producer 2'],
+  [4, 'Remove producer 3'],
+] as const)(
+  'moves focus to a surviving control after removing producer %i',
+  async (count, name) => {
+    const user = userEvent.setup();
+    render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+    const add = screen.getByRole('button', { name: 'Add producer' });
+    for (let index = 1; index < count; index++) await user.click(add);
+    const remove = screen.getByRole('button', { name: `Remove producer ${count}` });
+    remove.focus();
+    await user.keyboard('{Enter}');
+
+    expect(remove).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name })).toHaveFocus();
+  },
+);
 
 it('focuses a blank channel name before other required fields and submits a trimmed name', async () => {
   const fetcher = vi.fn().mockResolvedValue(new Response('{}'));

@@ -178,6 +178,7 @@ export function useUsageRead<Value>(
   active: boolean,
   source: object,
   retention?: 'refresh' | 'selection' | 'report-refresh',
+  initialData?: Value,
 ) {
   const visible = useReadVisible(active);
   const memberKey = [...useReadScope('usage', source), 'member', ...key];
@@ -190,6 +191,7 @@ export function useUsageRead<Value>(
       enabled: visible,
       retry: false,
       gcTime: 0,
+      initialData,
       staleTime: retention === 'selection' ? Infinity : 0,
       placeholderData:
         retention === 'report-refresh'

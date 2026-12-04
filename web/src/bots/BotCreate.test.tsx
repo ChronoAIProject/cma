@@ -69,12 +69,14 @@ it('announces a manual connection refresh and settles on the first result', asyn
   });
   await user.type(screen.getByLabelText('Consumer name'), 'Research bot');
   await chooseOption(user, 'Event Gateway connection', 'Research channel');
+  const picker = screen.getByRole('button', { name: 'Event Gateway connection' });
   const refresh = screen.getByRole('button', { name: 'Refresh Event Gateway connections' });
   const next = screen.getByRole('button', { name: 'Continue' });
   expect(next).toBeEnabled();
 
   await user.click(refresh);
   expect(await screen.findByText('Refreshing Event Gateway connections…')).toHaveRole('status');
+  expect(picker).toBeDisabled();
   expect(next).toBeDisabled();
   expect(refresh).toHaveFocus();
   await user.keyboard('{Enter}');
@@ -86,6 +88,8 @@ it('announces a manual connection refresh and settles on the first result', asyn
     'Connection list unavailable. Try again.',
   );
   expect(refresh).not.toHaveAttribute('aria-disabled', 'true');
+  expect(picker).toBeDisabled();
+  expect(connections).toHaveBeenCalledTimes(2);
   expect(next).toBeDisabled();
 
   await user.keyboard('{Enter}');
@@ -93,6 +97,7 @@ it('announces a manual connection refresh and settles on the first result', asyn
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   await act(async () => recovered.resolve(ready));
   expect(await screen.findByText('Event Gateway connections refreshed.')).toBeInTheDocument();
+  expect(picker).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Event Gateway connection' })).toHaveTextContent(
     'Research channel',
   );

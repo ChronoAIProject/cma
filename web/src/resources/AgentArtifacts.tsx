@@ -107,7 +107,9 @@ export function AgentArtifacts({
       {current.state.status === 'loading' ? (
         <AsyncStatus kind="loading" message="Loading approved artifacts" />
       ) : current.state.status === 'error' ? (
-        <AsyncStatus kind="error" message={current.state.message} />
+        <AsyncStatus as="p" live="assertive">
+          {current.state.message}
+        </AsyncStatus>
       ) : (
         <>
           {current.state.value.items.length === 0 ? (

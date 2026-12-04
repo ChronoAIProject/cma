@@ -201,6 +201,12 @@
 .sign-in-landing__open {
   margin-top: auto;
 }
+@media (forced-colors: active) {
+  .sign-in-landing .sign-in-landing__open:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
 @media (max-width: 900px) {
   .sign-in-landing__hero {
     grid-template-columns: 1fr;

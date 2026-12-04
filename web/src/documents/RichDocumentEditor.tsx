@@ -122,13 +122,9 @@ export default function RichDocumentEditor({
       bold: context.editor?.isActive('bold') ?? false,
       italic: context.editor?.isActive('italic') ?? false,
       underline: context.editor?.isActive('underline') ?? false,
-      heading: context.editor?.isActive('heading', { level: 1 })
-        ? 'h1'
-        : context.editor?.isActive('heading', { level: 2 })
-          ? 'h2'
-          : context.editor?.isActive('heading', { level: 3 })
-            ? 'h3'
-            : 'paragraph',
+      heading: context.editor?.isActive('heading')
+        ? `h${context.editor.getAttributes('heading').level}`
+        : 'paragraph',
       font: String(context.editor?.getAttributes('documentFont').family ?? 'sans'),
       table: context.editor?.isActive('table') ?? false,
       undo: context.editor?.can().undo() ?? false,
@@ -227,13 +223,16 @@ export default function RichDocumentEditor({
                 { value: 'h1', label: 'Heading 1' },
                 { value: 'h2', label: 'Heading 2' },
                 { value: 'h3', label: 'Heading 3' },
+                { value: 'h4', label: 'Heading 4' },
+                { value: 'h5', label: 'Heading 5' },
+                { value: 'h6', label: 'Heading 6' },
               ]}
               onChange={(value) =>
                 editor &&
                 (value === 'paragraph'
                   ? focusEditor(editor).setParagraph().run()
                   : focusEditor(editor)
-                      .setHeading({ level: Number(value.slice(1)) as 1 | 2 | 3 })
+                      .setHeading({ level: Number(value.slice(1)) as 1 | 2 | 3 | 4 | 5 | 6 })
                       .run())
               }
             />

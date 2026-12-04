@@ -220,21 +220,37 @@ export function EventGatewayDocs({
   useDocumentTitle('Event Gateway Protocol');
   const article = useRef<HTMLElement>(null);
   useEffect(() => {
+    const scrollToFragment = () => {
+      const fragment = window.location.hash.slice(1);
+      if (!fragment) return;
+      let id: string;
+      try {
+        id = decodeURIComponent(fragment);
+      } catch (error) {
+        if (error instanceof URIError) return;
+        throw error;
+      }
+      const target = document.getElementById(id);
+      if (target && article.current?.contains(target)) target.scrollIntoView?.({ block: 'start' });
+    };
+    let pending: number | undefined;
+    const scheduleScroll = () => {
+      // History traversal restores persisted scroll after popstate dispatch.
+      window.clearTimeout(pending);
+      pending = window.setTimeout(scrollToFragment, 0);
+    };
     // The browser can look for the fragment before the lazy Markdown mounts.
-    const fragment = window.location.hash.slice(1);
-    if (!fragment) return;
-    let id: string;
-    try {
-      id = decodeURIComponent(fragment);
-    } catch (error) {
-      if (error instanceof URIError) return;
-      throw error;
-    }
-    const target = document.getElementById(id);
-    if (target && article.current?.contains(target)) target.scrollIntoView?.({ block: 'start' });
+    scrollToFragment();
+    window.addEventListener('hashchange', scheduleScroll);
+    window.addEventListener('popstate', scheduleScroll);
+    return () => {
+      window.clearTimeout(pending);
+      window.removeEventListener('hashchange', scheduleScroll);
+      window.removeEventListener('popstate', scheduleScroll);
+    };
   }, []);
   return (
-    <div className="gateway-docs">
+    <div className="gateway-docs" data-print-document>
       <div className="gateway-docs__header">
         <PageHeader
           breadcrumb={[

@@ -20,11 +20,12 @@ import {
 import { ConnectionIntentRecovery } from './intentRecovery';
 import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
 import { rememberSameTabReturn } from './sameTabReturn';
-import type { WizardProps } from './ConnectionWizard';
+import { POLL_MS, type useConnectionRetry } from './connectionRetry';
+import type { WizardProps } from './ConnectionWizard.types';
 import './Connections.css';
-const POLL_MS = 2000;
 
 export function ConnectionWizardSequence({
+  retryFloor,
   target,
   onReady,
   onCancel,
@@ -42,6 +43,7 @@ export function ConnectionWizardSequence({
   readonly onRetry: () => void;
   readonly onRecoverySelected: () => void;
   readonly read: ReturnType<typeof useConnectionWizardRead>['read'];
+  readonly retryFloor: ReturnType<typeof useConnectionRetry>;
 }) {
   const key = JSON.stringify(target);
   const check = useEffectEvent((active: Parameters<ConnectionClient['check']>[1]) =>
@@ -205,6 +207,10 @@ export function ConnectionWizardSequence({
     let saved = savedConnection(key, recoveryEnabled);
     const poll = async () => {
       if (stopped || completed.current) return;
+      if (retryFloor.remaining() > 0) {
+        timer = setTimeout(() => void poll(), retryFloor.remaining());
+        return;
+      }
       if (recovery.current !== null) {
         timer = setTimeout(() => void poll(), POLL_MS);
         return;
@@ -336,13 +342,14 @@ export function ConnectionWizardSequence({
         }
         if (recoveryEnabled) setReport(undefined);
         failures += 1;
+        retryFloor.record(cause);
         setError(
           cause instanceof Error
             ? cause.message
             : 'The connection could not be verified. Please try again.',
         );
       }
-      if (!stopped) timer = setTimeout(() => void poll(), Math.min(POLL_MS * 2 ** failures, 15000));
+      if (!stopped) timer = setTimeout(() => void poll(), retryFloor.delay(failures));
     };
     void poll();
     return () => {
@@ -363,7 +370,7 @@ export function ConnectionWizardSequence({
     };
     // The serialized target makes this lifecycle independent of parent renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, client, forceSubscription, expectedOwner, repositoryRecovery]);
+  }, [key, client, forceSubscription, expectedOwner, repositoryRecovery, retryFloor]);
   const connect = () => {
     if (busy || starting.current || recovery.current !== null || report === undefined) return;
     cancelled.current = false;
@@ -453,6 +460,7 @@ export function ConnectionWizardSequence({
   return (
     <ConnectionWizardContent
       {...{
+        retryFloor,
         report,
         handoff,
         running,

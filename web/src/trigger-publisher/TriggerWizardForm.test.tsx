@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type TriggerDocument } from '@cma/client';
@@ -8,6 +8,8 @@ import {
   releaseNavigationGuard,
 } from '../routing/navigationGuard';
 import { clearPersistedOnSignOut } from '../state/persisted';
+import { readTriggerCreate } from '../state/triggerCreateRecovery';
+import { deferred } from '../data/testing/deferred.test-support';
 import { triggerContent } from '../api-client/trigger-authoring/types';
 import { TriggerPublisherPage } from './TriggerPublisherPage';
 import { draft, publisherFixture } from './fixtures';
@@ -107,42 +109,58 @@ it('releases the saved Trigger’s guard while other drafts still require confir
   expect(needsNavigationConfirmation(unrelatedDestination)).toBe(true);
 });
 
-it('reuses the original create request after reloading an unconfirmed draft', async () => {
-  const fixture = publisherFixture();
-  const create = vi.spyOn(fixture.client.triggers, 'create');
-  const committed = new Map<string, TriggerDocument>();
-  create.mockImplementation(async ({ content }, { idempotencyKey }) => {
-    const stored = committed.get(idempotencyKey);
-    if (stored) return stored;
-    const document = { ...draft, draft: triggerContent(content) };
-    committed.set(idempotencyKey, document);
-    throw new TypeError('Response lost after creation');
-  });
-  const actor = userEvent.setup();
-  const page = () => (
-    <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />
-  );
-  const first = render(page());
-  await actor.type(await screen.findByRole('textbox', { name: 'Model' }), 'example-model{Enter}');
-  await actor.click(screen.getByRole('button', { name: 'Next' }));
-  await actor.type(screen.getByRole('textbox', { name: 'title' }), 'Recover draft');
-  await actor.click(screen.getByRole('button', { name: 'Save draft' }));
-  await screen.findByRole('button', { name: 'Retry original request' });
-  first.unmount();
+it.each(['lost response', 'pending response'])(
+  'reuses the original create request after reloading an unconfirmed draft with a %s',
+  async (interruption) => {
+    const fixture = publisherFixture();
+    const create = vi.spyOn(fixture.client.triggers, 'create');
+    const committed = new Map<string, TriggerDocument>();
+    const pending = deferred<TriggerDocument>();
+    create.mockImplementation(async ({ content }, { idempotencyKey }) => {
+      const stored = committed.get(idempotencyKey);
+      if (stored) return stored;
+      const document = { ...draft, draft: triggerContent(content) };
+      committed.set(idempotencyKey, document);
+      if (interruption === 'pending response') return pending.promise;
+      throw new TypeError('Response lost after creation');
+    });
+    const actor = userEvent.setup();
+    const page = () => (
+      <TriggerPublisherPage owner="fixture-owner" client={fixture.client} onNavigate={vi.fn()} />
+    );
+    const first = render(page());
+    await actor.type(await screen.findByRole('textbox', { name: 'Model' }), 'example-model{Enter}');
+    await actor.click(screen.getByRole('button', { name: 'Next' }));
+    await actor.type(screen.getByRole('textbox', { name: 'title' }), 'Recover draft');
+    await actor.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    if (interruption === 'lost response')
+      await screen.findByRole('button', { name: 'Retry original request' });
+    const retained = readTriggerCreate('fixture-owner');
+    expect(`${retained?.key}:draft`).toBe(create.mock.calls[0]?.[1].idempotencyKey);
+    expect(retained?.plan.content).toEqual(create.mock.calls[0]?.[0].content);
+    first.unmount();
 
-  render(page());
-  const retry = await screen.findByRole('button', { name: 'Retry original request' });
-  expect(create).toHaveBeenCalledOnce();
-  expect(screen.getByRole('textbox', { name: 'title' })).toHaveValue('Recover draft');
-  expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
-  await actor.click(retry);
-  await screen.findByText('Draft version 1 saved');
-  expect(create).toHaveBeenCalledTimes(2);
-  const [original, replay] = create.mock.calls;
-  expect(JSON.stringify(replay?.[0])).toBe(JSON.stringify(original?.[0]));
-  expect(replay?.[1].idempotencyKey).toBe(original?.[1].idempotencyKey);
-  expect(committed.size).toBe(1);
-});
+    render(page());
+    const retry = await screen.findByRole('button', { name: 'Retry original request' });
+    expect(create).toHaveBeenCalledOnce();
+    expect(screen.getByRole('textbox', { name: 'title' })).toHaveValue('Recover draft');
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+    await actor.click(retry);
+    await screen.findByText('Draft version 1 saved');
+    expect(create).toHaveBeenCalledTimes(2);
+    const [original, replay] = create.mock.calls;
+    expect(JSON.stringify(replay?.[0])).toBe(JSON.stringify(original?.[0]));
+    expect(replay?.[1].idempotencyKey).toBe(original?.[1].idempotencyKey);
+    expect(committed.size).toBe(1);
+    expect(readTriggerCreate('fixture-owner')).toBeUndefined();
+    if (interruption === 'pending response') {
+      await act(async () => pending.resolve([...committed.values()][0]!));
+      expect(readTriggerCreate('fixture-owner')).toBeUndefined();
+      expect(create).toHaveBeenCalledTimes(2);
+    }
+  },
+);
 
 it('keeps the draft editable when a create is refused and permits a new request', async () => {
   const fixture = publisherFixture();
@@ -159,6 +177,7 @@ it('keeps the draft editable when a create is refused and permits a new request'
   const save = screen.getByRole('button', { name: 'Save draft' });
   await actor.click(save);
   await screen.findByText('Creation refused');
+  expect(readTriggerCreate('fixture-owner')).toBeUndefined();
   expect(title).toBeEnabled();
   await actor.clear(title);
   await actor.type(title, 'Second submission');
@@ -168,6 +187,7 @@ it('keeps the draft editable when a create is refused and permits a new request'
   expect(create).toHaveBeenCalledTimes(2);
   const [original, next] = create.mock.calls;
   expect(original?.[1].idempotencyKey).not.toBe(next?.[1].idempotencyKey);
+  expect(readTriggerCreate('fixture-owner')).toBeUndefined();
 });
 
 it('blocks creation when tab storage cannot retain the request', async () => {

@@ -75,6 +75,12 @@ export function parseRoute(pathname: string): AppRoute {
     return { kind: 'not_found', pathname };
   }
 
+  // The documented compatibility entry redirects to /console. Accept both
+  // paths when the Web app serves that destination.
+  if (pathname === '/console' || pathname === '/event-gateway/legacy-console') {
+    return { kind: 'event_gateway' };
+  }
+
   const raw = pathname.slice(1).split('/');
   const segments = raw.map(decodeSegment);
   if (segments.some((pathSegment) => pathSegment === null)) {
@@ -270,6 +276,8 @@ function currentRoute(): RouteState {
     parsed.kind === 'inventory' && status !== undefined ? { ...parsed, status } : parsed;
   const usageAppearanceNotice = path === '/settings' || path === '/settings/general';
   if (
+    path === '/console' ||
+    path === '/event-gateway/legacy-console' ||
     path === '/developer' ||
     path === '/settings' ||
     (path.startsWith('/settings/') && route.kind === 'usage')

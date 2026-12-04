@@ -3,6 +3,7 @@ import type { EditorEvents } from '@tiptap/core';
 import type { Transaction } from '@tiptap/pm/state';
 import { useEditorState, type Editor } from '@tiptap/react';
 import { focusElement } from '../ui/focus/focusElement';
+import { revealDetailsAncestors } from './DocumentDetails';
 
 function usePreserveHeadingFocus(editor: Editor | null) {
   useEffect(() => {
@@ -68,7 +69,7 @@ export function DocumentOutline({
         items.push({
           position,
           level: Number(node.attrs.level),
-          text: node.textContent || 'Untitled heading',
+          text: node.textContent.trim() || 'Untitled heading',
         });
     });
     return items;
@@ -84,7 +85,9 @@ export function DocumentOutline({
                 type="button"
                 title={heading.text}
                 onClick={() => {
-                  const node = editor?.view.nodeDOM(heading.position);
+                  if (!editor) return;
+                  revealDetailsAncestors(editor, heading.position);
+                  const node = editor.view.nodeDOM(heading.position);
                   if (!(node instanceof HTMLElement)) return;
                   focusElement(node, { preventScroll: true });
                   node.scrollIntoView({

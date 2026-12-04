@@ -98,7 +98,7 @@ pub(super) async fn request(
     )
 }
 
-fn assert_transient(response: (StatusCode, HeaderMap, Value), delay: u64) {
+pub(super) fn assert_transient(response: (StatusCode, HeaderMap, Value), delay: u64) {
     let (status, headers, body) = response;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(headers[header::CONTENT_TYPE], "application/problem+json");
@@ -168,62 +168,71 @@ async fn protected_reads_preserve_classified_timeouts_and_upstream_outages_then_
 #[tokio::test]
 async fn malformed_partial_and_unknown_failures_never_gain_retry_permission() {
     for cookie in [false, true] {
-        for fault in [
-            "malformed",
-            "partial",
-            "body_timeout",
-            "unknown_status",
-            "store",
-        ] {
-            if fault == "store" && !cookie {
-                continue;
-            }
-            let mut fixture = Fixture::new().await;
-            Arc::get_mut(&mut fixture.auth).unwrap().set_fixture_http(
-                reqwest::Client::builder()
-                    .timeout(Duration::from_millis(200))
-                    .build()
-                    .unwrap(),
-            );
-            fixture.seed().await;
-            fixture.auth.metadata().await.unwrap();
-            let credentials = credentials(&fixture, cookie).await;
-            let calls = Arc::new(AtomicUsize::new(0));
-            let app = application(fixture.auth.clone(), calls.clone());
-            {
-                let mut reply = fixture.control.userinfo.write().await;
-                match fault {
-                    "malformed" => reply.body = "{".into(),
-                    "partial" => {
-                        reply
-                            .headers
-                            .insert(header::CONTENT_RANGE, "bytes 0-1/10".parse().unwrap());
-                    }
-                    "body_timeout" => {
-                        reply.body = "{".into();
-                        reply.stream_tail = Some((Duration::from_secs(1), Ok("}".into())));
-                    }
-                    "unknown_status" => reply.status = StatusCode::INTERNAL_SERVER_ERROR,
-                    _ => fixture.store.set_unavailable(true),
-                }
-            }
-            for path in READS {
-                use super::protected_outage_counts::{dispatches, measured};
-                let ((status, headers, body), metrics) =
-                    measured(request(&app, &credentials, Method::GET, path)).await;
-                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{fault} {path}");
-                assert_eq!(body["code"], "store_failed");
-                assert_eq!(body["retryable"], false);
-                assert!(!headers.contains_key(header::RETRY_AFTER));
-                let attempted = dispatches(&metrics);
-                assert!(
-                    attempted <= 2,
-                    "cookie={cookie} fault={fault} path={path} dispatches={attempted}\n{metrics}"
-                );
-                assert_eq!(attempted, if fault == "store" { 0 } else { 2 });
-                assert_eq!(calls.load(Ordering::SeqCst), 0);
-            }
+        for fault in ["malformed", "partial", "unknown_status", "store"] {
+            protected_failure(cookie, fault).await;
         }
+    }
+}
+
+#[tokio::test]
+async fn incomplete_body_timeout_is_retryable_without_inline_repetition() {
+    for cookie in [false, true] {
+        protected_failure(cookie, "body_timeout").await;
+    }
+}
+
+async fn protected_failure(cookie: bool, fault: &str) {
+    if fault == "store" && !cookie {
+        return;
+    }
+    let mut fixture = Fixture::new().await;
+    Arc::get_mut(&mut fixture.auth).unwrap().set_fixture_http(
+        reqwest::Client::builder()
+            .timeout(Duration::from_millis(200))
+            .build()
+            .unwrap(),
+    );
+    fixture.seed().await;
+    fixture.auth.metadata().await.unwrap();
+    let credentials = credentials(&fixture, cookie).await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = application(fixture.auth.clone(), calls.clone());
+    {
+        let mut reply = fixture.control.userinfo.write().await;
+        match fault {
+            "malformed" => reply.body = "{".into(),
+            "partial" => {
+                reply
+                    .headers
+                    .insert(header::CONTENT_RANGE, "bytes 0-1/10".parse().unwrap());
+            }
+            "body_timeout" => {
+                reply.body = "{".into();
+                reply.stream_tail = Some((Duration::from_secs(1), Ok("}".into())));
+            }
+            "unknown_status" => reply.status = StatusCode::INTERNAL_SERVER_ERROR,
+            _ => fixture.store.set_unavailable(true),
+        }
+    }
+    for path in READS {
+        use super::protected_outage_counts::{dispatches, measured};
+        let ((status, headers, body), metrics) =
+            measured(request(&app, &credentials, Method::GET, path)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{fault} {path}");
+        if fault == "body_timeout" {
+            assert_transient((status, headers, body), 3);
+        } else {
+            assert_eq!(body["code"], "store_failed");
+            assert_eq!(body["retryable"], false);
+            assert!(!headers.contains_key(header::RETRY_AFTER));
+        }
+        let attempted = dispatches(&metrics);
+        assert!(
+            attempted <= 2,
+            "cookie={cookie} fault={fault} path={path} dispatches={attempted}\n{metrics}"
+        );
+        assert_eq!(attempted, if fault == "store" { 0 } else { 2 });
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 }
 
@@ -291,10 +300,7 @@ async fn two_replicas_reject_outages_and_revocation_without_reusing_prior_succes
         for app in &apps {
             assert_transient(request(app, &credentials, Method::GET, WORKSPACE).await, 3);
             for method in [Method::POST, Method::PATCH, Method::DELETE] {
-                let (status, _, body) = request(app, &credentials, method, SANDBOX).await;
-                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-                assert_eq!(body["code"], "store_failed");
-                assert_eq!(body["retryable"], false);
+                assert_transient(request(app, &credentials, method, SANDBOX).await, 3);
             }
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);

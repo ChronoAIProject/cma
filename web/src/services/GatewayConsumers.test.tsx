@@ -165,17 +165,25 @@ it('announces a repeated read failure only when the retry settles', async () => 
     )
     .mockResolvedValueOnce({ items: [], next_after: null });
   render(<GatewayConsumers viewer="owner" client={botClient({ list })} onNavigate={vi.fn()} />);
-  const channel = () =>
-    within(document.querySelector<HTMLElement>('[data-live-announcer] [aria-live="assertive"]')!);
-  const original = await channel().findByText(message, { exact: true });
+  const announcements = () =>
+    Array.from(
+      document.querySelectorAll(
+        '[role="alert"], [data-live-announcer] [aria-live="assertive"] > *',
+      ),
+    ).filter((element) => element.textContent === message);
+  await waitFor(() => expect(announcements()).toHaveLength(1));
+  const original = screen.getByRole('alert').firstElementChild;
   const retry = screen.getByRole('button', { name: 'Try again' });
   await userEvent.click(retry);
   expect(retry).toHaveFocus();
-  expect(channel().getByText(message, { exact: true })).toBe(original);
+  expect(announcements()).toHaveLength(1);
+  expect(screen.getByRole('alert').firstElementChild).toBe(original);
   await act(async () => rejectRetry(new Error(message)));
-  await waitFor(() => expect(channel().getAllByText(message, { exact: true })).toHaveLength(2));
+  await waitFor(() => expect(screen.getByRole('alert').firstElementChild).not.toBe(original));
+  expect(announcements()).toHaveLength(1);
   expect(retry).toHaveFocus();
   await userEvent.keyboard('{Enter}');
   const consumers = within(screen.getByRole('region', { name: 'Consumers' }));
   expect(await consumers.findByText('No consumers yet.')).toBeVisible();
+  expect(announcements()).toHaveLength(0);
 });

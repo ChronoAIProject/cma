@@ -61,6 +61,7 @@ export function AdmissionFields({
   const discovery = useRelayCapabilities();
   const admission = object(value);
   const allowedSenders = strings(admission.sender_ids);
+  const senders = object(admission.senders);
   return (
     <Section
       title={label}
@@ -99,7 +100,7 @@ export function AdmissionFields({
                         : 'mention',
                 }
               : type === 'allowlist'
-                ? { type, sender_ids: [] }
+                ? { type, sender_ids: senders.type === 'allowlist' ? strings(senders.ids) : [] }
                 : { type },
           )
         }
