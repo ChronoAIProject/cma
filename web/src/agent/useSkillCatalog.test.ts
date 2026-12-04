@@ -1,6 +1,8 @@
+import { createElement, type ReactNode } from 'react';
 import { ApiError, ProtocolError } from '@cma/client';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { QueryIdentityReady } from '../data/queryIdentity';
 import type { SkillCatalogClient, SkillCatalogEntry } from '../profiles/client';
 import { useSkillCatalog } from './useSkillCatalog';
 
@@ -169,4 +171,38 @@ it.each([401, 403])('does not retry or search around a %s refusal', async (statu
   expect(result.current.phase).toBe('failed');
   expect(result.current.searchEnabled).toBe(false);
   expect(source.searchSkills).toHaveBeenCalledTimes(1);
+});
+
+it('keeps loaded skill pages when focus renews the same session', async () => {
+  let ready = true;
+  function Wrapper({ children }: { children: ReactNode }) {
+    return createElement(QueryIdentityReady, { value: ready }, children);
+  }
+  const source = {
+    searchSkills: vi
+      .fn()
+      .mockResolvedValueOnce({
+        items: [{ id: 'first', name: 'First', versions: ['1'] }],
+        next: 'two',
+      })
+      .mockResolvedValue({ items: [{ id: 'second', name: 'Second', versions: ['1'] }] }),
+  };
+  const view = renderHook(() => useSkillCatalog(source, true, 'agent', 'alice'), {
+    wrapper: Wrapper,
+  });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  act(() => view.result.current.more());
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  expect(view.result.current.seen).toEqual(['two']);
+
+  ready = false;
+  view.rerender();
+  ready = true;
+  view.rerender();
+  await act(() => vi.advanceTimersByTimeAsync(200));
+
+  expect(source.searchSkills).toHaveBeenCalledTimes(2);
+  expect(view.result.current.seen).toEqual(['two']);
+  expect(view.result.current.entries.map(({ id }) => id)).toEqual(['first', 'second']);
 });

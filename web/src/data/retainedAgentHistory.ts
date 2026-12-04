@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   raceWithAbortSignal,
@@ -74,15 +74,19 @@ export function useRetainedHistory(
 ): RetainedAgentRead {
   const queryClient = useQueryClient(useResourceQueryClient());
   const observer = useId();
-  const { epoch, signal } = useQuerySession();
+  const { epoch, ready, signal: sessionSignal, subject } = useQuerySession();
   const { viewerId, authEpoch, agentId, worktreeId, workspaceId, sandboxId } =
     presentation?.identity ?? {};
+  const enabled =
+    presentation !== undefined &&
+    ready &&
+    (subject === undefined || (viewerId === subject && authEpoch === epoch));
   const queryKey = useMemo(
     () =>
       authorityQueryKey(
-        viewerId,
+        enabled ? viewerId : undefined,
         epoch,
-        signal,
+        sessionSignal,
         client,
         'retained-agent-history',
         observer,
@@ -95,9 +99,10 @@ export function useRetainedHistory(
     [
       observer,
       client,
+      enabled,
       viewerId,
       epoch,
-      signal,
+      sessionSignal,
       authEpoch,
       agentId,
       worktreeId,
@@ -116,53 +121,60 @@ export function useRetainedHistory(
   const query = useQuery(
     {
       queryKey,
-      enabled: presentation !== undefined,
+      enabled,
       gcTime: 0,
       retry: false,
       networkMode: 'always',
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
-      queryFn: async ({ signal }): Promise<Result> => {
-        if (
-          !viewerId ||
-          authEpoch === undefined ||
-          !agentId ||
-          !worktreeId ||
-          !workspaceId ||
-          !sandboxId
-        )
-          throw new Error('The retained conversation requires confirmed Agent identity.');
-        try {
-          return await withOperationDeadline(timeout, { signal }, async (requestSignal) => {
+      queryFn: enabled
+        ? async ({ signal }): Promise<Result> => {
+            if (
+              !viewerId ||
+              authEpoch === undefined ||
+              !agentId ||
+              !worktreeId ||
+              !workspaceId ||
+              !sandboxId
+            )
+              throw new Error('The retained conversation requires confirmed Agent identity.');
+            const authority = sessionSignal ? AbortSignal.any([signal, sessionSignal]) : signal;
             try {
-              const conversation = await loadRetainedHistory(
-                client,
-                { viewerId, authEpoch, agentId, worktreeId, workspaceId, sandboxId },
-                requestSignal,
+              return await withOperationDeadline(
+                timeout,
+                { signal: authority },
+                async (requestSignal) => {
+                  try {
+                    const conversation = await loadRetainedHistory(
+                      client,
+                      { viewerId, authEpoch, agentId, worktreeId, workspaceId, sandboxId },
+                      requestSignal,
+                    );
+                    return { status: 'ready', conversation };
+                  } catch (error) {
+                    requestSignal.throwIfAborted();
+                    return retainedError(error);
+                  }
+                },
               );
-              return { status: 'ready', conversation };
             } catch (error) {
-              requestSignal.throwIfAborted();
-              return retainedError(error);
+              if (error instanceof TimeoutError)
+                return retainedError(error, 'The retained conversation read timed out.');
+              throw error;
             }
-          });
-        } catch (error) {
-          if (error instanceof TimeoutError)
-            return retainedError(error, 'The retained conversation read timed out.');
-          throw error;
-        }
-      },
+          }
+        : skipToken,
     },
     queryClient,
   );
 
   const retry = () => {
+    if (!enabled || sessionSignal?.aborted || activeKey.current !== queryKey) return;
     const data = queryClient.getQueryData<Result>(queryKey);
-    if (activeKey.current !== queryKey || data?.status !== 'error' || Date.now() < data.retryAt)
-      return;
+    if (data?.status !== 'error' || Date.now() < data.retryAt) return;
     void query.refetch({ cancelRefetch: false });
   };
-  if (!presentation) return { status: 'unconfirmed', retry };
+  if (!enabled) return { status: 'unconfirmed', retry };
   return {
     ...(query.isFetching
       ? { status: 'loading' as const }
