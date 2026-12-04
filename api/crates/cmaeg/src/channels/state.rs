@@ -23,7 +23,6 @@ pub struct ManagementState {
     pub(crate) effective_config: Arc<cma_effective_config::StartupSnapshotCell>,
     pub managed_telegram_setup_enabled: bool,
     pub github: Arc<OnceLock<Arc<crate::github::Gateway>>>,
-    pub native_lark_writes_enabled: bool,
     pub native_lark_admission_enabled: bool,
     pub native_lark: Option<Arc<crate::native_lark::Client>>,
     pub activity: Arc<crate::activity::ActivityStore>,
@@ -133,7 +132,6 @@ impl ManagementState {
     pub(crate) fn write_flags(&self) -> super::write_gate::WriteFlags {
         super::write_gate::WriteFlags {
             durable_custom_execution: self.custom_durable_execution_enabled,
-            native_lark: self.native_lark_writes_enabled,
             native_whatsapp_message_events: self.native_whatsapp_message_events_enabled
                 && self.native_whatsapp_admission_enabled,
             native_whatsapp_forms: self.native_whatsapp_forms_enabled
@@ -237,7 +235,6 @@ impl ManagementState {
             custom_existing_agent_media_providers: BTreeSet::new(),
             profile_revisions_enabled: false,
             relay_raw_verification_writes_enabled: false,
-            native_lark_writes_enabled: false,
             native_lark_admission_enabled: false,
             native_lark: None,
             native_whatsapp_message_events_enabled: false,

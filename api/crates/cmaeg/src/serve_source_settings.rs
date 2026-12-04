@@ -6,14 +6,11 @@ use crate::{
 };
 use std::sync::Arc;
 
-pub(super) fn lark_issuance(config: &Config, state: &ManagementState) -> (bool, bool) {
+pub(super) fn lark_issuance(state: &ManagementState) -> (bool, bool) {
     let admitted = state.native_lark_admission_enabled;
     (
         effect(&registry::LARK_CONTROLS, admitted),
-        effect(
-            &registry::LARK_THREAD_START,
-            admitted && config.native_lark_thread_start_enabled,
-        ),
+        effect(&registry::LARK_THREAD_START, admitted),
     )
 }
 
@@ -59,7 +56,6 @@ pub(super) async fn configure(
     state.thread_contract_writes_enabled = config.thread_contract_writes_enabled;
     state.relay_raw_verification_writes_enabled = config.relay_raw_verification_writes_enabled;
     state.managed_telegram_setup_enabled = config.managed_telegram_setup_enabled;
-    state.native_lark_writes_enabled = config.native_lark_writes_enabled;
     state.native_lark_admission_enabled = true;
     state.native_lark = Some(std::sync::Arc::new(
         crate::native_lark::Client::production()?
@@ -125,20 +121,14 @@ impl crate::delivery::relay_client::RelayClient {
             )
     }
 
-    pub(super) fn with_native_lark_config(
-        self,
-        config: &Config,
-        controls: bool,
-        thread_start: bool,
-    ) -> Self {
-        self.with_native_lark_outbound_media(config.native_lark_outbound_media_enabled)
-            .with_native_lark_sticker_replies(true)
+    pub(super) fn with_native_lark_config(self, controls: bool, thread_start: bool) -> Self {
+        self.with_native_lark_sticker_replies(true)
             .with_native_lark_effects(true)
             .with_native_lark_controls(controls, true)
             .with_native_lark_media_controls(true)
             .with_native_lark_multi_image_controls(true)
             .with_native_lark_media_card_replacements(true)
-            .with_native_lark_thread_start(thread_start)
+            .with_native_lark_thread_start_readiness(thread_start)
     }
 
     pub(super) fn with_native_whatsapp_config(self, config: &Config) -> Self {

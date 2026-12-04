@@ -238,7 +238,7 @@ pub(super) fn project(
     let mut capabilities = Capabilities {
         structured_replies: None,
         reply_with_received_sticker: None,
-        native_thread_start: (state.native_lark_thread_start_enabled
+        native_thread_start: (state.native_lark_thread_start_ready
             && activity_verified
             && crate::native_lark::thread_start::eligible(channel, event, &activity))
         .then_some(true),

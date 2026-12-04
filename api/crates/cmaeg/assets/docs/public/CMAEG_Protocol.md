@@ -425,9 +425,6 @@ before. The graduated gates are:
 - `CMAEG_NATIVE_DISCORD_ENABLED`
 - `CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED`
 - `CMAEG_NATIVE_DISCORD_RICH_CONTENT_ENABLED`
-- `CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED`
-- `CMAEG_NATIVE_LARK_THREAD_START_ENABLED`
-- `CMAEG_NATIVE_LARK_WRITES_ENABLED`
 - `CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED`
 - `CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED`
@@ -4535,9 +4532,8 @@ their meanings. New presentations grant no media-edit/control/album authority.
 `OutboundMessage.native_attachments` is an optional array, omitted when empty.
 It is independent of legacy `blocks` attachment records, which retain their
 link-text rendering. A caller must discover `context.capabilities.native_media`
-before using native attachments. The separate `native_lark` source advertises its bounded subset only under
-`CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED`; its relay counterpart keeps the existing
-relay contract. Native Telegram and native Discord advertise
+before using native attachments. An eligible `native_lark` destination advertises the bounded attachments
+supported by the native transport. Its relay counterpart keeps the existing relay contract. Native Telegram and native Discord advertise
 this capability independently of the NyxID-specific relay gate. For relay
 sources it is absent while `CMAEG_NYXID_NATIVE_MEDIA_ENABLED=false`, and it is
 always absent on custom events and relay platforms outside Telegram,

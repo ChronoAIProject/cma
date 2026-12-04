@@ -61,8 +61,6 @@ pub struct ToolsState {
     pub consumer_interactions_enabled: bool,
     /// Advertise native relay media only after the deployed NyxID contract is verified.
     pub native_media_enabled: bool,
-    /// Bounded native Lark image/document/audio/video uploads, independently default-off.
-    pub native_lark_outbound_media_enabled: bool,
     pub native_lark_sticker_replies_enabled: bool,
     pub native_lark_media_controls_enabled: bool,
     pub native_lark_multi_image_controls_enabled: bool,
@@ -72,7 +70,7 @@ pub struct ToolsState {
     pub native_telegram_structured_replies_enabled: bool,
     pub native_whatsapp_structured_replies_enabled: bool,
     pub native_telegram_albums_enabled: bool,
-    pub native_lark_thread_start_enabled: bool,
+    pub native_lark_thread_start_ready: bool,
     /// Bounded native WhatsApp image/document/audio/sticker/video uploads, independently gated.
     pub native_whatsapp_outbound_media_enabled: bool,
     /// Approved native template replies, independently default-off from relay templates/uploads.

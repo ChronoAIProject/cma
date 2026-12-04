@@ -13,15 +13,12 @@ async fn native_lark_office_receipts_preserve_selected_named_consumer_and_provid
     let (mut sender, _, _, _) = setup();
     sender.keys = Arc::new(routed::keys());
     let io = Api::new(vec![uploaded(false), confirmed("om_document", false)]);
-    sender.relay = sender
-        .relay
-        .with_native_lark(
-            native_lark::Client::production()
-                .unwrap()
-                .with_transport(io.clone()),
-            Arc::new(Store::new(f.server.records.clone(), sender.keys.clone())),
-        )
-        .with_native_lark_outbound_media(true);
+    sender.relay = sender.relay.with_native_lark(
+        native_lark::Client::production()
+            .unwrap()
+            .with_transport(io.clone()),
+        Arc::new(Store::new(f.server.records.clone(), sender.keys.clone())),
+    );
     let mut m = message(String::new());
     m.text = None;
     m.native_attachments = vec![attachment(

@@ -1,5 +1,8 @@
 use super::*;
-use std::process::Command;
+use std::{ffi::OsStr, process::Command};
+
+#[path = "retired_lark_tests.rs"]
+mod retired_lark_tests;
 
 #[path = "graduated_observed.rs"]
 mod observed_settings;
@@ -55,7 +58,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 37);
+    assert_eq!(GRADUATED.len(), 34);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -359,6 +362,16 @@ fn probe(
     overrides: &[(&str, &str)],
     mode: &str,
 ) {
+    probe_with_env(label, base, secret_names, overrides.iter().copied(), mode);
+}
+
+fn probe_with_env<'a, V: AsRef<OsStr>>(
+    label: &str,
+    base: &[(&str, &str)],
+    secret_names: &[&str],
+    overrides: impl IntoIterator<Item = (&'a str, V)>,
+    mode: &str,
+) {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .args([
@@ -375,7 +388,7 @@ fn probe(
     let output = command
         .envs(base.iter().copied())
         .envs(secrets(secret_names))
-        .envs(overrides.iter().copied())
+        .envs(overrides)
         .env(PROBE, mode)
         .output()
         .unwrap();

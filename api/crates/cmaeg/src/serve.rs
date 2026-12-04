@@ -137,8 +137,7 @@ pub(crate) async fn serve(
         ),
     ));
     let native_typing = source_settings::native_typing(&config, &state)?;
-    let (native_lark_controls, native_lark_thread_start) =
-        source_settings::lark_issuance(&config, &state);
+    let (native_lark_controls, native_lark_thread_start) = source_settings::lark_issuance(&state);
     let tool_providers = Arc::new(config.media.tool_providers.clone());
     // The recorder is installed before the Console registers its gauge.
     let console =
@@ -181,7 +180,7 @@ pub(crate) async fn serve(
                 state.master_keys.clone(),
             )),
         )
-        .with_native_lark_config(&config, native_lark_controls, native_lark_thread_start)
+        .with_native_lark_config(native_lark_controls, native_lark_thread_start)
         .with_native_presentation_config(&config)
         .with_discord_voice_decoder(media.as_ref().and_then(|service| service.voice_decoder()))
         .with_native_whatsapp_config(&config)
@@ -320,9 +319,8 @@ pub(crate) async fn serve(
         native_whatsapp_media_controls_enabled: config.native_whatsapp_media_controls_enabled,
         consumer_interactions_enabled: consumer_interactions,
         native_media_enabled: native_media,
-        native_lark_outbound_media_enabled: config.native_lark_outbound_media_enabled,
         native_lark_sticker_replies_enabled: true,
-        native_lark_thread_start_enabled: native_lark_thread_start,
+        native_lark_thread_start_ready: native_lark_thread_start,
         native_lark_media_controls_enabled: effect(
             &registry::LARK_MEDIA_CONTROLS,
             native_lark_controls,

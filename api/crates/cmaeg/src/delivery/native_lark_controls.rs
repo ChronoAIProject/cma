@@ -50,9 +50,7 @@ impl Sender {
         if !self.relay.native_lark_controls
             || (form && !self.relay.native_lark_forms)
             || (message.thread_reply && reply.thread_id.is_none())
-            || (media
-                && (!self.relay.native_lark_media_controls
-                    || !self.relay.native_lark_outbound_media_enabled()))
+            || (media && !self.relay.native_lark_media_controls)
         {
             return (unsupported(), effects);
         }
