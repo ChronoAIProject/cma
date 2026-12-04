@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'rea
 import type { ResourceChange } from './agent/resourceChange';
 import { Presence } from './ui/Presence';
 import { Button } from './ui/Button';
+import { isFocusAvailable } from './ui/plate';
 import type { CmaWebClient } from './api/client';
 import { CommandKeys } from './api/client';
 import type { TreeAction } from './shell/Tree';
@@ -65,10 +66,27 @@ export function useResourceActions(
   });
   const [deletionRequests, setDeletionRequests] = useState(() => restoreDeletions(viewerId));
   const notice = useDeletionNotice(viewerId, deletionRequests, noticeContext);
-  const queueOpener = useRef<HTMLElement | null>(null);
+  const deletionStatusRef = useRef<HTMLButtonElement>(null);
+  const queueReturnFocus = useRef<(() => HTMLElement | null) | undefined>(undefined);
+  const deletionReturnFocus = (opener: Element | null = document.activeElement) => {
+    const source = opener instanceof HTMLElement ? new WeakRef(opener) : undefined;
+    return () => {
+      const original = source?.deref();
+      if (
+        original &&
+        original !== document.body &&
+        original !== document.documentElement &&
+        isFocusAvailable(original)
+      )
+        return original;
+      const fallback = deletionStatusRef.current;
+      return fallback && isFocusAvailable(fallback)
+        ? fallback
+        : document.querySelector<HTMLElement>('main[tabindex="-1"]');
+    };
+  };
   const openDeletionList = (event?: MouseEvent<HTMLButtonElement>) => {
-    const opener = event?.currentTarget ?? document.activeElement;
-    queueOpener.current = opener instanceof HTMLElement ? opener : null;
+    queueReturnFocus.current = deletionReturnFocus(event?.currentTarget ?? document.activeElement);
     notice.openList();
   };
   const settled =
@@ -89,7 +107,7 @@ export function useResourceActions(
       reconcileDeletionRequests(current, restoreDeletions(viewerId), settled),
     );
   };
-  const reopenDeletion = (request: DeletionRequest, getReturnFocus?: () => HTMLElement | null) =>
+  const reopenDeletion = (request: DeletionRequest, getReturnFocus = deletionReturnFocus()) =>
     setDeletion({
       request: restoreDeletions(viewerId).find((item) => item.key === request.key) ?? request,
       restored: true,
@@ -189,6 +207,7 @@ export function useResourceActions(
             accepted: true,
           },
       restored: true,
+      getReturnFocus: deletionReturnFocus(),
     });
   };
   const select = (action: TreeAction, eligibility?: AbortSignal) => {
@@ -295,7 +314,12 @@ export function useResourceActions(
           ? undefined
           : openDeletionList,
     deletionStatusButton: retained ? (
-      <Button size="sm" disabled={noticeDisabled} onClick={openDeletionList}>
+      <Button
+        ref={deletionStatusRef}
+        size="sm"
+        disabled={noticeDisabled}
+        onClick={openDeletionList}
+      >
         View deletion status
       </Button>
     ) : null,
@@ -321,14 +345,8 @@ export function useResourceActions(
             requests={deletionRequests}
             onClose={notice.closeList}
             onViewStatus={(request) => {
-              const opener = queueOpener.current;
-              const surface = opener?.closest<HTMLElement>('main[tabindex="-1"]');
               notice.closeList();
-              reopenDeletion(request, () => {
-                if (opener?.isConnected && !opener.closest('[hidden], [inert], :disabled'))
-                  return opener;
-                return surface?.isConnected ? surface : null;
-              });
+              reopenDeletion(request, queueReturnFocus.current);
             }}
           />
         ) : null}
