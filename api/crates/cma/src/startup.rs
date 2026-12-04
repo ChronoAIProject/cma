@@ -377,7 +377,8 @@ async fn verify_schema_retry(
     bind: &str,
     client: reqwest::Client,
     fault: mongodb::bson::Document,
-    launch: impl FnOnce() -> tokio::process::Child,
+    output_dir: &std::path::Path,
+    command: impl FnOnce() -> tokio::process::Command,
 ) {
     use mongodb::bson::doc;
     use reqwest::StatusCode;
@@ -386,7 +387,7 @@ async fn verify_schema_retry(
     let armed = admin
         .run_command(doc! {
             "configureFailPoint": "failCommand", "mode": {"times": 1},
-            "data": fault,
+            "data": fault.clone(),
         })
         .await
         .unwrap();
@@ -394,31 +395,67 @@ async fn verify_schema_retry(
         .get_i64("count")
         .or_else(|_| armed.get_i32("count").map(i64::from))
         .unwrap();
-    let mut process = launch();
+    let stdout_path = output_dir.join("schema-retry.stdout");
+    let stderr_path = output_dir.join("schema-retry.stderr");
+    let mut process = command()
+        .env("CMA_E1_TRACE_SCHEMA_RETRY", "1")
+        .stdout(std::fs::File::create(&stdout_path).unwrap())
+        .stderr(std::fs::File::create(&stderr_path).unwrap())
+        .spawn()
+        .unwrap();
+    let pid = process.id().unwrap();
+    let started = Instant::now();
     admin.run_command(doc! {"waitForFailPoint": "failCommand", "timesEntered": entered + 1, "maxTimeMS": 8_000})
         .await.expect("the lifecycle ledger read must reach MongoDB");
-    let ready = |path| client.get(format!("http://{bind}{path}")).send();
-    for path in ["/ready", "/readyz"] {
-        assert_eq!(
-            ready(path).await.unwrap().status(),
-            StatusCode::SERVICE_UNAVAILABLE
+    let ready = |path: &'static str| {
+        let request = client.get(format!("http://{bind}{path}"));
+        async move {
+            request
+                .send()
+                .await
+                .map(|response| response.status())
+                .map_err(|error| format!("{path} transport failed: {error:#?}"))
+        }
+    };
+    let result = async {
+        for path in ["/ready", "/readyz"] {
+            assert_eq!(ready(path).await?, StatusCode::SERVICE_UNAVAILABLE);
+        }
+        tokio::time::timeout(Duration::from_secs(12), async {
+            loop {
+                if let Some(status) = process.try_wait().unwrap() {
+                    return Err(format!("schema timeout terminated the process: {status}"));
+                }
+                if ready("/readyz").await? == StatusCode::OK {
+                    assert_eq!(ready("/ready").await?, StatusCode::OK);
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .map_err(|_| {
+            "a new generation must publish readiness after the delayed schema read".to_owned()
+        })?
+    }
+    .await;
+    if let Err(error) = result {
+        let elapsed = started.elapsed();
+        let status = tokio::time::timeout(Duration::from_secs(2), process.wait()).await;
+        let exit = match status {
+            Ok(Ok(status)) => status.to_string(),
+            Ok(Err(error)) => format!("wait failed: {error}"),
+            Err(_) => "still running after 2s".into(),
+        };
+        let stdout = std::fs::read(&stdout_path).unwrap();
+        let stderr = std::fs::read(&stderr_path).unwrap();
+        panic!(
+            "schema retry arm {fault}, child PID {pid}, elapsed {elapsed:?}, {exit}: {error}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr),
         );
     }
-    tokio::time::timeout(Duration::from_secs(12), async {
-        loop {
-            assert!(
-                process.try_wait().unwrap().is_none(),
-                "schema timeout terminated the process"
-            );
-            if ready("/readyz").await.unwrap().status() == StatusCode::OK {
-                assert_eq!(ready("/ready").await.unwrap().status(), StatusCode::OK);
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("a new generation must publish readiness after the delayed schema read");
+    eprintln!("schema retry arm {fault} recovered in child PID {pid}");
     process.kill().await.unwrap();
 }
 

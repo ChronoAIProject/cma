@@ -113,6 +113,10 @@ pub(in crate::startup::recovery) struct Fixture {
 pub(super) mod startup_binding_checkpoint;
 mod startup_schema;
 impl Fixture {
+    pub(super) fn output_dir(&self) -> &std::path::Path {
+        &self.files
+    }
+
     pub(super) async fn insert_marker(&self, schema: Bson) {
         let routes = self.db.collection::<Document>("runtime_backend_routes");
         let marker = doc! {
