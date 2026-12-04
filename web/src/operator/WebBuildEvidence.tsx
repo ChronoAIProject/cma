@@ -24,7 +24,8 @@ const columns = [
 ] as const;
 
 export function WebBuildEvidence() {
-  if (import.meta.env.VITE_WEB_BUILD_CONFIGURATION_ENABLED !== 'true') return null;
+  if (import.meta.env.VITE_WEB_BUILD_CONFIGURATION_ENABLED !== 'true' || manifest === null)
+    return null;
 
   return (
     <details>

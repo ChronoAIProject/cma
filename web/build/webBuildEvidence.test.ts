@@ -1,4 +1,10 @@
-import { expect, it } from 'vitest';
+// @vitest-environment node
+
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { build } from 'vite';
+import { expect, it, vi } from 'vitest';
 import { buildIdentity } from './identity';
 import { compileWebBuildManifest } from './webBuildEvidence';
 
@@ -80,3 +86,50 @@ it('excludes unregistered inputs and never echoes raw input values', () => {
     /VITE_TEST_UNREGISTERED|test-unregistered-value|test-invalid-value/,
   );
 });
+
+it.each([false, true])(
+  'requires the registry only when an image enables evidence (%s)',
+  async (enabled) => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cma-build-evidence-'));
+    const web = join(scratch, 'web');
+    const configFile = join(web, 'vite.config.mjs');
+    const entry = join(web, 'entry.js');
+    try {
+      mkdirSync(join(web, 'build'), { recursive: true });
+      copyFileSync(
+        new URL('./webBuildEvidence.ts', import.meta.url),
+        join(web, 'build/webBuildEvidence.ts'),
+      );
+      writeFileSync(
+        configFile,
+        `
+      import { webBuildEvidence } from './build/webBuildEvidence';
+      export default { plugins: [webBuildEvidence({ version: 'dev', revision: '', local: true }, {})] };
+    `,
+      );
+      writeFileSync(
+        entry,
+        `import manifest from 'virtual:cma-web-build-evidence';
+      globalThis.buildEvidenceFixture = manifest;`,
+      );
+      vi.stubEnv('VITE_WEB_BUILD_CONFIGURATION_ENABLED', String(enabled));
+      const result = build({
+        root: web,
+        configFile,
+        mode: 'production',
+        logLevel: 'silent',
+        build: { write: false, minify: false, rollupOptions: { input: entry } },
+      });
+      if (enabled) {
+        await expect(result).rejects.toThrow(/switch-registry\/index\.json/);
+        return;
+      }
+      const bundle = await result;
+      if ('on' in bundle || Array.isArray(bundle)) throw new Error('Expected one completed bundle');
+      expect(bundle.output.find((file) => file.type === 'chunk')?.code).toContain('= null;');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);
