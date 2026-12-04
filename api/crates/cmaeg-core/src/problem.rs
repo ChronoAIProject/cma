@@ -3,10 +3,11 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+#[cfg(feature = "openapi")]
 mod upstream_schema;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ProblemCode {
     InvalidRequest,
@@ -47,23 +48,25 @@ pub enum ProblemCode {
 /// Bounded metadata about a provider refusal. This is safe to expose to a
 /// gateway peer: it contains no provider response body, credentials or
 /// request data.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UpstreamRefusal {
-    #[schema(schema_with = upstream_schema::operation)]
+    #[cfg_attr(feature = "openapi", schema(schema_with = upstream_schema::operation))]
     pub operation: String,
-    #[schema(minimum = 100, maximum = 599)]
+    #[cfg_attr(feature = "openapi", schema(minimum = 100, maximum = 599))]
     pub status: u16,
-    #[schema(schema_with = upstream_schema::code)]
+    #[cfg_attr(feature = "openapi", schema(schema_with = upstream_schema::code))]
     pub code: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Problem {
     /// HTTP-only retry guidance, never serialized into the problem body.
     #[serde(skip)]
-    #[schema(ignore)]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
     pub retry_after_seconds: Option<u64>,
     #[serde(rename = "type", default = "default_type")]
     pub r#type: String,

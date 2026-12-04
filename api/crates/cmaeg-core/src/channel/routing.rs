@@ -2,7 +2,6 @@
 //! `default`, and how an admitted event selects the ones it reaches.
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt};
-use utoipa::ToSchema;
 
 use super::{ChannelDefinition, Consumer, DefaultConsumer, Source, SourceId};
 use crate::{
@@ -26,7 +25,8 @@ const DEFAULT_MAX_TARGETS: u8 = 4;
 /// Multi-consumer routing. Each admitted event resolves to one target set:
 /// explicit addressing when the channel allows it, else the first matching
 /// rule, else `default_targets`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RoutingPolicy {
     /// Always 1.
@@ -125,7 +125,8 @@ pub fn default_receives_all(
 }
 
 /// A rule: events matching `when` target `targets`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RoutingRule {
     pub id: RuleId,
@@ -151,7 +152,8 @@ impl RoutingRule {
 /// What a rule matches: AND across non-empty fields, OR within a list. An
 /// empty match admits every event. Each list holds at most 64 entries of at
 /// most 512 bytes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RuleMatch {
     /// Source slots. A rule naming only sources that are not attached is
@@ -175,9 +177,8 @@ pub struct RuleMatch {
 }
 
 /// An activity's kind, by name.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ActivityKindName {
     Message,
@@ -188,9 +189,10 @@ pub enum ActivityKindName {
 
 /// A match pattern of 1..=512 bytes: exact, or a prefix when it ends in
 /// `*`. At most one `*`, and only as the final character.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(try_from = "String", into = "String")]
-#[schema(value_type = String, min_length = 1, max_length = 512, pattern = "^[^*]*\\*?$")]
+#[cfg_attr(feature = "openapi", schema(value_type = String, min_length = 1, max_length = 512, pattern = "^[^*]*\\*?$"))]
 pub struct Pattern(String);
 
 impl Pattern {
@@ -245,7 +247,8 @@ impl fmt::Display for Pattern {
 
 /// Gateway routing directives; each can be switched off per channel. None of
 /// them is a reserved product command.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Addressing {
     /// A leading `@name`.
@@ -278,7 +281,8 @@ fn yes() -> bool {
 }
 
 /// When chat replies carry the `[<label>] ` prefix.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReplyLabel {
     #[default]
@@ -290,7 +294,8 @@ pub enum ReplyLabel {
 /// The channel's default reply destination. Routed preparation pins its exact
 /// nonsecret address; sends require the current definition to still authorize
 /// that address and resolve credentials separately.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case", tag = "type", deny_unknown_fields)]
 pub enum DefaultReply {
     /// A chat of the native Telegram source.
@@ -310,7 +315,8 @@ pub enum DefaultReply {
 }
 
 /// Limits on events agents publish to other consumers of the channel.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AgentEventPolicy {
     /// 1..=4.
