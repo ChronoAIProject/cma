@@ -51,13 +51,13 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
   const [error, setError] = useState('');
   const active = useRef<AbortController | undefined>(undefined);
   const statusElement = useRef<HTMLParagraphElement>(null);
-  const fromAction = useRef<{ focus: Element | null; message?: string }>(undefined);
+  const fromAction = useRef<{ focus: Element | null; message?: string; read: boolean }>(undefined);
   useLayoutEffect(() => {
     if (pending || !fromAction.current) return;
     const before = fromAction.current;
     fromAction.current = undefined;
     if (
-      before.message !== status?.message &&
+      (before.read || before.message !== status?.message) &&
       (document.activeElement === before.focus || document.activeElement === document.body)
     )
       focusElement(statusElement.current);
@@ -125,7 +125,11 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
     active.current = abort;
     // A send can synchronously remove its focused control when uncertainty is retained.
     if (action === 'send' || action === 'cancel') focusElement(statusElement.current);
-    fromAction.current = { focus: document.activeElement, message: status?.message };
+    fromAction.current = {
+      focus: document.activeElement,
+      message: status?.message,
+      read: action === 'read',
+    };
     setPending(true);
     setError('');
     try {
