@@ -26,7 +26,9 @@ fn metadata_only_command_counts_match_real_quiet_and_text_transactions() {
             let name = format!("cma_1807_metadata_{}", uuid::Uuid::new_v4().simple());
             let store = MongoSandboxStore::open(&client, &name).await.unwrap();
             let current = working(&store, "sbx_metadata_counter").await;
-            let recorder = DurableAgentUpdateRecorder::new(std::sync::Arc::new(store));
+            // The metric covers a checkpoint-only write and a quiet receipt.
+            let recorder =
+                DurableAgentUpdateRecorder::for_legacy_message_tests(std::sync::Arc::new(store));
             let mut assembly = AgentMessageAssembly::default();
             let text = ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from("private synthetic prefix")),

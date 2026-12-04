@@ -29,7 +29,8 @@ async fn shared_release_fence_catches_up_before_releasing_a_stale_live_batch() {
     agent.conversation.active_turn = Some(10);
     agent.conversation.last_seq = 11;
     f.store.save_agent(revision, agent.clone()).await.unwrap();
-    let recorder = DurableAgentUpdateRecorder::new(f.store.clone());
+    // The release fence must discard text that exists only in the live batch.
+    let recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(f.store.clone());
     f.state = f
         .state
         .with_bounded_replay(true)

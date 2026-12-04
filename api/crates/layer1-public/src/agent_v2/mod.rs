@@ -46,7 +46,6 @@ pub struct AgentV2State {
     reads: Arc<AgentReadService>,
     commands: Arc<AgentCommandService>,
     updates: Option<Arc<dyn AgentUpdateRecorder>>,
-    ui_flag: bool,
     single_fence_pages: bool,
     event_wake: bool,
     fallback_poll: std::time::Duration,
@@ -61,7 +60,6 @@ impl AgentV2State {
             reads,
             commands,
             updates: None,
-            ui_flag: false,
             single_fence_pages: false,
             event_wake: false,
             fallback_poll: std::time::Duration::from_secs(1),
@@ -94,12 +92,7 @@ impl AgentV2State {
         self.task_experience = policy;
         self
     }
-    pub fn with_ui_transport(
-        mut self,
-        enabled: bool,
-        dependencies: UiTransportDependencies,
-    ) -> Self {
-        self.ui_flag = enabled;
+    pub fn with_ui_transport(mut self, dependencies: UiTransportDependencies) -> Self {
         self.dependencies = dependencies;
         self
     }

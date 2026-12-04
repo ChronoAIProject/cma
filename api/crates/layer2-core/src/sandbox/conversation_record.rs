@@ -253,6 +253,9 @@ impl DurableAgentUpdateRecorder {
             } else {
                 update
             };
+            let publish_new_text_deltas = guard.is_none();
+            #[cfg(any(test, feature = "test-support"))]
+            let publish_new_text_deltas = publish_new_text_deltas && !self.legacy_message_fixture;
             let folded = match &update {
                 Some(update) => fold_with_output_policy(
                     &current,
@@ -268,7 +271,7 @@ impl DurableAgentUpdateRecorder {
                         &current.owner,
                         crate::sandbox::task_experience::TaskExperienceWriter::ToolOutput,
                     ),
-                    self.incremental_text && guard.is_none(),
+                    publish_new_text_deltas,
                     self.writer_policy.allows_writer(
                         &current.owner,
                         crate::sandbox::task_experience::TaskExperienceWriter::ToolExitCodes,

@@ -44,7 +44,8 @@ async fn overflow(bytes: bool, refused: bool) {
     )
     .await;
     let before_hash = fingerprint(&store, &full.id, full.conversation.last_seq).await;
-    let recorder = DurableAgentUpdateRecorder::new(store.clone());
+    // The terminal write must settle a private prefix at the capacity boundary.
+    let prefix_recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(store.clone());
     let mut assembly = AgentMessageAssembly::default();
     let (acks, mut acknowledged) = tokio::sync::mpsc::channel(2);
     let source = |cursor| RuntimeOutputSource {
@@ -54,7 +55,7 @@ async fn overflow(bytes: bool, refused: bool) {
         payload_sha256: "e".repeat(64),
     };
     crate::sandbox::record_update_for_test(
-        recorder.as_ref(),
+        prefix_recorder.as_ref(),
         &full.id,
         1,
         &mut assembly,
@@ -76,6 +77,9 @@ async fn overflow(bytes: bool, refused: bool) {
         .await
         .unwrap()
         .unwrap();
+    assert!(prefix.matches(&full));
+    assert_eq!(prefix.assembly.published_text(), None);
+    let recorder = DurableAgentUpdateRecorder::new(store.clone());
     let before_row = store
         .agents
         .find_one(doc! {"_id": full.id.as_str()})

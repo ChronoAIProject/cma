@@ -181,15 +181,7 @@ async fn check_owner_stop_fences(
             AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder,
         };
         use layer3_adapter::{ContentBlock, ContentChunk, ConversationUpdate, SessionUpdate};
-        let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
-            Arc::new(store.clone()),
-            Arc::default(),
-            None,
-            false,
-            false,
-            None,
-            true,
-        );
+        let recorder = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
         let result = recorder
             .record_update(
                 &agent.id,

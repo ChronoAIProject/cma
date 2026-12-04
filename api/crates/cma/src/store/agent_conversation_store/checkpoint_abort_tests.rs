@@ -98,7 +98,8 @@ async fn adoption_preflight_retry_follows_the_original_turn() {
         .unwrap()
         .with_segment_adoption_enabled(true);
     let agent = super::anchor::working_with_worktree(&store, "sbx_preflight_retry").await;
-    let recorder = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
+    let prefix_recorder =
+        DurableAgentUpdateRecorder::for_legacy_message_tests(Arc::new(store.clone()));
     let mut assembly = AgentMessageAssembly::default();
     let stream = uuid::Uuid::new_v4().to_string();
     let (ack, _) = mpsc::channel(2);
@@ -115,7 +116,7 @@ async fn adoption_preflight_retry_follows_the_original_turn() {
         update: Some(Box::new(update).into()),
     };
     let text = "retained answer";
-    recorder
+    prefix_recorder
         .record_output(
             &agent.id,
             1,
@@ -149,6 +150,7 @@ async fn adoption_preflight_retry_follows_the_original_turn() {
         })
         .await
         .unwrap();
+    let recorder = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
     let failure = recorder
         .record_output(&agent.id, 1, &mut assembly, &terminal, NOW.into())
         .await;

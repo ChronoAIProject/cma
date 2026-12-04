@@ -30,7 +30,7 @@ fn chunk(content: &str) -> ConversationUpdate {
 async fn replacement_mongo_recorder_recovers_prefix_then_commits_one_complete_message() {
     let (client, name, store) = database().await;
     let current = working(&store, "sbx_checkpoint_recorder").await;
-    let recorder = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
+    let recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(Arc::new(store.clone()));
     recorder
         .record_update(
             &current.id,
@@ -45,6 +45,14 @@ async fn replacement_mongo_recorder_recovers_prefix_then_commits_one_complete_me
         store.get_agent(&current.id).await.unwrap(),
         Some(current.clone())
     );
+    let prefix = store
+        .agent_message_checkpoint(&current.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(prefix.matches(&current));
+    assert!(!prefix.assembly.is_empty());
+    assert_eq!(prefix.assembly.published_text(), None);
     drop(recorder);
 
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -280,15 +288,7 @@ async fn incremental_working(
 }
 
 fn incremental_recorder(store: &MongoSandboxStore) -> Arc<DurableAgentUpdateRecorder> {
-    DurableAgentUpdateRecorder::with_incremental_output_policy(
-        Arc::new(store.clone()),
-        Arc::default(),
-        None,
-        false,
-        false,
-        None,
-        true,
-    )
+    DurableAgentUpdateRecorder::new(Arc::new(store.clone()))
 }
 
 async fn record_incremental_terminal(store: &MongoSandboxStore, current: &Agent) {

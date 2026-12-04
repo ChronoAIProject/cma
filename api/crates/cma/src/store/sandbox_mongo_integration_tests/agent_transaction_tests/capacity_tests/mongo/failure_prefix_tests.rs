@@ -65,8 +65,10 @@ async fn run(capacity: Capacity, visible: bool) -> Vec<AgentLogEntry> {
     };
     let full = fill_to(&store, start.agent, count, bytes).await;
     let history = fingerprint(&store, &full.id, full.conversation.last_seq).await;
-    let recorder = DurableAgentUpdateRecorder::new(store.clone());
-    let mut live = recorder.subscribe_live(&full.id).unwrap();
+    // Reserve the remaining log space for failure settlement. A legacy prefix
+    // can reach the live subscriber while staying out of the durable log.
+    let prefix_recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(store.clone());
+    let mut live = prefix_recorder.subscribe_live(&full.id).unwrap();
     let mut assembly = AgentMessageAssembly::default();
     let prefix_text = "Already visible partial output — 已显示。".repeat(64);
     let (acks, mut acknowledged) = tokio::sync::mpsc::channel(2);
@@ -83,7 +85,7 @@ async fn run(capacity: Capacity, visible: bool) -> Vec<AgentLogEntry> {
         update: Some(Box::new(update).into()),
     };
     crate::sandbox::record_update_for_test(
-        recorder.as_ref(),
+        prefix_recorder.as_ref(),
         &full.id,
         1,
         &mut assembly,
@@ -107,6 +109,9 @@ async fn run(capacity: Capacity, visible: bool) -> Vec<AgentLogEntry> {
         .await
         .unwrap()
         .unwrap();
+    assert!(before.matches(&full));
+    assert_eq!(before.assembly.published_text(), None);
+    let recorder = DurableAgentUpdateRecorder::new(store.clone());
     let refused = retained(
         2,
         ConversationUpdate::Said(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(

@@ -52,7 +52,7 @@ pub(super) fn fold_with_output_policy(
     update: impl std::borrow::Borrow<ConversationUpdate>,
     appended_at: &str,
     durable_tool_output: bool,
-    incremental_text: bool,
+    publish_new_text_deltas: bool,
     durable_exit_codes: bool,
 ) -> Result<FoldedConversationUpdate, AgentConversationError> {
     if !current.status.is_live() {
@@ -112,7 +112,7 @@ pub(super) fn fold_with_output_policy(
             chunk,
             prompt_evidence,
             appended_at,
-            incremental_text,
+            publish_new_text_deltas,
         ),
         ConversationUpdate::Said(SessionUpdate::AgentThoughtChunk(_))
         | ConversationUpdate::Said(SessionUpdate::UserMessageChunk(_)) => {

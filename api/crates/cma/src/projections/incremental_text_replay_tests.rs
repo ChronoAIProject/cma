@@ -28,20 +28,16 @@ async fn responses_post_streams_committed_text_and_resumes_after_the_original_de
             .to_str()
             .unwrap()
             .to_owned();
+        let command_id = response.headers()["x-cma-command-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
         bind(&f).await;
         let id = AgentId("agt_composed".into());
         let current = f.store.get_agent(&id).await.unwrap().unwrap();
         let turn = current.conversation.active_turn.unwrap();
         let generation = current.conversation.runtime_generation.unwrap();
-        let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
-            f.store.clone(),
-            Arc::default(),
-            None,
-            false,
-            false,
-            None,
-            true,
-        );
+        let recorder = DurableAgentUpdateRecorder::new(f.store.clone());
         let chunk = |text: &str| {
             ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from(text))
@@ -120,6 +116,10 @@ async fn responses_post_streams_committed_text_and_resumes_after_the_original_de
             .await
             .unwrap();
         align_response_turn(&f, &id, turn).await;
+        let settled = f.store.get_agent(&id).await.unwrap().unwrap();
+        let log_limit = settled.conversation.last_seq.try_into().unwrap();
+        let committed = f.store.agent_log(&id, 0, log_limit).await.unwrap();
+        let queued = f.store.list_queued_inputs(&id).await.unwrap();
         let path = format!("/api/v2/responses/{response_id}/events");
         for by_header in [false, true] {
             let mut replay = if by_header {
@@ -139,6 +139,7 @@ async fn responses_post_streams_committed_text_and_resumes_after_the_original_de
             }
             let response = f.router.clone().oneshot(replay).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()["x-cma-command-id"], command_id);
             let bytes = tokio::time::timeout(
                 Duration::from_secs(10),
                 axum::body::to_bytes(response.into_body(), 64 * 1024),
@@ -151,9 +152,20 @@ async fn responses_post_streams_committed_text_and_resumes_after_the_original_de
             assert_eq!(deltas.len(), 1);
             assert_eq!(deltas[0].0, first_id + 1);
             assert_eq!(deltas[0].1["delta"], "second");
-            assert!(wire.contains(terminal_type));
+            // Each SSE frame also carries the event type in its JSON payload.
+            let terminal_events = wire
+                .lines()
+                .filter(|line| line.strip_prefix("event: ") == Some(terminal_type))
+                .count();
+            assert_eq!(terminal_events, 1);
         }
-        let final_messages = f.source.state.lock().unwrap().rows.iter().filter(|entry| {
+        assert_eq!(f.store.get_agent(&id).await.unwrap(), Some(settled));
+        assert_eq!(
+            f.store.agent_log(&id, 0, log_limit).await.unwrap(),
+            committed
+        );
+        assert_eq!(f.store.list_queued_inputs(&id).await.unwrap(), queued);
+        let final_messages = committed.iter().filter(|entry| {
             entry.seq > turn && matches!(&entry.kind, AgentLogKind::AgentMessage { content } if content == "first second")
         }).count();
         assert_eq!(final_messages, 1);

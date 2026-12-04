@@ -52,7 +52,8 @@ pub struct DurableAgentUpdateRecorder {
     writer_policy: Arc<super::task_experience::TaskExperiencePolicy>,
     spend_source: Option<Arc<dyn crate::budget::SpendSource>>,
     coalesce_policy: Option<AgentOutputCoalescePolicy>,
-    incremental_text: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    legacy_message_fixture: bool,
 }
 
 mod configuration;

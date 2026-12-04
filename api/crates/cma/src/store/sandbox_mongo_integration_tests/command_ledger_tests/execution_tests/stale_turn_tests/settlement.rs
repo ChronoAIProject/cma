@@ -1,12 +1,8 @@
 use super::super::super::budget_tests::configure_metered;
 use super::*;
-use crate::store::{
-    agent_log_segments::{self as segments, publication, writer_gate as gate},
-    sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
-};
 use layer2_core::{
     agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION},
-    sandbox::store::{AgentLogPublicationIdentity, SandboxStoreError, StaleTurnSettlement},
+    sandbox::store::{SandboxStoreError, StaleTurnSettlement},
 };
 use layer3_adapter::{
     stale_turn::{SealedOutput, StaleTurnSeal, SEAL_VERSION},
@@ -16,6 +12,7 @@ use layer3_adapter::{
 
 mod competing;
 mod publication_diagnostics;
+pub(in crate::store) use competing::adopt;
 use competing::{budget_turn, Competition, Race, SealProbe};
 
 #[tokio::test]
@@ -177,8 +174,10 @@ async fn exercise_settlement(
                 .await
                 .unwrap();
             if race == Some(Race::Oversize) {
-                let mut text = "a".repeat(220 * 1024);
-                for cursor in [3, 5] {
+                // Each fragment contributes both a delta and a flushed message.
+                // Two observations must fit before the settlement exhausts the budget.
+                let bytes_per_fragment = 110 * 1024;
+                for (cursor, text) in [(3, "a"), (5, "b")] {
                     recorder
                         .record_update(
                             &agent.id,
@@ -187,9 +186,9 @@ async fn exercise_settlement(
                             &output(
                                 cursor,
                                 ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
-                                    ContentChunk::new(ContentBlock::from(std::mem::take(
-                                        &mut text,
-                                    ))),
+                                    ContentChunk::new(ContentBlock::from(
+                                        text.repeat(bytes_per_fragment),
+                                    )),
                                 )),
                             ),
                             layer2_core::now_rfc3339(),
@@ -211,7 +210,6 @@ async fn exercise_settlement(
                         )
                         .await
                         .unwrap();
-                    text = "b".repeat(220 * 1024);
                 }
                 final_cursor = 7;
                 recorder
@@ -439,62 +437,6 @@ pub(super) async fn replica(client: &Client, name: &str) -> Arc<MongoSandboxStor
             .await
             .unwrap(),
     )
-}
-
-pub(in crate::store) async fn adopt(
-    client: &Client,
-    name: &str,
-    store: &MongoSandboxStore,
-    agent: &Agent,
-) {
-    let db = client.database(name);
-    segments::schema::migrate(&db).await.unwrap();
-    crate::store::migrations::agent_log_source_keys::prepare_for_test(&db).await;
-    let mut session = client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    gate::replace(
-        &db,
-        gate::GateName::Segments,
-        0,
-        gate::Policy {
-            enabled: true,
-            agents: vec![agent.id.to_string()],
-            ..Default::default()
-        },
-        &mut session,
-    )
-    .await
-    .unwrap();
-    assert!(matches!(
-        commit_transaction(&mut session).await,
-        CommitOutcome::Committed
-    ));
-    let kind = AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::None,
-    };
-    store
-        .append_agent_log_keyed(
-            &agent.id,
-            &AgentLogPublicationIdentity {
-                key: "stale-turn-adoption".into(),
-                appended_at: layer2_core::now_rfc3339(),
-                fingerprint: publication::request_digest(&kind)
-                    .unwrap()
-                    .bytes
-                    .try_into()
-                    .unwrap(),
-            },
-            kind,
-        )
-        .await
-        .unwrap();
-    let row = store
-        .agents
-        .find_one(doc! {"_id": agent.id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.get_i64("document_schema_version").unwrap(), 2);
 }
 
 mod recorder_checkpoint;

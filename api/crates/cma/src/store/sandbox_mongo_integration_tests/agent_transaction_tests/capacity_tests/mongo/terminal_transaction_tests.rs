@@ -26,9 +26,9 @@ struct Fixture {
 async fn exhausted_terminal_reserve_preserves_prefix_and_never_acknowledges() {
     let mut f = Fixture::new().await;
     f.full = fill_to(&f.store, f.full.clone(), Some(10_064), None).await;
-    let recorder = DurableAgentUpdateRecorder::new(f.store.clone());
+    let prefix_recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(f.store.clone());
     let mut assembly = AgentMessageAssembly::default();
-    recorder
+    prefix_recorder
         .record_update(
             &f.full.id,
             1,
@@ -43,6 +43,7 @@ async fn exhausted_terminal_reserve_preserves_prefix_and_never_acknowledges() {
         .await
         .unwrap();
     let before = f.store.agent_message_checkpoint(&f.full.id).await.unwrap();
+    let recorder = DurableAgentUpdateRecorder::new(f.store.clone());
     let (acks, mut acknowledged) = tokio::sync::mpsc::channel(2);
     let result = crate::sandbox::record_update_for_test(
         recorder.as_ref(),
@@ -65,7 +66,9 @@ async fn exhausted_terminal_reserve_preserves_prefix_and_never_acknowledges() {
         f.store.agent_message_checkpoint(&f.full.id).await.unwrap(),
         before
     );
-    assert!(!before.unwrap().assembly.is_empty());
+    let prefix = before.unwrap();
+    assert!(!prefix.assembly.is_empty());
+    assert_eq!(prefix.assembly.published_text(), None);
     f.cleanup().await;
 }
 impl Fixture {
@@ -316,14 +319,15 @@ async fn prefix_failure_unknown(committed: bool, retained: bool) {
         NORMAL_AGENT_LOG_BYTES
     };
     let f = Fixture::with_capacity(Some(byte_limit)).await;
-    let recorder = DurableAgentUpdateRecorder::new(f.store.clone());
+    // Seed a private checkpoint so the failpoint covers the settlement commit.
+    let prefix_recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(f.store.clone());
     let mut assembly = AgentMessageAssembly::default();
     let text = if retained {
         "p".repeat(1024 * 1024)
     } else {
         "Visible partial reply before failure".to_owned()
     };
-    recorder
+    prefix_recorder
         .record_update(
             &f.full.id,
             1,
@@ -342,6 +346,9 @@ async fn prefix_failure_unknown(committed: bool, retained: bool) {
         .await
         .unwrap()
         .unwrap();
+    assert!(prefix.matches(&current));
+    assert_eq!(prefix.assembly.published_text(), None);
+    let recorder = DurableAgentUpdateRecorder::new(f.store.clone());
     if committed {
         f.failpoint(Bson::Document(doc! {"times":5}), doc! {"writeConcernError":{"code":50,"codeName":"MaxTimeMSExpired","errmsg":"fixture uncertain compact commit"}}).await;
     } else {
@@ -378,10 +385,10 @@ async fn prefix_failure_unknown(committed: bool, retained: bool) {
         assert!(outcome.turn_closed);
         assert!(outcome.appended.iter().any(|e|matches!(&e.kind,AgentLogKind::TurnFailed {failure,..} if failure.class == "agent_log_capacity_exceeded")));
     } else {
-        assert!(matches!(
-            result,
-            Err(AgentConversationError::Unavailable(_))
-        ));
+        assert!(
+            matches!(result, Err(AgentConversationError::Unavailable(_))),
+            "{result:?}"
+        );
         assert_eq!(
             f.store.get_agent(&current.id).await.unwrap(),
             Some(current.clone())

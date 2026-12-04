@@ -81,7 +81,9 @@ async fn fixture_with_settings(
         agent.conversation.runtime_generation,
         agent.work.next_fence - 1,
     );
-    h.updates
+    // Seed a checkpoint from before incremental text so the current recorder
+    // must finish the message as one entry after recovering its saved prefix.
+    DurableAgentUpdateRecorder::for_legacy_message_tests(h.store.clone())
         .record_update(
             &agent.id,
             1,
@@ -93,6 +95,14 @@ async fn fixture_with_settings(
         )
         .await
         .unwrap();
+    let checkpoint = h
+        .store
+        .agent_message_checkpoint(&agent.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!checkpoint.assembly.is_empty());
+    assert_eq!(checkpoint.assembly.published_text(), None);
     let agent = h.stored(&agent.id).await;
     assert_eq!(
         h.store

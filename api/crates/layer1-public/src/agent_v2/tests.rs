@@ -196,11 +196,10 @@ async fn binding_is_verified_and_legacy_turns_remain_explicitly_unbound() {
 }
 
 #[tokio::test]
-async fn eligibility_requires_full_composition_and_flag_off_keeps_recovery_routes() {
+async fn eligibility_requires_full_composition_and_keeps_recovery_routes() {
     let f = fixture(false, false).await;
     assert!(!super::eligibility::view(&f.state).enabled);
-    let mut state = f.state.clone();
-    state.ui_flag = true;
+    let mut state = fixture(false, true).await.state;
     assert!(super::eligibility::view(&state).enabled);
     state.dependencies.controls = false;
     assert!(!super::eligibility::view(&state).enabled);

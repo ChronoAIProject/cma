@@ -35,8 +35,7 @@ pub(super) fn view(state: &AgentV2State) -> UiTransportView {
     UiTransportView {
         object: "cma.ui.transport",
         schema_version: 1,
-        enabled: state.ui_flag
-            && state.dependencies.responses
+        enabled: state.dependencies.responses
             && state.dependencies.controls
             && state.updates.is_some(),
         selection: "new_tabs",

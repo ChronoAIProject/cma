@@ -12,7 +12,6 @@ pub(in crate::config) const GRADUATED: &[&str] = &[
     "CHRONO_COMMAND_RECONCILE_PACING_ENABLED",
     "CHRONO_OWNERSHIP_CLEANUP_PACING_ENABLED",
     "CHRONO_SANDBOX_NATIVE_CLAIM_GUARD_ENABLED",
-    "CHRONO_V2_UI_TRANSPORT_ENABLED",
 ];
 
 /// Read one strict boolean rollout gate. Unset is off unless it graduated.

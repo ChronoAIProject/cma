@@ -42,7 +42,6 @@ fn startup_loads_bundled_switches_through_their_existing_readers() {
     .unwrap();
     assert!(config.features.github_connection_approval);
     assert!(config.rate_limits.response_input_tier_enabled);
-    assert!(!config.features.v2_ui_transport);
     assert!(config.features.agent_file_write_handoff);
     assert!(config.features.agent_file_rename);
     assert!(config.features.model_credit_required);
