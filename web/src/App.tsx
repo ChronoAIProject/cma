@@ -12,7 +12,7 @@ import { ConsentDocuments } from './auth/ConsentDocuments';
 import { lazyRoute } from './routing/lazyRoute';
 import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
-import { isBotRoute, parseRoute, routePath, useAppRouter } from './routing/routes';
+import { isBotRoute, routePath, useAppRouter } from './routing/routes';
 import './styles/tokens.css';
 import './styles/design-platform.css';
 import './styles/effects-typography.css';
@@ -43,7 +43,6 @@ import type { AppRouter, AppRoute } from './routing/routes';
 import { ServiceBody } from './services/ServiceBody';
 import { GatewayPortalRoute } from './services/GatewayPortalRoute';
 import { useReportOwner } from './usage/metrics/reportOwner';
-import { PortalFrame } from './shell/PortalFrame';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
 
@@ -249,9 +248,9 @@ function AppContent({
       {accountContent}
       {home ? (
         <ServiceBody>
-          <PortalFrame route={router.route} onNavigate={navigateService} {...sidebar}>
-            <HomeLanding router={router} />
-          </PortalFrame>
+          <RouteBoundary route={router.route}>
+            <HomeLanding />
+          </RouteBoundary>
         </ServiceBody>
       ) : null}
       {deletionVisible ? (
@@ -291,17 +290,11 @@ function AppContent({
   );
   return <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>;
 }
-function HomeLanding({ router }: { readonly router: AppRouter }) {
+function HomeLanding() {
   const { state, signIn } = useAuth();
   if (state.status === 'checking') return <BrandLoading />;
   return (
-    <SignInLanding
-      legalTerms={legalTermsOf(state)}
-      onSignIn={async (returnTo = '/agent-manager') => {
-        if (state.status === 'authenticated') router.navigate(parseRoute(returnTo));
-        else await signIn(returnTo);
-      }}
-    />
+    <SignInLanding legalTerms={legalTermsOf(state)} onSignIn={() => signIn('/agent-manager')} />
   );
 }
 function AgentApp({
@@ -361,23 +354,12 @@ function AgentApp({
   if (state.status === 'error') return <IdentityError state={state} />;
   if (state.status === 'anonymous') {
     return (
-      <PortalFrame
-        route={router.route}
-        onNavigate={onServiceNavigate ?? router.navigate}
-        sidebarCollapsed={sidebarCollapsed ?? false}
-        onSidebarCollapsedChange={onSidebarCollapsedChange ?? (() => {})}
-        landing
-      >
+      <RouteBoundary route={router.route} observeArrival={visible}>
         <SignInLanding
           legalTerms={state.legalTerms}
-          onSignIn={async (returnTo) => {
-            await signIn(
-              returnTo ??
-                (router.route.kind === 'home' ? '/agent-manager' : window.location.pathname),
-            );
-          }}
+          onSignIn={() => signIn(window.location.pathname)}
         />
-      </PortalFrame>
+      </RouteBoundary>
     );
   }
   return (

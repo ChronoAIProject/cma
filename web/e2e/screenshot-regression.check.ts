@@ -86,6 +86,39 @@ test('Home and navigation', async ({ page, baseURL, viewport, capture }) => {
   await capture('home-navigation');
 });
 
+test('Signed-out landing', async ({ page, baseURL, viewport, capture }) => {
+  await new LocalStartup().route(page, baseURL!);
+  await page.route('**/auth/session', (route) =>
+    route.fulfill({
+      status: 401,
+      json: {
+        authenticated: false,
+        legal_terms: {
+          version: 'fixture-v1',
+          terms_url: 'https://legal.example.test/terms',
+          privacy_url: 'https://legal.example.test/privacy',
+        },
+      },
+    }),
+  );
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Cloud Agents' })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const landing = page.locator('.sign-in-landing');
+  await landing
+    .locator('img')
+    .evaluateAll((images) =>
+      Promise.all(images.map((image) => (image as HTMLImageElement).decode())),
+    );
+  // The landing scrolls inside the application shell. Expose its full content
+  // at the same width so the capture includes the stage cards and footer.
+  await page.setViewportSize({
+    width: viewport!.width,
+    height: await landing.evaluate((element) => element.scrollHeight + 1),
+  });
+  await capture('signed-out-landing');
+});
+
 test('Agent conversation', async ({ page, capture }) => {
   await page.goto('/agents/agt_contract');
   await prepareAgentConversation(page);

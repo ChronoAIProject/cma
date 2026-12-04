@@ -6,6 +6,7 @@ import { useAuth } from '../auth/context';
 import { IdentityError } from '../auth/IdentityNotice';
 import { ShellLoading } from '../ui/Skeleton';
 import { SignInLanding } from '../landing/SignInLanding';
+import { RouteBoundary } from '../routing/RouteBoundary';
 import { ReferenceProvider } from '../profiles/ReferenceLink';
 import { isBotRoute, routePath, type AppRoute, type BotRoute } from '../routing/routes';
 import { PortalFrame } from '../shell/PortalFrame';
@@ -95,17 +96,17 @@ export function EventGatewayPortal({
   if (explicitlySignedOut) {
     return (
       <ServiceBody visible={visible}>
-        {frame(
-          state.status === 'error' ? (
+        <RouteBoundary route={route} observeArrival={visible}>
+          {state.status === 'error' ? (
             <IdentityError state={state} />
           ) : (
             <SignInLanding
-              as="div"
+              destination={consumers ? 'Consumers' : 'Event Gateway'}
               legalTerms={state.status === 'anonymous' ? state.legalTerms : undefined}
-              onSignIn={(returnTo) => signIn(returnTo ?? routePath(route))}
+              onSignIn={() => signIn(routePath(route))}
             />
-          ),
-        )}
+          )}
+        </RouteBoundary>
       </ServiceBody>
     );
   }
@@ -155,29 +156,39 @@ export function EventGatewayPortal({
       ) : null}
       {consumerRoute ? (
         <ServiceBody visible={visible && consumers}>
-          <PortalFrame
-            fullWidth
-            route={consumerRoute}
-            onNavigate={onNavigate}
-            navigation={navigation('consumers')}
-            createAction={
-              canManage
-                ? {
-                    label: 'New consumer',
-                    icon: <IconSparkle16 />,
-                    onCreate: () => onNavigate({ kind: 'bot_new' }),
-                  }
-                : undefined
-            }
-            sidebarCollapsed={sidebarCollapsed}
-            onSidebarCollapsedChange={onSidebarCollapsedChange}
-          >
-            {consumerRoute.kind === 'bots' && canManage ? (
-              <GatewayWelcome kind="consumer" onCreate={() => onNavigate({ kind: 'bot_new' })} />
-            ) : (
-              <Consumers route={consumerRoute} onNavigate={onNavigate} />
-            )}
-          </PortalFrame>
+          {state.status === 'anonymous' ? (
+            <RouteBoundary route={consumerRoute} observeArrival={visible && consumers}>
+              <SignInLanding
+                destination="Consumers"
+                legalTerms={state.legalTerms}
+                onSignIn={() => signIn(routePath(consumerRoute))}
+              />
+            </RouteBoundary>
+          ) : (
+            <PortalFrame
+              fullWidth
+              route={consumerRoute}
+              onNavigate={onNavigate}
+              navigation={navigation('consumers')}
+              createAction={
+                canManage
+                  ? {
+                      label: 'New consumer',
+                      icon: <IconSparkle16 />,
+                      onCreate: () => onNavigate({ kind: 'bot_new' }),
+                    }
+                  : undefined
+              }
+              sidebarCollapsed={sidebarCollapsed}
+              onSidebarCollapsedChange={onSidebarCollapsedChange}
+            >
+              {consumerRoute.kind === 'bots' && canManage ? (
+                <GatewayWelcome kind="consumer" onCreate={() => onNavigate({ kind: 'bot_new' })} />
+              ) : (
+                <Consumers route={consumerRoute} onNavigate={onNavigate} />
+              )}
+            </PortalFrame>
+          )}
         </ServiceBody>
       ) : null}
     </>
@@ -191,17 +202,10 @@ function Consumers({
   readonly route: BotRoute;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const { state, signIn } = useAuth();
+  const { state } = useAuth();
   if (state.status === 'checking') return <ShellLoading label="Signing you in" />;
   if (state.status === 'error') return <p role="alert">{state.message}</p>;
-  if (state.status === 'anonymous')
-    return (
-      <SignInLanding
-        as="div"
-        legalTerms={state.legalTerms}
-        onSignIn={(returnTo) => signIn(returnTo ?? routePath(route))}
-      />
-    );
+  if (state.status === 'anonymous') return null;
   return (
     <ReferenceProvider key={state.user.id} onNavigate={onNavigate}>
       <BotManagement user={state.user} route={route} onNavigate={onNavigate} />

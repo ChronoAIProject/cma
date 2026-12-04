@@ -327,7 +327,7 @@ test('LOCAL shell resize preserves draft, desktop navigation width and manual co
 });
 
 for (const authenticated of [false, true]) {
-  test(`LOCAL landing preserves ${authenticated ? 'signed in task navigation' : 'signed out compact navigation'}`, async ({
+  test(`LOCAL landing preserves ${authenticated ? 'signed in task navigation' : 'signed out landing without application navigation'}`, async ({
     page,
     baseURL,
   }) => {
@@ -353,7 +353,8 @@ for (const authenticated of [false, true]) {
     } else await expect(page.getByRole('button', { name: 'Get Started' })).toBeVisible();
     for (const width of [1440, 800, 320]) {
       await page.setViewportSize({ width, height: 900 });
-      await settleShell(page, width, rail(width));
+      if (authenticated) await settleShell(page, width, rail(width));
+      else await expect(page.locator('.frame')).toHaveCount(0);
       if (authenticated) {
         await expect(page.getByLabel('Your task')).toHaveValue(
           'Retain this Home draft across screen sizes.',

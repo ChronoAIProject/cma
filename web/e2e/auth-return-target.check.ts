@@ -154,23 +154,33 @@ for (const width of [390, 1600]) {
         .evaluateAll((images) =>
           Promise.all(images.map((image) => (image as HTMLImageElement).decode())),
         );
-      await expect(
-        landing.getByRole('heading', { level: 1, name: 'ChronoAI Managed Agent' }),
-      ).toBeVisible();
+      await expect(landing.getByRole('heading', { level: 1, name: 'Cloud Agents' })).toBeVisible();
       await expect(landing.getByRole('img', { name: 'CMA' })).toBeVisible();
       await expect(landing.locator('.agent-mascot__poster')).toHaveCount(4);
       await expect(landing.locator('.agent-mascot__sprite')).toHaveCount(0);
-      await expect(landing.getByRole('link', { name: 'Terms of Service' })).toHaveAttribute(
-        'href',
-        'https://legal.example.test/terms',
-      );
-      await expect(landing.getByRole('link', { name: 'Privacy Notice' })).toHaveAttribute(
-        'href',
-        'https://legal.example.test/privacy',
+      for (const region of [landing.getByRole('main'), landing.getByRole('contentinfo')]) {
+        await expect(region.getByRole('link', { name: 'Terms of Service' })).toHaveAttribute(
+          'href',
+          'https://legal.example.test/terms',
+        );
+        await expect(region.getByRole('link', { name: 'Privacy Notice' })).toHaveAttribute(
+          'href',
+          'https://legal.example.test/privacy',
+        );
+      }
+      await expect(page.getByRole('complementary', { name: 'Application navigation' })).toHaveCount(
+        0,
       );
       expect(await landing.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
         true,
       );
+      expect(await landing.getByRole('banner').boundingBox()).toMatchObject({ height: 73 });
+      expect(await landing.locator('.sign-in-landing__brand img').boundingBox()).toMatchObject({
+        width: width === 390 ? expect.closeTo(128, 1) : 192,
+      });
+      for (const sprite of await landing.locator('.sign-in-landing__step-art img').all()) {
+        expect(await sprite.boundingBox()).toMatchObject({ width: 128, height: 128 });
+      }
       const cells = await landing.getByRole('img', { name: 'CMA' }).evaluate((element) => {
         const image = element as HTMLImageElement;
         const samples = [];
@@ -244,32 +254,51 @@ for (const width of [390, 1600]) {
       });
       expect(contrast.filter(({ ratio }) => ratio < 4.5)).toEqual([]);
       const evidence = process.env.CMA_BRAND_EVIDENCE;
-      if (evidence) await page.screenshot({ path: `${evidence}/${width}-${theme}.png` });
       if (evidence) {
-        await landing
-          .locator('.sign-in-landing__layout')
-          .screenshot({ path: `${evidence}/${width}-${theme}-content.png` });
+        const height = await landing.evaluate((element) => element.scrollHeight + 1);
+        const original = page.viewportSize()!;
+        await page.setViewportSize({ width, height });
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
+        await page.screenshot({ path: `${evidence}/${width}-${theme}.png` });
+        await page.setViewportSize(original);
       }
       await page.screenshot({ path: info.outputPath(`${width}-${theme}.png`) });
+      const main = landing.getByRole('main');
+      const footer = landing.getByRole('contentinfo');
+      const toggle = landing.getByRole('button', {
+        name: `Switch to ${theme === 'light' ? 'dark' : 'light'} theme`,
+      });
       const controls = [
-        landing.getByRole('button', { name: 'Get Started' }),
-        landing.getByRole('link', { name: 'See how it works' }),
-        landing.getByRole('link', { name: 'Terms of Service' }),
-        landing.getByRole('link', { name: 'Privacy Notice' }),
-        landing.getByRole('button', { name: 'Open Agent Manager' }),
-        landing.getByRole('button', { name: 'Open Event Gateway' }),
+        landing.getByRole('link', { name: 'Skip to main content' }),
+        landing.getByRole('link', { name: 'CMA home' }),
+        ...(width > 640 ? [landing.getByRole('link', { name: 'How it works', exact: true })] : []),
+        toggle,
+        main.getByRole('button', { name: 'Get Started' }),
+        main.getByRole('link', { name: 'See how it works' }),
+        main.getByRole('link', { name: 'Terms of Service' }),
+        main.getByRole('link', { name: 'Privacy Notice' }),
+        footer.getByRole('link', { name: 'Terms of Service' }),
+        footer.getByRole('link', { name: 'Privacy Notice' }),
       ];
-      await landing.getByRole('button', { name: 'Get Started' }).focus();
-      for (const [index, control] of controls.entries()) {
-        if (index > 0) await page.keyboard.press('Tab');
+      for (const control of controls) {
+        await page.keyboard.press('Tab');
         await expect(control).toBeFocused();
-        expect(
-          await control.evaluate((element) => {
-            const style = getComputedStyle(element);
-            return style.outlineStyle !== 'none' || style.boxShadow !== 'none';
-          }),
-        ).toBe(true);
+        await expect(control).toHaveCSS('outline-style', 'solid');
       }
+      const nextTheme = theme === 'light' ? 'dark' : 'light';
+      await toggle.press('Enter');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', nextTheme);
+      expect(await page.evaluate(() => localStorage.getItem('cma:appearance'))).toBe(nextTheme);
+      // Browser zoom halves the space available for layout in CSS pixels.
+      await page.setViewportSize({ width: width / 2, height: 480 });
+      expect(await landing.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
       await expect(landing.getByRole('link', { name: 'See how it works' })).toHaveAttribute(
         'href',
         '#sign-in-landing-how',

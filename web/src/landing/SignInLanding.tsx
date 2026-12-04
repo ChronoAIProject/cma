@@ -1,209 +1,262 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AgentMascot, useBrandTheme } from '../brand/AgentMascot';
 import { pixelBrand } from '../assets/brand/pixel/identity';
+import { setAppearance } from '../theme/appearance';
 import { Button } from '../ui/Button';
-import { LegalNotice } from '../auth/LegalNotice';
+import { LegalNotice, LegalDocumentLink } from '../auth/LegalNotice';
 import type { LegalTerms } from '../auth/types';
+import '../styles/landing-palette.css';
 import './SignInLanding.css';
 
 const HOW_SECTION_ID = 'sign-in-landing-how';
-
-/** Where each service card returns after sign-in; every path is a canonical CMA route. */
-const SERVICES = [
-  {
-    name: 'Agent Manager',
-    summary: 'A place to think, build and return to your work. Give every Agent its own workspace.',
-    path: '/agent-manager',
-  },
-  {
-    name: 'Event Gateway',
-    summary: 'Bring your Agents into the flow of your work with connected event channels.',
-    path: '/event-gateway',
-  },
-] as const;
-
+const HOW_HREF = `#${HOW_SECTION_ID}`;
 const LANDING_PLAYBACK = { scope: {}, enabled: true, maxDurationMs: 4000 };
 
 const STEPS = [
   {
-    title: 'Start with an idea',
+    title: 'Give an Agent a task',
     action: 'idea',
-    body: 'Open an Agent in a ready-to-use cloud environment. Add a GitHub repository if you have one.',
+    body: 'Start with a question or an idea. Add a GitHub repository or files if you need them.',
   },
   {
-    title: 'Describe the work',
+    title: 'Work in the browser',
     action: 'working',
-    body: 'Ask a question, share files, or describe what you want to build. Your Agent gets to work.',
+    body: 'Guide your Agent in a private cloud workspace with your files and conversation together.',
   },
   {
-    title: 'Steer, approve, come back',
-    action: 'ready',
-    body: 'Guide the work as it happens. Your files and conversation stay together when you return.',
+    title: 'Review and return',
+    action: 'love',
+    body: 'Review what changed and pick up where you left off when you come back.',
   },
 ] as const;
 
+function LandingHeader() {
+  const theme = useBrandTheme();
+  const next = theme === 'dark' ? 'light' : 'dark';
+  return (
+    <header className="sign-in-landing__header">
+      <div className="sign-in-landing__header-inner">
+        <div className="sign-in-landing__identity">
+          <a href="/" aria-label="CMA home">
+            <img
+              className="sign-in-landing__wordmark"
+              src={pixelBrand.lockup[theme]}
+              width={pixelBrand.lockup.width}
+              height={pixelBrand.lockup.height}
+              alt="CMA"
+            />
+          </a>
+          <span className="sign-in-landing__product">ChronoAI Managed Agent</span>
+        </div>
+        <nav className="sign-in-landing__nav" aria-label="Landing">
+          <a href={HOW_HREF}>How it works</a>
+          <Button
+            variant="outline"
+            placement="sign-in-landing__theme"
+            aria-label={`Switch to ${next} theme`}
+            onClick={() => setAppearance(next)}
+            icon={
+              <svg viewBox="0 0 9 9" fill="currentColor" shapeRendering="crispEdges">
+                <path
+                  d={
+                    theme === 'light'
+                      ? 'M3 3h3v3H3zM4 0h1v2H4zm0 7h1v2H4zM0 4h2v1H0zm7 0h2v1H7zM1 1h1v1H1zm6 0h1v1H7zm0 6h1v1H7zM1 7h1v1H1z'
+                      : 'M3 1h3v1H4v1H3v3h1v1h3V6h1v1H7v1H3V7H2V6H1V3h1V2h1z'
+                  }
+                />
+              </svg>
+            }
+          />
+        </nav>
+      </div>
+    </header>
+  );
+}
+
+function StageArt({
+  stage,
+  step,
+}: {
+  readonly stage: number;
+  readonly step: (typeof STEPS)[number];
+}) {
+  return (
+    <div className="sign-in-landing__step-art">
+      <span className="sign-in-landing__stage">Stage 0{stage}</span>
+      <span className="sign-in-landing__pips" aria-hidden="true">
+        {STEPS.map(({ action }, index) => (
+          <span key={action} data-filled={index < stage || undefined} />
+        ))}
+      </span>
+      <span className="sign-in-landing__sprite">
+        <AgentMascot
+          visual={{ action: step.action, label: step.title }}
+          size={128}
+          decorative
+          playback={LANDING_PLAYBACK}
+        />
+      </span>
+    </div>
+  );
+}
+
 export function SignInLanding({
-  as: Root = 'main',
   onSignIn,
   legalTerms,
+  destination = 'Agent Manager',
 }: {
-  readonly as?: 'main' | 'div';
-  readonly onSignIn: (returnTo?: string) => Promise<void>;
-  /** Published terms the person accepts by continuing. */
+  readonly onSignIn: () => Promise<void>;
   readonly legalTerms?: LegalTerms;
+  readonly destination?: 'Agent Manager' | 'Event Gateway' | 'Consumers';
 }) {
-  const [entering, setEntering] = useState<{ readonly returnTo?: string }>();
-  const [failed, setFailed] = useState(false);
+  const [phase, setPhase] = useState<'ready' | 'entering' | 'failed'>('ready');
+  const busy = phase === 'entering';
   const pending = useRef(false);
   const howHeading = useRef<HTMLHeadingElement>(null);
+  const mainId = useId();
+  const titleId = useId();
   const signIn = useRef(onSignIn);
+
   useLayoutEffect(() => {
     // A delayed session check can mount the heading after native fragment scrolling.
-    if (window.location.hash === `#${HOW_SECTION_ID}`) {
+    if (window.location.hash === HOW_HREF) {
       howHeading.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
   }, []);
+
   useEffect(() => {
     signIn.current = onSignIn;
   }, [onSignIn]);
-  const activate = useCallback((returnTo?: string) => {
+
+  function activate() {
     if (pending.current) return;
     pending.current = true;
-    setFailed(false);
-    setEntering({ returnTo });
-  }, []);
+    setPhase('entering');
+  }
+
   useEffect(() => {
-    if (entering === undefined) return;
+    if (!busy) return;
     const timer = setTimeout(
       () => {
-        void signIn.current(entering.returnTo).catch(() => {
+        void signIn.current().catch(() => {
           pending.current = false;
-          setEntering(undefined);
-          setFailed(true);
+          setPhase('failed');
         });
       },
       window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200,
     );
     return () => clearTimeout(timer);
-  }, [entering]);
-  const busy = entering !== undefined;
-  const theme = useBrandTheme();
+  }, [busy]);
+
   return (
-    <Root
-      className={`auth-gate sign-in-landing${busy ? ' sign-in-landing--entering' : ''}`}
-      aria-busy={busy}
-    >
-      <div className="sign-in-landing__layout">
-        <section className="sign-in-landing__hero" aria-labelledby="sign-in-landing-title">
-          <div className="sign-in-landing__copy">
-            <img
-              className="sign-in-landing__wordmark"
-              src={pixelBrand.lockup[theme]}
-              width={pixelBrand.lockup.width * 2}
-              height={pixelBrand.lockup.height * 2}
-              alt="CMA"
-            />
-            <h1 id="sign-in-landing-title" className="sign-in-landing__eyebrow">
-              ChronoAI Managed Agent
-            </h1>
-            <p className="sign-in-landing__headline">
-              A little direction.
-              <br />A world of possibility.
-            </p>
-            <p className="sign-in-landing__lede">
-              Your ideas deserve room to grow. Work with a coding Agent in its own private cloud
-              environment, with your files, tools and conversation in one place. Nothing to install.
-            </p>
-            <div className="sign-in-landing__actions">
-              <Button
-                variant="primary"
-                placement="sign-in-landing__start"
-                onClick={() => activate()}
-                disabled={busy}
-              >
-                Get Started
-              </Button>
-              <a className="button button--outline button--md" href={`#${HOW_SECTION_ID}`}>
-                See how it works
-              </a>
-            </div>
-            <AsyncStatus as="p" live="polite" className="sign-in-landing__note">
-              {busy ? 'Opening NyxID sign-in…' : 'Sign in with NyxID. You’ll come straight back.'}
-            </AsyncStatus>
-            {legalTerms === undefined ? null : (
-              <LegalNotice terms={legalTerms} className="sign-in-landing__note" />
-            )}
-            <Presence>
-              {failed ? (
-                <div className="sign-in-landing__alert" role="alert">
-                  <p>Sign-in could not be started.</p>
-                  <Button variant="outline" size="sm" onClick={() => activate()}>
-                    Try again
-                  </Button>
-                </div>
-              ) : null}
-            </Presence>
+    <div className="sign-in-landing">
+      <a className="sign-in-landing__skip sr-only" href={`#${mainId}`}>
+        Skip to main content
+      </a>
+      <LandingHeader />
+      <main className="sign-in-landing__layout" id={mainId} tabIndex={-1}>
+        <section className="sign-in-landing__hero" aria-labelledby={titleId}>
+          <div className="sign-in-landing__clouds" aria-hidden="true">
+            {[
+              'M3 0h4v1h2v1h2v1h1v1H0V3h1V2h1V1h1z',
+              'M5 0h4v1h1v1h1v1h1v1H0V3h1V2h2V1h2z',
+              'M3 0h4v1h2v1h2v1h1v1H0V3h1V2h1V1h1z',
+            ].map((path, index) => (
+              <svg key={index} viewBox="0 0 12 4" fill="currentColor" shapeRendering="crispEdges">
+                <path d={path} />
+              </svg>
+            ))}
           </div>
           <div className="sign-in-landing__brand">
-            <AgentMascot
-              visual={{ action: 'ready', label: 'Ready' }}
-              size={192}
-              decorative
-              playback={LANDING_PLAYBACK}
-            />
+            <span className="sign-in-landing__sprite">
+              <AgentMascot
+                visual={{ action: 'ready', label: 'Ready' }}
+                size={192}
+                decorative
+                playback={LANDING_PLAYBACK}
+              />
+            </span>
           </div>
+          <div className="sign-in-landing__copy">
+            <h1 id={titleId}>Cloud Agents</h1>
+            <p>An Agent with its own computer</p>
+          </div>
+          <div className="sign-in-landing__actions">
+            <Button
+              variant="primary"
+              placement="sign-in-landing__start"
+              onClick={activate}
+              disabled={busy}
+            >
+              Get Started
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 7 7"
+                fill="currentColor"
+                shapeRendering="crispEdges"
+              >
+                <path d="M0 3h5v1H0zm3-2h1v1H3zm1 1h1v1H4zm1 1h1v1H5zM4 4h1v1H4zM3 5h1v1H3z" />
+              </svg>
+            </Button>
+            <a className="sign-in-landing__how-link" href={HOW_HREF}>
+              See how it works
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 7 7"
+                fill="currentColor"
+                shapeRendering="crispEdges"
+              >
+                <path d="M3 0h1v6H3zM1 3h1v1H1zm1 1h1v1H2zm2 0h1v1H4zm1-1h1v1H5z" />
+              </svg>
+            </a>
+          </div>
+          <div className="sign-in-landing__notes">
+            <AsyncStatus as="p" live="polite">
+              {busy ? 'Opening NyxID sign-in…' : `Sign in with NyxID to open ${destination}.`}
+            </AsyncStatus>
+            {legalTerms === undefined ? null : <LegalNotice terms={legalTerms} />}
+          </div>
+          <Presence>
+            {phase === 'failed' ? (
+              <div className="sign-in-landing__alert" role="alert">
+                <p>Sign-in could not be started.</p>
+                <Button variant="outline" size="sm" onClick={activate}>
+                  Try again
+                </Button>
+              </div>
+            ) : null}
+          </Presence>
         </section>
-
         <section className="sign-in-landing__section" aria-labelledby={HOW_SECTION_ID}>
-          <p className="sign-in-landing__kicker">How it works</p>
           <h2 id={HOW_SECTION_ID} ref={howHeading} tabIndex={-1}>
-            From a first thought to work in motion
+            How it works
           </h2>
-          <ol className="sign-in-landing__grid">
-            {STEPS.map((step) => (
-              <li key={step.title} className="sign-in-landing__card">
-                <div className="sign-in-landing__step-art">
-                  <AgentMascot
-                    visual={{ action: step.action, label: step.title }}
-                    size={96}
-                    decorative
-                    playback={LANDING_PLAYBACK}
-                  />
+          <ol className="sign-in-landing__grid" role="list">
+            {STEPS.map((step, index) => (
+              <li key={step.action} className="sign-in-landing__card">
+                <StageArt stage={index + 1} step={step} />
+                <div className="sign-in-landing__step-copy">
+                  <h3>{step.title}</h3>
+                  <p>{step.body}</p>
                 </div>
-                <h3>{step.title}</h3>
-                <p>{step.body}</p>
               </li>
             ))}
           </ol>
         </section>
-
-        <section
-          className="sign-in-landing__section"
-          aria-labelledby="sign-in-landing-services-title"
-        >
-          <p className="sign-in-landing__kicker">Services</p>
-          <h2 id="sign-in-landing-services-title">Your work, connected.</h2>
-          <div className="sign-in-landing__grid sign-in-landing__grid--services">
-            {SERVICES.map((service) => (
-              <article key={service.name} className="sign-in-landing__card">
-                <h3>{service.name}</h3>
-                <p>{service.summary}</p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  placement="sign-in-landing__open"
-                  onClick={() => activate(service.path)}
-                  disabled={busy}
-                >
-                  Open {service.name}
-                </Button>
-              </article>
-            ))}
-          </div>
-        </section>
-      </div>
-    </Root>
+      </main>
+      <footer className="sign-in-landing__footer">
+        <div>
+          <span>ChronoAI Managed Agent</span>
+          {legalTerms === undefined ? null : (
+            <div className="sign-in-landing__legal">
+              <LegalDocumentLink kind="terms" terms={legalTerms} />
+              <LegalDocumentLink kind="privacy" terms={legalTerms} />
+            </div>
+          )}
+        </div>
+      </footer>
+    </div>
   );
 }

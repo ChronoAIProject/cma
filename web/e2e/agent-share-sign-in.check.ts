@@ -65,7 +65,7 @@ for (const outcome of ['accepted', 'revoked', 'invalid'] as const) {
       });
     });
 
-    const signIn = () => page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const signIn = () => page.getByRole('button', { name: 'Get Started', exact: true }).click();
     const complete = page.getByRole('link', { name: 'Complete fixture sign-in' });
     const retained = () => page.evaluate((key) => sessionStorage.getItem(key), storageKey);
     await page.goto(`${sharePath}#${token}`);

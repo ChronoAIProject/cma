@@ -125,7 +125,7 @@ for (const width of [390, 1600]) {
             await late.started;
             await sender.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
             await expect(
-              sender.getByRole('button', { name: 'Sign in', exact: true }),
+              sender.getByRole('button', { name: 'Get Started', exact: true }),
             ).toBeVisible();
             await expect(signIn).toBeVisible();
             const lateResponse = page.waitForResponse(

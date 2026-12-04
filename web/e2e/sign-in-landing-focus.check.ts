@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 
 const fragment = '#sign-in-landing-how';
-const destination = 'From a first thought to work in motion';
+const destination = 'How it works';
 
 test('LOCAL opens a direct signed-out section link on a narrow screen after the session check', async ({
   page,
@@ -33,7 +33,7 @@ test('LOCAL opens a direct signed-out section link on a narrow screen after the 
   await expect(heading).toBeInViewport({ ratio: 1 });
 });
 
-test('LOCAL signed-out service buttons keep a keyboard focus outline in forced colors', async ({
+test('LOCAL signed-out controls keep a keyboard focus outline in forced colors', async ({
   page,
   baseURL,
 }) => {
@@ -42,19 +42,18 @@ test('LOCAL signed-out service buttons keep a keyboard focus outline in forced c
   await new LocalStartup().route(page, baseURL!);
   await page.route('**/auth/session', (route) => route.fulfill({ json: { authenticated: false } }));
   await page.goto('/');
-  await page.getByRole('link', { name: 'See how it works' }).press('Enter');
-
-  for (const name of ['Open Agent Manager', 'Open Event Gateway']) {
-    await page.keyboard.press('Tab');
-    const button = page.getByRole('button', { name, exact: true });
-    await expect(button).toBeFocused();
-    await expect(button).toHaveCSS('outline-style', 'solid');
-    await expect(button).toHaveCSS('outline-width', '2px');
-  }
-  await expect(page.getByRole('button', { name: 'Open Agent Manager' })).toHaveCSS(
-    'outline-style',
-    'none',
-  );
+  const start = page.getByRole('button', { name: 'Get Started' });
+  await expect(start).toBeVisible();
+  const skip = page.getByRole('link', { name: 'Skip to main content' });
+  await page.keyboard.press('Tab');
+  await expect(skip).toBeFocused();
+  await expect(skip).toHaveCSS('outline-width', '2px');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(start).toBeFocused();
+  await expect(start).toHaveCSS('outline-style', 'solid');
+  await expect(start).toHaveCSS('outline-width', '2px');
 });
 
 for (const width of [390, 1600]) {
@@ -71,7 +70,17 @@ for (const width of [390, 1600]) {
       const boundary = new LocalStartup();
       await boundary.route(page, baseURL!);
       await page.route('**/auth/session', (route) =>
-        route.fulfill({ json: { authenticated: false } }),
+        route.fulfill({
+          status: 401,
+          json: {
+            authenticated: false,
+            legal_terms: {
+              version: '2026-11-30',
+              terms_url: 'https://legal.example.test/terms',
+              privacy_url: 'https://legal.example.test/privacy',
+            },
+          },
+        }),
       );
       await page.goto('/');
       const body = page.locator('body');
@@ -81,7 +90,7 @@ for (const width of [390, 1600]) {
       const start = page.getByRole('button', { name: 'Get Started', exact: true });
       const shortcut = page.getByRole('link', { name: 'See how it works', exact: true });
       const heading = page.getByRole('heading', { level: 2, name: destination, exact: true });
-      const next = page.getByRole('button', { name: 'Open Agent Manager', exact: true });
+      const next = page.getByRole('contentinfo').getByRole('link', { name: 'Terms of Service' });
       await start.focus();
       await page.keyboard.press('Tab');
       await expect(shortcut).toBeFocused();
@@ -90,10 +99,10 @@ for (const width of [390, 1600]) {
       await expect(heading).toBeFocused();
       await expect(heading).toBeInViewport({ ratio: 1 });
       await expect(heading.and(page.locator(':focus-visible'))).toBeFocused();
-      await expect(heading).not.toHaveCSS('box-shadow', 'none');
+      await expect(heading).toHaveCSS('outline-width', '2px');
       expect(
         await heading.evaluate((node) => {
-          const topBar = document.querySelector('.frame__topbar');
+          const topBar = document.querySelector('.sign-in-landing__header');
           return node.getBoundingClientRect().top - (topBar?.getBoundingClientRect().bottom ?? 0);
         }),
       ).toBeGreaterThan(0);
@@ -110,7 +119,7 @@ for (const width of [390, 1600]) {
           fetchRelatives: false,
         });
         expect(nodes[0]?.role?.value).toBe('heading');
-        expect(nodes[0]?.name?.value).toBe(destination);
+        expect(nodes[0]?.name?.value).toBe(destination.toUpperCase());
         expect(nodes[0]?.properties).toContainEqual({
           name: 'focused',
           value: expect.objectContaining({ value: true }),
@@ -121,9 +130,7 @@ for (const width of [390, 1600]) {
 
       await page.keyboard.press('Tab');
       await expect(next).toBeFocused();
-      await page.keyboard.press('Shift+Tab');
-      await expect(shortcut).toBeFocused();
-      await page.keyboard.press('Enter');
+      await shortcut.press('Enter');
       await expect(heading).toBeFocused();
 
       await page.goto('about:blank');

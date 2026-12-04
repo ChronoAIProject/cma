@@ -20,6 +20,7 @@ export default defineConfig({
     reuseExistingServer: false,
   },
   use: {
+    headless: true,
     baseURL: 'http://127.0.0.1:4644',
     serviceWorkers: 'block',
     trace: 'off',

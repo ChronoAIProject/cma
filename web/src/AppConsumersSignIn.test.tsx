@@ -19,20 +19,20 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  localStorage.removeItem(SIGN_OUT_NOTICE_KEY);
   window.history.replaceState(null, '', '/');
 });
 
 describe.each([false, true])('Consumers sign-in with explicit sign-out %s', (signedOut) => {
   it.each([
-    ['Open Agent Manager', '/agent-manager', 'click', 1440],
-    ['Open Event Gateway', '/event-gateway', 'click', 1440],
-    ['Open Agent Manager', '/agent-manager', 'Enter', 390],
-    ['Open Event Gateway', '/event-gateway', 'Enter', 390],
-    ['Get Started', '/bots', 'click', 1440],
+    ['/', '/agent-manager', 'click', 1440],
+    ['/agent-manager', '/agent-manager', 'Enter', 390],
+    ['/bots', '/bots', 'click', 1440],
+    ['/bots', '/bots', 'Enter', 390],
   ] as const)(
     '%s requests return_to=%s using %s at %ipx',
-    async (label, returnTo, activation, width) => {
-      window.history.replaceState(null, '', '/bots');
+    async (path, returnTo, activation, width) => {
+      window.history.replaceState(null, '', path);
       const assign = vi.fn();
       vi.stubGlobal('location', Object.assign(new URL(window.location.href), { assign }));
       vi.stubGlobal('innerWidth', width);
@@ -53,7 +53,7 @@ describe.each([false, true])('Consumers sign-in with explicit sign-out %s', (sig
       }
       expect(assign).not.toHaveBeenCalled();
       const user = userEvent.setup();
-      const button = screen.getByRole('button', { name: label });
+      const button = screen.getByRole('button', { name: 'Get Started' });
       if (activation === 'Enter') {
         act(() => button.focus());
         await user.keyboard('{Enter}');

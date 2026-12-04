@@ -127,8 +127,8 @@ async function verifyConsentEntries(
     return route.fulfill({ json: acceptance });
   });
 
-  const terms = page.getByRole('link', { name: 'Terms of Service', exact: true });
-  const privacy = page.getByRole('link', { name: 'Privacy Notice', exact: true });
+  const terms = page.getByRole('main').getByRole('link', { name: 'Terms of Service', exact: true });
+  const privacy = page.getByRole('main').getByRole('link', { name: 'Privacy Notice', exact: true });
   const readEntry = async (start: Locator) => {
     await expect(terms).toHaveAttribute('href', previous.terms_url);
     await expect(privacy).toHaveAttribute('href', previous.privacy_url);
