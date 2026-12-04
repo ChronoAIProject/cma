@@ -27,7 +27,6 @@ pub const RELAY_RAW_VERIFICATION_DISABLED: &str = "relay_raw_verification_writes
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WriteFlags {
     pub durable_custom_execution: bool,
-    pub native_lark: bool,
     /// Admits verified native thread contracts after every reader supports them.
     pub thread_contract: bool,
     /// Admits Discord/WhatsApp raw verification without enabling dynamic topology.
@@ -139,36 +138,6 @@ pub(crate) fn check(
                 RELAY_RAW_VERIFICATION_DISABLED,
             ));
         }
-    }
-    let native_lark = |d: &ChannelDefinition| {
-        (
-            d.sources
-                .iter()
-                .filter(|s| matches!(s, Source::NativeLark(_)))
-                .cloned()
-                .collect::<Vec<_>>(),
-            d.secrets.native_lark.clone(),
-        )
-    };
-    let value = native_lark(next);
-    if (!value.0.is_empty() || value.1.is_some())
-        && !flags.native_lark
-        && !current.is_some_and(|old| {
-            let mut reduced = old.clone();
-            for source in &mut reduced.sources {
-                if let Source::NativeLark(s) = source {
-                    if next.sources.iter().any(|n| matches!(n, Source::NativeLark(n) if !n.conversation_history && n.identity == s.identity)) {
-                        s.conversation_history = false;
-                    }
-                }
-            }
-            native_lark(&reduced) == value
-        })
-    {
-        return Err(ValidationError::new(
-            "/sources/native_lark",
-            "native_lark_writes_disabled",
-        ));
     }
     if !flags.native_whatsapp_message_events {
         for source in &next.sources {

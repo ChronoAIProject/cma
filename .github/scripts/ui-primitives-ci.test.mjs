@@ -14,7 +14,7 @@ const require = createRequire(
 const yaml = require("js-yaml");
 const root = fileURLToPath(new URL("../../web/", import.meta.url));
 const workflow = readFileSync(
-  new URL("../workflows/ci-web.yml", import.meta.url),
+  new URL("../workflows/ci-web-journeys.yml", import.meta.url),
   "utf8",
 );
 const checks = "node --test ../.github/scripts/ui-contract-inventory.test.mjs";

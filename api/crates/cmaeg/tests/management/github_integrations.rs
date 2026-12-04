@@ -131,10 +131,7 @@ impl Fixture {
             )
             .env_remove("CMAEG_GITHUB_CONFIG_FILE");
         if self.authoring {
-            command.env("CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED", "true")
-                .env("CMAEG_ROUTED_RECOVERY_ENABLED", "true")
-                .env("CMAEG_ROUTED_ADMISSION_ENABLED", "true")
-                .env("CMAEG_NON_HUMAN_PROVIDERS", "cma_codex")
+            command.env("CMAEG_NON_HUMAN_PROVIDERS", "cma_codex")
                 .env("CMAEG_PROVIDERS", json!([{
                     "slug":"cma_codex","base_url":self.provider.base_url(),"kind":"responses_http",
                     "paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}",

@@ -174,19 +174,25 @@ def include_edges(node, source, directory, crate, graph, reviewed):
             yield target, directory.joinpath(*module_names(ancestors)), gated
 
 
-def module_references(source, root_node, directory, crate, graph, reviewed):
+def source_edges(source, root_node, directory, crate, graph, reviewed):
     for node in descendants(root_node):
         if node.type in {"macro_invocation", "token_tree"}:
-            yield from include_edges(node, source, directory, crate, graph, reviewed)
+            inline = tuple(module_names(list(enclosing_modules(node.parent))))
+            for target, child, gated in include_edges(
+                node, source, directory, crate, graph, reviewed
+            ):
+                yield target, child, gated, inline
         if node.type != "mod_item" or node.child_by_field_name("body") is not None:
             continue
         ancestors = list(enclosing_modules(node.parent))
         gated = test_only(node) or any(test_only(parent) for parent in ancestors)
+        name = node.child_by_field_name("name").text.decode()
+        inline_names = module_names(ancestors)
+        logical = (*inline_names, name)
         # An inline module with a redirected directory changes all its child paths.
         if any(any(module_paths(parent)) for parent in ancestors):
-            yield None, directory, gated
+            yield None, directory, gated, logical
             continue
-        inline_names = module_names(ancestors)
         parent = directory.joinpath(*inline_names)
         paths = list(module_paths(node))
         for path, _, test_path in paths:
@@ -196,14 +202,21 @@ def module_references(source, root_node, directory, crate, graph, reviewed):
                 target if target in graph else None,
                 target.parent if target is not None else directory,
                 gated or test_path,
+                logical,
             )
         if all(conditional for _, conditional, _ in paths):
-            name = node.child_by_field_name("name").text.decode()
             for candidate in (parent / (name + ".rs"), parent / name / "mod.rs"):
                 target = candidate.resolve()
                 if target in graph:
                     child = target.parent if target.name == "mod.rs" else target.with_suffix("")
-                    yield target, child, gated
+                    yield target, child, gated, logical
+
+
+def module_references(source, root_node, directory, crate, graph, reviewed):
+    for target, child, gated, _ in source_edges(
+        source, root_node, directory, crate, graph, reviewed
+    ):
+        yield target, child, gated
 
 
 def crate_roots(crate):

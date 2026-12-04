@@ -1,0 +1,415 @@
+[
+  {
+    "path": "agent/ActiveAgentSurface.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( headingRef . current , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The Agent view chooses its heading while the conversation is loading."
+  },
+  {
+    "path": "agent/AgentSurfaceStates.tsx",
+    "metric": "focus",
+    "anchor": "focusWhenUnclaimed",
+    "owner": "caller",
+    "reason": "The Agent status view decides when the heading should recover focus."
+  },
+  {
+    "path": "agent/Composer.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( inputRef . current , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The composer restores its input after a submitted message."
+  },
+  {
+    "path": "agent/ComposerCommands.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( input . current )",
+    "owner": "caller",
+    "reason": "The composer command menu returns focus to its input."
+  },
+  {
+    "path": "agent/ComposerSuggestionEditor.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( inputRef . current , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "Editing a suggestion gives focus to the editor input. A restored editable suggestion returns focus to the editor input. A new suggestion selection retains focus on the editor input.",
+    "count": 3
+  },
+  {
+    "path": "agent/DeliverablePreview.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( root . current ?. querySelector ( 'button' ) , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The preview selects its first control on entry."
+  },
+  {
+    "path": "agent/DeliverablePreviewFrame.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( returnFocus . current , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The preview frame restores focus to its opening control."
+  },
+  {
+    "path": "agent/Details.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( previous )",
+    "owner": "caller",
+    "reason": "Closing Agent details restores its previous element."
+  },
+  {
+    "path": "agent/EffortSlider.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( event . currentTarget , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The slider keeps pointer activation on the current option."
+  },
+  {
+    "path": "agent/environment/BrowserControl.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( event . currentTarget )",
+    "owner": "caller",
+    "reason": "The browser control keeps focus on the activated control."
+  },
+  {
+    "path": "agent/environment/useConversationFocus.ts",
+    "metric": "focus",
+    "anchor": "focusTarget ( input . current )",
+    "owner": "caller",
+    "reason": "The conversation view supplies its input as the target of the focus offer."
+  },
+  {
+    "path": "agent/files/FileCreateForm.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( input . current )",
+    "owner": "caller",
+    "reason": "The create form directs corrections to its filename field."
+  },
+  {
+    "path": "agent/files/FileExplorerFrame.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( cancel . current )",
+    "owner": "caller",
+    "reason": "The file confirmation selects Cancel for its initial focus."
+  },
+  {
+    "path": "agent/files/FileExplorerFrame.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( confirm . opener )",
+    "owner": "caller",
+    "reason": "Dismissing the file confirmation restores its opener."
+  },
+  {
+    "path": "agent/files/FilePreview.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( button )",
+    "owner": "caller",
+    "reason": "Switching image preview mode selects its corresponding control."
+  },
+  {
+    "path": "agent/files/FilePreview.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( editor . current )",
+    "owner": "caller",
+    "reason": "The file preview selects the text editor."
+  },
+  {
+    "path": "agent/files/ImagePreview.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( controls . current ?. querySelector < HTMLButtonElement > ( '[data-initial-focus]' ) )",
+    "owner": "caller",
+    "reason": "The image preview selects the initial control in its panel."
+  },
+  {
+    "path": "agent/files/useFileCreation.ts",
+    "metric": "focus",
+    "anchor": "focusTarget ( inputRef . current )",
+    "owner": "caller",
+    "reason": "File creation selects the form input."
+  },
+  {
+    "path": "agent/files/useFileRename.ts",
+    "metric": "focus",
+    "anchor": "focusTarget ( selectedRowRef . current ?? selectedNameRef . current )",
+    "owner": "caller",
+    "reason": "Renaming restores focus to the selected row or its name."
+  },
+  {
+    "path": "auth/LegalConsentDialog.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( recoveryMessage . current )",
+    "owner": "caller",
+    "reason": "The consent dialog chooses the recovery message when consent needs attention."
+  },
+  {
+    "path": "auth/LegalConsentDialog.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( termsLink . current )",
+    "owner": "caller",
+    "reason": "The consent dialog chooses its terms link for initial focus."
+  },
+  {
+    "path": "create/TaskCreationStatus.tsx",
+    "metric": "focus",
+    "anchor": "focusWhenUnclaimed",
+    "owner": "caller",
+    "reason": "The creation status view chooses its heading when the previous control disappeared."
+  },
+  {
+    "path": "documents/DocumentPage.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( titleInput . current , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "Opening the title editor places focus in the editable title.",
+    "lint": true
+  },
+  {
+    "path": "operator/Activity.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( fromInput . current )",
+    "owner": "caller",
+    "reason": "Activity filter validation directs corrections to the start date."
+  },
+  {
+    "path": "operator/Operations.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( tabButtons . current . get ( selectedView . id ) )",
+    "owner": "caller",
+    "reason": "Operations chooses the selected view button after reconfiguration."
+  },
+  {
+    "path": "preparation/PreparationView.tsx",
+    "metric": "focus",
+    "anchor": "focusWhenUnclaimed",
+    "owner": "caller",
+    "reason": "The preparation view chooses whether its heading should receive focus.",
+    "lint": true
+  },
+  {
+    "path": "profiles/pickers/ServicePicker.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( searchInput . current )",
+    "owner": "caller",
+    "reason": "Opening the service picker selects its search control."
+  },
+  {
+    "path": "profiles/pickers/ServicePicker.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( document . getElementById ( resultId ) )",
+    "owner": "caller",
+    "reason": "The picker moves from search to the selected result."
+  },
+  {
+    "path": "resources/SharedAgentDetails.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( previous )",
+    "owner": "caller",
+    "reason": "Closing shared Agent details restores its previous control.",
+    "lint": true
+  },
+  {
+    "path": "routing/RouteBoundary.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( heading , { preventScroll : true } )",
+    "owner": "infrastructure",
+    "reason": "The shared route boundary selects the destination heading after a committed navigation while preserving user focus.",
+    "tests": ["routing/RouteBoundary.test.tsx"]
+  },
+  {
+    "path": "services/ChannelActivityStatus.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( status . current )",
+    "owner": "caller",
+    "reason": "An explicit status request moves focus to its result."
+  },
+  {
+    "path": "services/ChannelEditor.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( first )",
+    "owner": "caller",
+    "reason": "The Channel editor selects the first invalid control from the submitted form."
+  },
+  {
+    "path": "services/ChannelOutboundMessage.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( statusElement . current )",
+    "owner": "caller",
+    "reason": "Outbound message recovery moves focus to the result status. An explicit send or cancel selects the operation status.",
+    "count": 2
+  },
+  {
+    "path": "services/ChannelPartitionRecovery.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( summary . current )",
+    "owner": "caller",
+    "reason": "Partition recovery restores focus to the summary after the details close."
+  },
+  {
+    "path": "services/ChannelPartitionRecovery.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( inspect && ! inspect . disabled ? inspect : summary . current )",
+    "owner": "caller",
+    "reason": "Partition recovery picks the inspect control or the summary fallback. Canceling recovery restores the inspect control or the summary fallback.",
+    "count": 2
+  },
+  {
+    "path": "services/ChannelPartitionRecovery.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( resetButton . current )",
+    "owner": "caller",
+    "reason": "Viewing recovery details focuses the reset action."
+  },
+  {
+    "path": "services/EventGateway.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( createOrigin )",
+    "owner": "caller",
+    "reason": "Leaving Channel creation restores the stored origin."
+  },
+  {
+    "path": "services/ProfileRevisionPanel.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( errorRef . current )",
+    "owner": "caller",
+    "reason": "The revision panel selects the error message for a rejected action. The revision panel selects the error message after a failed request.",
+    "count": 2
+  },
+  {
+    "path": "shell/CommandMenu.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( opener . current , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The command menu restores its opener if dismissing it leaves focus unclaimed."
+  },
+  {
+    "path": "shell/ManagerNavigation.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( view === 'agent' ? ( task ?? mode ) : mode , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "Manager navigation chooses the active control after switching modes.",
+    "lint": true
+  },
+  {
+    "path": "shell/TreeRow.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( target ?? row )",
+    "owner": "caller",
+    "reason": "The tree row restores its matching action or falls back to the row."
+  },
+  {
+    "path": "shell/useTreeFocus.ts",
+    "metric": "focus",
+    "anchor": "focusTarget ( target )",
+    "owner": "caller",
+    "reason": "The shell tree picks the next available row or fallback."
+  },
+  {
+    "path": "trigger-publisher/Placements.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( ( sourceError . field === 'label' ? labelInput : urlInput ) . current )",
+    "owner": "caller",
+    "reason": "Placement validation selects the field named by the error.",
+    "lint": true
+  },
+  {
+    "path": "trigger-publisher/TriggerWizard.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( wizard . current ?. querySelector < HTMLElement > ( '[aria-invalid=\"true\"]:not(:disabled)' ) , )",
+    "owner": "caller",
+    "reason": "The Trigger wizard chooses the first eligible invalid field.",
+    "lint": true
+  },
+  {
+    "path": "ui/Picker.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( button , { preventScroll : true } )",
+    "owner": "infrastructure",
+    "reason": "The shared Picker returns focus to its trigger before removing focused options.",
+    "tests": ["ui/controls.test.tsx"]
+  },
+  {
+    "path": "ui/Tabs.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( next )",
+    "owner": "infrastructure",
+    "reason": "The shared tab list coordinates focus and selection when the focused tab disappears.",
+    "tests": ["ui/Tabs.test.tsx"]
+  },
+  {
+    "path": "usage/UsageHistory.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( close . current )",
+    "owner": "caller",
+    "reason": "The Usage history view focuses its close control on entry."
+  },
+  {
+    "path": "usage/metrics/MetricDetail.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( sectionRef . current ?. querySelector ( '[data-usage-detail-close]' ) , { preventScroll : true , } )",
+    "owner": "caller",
+    "reason": "The metric details view selects its close control when opening."
+  },
+  {
+    "path": "usage/metrics/MetricDetail.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( historyToggle . current )",
+    "owner": "caller",
+    "reason": "The metric details view restores focus to the history toggle on close."
+  },
+  {
+    "path": "usage/metrics/MetricTable.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( picker , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The metric table returns focus to a picker when the selected row is no longer visible."
+  },
+  {
+    "path": "usage/metrics/MetricsDashboard.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( target , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The dashboard chooses a focus target after its layout changes."
+  },
+  {
+    "path": "usage/metrics/MetricsDashboard.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( refreshButtonRef . current , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The dashboard restores the refresh control after a completed refresh. The dashboard restores the refresh control when switching status panels.",
+    "count": 2
+  },
+  {
+    "path": "usage/metrics/MetricsDashboard.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( signInLinkRef . current , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The dashboard chooses the sign-in link when refresh detects missing authorization."
+  },
+  {
+    "path": "usage/metrics/MetricsDashboard.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( retryButton , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The dashboard chooses the Retry control after an unsuccessful refresh."
+  },
+  {
+    "path": "usage/metrics/MetricsDashboard.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( refreshButton , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The dashboard uses Refresh when the Retry control is absent."
+  },
+  {
+    "path": "usage/metrics/ReportSelector.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( event . currentTarget . querySelector ( 'button' ) , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The selector returns focus to its own button after changing the report selection."
+  },
+  {
+    "path": "usage/metrics/useMetricFilterDraft.ts",
+    "metric": "focus",
+    "anchor": "focusTarget ( fromInput . current )",
+    "owner": "caller",
+    "reason": "Filter validation selects the start date input on error."
+  }
+]

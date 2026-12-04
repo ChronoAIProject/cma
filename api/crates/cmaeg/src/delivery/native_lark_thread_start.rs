@@ -42,7 +42,7 @@ impl Sender {
         event: &EventRefPayload,
         message: &OutboundMessage,
     ) -> IntentReceipt {
-        if !self.relay.native_lark_thread_start
+        if !self.relay.native_lark_thread_start_ready
             || !message.thread_reply
             || message.validate().is_err()
             || !message.blocks.is_empty()

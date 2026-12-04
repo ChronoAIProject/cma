@@ -1,3 +1,4 @@
+import { capabilityBoundary } from './capability-boundary.mjs';
 import { getStaticValue } from '@eslint-community/eslint-utils';
 
 const browserGlobals = new Set(['window', 'self', 'globalThis']);
@@ -26,8 +27,10 @@ function rule(message, visitors) {
   return {
     meta: { type: 'problem', schema: [], messages: { usePrimitive: message } },
     create(context) {
-      return visitors(context.sourceCode, (node) =>
-        context.report({ node, messageId: 'usePrimitive' }),
+      return visitors(
+        context.sourceCode,
+        (node) => context.report({ node, messageId: 'usePrimitive' }),
+        context,
       );
     },
   };
@@ -36,20 +39,30 @@ function rule(message, visitors) {
 export const migrationRules = {
   'no-local-abort-controller': rule(
     'Use the cancellation signal supplied by the shared data layer.',
-    (sourceCode, report) => ({
-      NewExpression(node) {
-        const callee = node.callee;
-        if (
-          (callee.type === 'Identifier' &&
-            callee.name === 'AbortController' &&
-            sourceCode.isGlobalReference(callee)) ||
-          (callee.type === 'MemberExpression' &&
-            isBrowserGlobal(sourceCode, callee.object) &&
-            propertyName(callee.property, callee.computed) === 'AbortController')
-        )
-          report(node);
-      },
-    }),
+    (sourceCode, report, context) => {
+      const boundary = capabilityBoundary(context, 'abortController');
+      const wrapper = (node) => {
+        if (boundary.violation(node)) report(node);
+      };
+      return {
+        CallExpression: wrapper,
+        Identifier: wrapper,
+        MemberExpression: wrapper,
+        ImportExpression: wrapper,
+        NewExpression(node) {
+          const callee = node.callee;
+          if (
+            (callee.type === 'Identifier' &&
+              callee.name === 'AbortController' &&
+              sourceCode.isGlobalReference(callee)) ||
+            (callee.type === 'MemberExpression' &&
+              isBrowserGlobal(sourceCode, callee.object) &&
+              propertyName(callee.property, callee.computed) === 'AbortController')
+          )
+            report(node);
+        },
+      };
+    },
   ),
   'no-local-visibility-change': rule(
     'Use the shared data layer for refresh on visibility changes.',
@@ -130,6 +143,9 @@ export function migratedDirectoryConfig(files, categories = Object.keys(primitiv
     {
       files,
       ignores: ['src/test/**', '**/*.test.*'],
+      ...(categories.some((category) => category === 'focus' || category === 'data') && {
+        languageOptions: { parserOptions: { projectService: true } },
+      }),
       rules: Object.fromEntries(names.map((name) => [`ui-contracts/${name}`, 'error'])),
     },
   ];

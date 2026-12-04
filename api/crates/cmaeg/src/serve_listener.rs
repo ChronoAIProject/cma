@@ -14,6 +14,20 @@ use url::{Origin, Url};
 
 pub(super) struct Http(Option<TcpListener>);
 
+pub(super) fn validate_replica_mode(
+    replicas_enabled: bool,
+    listen: SocketAddr,
+    kubernetes_service_host: Option<&std::ffi::OsStr>,
+) -> io::Result<()> {
+    if !replicas_enabled && !listen.ip().is_loopback() && kubernetes_service_host.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "non-replica mode is refused on non-loopback listen addresses in Kubernetes clusters; CMAEG_REPLICAS_ENABLED=true is required",
+        ));
+    }
+    Ok(())
+}
+
 impl Http {
     pub(super) async fn prepare(config: &mut Config) -> io::Result<Self> {
         if config.listen.port() != 0 || !config.listen.ip().is_loopback() {
@@ -160,6 +174,10 @@ async fn bind_http(address: SocketAddr) -> io::Result<TcpListener> {
         .await
         .map_err(|error| io::Error::new(error.kind(), format!("HTTP listener {address}: {error}")))
 }
+
+#[cfg(test)]
+#[path = "serve_listener_tests.rs"]
+mod tests;
 
 pub(super) fn publish_effective_config(
     state: &ManagementState,

@@ -2,9 +2,12 @@
 use super::{
     journal::DurableJournal,
     journal_model::{Authority, Chunk, Inbox, RETENTION_SECONDS},
+    normalize::Normalized,
     Dispatch, GatewayError,
 };
-use crate::{channels::definition::hash_secret, connections::store::index_id};
+use crate::{
+    channels::definition::hash_secret, connections::store::index_id, ingress::admission::Refusal,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
 impl DurableJournal {
@@ -78,7 +81,10 @@ impl DurableJournal {
                     serde_json::to_value(projection).map_err(|_| GatewayError::Protocol)?;
             }
         }
-        if component.is_none() && self.api.quoted_context {
+        let project_quote = component.is_none();
+        #[cfg(test)]
+        let project_quote = project_quote && !self.api.legacy_quote_writer;
+        if project_quote {
             if let Some(Ok(super::normalize::Normalized::Activity(activity))) = &normalized {
                 let snapshot = crate::ingress::quoted_context::Snapshot {
                     version: 1,
@@ -230,12 +236,21 @@ fn verify_projection_replay(
     let Some(snapshot) = &body.quote_projection else {
         return Ok(());
     };
-    let super::normalize::Normalized::Activity(activity) = body.activity(bot)? else {
-        return Err(GatewayError::Protocol);
+    let activity = match body.activity(bot)? {
+        Normalized::Activity(activity) => activity,
+        // Quote capture precedes thread evidence. An identical retry must
+        // retain the stored refusal even when the quote snapshot is present.
+        Normalized::Refused(Refusal::ThreadEvidenceUnavailable) if incoming == &body.dispatch => {
+            return Ok(());
+        }
+        Normalized::Refused(_) => return Err(GatewayError::Protocol),
     };
+    // An empty snapshot pins the absence of a quote. Ordinary replay still
+    // restores the original actor and conversation from the durable inbox.
     if incoming["id"] != body.dispatch["id"]
-        || incoming["channel_id"] != body.dispatch["channel_id"]
-        || incoming["author"]["id"] != body.dispatch["author"]["id"]
+        || (snapshot.quoted_message.is_some()
+            && (incoming["channel_id"] != body.dispatch["channel_id"]
+                || incoming["author"]["id"] != body.dispatch["author"]["id"]))
         || crate::ingress::quoted_context::discord(incoming, &activity) != snapshot.quoted_message
     {
         return Err(GatewayError::Protocol);
