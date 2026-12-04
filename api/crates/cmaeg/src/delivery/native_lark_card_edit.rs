@@ -56,10 +56,7 @@ impl Sender {
         };
         let replacement = !message.native_attachments.is_empty();
         let retained = if replacement {
-            if !self.relay.native_lark_media_card_replacements
-                || !self.relay.native_lark_outbound_media_enabled()
-                || images.is_empty()
-            {
+            if !self.relay.native_lark_media_card_replacements || images.is_empty() {
                 return unsupported();
             }
             match interactions::native_lark::preflight_media(message, true) {

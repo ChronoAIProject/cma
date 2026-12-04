@@ -48,7 +48,7 @@ impl RoutedIngress {
             None => {
                 validate_legacy_command(request)?;
                 self.require_sync_delivery(request)?;
-                if !self.admission_enabled || !self.schedule.accepting() {
+                if !self.schedule.accepting() {
                     return Err(Problem::new(
                         ProblemCode::ProviderUnavailable,
                         503,

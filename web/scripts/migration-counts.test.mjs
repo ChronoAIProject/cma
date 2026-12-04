@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -18,7 +18,13 @@ function fixture(t) {
   }
   mkdirSync(join(root, 'web/scripts'), { recursive: true });
   const copiedScript = join(root, 'web/scripts/migration-counts.mjs');
-  copyFileSync(script, copiedScript);
+  for (const module of [
+    script,
+    ...['migration-capabilities.mjs', 'migration-capability-sites.mjs'].map((name) =>
+      fileURLToPath(new URL(name, import.meta.url)),
+    ),
+  ])
+    copyFileSync(module, join(root, 'web/scripts', basename(module)));
   function run(args = [], revision = '') {
     const result = spawnSync(process.execPath, [copiedScript, ...args], {
       cwd: join(root, 'web'),
@@ -32,7 +38,7 @@ function fixture(t) {
     const result = run(['--print']);
     assert.equal(result.status, 0, result.stderr);
     write('scripts/migration-counts-baseline.json', result.stdout);
-    return JSON.parse(result.stdout);
+    return JSON.parse(result.stdout).counts;
   }
   function git(...args) {
     return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -131,6 +137,122 @@ test('a second focus call fails even if the baseline rises or another directory 
   assert.equal(run([], baseline).status, 0);
 });
 
+test('charges wrapper spellings to the caller even through a new or moved module', (t) => {
+  const { write, run, freeze, git, commit } = fixture(t);
+  git('init', '-q');
+  write('src/documents/page.ts', 'target.focus(); target.focus(); new AbortController();');
+  const base = commit();
+  write('src/ui/focus.ts', 'export const focusTarget = (target) => target?.focus();');
+  write(
+    'src/api-client/cancellation.ts',
+    'export function createRequestCancellation() { return new AbortController(); }',
+  );
+  write(
+    'src/ui/exports.ts',
+    `export { focusTarget as focus } from './focus';
+    export { createRequestCancellation } from '../api-client/cancellation';`,
+  );
+  write('src/ui/index.ts', "export * from './exports';");
+  write(
+    'src/documents/cancellation.ts',
+    `
+    import * as tools from '../ui';
+    export const forward = tools.createRequestCancellation;
+  `,
+  );
+  write(
+    'src/documents/page.ts',
+    `
+    import { focus as handoff } from '../ui';
+    import * as tools from '../ui';
+    import { forward } from './cancellation';
+    handoff?.(target); tools['focus'](target); forward();
+    function local(handoff, createRequestCancellation) { handoff(target); createRequestCancellation(); }
+  `,
+  );
+  const counts = freeze();
+  assert.equal(counts.documents.focus, 2);
+  assert.equal(counts.documents.abortController, 1);
+  assert.equal(counts.ui.focus, 0);
+  assert.equal(counts['api-client'].abortController, 0);
+  assert.equal(run([], base).status, 0);
+
+  write('src/ui/focus.ts', "export { handoffFocus as focusTarget } from '../shell/transfer';");
+  write('src/shell/transfer.ts', 'export const handoffFocus = (target) => target?.focus();');
+  assert.deepEqual(freeze().documents, counts.documents);
+  assert.equal(run([], base).status, 0);
+
+  write(
+    'src/documents/page.ts',
+    "import * as tools from '../ui'; tools.focus(target); tools.focus(target); tools.focus(target); tools.createRequestCancellation();",
+  );
+  assert.match(run([], base).stderr, /documents focus increased from 2 to 3/);
+});
+
+test('rejects wrapper references that cannot be attributed to a static invocation', (t) => {
+  const { write, run } = fixture(t);
+  write('src/ui/focus.ts', 'export const handoff = (target) => target?.focus();');
+  for (const source of [
+    "import { handoff } from '../ui/focus'; let dispatch = handoff; dispatch(target);",
+    "import { handoff } from '../ui/focus'; const dispatch = { handoff }; dispatch.handoff(target);",
+    "import * as tools from '../ui/focus'; tools[key](target);",
+    "void import('../ui/focus');",
+  ]) {
+    write('src/documents/page.ts', source);
+    const result = run(['--print']);
+    assert.equal(result.status, 1, source);
+    assert.match(
+      result.stderr,
+      /documents\/page\.ts:1 use a direct call or static alias for focus/,
+    );
+  }
+});
+
+test('keeps wrapper owner credit specific and fails stale or deleted contracts', (t) => {
+  const { write, run, freeze, git, commit } = fixture(t);
+  git('init', '-q');
+  const manifest = 'scripts/migration-cancellation-sites.json';
+  const command = 'src/data/command.ts';
+  const source = `import { createRequestCancellation } from '../api-client/cancellation';
+    export function request() {
+      const request = createRequestCancellation();
+      return { signal: request.signal, cancel: () => request.abort() };
+    }`;
+  write(
+    'src/api-client/cancellation.ts',
+    'export const createRequestCancellation = () => new AbortController();',
+  );
+  write(command, source);
+  write('src/data/command.test.ts', 'export {};');
+  write(
+    manifest,
+    JSON.stringify([
+      {
+        path: 'data/command.ts',
+        metric: 'abortController',
+        anchor: 'createRequestCancellation ( )',
+        owner: 'infrastructure',
+        reason: 'Owns the independent request signal and cancellation.',
+        tests: ['data/command.test.ts'],
+      },
+    ]),
+  );
+  assert.equal(freeze().data.abortController, 0);
+  const base = commit();
+  assert.equal(run([], base).status, 0);
+
+  git('rm', `web/${manifest}`);
+  assert.match(run([], base).stderr, /Keep each capability sites manifest/);
+  write(manifest, '[]');
+  assert.match(run([], base).stderr, /data abortController increased from 0 to 1/);
+
+  write(manifest, git('show', `${base}:web/${manifest}`));
+  write(command, 'export {};');
+  assert.match(run([], base).stderr, /Stale capability site at data\/command\.ts/);
+  write(manifest, '[]');
+  assert.equal(run([], base).status, 0);
+});
+
 test('measures owning-layer operations by file and keeps baseline equality and ceilings', (t) => {
   const { write, run, freeze, git, commit } = fixture(t);
   git('init', '-q');
@@ -188,38 +310,37 @@ test('measures owning-layer operations by file and keeps baseline equality and c
   freeze();
   assert.equal(run([], baseline).status, 0);
   const current = commit();
-  assert.deepEqual(JSON.parse(run(['--print', current]).stdout), freeze());
+  assert.deepEqual(JSON.parse(run(['--print', current]).stdout).counts, freeze());
 
   write('src/ui/focus.ts', 'export {};');
   write('scripts/migration-counts-owner-sites.json', '{}');
   assert.equal(run([], current).status, 0, 'a removed owner operation lowers its allowance');
 });
 
-test('uses the original owner ceilings when the base predates the manifest', (t) => {
+test('uses the original semantic owner ceilings when the base predates the manifest', (t) => {
   const { write, run, freeze, git, commit } = fixture(t);
   git('init', '-q');
   write('src/ui/consumer.ts', 'export {};');
   freeze();
   const baseline = commit();
   const contract = {
-    'api-client/cancellation.ts': {
-      reason: 'The shared request cancellation implementation.',
-      counts: { abortController: 1 },
+    'ui/MenuRow.tsx': {
+      reason: 'The menu row hands focus to its active control.',
+      counts: { focus: 1 },
     },
   };
-
   write('scripts/migration-counts-owner-sites.json', JSON.stringify(contract));
-  write('src/api-client/cancellation.ts', 'new AbortController();');
+  write('src/ui/MenuRow.tsx', 'const button = document.body; button.focus();');
   assert.equal(run([], baseline).status, 0);
 
-  contract['api-client/cancellation.ts'].counts.abortController = 2;
+  contract['ui/MenuRow.tsx'].counts.focus = 2;
   write('scripts/migration-counts-owner-sites.json', JSON.stringify(contract));
-  write('src/api-client/cancellation.ts', 'new AbortController(); new AbortController();');
+  write('src/ui/MenuRow.tsx', 'const button = document.body; button.focus(); button.focus();');
   const raisedAllowance = run([], baseline);
   assert.equal(raisedAllowance.status, 1);
   assert.match(
     raisedAllowance.stderr,
-    /api-client\/cancellation\.ts abortController owner allowance increased from 1 to 2/,
+    /ui\/MenuRow\.tsx focus owner allowance increased from 1 to 2/,
   );
 });
 
@@ -227,15 +348,15 @@ test('keeps a retired owner allowance frozen at zero', (t) => {
   const { write, run, freeze, git, commit } = fixture(t);
   git('init', '-q');
   const manifest = 'scripts/migration-counts-owner-sites.json';
-  const source = 'src/api-client/cancellation.ts';
+  const source = 'src/ui/MenuRow.tsx';
   const contract = JSON.stringify({
-    'api-client/cancellation.ts': {
-      reason: 'The shared request cancellation implementation.',
-      counts: { abortController: 1 },
+    'ui/MenuRow.tsx': {
+      reason: 'The menu row hands focus to its active control.',
+      counts: { focus: 1 },
     },
   });
   write(manifest, contract);
-  write(source, 'new AbortController();');
+  write(source, 'const button = document.body; button.focus();');
   freeze();
   const base = commit();
 
@@ -248,9 +369,9 @@ test('keeps a retired owner allowance frozen at zero', (t) => {
   write(manifest, '{}');
   assert.equal(run([], base).status, 0, 'an empty manifest records all retired allowances');
   const retired = commit();
-  write(source, 'new AbortController();');
+  write(source, 'const button = document.body; button.focus();');
   write(manifest, contract);
   const restoredAllowance = run([], retired);
   assert.equal(restoredAllowance.status, 1);
-  assert.match(restoredAllowance.stderr, /abortController owner allowance increased from 0 to 1/);
+  assert.match(restoredAllowance.stderr, /focus owner allowance increased from 0 to 1/);
 });

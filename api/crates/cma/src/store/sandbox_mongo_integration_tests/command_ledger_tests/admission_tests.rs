@@ -182,12 +182,8 @@ async fn owner_kind_incarnation_and_corrupt_policy_cannot_consume_admission_orde
 async fn response_identity_has_a_unique_index_and_duplicate_refusal_rolls_back_order() {
     let (client, name) = database("command_response_identity").await;
     let (store, agent, parent) = fixture(&name, &client).await;
-    let first = record(
-        store
-            .reserve_command(request(&agent, &parent, "first"))
-            .await
-            .unwrap(),
-    );
+    let original = request(&agent, &parent, "first");
+    let first = record(store.reserve_command(original.clone()).await.unwrap());
     let response_id = first.receipt.response_id.as_ref().unwrap();
     assert_eq!(
         store.get_response_command(response_id).await.unwrap(),
@@ -210,9 +206,22 @@ async fn response_identity_has_a_unique_index_and_duplicate_refusal_rolls_back_o
                 .is_some_and(|options| options.unique == Some(true))));
     let mut duplicate = request(&agent, &parent, "second");
     duplicate.response_id = Some(response_id.clone());
+    let duplicate_scope = duplicate.scope();
+    let duplicate_key = duplicate.key_sha256.clone();
     assert_eq!(
         store.reserve_command(duplicate).await,
         Err(CommandLedgerError::Conflict)
+    );
+    assert_eq!(
+        store
+            .get_admitted_command(&duplicate_scope, &duplicate_key)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store.reserve_command(original).await.unwrap(),
+        CommandReservationResult::Existing(Box::new(first))
     );
     assert!(store
         .get_response_command(&AgentResponseId::generate())

@@ -26,6 +26,21 @@ pub(crate) async fn serve(
     telegram_media_effects: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let replicas = crate::replicas::config::Config::from_env()?;
+    let kubernetes_service_host =
+        crate::effective_config::native(&registry::KUBERNETES_SERVICE_HOST);
+    crate::effective_config::masked(
+        &registry::KUBERNETES_SERVICE_HOST,
+        if kubernetes_service_host.is_some() {
+            cma_effective_config::Origin::Env
+        } else {
+            cma_effective_config::Origin::Default
+        },
+    );
+    listener::validate_replica_mode(
+        replicas.enabled,
+        config.listen,
+        kubernetes_service_host.as_deref(),
+    )?;
     config.console.validate_replica_mode(replicas.enabled)?;
     let http_listener = listener::Http::prepare(&mut config).await?;
     let service_auth = service_auth::ServiceAuth::from_config(&config)?;
@@ -34,6 +49,7 @@ pub(crate) async fn serve(
     service_auth.bearer().await?;
     let (records, creator_auth, browser) =
         crate::serve_storage::compose(&config, service_auth.clone()).await?;
+    let sender_stop = crate::serve_storage::sender_stop(&config, &records).await?;
     let console_sessions = console::prepare_sessions(&config.console, &records).await?;
     let metrics = telemetry::install()?;
     let (providers, runtime_switch_worker) =
@@ -52,6 +68,7 @@ pub(crate) async fn serve(
         observers.index.clone(),
     );
     crate::channels::profile_revision::configure(&config, &mut state)?;
+    state.sender_stop = sender_stop;
     state.channel_update_receipts_enabled = crate::config::channel_update_receipts_enabled()?;
     activity::configure(&config, &mut state, &mut observers).await?;
     let telegram = Arc::new(telegram::TelegramClient::production(
@@ -120,8 +137,7 @@ pub(crate) async fn serve(
         ),
     ));
     let native_typing = source_settings::native_typing(&config, &state)?;
-    let (native_lark_controls, native_lark_thread_start) =
-        source_settings::lark_issuance(&config, &state);
+    let (native_lark_controls, native_lark_thread_start) = source_settings::lark_issuance(&state);
     let tool_providers = Arc::new(config.media.tool_providers.clone());
     // The recorder is installed before the Console registers its gauge.
     let console =
@@ -164,7 +180,7 @@ pub(crate) async fn serve(
                 state.master_keys.clone(),
             )),
         )
-        .with_native_lark_config(&config, native_lark_controls, native_lark_thread_start)
+        .with_native_lark_config(native_lark_controls, native_lark_thread_start)
         .with_native_presentation_config(&config)
         .with_discord_voice_decoder(media.as_ref().and_then(|service| service.voice_decoder()))
         .with_native_whatsapp_config(&config)
@@ -252,11 +268,7 @@ pub(crate) async fn serve(
     ))
     .with_interactions(interactions)
     .with_native_intake_config(&config)
-    .with_routed(
-        routed
-            .as_ref()
-            .map(|composition| composition.ingress.clone()),
-    )
+    .with_routed(Some(routed.ingress.clone()))
     .with_activity_observer(observers.activity.clone());
     let tools_state = tools::ToolsState {
         native_typing,
@@ -273,9 +285,7 @@ pub(crate) async fn serve(
         ))),
         complete_replies_enabled: complete_replies,
         commonmark_relay,
-        routed_replies: routed
-            .as_ref()
-            .map(|composition| composition.tool_replies.clone()),
+        routed_replies: Some(routed.tool_replies.clone()),
         telegram_effects_issuance_enabled: telegram_effects,
         native_telegram_media_controls_enabled: config.native_telegram_media_controls_enabled,
         native_telegram_media_control_edits_enabled: config
@@ -309,9 +319,8 @@ pub(crate) async fn serve(
         native_whatsapp_media_controls_enabled: config.native_whatsapp_media_controls_enabled,
         consumer_interactions_enabled: consumer_interactions,
         native_media_enabled: native_media,
-        native_lark_outbound_media_enabled: config.native_lark_outbound_media_enabled,
         native_lark_sticker_replies_enabled: true,
-        native_lark_thread_start_enabled: native_lark_thread_start,
+        native_lark_thread_start_ready: native_lark_thread_start,
         native_lark_media_controls_enabled: effect(
             &registry::LARK_MEDIA_CONTROLS,
             native_lark_controls,
@@ -361,8 +370,6 @@ pub(crate) async fn serve(
     let connections = connections::ConnectionService::new(state.clone(), tools_state.clone());
     let completion_launcher = if replicas.enabled {
         routed
-            .as_ref()
-            .ok_or("replica completion requires durable routed admission")?
             .ingress
             .replica_completion_launcher(observers.activity.clone())
     } else {
@@ -374,11 +381,8 @@ pub(crate) async fn serve(
         crate::github::Initialization::start(state.clone(), ingress.clone());
     let ingress = ingress.with_receipt_observer(Arc::new(connections.clone()));
     let metrics =
-        crate::serve_routed::start_metrics(config.metrics_listen, metrics, routed.as_ref()).await?;
-    let replica_routes = routed
-        .as_ref()
-        .map(|composition| composition.replica_routes.clone())
-        .unwrap_or_default();
+        crate::serve_routed::start_metrics(config.metrics_listen, metrics, &routed).await?;
+    let replica_routes = routed.replica_routes.clone();
     let routed_workers = crate::serve_routed::start_workers(routed, state.readiness.clone());
     // Readers and recovery remain active when controls/forms issuance is disabled.
     let native_lark_controls = crate::native_lark::control_recovery::Worker::start(
@@ -410,6 +414,8 @@ pub(crate) async fn serve(
     let snapshot_log =
         listener::publish_effective_config(&state, &listener, metrics.address(), true, true);
     let side_messages = delivery_engine.side_messages_if(config.event_side_messages_enabled);
+    let tools_router_state =
+        tools::ToolsRouterState::with_sender_stop(tools_state, state.sender_stop.clone());
     let router = router_with_state(state)
         .merge(drain_control.router(replicas.enabled))
         .merge(replica_routes)
@@ -419,7 +425,10 @@ pub(crate) async fn serve(
             resource_connections,
         ))
         .merge(http::connection_browser::router(connections))
-        .merge(http::tools::gateway_router(tools_state, side_messages))
+        .merge(http::tools::gateway_router(
+            tools_router_state,
+            side_messages,
+        ))
         .layer(RequestBodyLimitLayer::new(REQUEST_BODY_LIMIT_BYTES))
         .layer(CatchPanicLayer::custom(http::problems::panic_response));
     let router = public_routes::mount(router, browser, console, request_audit);

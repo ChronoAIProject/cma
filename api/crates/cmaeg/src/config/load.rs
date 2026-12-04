@@ -109,7 +109,6 @@ impl Config {
             managed_telegram_setup_enabled: routing::write_flag(
                 "CMAEG_MANAGED_TELEGRAM_SETUP_ENABLED",
             )?,
-            native_lark_writes_enabled: routing::write_flag("CMAEG_NATIVE_LARK_WRITES_ENABLED")?,
             native_whatsapp_groups_writes_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED",
             )?,
@@ -141,9 +140,6 @@ impl Config {
             native_whatsapp_writes_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED",
             )?,
-            native_lark_thread_start_enabled: routing::write_flag(
-                "CMAEG_NATIVE_LARK_THREAD_START_ENABLED",
-            )?,
             native_discord_voice_enabled: routing::write_flag(
                 "CMAEG_NATIVE_DISCORD_VOICE_ENABLED",
             )?,
@@ -158,9 +154,6 @@ impl Config {
             )?,
             native_telegram_albums_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED",
-            )?,
-            native_lark_outbound_media_enabled: routing::write_flag(
-                "CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED",
             )?,
             native_whatsapp_outbound_media_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED",

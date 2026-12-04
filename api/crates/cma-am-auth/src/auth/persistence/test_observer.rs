@@ -16,6 +16,7 @@ pub struct ObservedAuthStore {
     pub wrong_subject: bool,
     pub reads: Mutex<Vec<(&'static str, &'static str)>>,
     pub held_read: Mutex<Option<(&'static str, Arc<ReadGate>)>>,
+    pub held_browser_session_result: Mutex<Option<Arc<ReadGate>>>,
     pub api_bearer_insertions: AtomicUsize,
     pub fail_api_bearer_read: AtomicBool,
 }
@@ -27,6 +28,7 @@ impl ObservedAuthStore {
             wrong_subject: false,
             reads: Mutex::new(Vec::new()),
             held_read: Mutex::new(None),
+            held_browser_session_result: Mutex::default(),
             api_bearer_insertions: AtomicUsize::new(0),
             fail_api_bearer_read: AtomicBool::new(false),
         }
@@ -61,6 +63,11 @@ impl AuthStore for ObservedAuthStore {
     ) -> Result<Option<(BrowserLogin, Option<SubjectAuthState>)>, StoreError> {
         self.observe("join").await;
         let mut result = self.inner.browser_session(id).await?;
+        let gate = self.held_browser_session_result.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
         if self.wrong_subject {
             if let Some((_, Some(state))) = &mut result {
                 state.subject = SubjectId::new("crossed-fixture");

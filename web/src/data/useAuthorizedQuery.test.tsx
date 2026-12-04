@@ -245,3 +245,27 @@ it('aborts the only active request on unmount and never restores its late reply'
   expect(second.result.current.state).toEqual({ status: 'ready', value: 'fresh' });
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+it('rechecks the remaining lease when its timer wakes early', async () => {
+  vi.useFakeTimers();
+  const now = Date.now.bind(Date);
+  const read = vi
+    .fn<() => Promise<{ value: string; revalidateAt?: string }>>()
+    .mockResolvedValueOnce({
+      value: 'short lease',
+      revalidateAt: new Date(now() + 1000).toISOString(),
+    })
+    .mockImplementation(() => new Promise(() => {}));
+  const hook = renderHook(() => useAuthorizedQuery({ identity, key, read, retainStale: true }), {
+    wrapper: provider(new QueryClient()),
+  });
+  await act(async () => {});
+  expect(hook.result.current.state.status).toBe('ready');
+
+  // A wall-clock correction leaves the monotonic timer due before the lease.
+  vi.spyOn(Date, 'now').mockImplementation(() => now() - 100);
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(hook.result.current.state).toMatchObject({ status: 'ready', value: 'short lease' });
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(hook.result.current.state).toEqual({ status: 'loading' });
+});

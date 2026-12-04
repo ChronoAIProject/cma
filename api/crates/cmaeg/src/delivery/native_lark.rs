@@ -50,7 +50,6 @@ impl Sender {
         let media = !message.native_attachments.is_empty();
         let sticker = message.reply_with_received_sticker;
         if message.validate().is_err()
-            || (media && !self.relay.native_lark_outbound_media_enabled())
             || (sticker && !self.relay.native_lark_sticker_replies)
             || crate::interactions::has_controls(message)
             || message.whatsapp_template.is_some()

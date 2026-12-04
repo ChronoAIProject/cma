@@ -1,5 +1,8 @@
 use super::*;
-use std::process::Command;
+use std::{ffi::OsStr, process::Command};
+
+#[path = "retired_lark_tests.rs"]
+mod retired_lark_tests;
 
 #[path = "graduated_observed.rs"]
 mod observed_settings;
@@ -55,7 +58,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 41);
+    assert_eq!(GRADUATED.len(), 34);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -92,34 +95,19 @@ fn the_graduated_list_is_sorted_unique_and_its_prerequisites_are_graduated() {
 
 #[test]
 fn switching_a_prerequisite_off_turns_off_only_its_unset_dependents() {
-    for off in [CMAEG_ROUTED_RECOVERY_ENABLED, CMAEG_NATIVE_DISCORD_ENABLED] {
-        let env = [(off, "false")];
-        for name in names() {
-            assert_eq!(read(name, &env).unwrap(), !depends_on(name, off), "{name}");
-            // An explicit value is still honoured as given.
-            let explicit = [(off, "false"), (name, "true")];
-            assert_eq!(read(name, &explicit).unwrap(), name != off, "{name}");
-        }
+    let off = CMAEG_NATIVE_DISCORD_ENABLED;
+    let env = [(off, "false")];
+    for name in names() {
+        assert_eq!(read(name, &env).unwrap(), !depends_on(name, off), "{name}");
+        // Startup validation still checks explicit true dependents.
+        let explicit = [(off, "false"), (name, "true")];
+        assert_eq!(read(name, &explicit).unwrap(), name != off, "{name}");
     }
-    assert!(!read(
-        "CMAEG_ROUTED_ADMISSION_ENABLED",
-        &[(CMAEG_ROUTED_RECOVERY_ENABLED, "false")]
-    )
-    .unwrap());
-    assert!(!read(
-        "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
-        &[(CMAEG_NATIVE_DISCORD_ENABLED, "false")]
-    )
-    .unwrap());
-    // An invalid prerequisite keeps its own error.
+    let dependent = "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED";
+    assert!(!read(dependent, &env).unwrap());
     assert_eq!(
-        read(
-            "CMAEG_ROUTED_ADMISSION_ENABLED",
-            &[(CMAEG_ROUTED_RECOVERY_ENABLED, "on")]
-        )
-        .unwrap_err()
-        .to_string(),
-        "management configuration is invalid: CMAEG_ROUTED_RECOVERY_ENABLED must be true or false"
+        read(dependent, &[(off, "on")]).unwrap_err().to_string(),
+        "management configuration is invalid: CMAEG_NATIVE_DISCORD_ENABLED must be true or false"
     );
 }
 
@@ -374,6 +362,16 @@ fn probe(
     overrides: &[(&str, &str)],
     mode: &str,
 ) {
+    probe_with_env(label, base, secret_names, overrides.iter().copied(), mode);
+}
+
+fn probe_with_env<'a, V: AsRef<OsStr>>(
+    label: &str,
+    base: &[(&str, &str)],
+    secret_names: &[&str],
+    overrides: impl IntoIterator<Item = (&'a str, V)>,
+    mode: &str,
+) {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .args([
@@ -390,7 +388,7 @@ fn probe(
     let output = command
         .envs(base.iter().copied())
         .envs(secrets(secret_names))
-        .envs(overrides.iter().copied())
+        .envs(overrides)
         .env(PROBE, mode)
         .output()
         .unwrap();
@@ -470,6 +468,7 @@ fn environment_probe() {
     };
     match mode.as_str() {
         "on" => check(&[]),
+        "retired-routing" => observed_settings::check_retired_routing_inputs(),
         "off" => check(&names().collect::<Vec<_>>()),
         // The child is single-threaded, so it may change its own environment.
         "each" => {

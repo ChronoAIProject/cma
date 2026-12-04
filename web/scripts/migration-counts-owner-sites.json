@@ -1,8 +1,4 @@
 {
-  "api-client/cancellation.ts": {
-    "reason": "The API client creates the controller exposed by its shared request cancellation helper.",
-    "counts": { "abortController": 1 }
-  },
   "data/profiles/editor.ts": {
     "reason": "The editor adapter owns the form read, write and conflict recovery cancellations and retains the admitted command for an exact retry.",
     "counts": { "abortController": 3, "busyState": 1 }

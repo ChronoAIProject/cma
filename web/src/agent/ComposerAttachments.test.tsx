@@ -241,7 +241,8 @@ it('keeps failed uploads and their retry actions after a selection notice expire
   render(surface(upload));
   const field = screen.getByRole('textbox');
   fireEvent.drop(field, { dataTransfer: { files: [file] } });
-  await screen.findByText('Upload failed. Try again.');
+  const attachments = within(screen.getByRole('list', { name: 'Attachments' }));
+  await attachments.findByText('Upload failed. Try again.');
   vi.useFakeTimers();
   fireEvent.drop(field, {
     dataTransfer: { files: Array.from({ length: 10 }, () => new File(['a'], 'extra.txt')) },
@@ -250,7 +251,7 @@ it('keeps failed uploads and their retry actions after a selection notice expire
   act(() => vi.advanceTimersByTime(5000));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.getByText('notes.txt')).toBeInTheDocument();
-  expect(screen.getByText('Upload failed. Try again.')).toBeInTheDocument();
+  expect(attachments.getByText('Upload failed. Try again.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   expect(upload).toHaveBeenCalledOnce();

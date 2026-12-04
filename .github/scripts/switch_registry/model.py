@@ -46,7 +46,7 @@ class Unresolved:
 class Scan:
     reads: list[Read]
     unresolved: list[Unresolved]
-    legacy_scope_digest: str | None = None
+    diagnostics: tuple[str, ...] = ()
 
 
 def source_files(root, directory, suffixes):
