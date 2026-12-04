@@ -109,6 +109,7 @@ export function DocumentDeletion({
       <Modal
         open={open}
         title="Delete document?"
+        focusHeadingOnOpen
         dismissible={!busy}
         recoverFocusOnContentChange
         onClose={close}

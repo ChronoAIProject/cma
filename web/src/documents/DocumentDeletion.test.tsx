@@ -16,6 +16,7 @@ it('keeps the original confirmation and content through an unconfirmed deletion,
   const trigger = screen.getByRole('button', { name: 'Delete document' });
   fireEvent.click(trigger);
   const dialog = screen.getByRole('dialog', { name: 'Delete document?' });
+  expect(within(dialog).getByRole('heading', { name: 'Delete document?' })).toHaveFocus();
   expect(dialog).toHaveTextContent('Original');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Delete document' }));
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(

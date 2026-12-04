@@ -215,6 +215,7 @@ it.each([
     const api = client();
     page(api);
     const editor = await screen.findByRole('textbox', { name: 'Document content' });
+    expect(document.title).toBe('Original · CMA');
     fireEvent.change(editor, { target: { value: '# Private draft' } });
     expect(documentDraft('owner', id)?.markdown).toBe('# Private draft');
     let revoke: ((cause: Error) => void) | undefined;
@@ -238,6 +239,7 @@ it.each([
     await act(async () =>
       revoke!(new DocumentError('Source unavailable', status, 'document_not_found')),
     );
+    expect(document.title).toBe('Document unavailable · CMA');
     expect(screen.queryByRole('textbox', { name: 'Document content' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Download draft' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Export/ })).not.toBeInTheDocument();
@@ -251,6 +253,7 @@ it.each([
     );
     expect(screen.getByRole('button', { name: 'Export saved document (JSON)' })).toBeEnabled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(document.title).toBe('Original · CMA');
     expect(api.read).toHaveBeenCalledTimes(status === 404 ? 4 : 3);
   },
 );

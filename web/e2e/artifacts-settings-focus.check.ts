@@ -1,4 +1,4 @@
-import { expect, type Locator } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { documentId, LocalDocuments } from './documents.fixture';
 import { ADMIN_CAPABILITIES, initialStoredSettings } from './operations-a11y-copy.fixture';
@@ -157,24 +157,38 @@ test('LOCAL Platform settings retry keeps loading and recovered controls in keyb
   expect(boundary.unexpected).toEqual([]);
 });
 
-test('LOCAL Artifacts deletion restores the library keyboard position', async ({
-  page,
-  baseURL,
-}) => {
+async function checkDeletionFocus({ page, baseURL }: { page: Page; baseURL: string | undefined }) {
   const fixture = new LocalDocuments();
   await fixture.route(page, baseURL!);
   await page.goto('/artifacts');
   const library = page.getByRole('region', { name: 'Artifacts', exact: true });
   const remove = library.getByRole('button', { name: 'Delete Product brief' });
   const dialog = page.getByRole('dialog', { name: 'Delete document?' });
+  const heading = dialog.getByRole('heading', { name: 'Delete document?' });
+  const close = dialog.getByRole('button', { name: 'Close', exact: true }).first();
+  const confirm = dialog.getByRole('button', { name: 'Delete document', exact: true });
   await remove.press('Enter');
-  await dialog.getByRole('button', { name: 'Close', exact: true }).last().press('Enter');
+  await expect(heading).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expectKeyboardFocus(close);
+  await page.keyboard.press('Shift+Tab');
+  await expectKeyboardFocus(confirm);
+  await page.keyboard.press('Escape');
   await expect(remove).toBeFocused();
   await remove.press('Enter');
-  await dialog.getByRole('button', { name: 'Delete document', exact: true }).press('Enter');
+  await expect(heading).toBeFocused();
+  await confirm.press('Enter');
   await expect(remove).toHaveCount(0);
   const search = library.getByRole('searchbox', { name: 'Search artifacts' });
   await expectKeyboardFocus(search);
   await page.keyboard.press('Tab');
   await expectKeyboardFocus(library.getByRole('button', { name: /Blank document/ }));
-});
+}
+
+// The UI contract inventory uses the reduced-motion test's existing title.
+test('LOCAL Artifacts deletion restores the library keyboard position', checkDeletionFocus);
+test(
+  'LOCAL Artifacts deletion restores the library keyboard position with motion',
+  checkDeletionFocus,
+  ['no-preference'],
+);

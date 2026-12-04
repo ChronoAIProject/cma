@@ -35,6 +35,8 @@ interface ModalProps {
   readonly keepMounted?: boolean;
   /** Recover focus when changing content removes the current control. */
   readonly recoverFocusOnContentChange?: boolean;
+  /** Focus the standard heading on open without adding it to the Tab order. */
+  readonly focusHeadingOnOpen?: boolean;
   /** Return focus to a persistent control when this dialog replaces another. */
   readonly getReturnFocus?: () => HTMLElement | null;
   /** A fixed viewport shell with independently scrolling configuration sections. */
@@ -54,6 +56,7 @@ export function Modal({
   placement,
   keepMounted = false,
   recoverFocusOnContentChange = false,
+  focusHeadingOnOpen = false,
   getReturnFocus,
   layout,
 }: ModalProps) {
@@ -105,7 +108,13 @@ export function Modal({
             <>
               <div className="modal__content">
                 <div className="modal__header">
-                  <h2 className="modal__title">{title}</h2>
+                  <h2
+                    className="modal__title"
+                    tabIndex={focusHeadingOnOpen ? -1 : undefined}
+                    data-initial-focus={focusHeadingOnOpen ? 'true' : undefined}
+                  >
+                    {title}
+                  </h2>
                   <Button
                     size="sm"
                     placement="modal__close"

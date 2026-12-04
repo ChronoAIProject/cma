@@ -439,7 +439,9 @@ it('returns focus after deletion and ignores a stale pending quota read after re
   const opener = screen.getByRole('button', { name: `Delete ${item.title}` });
   opener.focus();
   fireEvent.click(opener);
-  const confirm = within(screen.getByRole('dialog')).getByRole('button', {
+  const dialog = within(screen.getByRole('dialog', { name: 'Delete document?' }));
+  expect(dialog.getByRole('heading', { name: 'Delete document?' })).toHaveFocus();
+  const confirm = dialog.getByRole('button', {
     name: 'Delete document',
   });
   confirm.focus();
