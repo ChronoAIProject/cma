@@ -234,7 +234,7 @@ export function EventGatewayDocs({
     if (target && article.current?.contains(target)) target.scrollIntoView?.({ block: 'start' });
   }, []);
   return (
-    <div className="gateway-docs">
+    <div className="gateway-docs" data-print-document>
       <div className="gateway-docs__header">
         <PageHeader
           breadcrumb={[

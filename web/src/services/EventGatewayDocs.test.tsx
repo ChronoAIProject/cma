@@ -10,6 +10,7 @@ afterEach(() => vi.restoreAllMocks());
 
 it('renders all three canonical documents with complete navigation and all reviewed diagrams', () => {
   const { container } = render(<EventGatewayDocs />);
+  expect(container.querySelector('.gateway-docs')).toHaveAttribute('data-print-document');
   const download = container.querySelector<HTMLAnchorElement>(
     'a[download="agent-event-gateway.md"]',
   )!;
