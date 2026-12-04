@@ -90,9 +90,6 @@ impl Fixture {
 async fn concurrent_indexed_captures_converge_under_generation_root_contention() {
     const WRITERS: usize = 16;
     const SAMPLES: usize = 4;
-    // The stress test checks convergence and exact-once effects. CI scheduling
-    // can stretch the same transaction attempts without changing their result.
-    const FIXTURE_DEADLINE: Duration = Duration::from_secs(30);
     let fixture = Fixture::new().await;
     let barrier = Arc::new(Barrier::new(WRITERS));
     let mut tasks = Vec::new();
@@ -111,22 +108,10 @@ async fn concurrent_indexed_captures_converge_under_generation_root_contention()
             barrier.wait().await;
             for offset in 0..SAMPLES {
                 let sample = observation(&binding, 3_600_000 + offset as u64 * 1000, 20.0);
-                assert_eq!(
-                    active
-                        .capture_with_deadline(&sample, FIXTURE_DEADLINE)
-                        .await
-                        .unwrap(),
-                    Capture::Inserted
-                );
+                assert_eq!(active.capture(&sample).await.unwrap(), Capture::Inserted);
             }
             let last = observation(&binding, 3_600_000 + (SAMPLES - 1) as u64 * 1000, 20.0);
-            assert_eq!(
-                active
-                    .capture_with_deadline(&last, FIXTURE_DEADLINE)
-                    .await
-                    .unwrap(),
-                Capture::Replay
-            );
+            assert_eq!(active.capture(&last).await.unwrap(), Capture::Replay);
         }));
     }
     for task in tasks {
