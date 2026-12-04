@@ -7,6 +7,7 @@ import { rateLimitDelay } from './transport/readRetry';
 
 interface CatalogState {
   readonly source?: SkillCatalogClient;
+  readonly scope: string;
   readonly active: boolean;
   readonly query: string;
   readonly cursor?: string;
@@ -24,11 +25,13 @@ interface CatalogState {
 const initial = (
   source: SkillCatalogClient | undefined,
   active: boolean,
+  scope: string,
   query = '',
   retryAt = 0,
 ): CatalogState => ({
   source,
   active,
+  scope,
   query,
   revision: 0,
   entries: [],
@@ -47,28 +50,39 @@ export function useSkillCatalog(
   viewer?: string,
 ) {
   const read = useTransientRead();
-  const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
-  const [state, setState] = useState(() => initial(source, active));
-  if (state.source !== source || state.active !== active)
+  const { ready: sessionReady, signal: sessionSignal, subject, epoch } = useQuerySession();
+  const scope = JSON.stringify([subject, epoch, agentId, viewer]);
+  const [state, setState] = useState(() => initial(source, active, scope));
+  const sameCatalog = state.source === source && state.scope === scope;
+  if (!sameCatalog || state.active !== active)
     setState(
       initial(
         source,
         active,
-        state.source === source ? state.query : '',
-        state.source === source ? state.retryAt : 0,
+        scope,
+        sameCatalog ? state.query : '',
+        sameCatalog ? state.retryAt : 0,
       ),
     );
   const { query, cursor, revision, notBefore } = state;
-  // A failed catalog request requires an explicit retry, even after session renewal.
-  const failed = state.phase === 'failed';
+  // Renewed authority can resume a pending page. A settled page has already consumed its cursor.
+  const loading = state.phase === 'loading';
   useEffect(() => {
-    if (!active || !source || !sessionReady || failed) return;
+    if (
+      !active ||
+      !source ||
+      !sessionReady ||
+      !loading ||
+      (subject && viewer && subject !== viewer)
+    )
+      return;
     let cancelled = false;
     let cancelRead: (() => void) | undefined;
     const isCurrent = (previous: CatalogState) =>
       !cancelled &&
       !sessionSignal?.aborted &&
       previous.source === source &&
+      previous.scope === scope &&
       previous.active &&
       previous.query === query &&
       previous.revision === revision;
@@ -137,13 +151,14 @@ export function useSkillCatalog(
   }, [
     source,
     active,
-    agentId,
+    scope,
+    subject,
     viewer,
     query,
     cursor,
     revision,
     notBefore,
-    failed,
+    loading,
     read,
     sessionReady,
     sessionSignal,
@@ -167,7 +182,7 @@ export function useSkillCatalog(
     search(value: string) {
       if (!searchEnabled || value === state.query) return;
       setState((previous) => ({
-        ...initial(source, active, value),
+        ...initial(source, active, scope, value),
         loaded: true,
         revision: previous.revision + 1,
       }));

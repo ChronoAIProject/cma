@@ -228,3 +228,64 @@ it.each(['public', 'session bootstrap'])(
     expect(queryClient.getQueryCache().getAll()).toEqual([]);
   },
 );
+
+it('withdraws retained history until the matching session is ready', async () => {
+  const readAgentTranscript = vi.fn(agentClient().readAgentTranscript);
+  const source = agentClient({ readAgentTranscript });
+  const presentation = {
+    kind: 'retired' as const,
+    detail: AGENT_DETAIL,
+    identity: {
+      viewerId: 'viewer-a',
+      authEpoch: 4,
+      agentId: AGENT_DETAIL.id,
+      worktreeId: 'worktree',
+      workspaceId: 'workspace',
+      sandboxId: 'sandbox',
+    },
+  };
+  let history: ReturnType<typeof useRetainedHistory>;
+  function View() {
+    history = useRetainedHistory(source, presentation);
+    return null;
+  }
+  function view(ready: boolean) {
+    return (
+      <QueryAuthorityEpoch value={4}>
+        <QueryIdentityReady value={ready}>
+          <View />
+        </QueryIdentityReady>
+      </QueryAuthorityEpoch>
+    );
+  }
+  session.user = 'viewer-a';
+  const lifetime = new AbortController();
+  session.signal = lifetime.signal;
+  const mounted = renderWithQueryClient(view(false));
+  await act(async () => {});
+  expect(readAgentTranscript).not.toHaveBeenCalled();
+  session.user = 'viewer-b';
+  mounted.rerender(view(true));
+  await act(async () => {});
+  expect(history!.status).toBe('unconfirmed');
+  expect(readAgentTranscript).not.toHaveBeenCalled();
+
+  session.user = 'viewer-a';
+  mounted.rerender(view(true));
+  await act(async () => {});
+  expect(history!.status).toBe('ready');
+  act(() => lifetime.abort());
+  expect(history!.status).toBe('unconfirmed');
+
+  const nextLifetime = new AbortController();
+  session.signal = nextLifetime.signal;
+  let finish!: (value: Awaited<ReturnType<typeof readAgentTranscript>>) => void;
+  readAgentTranscript.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  mounted.rerender(view(true));
+  await act(async () => {});
+  expect(history!.status).toBe('loading');
+  act(() => nextLifetime.abort());
+  expect(readAgentTranscript.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+  await act(async () => finish(await agentClient().readAgentTranscript(AGENT_DETAIL.id)));
+  expect(history!.status).toBe('unconfirmed');
+});
