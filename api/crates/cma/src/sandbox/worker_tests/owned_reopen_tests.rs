@@ -81,13 +81,13 @@ mod b3b_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn b3b_batch_reopen_replays_lost_receipt_without_a_second_input() {
-        verify_batch_publication_in_mongo(false).await;
+        Box::pin(verify_batch_publication_in_mongo(false)).await;
     }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn b3b_batch_publication_refuses_replaced_owner_and_preserves_history() {
-        verify_batch_publication_in_mongo(true).await;
+        Box::pin(verify_batch_publication_in_mongo(true)).await;
     }
 
     async fn verify_batch_publication_in_mongo(replace_owner: bool) {

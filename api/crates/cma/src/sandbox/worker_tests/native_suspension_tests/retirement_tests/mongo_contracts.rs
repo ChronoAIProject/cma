@@ -100,7 +100,7 @@ async fn retirement_across_restart_preserves_history_without_snapshot_cleanup() 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn retirement_wake_requires_an_exact_seal_after_an_unknown_commit() {
-    super::super::retirement_retry_tests::exercise_retirement_commit_uncertainty().await;
+    Box::pin(super::super::retirement_retry_tests::exercise_retirement_commit_uncertainty()).await;
 }
 
 #[tokio::test]
@@ -326,5 +326,5 @@ async fn retire_preempts_each_nonterminal_state_and_replay_keeps_three_keys() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retired_and_erasure_require_settled_debts_and_physical_finality() {
-    finality::exercise_removal_finality().await;
+    Box::pin(finality::exercise_removal_finality()).await;
 }

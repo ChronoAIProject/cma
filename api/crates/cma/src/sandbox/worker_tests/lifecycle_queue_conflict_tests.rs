@@ -306,7 +306,7 @@ pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn revive_publication_conflict_never_reschedules_a_changed_parent() {
-    verify_revive_publication_conflict(PublicationConflict::Parent).await;
+    Box::pin(verify_revive_publication_conflict(PublicationConflict::Parent)).await;
 }
 
 #[tokio::test]

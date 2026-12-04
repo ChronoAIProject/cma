@@ -261,7 +261,7 @@ async fn startup_missing_runtime_without_checkpoint_fails_atomically() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn continuous_reconciliation_uses_live_inactivity_policy() {
-    inventory::exercise_live_inactivity_policy().await;
+    Box::pin(inventory::exercise_live_inactivity_policy()).await;
 }
 
 #[tokio::test]

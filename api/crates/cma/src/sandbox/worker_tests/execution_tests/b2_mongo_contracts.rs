@@ -79,6 +79,10 @@ async fn ten_failed_creates_release_owner_slot_for_the_eleventh() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof() {
+    Box::pin(native_prepared_claim_guard_retains_exact_authority_and_workspace_proof_scenario()).await;
+}
+
+async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof_scenario() {
     use crate::sandbox::credential::tests::RoutedCredentialProvider;
 
     let (store, database) = create_store().await;

@@ -196,6 +196,10 @@ async fn op6_admission_keeps_the_running_generation_and_home() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn queue_completion_conflict_preserves_concurrently_admitted_message() {
+    Box::pin(queue_completion_conflict_preserves_concurrently_admitted_message_scenario()).await;
+}
+
+async fn queue_completion_conflict_preserves_concurrently_admitted_message_scenario() {
     super::super::lifecycle_queue_conflict_tests::verify_revive_preserves_concurrently_admitted_command()
         .await;
 }
@@ -853,6 +857,10 @@ async fn supplied_credential_survives_pause_and_revive_without_a_managed_issuer(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn pause_waits_for_pod_absence_and_keeps_bound_home() {
+    Box::pin(pause_waits_for_pod_absence_and_keeps_bound_home_scenario()).await;
+}
+
+async fn pause_waits_for_pod_absence_and_keeps_bound_home_scenario() {
     use crate::sandbox::worker::fenced_timeout::{Outcome, PhaseBError};
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
@@ -929,6 +937,10 @@ async fn pause_waits_for_pod_absence_and_keeps_bound_home() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
+    Box::pin(cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_scenario()).await;
+}
+
+async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_scenario() {
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, Outcome, RollbackCause, TimeoutPersistence,
     };
@@ -1123,6 +1135,10 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn revive_timeout_fences_before_failing_wake_command() {
+    Box::pin(revive_timeout_fences_before_failing_wake_command_scenario()).await;
+}
+
+async fn revive_timeout_fences_before_failing_wake_command_scenario() {
     use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
     use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState};
@@ -1390,6 +1406,10 @@ async fn revive_timeout_fences_before_failing_wake_command() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn b3_late_batch_c_loses_to_same_fence_rollback() {
+    Box::pin(b3_late_batch_c_loses_to_same_fence_rollback_scenario()).await;
+}
+
+async fn b3_late_batch_c_loses_to_same_fence_rollback_scenario() {
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
     use layer2_core::sandbox::agent_io::{
         AgentCommandStore, AgentResponseStatus, CommandFailureCode,
@@ -1685,6 +1705,10 @@ async fn old_tombstone_cannot_remove_recreated_directory() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn one_bad_conversation_two_ready_same_history() {
+    Box::pin(one_bad_conversation_two_ready_same_history_scenario()).await;
+}
+
+async fn one_bad_conversation_two_ready_same_history_scenario() {
     verify_mixed_reopen(0).await;
     verify_mixed_reopen(1).await;
 }

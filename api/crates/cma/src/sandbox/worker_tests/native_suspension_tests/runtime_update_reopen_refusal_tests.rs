@@ -145,6 +145,10 @@ async fn runtime_update_distinguishes_inspector_refusal_from_denied_provider_acc
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn revive_batch_refusal_preserves_custody_and_replays_without_moving_output() {
+    Box::pin(revive_batch_refusal_preserves_custody_and_replays_without_moving_output_scenario()).await;
+}
+
+async fn revive_batch_refusal_preserves_custody_and_replays_without_moving_output_scenario() {
     let (client, name, store) = database().await;
     let store = Arc::new(store);
     let at = layer2_core::now_rfc3339();

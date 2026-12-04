@@ -18,6 +18,10 @@ use layer3_adapter::{
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_resume_binds_the_single_fully_validated_recovery_status() {
+    Box::pin(validated_recovery_status_scenario()).await;
+}
+
+async fn validated_recovery_status_scenario() {
     let (client, name, store) = database().await;
     let store = Arc::new(store);
     let at = layer2_core::now_rfc3339();

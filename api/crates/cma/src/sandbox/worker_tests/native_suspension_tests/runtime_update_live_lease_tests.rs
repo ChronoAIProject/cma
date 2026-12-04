@@ -330,6 +330,10 @@ async fn restore_held_worker(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn image_update_reopens_with_custody_renewed_during_a_slow_target_boot() {
+    Box::pin(slow_target_boot_scenario()).await;
+}
+
+async fn slow_target_boot_scenario() {
     let fixture = Fixture::new().await;
     let update = fixture.admit_briefly(&fixture.update).await;
     fixture
@@ -392,6 +396,10 @@ async fn image_update_reopen_fails_closed_when_custody_expires_during_the_boot()
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn revive_reopens_with_custody_renewed_during_the_restore_check() {
+    Box::pin(custody_renewed_during_restore_check_scenario()).await;
+}
+
+async fn custody_renewed_during_restore_check_scenario() {
     let fixture = Fixture::new().await;
     let revive = fixture.paused_revive().await;
     let revive = fixture.admit_briefly(&revive).await;
@@ -428,6 +436,10 @@ async fn revive_reopens_with_custody_renewed_during_the_restore_check() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn revive_reopen_fails_closed_when_custody_expires_during_the_boot() {
+    Box::pin(custody_expires_during_boot_scenario()).await;
+}
+
+async fn custody_expires_during_boot_scenario() {
     let fixture = Fixture::new().await;
     let revive = fixture.paused_revive().await;
     let revive = fixture.admit_briefly(&revive).await;
@@ -463,6 +475,10 @@ async fn revive_reopen_fails_closed_when_custody_expires_during_the_boot() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn image_update_reopens_with_custody_renewed_while_participants_are_collected() {
+    Box::pin(participants_collected_scenario()).await;
+}
+
+async fn participants_collected_scenario() {
     let fixture = Fixture::new().await;
     let update = fixture.admit_for(&fixture.update, RACE_ADMITTED_MS).await;
     // The paused Agents are read after the snapshot that carries custody.
@@ -506,6 +522,10 @@ async fn image_update_reopens_with_custody_renewed_while_participants_are_collec
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn revive_reopens_with_custody_renewed_while_the_clock_sample_is_held() {
+    Box::pin(custody_renewed_during_held_clock_sample_scenario()).await;
+}
+
+async fn custody_renewed_during_held_clock_sample_scenario() {
     let fixture = Fixture::new().await;
     let revive = fixture.paused_revive().await;
     let revive = fixture.admit_for(&revive, RACE_ADMITTED_MS).await;

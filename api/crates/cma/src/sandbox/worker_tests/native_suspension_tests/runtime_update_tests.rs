@@ -298,7 +298,7 @@ mod b4_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn managed_desktop_update_reopens_original_conversation_on_same_pvc_after_lost_ack() {
-        worker_fixture::run(true, false).await;
+        Box::pin(worker_fixture::run(true, false)).await;
     }
 
     #[tokio::test]
