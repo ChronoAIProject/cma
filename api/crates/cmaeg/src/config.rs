@@ -165,10 +165,7 @@ pub struct Config {
     pub cma_service_account: Option<ServiceAccountConfig>,
     pub channel_cache: ChannelCacheConfig,
     pub managed_telegram_setup_enabled: bool,
-    /// Allows new thread contracts only after every reader supports them.
-    pub thread_contract_writes_enabled: bool,
     pub profile_revisions_enabled: bool,
-    pub relay_raw_verification_writes_enabled: bool,
     pub native_split_text_refs_enabled: bool,
     pub native_telegram_media_edits_enabled: bool,
     pub native_telegram_media_controls_enabled: bool,

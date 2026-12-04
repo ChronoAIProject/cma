@@ -53,8 +53,6 @@ pub(super) async fn configure(
     config: &Config,
     state: &mut ManagementState,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    state.thread_contract_writes_enabled = config.thread_contract_writes_enabled;
-    state.relay_raw_verification_writes_enabled = config.relay_raw_verification_writes_enabled;
     state.managed_telegram_setup_enabled = config.managed_telegram_setup_enabled;
     state.native_lark_admission_enabled = true;
     state.native_lark = Some(std::sync::Arc::new(

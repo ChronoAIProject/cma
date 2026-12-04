@@ -96,8 +96,6 @@ impl ConsumerGateway {
         native_telegram_topic_creation_enabled: false,
         native_telegram_general_topic_lifecycle_enabled: false,
             native_discord: Default::default(),
-            thread_contract_writes_enabled: false,
-            relay_raw_verification_writes_enabled: false,
         outbound_messages_writes_enabled: false,
         event_side_messages_enabled: false,
             listen: "127.0.0.1:0".parse().unwrap(), metrics_listen: "127.0.0.1:0".parse().unwrap(),

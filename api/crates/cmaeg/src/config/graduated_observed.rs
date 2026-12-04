@@ -64,6 +64,50 @@ fn retired_lark_rollout_settings_are_ignored_at_startup() {
     }
 }
 
+#[test]
+fn retired_contract_write_keys_are_ignored() {
+    use crate::effective_config::registry::flags;
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStrExt;
+
+    const RETIRED_CONTRACT_WRITES: &[&str] = &[
+        "CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED",
+        "CMAEG_THREAD_CONTRACT_WRITES_ENABLED",
+    ];
+    for &key in RETIRED_CONTRACT_WRITES {
+        assert!(flags::get(key).is_none());
+        assert!(prerequisites(key).is_none());
+        for name in names() {
+            assert!(super::flag(name, &mut |queried| {
+                assert_ne!(queried, key, "{name} queried a retired prerequisite");
+                Err(std::env::VarError::NotPresent)
+            })
+            .unwrap());
+        }
+        for value in ["true", "false", "", "TRUE", "1", "invalid"] {
+            probe(key, STAGING, STAGING_SECRETS, &[(key, value)], "on");
+        }
+    }
+    probe("unset", STAGING, STAGING_SECRETS, &[], "on");
+    for value in ["false", "invalid"] {
+        let overrides: Vec<_> = RETIRED_CONTRACT_WRITES
+            .iter()
+            .map(|&key| (key, value))
+            .collect();
+        probe(value, STAGING, STAGING_SECRETS, &overrides, "on");
+    }
+    #[cfg(unix)]
+    super::probe_with_env(
+        "non-Unicode",
+        STAGING,
+        STAGING_SECRETS,
+        RETIRED_CONTRACT_WRITES
+            .iter()
+            .map(|&key| (key, std::ffi::OsStr::from_bytes(&[0xff]))),
+        "on",
+    );
+}
+
 /// Every graduated gate as the started service reads it.
 fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
     use crate::config as c;
@@ -105,10 +149,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
             discord.forwards_enabled,
-        ),
-        (
-            "CMAEG_THREAD_CONTRACT_WRITES_ENABLED",
-            config.thread_contract_writes_enabled,
         ),
         (
             "CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED",
@@ -178,10 +218,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
             config.native_whatsapp_media_enabled,
-        ),
-        (
-            "CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED",
-            config.relay_raw_verification_writes_enabled,
         ),
         (
             "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
