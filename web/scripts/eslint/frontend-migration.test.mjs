@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
+import ts from 'typescript';
 import { expect, test } from 'vitest';
 
 const cwd = fileURLToPath(new URL('../../', import.meta.url));
@@ -21,6 +22,38 @@ async function expectDiagnostics(filePath, source, ruleIds) {
   expect(result.fatalErrorCount).toBe(0);
   expect(result.warningCount).toBe(0);
   expect(result.messages.map(({ ruleId }) => ruleId)).toEqual(ruleIds);
+}
+
+async function lintCapabilityProbe(filePath, source, helperPath, rules = {}) {
+  const caller = resolve(cwd, filePath);
+  const options = {
+    jsx: ts.JsxEmit.Preserve,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    noLib: true,
+    noResolve: true,
+    types: [],
+  };
+  const host = ts.createCompilerHost(options);
+  const getSourceFile = host.getSourceFile;
+  host.getSourceFile = (path, ...args) =>
+    path === caller
+      ? ts.createSourceFile(path, source, args[0], true)
+      : getSourceFile(path, ...args);
+  const program = ts.createProgram([caller, resolve(cwd, helperPath)], options, host);
+  // The allowances use real source paths, but these probes only need the helper's declaration.
+  const probe = new ESLint({
+    cwd,
+    overrideConfig: {
+      files: [filePath],
+      languageOptions: { parserOptions: { projectService: false, programs: [program] } },
+      rules,
+    },
+  });
+  const [result] = await probe.lintText(source, { filePath });
+  expect(result.fatalErrorCount).toBe(0);
+  expect(result.warningCount).toBe(0);
+  return result.messages.map(({ ruleId }) => ruleId);
 }
 
 async function withTypedFixtures(layer, verify) {
@@ -258,38 +291,29 @@ test('rejects primitive wrappers resolved through aliases and barrels in complet
 
 test('allows the recorded focus handoff only as many times as reviewed', async () => {
   const filePath = 'src/documents/DocumentOutline.tsx';
+  const helperPath = 'src/ui/focus/focusElement.ts';
   const call = 'focusElement(heading, { preventScroll: true });';
   const source = `import { focusElement } from '../ui/focus/focusElement';
     export function show(heading: HTMLElement) { ${call} }`;
-  const [approved] = await eslint.lintText(source, { filePath });
-  expect(approved.messages).toEqual([]);
-  const [duplicate] = await eslint.lintText(source.replace(call, `${call} ${call}`), { filePath });
-  expect(duplicate.messages.map(({ ruleId }) => ruleId)).toEqual([
+  expect(await lintCapabilityProbe(filePath, source, helperPath)).toEqual([]);
+  const duplicate = source.replace(call, `${call} ${call}`);
+  expect(await lintCapabilityProbe(filePath, duplicate, helperPath)).toEqual([
     'ui-contracts/no-local-focus-recovery',
   ]);
 });
 
 test('permits the shared command signal at its reviewed owner site', async () => {
   const filePath = 'src/data/command.ts';
-  const lintOwner = new ESLint({
-    cwd,
-    overrideConfig: {
-      files: [filePath],
-      rules: { 'ui-contracts/no-local-abort-controller': 'error' },
-    },
-  });
+  const helperPath = 'src/api-client/cancellation.ts';
+  const rules = { 'ui-contracts/no-local-abort-controller': 'error' };
   const source = `import { createRequestCancellation } from '../api-client/cancellation';
     export function request() {
       const lifetime = createRequestCancellation();
       return lifetime.signal;
     }`;
-  const [owner] = await lintOwner.lintText(source, { filePath });
-  expect(owner.messages).toEqual([]);
-  const [added] = await lintOwner.lintText(
-    source.replace('return lifetime', 'createRequestCancellation(); return lifetime'),
-    { filePath },
-  );
-  expect(added.messages.map(({ ruleId }) => ruleId)).toEqual([
+  expect(await lintCapabilityProbe(filePath, source, helperPath, rules)).toEqual([]);
+  const added = source.replace('return lifetime', 'createRequestCancellation(); return lifetime');
+  expect(await lintCapabilityProbe(filePath, added, helperPath, rules)).toEqual([
     'ui-contracts/no-local-abort-controller',
   ]);
 });
