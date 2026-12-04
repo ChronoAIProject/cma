@@ -73,6 +73,7 @@ export default function RichDocumentEditor({
         role: 'textbox',
         'aria-label': 'Document content',
         'aria-multiline': 'true',
+        'aria-readonly': String(!(editorRef.current?.options.editable ?? editable)),
         // The browser can blur a focused editor when saving turns off contenteditable.
         tabindex: (editorRef.current?.options.editable ?? editable) ? '0' : '-1',
       }),

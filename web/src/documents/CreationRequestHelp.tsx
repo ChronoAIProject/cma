@@ -6,6 +6,7 @@ import { Button } from '../ui/Button';
 
 export interface CreationRequest {
   readonly title: string;
+  readonly markdown: string;
   readonly key: string;
   readonly startedAt: string;
 }
