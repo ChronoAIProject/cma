@@ -4,12 +4,13 @@ import { TableKit } from '@tiptap/extension-table';
 import Image from '@tiptap/extension-image';
 import Paragraph from '@tiptap/extension-paragraph';
 import TaskList from '@tiptap/extension-task-list';
-import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
+import { DetailsContent, DetailsSummary } from '@tiptap/extension-details';
 import { DocumentClipboard, DocumentStarterKit } from './DocumentClipboard';
 import { documentTable } from './DocumentTable';
 import { DocumentCodeBlock } from './DocumentCodeBlock';
 import { DocumentLink } from './DocumentLink';
 import { DocumentTaskItem } from './DocumentTaskItem';
+import { DocumentDetails } from './DocumentDetails';
 import { decodeHtmlEntities, encodeHtmlEntities } from '@tiptap/core';
 
 export function safeDocumentImage(value: string): string | undefined {
@@ -145,7 +146,7 @@ export function documentExtensions(): Extensions {
     SafeImage.configure({ allowBase64: true }),
     TaskList,
     DocumentTaskItem,
-    Details.configure({ persist: true }),
+    DocumentDetails.configure({ persist: true }),
     DetailsSummary,
     DetailsContent,
     DocumentFont,
