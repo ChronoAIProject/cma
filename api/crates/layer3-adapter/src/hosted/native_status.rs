@@ -48,7 +48,8 @@ impl ProviderHostedControlTransport {
                 .with_native_identity(identity);
         let slot = self.native_slot(&endpoint).await?;
         let mut cancelled = slot.cancellation();
-        let exchange = async {
+        // Keep the checked-out exchange out of the timeout and cancellation state.
+        let exchange = Box::pin(async {
             let lease = inspection_timing::measure(
                 &sandbox_id,
                 "native_http_checkout",
@@ -85,7 +86,7 @@ impl ProviderHostedControlTransport {
             #[cfg(test)]
             Self::test_status_boundary(true);
             inspection.complete(proof, response).await.map(Some)
-        };
+        });
         tokio::time::timeout(CONTROL_DEADLINE, async {
             tokio::select! { biased;
                 _ = cancelled.wait_for(|cancelled| *cancelled) => Err(native_pool::retired()),

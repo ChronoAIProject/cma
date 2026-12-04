@@ -5,7 +5,10 @@ use crate::store::sandbox_mongo::{commit_transaction, signed, start_transaction,
 use crate::store::sandboxes::read_sandbox;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_publication::workspace::guard_error;
-use crate::store::workspace_admission::{commit::operation_binding_matches, ApplyError};
+use crate::store::workspace_admission::{
+    commit::{operation_binding_matches, workspace_operation_lease},
+    ApplyError,
+};
 use crate::store::workspaces::{
     read_workspace, scoped_claim_filter, shard_ids, workspace_replacement_fields,
 };
@@ -199,9 +202,14 @@ impl MongoSandboxStore {
                 .session(&mut *session)
                 .await
                 .map_err(unavailable)?;
-            return Ok(child.map_or(ScopedClaim::Declined, |row| {
-                ScopedClaim::ParentMissing(row.get_document("op_lease").ok().cloned())
-            }));
+            let Some(child) = child else {
+                return Ok(ScopedClaim::Declined);
+            };
+            let Some(kind) = workspace.operation_kind() else {
+                return Ok(ScopedClaim::Declined);
+            };
+            let operation = workspace_operation_lease(child.get("op_lease"), kind)?;
+            return Ok(ScopedClaim::ParentMissing(operation.cloned()));
         };
         let parent = read_sandbox(&document)?;
         if parent.owner != workspace.owner

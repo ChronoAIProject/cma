@@ -1,4 +1,4 @@
-//! Part E production witnesses on Tokio workers with a requested stack of
+//! Production adoption tests on Tokio workers with a requested stack of
 //! 2 MiB for
 //! `native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exact_receipt`.
 //! The selector's own fixtures reconcile the Prepared target, publish it
@@ -29,7 +29,7 @@ const TOOL_REFUSED: &str = "Agent access tool authority transaction did not comp
 /// production entries are spawned onto the measured workers.
 fn on_fixture_thread(body: fn()) {
     std::thread::Builder::new()
-        .name("parte-fixture-thread".into())
+        .name("worker-stack-fixture-thread".into())
         .stack_size(FIXTURE_STACK)
         .spawn(body)
         .unwrap()
@@ -129,7 +129,7 @@ fn prepared_create_witness() {
             .expect("the Prepared Agent was transferred");
         assert_eq!(agent.sandbox_id, warm.id);
         eprintln!(
-            "parte-witness e-prepared-create hit sandbox={} fence={}",
+            "worker-stack e-prepared-create hit sandbox={} fence={}",
             warm.id, lease.op_fence
         );
         client.database(&name).drop().await.unwrap();
@@ -397,7 +397,7 @@ fn retained_adoption_witness() {
                 .is_none()
         );
         eprintln!(
-            "parte-witness e-prepared-adoption confirmed agent={} workspace={}",
+            "worker-stack e-prepared-adoption confirmed agent={} workspace={}",
             agent.id, workspace.id
         );
         client.database(&name).drop().await.unwrap();

@@ -1,4 +1,4 @@
-//! Production stack witness for the B5 finality selector
+//! Production retirement and erasure finality test
 //! `retired_and_erasure_require_settled_debts_and_physical_finality` on Tokio
 //! workers with a requested stack of 2 MiB. The selector's fixtures, fixture
 //! faults and readbacks run on the large-stack setup runtime. Each measured
@@ -130,7 +130,7 @@ impl Witness {
         future: impl Future<Output = T> + Send + 'static,
     ) -> T {
         assert!(self.labels.insert(label), "duplicate witness phase {label}");
-        let span = tracing::info_span!("parte-witness", witness = label);
+        let span = tracing::info_span!("worker-stack", witness = label);
         let (value, entry) = on_workers(&self.workers, label, Box::pin(future.instrument(span)));
         self.sites.push(entry);
         let markers: Vec<_> = self
@@ -144,7 +144,7 @@ impl Witness {
             "no production transaction marker in {label}"
         );
         for marker in markers {
-            eprintln!("parte-witness marker {label}: {marker:?}");
+            eprintln!("worker-stack marker {label}: {marker:?}");
             self.sites
                 .push((format!("{label}: {TRANSACTION_STARTED}"), marker.site));
         }
@@ -179,15 +179,15 @@ impl Witness {
         });
         match &retired {
             Ok(sandbox) => eprintln!(
-                "parte-witness {label}: status={:?} revision={} lease={:?}",
+                "worker-stack {label}: status={:?} revision={} lease={:?}",
                 sandbox.status,
                 sandbox.revision,
                 sandbox.operation_lease()
             ),
-            Err(error) => eprintln!("parte-witness {label}: {error}"),
+            Err(error) => eprintln!("worker-stack {label}: {error}"),
         }
         for wake in &self.wakes.lock().unwrap()[before..] {
-            eprintln!("parte-witness wake {label}: {wake:?}");
+            eprintln!("worker-stack wake {label}: {wake:?}");
             self.sites
                 .push((format!("{label}: outbox wake"), wake.site.clone()));
         }
@@ -203,7 +203,7 @@ impl Witness {
                 .scope(routed_sweep(&worker, &routing, now))
                 .await
         });
-        eprintln!("parte-witness {label}: {swept:?}");
+        eprintln!("worker-stack {label}: {swept:?}");
         swept
     }
 
@@ -219,7 +219,7 @@ impl Witness {
         let published = self.run(label, async move {
             resume_retirement(&store, &target.view(), now_ms, RETENTION).await
         });
-        eprintln!("parte-witness {label}: {published:?}");
+        eprintln!("worker-stack {label}: {published:?}");
         published
     }
 
@@ -247,7 +247,7 @@ impl Witness {
             }
             results
         });
-        eprintln!("parte-witness {label}: {results:?}");
+        eprintln!("worker-stack {label}: {results:?}");
         results
     }
 
@@ -316,7 +316,7 @@ impl Witness {
             drop((store, worker));
             database.drop().await.unwrap();
         });
-        eprintln!("parte-witness verifying {} sites", sites.len());
+        eprintln!("worker-stack verifying {} sites", sites.len());
         workers.verify(sites);
     }
 }

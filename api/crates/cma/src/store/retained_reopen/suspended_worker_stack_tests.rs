@@ -22,7 +22,7 @@ use tracing_subscriber::{layer::SubscriberExt as _, registry::LookupSpan, Layer}
 
 const TWO_MIB: usize = 2_097_152;
 const SETUP_STACK: usize = 64 * 1024 * 1024;
-const WORKER_NAME: &str = "partd-stack-worker";
+const WORKER_NAME: &str = "reopen-worker";
 const PHASE: &str = "runtime loss transaction phase";
 const RECOVERY_STAGE: &str = "unpublished recovery stage";
 
@@ -186,7 +186,7 @@ impl Workers {
             .on_thread_start(move || {
                 let site = site();
                 eprintln!(
-                    "partd-witness worker-start {site:?} requested={stack} page={}",
+                    "retained-reopen worker-start {site:?} requested={stack} page={}",
                     page_size()
                 );
                 record.lock().unwrap().push(site);
@@ -215,7 +215,7 @@ impl Workers {
             .chain(sites)
         {
             eprintln!(
-                "partd-witness site {what}: {site:?} requested={} page={}",
+                "retained-reopen site {what}: {site:?} requested={} page={}",
                 self.stack,
                 page_size()
             );
@@ -229,7 +229,7 @@ impl Workers {
 fn setup_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
-        .thread_name("partd-fixture-setup")
+        .thread_name("reopen-fixture")
         .thread_stack_size(SETUP_STACK)
         .enable_all()
         .build()
@@ -248,11 +248,11 @@ fn on<T: Send + 'static>(
     }
 }
 
-/// The measured workers set their stack size explicitly. Record the
-/// inherited setting, which the qualification runner leaves unset.
+/// The measured workers set their stack size explicitly. Log
+/// `RUST_MIN_STACK` and the system page size for diagnostics.
 fn record_environment(witness: &str) {
     eprintln!(
-        "partd-witness {witness} RUST_MIN_STACK={:?} page={}",
+        "retained-reopen {witness} RUST_MIN_STACK={:?} page={}",
         std::env::var_os("RUST_MIN_STACK"),
         page_size()
     );
@@ -377,7 +377,7 @@ fn recovery_router(
                     .unwrap_or("unlabeled")
                     .to_owned();
                 let entry = site();
-                eprintln!("partd-witness request-entry {label}: {entry:?}");
+                eprintln!("retained-reopen request-entry {label}: {entry:?}");
                 entries.lock().unwrap().push((label.clone(), entry));
                 request
                     .extensions_mut()
@@ -385,7 +385,7 @@ fn recovery_router(
                 request
                     .extensions_mut()
                     .insert(Authorization::new([Capability::UseOwnSandboxes]));
-                let span = tracing::info_span!("partd_witness", witness = %label);
+                let span = tracing::info_span!("retained_reopen", witness = %label);
                 next.run(request).instrument(span).await
             }
         },
@@ -427,7 +427,7 @@ async fn post(
     let status = reply.status().as_u16();
     let bytes = reply.bytes().await.unwrap();
     let body: Value = serde_json::from_slice(&bytes).unwrap();
-    eprintln!("partd-witness reply {label}: {status} {body}");
+    eprintln!("retained-reopen reply {label}: {status} {body}");
     (status, body)
 }
 
@@ -443,7 +443,7 @@ fn complete_legacy_scan(capture: &Capture, label: &str) -> Vec<(String, Site)> {
     scans
         .into_iter()
         .map(|marker| {
-            eprintln!("partd-witness scan {label}: {marker:?}");
+            eprintln!("retained-reopen scan {label}: {marker:?}");
             let documents: u64 = marker.fields["documents"].parse().unwrap();
             assert!(documents > 0, "{marker:?}");
             (format!("log_full {label}"), marker.site)
@@ -499,7 +499,7 @@ async fn admitted(
     assert_eq!(accepted.revision, expected_revision + 1);
     assert_eq!(log[before.len()].seq, event_seq);
     eprintln!(
-        "partd-witness admitted operation={operation} revision={} event_seq={event_seq} generation={generation} lease={lease:?}",
+        "retained-reopen admitted operation={operation} revision={} event_seq={event_seq} generation={generation} lease={lease:?}",
         sandbox.revision
     );
     let child = store.get_agent(&fixture.child.id).await.unwrap().unwrap();
@@ -615,7 +615,7 @@ fn authorized_repeat_admission_settles_again_on_two_mib_workers() {
         // The failed revival appended its own event after the admission.
         let before = fixture.store.sandbox_events(&parent.id, 0, 20).await;
         let before = before.unwrap();
-        eprintln!("partd-witness pre-repeat events: {before:?}");
+        eprintln!("retained-reopen pre-repeat events: {before:?}");
         let fixture = Arc::new(fixture);
         (fixture, original, later.unwrap(), persisted, before)
     });
@@ -738,8 +738,8 @@ fn competing_consents_settle_once_on_two_mib_workers() {
     workers.verify(scans.into_iter().chain(entered));
 }
 
-/// Comparator outside B1–B4: the idle retained reopening through the same
-/// handler, with its own transaction view.
+/// Idle retained reopening uses the same handler with its own transaction
+/// view.
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 fn idle_admission_comparator_on_two_mib_workers() {
@@ -792,9 +792,9 @@ impl SandboxUnpublishedRecoveryVerifier for RecordedProof {
     }
 }
 
-/// Independent of B1–B4: the reconciler's automatic unpublished recovery,
-/// with the same service call and deadline as
-/// `sandbox/reconciliation_recovery.rs`, in a worker task.
+/// The reconciler runs automatic unpublished recovery in a worker task,
+/// with the service call and deadline from
+/// `sandbox/reconciliation_recovery.rs`.
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 fn unpublished_runtime_update_recovery_on_two_mib_workers() {
@@ -816,7 +816,7 @@ fn unpublished_runtime_update_recovery_on_two_mib_workers() {
     let id = request.snapshot.sandbox.id.clone();
     let recovered = on(&workers.runtime, async move {
         let entry = site();
-        eprintln!("partd-witness runtime-update entry: {entry:?}");
+        eprintln!("retained-reopen runtime-update entry: {entry:?}");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
         let outcome =
             tokio::time::timeout_at(deadline, service.recover_failed_unpublished(&id)).await;
@@ -831,7 +831,7 @@ fn unpublished_runtime_update_recovery_on_two_mib_workers() {
         let found = capture.matching(RECOVERY_STAGE, &[("stage", stage), ("reason", reason)]);
         assert!(!found.is_empty(), "{stage}");
         for marker in found {
-            eprintln!("partd-witness stage {stage}: {marker:?}");
+            eprintln!("retained-reopen stage {stage}: {marker:?}");
             sites.push((format!("{stage} stage"), marker.site));
         }
     }
@@ -856,7 +856,7 @@ fn unpublished_runtime_update_recovery_on_two_mib_workers() {
         let events = store.sandbox_events(&original.id, 0, 20).await.unwrap();
         assert_eq!(events.len(), 1);
         eprintln!(
-            "partd-witness runtime-update recovered revision={} status={:?} lease={:?} event={:?}",
+            "retained-reopen runtime-update recovered revision={} status={:?} lease={:?} event={:?}",
             recovered.revision,
             recovered.status,
             recovered.operation_lease(),

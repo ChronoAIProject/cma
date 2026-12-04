@@ -1,6 +1,8 @@
 //! Reuse only an acknowledged assignment to the same runtime container incarnation.
 use super::*;
 use crate::agent_sandbox::PodBinding;
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 pub(super) const MAX_ASSIGNMENTS: usize = 1024;
@@ -171,50 +173,53 @@ impl AgentSandboxBackend {
         .await
     }
 
-    pub(super) async fn bind_adopted(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-        observed: &DynamicObject,
-        retained_home: Option<&HomeVolumeAttachment>,
-    ) -> Result<()> {
-        // The caller has freshly validated the original Claim/Sandbox/PVC and
-        // complete request. A receipt never replaces that current authority proof.
-        self.check_startup_hold_before_wait(handle, request, Some(observed))
+    pub(super) fn bind_adopted<'a>(
+        &'a self,
+        handle: &'a RuntimeHandle,
+        request: &'a ProviderSandboxRequest,
+        observed: &'a DynamicObject,
+        retained_home: Option<&'a HomeVolumeAttachment>,
+    ) -> Pin<Box<impl Future<Output = Result<()>> + 'a>> {
+        // Keep the binding future out of the adoption caller's stack frame.
+        Box::pin(async move {
+            // The caller has freshly validated the original Claim/Sandbox/PVC and
+            // complete request. A receipt never replaces that current authority proof.
+            self.check_startup_hold_before_wait(handle, request, Some(observed))
+                .await?;
+            let pod = crate::reopen_diagnostics::measure(
+                "fallback_readiness",
+                timed(
+                    Stage::NativeReadiness,
+                    self.wait_ready_with_breaker(handle, Duration::from_secs(180)),
+                ),
+            )
             .await?;
-        let pod = crate::reopen_diagnostics::measure(
-            "fallback_readiness",
-            timed(
-                Stage::NativeReadiness,
-                self.wait_ready_with_breaker(handle, Duration::from_secs(180)),
-            ),
-        )
-        .await?;
-        let candidate = Assignment::for_request(&pod, request)?;
-        let acknowledged = candidate.as_ref().is_some_and(|candidate| {
-            self.assignments
-                .lock()
-                .unwrap()
-                .get(handle)
-                .map(Arc::as_ref)
-                == Some(candidate)
-        });
-        if acknowledged {
-            // Policy is a live admission authority. Check it before binding
-            // transport; the post-bind refresh cannot make an old bind safe.
-            self.client.verify_explicit_runtime_policy(observed).await?;
-            return self.bind_transport(handle, request).await;
-        }
-        if self.client.runtime_startup_breaker_enabled() {
-            if let Some(home) = retained_home {
-                self.recover_startup_hold(handle, request, home, &pod).await;
+            let candidate = Assignment::for_request(&pod, request)?;
+            let acknowledged = candidate.as_ref().is_some_and(|candidate| {
+                self.assignments
+                    .lock()
+                    .unwrap()
+                    .get(handle)
+                    .map(Arc::as_ref)
+                    == Some(candidate)
+            });
+            if acknowledged {
+                // Policy is a live admission authority. Check it before binding
+                // transport; the post-bind refresh cannot make an old bind safe.
+                self.client.verify_explicit_runtime_policy(observed).await?;
+                return self.bind_transport(handle, request).await;
             }
-        }
-        crate::reopen_diagnostics::measure(
-            "assignment_and_bind",
-            self.assign_and_bind(handle, &pod, request),
-        )
-        .await
+            if self.client.runtime_startup_breaker_enabled() {
+                if let Some(home) = retained_home {
+                    self.recover_startup_hold(handle, request, home, &pod).await;
+                }
+            }
+            crate::reopen_diagnostics::measure(
+                "assignment_and_bind",
+                self.assign_and_bind(handle, &pod, request),
+            )
+            .await
+        })
     }
 
     async fn recover_startup_hold(

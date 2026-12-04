@@ -95,6 +95,28 @@ async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_pres
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn native_prepared_adoption_request_creates_parent() {
+    let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
+    let plan = plan();
+    store
+        .reconcile_native_prepared_target(Some(&plan), 1, NOW)
+        .await
+        .unwrap();
+    let record = publish_ready(&store).await;
+    let request = admission(&store, &plan, "owner", "adoption").await;
+    let SandboxAdmissionResult::Created(parent) = admit_at(&store, request, NOW)
+        .await
+        .expect("production admission must accept the Prepared adoption request")
+    else {
+        panic!("Prepared adoption request must create a fresh Sandbox");
+    };
+    assert_eq!(parent.id, record.payload.id);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exact_receipt() {
     adoption_waits_for_parent_scenario().await;
 }

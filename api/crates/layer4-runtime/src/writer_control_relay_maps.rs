@@ -51,8 +51,23 @@ pub(super) fn binfmt_translator(
     maps: &[u8],
     own: Image<'_>,
     loader_base: Option<u64>,
+    supervisor_argv0: Option<&[u8]>,
+) -> Result<Option<Translator>, String> {
+    let parsed = parse_maps(maps).ok_or_else(|| "malformed supervisor mappings".to_owned())?;
+    Ok(classify_translator(
+        &parsed,
+        own,
+        loader_base,
+        supervisor_argv0,
+    ))
+}
+
+fn classify_translator(
+    parsed: &[MappedImage],
+    own: Image<'_>,
+    loader_base: Option<u64>,
+    supervisor_argv0: Option<&[u8]>,
 ) -> Option<Translator> {
-    let parsed = parse_maps(maps)?;
     let loader = loader_base.and_then(|base| {
         parsed
             .iter()
@@ -64,10 +79,23 @@ pub(super) fn binfmt_translator(
         return None;
     }
     let (path, identity, mode) = if first.identity == own.identity {
-        let (path, identity) = prefixed_translator(&parsed, own.identity, loader)?;
-        (path, identity, TranslatorMode::Prefixed)
+        let (path, identity) = prefixed_translator(parsed, own.identity, loader)?;
+        let candidate = Image {
+            path: &path,
+            identity,
+        };
+        let mode = if supervisor_argv0 == Some(candidate.path) {
+            TranslatorMode::Prefixed
+        } else if supervisor_argv0 == Some(own.path) && own.is(first) && candidate.path != own.path
+        {
+            ocf_translator(parsed, first, candidate, loader)?;
+            TranslatorMode::PreservesArgv0
+        } else {
+            return None;
+        };
+        (path, identity, mode)
     } else {
-        let (path, identity) = ocf_translator(&parsed, first, own, loader)?;
+        let (path, identity) = ocf_translator(parsed, first, own, loader)?;
         (path, identity, TranslatorMode::PreservesArgv0)
     };
     let base = parsed
@@ -153,17 +181,36 @@ fn clean_path(path: &[u8]) -> bool {
 }
 
 /// The `AT_BASE` entry of an auxiliary vector: the dynamic loader's address.
-pub(super) fn loader_base(auxv: &[u8]) -> Option<u64> {
+pub(super) fn loader_base(auxv: &[u8]) -> Result<Option<u64>, String> {
+    const AT_NULL: usize = 0;
     const AT_BASE: usize = 7;
-    let width = std::mem::size_of::<usize>();
-    let word = |bytes: &[u8]| bytes.try_into().ok().map(usize::from_ne_bytes);
-    auxv.chunks_exact(2 * width)
-        .find_map(|pair| {
-            let (key, value) = pair.split_at(width);
-            (word(key)? == AT_BASE).then(|| word(value)).flatten()
-        })
-        .and_then(|base| u64::try_from(base).ok())
-        .filter(|base| *base != 0)
+    const WIDTH: usize = std::mem::size_of::<usize>();
+    let malformed = || "malformed supervisor auxiliary vector".to_owned();
+    let mut pairs = auxv.chunks_exact(2 * WIDTH);
+    if !pairs.remainder().is_empty() {
+        return Err(malformed());
+    }
+    let terminator = pairs.next_back().ok_or_else(malformed)?;
+    if terminator.iter().any(|byte| *byte != 0) {
+        return Err(malformed());
+    }
+    let word = |bytes: &[u8]| {
+        bytes
+            .try_into()
+            .map(usize::from_ne_bytes)
+            .map_err(|_| malformed())
+    };
+    let mut base = None;
+    for pair in pairs {
+        let (key, value) = pair.split_at(WIDTH);
+        match word(key)? {
+            AT_NULL => return Err(malformed()),
+            AT_BASE if base.is_some() => return Err(malformed()),
+            AT_BASE => base = Some(word(value)? as u64),
+            _ => {}
+        }
+    }
+    Ok(base.filter(|base| *base != 0))
 }
 
 pub(super) fn library_path(path: &[u8]) -> bool {

@@ -3,7 +3,8 @@ use super::super::{
     home_tests::{adopted, assigned_spec, MEMBER, VOLUME},
     tests::spec,
 };
-use crate::HomeVolumeMode;
+use super::NATIVE_HOME_ANNOTATION;
+use crate::{AdapterError, HomeVolumeMode};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -208,4 +209,166 @@ async fn a_failed_first_list_or_later_page_is_never_a_smaller_census() {
         present.contains(&format!("claim:{}", claim.name)),
         "{present:?}"
     );
+}
+
+#[tokio::test]
+async fn unreadable_or_invalid_home_origin_blocks_each_kind_until_attributed() {
+    let (fixture, _, scope) = assigned().await;
+    let encoded_origin = fixture.state.lock().unwrap().rows[MEMBER]["metadata"]["annotations"]
+        [NATIVE_HOME_ANNOTATION]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut invalid = serde_json::from_str::<super::NativePoolHomeOrigin>(&encoded_origin).unwrap();
+    invalid.claim.request.home.sandbox_id.clear();
+    let invalid_origin = serde_json::to_string(&invalid).unwrap();
+    let unrelated = BTreeSet::from(["sbx_foreign".to_owned()]);
+    without_parents(&fixture);
+    for (endpoint, api, kind, key) in [
+        (SANDBOXES, "agents.x-k8s.io/v1beta1", "Sandbox", "sandbox"),
+        (PODS, "v1", "Pod", "pod"),
+        (VOLUMES, "v1", "PersistentVolumeClaim", "pvc"),
+    ] {
+        let path = format!("{endpoint}/unlinked");
+        let mut object = json!({"apiVersion": api, "kind": kind, "metadata": {
+            "name": "unlinked", "namespace": "cma-test", "uid": "unlinked-uid",
+            "resourceVersion": "301"}});
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .rows
+            .insert(path.clone(), object.clone());
+        assert!(fixture
+            .client
+            .sandbox_census(&scope)
+            .await
+            .unwrap()
+            .is_empty());
+
+        object["metadata"]["annotations"] = json!({NATIVE_HOME_ANNOTATION: &encoded_origin});
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .rows
+            .insert(path.clone(), object.clone());
+        assert!(fixture
+            .client
+            .sandbox_census(&unrelated)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            fixture.client.sandbox_census(&scope).await.unwrap(),
+            vec![format!("{key}:unlinked")]
+        );
+
+        for invalid in ["{", &invalid_origin] {
+            object["metadata"]["annotations"] = json!({NATIVE_HOME_ANNOTATION: invalid});
+            fixture
+                .state
+                .lock()
+                .unwrap()
+                .rows
+                .insert(path.clone(), object.clone());
+            assert!(
+                matches!(
+                    fixture.client.sandbox_census(&scope).await,
+                    Err(AdapterError::Unavailable(message)) if message.contains("cannot be attributed")
+                ),
+                "{kind}"
+            );
+
+            object["metadata"]["annotations"]["cma/sandbox"] = json!(scope.first().unwrap());
+            fixture
+                .state
+                .lock()
+                .unwrap()
+                .rows
+                .insert(path.clone(), object.clone());
+            assert_eq!(
+                fixture.client.sandbox_census(&scope).await.unwrap(),
+                vec![format!("{key}:unlinked")]
+            );
+        }
+        fixture.state.lock().unwrap().rows.remove(&path);
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_direct_sandbox_annotation_blocks_absence_for_each_kind() {
+    let (fixture, _, scope) = assigned().await;
+    let origin = fixture.state.lock().unwrap().rows[MEMBER]["metadata"]["annotations"]
+        [NATIVE_HOME_ANNOTATION]
+        .clone();
+    assert!(origin.is_string());
+    without_parents(&fixture);
+    for (endpoint, api, kind, key) in [
+        (SANDBOXES, "agents.x-k8s.io/v1beta1", "Sandbox", "sandbox"),
+        (PODS, "v1", "Pod", "pod"),
+        (VOLUMES, "v1", "PersistentVolumeClaim", "pvc"),
+    ] {
+        let path = format!("{endpoint}/unlinked");
+        let mut row = json!({"apiVersion": api, "kind": kind, "metadata": {
+            "name": "unlinked", "namespace": "cma-test", "uid": "unlinked-uid",
+            "resourceVersion": "301", "annotations": {}
+        }});
+        for malformed in ["", " "] {
+            row["metadata"]["annotations"]["cma/sandbox"] = json!(malformed);
+            fixture
+                .state
+                .lock()
+                .unwrap()
+                .rows
+                .insert(path.clone(), row.clone());
+            assert!(matches!(
+                fixture.client.sandbox_census(&scope).await,
+                Err(AdapterError::Unavailable(message)) if message.contains("native Sandbox ID is invalid")
+            ));
+        }
+
+        row["metadata"]["annotations"]["cma/sandbox"] = json!("sbx_foreign");
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .rows
+            .insert(path.clone(), row.clone());
+        assert!(fixture
+            .client
+            .sandbox_census(&scope)
+            .await
+            .unwrap()
+            .is_empty());
+
+        row["metadata"]["annotations"]["cma/sandbox"] = json!("");
+        row["metadata"]["annotations"][NATIVE_HOME_ANNOTATION] = origin.clone();
+        fixture.state.lock().unwrap().rows.insert(path.clone(), row);
+        assert_eq!(
+            fixture.client.sandbox_census(&scope).await.unwrap(),
+            vec![format!("{key}:unlinked")]
+        );
+        fixture.state.lock().unwrap().rows.remove(&path);
+    }
+}
+
+#[tokio::test]
+async fn exact_scoped_home_name_attributes_a_pvc_with_a_malformed_origin() {
+    let (fixture, _, scope) = assigned().await;
+    {
+        let mut state = fixture.state.lock().unwrap();
+        let volume = state.rows.get_mut(VOLUME).unwrap();
+        volume["metadata"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ownerReferences");
+        volume["metadata"]["annotations"] = json!({NATIVE_HOME_ANNOTATION: "{"});
+    }
+    assert!(fixture
+        .client
+        .sandbox_census(&scope)
+        .await
+        .unwrap()
+        .contains(&"pvc:home-warm-member".to_owned()));
 }

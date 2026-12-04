@@ -1,4 +1,4 @@
-//! P0-3 maintenance test: ended target Agent rejected even when another bridge is live (`agent_processes == 1`).
+//! Prepared Ready rejects an ended target Agent even when another bridge is live.
 use std::future::Future;
 use std::pin::Pin;
 use std::process::Command;
@@ -15,7 +15,7 @@ use super::fixture::{expected_status_request, run_in_fixture_thread, ColdAmEnv};
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 fn native_prepared_ready_rejects_ended_target_with_another_live_bridge() {
     run_in_fixture_thread(
-        "p0-3-ended-target-live",
+        "prepared-ready-ended-target",
         run_rejects_ended_target_with_another_live_bridge,
     );
 }
@@ -221,7 +221,7 @@ fn run_rejects_ended_target_with_another_live_bridge() -> Pin<Box<dyn Future<Out
         survivor_reply.validate_for(&survivor_status_req).unwrap();
 
         eprintln!(
-            "[P0-3 partial 2 PASS] native_prepared_ready_rejects_ended_target_with_another_live_bridge sandbox_id={sandbox_id} fA={fence_a} wire_code={} state=retiring rev={}->{} survivor_live=true",
+            "native_prepared_ready_rejects_ended_target_with_another_live_bridge sandbox_id={sandbox_id} fA={fence_a} wire_code={} state=retiring rev={}->{} survivor_live=true",
             failure.code,
             ready_rev,
             ready_rev + 1
@@ -231,11 +231,29 @@ fn run_rejects_ended_target_with_another_live_bridge() -> Pin<Box<dyn Future<Out
 }
 
 fn pid_alive(pid: i32) -> bool {
-    Command::new("/bin/kill")
-        .args(["-0", &pid.to_string()])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    assert!(pid > 0, "expected a positive process ID");
+    // Signal zero only checks whether the PID exists and is accessible.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    let error = std::io::Error::last_os_error();
+    assert_eq!(
+        error.raw_os_error(),
+        Some(libc::ESRCH),
+        "could not check whether process {pid} is alive: {error}"
+    );
+    false
+}
+
+#[test]
+fn process_probe_distinguishes_live_and_missing_pids() {
+    assert!(pid_alive(i32::try_from(std::process::id()).unwrap()));
+    // This PID is above the possible process ID range on Darwin and Linux.
+    assert!(!pid_alive(i32::MAX));
+}
+
+#[test]
+#[should_panic(expected = "expected a positive process ID")]
+fn process_probe_rejects_process_group_ids() {
+    pid_alive(0);
 }

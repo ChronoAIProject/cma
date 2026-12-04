@@ -10,9 +10,13 @@
 use super::*;
 use crate::auth::keys::KeyIssuer;
 use crate::sandbox::OwnerTokenSource;
+use crate::store::outbox_debts::{
+    decode_migrated_credential, verify_stored_identity, CredentialTarget, DebtPayload,
+};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{doc, Bson, Document};
+use mongodb::options::ReadConcern;
 use std::collections::BTreeSet;
 
 /// The managed Mint intents, keyed by Sandbox (`sandbox_credentials::issuance`).
@@ -129,7 +133,7 @@ pub(super) struct Retained {
     pub keys: BTreeSet<String>,
     /// Mint operations, whether or not they returned a key ID.
     pub operations: BTreeSet<String>,
-    /// A Mint is marked but its intent cannot be read: no proof is possible.
+    /// A Mint may have been dispatched without a usable request identity.
     pub missing_proof: bool,
 }
 
@@ -170,22 +174,19 @@ pub(super) async fn retained_issuances(
         ..Retained::default()
     };
     let id = sandbox.id.as_str();
+    let revision = i64::try_from(sandbox.revision).map_err(|_| unavailable())?;
     let aggregate = db
         .collection::<Document>("sandboxes")
-        .find_one(doc! {"_id": id})
+        .find_one(doc! {"_id": id, "owner": sandbox.owner.as_str(), "revision": revision})
         .projection(doc! {"credential_issuance_fence": 1})
+        .read_concern(ReadConcern::majority())
         .await
-        .map_err(|_| unavailable())?;
-    let marked = match aggregate
-        .as_ref()
-        .and_then(|row| row.get("credential_issuance_fence"))
-    {
+        .map_err(|_| unavailable())?
+        .ok_or_else(unavailable)?;
+    let marked = match aggregate.get("credential_issuance_fence") {
         None => false,
         Some(Bson::Int64(fence)) if *fence >= 0 => *fence > 0,
-        Some(_) => {
-            retained.missing_proof = true;
-            false
-        }
+        Some(_) => return Err(record_failure(Error::InvalidRecord("sandboxes"))),
     };
     let intent = db
         .collection::<Document>(ISSUANCE)
@@ -224,36 +225,132 @@ pub(super) async fn retained_issuances(
         .await
         .map_err(|_| unavailable())?;
     for debt in &debts {
-        collect_targets(debt, &mut retained);
+        collect_debt_targets(debt, &mut retained)?;
     }
     Ok(retained)
 }
 
-/// Every Mint operation and exact key a debt document names, at any depth.
-fn collect_targets(document: &Document, retained: &mut Retained) {
-    for (field, value) in document {
-        match (field.as_str(), value) {
-            ("mint_op_id", Bson::String(operation)) => {
-                retained.operations.insert(operation.clone());
+fn corrupt_debt() -> ErasureFailure {
+    record_failure(Error::InvalidRecord(
+        cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS,
+    ))
+}
+
+fn collect_debt_targets(debt: &Document, retained: &mut Retained) -> Result<(), ErasureFailure> {
+    let kind = debt.get_str("kind").map_err(|_| corrupt_debt())?;
+    let native = ["resource_kind", "resource_id", "op_id"]
+        .iter()
+        .any(|field| debt.contains_key(*field));
+    if !native {
+        if kind == "credential_revoke" {
+            collect_migrated_credentials(debt, retained)?;
+        } else {
+            // A different stored kind must agree with the migration's derived key.
+            verify_stored_identity(debt).map_err(|_| corrupt_debt())?;
+        }
+    } else if kind == "credential_revoke" {
+        let payload = debt.get_document("payload").map_err(|_| corrupt_debt())?;
+        let is_mint_guard = payload.len() == 1 && payload.contains_key("mint_op_id");
+        if !is_mint_guard {
+            let raw = payload.get("targets").ok_or_else(corrupt_debt)?;
+            let targets: Vec<CredentialTarget> =
+                mongodb::bson::deserialize_from_bson(raw.clone()).map_err(|_| corrupt_debt())?;
+            if targets.is_empty() {
+                return Err(corrupt_debt());
             }
-            ("provider_key_id", Bson::String(key)) => {
-                retained.keys.insert(key.clone());
-            }
-            (_, Bson::Document(nested)) => collect_targets(nested, retained),
-            (_, Bson::Array(items)) => {
-                for item in items {
-                    if let Bson::Document(nested) = item {
-                        collect_targets(nested, retained);
+            for target in targets {
+                match target {
+                    CredentialTarget::Mint { mint_op_id, .. } => {
+                        retain_identity(&mut retained.operations, &mint_op_id)?;
+                    }
+                    CredentialTarget::Key {
+                        provider_key_id, ..
+                    } => {
+                        retain_identity(&mut retained.keys, &provider_key_id)?;
                     }
                 }
             }
-            _ => {}
+            // Captured issuance and late-watch records can retain additional
+            // identities beside the immutable debt payload.
+            for (field, value) in debt {
+                if field != "payload" {
+                    collect_target_value(field, value, retained)?;
+                }
+            }
+            return Ok(());
         }
+    }
+    collect_document_targets(debt, retained)
+}
+
+fn collect_migrated_credentials(
+    debt: &Document,
+    retained: &mut Retained,
+) -> Result<(), ErasureFailure> {
+    let DebtPayload::MigratedCredential {
+        mint,
+        key_ids,
+        unobserved,
+    } = decode_migrated_credential(debt).map_err(|_| corrupt_debt())?
+    else {
+        return Err(corrupt_debt());
+    };
+    match mint {
+        Some(CredentialTarget::Mint { mint_op_id, .. }) => {
+            retain_identity(&mut retained.operations, &mint_op_id)?;
+        }
+        Some(CredentialTarget::Key { .. }) => return Err(corrupt_debt()),
+        None => {}
+    }
+    for key in key_ids {
+        retain_identity(&mut retained.keys, &key)?;
+    }
+    retained.missing_proof |= unobserved;
+    Ok(())
+}
+
+fn retain_identity(identities: &mut BTreeSet<String>, id: &str) -> Result<(), ErasureFailure> {
+    if id.trim().is_empty() || id.chars().any(char::is_control) {
+        return Err(corrupt_debt());
+    }
+    identities.insert(id.to_owned());
+    Ok(())
+}
+
+fn collect_target_value(
+    field: &str,
+    value: &Bson,
+    retained: &mut Retained,
+) -> Result<(), ErasureFailure> {
+    let identities = match field {
+        "mint_op_id" => &mut retained.operations,
+        "provider_key_id" => &mut retained.keys,
+        _ => return collect_nested_targets(value, retained),
+    };
+    retain_identity(identities, value.as_str().ok_or_else(corrupt_debt)?)
+}
+
+fn collect_document_targets(
+    document: &Document,
+    retained: &mut Retained,
+) -> Result<(), ErasureFailure> {
+    document
+        .iter()
+        .try_for_each(|(field, value)| collect_target_value(field, value, retained))
+}
+
+fn collect_nested_targets(value: &Bson, retained: &mut Retained) -> Result<(), ErasureFailure> {
+    match value {
+        Bson::Document(document) => collect_document_targets(document, retained),
+        Bson::Array(items) => items
+            .iter()
+            .try_for_each(|item| collect_nested_targets(item, retained)),
+        _ => Ok(()),
     }
 }
 
 /// Whether the provider proves every retained key and Mint operation inactive.
-/// The owner's issued inventory is always read, even with nothing to match.
+/// With complete custody evidence, read the owner's inventory even if no IDs are known.
 pub(super) async fn keys_absent(
     executor: &ErasureExecutor,
     owner: &SubjectId,
@@ -366,3 +463,7 @@ async fn revoke_active(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "providers_tests.rs"]
+mod tests;

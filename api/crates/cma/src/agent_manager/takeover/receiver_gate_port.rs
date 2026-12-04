@@ -108,7 +108,7 @@ impl ReceiverGatePort {
         label: &'static str,
         duration: Duration,
     ) -> Result<(), AdapterError> {
-        let owner = layer3_adapter::hosted::presented_sandbox_owner(&self.handle, runtime)
+        let owner = layer3_adapter::hosted::matching_sandbox_owner(&self.handle, runtime)?
             .ok_or(AdapterError::AccessRevoked)?;
         let port = self.clone();
         tokio::spawn(async move {

@@ -1,4 +1,4 @@
-//! Part E production witnesses on 2 MiB Tokio workers for the retained
+//! Production tests on 2 MiB Tokio workers for the retained
 //! Revive branches other than the ordinary success publication and the
 //! expired-custody refusal. Each fixture is seeded on a large-stack fixture
 //! thread that drives the setup runtime. The measured workers then run the
@@ -107,7 +107,7 @@ where
     let handle = setup.handle().clone();
     std::thread::scope(|scope| {
         std::thread::Builder::new()
-            .name("parte-fixture-thread".into())
+            .name("worker-stack-fixture-thread".into())
             .stack_size(FIXTURE_STACK)
             .spawn_scoped(scope, move || handle.block_on(step()))
             .unwrap()
@@ -133,7 +133,7 @@ where
     let handle = setup.handle().clone();
     std::thread::scope(|scope| {
         let side = std::thread::Builder::new()
-            .name("parte-fixture-hook".into())
+            .name("worker-stack-fixture-hook".into())
             .stack_size(FIXTURE_STACK)
             .spawn_scoped(scope, move || handle.block_on(hook()))
             .unwrap();
@@ -560,7 +560,7 @@ impl Revival {
         let agent = store.get_agent(&parked.id).await.unwrap().unwrap();
         let before = runtime.mutations();
         eprintln!(
-            "parte-witness revive admitted sandbox={} operation={} fence={} generation={}",
+            "worker-stack revive admitted sandbox={} operation={} fence={} generation={}",
             reviving.id, revive.lease.op_id, revive.lease.op_fence, revive.runtime_generation
         );
         Self {
@@ -714,7 +714,7 @@ fn refused(capture: &Capture, what: &str, outcomes: &[&str]) -> Sites {
     for &outcome in outcomes {
         let pairs = [("operation", "ReviveSandbox"), ("outcome", outcome)];
         for marker in capture.matching(COMPLETED, &pairs) {
-            eprintln!("parte-witness marker {what}: {marker:?}");
+            eprintln!("worker-stack marker {what}: {marker:?}");
             sites.push((format!("{what}: {COMPLETED} {outcome}"), marker.site));
         }
     }
@@ -763,7 +763,7 @@ fn sweep_until_settled(
     for _ in 0..3 {
         let (swept, entry) = on_workers(workers, what, sweep(worker, &revival.revive));
         let completed = swept.unwrap();
-        eprintln!("parte-witness {what} sweep completed={completed}");
+        eprintln!("worker-stack {what} sweep completed={completed}");
         entries.push(entry);
         if on_fixture_thread(setup, || revival.status()) != SandboxStatus::Reviving {
             return entries;
@@ -772,7 +772,7 @@ fn sweep_until_settled(
     panic!("{what}: the Revive did not leave Reviving within three sweeps");
 }
 
-/// Row 3: the parent is admitted for retirement while the receiver holds the
+/// The parent is admitted for retirement while the receiver holds the
 /// applied batch reply. The sweep's Phase C publication refuses the changed
 /// parent and leaves the parent, Agent, history and command unchanged.
 #[test]
@@ -823,7 +823,7 @@ fn revive_publication_refuses_a_changed_parent_on_two_mib_workers() {
         },
     );
     let elapsed = started.elapsed();
-    eprintln!("parte-witness {WHAT} elapsed={elapsed:?}");
+    eprintln!("worker-stack {WHAT} elapsed={elapsed:?}");
     assert_eq!(swept.unwrap(), 0, "a refused publication completes no work");
     assert!(elapsed < RENEWAL_TICK, "{WHAT}: {elapsed:?}");
     assert_eq!(adapter.replies(), (1, 0));
@@ -842,7 +842,7 @@ fn revive_publication_refuses_a_changed_parent_on_two_mib_workers() {
     workers.verify(sites);
 }
 
-/// Row 8: a second wake command is admitted against the same Revive while
+/// A second wake command is admitted against the same Revive while
 /// the receiver holds the applied batch reply. The sweep's Phase C still
 /// publishes and settles the late command without losing it.
 #[test]
@@ -915,7 +915,7 @@ fn revive_publication_keeps_a_concurrent_message_on_two_mib_workers() {
     workers.verify(sites);
 }
 
-/// Row 18: another member takes the Revive over while the receiver holds the
+/// Another member takes the Revive over while the receiver holds the
 /// applied batch reply. The old owner's Phase C publication is a stale
 /// fence, and the replacement lease, history and command are preserved.
 #[test]
@@ -959,7 +959,7 @@ fn revive_publication_refuses_a_replaced_owner_on_two_mib_workers() {
         },
     );
     let elapsed = started.elapsed();
-    eprintln!("parte-witness {WHAT} elapsed={elapsed:?}");
+    eprintln!("worker-stack {WHAT} elapsed={elapsed:?}");
     assert_eq!(swept.unwrap(), 0, "a stale publication completes no work");
     assert!(elapsed < RENEWAL_TICK, "{WHAT}: {elapsed:?}");
     assert_eq!(adapter.replies(), (1, 0));
@@ -983,7 +983,7 @@ fn revive_publication_refuses_a_replaced_owner_on_two_mib_workers() {
     workers.verify(sites);
 }
 
-/// Rows 11 and 19: the provider applies the batch and its reply is lost. The
+/// The provider applies the batch and its reply is lost. The
 /// sweep schedules a retry without moving custody, participants or output.
 /// The retried claim's Phase B replays the recorded batch as a duplicate
 /// receipt, the next sweep publishes once, and the duplicate receipt then
@@ -1099,7 +1099,7 @@ fn revive_replays_a_lost_batch_reply_once_on_two_mib_workers() {
     workers.verify(sites);
 }
 
-/// Row 22: the admitted deadline has passed before the sweep. The claim
+/// The admitted deadline has passed before the sweep. The claim
 /// installs deadline R1, the dispatcher fences the recorded Resume permit,
 /// proves the retained compute absent and publishes the rollback, which
 /// fails the wake command with the Revive timeout.
@@ -1160,7 +1160,7 @@ fn revive_deadline_rollback_fails_the_wake_command_on_two_mib_workers() {
     workers.verify(sites);
 }
 
-/// Row 4: R1 is installed with the same fence while the receiver holds the
+/// R1 is installed with the same fence while the receiver holds the
 /// applied batch reply. The late Phase C publication is superseded and
 /// changes nothing. The next sweep fences the launched successor, suspends
 /// it, proves it absent and publishes the rollback.
@@ -1199,7 +1199,7 @@ fn revive_late_publication_loses_to_same_fence_rollback_on_two_mib_workers() {
         },
     );
     let elapsed = started.elapsed();
-    eprintln!("parte-witness {WHAT} elapsed={elapsed:?}");
+    eprintln!("worker-stack {WHAT} elapsed={elapsed:?}");
     assert_eq!(
         swept.unwrap(),
         0,
@@ -1594,7 +1594,7 @@ impl Mixed {
     }
 }
 
-/// Row 6: both mixed-slot attempts publish through the shipped Phase C. The
+/// Both mixed-slot attempts publish through the shipped Phase C. The
 /// publication verifies the faulted and reopened slots, publishes two Ready
 /// Agents and one Failed Agent, and continues the retained image update,
 /// which stays deferred on the Active row as the selector asserts.
@@ -1620,7 +1620,7 @@ fn mixed_revive_publication_continues_the_retained_update_on_two_mib_workers() {
             on_workers(&workers, WHAT, phase_c(&mixed.effects, &mixed.ctx, receipt));
         assert_eq!(result.unwrap(), Confirmed::Applied(()));
         eprintln!(
-            "parte-witness {WHAT} published operation={} faulted={}",
+            "worker-stack {WHAT} published operation={} faulted={}",
             mixed.ctx.lease.op_id, mixed.bad
         );
         sites.push(entry);
@@ -1636,7 +1636,7 @@ fn mixed_revive_publication_continues_the_retained_update_on_two_mib_workers() {
     continued.extend(capture.matching(FOLLOWUP_FAILED, &[]));
     assert_eq!(continued.len(), 2, "each publication continued the update");
     for marker in continued {
-        eprintln!("parte-witness marker {WHAT}: {marker:?}");
+        eprintln!("worker-stack marker {WHAT}: {marker:?}");
         sites.push((format!("{WHAT}: image update follow-up"), marker.site));
     }
     for mixed in settled {

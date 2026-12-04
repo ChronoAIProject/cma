@@ -75,6 +75,16 @@ mod b3b_mongo_contracts {
     /// A placed batch dispatch's result, whose receipt is published later.
     type Dispatched = layer3_adapter::Result<RetainedReviveBatch>;
 
+    type ReopenedCommandFixture = (
+        Client,
+        String,
+        Box<dyn Fn() -> usize>,
+        Arc<MongoSandboxStore>,
+        Arc<MongoSandboxStore>,
+        Agent,
+        AdmittedAgentCommand,
+    );
+
     async fn database(case: &str) -> (Client, String) {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
             .expect("CHRONO_TEST_MONGODB_URI must name a disposable replica set");
@@ -246,18 +256,7 @@ mod b3b_mongo_contracts {
 
     /// Build the replay phase in this synchronous frame so its setup and worker
     /// locals leave the stack before reopened command delivery starts.
-    fn batch_reopen_replay_phase() -> LocalBoxFuture<
-        'static,
-        (
-            Client,
-            String,
-            Box<dyn Fn() -> usize>,
-            Arc<MongoSandboxStore>,
-            Arc<MongoSandboxStore>,
-            Agent,
-            AdmittedAgentCommand,
-        ),
-    > {
+    fn batch_reopen_replay_phase() -> LocalBoxFuture<'static, ReopenedCommandFixture> {
         Box::pin(verify_batch_reopen_replays_lost_receipt())
     }
 
@@ -437,15 +436,7 @@ mod b3b_mongo_contracts {
         );
     }
 
-    async fn verify_batch_reopen_replays_lost_receipt() -> (
-        Client,
-        String,
-        Box<dyn Fn() -> usize>,
-        Arc<MongoSandboxStore>,
-        Arc<MongoSandboxStore>,
-        Agent,
-        AdmittedAgentCommand,
-    ) {
+    async fn verify_batch_reopen_replays_lost_receipt() -> ReopenedCommandFixture {
         let (client, name, fixture) = batch_publication_fixture().await;
         let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
             fixture.runtime.clone(),

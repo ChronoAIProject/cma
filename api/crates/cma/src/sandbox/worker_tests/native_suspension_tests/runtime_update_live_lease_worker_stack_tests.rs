@@ -1,4 +1,4 @@
-//! Part E production witnesses on 2 MiB Tokio workers for the live-lease
+//! Production tests on 2 MiB Tokio workers for the live-lease
 //! selectors. Each fixture is seeded with those selectors' own fixture on a
 //! large-stack setup thread. The measured workers then run the scheduler's
 //! sweep body, `SandboxWorker::run_due_in`, as the spawned production sweep
@@ -9,10 +9,12 @@
 //! uses the update fixture's receiver. Production tracing events inside the
 //! branch are the debugger-free markers.
 use super::*;
+use crate::agent_manager::takeover::{CustodyRequest, MongoOperationGrant, ReceiverGrantStore};
 use crate::dependency_test_support::worker_stack::{
     on_workers, record_environment, setup_runtime, Capture, Site, Workers, TWO_MIB,
 };
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
+use layer3_adapter::{owner_protocol::SANDBOX_RECEIVER_LEASE_MS, SandboxAdapter as _};
 use std::time::SystemTime;
 
 const SETUP_STACK: usize = 64 * 1024 * 1024;
@@ -31,7 +33,7 @@ where
 {
     let handle = setup.handle().clone();
     std::thread::Builder::new()
-        .name("parte-fixture-thread".into())
+        .name("worker-stack-fixture-thread".into())
         .stack_size(SETUP_STACK)
         .spawn(move || handle.block_on(build()))
         .unwrap()
@@ -39,36 +41,101 @@ where
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
-/// A fresh fixture worker composed for the production sweep. Its Phase B
-/// effects read through `effect_store`; claims and renewal use the fixture
-/// store.
+struct SweepFixtureReceiver {
+    grants: MongoOperationGrant,
+    adapter: Arc<UpdateRuntime>,
+}
+
+#[async_trait::async_trait]
+impl SandboxReceiverCustody for SweepFixtureReceiver {
+    async fn confirm_operation(
+        &self,
+        scope: &WorkScope<'_>,
+        claim: &OperationContext,
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
+        if claim.lease.op_kind != MajorOpKind::UpdateSandboxImage {
+            return UpdateFixtureReceiver(self.grants.store.as_ref().clone())
+                .confirm_operation(scope, claim)
+                .await;
+        }
+        // Acquire the running original from its admitted binding, and the
+        // replacement from its recorded dispatch. Both must be live at the adapter.
+        let started = Instant::now();
+        let Some(grant) = self
+            .grants
+            .committed_grant(scope, CustodyRequest::Operation(claim))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let observed = self
+            .adapter
+            .runtime_status(&grant.target.handle)
+            .await
+            .and_then(|status| status.ready_process_identity())
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let valid_until = grant
+            .until
+            .min(started + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS));
+        if observed != grant.target.runtime || Instant::now() >= valid_until {
+            return Ok(None);
+        }
+        Ok(Some(SandboxOperationAuthority::Receiver(
+            ConfirmedSandboxReceiver {
+                handle: grant.target.handle,
+                acknowledgement: SandboxOwnerAcknowledgement {
+                    owner: SandboxTransportOwner {
+                        protocol: OWNER_PROTOCOL_VERSION,
+                        runtime: observed,
+                        instance_id: grant.target.member,
+                        epoch: grant.target.epoch,
+                    },
+                },
+                valid_until,
+            },
+        )))
+    }
+}
+
+/// Compose the production sweep with fixture routing and client-matched effects.
+/// Claims and renewal use the original fixture store.
 fn sweep_worker(
     fixture: &Fixture,
-    effect_store: Arc<MongoSandboxStore>,
     worker: Arc<SandboxWorker>,
     credentials: Arc<MemoryCredentials>,
-) -> Arc<SandboxWorker> {
+    claim: &OperationContext,
+    named_effects: Option<(Arc<MongoSandboxStore>, Arc<MongoSandboxCredentialStore>)>,
+) -> (Arc<SandboxWorker>, DispatchRouting) {
+    let routing = fixture_placement(claim);
+    let (effect_store, custody) =
+        named_effects.unwrap_or_else(|| (fixture.store.clone(), fixture.custody.clone()));
     worker
         .install_scoped_operations(
             fixture.store.clone(),
-            UpdateFixtureReceiver(fixture.store.as_ref().clone()),
+            SweepFixtureReceiver {
+                grants: MongoOperationGrant {
+                    store: fixture.store.clone(),
+                    routing: routing.clone(),
+                },
+                adapter: fixture.adapter.clone(),
+            },
             RetainedSandboxEffects {
                 worker: Arc::downgrade(&worker),
                 store: effect_store.clone(),
                 managed_credentials: None,
-                credential_store: fixture.custody.clone(),
+                credential_store: custody.clone(),
                 image_update: NativeImageUpdate::new(
                     effect_store,
                     fixture.adapter.clone(),
                     Arc::new(NoopFundingAdapter),
                     credentials,
-                    fixture.custody.clone(),
+                    custody,
                     "test".into(),
                 ),
             },
         )
         .unwrap();
-    worker
+    (worker, routing)
 }
 
 /// One scheduler sweep as a task of the measured workers.
@@ -106,11 +173,12 @@ async fn published_update(fixture: &Fixture, update: &OperationContext) {
     assert_eq!(settled.operation_id, update.lease.op_id);
     assert_eq!(settled.target_image, TARGET);
     assert!(!settled.rollback);
-    // One target launch and exactly one reopen batch execution.
-    let (_, launches, _, executions) = fixture.adapter.mutations();
+    // Suspend the original, launch one target, and execute one reopen batch.
+    let (suspends, launches, _, executions) = fixture.adapter.mutations();
+    assert_eq!(suspends, 1);
     assert_eq!((launches, executions), (1, 1));
     eprintln!(
-        "parte-witness op8 published operation={} generation={} fence={}",
+        "worker-stack op8 published operation={} generation={} fence={}",
         settled.operation_id, settled.generation, settled.write_fence
     );
 }
@@ -127,7 +195,7 @@ async fn revived(fixture: &Fixture, revive: &OperationContext) {
     assert!(active.in_flight_operation().is_none());
     assert_eq!(active.runtime.as_ref().unwrap().runtime_version, TARGET);
     eprintln!(
-        "parte-witness op7 published operation={} revision={}",
+        "worker-stack op7 published operation={} revision={}",
         revive.lease.op_id, active.revision
     );
 }
@@ -165,13 +233,8 @@ fn image_update_reopens_after_a_slow_target_boot_on_two_mib_sweep_workers() {
     });
     let capture = Capture::install();
     let workers = Workers::new(TWO_MIB);
-    let worker = sweep_worker(&fixture, fixture.store.clone(), worker, credentials);
-    let (swept, entry) = sweep(
-        &workers,
-        "op8-slow-boot",
-        worker,
-        fixture_placement(&update),
-    );
+    let (worker, routing) = sweep_worker(&fixture, worker, credentials, &update, None);
+    let (swept, entry) = sweep(&workers, "op8-slow-boot", worker, routing);
     assert_eq!(swept.unwrap(), 1);
     let mut sites = vec![entry];
     sites.extend(capture.sites("op8-slow-boot", BOOTED, &[]));
@@ -199,13 +262,8 @@ fn managed_desktop_image_update_reopens_on_two_mib_sweep_workers() {
     });
     let capture = Capture::install();
     let workers = Workers::new(TWO_MIB);
-    let worker = sweep_worker(&fixture, fixture.store.clone(), worker, credentials);
-    let (swept, entry) = sweep(
-        &workers,
-        "op8-managed-desktop",
-        worker,
-        fixture_placement(&update),
-    );
+    let (worker, routing) = sweep_worker(&fixture, worker, credentials, &update, None);
+    let (swept, entry) = sweep(&workers, "op8-managed-desktop", worker, routing);
     assert_eq!(swept.unwrap(), 1);
     let mut sites = vec![entry];
     sites.extend(capture.sites("op8-managed-desktop", BOOTED, &[]));
@@ -244,13 +302,8 @@ fn image_update_reopens_while_participants_are_held_on_two_mib_sweep_workers() {
     });
     let capture = Capture::install();
     let workers = Workers::new(TWO_MIB);
-    let worker = sweep_worker(&fixture, fixture.store.clone(), worker, credentials);
-    let (swept, entry) = sweep(
-        &workers,
-        "op8-participants",
-        worker,
-        fixture_placement(&update),
-    );
+    let (worker, routing) = sweep_worker(&fixture, worker, credentials, &update, None);
+    let (swept, entry) = sweep(&workers, "op8-participants", worker, routing);
     assert_eq!(swept.unwrap(), 1);
     let mut sites = vec![entry];
     sites.extend(capture.sites("op8-participants", PUBLISHED, &[]));
@@ -285,13 +338,8 @@ fn revive_reopens_after_a_held_restore_check_on_two_mib_sweep_workers() {
     });
     let capture = Capture::install();
     let workers = Workers::new(TWO_MIB);
-    let worker = sweep_worker(&fixture, fixture.store.clone(), worker, credentials);
-    let (swept, entry) = sweep(
-        &workers,
-        "op7-restore-check",
-        worker,
-        fixture_placement(&revive),
-    );
+    let (worker, routing) = sweep_worker(&fixture, worker, credentials, &revive, None);
+    let (swept, entry) = sweep(&workers, "op7-restore-check", worker, routing);
     assert_eq!(swept.unwrap(), 1);
     let mut sites = vec![entry];
     sites.extend(published_sites(&capture, "op7-restore-check"));
@@ -317,7 +365,10 @@ fn revive_reopens_while_the_clock_sample_is_held_on_two_mib_sweep_workers() {
             restore_held_worker(prepared.store.clone(), prepared.adapter.clone()).await;
         // Only the effect store's client names itself, so only the Revive
         // clock sample is held; claims and renewal use the fixture client.
-        let clock_held = Arc::new(prepared.store_named(CLOCK_APP).await);
+        let (clock_held, client) = prepared.store_named(CLOCK_APP).await;
+        let custody =
+            MongoSandboxStore::retained_revive_fixture_custody(&client, &prepared.db).await;
+        let clock_held = (Arc::new(clock_held), Arc::new(custody));
         let (hold, renewal) = prepared.hold_while_renewing(
             &revive,
             doc! {"failCommands": ["hello"], "appName": CLOCK_APP},
@@ -328,13 +379,8 @@ fn revive_reopens_while_the_clock_sample_is_held_on_two_mib_sweep_workers() {
     });
     let capture = Capture::install();
     let workers = Workers::new(TWO_MIB);
-    let worker = sweep_worker(&fixture, clock_held, worker, credentials);
-    let (swept, entry) = sweep(
-        &workers,
-        "op7-held-clock",
-        worker,
-        fixture_placement(&revive),
-    );
+    let (worker, routing) = sweep_worker(&fixture, worker, credentials, &revive, Some(clock_held));
+    let (swept, entry) = sweep(&workers, "op7-held-clock", worker, routing);
     assert_eq!(swept.unwrap(), 1);
     let mut sites = vec![entry];
     sites.extend(published_sites(&capture, "op7-held-clock"));
@@ -371,8 +417,8 @@ fn revive_refuses_custody_expired_during_the_boot_on_two_mib_sweep_workers() {
     });
     let capture = Capture::install();
     let workers = Workers::new(TWO_MIB);
-    let worker = sweep_worker(&fixture, fixture.store.clone(), worker, credentials);
-    let (swept, entry) = sweep(&workers, "op7-expired", worker, fixture_placement(&revive));
+    let (worker, routing) = sweep_worker(&fixture, worker, credentials, &revive, None);
+    let (swept, entry) = sweep(&workers, "op7-expired", worker, routing);
     // Lost custody is not a completed operation.
     assert_eq!(swept.unwrap(), 0);
     let mut sites = vec![entry];
@@ -392,7 +438,7 @@ fn revive_refuses_custody_expired_during_the_boot_on_two_mib_sweep_workers() {
             before.2,
             "no reopen was dispatched"
         );
-        eprintln!("parte-witness op7 refused operation={}", revive.lease.op_id);
+        eprintln!("worker-stack op7 refused operation={}", revive.lease.op_id);
         drop_database(&checked).await;
     });
     workers.verify(sites);

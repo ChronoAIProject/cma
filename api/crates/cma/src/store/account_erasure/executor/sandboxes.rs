@@ -1,7 +1,8 @@
 //! RetireSandboxes and ReleaseHomes: the owner's native Retire and its finality.
 use super::*;
+use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::SandboxTransactionStore as _;
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError};
 
 /// Whether the Sandbox is Retired. Otherwise the owner Retire (deterministic
 /// owner/Sandbox key, replayed and woken) is admitted and the caller waits; a
@@ -23,9 +24,45 @@ pub(super) async fn retired(
         SandboxStatus::Retiring => Ok(false),
         _ => {
             let now = layer2_core::now_rfc3339();
-            let _ = executor.sandboxes.retire_owned_sandbox(sandbox, &now).await;
+            let admission = executor.sandboxes.retire_owned_sandbox(sandbox, &now).await;
+            if matches!(admission, Err(SandboxStoreError::NotFound))
+                && !owner_sandboxes(executor, &sandbox.owner)
+                    .await?
+                    .iter()
+                    .any(|current| {
+                        current.owner == sandbox.owner
+                            && current.id == sandbox.id
+                            && current.revision == sandbox.revision
+                    })
+            {
+                // The enumerated observation is stale. Resume with a fresh census
+                // before either erasure step credits finality.
+                return Ok(false);
+            }
+            retirement_admission(&sandbox.id, admission)
+        }
+    }
+}
+
+fn retirement_admission(
+    sandbox: &SandboxId,
+    admission: Result<Sandbox, SandboxStoreError>,
+) -> Result<bool, ErasureFailure> {
+    match admission {
+        Ok(_) | Err(SandboxStoreError::Conflict | SandboxStoreError::LifecycleBusy { .. }) => {
             Ok(false)
         }
+        Err(SandboxStoreError::Unavailable(_)) => Err(unavailable()),
+        Err(SandboxStoreError::Corrupt(_)) => Err(ErasureFailure::Blocked {
+            reason: ErasureBlock::CorruptRecord {
+                collection: "sandboxes".into(),
+            },
+        }),
+        Err(_) => Err(ErasureFailure::Blocked {
+            reason: ErasureBlock::SandboxRetirementFailed {
+                sandbox_id: sandbox.to_string(),
+            },
+        }),
     }
 }
 
@@ -113,3 +150,46 @@ pub(super) async fn release(
     let counts = BTreeMap::from([("homes".to_owned(), homes)]);
     Ok(done(inventory, counts, &checkpoint))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retirement_admission_distinguishes_wait_retry_and_block() {
+        let sandbox = SandboxId("sandbox-fixture".into());
+        assert!(!retirement_admission(&sandbox, Err(SandboxStoreError::Conflict)).unwrap());
+        assert_eq!(
+            retirement_admission(
+                &sandbox,
+                Err(SandboxStoreError::Unavailable("fixture".into()))
+            ),
+            Err(ErasureFailure::Transient {
+                reason: ErasureFailureCode::Unavailable
+            })
+        );
+        assert_eq!(
+            retirement_admission(&sandbox, Err(SandboxStoreError::Corrupt("fixture".into()))),
+            Err(ErasureFailure::Blocked {
+                reason: ErasureBlock::CorruptRecord {
+                    collection: "sandboxes".into()
+                },
+            })
+        );
+        assert_eq!(
+            retirement_admission(
+                &sandbox,
+                Err(SandboxStoreError::InvalidTransaction("fixture"))
+            ),
+            Err(ErasureFailure::Blocked {
+                reason: ErasureBlock::SandboxRetirementFailed {
+                    sandbox_id: sandbox.to_string()
+                },
+            })
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "sandboxes_admission_tests.rs"]
+mod admission_tests;

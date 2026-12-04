@@ -18,19 +18,32 @@ pub(super) struct Retained {
 }
 
 impl Retained {
-    pub(super) fn observe(row: &Document, sandbox_row: &Document) -> Option<Self> {
+    pub(super) fn observe(
+        row: &Document,
+        sandbox_row: &Document,
+    ) -> Result<Option<Self>, SandboxStoreError> {
+        let prior = row.get(park::FIELD);
         let binding = sandbox_row
             .get_document("record")
-            .and_then(|record| record.get_document("runtime"))
-            .ok()?
-            .clone();
-        Some(Self {
-            prior: row.get(park::FIELD).cloned(),
-            connection: park::connection(row)?,
-            runtime_id: binding.get_str("runtime_id").ok()?.to_owned(),
-            binding,
+            .and_then(|record| record.get_document("runtime"));
+        let (Some(connection), Ok(binding)) = (park::connection(row), binding) else {
+            if prior.is_some() {
+                return Err(SandboxStoreError::Corrupt(
+                    "existing retained inspection park has no settled connection or Sandbox runtime binding".into(),
+                ));
+            }
+            return Ok(None);
+        };
+        let runtime_id = binding.get_str("runtime_id").map_err(|_| {
+            SandboxStoreError::Corrupt("retained Sandbox runtime ID is malformed".into())
+        })?;
+        Ok(Some(Self {
+            prior: prior.cloned(),
+            connection,
+            runtime_id: runtime_id.to_owned(),
+            binding: binding.clone(),
             claimed: false,
-        })
+        }))
     }
 }
 
@@ -75,6 +88,7 @@ impl MongoSandboxStore {
         };
         let agent = owner.agent_id.as_str();
         let claim = park::for_recovery(
+            agent,
             inspection.prior.as_ref(),
             &inspection.connection,
             &inspection.binding,
@@ -126,6 +140,10 @@ impl MongoSandboxStore {
         else {
             return Ok(true);
         };
+        let agent = observed.fence.agent.get_str("_id").map_err(|_| {
+            SandboxStoreError::Corrupt("invalid retained park Agent identity".into())
+        })?;
+        let expected_custody = park::marker_custody(agent, marker)?;
         let mut expected = marker.clone();
         let confirmed = loop {
             let mut confirmed = expected.clone();
@@ -139,9 +157,11 @@ impl MongoSandboxStore {
             }
             // An operator may requeue this same review after its receiver accepted the
             // attachment. That acceptance completes the requeued review too.
-            match self.requeued_review(observed, marker).await? {
+            match self.requeued_review(agent, marker).await? {
                 Some(requeued) if requeued != expected => expected = requeued,
-                _ => return self.retained_marker_settled(observed, marker).await,
+                _ => {
+                    return self.retained_marker_settled(agent, &expected_custody).await;
+                }
             }
         };
         // The confirmed park no longer holds the conversation; a later sweep removes it.
@@ -157,13 +177,13 @@ impl MongoSandboxStore {
     /// The consumed review exactly as accepted, with only the operator's requeue added.
     async fn requeued_review(
         &self,
-        observed: &ConnectionRetryObservation,
+        agent: &str,
         accepted: &Document,
     ) -> Result<Option<Document>, SandboxStoreError> {
-        let Some(mut current) = self.current_retained_marker(observed).await? else {
+        let Some(mut current) = self.current_retained_marker(agent).await? else {
             return Ok(None);
         };
-        if current.get_bool("retry").ok() != Some(true) {
+        if !park::marker_custody(agent, &current)?.flags.retry {
             return Ok(None);
         }
         let requeued = current.clone();
@@ -173,18 +193,21 @@ impl MongoSandboxStore {
 
     async fn current_retained_marker(
         &self,
-        observed: &ConnectionRetryObservation,
+        agent: &str,
     ) -> Result<Option<Document>, SandboxStoreError> {
-        let Some(id) = observed.fence.agent.get("_id") else {
-            return Ok(None);
-        };
         let row = self
             .agents
-            .find_one(doc! {"_id": id.clone()})
+            .find_one(doc! {"_id": agent})
             .projection(doc! {park::FIELD: 1})
             .await
             .map_err(unavailable)?;
-        Ok(row.and_then(|row| row.get_document(park::FIELD).ok().cloned()))
+        match row.and_then(|mut row| row.remove(park::FIELD)) {
+            None => Ok(None),
+            Some(Bson::Document(marker)) => Ok(Some(marker)),
+            Some(_) => Err(SandboxStoreError::Corrupt(
+                "invalid retained park document".into(),
+            )),
+        }
     }
 
     /// Replace or remove exactly `expected` under the admitting owner and settled custody.
@@ -229,17 +252,17 @@ impl MongoSandboxStore {
     /// park, or confirmed. An operator requeue keeps its identity unconfirmed and is not.
     async fn retained_marker_settled(
         &self,
-        observed: &ConnectionRetryObservation,
-        expected: &Document,
+        agent: &str,
+        expected: &park::MarkerCustody<'_>,
     ) -> Result<bool, SandboxStoreError> {
-        if observed.fence.agent.get("_id").is_none() {
-            return Ok(false);
-        }
-        Ok(match self.current_retained_marker(observed).await? {
-            None => true,
-            Some(current) if current.get_str("id").ok() != expected.get_str("id").ok() => true,
-            Some(current) => current.get_bool("inspection_confirmed").unwrap_or(false),
-        })
+        let Some(current) = self.current_retained_marker(agent).await? else {
+            return Ok(true);
+        };
+        let current = park::marker_custody(agent, &current)?;
+        Ok(current.id != expected.id
+            || (current.connection == expected.connection
+                && current.binding == expected.binding
+                && current.flags.inspection_confirmed))
     }
 
     /// Record a receiver refusal of this retained recovery under the epoch that admitted it.
@@ -259,6 +282,7 @@ impl MongoSandboxStore {
         }
         let agent = owner.agent_id.as_str();
         let refusal = RetainedRefusal {
+            agent,
             revision: signed(observed.revisions.agent_revision, "retained Agent revision")
                 .map_err(SandboxStoreError::Corrupt)?,
             epoch,

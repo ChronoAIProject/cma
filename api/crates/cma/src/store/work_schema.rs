@@ -60,14 +60,26 @@ pub(super) fn runtime_generation_matches(
     )
 }
 
-pub(super) fn hydrate_sandbox_operation(
-    sandbox: &mut Sandbox,
+pub(super) fn sandbox_operation_lease(
     document: &Document,
-) -> Result<(), SandboxStoreError> {
+) -> Result<Option<layer2_core::sandbox::lifecycle::ActiveOpLease>, SandboxStoreError> {
     let invalid = || SandboxStoreError::Corrupt("invalid Sandbox operation metadata".into());
-    let lease = match document.get("op_lease") {
-        None | Some(Bson::Null) => None,
-        Some(value @ Bson::Document(_)) => {
+    match document.get("op_lease") {
+        None | Some(Bson::Null) => Ok(None),
+        Some(value @ Bson::Document(envelope)) => {
+            let valid_fence = match envelope.get("op_fence") {
+                Some(Bson::Int32(fence)) => *fence >= 0,
+                Some(Bson::Int64(fence)) => *fence >= 0,
+                _ => false,
+            };
+            if !valid_fence {
+                return Err(SandboxStoreError::Corrupt("invalid op_lease fence".into()));
+            }
+            if !matches!(envelope.get("op_kind"), Some(Bson::String(_)))
+                || !matches!(envelope.get("phase"), Some(Bson::String(_)))
+            {
+                return Err(invalid());
+            }
             let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
                 mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| invalid())?;
             if lease.op_id.is_empty()
@@ -80,10 +92,57 @@ pub(super) fn hydrate_sandbox_operation(
             }
             crate::sandbox::worker::execution::persisted_sandbox_status(lease.op_kind)
                 .map_err(|_| invalid())?;
-            Some(lease)
+            Ok(Some(lease))
         }
-        Some(_) => return Err(invalid()),
-    };
+        Some(_) => Err(SandboxStoreError::Corrupt(
+            "invalid op_lease document".into(),
+        )),
+    }
+}
+
+/// Decode the terminal receipt shared by forward publication and rollback replay.
+pub(super) fn sandbox_terminal_receipt_fence(
+    row: &Document,
+) -> Result<Option<i64>, SandboxStoreError> {
+    Ok(match row.get("op_terminal_result") {
+        None | Some(Bson::Null) => None,
+        Some(Bson::Document(receipt)) => {
+            let fence = match receipt.get("op_fence") {
+                Some(Bson::Int32(fence)) if *fence >= 0 => i64::from(*fence),
+                Some(Bson::Int64(fence)) if *fence >= 0 => *fence,
+                _ => {
+                    return Err(SandboxStoreError::Corrupt(
+                        "invalid op_terminal_result fence".into(),
+                    ));
+                }
+            };
+            let valid_digest = receipt.get_str("sha256").is_ok_and(|digest| {
+                digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            });
+            if !valid_digest {
+                return Err(SandboxStoreError::Corrupt(
+                    "invalid op_terminal_result sha256".into(),
+                ));
+            }
+            Some(fence)
+        }
+        Some(_) => {
+            return Err(SandboxStoreError::Corrupt(
+                "invalid op_terminal_result document".into(),
+            ));
+        }
+    })
+}
+
+pub(super) fn hydrate_sandbox_operation(
+    sandbox: &mut Sandbox,
+    document: &Document,
+) -> Result<(), SandboxStoreError> {
+    let invalid = || SandboxStoreError::Corrupt("invalid Sandbox operation metadata".into());
+    let lease = sandbox_operation_lease(document).map_err(|_| invalid())?;
     let pending = match document.get("pending_followup_update") {
         None | Some(Bson::Null) => None,
         Some(Bson::String(pin)) => Some(pin.clone()),

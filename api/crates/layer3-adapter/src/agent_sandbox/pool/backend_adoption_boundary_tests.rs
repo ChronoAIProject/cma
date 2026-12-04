@@ -161,3 +161,71 @@ async fn persisted_home_adoption_pending_refresh_is_bounded_and_uses_fresh_graph
         assert_eq!(bound.transport.binds.lock().unwrap().len(), 2);
     }
 }
+
+#[tokio::test]
+async fn persisted_home_adoption_requires_current_ready_generation_after_bind() {
+    for case in ["missing", "noninteger", "zero", "stale", "matching"] {
+        let bound = bound(false).await;
+        let home = adopted(&bound.fixture, &bound.claim).await;
+        let state = bound.fixture.state.clone();
+        let transport = Arc::new(OnBind {
+            inner: bound.transport.clone(),
+            callback: Mutex::new(Some(Box::new(move || {
+                let mut state = state.lock().unwrap();
+                let row = state.rows.get_mut(MEMBER).unwrap();
+                let generation = row["metadata"]["generation"].as_i64().unwrap();
+                assert!(generation > 0);
+                let ready = &row["status"]["conditions"][0];
+                assert_eq!(ready["type"], "Ready");
+                assert_eq!(ready["status"], "True");
+                assert_eq!(ready["observedGeneration"], json!(generation));
+                match case {
+                    "missing" => {
+                        row["metadata"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("generation");
+                        row["status"]["conditions"][0]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("observedGeneration");
+                    }
+                    "noninteger" => {
+                        row["metadata"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("generation");
+                        row["status"]["conditions"][0]["observedGeneration"] = json!("invalid");
+                    }
+                    "zero" => {
+                        row["metadata"]["generation"] = json!(0);
+                        row["status"]["conditions"][0]["observedGeneration"] = json!(0);
+                    }
+                    "stale" => {
+                        row["status"]["conditions"][0]["observedGeneration"] =
+                            json!(generation - 1);
+                    }
+                    "matching" => {}
+                    _ => unreachable!(),
+                }
+            }))),
+        });
+        let backend = AgentSandboxBackend::new(client(&bound.fixture, false), transport);
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            backend.adopt_with_home(&bound.runtime, &bound.request, &home),
+        )
+        .await
+        .unwrap();
+        if case == "matching" {
+            assert!(result.unwrap().unwrap().lifecycle.is_running());
+        } else {
+            assert!(
+                matches!(&result, Err(AdapterError::Unavailable(message)) if message == "Sandbox readiness is still pending"),
+                "{case}: {result:?}"
+            );
+        }
+        assert_eq!(bound.fixture.state.lock().unwrap().assignments.len(), 2);
+        assert_eq!(bound.transport.binds.lock().unwrap().len(), 2);
+    }
+}

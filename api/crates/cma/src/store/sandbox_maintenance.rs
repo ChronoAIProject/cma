@@ -235,7 +235,7 @@ fn schedule_inactivity_receipt<'a>(
     ))
 }
 
-pub(self) fn stage_retained_pause_boxed<'a, 'session: 'a>(
+fn stage_retained_pause_boxed<'a, 'session: 'a>(
     store: &'a MongoSandboxStore,
     scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
     expected: &'a Sandbox,

@@ -28,6 +28,14 @@ impl OwnershipStore for HeartbeatRouted {
         }
         self.heartbeat.heartbeat(id, draining).await
     }
+    async fn heartbeat_until(
+        &self,
+        id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError> {
+        self.heartbeat.heartbeat_until(id, until).await
+    }
+
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.inner.membership().await
     }
@@ -110,7 +118,7 @@ impl Fixture {
     }
 
     async fn arm(&self, mode: mongodb::bson::Bson, fault: Document) {
-        let mut data = doc! {"failCommands": ["update"], "appName": &self.app};
+        let mut data = doc! {"failCommands": ["findAndModify"], "appName": &self.app};
         data.extend(fault);
         self.store
             .client

@@ -179,7 +179,7 @@ impl SandboxCredentialCustody for MemoryCustody {
 
 #[derive(Default)]
 struct ProviderState {
-    mints: AtomicUsize,
+    mints: Arc<AtomicUsize>,
     revoke_failures: AtomicUsize,
     revoked: Mutex<Vec<String>>,
     mint_requests: Mutex<Vec<serde_json::Value>>,
@@ -337,6 +337,10 @@ impl RoutedCredentialProvider {
             effects,
             server,
         }
+    }
+
+    pub(in crate::sandbox) fn mint_counter(&self) -> Arc<AtomicUsize> {
+        self.effects.mints.clone()
     }
 
     pub(in crate::sandbox) fn mint_requests(&self) -> Vec<serde_json::Value> {

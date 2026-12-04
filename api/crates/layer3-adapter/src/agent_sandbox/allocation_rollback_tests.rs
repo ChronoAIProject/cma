@@ -17,6 +17,7 @@ use crate::create_allocation::{
 #[derive(Default)]
 pub(in crate::agent_sandbox) struct Journal {
     pub(in crate::agent_sandbox) closed: std::sync::atomic::AtomicBool,
+    pub(in crate::agent_sandbox) refuse_claim_checkpoint: std::sync::atomic::AtomicBool,
     record: Mutex<Option<RecordedAllocationPost>>,
     pub(in crate::agent_sandbox) claim: Mutex<Option<RecordedAllocationPost>>,
 }
@@ -108,6 +109,12 @@ impl AllocationRollbackJournal for Journal {
                 .as_ref(),
             Some(post)
         );
+        if self
+            .refuse_claim_checkpoint
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Ok(false);
+        }
         self.claim.lock().unwrap().as_mut().unwrap().claim_cleanup = Some(cleanup.clone());
         Ok(true)
     }
@@ -121,6 +128,8 @@ struct Provider {
     apply_post: Notify,
     post_applied: Notify,
     surviving_pod: std::sync::atomic::AtomicBool,
+    claim_named_pod: Mutex<Option<String>>,
+    fail_pod_inventory: std::sync::atomic::AtomicBool,
     refuse_post: std::sync::atomic::AtomicBool,
 }
 
@@ -218,7 +227,19 @@ async fn provider_response(
                 "reason":"NotFound","code":404,"message":"absent"}),
         )),
         Method::GET if path == PODS => {
-            let items = if provider.surviving_pod.load(SeqCst) {
+            if provider.fail_pod_inventory.load(SeqCst) {
+                return Ok(response(
+                    500,
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                        "reason":"InternalError","message":"synthetic Pod list failure","code":500}),
+                ));
+            }
+            let claim_named_pod = provider.claim_named_pod.lock().unwrap().clone();
+            let items = if let Some(name) = claim_named_pod {
+                vec![json!({"apiVersion":"v1","kind":"Pod","metadata":{
+                    "name":name,"namespace":"cma-test","uid":"claim-named-pod"
+                }})]
+            } else if provider.surviving_pod.load(SeqCst) {
                 vec![json!({"apiVersion":"v1","kind":"Pod","metadata":{
                     "name":"label-less-pod","namespace":"cma-test","uid":"original-pod",
                     "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",

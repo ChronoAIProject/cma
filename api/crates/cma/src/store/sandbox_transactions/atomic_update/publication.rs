@@ -50,6 +50,7 @@ pub(crate) struct ImageUpdateReopenChanges {
 }
 
 type ReopenVerification = Result<ImageUpdateReopenChanges, SandboxStoreError>;
+type ReopenPublication = Result<(Confirmed<()>, Option<SandboxTerminalWrite>), ApplyError>;
 
 impl MongoSandboxStore {
     pub(crate) async fn publish_image_update_paused(
@@ -223,7 +224,7 @@ impl MongoSandboxStore {
         publication: ImageUpdatePublication<'a>,
         verify: impl FnOnce(ImageUpdateReopenSnapshot) -> ReopenVerification + Send + 'a,
         admitted_at_ms: i64,
-    ) -> BoxFuture<'a, Result<(Confirmed<()>, Option<SandboxTerminalWrite>), ApplyError>> {
+    ) -> BoxFuture<'a, ReopenPublication> {
         Box::pin(self.stage_image_update_reopen_inner(
             scope,
             ctx,
@@ -240,7 +241,7 @@ impl MongoSandboxStore {
         publication: ImageUpdatePublication<'_>,
         verify: impl FnOnce(ImageUpdateReopenSnapshot) -> ReopenVerification + Send,
         admitted_at_ms: i64,
-    ) -> Result<(Confirmed<()>, Option<SandboxTerminalWrite>), ApplyError> {
+    ) -> ReopenPublication {
         let phase = if publication.rollback.is_some() {
             OpExecPhase::FencingRollback
         } else {

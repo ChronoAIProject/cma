@@ -259,7 +259,7 @@ fn resource<'a>(request: &'a ProviderSandboxRequest, key: &str, unit: &str) -> R
     Ok(value)
 }
 
-pub(super) fn ready(object: &DynamicObject) -> bool {
+pub(crate) fn ready(object: &DynamicObject) -> bool {
     let generation = object.metadata.generation.unwrap_or(0);
     object
         .data

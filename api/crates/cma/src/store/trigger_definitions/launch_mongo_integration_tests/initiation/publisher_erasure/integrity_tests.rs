@@ -71,7 +71,7 @@ async fn deletion_record(f: &Fixture, step: ErasureStep) {
                 .unwrap()]
         };
         store
-            .commit(record, events, expected, Some(&lease.token))
+            .commit(record, events, expected, Some(&lease.token), None)
             .await
             .unwrap();
         if reached {

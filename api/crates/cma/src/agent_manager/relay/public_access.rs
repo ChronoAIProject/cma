@@ -163,70 +163,6 @@ impl PublicAuthorization for PublicAccess {
         .await?;
         let mut write_target = None;
         match operation {
-            Operation::Preferences | Operation::Settings => {
-                if !context.validate_principal()
-                    || !context
-                        .caller
-                        .authorization
-                        .allows(layer2_core::Capability::UseOwnSandboxes)
-                {
-                    return Err(StatusCode::FORBIDDEN.into());
-                }
-                let target = ResourceTarget::Agent {
-                    agent_id: id.clone(),
-                };
-                let authorized = self
-                    .access
-                    .authorize(
-                        context,
-                        credential,
-                        &target,
-                        ResourceCapability::OperateAgent,
-                        AccessPurpose::Mutation {
-                            started_at: SystemTime::now(),
-                        },
-                    )
-                    .await
-                    .map_err(access_error)?;
-                self.access
-                    .validate_read_result(&authorized, &target, ResourceCapability::OperateAgent)
-                    .await
-                    .map_err(access_error)?;
-            }
-            Operation::Models => {
-                let read = self
-                    .reads
-                    .configuration_authorized(context, credential, id)
-                    .await
-                    .map_err(read_error)?;
-                self.reads
-                    .validate_configuration_read(&read)
-                    .await
-                    .map_err(read_error)?;
-            }
-            Operation::Skills => {
-                self.reads
-                    .lineage(&context.caller, id)
-                    .await
-                    .map_err(read_error)?;
-            }
-            Operation::Recovery => {
-                self.reads
-                    .recovery_lineage(&context.caller, id)
-                    .await
-                    .map_err(read_error)?;
-            }
-            Operation::Attachment => {
-                self.attachments
-                    .authorize_runtime_upload(context, credential, id)
-                    .await
-                    .map_err(|error| match error {
-                        layer2_core::sandbox::agent_attachments::AttachmentError::Access(error) => {
-                            access_error(error)
-                        }
-                        _ => StatusCode::SERVICE_UNAVAILABLE.into(),
-                    })?;
-            }
             Operation::Files(capability, mutation) => {
                 let purpose = if mutation {
                     AccessPurpose::Mutation {
@@ -253,6 +189,10 @@ impl PublicAuthorization for PublicAccess {
                         _ => StatusCode::SERVICE_UNAVAILABLE.into(),
                     })?;
             }
+            non_file => {
+                self.authorize_non_file(non_file, context, credential, id)
+                    .await?
+            }
         }
         caller.current().await.map_err(PublicRefusal::from)?;
         Ok(write_target)
@@ -265,6 +205,92 @@ impl PublicAuthorization for PublicAccess {
         uri: &Uri,
     ) -> Result<crate::auth::relay::PeerBrowserClaim, StatusCode> {
         proof.peer_claim(&self.auth, method, uri).await
+    }
+}
+
+impl PublicAccess {
+    fn authorize_non_file<'a>(
+        &'a self,
+        operation: Operation,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        id: &'a AgentId,
+    ) -> std::pin::Pin<Box<impl std::future::Future<Output = Result<(), PublicRefusal>> + 'a>> {
+        // Keep unrelated operation temporaries out of the file authorization poll frame.
+        Box::pin(async move {
+            match operation {
+                Operation::Preferences | Operation::Settings => {
+                    if !context.validate_principal()
+                        || !context
+                            .caller
+                            .authorization
+                            .allows(layer2_core::Capability::UseOwnSandboxes)
+                    {
+                        return Err(StatusCode::FORBIDDEN.into());
+                    }
+                    let target = ResourceTarget::Agent {
+                        agent_id: id.clone(),
+                    };
+                    let authorized = self
+                        .access
+                        .authorize(
+                            context,
+                            credential,
+                            &target,
+                            ResourceCapability::OperateAgent,
+                            AccessPurpose::Mutation {
+                                started_at: SystemTime::now(),
+                            },
+                        )
+                        .await
+                        .map_err(access_error)?;
+                    self.access
+                        .validate_read_result(
+                            &authorized,
+                            &target,
+                            ResourceCapability::OperateAgent,
+                        )
+                        .await
+                        .map_err(access_error)?;
+                }
+                Operation::Models => {
+                    let read = self
+                        .reads
+                        .configuration_authorized(context, credential, id)
+                        .await
+                        .map_err(read_error)?;
+                    self.reads
+                        .validate_configuration_read(&read)
+                        .await
+                        .map_err(read_error)?;
+                }
+                Operation::Skills => {
+                    self.reads
+                        .lineage(&context.caller, id)
+                        .await
+                        .map_err(read_error)?;
+                }
+                Operation::Recovery => {
+                    self.reads
+                        .recovery_lineage(&context.caller, id)
+                        .await
+                        .map_err(read_error)?;
+                }
+                Operation::Attachment => {
+                    self.attachments
+                        .authorize_runtime_upload(context, credential, id)
+                        .await
+                        .map_err(|error| match error {
+                            layer2_core::sandbox::agent_attachments::AttachmentError::Access(
+                                error,
+                            ) => access_error(error),
+                            _ => StatusCode::SERVICE_UNAVAILABLE.into(),
+                        })?;
+                }
+                Operation::Files(..) => unreachable!("file authorization takes its own path"),
+            }
+            Ok(())
+        })
     }
 }
 

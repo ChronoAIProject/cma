@@ -12,7 +12,7 @@
 //!
 //! The provider reproduces the selectors' `RetainedRuntimeObservation` for
 //! the calls a retained Pause and its cancellation make; its fields are
-//! private to the B3 module. It records the thread of every provider call, so
+//! private to these tests. It records the thread of every provider call, so
 //! each witness shows where the production branch reached the provider.
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -254,7 +254,7 @@ where
 {
     let handle = setup.handle().clone();
     std::thread::Builder::new()
-        .name("parte-fixture-thread".into())
+        .name("worker-stack-fixture-thread".into())
         .stack_size(SETUP_STACK)
         .spawn(move || handle.block_on(build()))
         .unwrap()
@@ -290,7 +290,7 @@ fn scheduled_sweep(
     Box::pin(
         DiagnosticContext::background("sandbox_scheduler")
             .scope(sweep)
-            .instrument(tracing::info_span!("parte_witness", witness = label)),
+            .instrument(tracing::info_span!("worker-stack", witness = label)),
     )
 }
 
@@ -309,7 +309,7 @@ fn labelled(
         .collect();
     assert_eq!(found.len(), 1, "{label}: `{message}` {pairs:?} {found:?}");
     let marker = found.remove(0);
-    eprintln!("parte-witness marker {label}: {marker:?}");
+    eprintln!("worker-stack marker {label}: {marker:?}");
     (format!("{label}: {message}"), marker.site)
 }
 
@@ -486,9 +486,9 @@ async fn paused_readback(fixture: &PauseFixture) {
         .unwrap();
 }
 
-/// Row 7. The admitted retained Pause is claimed by the scheduler sweep,
-/// waits in Phase B for exact provider compute absence while the Sandbox
-/// keeps its runtime and bound Home, and publishes through Phase C.
+/// The scheduler sweep claims the admitted retained Pause and waits in Phase B
+/// for exact provider compute absence while the Sandbox keeps its runtime and
+/// bound Home, then publishes through Phase C.
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 fn pause_waits_for_pod_absence_and_keeps_bound_home_on_two_mib_workers() {
@@ -806,7 +806,7 @@ async fn verify_cancelled_pause(fixture: CancelFixture) {
         rollback.lease.originating_fence()
     );
     eprintln!(
-        "parte-witness {CANCEL} rollback fence={} swept fence={}",
+        "worker-stack {CANCEL} rollback fence={} swept fence={}",
         rollback.lease.op_fence, swept.lease.op_fence
     );
     assert_eq!(
@@ -846,7 +846,7 @@ async fn verify_cancelled_pause(fixture: CancelFixture) {
     database.drop().await.unwrap();
 }
 
-/// Row 5. After the in-flight Pause stops at R1 and the process restarts,
+/// After the in-flight Pause stops at R1 and the process restarts,
 /// the restarted worker's scheduler sweep claims the FencingRollback
 /// operation. The numbered dispatcher's Phase R proves the original runtime
 /// can still serve (`fence_and_confirm` Pause arm into

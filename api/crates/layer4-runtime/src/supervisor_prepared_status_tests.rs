@@ -10,6 +10,7 @@ use layer3_adapter::{
     AgentLaunch, AgentSlot, ConversationId, PreparedAgentStatusRequest, WorkspaceSource,
 };
 
+use super::agent::receipts::{DirectoryIdentity, SlotBinding};
 use super::agent::slot_v4::SlotProcess;
 use super::{AgentProcess, Supervisor};
 use crate::bridge::Bridge;
@@ -201,6 +202,66 @@ async fn prepared_agent_status_rejects_stale_bridge_after_slot_replacement() {
         conversation_id: opened.conversation_id.clone(),
         authority_fence: 5,
     };
+    assert!(matches!(
+        supervisor
+            .dispatch(RequestFrame::PreparedAgentStatus(original_req.clone()))
+            .await,
+        ResponseFrame::PreparedAgentStatus(reply) if reply.validate_for(&original_req).is_ok()
+    ));
+
+    let expected_worktree = config.home.join("workspace/.worktrees/wt-1");
+    assert_eq!(
+        std::path::Path::new(&opened.resources.worktree_path),
+        expected_worktree
+    );
+    let binding = SlotBinding::read(&config, &slot).unwrap().unwrap();
+    let other_worktree = expected_worktree.with_file_name("other-wt");
+    std::fs::create_dir(&other_worktree).unwrap();
+    let mut wrong_path = binding.clone();
+    wrong_path.resources.as_mut().unwrap().worktree_path =
+        other_worktree.to_str().unwrap().to_owned();
+    wrong_path.worktree_identity = Some(
+        DirectoryIdentity::inspect(&other_worktree)
+            .unwrap()
+            .unwrap(),
+    );
+    wrong_path.write(&config).unwrap();
+    let wrong_path_status = supervisor
+        .dispatch(RequestFrame::PreparedAgentStatus(original_req.clone()))
+        .await;
+    binding.write(&config).unwrap();
+    assert!(
+        matches!(
+            wrong_path_status,
+            ResponseFrame::Failure(ref error)
+                if error.operation == WireOperation::PreparedAgentStatus
+                    && error.code == "agent_slot_identity_changed"
+                    && !error.retryable
+        ),
+        "{wrong_path_status:?}"
+    );
+    assert!(matches!(
+        supervisor
+            .dispatch(RequestFrame::PreparedAgentStatus(original_req.clone()))
+            .await,
+        ResponseFrame::PreparedAgentStatus(reply) if reply.validate_for(&original_req).is_ok()
+    ));
+
+    let original_worktree = expected_worktree.with_file_name("original-wt-1");
+    std::fs::rename(&expected_worktree, &original_worktree).unwrap();
+    std::fs::create_dir(&expected_worktree).unwrap();
+    let wrong_worktree = supervisor
+        .dispatch(RequestFrame::PreparedAgentStatus(original_req.clone()))
+        .await;
+    std::fs::remove_dir(&expected_worktree).unwrap();
+    std::fs::rename(&original_worktree, &expected_worktree).unwrap();
+    assert!(
+        matches!(
+            wrong_worktree,
+            ResponseFrame::Failure(ref error) if error.code == "prepared_agent_slot_invalid"
+        ),
+        "{wrong_worktree:?}"
+    );
     assert!(matches!(
         supervisor
             .dispatch(RequestFrame::PreparedAgentStatus(original_req.clone()))

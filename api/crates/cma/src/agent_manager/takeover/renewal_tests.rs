@@ -38,6 +38,8 @@ struct Grants {
     parent: Sandbox,
     row: Mutex<Row>,
     admitted: Mutex<Option<OperationContext>>,
+    fail_epoch_read: bool,
+    fail_renewal: bool,
     renewals: AtomicUsize,
     renewing: AtomicBool,
     lost_at: Mutex<Option<Instant>>,
@@ -58,6 +60,8 @@ impl Grants {
                 expires_at: Instant::now(),
             }),
             admitted: Mutex::new(None),
+            fail_epoch_read: false,
+            fail_renewal: false,
             renewals: AtomicUsize::new(0),
             renewing: AtomicBool::new(false),
             lost_at: Mutex::new(None),
@@ -149,6 +153,11 @@ impl ReceiverGrantStore for Grants {
     }
 
     async fn active_receiver_epoch(&self, _: &Sandbox) -> Result<u64, SandboxStoreError> {
+        if self.fail_epoch_read {
+            return Err(SandboxStoreError::Unavailable(
+                "fixture receiver epoch read failed".into(),
+            ));
+        }
         Ok(self.row.lock().unwrap().epoch)
     }
 
@@ -167,6 +176,11 @@ impl ReceiverGrantStore for Grants {
     ) -> Result<Option<Instant>, SandboxStoreError> {
         if let CustodyRequest::Operation(_) = request {
             return self.confirm_grant(scope, request, grant).await;
+        }
+        if self.fail_renewal {
+            return Err(SandboxStoreError::Unavailable(
+                "fixture receiver renewal failed".into(),
+            ));
         }
         let renewal = self.renewals.fetch_add(1, Ordering::SeqCst) + 1;
         if self.live(grant).is_none() {
@@ -292,8 +306,7 @@ impl Harness {
                     custody
                         .renew(scope_ref, receiver, previous)
                         .await
-                        .ok()
-                        .flatten()
+                        .expect("receiver renewal store call must succeed")
                 },
             )
             .await
@@ -315,6 +328,70 @@ pub(super) fn gate_effects(port: &ReceiverGatePort) -> Vec<(u64, Instant, Instan
             GateEvent::Confirmed { .. } => None,
         })
         .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn active_custody_reads_the_established_epoch_and_refuses_lost_grant_renewal() {
+    let harness = Harness::new(Grants::new(active_parent()));
+    let first = harness.confirm("member-a").await;
+    assert_eq!(first.receiver.acknowledgement.owner.epoch, 1);
+    let established = harness.grants.row();
+
+    let confirmed = harness.confirm("member-a").await;
+    assert_eq!(
+        confirmed.receiver.acknowledgement.owner.epoch,
+        established.epoch
+    );
+    assert_eq!(harness.grants.row(), established);
+
+    harness.grants.lose();
+    let successor = harness.grants.row();
+    let events = harness.port.events().len();
+    assert!(harness
+        .custody
+        .renew(
+            &harness.scope("member-a"),
+            &confirmed,
+            confirmed.receiver.valid_until,
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(harness.grants.row(), successor);
+    assert_eq!(harness.port.events().len(), events);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_active_epoch_read_propagates_before_reservation() {
+    let harness = Harness::new(Grants {
+        fail_epoch_read: true,
+        ..Grants::new(active_parent())
+    });
+    let before = harness.grants.row();
+    let result = harness
+        .custody
+        .confirm_renewable_workspace(&harness.scope("member-a"), &harness.parent)
+        .await;
+    assert!(matches!(
+        result,
+        Err(SandboxStoreError::Unavailable(reason)) if reason == "fixture receiver epoch read failed"
+    ));
+    assert_eq!(harness.grants.row(), before);
+    assert!(harness.port.events().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "receiver renewal store call must succeed: Unavailable")]
+async fn a_failed_renewal_store_call_cannot_be_counted_as_lost_custody() {
+    let harness = Harness::new(Grants {
+        fail_renewal: true,
+        ..Grants::new(active_parent())
+    });
+    let receiver = harness.confirm("member-a").await;
+    assert_eq!(receiver.receiver.acknowledgement.owner.epoch, 1);
+
+    let reply = harness.send(&receiver, Duration::from_millis(450)).await;
+    panic!("renewal fixture swallowed the store error: {reply:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -497,8 +574,7 @@ async fn delayed_send(
                             custody
                                 .renew(scope, renewable, previous)
                                 .await
-                                .ok()
-                                .flatten()
+                                .expect("receiver renewal store call must succeed")
                         }
                     },
                 )
@@ -585,7 +661,7 @@ async fn renewal_uses_original_lease_after_delayed_initial_confirmation() {
 
 #[tokio::test(start_paused = true)]
 async fn an_unrenewed_effect_is_abandoned_at_its_first_lease() {
-    // The v2 behaviour that 8.3-2 observed: a 1 s lease and a longer clone.
+    // Without renewal, cloning takes longer than the initial one-second lease.
     let harness = Harness::new(Grants::new(active_parent()));
     let receiver = harness.confirm("member-a").await;
     let runtime = receiver.receiver.acknowledgement.owner.runtime.clone();

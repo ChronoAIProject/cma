@@ -95,9 +95,37 @@ impl ColdAllocationFault {
 async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     use crate::sandbox::credential::SandboxCredentialCustody as _;
     use layer2_core::sandbox::store::{SandboxEventStore as _, WorkspaceStore as _};
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::OnceLock;
 
+    let mint_counter = Arc::new(OnceLock::<Arc<AtomicUsize>>::new());
+    let workspace_inserts = Arc::new(Mutex::new(Vec::new()));
+    let events = {
+        let mint_counter = mint_counter.clone();
+        let workspace_inserts = workspace_inserts.clone();
+        EventHandler::callback(move |event: CommandEvent| {
+            let CommandEvent::Started(event) = event else {
+                return;
+            };
+            if event.command.get_str("insert").ok() != Some("workspaces") {
+                return;
+            }
+            let mints = mint_counter.get().expect("issuer observes Create");
+            let mut inserts = workspace_inserts.lock().unwrap();
+            for workspace in event.command.get_array("documents").unwrap() {
+                let workspace = workspace.as_document().unwrap();
+                inserts.push((
+                    workspace.get_str("_id").unwrap().to_owned(),
+                    mints.load(Ordering::SeqCst),
+                ));
+            }
+        })
+    };
     let commands = vec!["apt-get update".into(), "apt-get install -y git".into()];
-    let fixture = FencedNativeFixture::new_managed(commands).await;
+    let fixture = FencedNativeFixture::new_managed_observed(commands, Some(events)).await;
+    let issuer = fixture.managed_provider();
+    mint_counter.set(issuer.mint_counter()).unwrap();
     let provider = fixture.runtime_observations();
     provider.record_credential_requests();
     // The original two-Workspace-Profile request.
@@ -141,6 +169,11 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         .await
         .unwrap()
         .expect("custody holds the Create's credential generation");
+    assert!(
+        material.value.expose() == "plaintext-key-1",
+        "custody must contain the first key returned by the fixture issuer"
+    );
+    assert_eq!(issuer.mint_requests().len(), 1);
     let binding = active.runtime.as_ref().unwrap();
     let process = fixture
         .backend()
@@ -193,6 +226,11 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     let [(first_seq, first), (second_seq, second)] = created_workspaces.as_slice() else {
         panic!("both Workspace Profiles are published: {created_workspaces:?}");
     };
+    assert_eq!(
+        *workspace_inserts.lock().unwrap(),
+        [(first.to_string(), 1), (second.to_string(), 1)],
+        "the issuer must mint once before either Workspace insert"
+    );
     assert_eq!(first.as_str(), default_workspace.as_str());
     assert!(first_seq < second_seq);
     let activated = events
@@ -366,10 +404,44 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
         .unwrap();
     assert_eq!(expired.matched_count, 1);
 
-    // Every later step builds a fresh worker and adapter, as after a restart.
-    let installed = fixture
-        .drive(&created.id, SandboxStatus::Active, image)
-        .await;
+    let wait = fixture
+        .retry_at(&created.id)
+        .await
+        .and_then(|due| due.duration_since(SystemTime::now()).ok());
+    if let Some(wait) = wait {
+        tokio::time::sleep(wait).await;
+    }
+    let replacement_adapter = fixture.adapter(image);
+    let reconciler = crate::sandbox::reconciliation::SandboxReconciler::new(
+        fixture.store.clone(),
+        replacement_adapter.clone(),
+        Arc::new(fixture.policy()),
+        "test".into(),
+    );
+    Box::pin(reconciler.initialize(SystemTime::now()))
+        .await
+        .expect("startup reconciliation must succeed before the replacement Create sweep");
+    let restarted = fixture.worker_with_default_home_policy(image, replacement_adapter);
+    assert!(
+        restarted
+            .run_one(&created.id, SystemTime::now())
+            .await
+            .unwrap(),
+        "the first eligible replacement sweep must progress Create"
+    );
+    let installed = fixture.stored(&created.id).await;
+    assert_eq!(installed.status, SandboxStatus::Active);
+    assert_eq!(
+        fixture
+            .backend()
+            .calls
+            .snapshot()
+            .iter()
+            .filter(|call| call.as_str() == "create")
+            .count(),
+        1,
+        "the original and replacement workers must allocate only once"
+    );
     assert_eq!(installed.credential.key_generation, 1);
     assert!(installed.credential.delivered);
     let runtime = installed.runtime.as_ref().unwrap();

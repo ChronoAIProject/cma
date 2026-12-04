@@ -9,6 +9,7 @@ use crate::resource_access::{
     ResourceAccessService, ResourceCapability, ResourceTarget,
 };
 use crate::AgentId;
+use futures_util::future::BoxFuture;
 use layer3_adapter::{
     AdapterError, AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileListReceipt,
     AgentFileListRequest, AgentFileReadReceipt, AgentFileReadRequest, AgentFileWriteReceipt,
@@ -323,71 +324,77 @@ impl AgentFileService {
 
     /// Check the exact runtime operation before selecting an owning manager.
     /// This performs policy reads only; the serving handler still checks before IO.
-    pub async fn authorize_runtime_operation(
-        &self,
-        context: &CallerContext,
-        credential: Option<&str>,
-        id: &AgentId,
+    pub fn authorize_runtime_operation<'a>(
+        &'a self,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        id: &'a AgentId,
         capability: ResourceCapability,
         purpose: AccessPurpose,
         capture_write_target: bool,
-    ) -> Result<Option<FileWriteTarget>, AgentFileError> {
-        let authorized = self
-            .authorize(
-                &context.caller,
-                Some(context),
-                credential,
-                id,
-                capability,
-                purpose,
-            )
-            .await?;
-        let current = self
-            .access
-            .current_read_snapshot(
-                &authorized,
-                &ResourceTarget::Agent {
-                    agent_id: id.clone(),
-                },
-                capability,
-            )
-            .await?;
-        Ok(capture_write_target
-            .then(|| FileWriteTarget::capture(context, authorized, &current.lineage.sandbox))
-            .flatten())
+    ) -> BoxFuture<'a, Result<Option<FileWriteTarget>, AgentFileError>> {
+        // Keep the file authorization future out of the relay dispatch frame.
+        Box::pin(async move {
+            let authorized = self
+                .authorize(
+                    &context.caller,
+                    Some(context),
+                    credential,
+                    id,
+                    capability,
+                    purpose,
+                )
+                .await?;
+            let current = self
+                .access
+                .current_read_snapshot(
+                    &authorized,
+                    &ResourceTarget::Agent {
+                        agent_id: id.clone(),
+                    },
+                    capability,
+                )
+                .await?;
+            Ok(capture_write_target
+                .then(|| FileWriteTarget::capture(context, authorized, &current.lineage.sandbox))
+                .flatten())
+        })
     }
 
-    async fn authorize(
-        &self,
-        caller: &crate::Caller,
-        context: Option<&CallerContext>,
-        credential: Option<&str>,
-        id: &AgentId,
+    fn authorize<'a>(
+        &'a self,
+        caller: &'a crate::Caller,
+        context: Option<&'a CallerContext>,
+        credential: Option<&'a str>,
+        id: &'a AgentId,
         capability: ResourceCapability,
         purpose: AccessPurpose,
-    ) -> Result<AuthorizedResource, AgentFileError> {
-        let target = ResourceTarget::Agent {
-            agent_id: id.clone(),
-        };
-        let authorized = if let Some(context) = context {
-            if caller != &context.caller || !context.validate_principal() {
-                return Err(ResourceAccessError::Access(AccessError::NotFound).into());
+    ) -> BoxFuture<'a, Result<AuthorizedResource, AgentFileError>> {
+        // Keep the policy read out of the file operation poll frame.
+        Box::pin(async move {
+            let target = ResourceTarget::Agent {
+                agent_id: id.clone(),
+            };
+            let authorized = if let Some(context) = context {
+                if caller != &context.caller || !context.validate_principal() {
+                    return Err(ResourceAccessError::Access(AccessError::NotFound).into());
+                }
+                self.access
+                    .authorize(context, credential, &target, capability, purpose)
+                    .await?
+            } else {
+                self.access
+                    .authorize_personal(caller, &target, capability)
+                    .await?
+            };
+            if matches!(purpose, AccessPurpose::Mutation { .. }) {
+                // Legacy Agent operation rights never imply consent to modify the
+                // complete mounted home. Only an owner or an explicitly accepted
+                // view/write link grants that wider filesystem authority.
+                require_home_mutation(&authorized, &caller.subject)?;
             }
-            self.access
-                .authorize(context, credential, &target, capability, purpose)
-                .await?
-        } else {
-            self.access
-                .authorize_personal(caller, &target, capability)
-                .await?
-        };
-        if matches!(purpose, AccessPurpose::Mutation { .. }) {
-            // Legacy Agent operation rights never imply consent to modify the
-            // complete mounted home. Only an owner or an explicitly accepted
-            // view/write link grants that wider filesystem authority.
-            require_home_mutation(&authorized, &caller.subject)?;
-        }
-        Ok(authorized)
+            Ok(authorized)
+        })
     }
     async fn finish(
         &self,

@@ -3,9 +3,28 @@ use super::{
     home_tests::{adopted, assigned, MEMBER, VOLUME},
     *,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
+const PODS: &str = "/api/v1/namespaces/cma-test/pods";
 const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-pod";
+
+fn claim_named_member(fixture: &Fixture, claim: &NativePoolClaim, mut row: Value) -> String {
+    let (collection, _) = MEMBER.rsplit_once('/').unwrap();
+    let path = format!("{collection}/{}", claim.name);
+    let metadata = row["metadata"].as_object_mut().unwrap();
+    metadata.insert("name".into(), json!(claim.name));
+    metadata.insert("uid".into(), json!("claim-named-member"));
+    metadata.insert("resourceVersion".into(), json!("52"));
+    assert!(metadata.remove("ownerReferences").is_some());
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .insert(path.clone(), row)
+        .is_none());
+    path
+}
 
 fn plan(claim: &NativePoolClaim) -> NativePoolCleanup {
     NativePoolCleanup {
@@ -62,6 +81,33 @@ async fn unadmitted_cleanup_records_member_before_delete_and_waits_for_orphan_po
     fixture.client.cleanup(&restored).await.unwrap();
     assert!(!fixture.state.lock().unwrap().rows.contains_key(VOLUME));
     fixture.client.cleanup(&restored).await.unwrap();
+}
+
+#[tokio::test]
+async fn cleanup_refuses_claim_named_member_without_an_owner_reference() {
+    let fixture = Fixture::new().await;
+    let mut claim = assigned(&fixture).await;
+    fixture.edit("sandboxclaims", &claim.name, |row| {
+        row["status"] = json!({});
+    });
+    claim.sandbox_name = None;
+    let member = fixture.state.lock().unwrap().rows[MEMBER].clone();
+    assert!(fixture.state.lock().unwrap().rows.remove(MEMBER).is_some());
+    let member_path = claim_named_member(&fixture, &claim, member);
+    let before = fixture.state.lock().unwrap().calls.len();
+    let initial = plan(&claim);
+    assert!(matches!(
+        fixture.client.cleanup(&initial).await,
+        Err(crate::AdapterError::Rejected(message)) if message == "native cleanup member has another owner"
+    ));
+    {
+        let mut state = fixture.state.lock().unwrap();
+        assert!(state.calls[before..]
+            .iter()
+            .all(|(call, _)| call.starts_with("GET ")));
+        assert!(state.rows.remove(&member_path).is_some());
+    }
+    fixture.client.cleanup(&initial).await.unwrap();
 }
 
 #[tokio::test]
@@ -205,6 +251,7 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
     spec.home.template_name.clear();
     spec.home.template_generation.clear();
     let claim = super::home_tests::assigned_spec(&fixture, &spec).await;
+    let member = fixture.state.lock().unwrap().rows[MEMBER].clone();
     pod(&fixture, "warm-member", "member-uid");
     let config = super::super::tests::config();
     let provider =
@@ -260,6 +307,44 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
         })),
     };
     let before = fixture.state.lock().unwrap().calls.len();
+    let claim_path = format!("{}/sandboxclaims/{}", super::fixture::prefix(), claim.name);
+    let claim_read = fixture.gate(format!("GET {claim_path}"), None);
+    let lose_custody = async {
+        claim_read.entered.notified().await;
+        journal.closed.store(false, SeqCst);
+        claim_read.release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        tokio::join!(
+            provider.finalize_create_allocation(&rollback, &journal),
+            lose_custody
+        )
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        result,
+        Err(crate::AdapterError::Unavailable(message))
+            if message == "Create rollback Claim custody changed"
+    ));
+    journal.closed.store(true, SeqCst);
+
+    journal.refuse_claim_checkpoint.store(true, SeqCst);
+    assert!(matches!(
+        provider.finalize_create_allocation(&rollback, &journal).await,
+        Err(crate::AdapterError::Unavailable(message))
+            if message == "Create rollback Claim custody changed"
+    ));
+    assert!(journal
+        .claim
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .claim_cleanup
+        .is_none());
+    journal.refuse_claim_checkpoint.store(false, SeqCst);
+
     assert!(provider
         .finalize_create_allocation(&rollback, &journal)
         .await
@@ -283,11 +368,47 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
         .iter()
         .all(|(call, _)| call.starts_with("GET ")));
     fixture.lost("DELETE", "sandboxclaims");
-    assert!(provider
-        .finalize_create_allocation(&rollback, &journal)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(matches!(
+        provider.finalize_create_allocation(&rollback, &journal).await,
+        Err(crate::AdapterError::Unavailable(message))
+            if message == "Kubernetes Sandbox operation failed"
+    ));
+
+    // The finalizer captured its checkpoint. Change custody while it reads
+    // the original member, before the guarded DELETE.
+    let member_read = fixture.gate(format!("GET {MEMBER}"), None);
+    let finalizing = provider.finalize_create_allocation(&rollback, &journal);
+    let replace_custody = async {
+        member_read.entered.notified().await;
+        journal.closed.store(false, SeqCst);
+        member_read.release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        tokio::join!(finalizing, replace_custody)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        result,
+        Err(crate::AdapterError::Unavailable(message))
+            if message == "Create rollback Claim custody changed"
+    ));
+    assert!(fixture.state.lock().unwrap().rows.contains_key(MEMBER));
+    journal.closed.store(true, SeqCst);
+
+    fixture.state.lock().unwrap().read_replies.push_back((
+        "/api/v1/namespaces/cma-test/pods".into(),
+        500,
+        json!({"apiVersion": "v1", "kind": "Status", "status": "Failure", "code": 500,
+            "reason": "InternalError", "message": "synthetic Pod inventory failure"}),
+    ));
+    assert!(matches!(
+        provider.finalize_create_allocation(&rollback, &journal).await,
+        Err(crate::AdapterError::Unavailable(message))
+            if message == "Kubernetes Sandbox operation failed"
+    ));
+    assert!(fixture.state.lock().unwrap().read_replies.is_empty());
+    // Once the Pod read succeeds, the observed orphan is ordinary pending.
     assert!(provider
         .finalize_create_allocation(&rollback, &journal)
         .await
@@ -299,6 +420,32 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
         assert!(state.rows.contains_key(VOLUME));
         assert!(state.rows.remove(POD).is_some());
     }
+    // The first empty Pod inventory is ready. Add an unowned same-name member
+    // before the final controller inventory, after cleanup has checked its plan.
+    let pod_list = fixture.gate(format!("GET {PODS}"), None);
+    let appear = async {
+        pod_list.entered.notified().await;
+        let path = claim_named_member(&fixture, &claim, member);
+        pod_list.release.notify_one();
+        path
+    };
+    let (result, member_path) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        tokio::join!(
+            provider.finalize_create_allocation(&rollback, &journal),
+            appear
+        )
+    })
+    .await
+    .unwrap();
+    assert!(result.unwrap().is_none());
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .remove(&member_path)
+        .is_some());
+
     let proof = provider
         .finalize_create_allocation(&rollback, &journal)
         .await

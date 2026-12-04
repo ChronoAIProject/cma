@@ -130,7 +130,7 @@ impl layer3_adapter::SandboxAdapter for CredentialDeliveryAdapter {
         assert_eq!(handle.0, "credential-test-runtime");
         // The runtime admits a Sandbox-owned rotation only from the owner it
         // acknowledged, which the transport presents as its ownership header.
-        let owner = layer3_adapter::hosted::presented_sandbox_owner(handle, runtime)
+        let owner = layer3_adapter::hosted::matching_sandbox_owner(handle, runtime)?
             .expect("an active rotation presents its acknowledged Sandbox owner");
         assert_eq!(
             (owner.instance_id.as_str(), owner.epoch),
@@ -144,19 +144,8 @@ impl layer3_adapter::SandboxAdapter for CredentialDeliveryAdapter {
             .await
             .unwrap()
             .unwrap();
-        let generation = row
-            .get_document("record")
-            .unwrap()
-            .get_document("credential")
-            .unwrap()
-            .get_document("pending")
-            .unwrap()
-            .get_i64("generation")
-            .unwrap();
-        assert_eq!(
-            request.request.credential.custody_generation,
-            u64::try_from(generation).ok()
-        );
+        let generation =
+            assert_custody_generation(request.request.credential.custody_generation, &row);
         let grant = row.get_document("credential_maintenance").unwrap();
         assert_eq!(grant.get_str("member").unwrap(), "fixture-member");
         assert_eq!(grant.get_i64("owner_epoch").unwrap(), 2);
@@ -177,4 +166,33 @@ impl layer3_adapter::SandboxAdapter for CredentialDeliveryAdapter {
             },
         ))
     }
+}
+
+fn assert_custody_generation(requested: Option<u64>, row: &bson::Document) -> u64 {
+    let generation = row
+        .get_document("record")
+        .unwrap()
+        .get_document("credential")
+        .unwrap()
+        .get_document("pending")
+        .unwrap()
+        .get_i64("generation")
+        .unwrap();
+    let expected =
+        u64::try_from(generation).expect("persisted custody generation must be nonnegative");
+    assert_eq!(requested, Some(expected));
+    expected
+}
+
+#[test]
+fn custody_generation_matches_the_persisted_credential() {
+    let row = doc! {"record": {"credential": {"pending": {"generation": 2_i64}}}};
+    assert_eq!(assert_custody_generation(Some(2), &row), 2);
+}
+
+#[test]
+#[should_panic(expected = "persisted custody generation must be nonnegative")]
+fn absent_custody_does_not_match_a_negative_generation() {
+    let row = doc! {"record": {"credential": {"pending": {"generation": -1_i64}}}};
+    assert_custody_generation(None, &row);
 }

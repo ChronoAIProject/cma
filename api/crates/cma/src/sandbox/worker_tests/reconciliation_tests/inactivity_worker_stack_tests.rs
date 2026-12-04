@@ -1,4 +1,4 @@
-//! Part E production witness on Tokio workers with a requested stack of 2 MiB
+//! Production inactivity test on Tokio workers with a requested stack of 2 MiB
 //! for `continuous_reconciliation_uses_live_inactivity_policy`. The selector's
 //! fixture provisions the Sandbox Active with a Ready Agent and writes the
 //! live platform policy on a joined large-stack thread against the setup
@@ -29,7 +29,7 @@ const DECISION: &str = "automatic sandbox pause decision";
 /// production batch body is spawned onto the measured workers.
 fn on_fixture_thread(body: fn()) {
     std::thread::Builder::new()
-        .name("parte-fixture-thread".into())
+        .name("worker-stack-fixture-thread".into())
         .stack_size(FIXTURE_STACK)
         .spawn(body)
         .unwrap()
@@ -111,7 +111,7 @@ fn sweep(
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 fn live_inactivity_policy_admits_pause_on_two_mib_reconciliation_workers() {
-    record_environment("e-inactivity");
+    record_environment("sandbox-inactivity");
     on_fixture_thread(inactivity_witness);
 }
 
@@ -173,11 +173,11 @@ fn inactivity_witness() {
     let id = active.id.to_string();
     let at = now + Duration::from_secs(800);
 
-    let (first, entry) = sweep(&workers, "e-inactivity-900", reconciler.clone(), at);
+    let (first, entry) = sweep(&workers, "sandbox-inactivity-900", reconciler.clone(), at);
     assert_eq!(first.unwrap(), Some(true));
     let mut sites = vec![entry];
     sites.extend(capture.sites(
-        "e-inactivity-900",
+        "sandbox-inactivity-900",
         DECISION,
         &[
             ("sandbox_id", id.as_str()),
@@ -207,11 +207,11 @@ fn inactivity_witness() {
         );
     });
 
-    let (second, entry) = sweep(&workers, "e-inactivity-600", reconciler, at);
+    let (second, entry) = sweep(&workers, "sandbox-inactivity-600", reconciler, at);
     assert_eq!(second.unwrap(), Some(true));
     sites.push(entry);
     sites.extend(capture.sites(
-        "e-inactivity-600",
+        "sandbox-inactivity-600",
         DECISION,
         &[
             ("sandbox_id", id.as_str()),
@@ -233,7 +233,7 @@ fn inactivity_witness() {
             .expect("the persisted Pause admission");
         assert_eq!(pause.op_kind, MajorOpKind::PauseSandbox);
         eprintln!(
-            "parte-witness e-inactivity admitted sandbox={} operation={} revision={}",
+            "worker-stack sandbox-inactivity admitted sandbox={} operation={} revision={}",
             pausing.id, pause.op_id, pausing.revision
         );
         fixture.finish().await;

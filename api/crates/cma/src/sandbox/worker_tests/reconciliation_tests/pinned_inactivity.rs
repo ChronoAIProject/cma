@@ -1,4 +1,4 @@
-//! Row 60's live inactivity sweeps over a cold Create whose Ready Workspace
+//! Inactivity sweeps after a cold Create whose Ready Workspace
 //! pins one exact Agent Profile revision. No profile reconciler is composed,
 //! so a removed slot stays missing through Pause admission.
 use super::*;
@@ -117,8 +117,8 @@ async fn history_rows(
     (rows.pop().unwrap(), log)
 }
 
-/// One arm: the same quiet manual Agent, recorded activity, live threshold
-/// change and sweeps as row 60. Only the pinned slot differs.
+/// Both cases share a quiet manual Agent, recorded activity, a live threshold
+/// change and the same sweeps. Only the pinned slot differs.
 pub(super) async fn exercise_pinned_roster_inactivity(complete: bool) {
     use crate::sandbox::worker_tests::native_suspension_tests::runtime_image;
     use layer2_core::sandbox::store::{

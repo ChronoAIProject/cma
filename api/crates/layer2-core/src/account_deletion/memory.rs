@@ -11,6 +11,9 @@ struct State {
     records: BTreeMap<AccountDeletionId, AccountDeletion>,
     keys: BTreeMap<(String, String), AccountDeletionId>,
     events: BTreeMap<AccountDeletionId, Vec<ErasureEvent>>,
+    checkpoints: BTreeMap<AccountDeletionId, (u64, ErasureCheckpoint)>,
+    #[cfg(test)]
+    commit_now: Option<String>,
 }
 #[async_trait]
 impl AccountDeletionStore for MemoryAccountDeletionStore {
@@ -145,6 +148,7 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
         events: Vec<ErasureEvent>,
         expected_revision: u64,
         expected_lease_token: Option<&str>,
+        checkpoint: Option<ErasureCheckpoint>,
     ) -> Result<(), AccountDeletionError> {
         let mut state = self
             .0
@@ -163,15 +167,29 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
         if old.work.lease.as_ref().map(|lease| lease.token.as_str()) != expected_lease_token {
             return Err(AccountDeletionError::StaleFence);
         }
-        if deletion.work.lease.as_ref().is_some_and(|lease| {
-            Some(lease.token.as_str()) != expected_lease_token
+        if let Some(lease) = &old.work.lease {
+            #[cfg(test)]
+            let now = state.commit_now.clone().unwrap_or_else(crate::now_rfc3339);
+            #[cfg(not(test))]
+            let now = crate::now_rfc3339();
+            let now = crate::seconds_from_rfc3339(&now).ok_or(AccountDeletionError::Invalid)?;
+            let expires_at = crate::seconds_from_rfc3339(&lease.expires_at)
+                .ok_or(AccountDeletionError::Invalid)?;
+            if old.status != AccountDeletionStatus::Running || expires_at <= now {
+                return Err(AccountDeletionError::StaleFence);
+            }
+        }
+        if let Some(lease) = &deletion.work.lease {
+            if Some(lease.token.as_str()) != expected_lease_token
                 || old
                     .work
                     .lease
                     .as_ref()
                     .is_none_or(|old| old.fence != lease.fence)
-        }) {
-            return Err(AccountDeletionError::StaleFence);
+            {
+                return Err(AccountDeletionError::StaleFence);
+            }
+            crate::seconds_from_rfc3339(&lease.expires_at).ok_or(AccountDeletionError::Invalid)?;
         }
         if old.event_seq.checked_add(events.len() as u64) != Some(deletion.event_seq)
             || events.iter().enumerate().any(|(index, event)| {
@@ -180,13 +198,62 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
         {
             return Err(AccountDeletionError::Invalid);
         }
+        if deletion.status == AccountDeletionStatus::Completed {
+            let evidence = checkpoint.as_ref().ok_or(AccountDeletionError::Invalid)?;
+            let committed_at = deletion
+                .completed_at
+                .as_deref()
+                .ok_or(AccountDeletionError::Invalid)?;
+            evidence.validate_completion(deletion.id.as_str(), committed_at)?;
+        }
         state
             .events
             .entry(deletion.id.clone())
             .or_default()
             .extend(events);
+        if let Some(checkpoint) = checkpoint {
+            state
+                .checkpoints
+                .insert(deletion.id.clone(), (deletion.revision, checkpoint));
+        }
         state.records.insert(deletion.id.clone(), deletion);
         Ok(())
+    }
+
+    async fn committed(
+        &self,
+        intended: &AccountDeletion,
+        checkpoint: Option<&ErasureCheckpoint>,
+    ) -> Result<bool, AccountDeletionError> {
+        let state = self
+            .0
+            .lock()
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
+        if intended.status == AccountDeletionStatus::Completed {
+            let expected = checkpoint.ok_or(AccountDeletionError::Invalid)?;
+            let committed_at = intended
+                .completed_at
+                .as_deref()
+                .ok_or(AccountDeletionError::Invalid)?;
+            expected.validate_completion(intended.id.as_str(), committed_at)?;
+            if state.records.get(&intended.id) != Some(intended) {
+                return Ok(false);
+            }
+            let Some((revision, saved)) = state.checkpoints.get(&intended.id) else {
+                return Ok(false);
+            };
+            saved.validate_completion(intended.id.as_str(), committed_at)?;
+            return Ok(*revision == intended.revision && saved == expected);
+        }
+        Ok(state.records.get(&intended.id) == Some(intended)
+            && checkpoint.is_none_or(|checkpoint| {
+                state
+                    .checkpoints
+                    .get(&intended.id)
+                    .is_some_and(|(revision, saved)| {
+                        *revision == intended.revision && saved == checkpoint
+                    })
+            }))
     }
 }
 

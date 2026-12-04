@@ -142,6 +142,30 @@ impl ParentPlacement for MemoryOwnershipStore {
     }
 }
 
+impl MemoryOwnershipStore {
+    fn write_heartbeat(
+        &self,
+        id: &str,
+        draining: bool,
+        until: Option<tokio::time::Instant>,
+    ) -> Result<Membership, HeartbeatError> {
+        self.accessible()?;
+        let mut state = self.state.lock().unwrap();
+        if until.is_some_and(|until| tokio::time::Instant::now() >= until) {
+            return Err(HeartbeatError::Deadline);
+        }
+        let member = state.members.get_mut(id).ok_or(OwnershipError::Stale)?;
+        if !member.is_live(self.now()) || (member.draining && !draining) {
+            return Err(OwnershipError::Stale.into());
+        }
+        member.expires_at_ms = self.now() + DEFAULT_LEASE_MS as i64;
+        member.draining = draining;
+        let snapshot = self.snapshot(&state);
+        snapshot.require_compatible()?;
+        Ok(snapshot)
+    }
+}
+
 #[async_trait::async_trait]
 impl OwnershipStore for MemoryOwnershipStore {
     fn receiver_diagnostics_enabled(&self) -> bool {
@@ -164,17 +188,16 @@ impl OwnershipStore for MemoryOwnershipStore {
     }
 
     async fn heartbeat(&self, id: &str, draining: bool) -> Result<Membership, OwnershipError> {
-        self.accessible()?;
-        let mut state = self.state.lock().unwrap();
-        let member = state.members.get_mut(id).ok_or(OwnershipError::Stale)?;
-        if !member.is_live(self.now()) || (member.draining && !draining) {
-            return Err(OwnershipError::Stale);
-        }
-        member.expires_at_ms = self.now() + DEFAULT_LEASE_MS as i64;
-        member.draining = draining;
-        let snapshot = self.snapshot(&state);
-        snapshot.require_compatible()?;
-        Ok(snapshot)
+        self.write_heartbeat(id, draining, None)
+            .map_err(HeartbeatError::into_ownership_error)
+    }
+
+    async fn heartbeat_until(
+        &self,
+        id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError> {
+        self.write_heartbeat(id, false, Some(until))
     }
 
     async fn membership(&self) -> Result<Membership, OwnershipError> {

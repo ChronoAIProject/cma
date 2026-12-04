@@ -72,17 +72,20 @@ impl ResourceAccessService {
         }
     }
 
-    pub(super) async fn read_snapshot(
-        &self,
-        target: &ResourceTarget,
-    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
-        if self.observation_snapshot {
-            self.store
-                .resource_access_observation_snapshot(target)
-                .await
-        } else {
-            self.store.resource_access_snapshot(target).await
-        }
+    pub(super) fn read_snapshot<'a>(
+        &'a self,
+        target: &'a ResourceTarget,
+    ) -> BoxFuture<'a, Result<ResourceAccessSnapshot, ResourceAccessStoreError>> {
+        // Keep the snapshot read out of its callers' poll frames.
+        Box::pin(async move {
+            if self.observation_snapshot {
+                self.store
+                    .resource_access_observation_snapshot(target)
+                    .await
+            } else {
+                self.store.resource_access_snapshot(target).await
+            }
+        })
     }
 
     /// Read current stores and obtain new evidence for all relevant organizations.

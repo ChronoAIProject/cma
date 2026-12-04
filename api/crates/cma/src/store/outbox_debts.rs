@@ -123,8 +123,8 @@ pub(crate) struct OwnerSlotReleaseOrigin {
     pub op_fence: u64,
 }
 
-/// Stored by B5 on the Sandbox as `retirement_no_effect_proofs` in its seal
-/// transaction after inventory proves a group has no owned targets.
+/// The Sandbox retirement seal transaction stores this proof after inventory
+/// finds that the group has no owned targets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RetirementNoEffectProof {
@@ -268,7 +268,8 @@ pub(crate) enum AttemptResult {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum AttemptError {
     Unavailable,
     ReauthorizationRequired,
@@ -483,6 +484,7 @@ use fields::{
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use row_state::{HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality};
+pub(super) use stored_identity::verify_stored_identity;
 pub(super) use worker::decode_migrated_credential;
 
 mod credential_authority;

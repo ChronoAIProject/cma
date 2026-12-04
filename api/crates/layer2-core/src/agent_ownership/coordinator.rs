@@ -262,7 +262,10 @@ impl OwnershipCoordinator {
                 super::MaintenanceStep::RetryAt(_) | super::MaintenanceStep::Draining => Vec::new(),
             });
         }
-        self.maintain_legacy().await
+        match self.maintain_legacy_confirmed().await? {
+            Some(hints) => Ok(hints),
+            None => Ok(Vec::new()),
+        }
     }
 
     async fn maintain_inner(&self) -> Result<Option<Vec<Arc<Authority>>>, OwnershipError> {

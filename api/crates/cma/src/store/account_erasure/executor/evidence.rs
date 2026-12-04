@@ -1,30 +1,25 @@
-//! F17 completion evidence. The completed receipt's transaction commits one
+//! Account erasure completion evidence. The completed receipt's transaction commits one
 //! identity-free row per receipt; only after that commit is the row claimed
 //! and published as the checker's line. A replayed publication of the same
 //! row prints an identical line, never a conflicting one.
 use super::super::DrainReceipt;
 use super::checkpoint::Checkpoint;
 use super::*;
-use crate::store::account_deletions::DRAIN_EVIDENCE;
-use futures_util::TryStreamExt;
-use layer2_core::account_deletion::AccountDeletionId;
-use mongodb::bson::{doc, Document};
+use crate::store::account_deletions::{
+    completion_sha256, read_record, COMPLETION_SHA256, DRAIN_EVIDENCE, RECORDS,
+};
+use futures_util::{TryStream, TryStreamExt};
+use layer2_core::account_deletion::{
+    AccountDeletionId, AccountDeletionStatus, ErasureCompletionEvidence as Evidence,
+};
+use mongodb::{
+    bson::{doc, Document},
+    options::{ReadConcern, WriteConcern},
+};
 use sha2::{Digest as _, Sha256};
 
 /// A publication claim older than this is presumed lost and claimed again.
 const CLAIM_TIMEOUT_MS: i64 = 60_000;
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Evidence {
-    receipt_id: String,
-    sandbox_ids_sha256: String,
-    started_at_ms: i64,
-    deadline_at_ms: i64,
-    deadline_reached_at_ms: i64,
-    qualified_minimum_ms: i64,
-    fence_recheck_new_rows: u64,
-}
-
 /// The completion checkpoint: the drain that governed the receipt and the
 /// digest of its pre-erasure Sandbox set, with no resource identity.
 pub(super) fn completion(
@@ -58,26 +53,34 @@ pub(super) async fn publish(db: &Database, id: &AccountDeletionId) {
 
 /// Publish every committed evidence row a crash or failure left unpublished.
 pub(crate) async fn publish_unpublished(db: &Database) {
-    let ids: Vec<String> = match db
+    let result = match db
         .collection::<Document>(DRAIN_EVIDENCE)
         .find(doc! {"published": false})
         .projection(doc! {"_id": 1})
         .await
     {
-        Ok(cursor) => cursor
-            .try_collect::<Vec<_>>()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|row| row.get_str("_id").ok().map(str::to_owned))
-            .collect(),
-        Err(_) => return,
+        Ok(cursor) => publish_rows(db, cursor).await,
+        Err(error) => Err(error),
     };
-    for id in ids {
-        if let Err(error) = claim_and_emit(db, &id).await {
+    if let Err(error) = result {
+        tracing::warn!(parent: None, %error, "account erasure evidence publication sweep failed");
+    }
+}
+
+async fn publish_rows(
+    db: &Database,
+    mut rows: impl TryStream<Ok = Document, Error = mongodb::error::Error> + Unpin,
+) -> Result<(), mongodb::error::Error> {
+    while let Some(row) = rows.try_next().await? {
+        let Ok(id) = row.get_str("_id") else {
+            tracing::warn!(parent: None, "account erasure evidence row has an invalid ID");
+            continue;
+        };
+        if let Err(error) = claim_and_emit(db, id).await {
             tracing::warn!(parent: None, %error, "account erasure evidence publication deferred");
         }
     }
+    Ok(())
 }
 
 /// Retry publication every `interval` until `shutdown`, so an abandoned claim
@@ -126,6 +129,64 @@ async fn claim_and_emit(db: &Database, id: &str) -> Result<(), mongodb::error::E
         tracing::warn!(parent: None, receipt_id = id, "account erasure evidence is unreadable");
         return Ok(());
     };
+    if !evidence.valid_for(id, committed_at) {
+        tracing::warn!(
+            parent: None,
+            receipt_id = id,
+            "account erasure evidence violates the committed drain contract"
+        );
+        return Ok(());
+    }
+    let proof = completion_sha256(id, committed_at, body);
+    let legacy = !row.contains_key(COMPLETION_SHA256);
+    if !legacy
+        && !row
+            .get_str(COMPLETION_SHA256)
+            .is_ok_and(|stored| stored == proof)
+    {
+        tracing::warn!(parent: None, receipt_id = id, "account erasure evidence proof is invalid");
+        return Ok(());
+    }
+    let receipt = db
+        .collection::<Document>(RECORDS)
+        .find_one(doc! {"_id": id})
+        .read_concern(ReadConcern::majority())
+        .await?;
+    let verified = match receipt {
+        Some(row) => {
+            matches!(row.get_str("status"), Ok("completed"))
+                && read_record(row).is_ok_and(|receipt| {
+                    receipt.status == AccountDeletionStatus::Completed
+                        && receipt.completed_at.as_deref() == Some(committed_at)
+                })
+        }
+        None => !legacy,
+    };
+    if !verified {
+        tracing::warn!(
+            parent: None,
+            receipt_id = id,
+            "account erasure evidence completion timestamp is unverified"
+        );
+        return Ok(());
+    }
+    let mut exact_claim = doc! {
+        "_id": id, "claim.token": &token, "published": false,
+        "evidence": body, "committed_at": committed_at,
+    };
+    if legacy {
+        // Upgrade a pending row while its authoritative receipt is still available.
+        let mut unproved_claim = exact_claim.clone();
+        unproved_claim.insert(COMPLETION_SHA256, doc! {"$exists": false});
+        let saved = rows
+            .update_one(unproved_claim, doc! {"$set": {COMPLETION_SHA256: &proof}})
+            .write_concern(WriteConcern::majority())
+            .await?;
+        if saved.matched_count != 1 {
+            return Ok(());
+        }
+    }
+    exact_claim.insert(COMPLETION_SHA256, proof);
     tracing::info!(
         target: "account_erasure",
         parent: None,
@@ -139,10 +200,11 @@ async fn claim_and_emit(db: &Database, id: &str) -> Result<(), mongodb::error::E
         committed_at = %committed_at,
         "account_erasure_transaction_drain_committed"
     );
-    rows.update_one(
-        doc! {"_id": id, "claim.token": &token},
-        doc! {"$set": {"published": true}},
-    )
-    .await?;
+    rows.update_one(exact_claim, doc! {"$set": {"published": true}})
+        .await?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "evidence_tests.rs"]
+pub(super) mod tests;

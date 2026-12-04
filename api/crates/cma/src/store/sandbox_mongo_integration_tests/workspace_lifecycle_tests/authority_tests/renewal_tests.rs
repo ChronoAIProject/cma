@@ -4,6 +4,8 @@ use super::floor_tests::{
 };
 use super::*;
 
+mod numbered_sandbox;
+
 #[derive(Clone)]
 enum Claim {
     Sandbox(Box<Sandbox>),
@@ -127,8 +129,8 @@ async fn independent_renewals_preserve_identity_revision_and_monotonic_expiry() 
             .is_none());
         assert_eq!(kind.row(&first).await, before);
         if matches!(kind, Kind::Workspace) {
-            // e1c349dc18 and 3a836ac9f0 require the retained numbered
-            // identity. d578c45416 bounds both renewals by the 5 s lease.
+            // Retained Workspace work keeps its numbered identity and
+            // both renewals are bounded by the five-second lease.
             let lease = numbered_workspace_lease(&before, server_before, server_after);
             assert_eq!(lease.owner_member, "original");
             assert_eq!(lease.op_fence, 1);
@@ -382,45 +384,46 @@ async fn store_clock_receipt_bounds_local_authority_for_both_worker_kinds() {
         }
         .unwrap()
         .unwrap();
-        let elapsed = started.elapsed();
-        let server_after = clock.server_time_ms().await.unwrap();
-        let renewed = kind.row(&first).await;
         match kind {
             Kind::Sandbox => {
                 assert!(grant.valid_for > Duration::from_secs(13));
                 assert!(grant.valid_for <= Duration::from_secs(15));
             }
             Kind::Workspace => {
-                // d578c45416 measures the numbered lease at Mongo's write;
-                // the ordinary projection rounds down to whole seconds.
-                let lease = numbered_workspace_lease(&renewed, server_before, server_after);
                 assert!(grant.valid_for > Duration::from_secs(4));
                 assert!(grant.valid_for <= Duration::from_secs(5));
-                assert_eq!(grant.expires_at, numbered_expiry(&lease));
-                let expiry_ms = mongodb::bson::DateTime::parse_rfc3339_str(&grant.expires_at)
-                    .unwrap()
-                    .timestamp_millis();
-                assert_eq!(
-                    grant.valid_for,
-                    Duration::from_millis((expiry_ms - (lease.lease_until_ms - 5_000)) as u64)
-                );
-                let mut expected = before.clone();
-                expected.insert("work_lease_expires_at", &grant.expires_at);
-                let operation = expected.get_document_mut("op_lease").unwrap();
-                assert!(lease.lease_until_ms >= operation.get_i64("lease_until_ms").unwrap());
-                operation.insert("lease_until_ms", lease.lease_until_ms);
-                expected
-                    .get_document_mut("record")
-                    .unwrap()
-                    .get_document_mut("work")
-                    .unwrap()
-                    .get_document_mut("lease")
-                    .unwrap()
-                    .insert("expires_at", &grant.expires_at);
-                assert_eq!(renewed, expected);
             }
         }
-        assert!(elapsed < grant.valid_for);
+        assert!(started.elapsed() < grant.valid_for);
+        let server_after = clock.server_time_ms().await.unwrap();
+        let renewed = kind.row(&first).await;
+        if matches!(kind, Kind::Workspace) {
+            // Mongo measures the numbered lease at the write.
+            // The ordinary projection rounds down to whole seconds.
+            let lease = numbered_workspace_lease(&renewed, server_before, server_after);
+            assert_eq!(grant.expires_at, numbered_expiry(&lease));
+            let expiry_ms = mongodb::bson::DateTime::parse_rfc3339_str(&grant.expires_at)
+                .unwrap()
+                .timestamp_millis();
+            assert_eq!(
+                grant.valid_for,
+                Duration::from_millis((expiry_ms - (lease.lease_until_ms - 5_000)) as u64)
+            );
+            let mut expected = before.clone();
+            expected.insert("work_lease_expires_at", &grant.expires_at);
+            let operation = expected.get_document_mut("op_lease").unwrap();
+            assert!(lease.lease_until_ms >= operation.get_i64("lease_until_ms").unwrap());
+            operation.insert("lease_until_ms", lease.lease_until_ms);
+            expected
+                .get_document_mut("record")
+                .unwrap()
+                .get_document_mut("work")
+                .unwrap()
+                .get_document_mut("lease")
+                .unwrap()
+                .insert("expires_at", &grant.expires_at);
+            assert_eq!(renewed, expected);
+        }
         assert_eq!(
             renewed.get_str("work_lease_expires_at").unwrap(),
             grant.expires_at

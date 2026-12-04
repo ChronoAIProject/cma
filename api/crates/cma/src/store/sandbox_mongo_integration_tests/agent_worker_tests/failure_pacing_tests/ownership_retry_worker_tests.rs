@@ -17,10 +17,14 @@ use runtime_fixture::{Backend, Home, Runtime, HANDLE};
 mod failed_inspection_takeover_tests;
 #[path = "legacy_receiver_handoff_tests.rs"]
 mod legacy_receiver_handoff;
+#[path = "retained_inspection_binding_tests.rs"]
+mod retained_inspection_binding_tests;
 #[path = "retained_park_completion_tests.rs"]
 mod retained_park_completion_tests;
 #[path = "retained_park_regression_tests.rs"]
 mod retained_park_regression_tests;
+#[path = "retained_retirement_poison_tests.rs"]
+mod retained_retirement_poison_tests;
 
 /// Agent Manager polls its workers on Tokio's default 2 MiB worker stacks. These tests poll
 /// every production worker call there; the test-owned thread only orchestrates fixtures.

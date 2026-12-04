@@ -22,13 +22,27 @@ use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::oneshot;
 
+tokio::task_local! {
+    pub(super) static RUNNING_OVERRIDE: Arc<Mutex<std::collections::HashSet<ObjectId>>>;
+}
+
 /// A change set through the fixture's own client on its Sandbox in the next
 /// reservation-to-start interval there.
 type Replacement = (Collection<Document>, Document);
 static REPLACEMENTS: LazyLock<Mutex<HashMap<String, Replacement>>> = LazyLock::new(Mutex::default);
+static REPLAY_REPLACEMENTS: LazyLock<Mutex<HashMap<String, Replacement>>> =
+    LazyLock::new(Mutex::default);
 
 pub(super) async fn interval(ctx: &OperationContext) {
-    let planted = REPLACEMENTS.lock().unwrap().remove(ctx.sandbox_id.as_str());
+    replace(ctx, &REPLACEMENTS).await;
+}
+
+pub(super) async fn before_settled_replay(ctx: &OperationContext) {
+    replace(ctx, &REPLAY_REPLACEMENTS).await;
+}
+
+async fn replace(ctx: &OperationContext, replacements: &Mutex<HashMap<String, Replacement>>) {
+    let planted = replacements.lock().unwrap().remove(ctx.sandbox_id.as_str());
     if let Some((sandboxes, change)) = planted {
         let replaced = sandboxes
             .update_one(doc! {"_id": ctx.sandbox_id.as_str()}, doc! {"$set": change})
@@ -478,3 +492,6 @@ async fn a_settled_create_replays_by_reads_alone_after_its_deadline() {
     eprintln!("settled replay after the deadline: Replayed, then Superseded; reads only");
     fixture.database.drop().await.unwrap();
 }
+
+#[path = "publication_readback_tests.rs"]
+mod readback;

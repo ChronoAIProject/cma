@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_ownership::{
-    test_support::MemoryOwnershipStore, Membership, RenewalBatch, PROTOCOL_VERSION,
+    test_support::MemoryOwnershipStore, HeartbeatError, Membership, RenewalBatch, PROTOCOL_VERSION,
 };
 use std::sync::Mutex as StdMutex;
 use tokio::sync::Notify;
@@ -57,12 +57,13 @@ impl Drop for Active<'_> {
     }
 }
 
-#[async_trait::async_trait]
-impl OwnershipStore for Store {
-    async fn register(&self, member: Member) -> Result<Membership, OwnershipError> {
-        self.inner.register(member).await
-    }
-    async fn heartbeat(&self, id: &str, draining: bool) -> Result<Membership, OwnershipError> {
+impl Store {
+    async fn observed_heartbeat(
+        &self,
+        id: &str,
+        draining: bool,
+        until: Option<tokio::time::Instant>,
+    ) -> Result<Membership, HeartbeatError> {
         self.heartbeat_starts.lock().unwrap().push(Instant::now());
         if self.batch_supported.load(Ordering::SeqCst) {
             self.batch_events
@@ -72,22 +73,21 @@ impl OwnershipStore for Store {
         }
         // Modes 7-11 fail before the store row changes; 1 and 6 lose a committed reply.
         match self.heartbeat_mode.load(Ordering::SeqCst) {
-            7 => {
-                return Err(OwnershipError::Unavailable(
-                    "heartbeat not committed".into(),
-                ))
-            }
-            8 => return Err(OwnershipError::Stale),
-            9 => return Err(OwnershipError::IncompatibleProtocol),
-            10 => return Err(OwnershipError::Invalid("synthetic invalid member".into())),
+            7 => return Err(OwnershipError::Unavailable("heartbeat not committed".into()).into()),
+            8 => return Err(OwnershipError::Stale.into()),
+            9 => return Err(OwnershipError::IncompatibleProtocol.into()),
+            10 => return Err(OwnershipError::Invalid("synthetic invalid member".into()).into()),
             11 => {
                 self.entered.notify_one();
                 self.resume.notified().await;
-                return Err(OwnershipError::Unavailable("gated heartbeat".into()));
+                return Err(OwnershipError::Unavailable("gated heartbeat".into()).into());
             }
             _ => (),
         }
-        let mut membership = self.inner.heartbeat(id, draining).await?;
+        let mut membership = match until {
+            Some(until) => self.inner.heartbeat_until(id, until).await?,
+            None => self.inner.heartbeat(id, draining).await?,
+        };
         match self.heartbeat_mode.load(Ordering::SeqCst) {
             12 => {
                 self.entered.notify_one();
@@ -98,7 +98,7 @@ impl OwnershipStore for Store {
             3 => membership.members[0].draining = true,
             4 => membership.members.clear(),
             5 => membership.members[0].expires_at_ms = membership.now_ms + 500,
-            6 => return Err(OwnershipError::Unavailable("heartbeat unavailable".into())),
+            6 => return Err(OwnershipError::Unavailable("heartbeat unavailable".into()).into()),
             13 => membership.members[0].instance_id = "wrong-member".into(),
             14 => membership.members[0].expires_at_ms = membership.now_ms,
             15 => membership.members.push(membership.members[0].clone()),
@@ -107,6 +107,31 @@ impl OwnershipStore for Store {
         }
         Ok(membership)
     }
+}
+
+#[async_trait::async_trait]
+impl OwnershipStore for Store {
+    async fn register(&self, member: Member) -> Result<Membership, OwnershipError> {
+        self.inner.register(member).await
+    }
+    async fn heartbeat(&self, id: &str, draining: bool) -> Result<Membership, OwnershipError> {
+        self.observed_heartbeat(id, draining, None)
+            .await
+            .map_err(HeartbeatError::into_ownership_error)
+    }
+    async fn heartbeat_until(
+        &self,
+        id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError> {
+        if tokio::time::Instant::now() >= until {
+            return Err(HeartbeatError::Deadline);
+        }
+        tokio::time::timeout_at(until, self.observed_heartbeat(id, false, Some(until)))
+            .await
+            .map_err(|_| HeartbeatError::Deadline)?
+    }
+
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.inner.membership().await
     }
@@ -250,10 +275,11 @@ impl Fixture {
     pub(super) async fn with_batch(count: usize, supported: bool, enabled: bool) -> Self {
         let store = Self::store(supported);
         let manager = if enabled {
-            let manager = OwnershipCoordinator::prepare_with_options(
+            let manager = OwnershipCoordinator::prepare_with_policy_options(
                 store.clone(),
                 Self::member(),
                 false,
+                MaintenancePolicy::Legacy,
                 true,
             );
             manager.activate().await.unwrap();

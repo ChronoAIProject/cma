@@ -11,6 +11,7 @@ use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, SandboxStoreError, MAX_PAGE_SIZE,
 };
 
+use super::connection_retry::RetainedRun;
 use super::{AgentWorker, ReconnectAction};
 use crate::sandbox::live_agents::LiveAgentTarget;
 use crate::store::MongoSandboxStore;
@@ -304,8 +305,12 @@ impl AgentWorker {
             return Err(SandboxStoreError::Conflict);
         }
         let work = Box::pin(self.reconcile_candidate(candidate, &target, counts, connection_scope));
-        self.run_parking_retained(connection_scope.0, &authority, Default::default(), work)
-            .await
+        let outcome = self
+            .run_parking_retained(connection_scope.0, &authority, Default::default(), work)
+            .await?;
+        match outcome {
+            RetainedRun::Completed(()) | RetainedRun::Parked => Ok(()),
+        }
     }
 
     async fn reconcile_candidate(
@@ -322,7 +327,7 @@ impl AgentWorker {
         });
         if attached {
             self.complete_attached_retirement(connection_scope.0, target)
-                .await;
+                .await?;
             // The scan already validated this monotonic applied revision.
             // Skip completed maintenance without rereading the entire Agent.
             // Pending refreshes still reread and fence all mutable authority.

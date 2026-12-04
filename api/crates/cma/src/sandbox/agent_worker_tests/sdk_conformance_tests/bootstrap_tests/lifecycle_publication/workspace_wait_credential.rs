@@ -123,6 +123,14 @@ async fn credential_wait_deferral_phase(
     let admitted = h.stored(&waiting.id).await;
     let requests_before = h.backend.requests().await.len();
     let logs_before = h.store.agent_log(&waiting.id, 0, 100).await.unwrap();
+    assert_eq!(
+        logs_before
+            .iter()
+            .filter(|entry| matches!(entry.kind, AgentLogKind::ConversationOpened { .. }))
+            .count(),
+        0,
+        "ConversationOpened must be absent from the pre-Open log",
+    );
     assert!(claim().await.is_none());
     *fixture.trace.deliver_initial_credential.lock().unwrap() = Some(waiting.sandbox_id.clone());
     assert!(claim().await.is_none());
@@ -242,6 +250,12 @@ async fn credential_wait_startup_phase(
             .unwrap(),
         Outcome::Published
     );
+    let workspace = h
+        .store
+        .get_workspace(&waiting.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
     let started = h.stored(&waiting.id).await;
     assert_eq!(started.status, AgentStatus::Ready);
     assert_eq!(started.operation_fence(), fence);
@@ -257,6 +271,7 @@ async fn credential_wait_startup_phase(
         Some(&tree.base_commit),
         fixture.bootstrap.ready_workspace.resolved_commit.as_ref()
     );
+    assert_eq!(Some(&tree.base_commit), workspace.resolved_commit.as_ref());
     let opens = h.backend.open_agent_complete_observations();
     let [open] = opens.as_slice() else {
         panic!("expected one receiver Open, observed {}", opens.len());

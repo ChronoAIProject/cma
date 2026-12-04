@@ -1,4 +1,5 @@
 use super::*;
+use mongodb::options::WriteConcern;
 
 async fn owner_sandbox_ids(store: &crate::store::MongoSandboxStore) -> BTreeSet<String> {
     store
@@ -50,6 +51,9 @@ async fn completed_record_has_ttl_and_no_subject() {
         .unwrap()
         .unwrap();
     let revision = claimed.revision;
+    let progress = db.collection::<Document>(PROGRESS);
+    let prior = doc! { "_id": original.id.as_str(), "checkpoint": "prior-progress" };
+    progress.insert_one(prior.clone()).await.unwrap();
     claimed.step = ErasureStep::VerifyNoResidue;
     claimed.residue = Some(ResidueReport {
         keys: layer2_core::account_deletion::KeyReceipt {
@@ -61,10 +65,144 @@ async fn completed_record_has_ttl_and_no_subject() {
     let fence = claimed.work.lease.as_ref().unwrap().fence;
     let token = claimed.work.lease.as_ref().unwrap().token.clone();
     let event = claimed.complete(fence, &at, retention).unwrap();
+    assert_eq!(
+        store
+            .commit(
+                claimed.clone(),
+                vec![event.clone()],
+                revision,
+                Some(&token),
+                None
+            )
+            .await,
+        Err(AccountDeletionError::Invalid)
+    );
+    let pending = store.get(&original.id).await.unwrap().unwrap();
+    assert_eq!(pending.status, AccountDeletionStatus::Running);
+    assert_eq!(pending.revision, revision);
+    assert_eq!(pending.event_seq + 1, event.seq);
+    assert_eq!(
+        progress
+            .find_one(doc! {"_id": original.id.as_str()})
+            .await
+            .unwrap(),
+        Some(prior.clone())
+    );
+    assert_eq!(
+        db.collection::<Document>(EVENTS)
+            .count_documents(doc! {"deletion_id": original.id.as_str(), "seq": event.seq as i64})
+            .await
+            .unwrap(),
+        0
+    );
+    let mut payload = ErasureCompletionEvidence {
+        receipt_id: AccountDeletionId::generate().as_str().to_owned(),
+        sandbox_ids_sha256: "a".repeat(64),
+        started_at_ms: 1_000,
+        deadline_at_ms: 121_000,
+        deadline_reached_at_ms: 121_000,
+        qualified_minimum_ms: 120_000,
+        fence_recheck_new_rows: 0,
+    };
+    for bad_evidence in [
+        ErasureCheckpoint(r#"{"fixture":"completion"}"#.into()),
+        ErasureCheckpoint(serde_json::to_string(&payload).unwrap()),
+    ] {
+        let before = store.get(&original.id).await.unwrap();
+        let filter = doc! {"deletion_id": original.id.as_str()};
+        let events = db.collection::<Document>(EVENTS);
+        let count = events.count_documents(filter.clone()).await.unwrap();
+        assert_eq!(
+            store
+                .commit(
+                    claimed.clone(),
+                    vec![event.clone()],
+                    revision,
+                    Some(&token),
+                    Some(bad_evidence)
+                )
+                .await,
+            Err(AccountDeletionError::Invalid)
+        );
+        assert_eq!(store.get(&original.id).await.unwrap(), before);
+        assert_eq!(events.count_documents(filter).await.unwrap(), count);
+        assert_eq!(
+            progress
+                .find_one(doc! {"_id": original.id.as_str()})
+                .await
+                .unwrap(),
+            Some(prior.clone())
+        );
+        assert!(db
+            .collection::<Document>(DRAIN_EVIDENCE)
+            .find_one(doc! {"_id": original.id.as_str()})
+            .await
+            .unwrap()
+            .is_none());
+    }
+    payload.receipt_id = original.id.as_str().to_owned();
+    let evidence = ErasureCheckpoint(serde_json::to_string(&payload).unwrap());
     store
-        .commit(claimed, vec![event], revision, Some(&token))
+        .commit(
+            claimed,
+            vec![event],
+            revision,
+            Some(&token),
+            Some(evidence.clone()),
+        )
         .await
         .unwrap();
+    assert!(progress
+        .find_one(doc! {"_id": original.id.as_str()})
+        .await
+        .unwrap()
+        .is_none());
+    let evidence_row = db
+        .collection::<Document>(DRAIN_EVIDENCE)
+        .find_one(doc! {"_id": original.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        evidence_row.get_str("evidence").unwrap(),
+        evidence.0.as_str()
+    );
+    let completed = store.get(&original.id).await.unwrap().unwrap();
+    assert_eq!(
+        store.committed(&completed, None).await,
+        Err(AccountDeletionError::Invalid)
+    );
+    assert!(store.committed(&completed, Some(&evidence)).await.unwrap());
+    let proof = evidence_row.get_str(COMPLETION_SHA256).unwrap();
+    let evidence_rows = db.collection::<Document>(DRAIN_EVIDENCE);
+    let id = doc! {"_id": original.id.as_str()};
+    for update in [
+        doc! {"$unset": {COMPLETION_SHA256: ""}},
+        doc! {"$set": {COMPLETION_SHA256: "b".repeat(64)}},
+    ] {
+        let changed = evidence_rows
+            .update_one(id.clone(), update)
+            .write_concern(WriteConcern::majority())
+            .await
+            .unwrap();
+        assert_eq!(changed.modified_count, 1);
+        let corrupted = evidence_rows.find_one(id.clone()).await.unwrap().unwrap();
+        assert_eq!(
+            store.committed(&completed, Some(&evidence)).await,
+            Err(AccountDeletionError::Invalid)
+        );
+        assert_eq!(
+            evidence_rows.find_one(id.clone()).await.unwrap().unwrap(),
+            corrupted
+        );
+    }
+    let restored = evidence_rows
+        .update_one(id, doc! {"$set": {COMPLETION_SHA256: proof}})
+        .write_concern(WriteConcern::majority())
+        .await
+        .unwrap();
+    assert_eq!(restored.modified_count, 1);
+    assert!(store.committed(&completed, Some(&evidence)).await.unwrap());
     let row = db
         .collection::<Document>(RECORDS)
         .find_one(doc! {"_id":original.id.as_str()})

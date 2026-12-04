@@ -315,16 +315,6 @@ impl InMemoryHostedBackend {
             MutationScope::Agent { slot, .. } => Some(slot),
             _ => None,
         };
-        if slot.is_none() {
-            // Every Sandbox-scoped mutation sent to this runtime, with the
-            // Sandbox owner its transport presents as the ownership header.
-            let owner = envelope.provenance.as_ref().and_then(|provenance| {
-                super::super::sandbox_owner::matching_sandbox_owner(handle, &provenance.runtime)
-                    .ok()
-                    .flatten()
-            });
-            self.sandbox_mutations.lock().unwrap().push((action, owner));
-        }
         state::check_authority(slot).await?;
         let mut runtimes = self.runtimes.lock().await;
         let runtime = runtimes
@@ -341,6 +331,15 @@ impl InMemoryHostedBackend {
         let receiver = state::runtime_identity(runtime)?;
         if receiver != provenance.runtime {
             return Err(AdapterError::AccessRevoked);
+        }
+        if slot.is_none() {
+            let owner = super::super::sandbox_owner::matching_sandbox_owner(handle, &receiver)?;
+            // Record presented requests once the receiver and owner agree, even
+            // when the ledger later refuses or replays the effect.
+            if let Some(observation) = self.credential_requests.get() {
+                P::observe_credential_request(observation, handle, envelope, owner.as_ref());
+            }
+            self.sandbox_mutations.lock().unwrap().push((action, owner));
         }
         let parent_superseded = match &scope {
             MutationScope::Agent { workspace, slot } => {

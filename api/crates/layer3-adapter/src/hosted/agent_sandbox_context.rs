@@ -1,23 +1,15 @@
 //! One-operation native authority and process inspection.
 use super::*;
+use crate::agent_sandbox::NativeRuntimeProof;
 use crate::hosted::inspection_timing;
+use std::future::Future;
+use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 const ADOPTION_REFRESH_ATTEMPTS: usize = 3;
 
 pub(super) fn observation(object: &DynamicObject) -> Result<RuntimeObservation> {
     let identity = crate::hosted::deployment::provider_metadata_identity(object.annotations())?;
-    let ready = object
-        .data
-        .pointer("/status/conditions")
-        .and_then(|v| v.as_array())
-        .is_some_and(|cs| {
-            cs.iter().any(|c| {
-                c["type"] == "Ready"
-                    && c["status"] == "True"
-                    && c["observedGeneration"].as_i64() == object.metadata.generation
-            })
-        });
     let state = if object.metadata.deletion_timestamp.is_some() {
         "terminating"
     } else if object
@@ -27,7 +19,7 @@ pub(super) fn observation(object: &DynamicObject) -> Result<RuntimeObservation> 
         == Some("Suspended")
     {
         "suspended"
-    } else if ready {
+    } else if crate::agent_sandbox::ready(object) {
         "running"
     } else {
         "pending"
@@ -203,45 +195,49 @@ pub(crate) struct NativeStatusProof {
 }
 
 impl NativeStatusInspection<'_> {
-    pub(crate) async fn complete(
+    pub(crate) fn complete(
         &self,
         proof: NativeStatusProof,
         response: ResponseFrame,
-    ) -> Result<RuntimeInspection> {
-        let (backend, handle, request, home) = (self.backend, self.handle, self.request, self.home);
-        // The captured reply must still belong to the exact graph and process
-        // that authorized dispatch. These reads cannot bootstrap or rebind it.
-        let current = inspection_timing::measure(
-            &home.request.sandbox_id,
-            "post_status_graph",
-            timed(
-                Stage::NativeIdentity,
-                backend.client.native_runtime_proof(handle, request, home),
-            ),
-        )
-        .await?;
-        // This fresh policy read follows graph completion. An earlier policy
-        // success cannot authorize a later graph after the definition changes.
-        inspection_timing::measure(
-            &home.request.sandbox_id,
-            "post_status_policy",
-            backend
-                .client
-                .verify_explicit_runtime_policy(current.member()),
-        )
-        .await?;
-        if !current.matches(request, home)?
-            || current.pod() != proof.pod()
-            || observation(current.member())? != proof.observation
-            || !backend.acknowledged_assignment(handle, current.pod(), request)?
-        {
-            return Err(AdapterError::Rejected(
-                "native authority changed during status exchange".into(),
-            ));
-        }
-        let inspected = proof.complete(response)?;
-        backend.startup_breaker.reset(handle);
-        Ok(inspected)
+    ) -> Pin<Box<impl Future<Output = Result<RuntimeInspection>> + '_>> {
+        // Keep the post-reply graph future out of the exchange's inline state.
+        Box::pin(async move {
+            let (backend, handle, request, home) =
+                (self.backend, self.handle, self.request, self.home);
+            // The captured reply must still belong to the exact graph and process
+            // that authorized dispatch. These reads cannot bootstrap or rebind it.
+            let current = inspection_timing::measure(
+                &home.request.sandbox_id,
+                "post_status_graph",
+                timed(
+                    Stage::NativeIdentity,
+                    backend.client.native_runtime_proof(handle, request, home),
+                ),
+            )
+            .await?;
+            // This fresh policy read follows graph completion. An earlier policy
+            // success cannot authorize a later graph after the definition changes.
+            inspection_timing::measure(
+                &home.request.sandbox_id,
+                "post_status_policy",
+                backend
+                    .client
+                    .verify_explicit_runtime_policy(current.member()),
+            )
+            .await?;
+            if !current.matches(request, home)?
+                || current.pod() != proof.pod()
+                || observation(current.member())? != proof.observation
+                || !backend.acknowledged_assignment(handle, current.pod(), request)?
+            {
+                return Err(AdapterError::Rejected(
+                    "native authority changed during status exchange".into(),
+                ));
+            }
+            let inspected = proof.complete(response)?;
+            backend.startup_breaker.reset(handle);
+            Ok(inspected)
+        })
     }
 
     pub(crate) fn shares_client(&self, client: &AgentSandboxClient) -> bool {
@@ -259,22 +255,25 @@ impl NativeStatusInspection<'_> {
         ))
     }
 
-    async fn read_authority(
+    fn read_authority(
         &self,
-    ) -> (Result<crate::agent_sandbox::NativeRuntimeProof>, Result<()>) {
+    ) -> Pin<Box<impl Future<Output = (Result<NativeRuntimeProof>, Result<()>)> + '_>> {
         let (backend, handle, request, home) = (self.backend, self.handle, self.request, self.home);
-        tokio::join!(
-            inspection_timing::measure(
-                &home.request.sandbox_id,
-                "native_authority_graph",
-                backend.client.native_runtime_proof(handle, request, home),
-            ),
-            inspection_timing::measure(
-                &home.request.sandbox_id,
-                "native_runtime_policy",
-                backend.client.verify_native_runtime_policy(handle, home),
-            ),
-        )
+        // Keep the joined authority reads off the reused status exchange's stack.
+        Box::pin(async move {
+            tokio::join!(
+                inspection_timing::measure(
+                    &home.request.sandbox_id,
+                    "native_authority_graph",
+                    backend.client.native_runtime_proof(handle, request, home),
+                ),
+                inspection_timing::measure(
+                    &home.request.sandbox_id,
+                    "native_runtime_policy",
+                    backend.client.verify_native_runtime_policy(handle, home),
+                ),
+            )
+        })
     }
 
     pub(crate) async fn prove(&self) -> Result<Option<NativeStatusProof>> {

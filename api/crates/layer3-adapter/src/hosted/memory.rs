@@ -17,16 +17,18 @@ use crate::{
 #[path = "memory_state.rs"]
 mod state;
 use authority::{MutationLedger, MutationScope};
+use credential_requests::CredentialRequests;
 use observations::MemoryObservations;
 pub use state::InMemoryRuntimeSnapshot;
 use state::{
-    memory_observation, CredentialRequests, InstallSkillRequests, LostLifecycleResponses,
-    OpenCompleteReplyPauses,
+    memory_observation, InstallSkillRequests, LostLifecycleResponses, OpenCompleteReplyPauses,
 };
 #[path = "memory_authority.rs"]
 mod authority;
 #[path = "memory_bootstrap.rs"]
 mod bootstrap;
+#[path = "memory_credential_requests.rs"]
+mod credential_requests;
 #[path = "memory_home.rs"]
 mod home;
 #[path = "memory_mutations.rs"]
@@ -204,9 +206,6 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::BootstrapRuntimeRequest,
     ) -> crate::Result<lifecycle::BootstrapRuntimeResponse> {
-        if let Some(observation) = self.credential_requests.get() {
-            observation.record_bootstrap(handle, request);
-        }
         let mut response = self
             .mutate(
                 handle,
@@ -386,9 +385,6 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::RotateCredentialRequest,
     ) -> crate::Result<lifecycle::RotateCredentialResponse> {
-        if let Some(observation) = self.credential_requests.get() {
-            observation.record_rotation(handle, request);
-        }
         self.mutate(
             handle,
             MutationScope::Credential,

@@ -141,17 +141,13 @@ pub(crate) trait ReceiverGrantStore: Send + Sync {
     ) -> Result<Option<Instant>, SandboxStoreError>;
 
     /// The Sandbox's committed receiver epoch, zero before one was established.
-    async fn active_receiver_epoch(&self, _sandbox: &Sandbox) -> Result<u64, SandboxStoreError> {
-        Ok(0)
-    }
+    async fn active_receiver_epoch(&self, sandbox: &Sandbox) -> Result<u64, SandboxStoreError>;
 
     /// The Sandbox's admitted, executing major operation, read with majority.
     async fn admitted_operation(
         &self,
-        _sandbox: &Sandbox,
-    ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        Ok(None)
-    }
+        sandbox: &Sandbox,
+    ) -> Result<Option<OperationContext>, SandboxStoreError>;
 
     /// Use a fresh durable read of the exact grant, lease, parent binding and
     /// member. Return the conservative local deadline of that observation.
@@ -166,12 +162,10 @@ pub(crate) trait ReceiverGrantStore: Send + Sync {
     /// another, and return the conservative local deadline of the result.
     async fn renew_grant(
         &self,
-        _scope: &WorkScope<'_>,
-        _request: CustodyRequest<'_>,
-        _grant: &ReceiverGrant,
-    ) -> Result<Option<Instant>, SandboxStoreError> {
-        Ok(None)
-    }
+        scope: &WorkScope<'_>,
+        request: CustodyRequest<'_>,
+        grant: &ReceiverGrant,
+    ) -> Result<Option<Instant>, SandboxStoreError>;
 }
 
 #[async_trait::async_trait]

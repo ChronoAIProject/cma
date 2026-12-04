@@ -53,13 +53,13 @@ fn ocf_supervisor_discovery_and_proc_view() {
         mode: TranslatorMode::PreservesArgv0,
     };
     assert_eq!(
-        binfmt_translator(maps.as_bytes(), own, Some(loader_base_addr)),
-        Some(expected_translator.clone())
+        binfmt_translator(maps.as_bytes(), own, Some(loader_base_addr), None),
+        Ok(Some(expected_translator.clone()))
     );
     // Even if AT_BASE points at the translator base, own still resolves as OCF.
     assert_eq!(
-        binfmt_translator(maps.as_bytes(), own, Some(BASE - 0x27000)),
-        Some(expected_translator)
+        binfmt_translator(maps.as_bytes(), own, Some(BASE - 0x27000), None),
+        Ok(Some(expected_translator))
     );
 
     // Direct `/proc/self` reading follows `exe` symlink for path and metadata.
@@ -80,7 +80,23 @@ fn ocf_supervisor_discovery_and_proc_view() {
     ]
     .concat();
     std::fs::write(proc_self.join("maps"), proc_maps).unwrap();
-    std::fs::write(proc_self.join("auxv"), []).unwrap();
+    let auxv = proc_self.join("auxv");
+    let terminator = [0; 2 * std::mem::size_of::<usize>()];
+    std::fs::write(&auxv, terminator).unwrap();
+    std::fs::write(proc_self.join("cmdline"), b"/opt/binfmt/translator\0").unwrap();
+    assert_eq!(
+        translator_from_proc(&proc_self),
+        Ok(Some(ocf_translator(&fixture)))
+    );
+
+    for malformed in [b"".as_slice(), b"\0"] {
+        std::fs::write(&auxv, malformed).unwrap();
+        assert_eq!(
+            translator_from_proc(&proc_self),
+            Err("malformed supervisor auxiliary vector".into())
+        );
+    }
+    std::fs::write(&auxv, terminator).unwrap();
     assert_eq!(
         translator_from_proc(&proc_self),
         Ok(Some(ocf_translator(&fixture)))
@@ -97,8 +113,8 @@ fn ocf_supervisor_discovery_and_proc_view() {
     ]
     .concat();
     assert_eq!(
-        binfmt_translator(native_maps.as_bytes(), ld_own, Some(loader_base_addr)),
-        None
+        binfmt_translator(native_maps.as_bytes(), ld_own, Some(loader_base_addr), None),
+        Ok(None)
     );
 
     // Reject missing own mapping, ambiguous third program, writable/deleted/memfd
@@ -129,8 +145,8 @@ fn ocf_supervisor_discovery_and_proc_view() {
         ),
     ] {
         assert_eq!(
-            binfmt_translator(bad.as_bytes(), own, Some(loader_base_addr)),
-            None,
+            binfmt_translator(bad.as_bytes(), own, Some(loader_base_addr), None),
+            Ok(None),
             "maps:\n{bad}"
         );
     }
@@ -138,12 +154,18 @@ fn ocf_supervisor_discovery_and_proc_view() {
         path: b"/opt/binfmt/ocf-translator (deleted)",
         identity: translator_id,
     };
-    assert_eq!(binfmt_translator(maps.as_bytes(), deleted_own, None), None);
+    assert_eq!(
+        binfmt_translator(maps.as_bytes(), deleted_own, None, None),
+        Ok(None)
+    );
     let memfd_own = Image {
         path: b"/memfd:translator",
         identity: translator_id,
     };
-    assert_eq!(binfmt_translator(maps.as_bytes(), memfd_own, None), None);
+    assert_eq!(
+        binfmt_translator(maps.as_bytes(), memfd_own, None, None),
+        Ok(None)
+    );
 }
 
 #[test]
@@ -362,3 +384,43 @@ fn ocf_relay_reaches_process_zero_finality_while_live_writers_still_block() {
 
 #[path = "writer_control_relay_revalidation_tests.rs"]
 mod revalidation_tests;
+
+#[test]
+fn supervisor_discovery_reports_missing_executable_link_and_target() {
+    let fixture = Fixture::new();
+    let proc_self = fixture.root.join("proc-self-missing-exe");
+    std::fs::create_dir(&proc_self).unwrap();
+    assert!(matches!(
+        translator_from_proc(&proc_self),
+        Err(error) if error.starts_with("read supervisor executable link:")
+    ));
+
+    std::os::unix::fs::symlink(proc_self.join("missing-target"), proc_self.join("exe")).unwrap();
+    assert!(matches!(
+        translator_from_proc(&proc_self),
+        Err(error) if error.starts_with("stat supervisor executable:")
+    ));
+}
+
+#[test]
+fn malformed_auxiliary_vectors_are_rejected_instead_of_losing_loader_exclusion() {
+    let auxv = |pairs: &[(usize, usize)]| {
+        pairs
+            .iter()
+            .flat_map(|(key, value)| key.to_ne_bytes().into_iter().chain(value.to_ne_bytes()))
+            .collect::<Vec<u8>>()
+    };
+    let mut partial = auxv(&[(7, 1), (0, 0)]);
+    partial.truncate(partial.len() - 1);
+    for malformed in [
+        partial,
+        auxv(&[(7, 1)]),
+        auxv(&[(7, 1), (7, 2), (0, 0)]),
+        auxv(&[(0, 0), (7, 1), (0, 0)]),
+    ] {
+        assert_eq!(
+            loader_base(&malformed),
+            Err("malformed supervisor auxiliary vector".into())
+        );
+    }
+}

@@ -302,6 +302,16 @@ pub(super) trait MutationPayload {
     fn rt_op_id(&self) -> &str;
     fn fingerprint(&self) -> crate::Result<String>;
 
+    fn observe_credential_request(
+        _observations: &super::CredentialRequests,
+        _handle: &RuntimeHandle,
+        _request: &crate::wire::FencedRequest<Self>,
+        _owner: Option<&crate::owner_protocol::SandboxTransportOwner>,
+    ) where
+        Self: Sized,
+    {
+    }
+
     fn workspace_name(&self) -> Option<&str> {
         None
     }
@@ -393,12 +403,6 @@ impl MutationPayload for v4::PurgeAgentSlotPayload {
 }
 mutation_payload!(RestartAgentPayload);
 mutation_payload!(StopAgentPayload);
-mutation_payload!(BootstrapRuntimePayload, payload => (
-    &payload.rt_op_id,
-    credential_identity(&payload.credential),
-    &payload.install,
-    &payload.default_workspace,
-));
 mutation_payload!(RestoreAndReopenBatchPayload, payload => (
     &payload.rt_op_id,
     credential_identity(&payload.credential),
@@ -425,11 +429,6 @@ impl MutationPayload for v4::PrepareAgentResourcesPayload {
     }
 }
 
-mutation_payload!(RotateCredentialPayload, payload => (
-    &payload.rt_op_id,
-    credential_identity(&payload.credential),
-));
-
 impl MutationPayload for v4::InstallSkillPayload {
     fn rt_op_id(&self) -> &str {
         &self.rt_op_id
@@ -450,7 +449,7 @@ impl MutationPayload for v4::InstallSkillPayload {
     }
 }
 
-fn credential_identity(
+pub(super) fn credential_identity(
     credential: &v4::CredentialPlan,
 ) -> (Option<u64>, &Option<crate::GithubCredentialRoute>) {
     (credential.custody_generation, &credential.github_route)

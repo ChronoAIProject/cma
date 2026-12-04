@@ -254,7 +254,10 @@ impl FencedNativeFixture {
             .unwrap()
     }
 
-    pub(in super::super) async fn retry_at(&self, id: &SandboxId) -> Option<SystemTime> {
+    pub(in crate::sandbox::worker_tests) async fn retry_at(
+        &self,
+        id: &SandboxId,
+    ) -> Option<SystemTime> {
         self.retry_state(id).await.1
     }
 
@@ -275,10 +278,7 @@ impl FencedNativeFixture {
         } else {
             0
         };
-        let due = row.get_i64("op_retry_at_ms").ok().map(|stamp| {
-            SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(stamp).unwrap())
-        });
-        (attempt, due)
+        (attempt, fixture_retry_due(&row))
     }
 
     pub(in super::super) async fn step(&self, id: &SandboxId, now: SystemTime, image: &str) {
@@ -478,5 +478,20 @@ impl FencedNativeFixture {
 
     pub(in crate::sandbox::worker_tests) async fn finish(&self) {
         self.database.drop().await.unwrap();
+    }
+}
+
+fn fixture_retry_due(row: &Document) -> Option<SystemTime> {
+    match row.get("op_retry_at_ms") {
+        None | Some(mongodb::bson::Bson::Null) => None,
+        Some(mongodb::bson::Bson::Int64(stamp)) => {
+            let millis = u64::try_from(*stamp).expect("retry time must be nonnegative");
+            Some(
+                SystemTime::UNIX_EPOCH
+                    .checked_add(Duration::from_millis(millis))
+                    .expect("retry time must fit in SystemTime"),
+            )
+        }
+        Some(value) => panic!("retry time must be a BSON Int64, got {value:?}"),
     }
 }

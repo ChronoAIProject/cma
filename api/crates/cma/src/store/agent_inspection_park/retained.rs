@@ -6,6 +6,8 @@
 use super::*;
 use layer3_adapter::owner_protocol::OwnershipFailureReason;
 
+mod identity;
+
 /// Aggregation custody of a retained park: the same conversation under the same settled
 /// operation custody. A settled envelope keeps only its last allocated fence; no envelope
 /// is fence 0. Any admitted operation, including an executing Turn, supersedes the park.
@@ -59,16 +61,88 @@ pub(in crate::store) fn connection(row: &Document) -> Option<Document> {
 
 /// A prior marker for this exact retained conversation and parent binding.
 fn same_custody<'a>(
+    agent: &str,
     prior: Option<&'a Bson>,
     connection: &Document,
     binding: &Document,
-) -> Option<&'a Document> {
-    prior
-        .and_then(Bson::as_document)
-        .filter(|prior| prior.get_i64("version").ok() == Some(1))
-        .filter(|prior| !prior.contains_key("operation"))
-        .filter(|prior| prior.get_document("connection").ok() == Some(connection))
-        .filter(|prior| prior.get_document("binding").ok() == Some(binding))
+) -> Result<Option<(&'a Document, RetainedFlags)>, SandboxStoreError> {
+    let Some(prior) = prior else {
+        return Ok(None);
+    };
+    let prior = prior.as_document().ok_or_else(invalid_observation)?;
+    let custody = marker_custody(agent, prior)?;
+    Ok(
+        (custody.connection == Some(connection) && custody.binding == binding)
+            .then_some((prior, custody.flags)),
+    )
+}
+
+pub(in crate::store) struct MarkerCustody<'a> {
+    pub(in crate::store) id: uuid::Uuid,
+    pub(in crate::store) connection: Option<&'a Document>,
+    pub(in crate::store) binding: &'a Document,
+    pub(in crate::store) flags: RetainedFlags,
+}
+
+pub(in crate::store) fn marker_custody<'a>(
+    agent: &str,
+    prior: &'a Document,
+) -> Result<MarkerCustody<'a>, SandboxStoreError> {
+    if !matches!(prior.get("version"), Some(Bson::Int32(1) | Bson::Int64(1))) {
+        return Err(invalid_observation());
+    }
+    let stored_binding = prior
+        .get_document("binding")
+        .map_err(|_| invalid_observation())?;
+    let binding_identity: RuntimeBinding =
+        mongodb::bson::deserialize_from_document(stored_binding.clone())
+            .map_err(|_| invalid_observation())?;
+    if binding_identity.runtime_id.is_empty() {
+        return Err(invalid_observation());
+    }
+    let id = prior.get_str("id").map_err(|_| invalid_observation())?;
+    let id = uuid::Uuid::parse_str(id).map_err(|_| invalid_observation())?;
+    let flags = RetainedFlags::read(prior)?;
+    if prior.contains_key("operation") || prior.contains_key("step") {
+        identity::check_replaced(agent, prior)?;
+        return Ok(MarkerCustody {
+            id,
+            connection: None,
+            binding: stored_binding,
+            flags,
+        });
+    }
+    if (flags.inspection_confirmed && !(flags.retry_claimed && flags.probe_spent))
+        || prior.contains_key("fence")
+        || prior.contains_key("originating_fence")
+        || !matches!(prior.get("generation"), Some(Bson::Int64(generation)) if *generation > 0)
+        || !matches!(prior.get("revision"), Some(Bson::Int64(revision)) if *revision >= 0)
+        || !matches!(prior.get("epoch"), Some(Bson::Int64(epoch)) if *epoch > 0)
+    {
+        return Err(invalid_observation());
+    }
+    let stored_connection = prior
+        .get_document("connection")
+        .map_err(|_| invalid_observation())?;
+    let valid_generation = match stored_connection.get("runtime_generation") {
+        Some(Bson::Int32(generation)) => *generation >= 0,
+        Some(Bson::Int64(generation)) => *generation >= 0,
+        _ => false,
+    };
+    if !stored_connection
+        .get_str("conversation_id")
+        .is_ok_and(|id| !id.is_empty())
+        || !valid_generation
+        || !matches!(stored_connection.get("settled_fence"), Some(Bson::Int64(fence)) if *fence >= 0)
+    {
+        return Err(invalid_observation());
+    }
+    Ok(MarkerCustody {
+        id,
+        connection: Some(stored_connection),
+        binding: stored_binding,
+        flags,
+    })
 }
 
 /// What the retained recovery may do with the park it observed at admission.
@@ -85,21 +159,22 @@ pub(in crate::store) enum RetainedClaim {
 }
 
 pub(in crate::store) fn for_recovery(
+    agent: &str,
     prior: Option<&Bson>,
     connection: &Document,
     binding: &Document,
     epoch: i64,
 ) -> Result<RetainedClaim, SandboxStoreError> {
-    let Some(prior) = same_custody(prior, connection, binding) else {
+    let Some((prior, flags)) = same_custody(agent, prior, connection, binding)? else {
         return Ok(RetainedClaim::Proceed);
     };
-    if prior.get_bool("inspection_confirmed").unwrap_or(false) {
+    if flags.inspection_confirmed {
         return Ok(RetainedClaim::Retire(prior.clone()));
     }
     let marker = format!("${FIELD}");
-    let due = if prior.get_bool("retry").unwrap_or(false) {
+    let due = if flags.retry {
         doc! {"$eq": [format!("{marker}.retry"), true]}
-    } else if prior.get_datetime("probe_at").is_ok() {
+    } else if flags.probe_at.is_some() {
         doc! {"$lte": [format!("{marker}.probe_at"), "$$NOW"]}
     } else {
         return Ok(RetainedClaim::Hold);
@@ -121,6 +196,7 @@ pub(in crate::store) fn for_recovery(
 
 /// The marker recorded after a receiver refused this retained recovery.
 pub(in crate::store) struct RetainedRefusal<'a> {
+    pub(in crate::store) agent: &'a str,
     pub(in crate::store) revision: i64,
     pub(in crate::store) epoch: i64,
     pub(in crate::store) connection: &'a Document,
@@ -141,26 +217,27 @@ impl RetainedRefusal<'_> {
             "http_status": self.failure.http_status.map(i32::from),
         };
         // A confirmed marker records a completed retry; a new refusal starts afresh.
-        let custody = same_custody(prior, self.connection, self.binding)
-            .filter(|prior| !prior.get_bool("inspection_confirmed").unwrap_or(false));
-        if let Some(previous) = custody.filter(|previous| {
-            !previous.get_bool("retry_claimed").unwrap_or(false)
-                && !previous.get_bool("retry").unwrap_or(false)
-                && ["revision", "epoch", "phase", "reason", "http_status"]
-                    .iter()
-                    .all(|field| previous.get(field) == marker.get(field))
-        }) {
-            let id = previous.get_str("id").map_err(|_| invalid_observation())?;
-            return Ok((id.to_owned(), previous.clone(), false));
+        let custody = same_custody(self.agent, prior, self.connection, self.binding)?;
+        let mut had_probe = false;
+        if let Some((previous, flags)) = custody {
+            if !flags.inspection_confirmed {
+                if !flags.retry_claimed
+                    && !flags.retry
+                    && ["revision", "epoch", "phase", "reason", "http_status"]
+                        .iter()
+                        .all(|field| previous.get(field) == marker.get(field))
+                {
+                    let id = previous.get_str("id").map_err(|_| invalid_observation())?;
+                    return Ok((id.to_owned(), previous.clone(), false));
+                }
+                had_probe = flags.probe_at.is_some() || flags.probe_spent;
+            }
         }
         let previous = prior.and_then(Bson::as_document);
         let generation = next_observation_generation(previous)?;
         let id = new_retained_id(self.connection, generation)?;
         marker.insert("generation", generation);
         marker.insert("id", &id);
-        let had_probe = custody.is_some_and(|prior| {
-            prior.contains_key("probe_at") || prior.get_bool("probe_spent").unwrap_or(false)
-        });
         if had_probe {
             marker.insert("probe_spent", true);
         }
@@ -170,6 +247,39 @@ impl RetainedRefusal<'_> {
                 OwnershipFailureReason::Deadline | OwnershipFailureReason::TransportUnavailable
             );
         Ok((id, marker, probe))
+    }
+}
+
+pub(in crate::store) struct RetainedFlags {
+    pub(in crate::store) inspection_confirmed: bool,
+    pub(in crate::store) retry: bool,
+    pub(super) retry_claimed: bool,
+    pub(super) probe_spent: bool,
+    pub(super) probe_at: Option<mongodb::bson::DateTime>,
+}
+
+impl RetainedFlags {
+    fn read(marker: &Document) -> Result<Self, SandboxStoreError> {
+        let probe_at = match marker.get("probe_at") {
+            None => None,
+            Some(Bson::DateTime(due)) => Some(*due),
+            Some(_) => return Err(invalid_observation()),
+        };
+        Ok(Self {
+            inspection_confirmed: retained_flag(marker, "inspection_confirmed")?,
+            retry: retained_flag(marker, "retry")?,
+            retry_claimed: retained_flag(marker, "retry_claimed")?,
+            probe_spent: retained_flag(marker, "probe_spent")?,
+            probe_at,
+        })
+    }
+}
+
+fn retained_flag(marker: &Document, field: &str) -> Result<bool, SandboxStoreError> {
+    match marker.get(field) {
+        None => Ok(false),
+        Some(Bson::Boolean(value)) => Ok(*value),
+        Some(_) => Err(invalid_observation()),
     }
 }
 
@@ -205,78 +315,4 @@ fn new_retained_id(connection: &Document, generation: i64) -> Result<String, San
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use layer3_adapter::owner_protocol::OwnershipPhase;
-
-    fn refusal<'a>(
-        connection: &'a Document,
-        binding: &'a Document,
-        epoch: i64,
-    ) -> RetainedRefusal<'a> {
-        RetainedRefusal {
-            revision: 4,
-            epoch,
-            connection,
-            binding,
-            failure: OwnershipFailure::new(
-                OwnershipPhase::Challenge,
-                OwnershipFailureReason::HttpAuthRefused,
-            ),
-        }
-    }
-
-    #[test]
-    fn retained_park_replays_and_an_operator_retry_is_consumed_once() {
-        let connection = doc! {
-            "conversation_id": "conversation", "runtime_generation": 1_i64, "settled_fence": 3_i64,
-        };
-        let binding = doc! {"runtime_id": "runtime", "boot_id": "a"};
-        let (id, first, probe) = refusal(&connection, &binding, 7).marker(None).unwrap();
-        assert!(!probe && uuid::Uuid::parse_str(&id).is_ok());
-        let parked = Bson::Document(first.clone());
-        // A fresh park from the same inputs never reuses an earlier review identity.
-        let (fresh, _, _) = refusal(&connection, &binding, 7).marker(None).unwrap();
-        assert_ne!(fresh, id);
-        // Custody compares the fence by value after its type check, never by conversion.
-        assert!(!format!("{:?}", custody("$park")).contains("$toLong"));
-        let (replayed, _, _) = refusal(&connection, &binding, 7)
-            .marker(Some(&parked))
-            .unwrap();
-        assert_eq!(replayed, id);
-        assert!(matches!(
-            for_recovery(Some(&parked), &connection, &binding, 8).unwrap(),
-            RetainedClaim::Hold
-        ));
-        let mut retry = first.clone();
-        retry.insert("retry", true);
-        let RetainedClaim::Consume { marker, .. } =
-            for_recovery(Some(&Bson::Document(retry)), &connection, &binding, 8).unwrap()
-        else {
-            panic!("an operator retry must be consumed");
-        };
-        assert_ne!(marker.get_str("id").unwrap(), id);
-        assert_eq!(marker.get_i64("epoch").unwrap(), 8);
-        assert!(marker.get_bool("retry_claimed").unwrap() && !marker.contains_key("retry"));
-        let claimed = Bson::Document(marker.clone());
-        let (next, again, _) = refusal(&connection, &binding, 8)
-            .marker(Some(&claimed))
-            .unwrap();
-        assert_ne!(next, marker.get_str("id").unwrap());
-        assert!(again.get_bool("probe_spent").unwrap());
-        // A new operation advances the fence: the old park no longer holds the conversation.
-        let other = doc! {
-            "conversation_id": "conversation", "runtime_generation": 1_i64, "settled_fence": 4_i64,
-        };
-        assert!(matches!(
-            for_recovery(Some(&claimed), &other, &binding, 8).unwrap(),
-            RetainedClaim::Proceed
-        ));
-        let mut numbered = first;
-        numbered.insert("operation", "op");
-        assert!(matches!(
-            for_recovery(Some(&Bson::Document(numbered)), &connection, &binding, 8).unwrap(),
-            RetainedClaim::Proceed
-        ));
-    }
-}
+mod tests;

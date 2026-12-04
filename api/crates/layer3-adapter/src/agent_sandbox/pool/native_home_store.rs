@@ -102,7 +102,7 @@ impl NativeHomeVolumes {
             ));
         }
         self.pools
-            .cleanup_pods_absent(&NativePoolCleanup {
+            .observe_cleanup_pods(&NativePoolCleanup {
                 request: origin.claim.request.clone(),
                 claim: Some(origin.claim.clone()),
                 members: vec![super::NativePoolMember {
@@ -111,7 +111,8 @@ impl NativeHomeVolumes {
                     pvc_uid: Some(origin.pvc_uid.clone()),
                 }],
             })
-            .await
+            .await?
+            .require_absence()
     }
 }
 #[async_trait::async_trait]

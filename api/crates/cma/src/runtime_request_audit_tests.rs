@@ -39,8 +39,8 @@ impl LogCapture {
     }
 }
 
-/// Mirror of the pinned F07 collector/checker attribution rules for rendered
-/// container log lines prefixed by CRI RFC 3339 timestamps.
+/// Classifies outbound request attempts in container log lines prefixed by
+/// CRI RFC 3339 timestamps.
 pub(crate) fn classify_attempt_body(body: &str, sandbox: &str, workspace: &str) -> &'static str {
     let lowered = body.to_ascii_lowercase();
     let is_attempt = lowered.contains("runtime_request_attempt")

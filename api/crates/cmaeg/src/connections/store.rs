@@ -1,6 +1,8 @@
 //! Durable CAS records; no gateway replica is an authority for pending setup.
 use super::{model::*, Error};
-use crate::records::{CreateConnectionClaim, ReadFailure, RecordClient, RecordError};
+use crate::records::{
+    CreateConnectionClaim, DiscoveryHead, ReadFailure, RecordClient, RecordError,
+};
 use cmaeg_core::{
     ids::RecordId,
     seal::{open_connection, seal_connection, MasterKeyRing},
@@ -21,6 +23,19 @@ impl Store {
         }
     }
     pub async fn load(&self, id: &str) -> Result<(Stored, u64), Error> {
+        let (value, version) = self.load_payload(id).await?;
+        // Ordinary lookup reports absence for a shared-store record without
+        // a connection discriminator.
+        if value
+            .as_object()
+            .is_some_and(|object| !object.contains_key("record_kind"))
+        {
+            return Err(Error::NotFound);
+        }
+        Ok((self.decode_payload(value)?, version))
+    }
+
+    async fn load_payload(&self, id: &str) -> Result<(serde_json::Value, u64), Error> {
         let url = self.records.record_url(id).map_err(|_| Error::NotFound)?;
         let value = self
             .records
@@ -37,21 +52,52 @@ impl Store {
             self.read_failed("decode", "record_decode", None);
             Error::Unavailable
         })?;
-        // Other stores (Discord inbox, reaction and fence state) keep records in
-        // this kind under the same owner. A JSON object without this store's tag
-        // is theirs, not a corrupt connection; an unknown tag still fails closed.
-        if value_json
-            .as_object()
-            .is_some_and(|object| !object.contains_key("record_kind"))
-        {
-            return Err(Error::NotFound);
-        }
-        let record = serde_json::from_value(value_json).map_err(|_| {
+        Ok((value_json, value.version))
+    }
+
+    fn decode_payload(&self, value: serde_json::Value) -> Result<Stored, Error> {
+        serde_json::from_value(value).map_err(|_| {
             self.read_failed("decode", "record_decode", None);
             Error::Unavailable
-        })?;
-        Ok((record, value.version))
+        })
     }
+
+    pub(super) async fn census_channel_reference(
+        &self,
+        listed: &DiscoveryHead,
+    ) -> Result<Option<String>, Error> {
+        let head = &listed.head;
+        let (payload, version) = self
+            .load_payload(&head.record_id)
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        if version != head.version {
+            return Err(Error::Unavailable);
+        }
+        if payload
+            .as_object()
+            .is_some_and(|body| !body.contains_key("record_kind"))
+        {
+            // Shared-store records need proof of a known non-Connection writer.
+            if listed.is_replica
+                || crate::discord::matches_source_lease_head(&head.record_id, &head.owner, &payload)
+            {
+                return Ok(None);
+            }
+            return Err(Error::Unavailable);
+        }
+        match self.decode_payload(payload)? {
+            Stored::Connection(connection)
+                if connection.id == head.record_id && connection.owner == head.owner =>
+            {
+                Ok(connection.channel_record)
+            }
+            Stored::Pending(pending) if pending.owner == head.owner => Ok(None),
+            Stored::BotClaim(claim) if claim.owner == head.owner => Ok(None),
+            _ => Err(Error::Unavailable),
+        }
+    }
+
     pub async fn connection(&self, id: &str) -> Result<(Connection, u64), Error> {
         match self.load(id).await? {
             (Stored::Connection(record), version) if record.id == id => Ok((*record, version)),
@@ -108,13 +154,14 @@ impl Store {
         )
         .await
     }
-    pub async fn page(
+    pub(super) async fn listed_page(
         &self,
         owner: Option<&str>,
         after: Option<&str>,
-    ) -> Result<Vec<crate::records::RecordHead>, Error> {
+        limit: usize,
+    ) -> Result<Vec<DiscoveryHead>, Error> {
         self.records
-            .list_observed(owner, after, 100)
+            .list_discovery_observed(owner, after, limit)
             .await
             .map_err(|failure| self.read_error("page", failure))
     }
@@ -123,11 +170,7 @@ impl Store {
         owner: Option<&str>,
         after: Option<&str>,
     ) -> Result<(Vec<crate::records::RecordHead>, Option<String>), Error> {
-        let rows = self
-            .records
-            .list_discovery_observed(owner, after, 100)
-            .await
-            .map_err(|failure| self.read_error("page", failure))?;
+        let rows = self.listed_page(owner, after, 100).await?;
         let next = (rows.len() == 100).then(|| rows.last().unwrap().head.record_id.clone());
         let heads = rows
             .into_iter()

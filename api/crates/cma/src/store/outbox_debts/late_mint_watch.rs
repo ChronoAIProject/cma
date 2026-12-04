@@ -1,5 +1,5 @@
 //! Durable post-settlement late-key watch persisted atomically on settled
-//! DirectRevocation Mint debt rows (zero extra collections, zero E1 migration).
+//! DirectRevocation Mint debt rows without extra collections or a migration.
 //!
 //! Each Mint target in `late_mint_watch.targets` tracks its own closure status
 //! (`active` | `revoked` | `exhausted`) and persisted `observed_key_ids`
@@ -34,9 +34,39 @@ pub(crate) const LATE_MINT_WATCH_HORIZON_MS: i64 = 24 * 60 * 60 * 1_000;
 pub(crate) const LATE_MINT_WATCH_LEASE_MS: i64 = 30_000;
 
 fn watch_claim_available(now: Bson) -> Document {
+    let revision = "$late_mint_watch.claim_revision";
+    let attempts = "$late_mint_watch.attempts";
+    let member = "$late_mint_watch.claim.member";
+    let lease_until = "$late_mint_watch.claim.lease_until_ms";
+    let valid_revision = doc! {"$and": [
+        {"$in": [{"$type": revision}, ["int", "long"]]},
+        {"$gt": [revision, 0_i64]},
+        {"$lt": [revision, i64::MAX]},
+    ]};
+    let initial_revision = doc! {"$and": [
+        {"$eq": [{"$type": revision}, "missing"]},
+        {"$in": [{"$type": attempts}, ["int", "long"]]},
+        {"$eq": [attempts, 0_i64]},
+    ]};
+    // Match nonempty(): at least one non-whitespace character and no controls.
+    let valid_member = doc! {"$cond": [
+        {"$eq": [{"$type": member}, "string"]},
+        {"$regexMatch": {"input": member, "regex": r"\A\p{Z}*[^\p{Cc}\p{Z}][^\p{Cc}]*\z"}},
+        false,
+    ]};
     doc! {"$or": [
-        {"$not": [{"$in": [{"$type": "$late_mint_watch.claim.lease_until_ms"}, ["int", "long"]]}]},
-        {"$lte": ["$late_mint_watch.claim.lease_until_ms", now]},
+        {"$and": [
+            {"$eq": [{"$type": "$late_mint_watch.claim"}, "missing"]},
+            {"$or": [initial_revision, valid_revision.clone()]},
+        ]},
+        {"$and": [
+            {"$eq": [{"$type": "$late_mint_watch.claim"}, "object"]},
+            valid_revision,
+            valid_member,
+            {"$in": [{"$type": lease_until}, ["int", "long"]]},
+            {"$gt": [lease_until, 0_i64]},
+            {"$lte": [lease_until, now]},
+        ]},
     ]}
 }
 
@@ -215,9 +245,18 @@ impl OutboxDebtStore {
         if lease_until_ms <= now_ms || watch.next_patrol_at_ms > now_ms {
             return Err(WriterError::Invalid("watch claim lease"));
         }
-        let next = signed(watch.claim_revision.unwrap_or(0))?
-            .checked_add(1)
-            .ok_or(WriterError::Invalid("watch claim revision exhausted"))?;
+        let next = match watch.claim_revision {
+            Some(revision) => signed(revision)?
+                .checked_add(1)
+                .ok_or(WriterError::Invalid("watch claim revision exhausted"))?,
+            None if watch.attempts == 0
+                && watch.stored_claim.is_none()
+                && watch.stored_claim_revision.is_none() =>
+            {
+                1
+            }
+            None => return Err(WriterError::Invalid("watch claim revision missing")),
+        };
         let filter = doc! {
             "_id": &watch.debt_key,
             "sandbox_id": &watch.sandbox_id,

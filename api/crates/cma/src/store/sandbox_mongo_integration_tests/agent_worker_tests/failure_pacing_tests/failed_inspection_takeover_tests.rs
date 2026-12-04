@@ -64,6 +64,13 @@ async fn observe_takeover(
         .unwrap()
         .attachment()
         .unwrap();
+    let startup_operation_id = claimed.lease.op_id.clone();
+    let startup_originating_fence = claimed.lease.originating_fence();
+    let expected_open_key = claimed
+        .lease
+        .effect_keys(claimed.agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete")
+        .to_string();
     let agent = Box::pin(publish_ready_fixture(&standalone, claimed, "inspection")).await;
     let row = standalone
         .agents
@@ -72,10 +79,21 @@ async fn observe_takeover(
         .unwrap()
         .unwrap();
     let ready = row.get_document("startup_ready_receipt").unwrap();
+    assert_eq!(
+        ready.get_str("operation_id").unwrap(),
+        startup_operation_id,
+        "{arm}"
+    );
+    assert_eq!(
+        u64::try_from(ready.get_i64("originating_fence").unwrap()).unwrap(),
+        startup_originating_fence,
+        "{arm}"
+    );
     let proof: AgentStartupReady =
         mongodb::bson::deserialize_from_document(ready.get_document("proof").unwrap().clone())
             .unwrap();
     assert_eq!(proof.agent_id, agent.id);
+    assert_eq!(proof.effect_key, expected_open_key, "{arm}");
     assert_eq!(
         agent.conversation.conversation_id.as_deref(),
         Some(proof.conversation_id.as_str())
@@ -85,12 +103,17 @@ async fn observe_takeover(
         Some(proof.runtime_generation)
     );
     let expected_open = OriginalOpenReceipt::from_startup(
-        ready.get_str("operation_id").unwrap().to_owned(),
-        u64::try_from(ready.get_i64("originating_fence").unwrap()).unwrap(),
+        startup_operation_id,
+        startup_originating_fence,
         &proof,
         agent.ready_at.clone().unwrap(),
     )
     .expect("numbered Ready publication must identify the original Open");
+    assert_eq!(
+        agent.work.original_open.as_ref().unwrap().operation_id,
+        expected_open_key,
+        "{arm}"
+    );
     assert_eq!(agent.work.original_open.as_ref(), Some(&expected_open));
     let workspace = standalone
         .get_workspace(&agent.workspace_id)
@@ -474,7 +497,7 @@ async fn observe_takeover(
         );
         runtime.assert_counts(1);
         client.database(&name).drop().await.unwrap();
-        stop_pass("interrupted_claim", &marker_custody);
+        record_stop_takeover("interrupted_claim", &marker_custody);
         return Ok(());
     }
 
@@ -547,7 +570,7 @@ async fn observe_takeover(
         .await;
         runtime.assert_close_replayed();
         client.database(&name).drop().await.unwrap();
-        stop_pass("after_close", &marker_custody);
+        record_stop_takeover("after_close", &marker_custody);
         return Ok(());
     }
     if confirmations == 0 {
@@ -652,14 +675,14 @@ async fn observe_takeover(
 
     client.database(&name).drop().await.unwrap();
     if inspection == Inspection::Stop {
-        stop_pass("auth", &marker_custody);
+        record_stop_takeover("auth", &marker_custody);
     }
     Ok(())
 }
 
-fn stop_pass(arm: &str, (operation, fence, originating): &(String, i64, i64)) {
+fn record_stop_takeover(arm: &str, (operation, fence, originating): &(String, i64, i64)) {
     println!(
-        "PART_F_STOP_PASS arm={arm} operation={operation} park_fence={fence} originating_fence={originating}"
+        "STOP_TAKEOVER_COMPLETED arm={arm} operation={operation} park_fence={fence} originating_fence={originating}"
     );
 }
 

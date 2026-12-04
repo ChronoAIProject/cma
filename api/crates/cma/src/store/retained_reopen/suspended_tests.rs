@@ -896,8 +896,8 @@ async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_
     assert_eq!(due.candidates.len(), 1);
     assert_eq!(due.candidates[0].id, *id);
 
-    // Exercise atomic_pause_revive/readback.rs:86 (recovery.source_generation < ctx.runtime_generation)
-    // before checking the exact numeric generation so a reverted negative control hits readback.rs:86 Conflict.
+    // Read the source under the new custody before asserting its generation.
+    // The persisted source generation must be older than the current runtime generation.
     let unlaunched = reader
         .read_revive_unlaunched_source(&ctx)
         .await

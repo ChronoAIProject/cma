@@ -32,20 +32,14 @@ impl ConnectionService {
         for _ in 0..MAX_PAGES {
             let heads = self
                 .store
-                .page(Some(&owner.subject), after.as_deref())
+                .listed_page(Some(&owner.subject), after.as_deref(), PAGE)
                 .await?;
-            for head in &heads {
-                if head.owner != owner.subject {
+            for listed in &heads {
+                if listed.head.owner != owner.subject {
                     return Err(Error::Unavailable);
                 }
                 connections += 1;
-                // Other stores keep their own record kinds here; they count as
-                // the owner's records but reference no channel.
-                match self.store.connection(&head.record_id).await {
-                    Ok((record, _)) => referenced.extend(record.channel_record),
-                    Err(Error::NotFound) => {}
-                    Err(error) => return Err(error),
-                }
+                referenced.extend(self.store.census_channel_reference(listed).await?);
             }
             if heads.len() < PAGE {
                 let channels = self.channel_census(&owner.subject, referenced).await?;
@@ -55,7 +49,7 @@ impl ConnectionService {
                     complete: true,
                 });
             }
-            after = heads.last().map(|head| head.record_id.clone());
+            after = heads.last().map(|listed| listed.head.record_id.clone());
         }
         Err(Error::Unavailable)
     }

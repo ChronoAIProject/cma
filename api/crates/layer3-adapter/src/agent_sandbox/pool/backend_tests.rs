@@ -152,3 +152,39 @@ async fn production_backend_assigns_original_warm_pod_before_binding_and_replays
         "--wait-for-assignment"
     );
 }
+
+#[tokio::test]
+async fn prepared_status_requires_assignment_even_without_native_home_annotation() {
+    let fixture = Fixture::new().await;
+    assigned(&fixture).await;
+    fixture.state.lock().unwrap().rows.get_mut(MEMBER).unwrap()["metadata"]["labels"]
+        [crate::agent_sandbox::OWNER_LABEL] = serde_json::json!(fixture.client.config.deployment);
+    let handle = RuntimeHandle::new("agent-sandbox:warm-member:member-uid");
+    let client = client(&fixture, false);
+    let member = client.get(&handle).await.unwrap().unwrap();
+    assert!(!kube::ResourceExt::annotations(&member)
+        .contains_key(crate::agent_sandbox::NATIVE_HOME_ANNOTATION));
+    let transport = Arc::new(Transport {
+        state: fixture.state.clone(),
+        binds: Mutex::new(vec![]),
+        native_digests: Mutex::new(vec![]),
+    });
+    let backend = AgentSandboxBackend::new(client, transport);
+    let frame = RequestFrame::PreparedAgentStatus(PreparedAgentStatusRequest {
+        sandbox_id: "sbx_one".into(),
+        generation: 1,
+        home_identity: "a".repeat(43),
+        boot_id: "b".repeat(32),
+        workspace_id: "workspace-1".into(),
+        slot: AgentSlot("agent-1".into()),
+        open_rt_op_id: "c".repeat(64),
+        conversation_id: ConversationId::new("conversation-1"),
+        authority_fence: 1,
+    });
+    // Transport::exchange panics if a frame is sent without assignment.
+    assert!(matches!(
+        backend.exchange(&handle, frame).await,
+        Err(AdapterError::Unavailable(message))
+            if message == "native status requires a fresh acknowledged assignment"
+    ));
+}

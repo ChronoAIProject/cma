@@ -25,3 +25,19 @@ impl FencedNativeFixture {
         );
     }
 }
+
+#[test]
+fn retry_due_decodes_absence_null_and_writer_timestamp() {
+    assert_eq!(fixture_retry_due(&doc! {}), None);
+    assert_eq!(fixture_retry_due(&doc! {"op_retry_at_ms": null}), None);
+    assert_eq!(
+        fixture_retry_due(&doc! {"op_retry_at_ms": 123_i64}),
+        Some(SystemTime::UNIX_EPOCH + Duration::from_millis(123))
+    );
+}
+
+#[test]
+#[should_panic(expected = "retry time must be a BSON Int64")]
+fn retry_due_rejects_malformed_bson() {
+    let _ = fixture_retry_due(&doc! {"op_retry_at_ms": "123"});
+}

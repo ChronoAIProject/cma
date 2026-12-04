@@ -1,4 +1,4 @@
-//! Loopback HTTP proxy (behind real K8s `/portforward`) & adapter observer for real `layer4-runtime` P0-3 tests.
+//! Loopback HTTP proxy over Kubernetes port forwarding and adapter observer for Prepared Ready tests.
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

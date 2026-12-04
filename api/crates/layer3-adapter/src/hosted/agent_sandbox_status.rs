@@ -27,6 +27,11 @@ impl AgentSandboxBackend {
                 ));
             }
         } else {
+            if matches!(&frame, RequestFrame::PreparedAgentStatus(_)) {
+                return Err(AdapterError::Unavailable(
+                    "native status requires a fresh acknowledged assignment".into(),
+                ));
+            }
             // Eviction or a missing incarnation requires adoption/bootstrap to
             // supply a new acknowledgement; it must not bypass native proof.
             let object = self

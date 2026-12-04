@@ -1,6 +1,19 @@
 use super::*;
 
 impl FencedNativeFixture {
+    pub(in crate::sandbox::worker_tests) fn worker_with_default_home_policy(
+        &self,
+        image: &str,
+        adapter: Arc<dyn SandboxAdapter>,
+    ) -> Arc<SandboxWorker> {
+        self.worker_with_adapter(
+            image,
+            "fixture-member",
+            adapter,
+            self.provider.home_policy(),
+        )
+    }
+
     pub(in crate::sandbox::worker_tests) fn worker_with_adapter(
         &self,
         image: &str,

@@ -1,4 +1,4 @@
-//! The operator-provisioned transaction drain qualification (PE ruling D1).
+//! The operator-provisioned transaction drain qualification.
 //!
 //! Configuration never mints this authority, and neither does a readable Mongo
 //! parameter. The operator's qualification procedure records its evidence

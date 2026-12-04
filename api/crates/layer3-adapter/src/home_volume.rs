@@ -340,7 +340,7 @@ pub trait HomeVolumeStore: Send + Sync {
     ) -> Result<()>;
 }
 
-fn identifier(value: &str) -> bool {
+pub(crate) fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 256
         && value.trim() == value

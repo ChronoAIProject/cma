@@ -494,3 +494,7 @@ fn now_ms() -> i64 {
 #[cfg(test)]
 #[path = "worker_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "worker_credential_lineage_tests.rs"]
+mod credential_lineage_tests;

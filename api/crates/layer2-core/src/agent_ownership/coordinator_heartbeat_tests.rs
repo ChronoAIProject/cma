@@ -301,7 +301,8 @@ async fn fatal_observation_distinguishes_submillisecond_membership_from_expiry()
                 .manager
                 .heartbeat_membership(Ok(Err(OwnershipError::Unavailable(
                     "gated heartbeat".into()
-                )))),
+                )
+                .into()))),
             Err(OwnershipError::Unavailable(_))
         ));
         output.assert_decision("heartbeat_store_unavailable", 0, (true, false), 0, elapsed);
@@ -421,4 +422,70 @@ async fn maintain_legacy_confirmed_distinguishes_skipped_and_confirmed_ticks() {
             assert!(after.expires_at_ms > before.expires_at_ms);
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn legacy_maintain_step_retries_a_skipped_heartbeat_then_confirms() {
+    use crate::agent_ownership::MaintenanceStep;
+
+    for (mode, skip_elapsed) in [(7, Duration::ZERO), (1, Duration::from_secs(2))] {
+        let fixture = renewing_fixture().await;
+        assert!(!fixture.manager.contains_failures());
+        let original = fixture.leases().await;
+        let deadline = *fixture.manager.member_deadline.lock().unwrap();
+        let mut updates = fixture.manager.subscribe_membership();
+        updates.borrow_and_update();
+
+        tokio::time::advance(TICK).await;
+        fixture.store.heartbeat_mode.store(mode, Ordering::SeqCst);
+        let started = Instant::now();
+        let mut pending = Box::pin(fixture.manager.maintain_step());
+        if mode == 1 {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(1_999), &mut pending)
+                    .await
+                    .is_err()
+            );
+            tokio::time::advance(Duration::from_millis(1)).await;
+        }
+        let skipped = pending.await.unwrap();
+        let completion = Instant::now();
+        assert_eq!(completion - started, skip_elapsed);
+        let MaintenanceStep::RetryAt(next_at) = skipped else {
+            panic!("mode {mode}: skipped legacy heartbeat must return RetryAt");
+        };
+        assert_eq!(next_at, completion + TICK);
+        assert!(!updates.has_changed().unwrap());
+        assert_eq!(*fixture.manager.member_deadline.lock().unwrap(), deadline);
+        assert_eq!(fixture.leases().await, original);
+        assert_eq!(fixture.store.calls.load(Ordering::SeqCst), 0);
+        assert_serving(&fixture);
+
+        fixture.store.heartbeat_mode.store(0, Ordering::SeqCst);
+        tokio::time::sleep_until(next_at).await;
+        let confirmed = fixture.manager.maintain_step().await.unwrap();
+        let MaintenanceStep::Confirmed { hints, next_at } = confirmed else {
+            panic!("mode {mode}: restored legacy heartbeat must return Confirmed");
+        };
+        assert!(hints.is_empty());
+        assert_eq!(next_at, Instant::now() + TICK);
+        assert!(updates.has_changed().unwrap());
+        assert!(*fixture.manager.member_deadline.lock().unwrap() > deadline);
+        assert_eq!(fixture.store.calls.load(Ordering::SeqCst), 2);
+        for (before, after) in original.iter().zip(fixture.leases().await) {
+            assert_eq!(after.token, before.token);
+            assert!(after.expires_at_ms > before.expires_at_ms);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn legacy_maintain_step_propagates_fatal_heartbeat_and_fails() {
+    let fixture = renewing_fixture().await;
+    fixture.store.heartbeat_mode.store(9, Ordering::SeqCst);
+    assert!(matches!(
+        fixture.manager.maintain_step().await,
+        Err(OwnershipError::IncompatibleProtocol)
+    ));
+    fixture.assert_failed();
 }

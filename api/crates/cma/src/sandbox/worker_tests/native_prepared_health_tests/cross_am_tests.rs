@@ -175,7 +175,7 @@ async fn prepared_ready_health_rejects_stale_fence_changed_conversation_dead_age
                 slot,
                 open_rt_op_id: layer2_core::operation_keys::DeterministicKeyTree::new(
                     record.id.as_str(),
-                    &format!("native-preparation:{}", record.id),
+                    format!("native-preparation:{}", record.id),
                     1,
                 )
                 .supervisor_operation_key("open_agent_complete")

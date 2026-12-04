@@ -148,7 +148,7 @@ where
 {
     let handle = setup.handle().clone();
     std::thread::Builder::new()
-        .name("parte-fixture-thread".into())
+        .name("worker-stack-fixture-thread".into())
         .stack_size(SETUP_STACK)
         .spawn(move || handle.block_on(build()))
         .unwrap()
@@ -172,7 +172,7 @@ fn scheduled_sweep(
     Box::pin(
         DiagnosticContext::background("sandbox_scheduler")
             .scope(sweep)
-            .instrument(tracing::info_span!("parte_witness", witness = label)),
+            .instrument(tracing::info_span!("worker-stack", witness = label)),
     )
 }
 
@@ -191,7 +191,7 @@ fn labelled(
         .collect();
     assert_eq!(found.len(), 1, "{label}: `{message}` {pairs:?} {found:?}");
     let marker = found.remove(0);
-    eprintln!("parte-witness marker {label}: {marker:?}");
+    eprintln!("worker-stack marker {label}: {marker:?}");
     (format!("{label}: {message}"), marker.site)
 }
 
@@ -371,7 +371,7 @@ async fn refused(fixture: GuardFixture) {
     database.drop().await.unwrap();
 }
 
-/// Row 2. For each mismatch, the scheduler sweep claims the executing
+/// For each mismatch, the scheduler sweep claims the executing
 /// prepared Create and the claim guard refuses it in Phase B.
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

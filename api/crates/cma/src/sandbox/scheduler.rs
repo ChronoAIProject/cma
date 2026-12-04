@@ -65,14 +65,10 @@ impl SandboxSweep for RoutedSweep<WorkspaceWorker> {
 
 /// One lifecycle sweep, exactly as the scheduler spawns it: the sweep future
 /// is built and polled inside its own task on a runtime worker.
-fn sweep_task(
-    worker: Arc<dyn SandboxSweep>,
-) -> impl std::future::Future<Output = Result<usize, SandboxStoreError>> + Send + 'static {
-    async move {
-        layer2_core::diagnostic_context::DiagnosticContext::background("sandbox_scheduler")
-            .scope(worker.run_due(SystemTime::now()))
-            .await
-    }
+async fn sweep_task(worker: Arc<dyn SandboxSweep>) -> Result<usize, SandboxStoreError> {
+    layer2_core::diagnostic_context::DiagnosticContext::background("sandbox_scheduler")
+        .scope(worker.run_due(SystemTime::now()))
+        .await
 }
 
 /// The routed Sandbox sweep task the production scheduler spawns.

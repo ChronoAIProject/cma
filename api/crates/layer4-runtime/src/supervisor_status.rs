@@ -198,9 +198,9 @@ impl Supervisor {
                 &binding.workspace,
                 &binding.worktree.workspace,
             )? != crate::workspace_removal_paths::Presence::Original
-            || !binding
+            || binding
                 .home_identity
-                .is_some_and(|id| id.require(std::path::Path::new(&resources.home)).is_ok())
+                .is_none_or(|id| id.require(std::path::Path::new(&resources.home)).is_err())
             || !binding.worktree_identity.is_some_and(|id| {
                 id.require(std::path::Path::new(&resources.worktree_path))
                     .is_ok()

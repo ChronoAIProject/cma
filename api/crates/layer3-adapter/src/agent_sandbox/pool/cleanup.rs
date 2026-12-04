@@ -68,6 +68,20 @@ impl NativePoolCleanup {
     }
 }
 
+pub(super) enum CleanupObservation {
+    Pending(&'static str),
+    Absent { pod_list_version: String },
+}
+
+impl CleanupObservation {
+    pub(super) fn require_absence(self) -> Result<()> {
+        match self {
+            Self::Pending(reason) => Err(unavailable(reason)),
+            Self::Absent { .. } => Ok(()),
+        }
+    }
+}
+
 impl AgentSandboxPools {
     /// Read-only recovery. Never recreate a claim to discover what to retire.
     pub async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup> {
@@ -164,7 +178,9 @@ impl AgentSandboxPools {
     /// Call only with a durable plan. Pending GC or an unrecorded member causes
     /// a retry; successful return proves claim, owned Sandbox and Pod absence.
     pub async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
-        self.cleanup_compute(original, None).await?;
+        self.cleanup_compute(original, None)
+            .await?
+            .require_absence()?;
         self.cleanup_owned_volumes(original).await
     }
 
@@ -172,9 +188,9 @@ impl AgentSandboxPools {
         &self,
         original: &NativePoolCleanup,
         guard: Option<&ClaimRollbackGuard<'_>>,
-    ) -> Result<()> {
+    ) -> Result<CleanupObservation> {
         if self.plan_cleanup(original).await? != *original {
-            return Err(unavailable(
+            return Ok(CleanupObservation::Pending(
                 "native cleanup identities must be persisted first",
             ));
         }
@@ -217,7 +233,9 @@ impl AgentSandboxPools {
         // Read again after mutations; a controller racing the initial snapshot
         // cannot be omitted from the next durable plan.
         if self.plan_cleanup(original).await? != *original {
-            return Err(unavailable("native cleanup discovered another member"));
+            return Ok(CleanupObservation::Pending(
+                "native cleanup discovered another member",
+            ));
         }
         let desired = model::claim(&self.config, &original.request)?;
         if self
@@ -227,14 +245,18 @@ impl AgentSandboxPools {
             .map_err(api_error)?
             .is_some()
         {
-            return Err(unavailable("native claim deletion remains pending"));
+            return Ok(CleanupObservation::Pending(
+                "native claim deletion remains pending",
+            ));
         }
         if let Some(claim) = &original.claim {
             if !self.cleanup_members(claim).await?.is_empty() {
-                return Err(unavailable("native member deletion remains pending"));
+                return Ok(CleanupObservation::Pending(
+                    "native member deletion remains pending",
+                ));
             }
         }
-        self.cleanup_pods_absent(original).await
+        self.observe_cleanup_pods(original).await
     }
 
     async fn cleanup_owned_volumes(&self, original: &NativePoolCleanup) -> Result<()> {

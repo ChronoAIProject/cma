@@ -239,17 +239,17 @@ fn workspace_completion_requires_exact_owned_admission_and_parent() {
     }
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
-async fn workspace_completion_survives_health_and_claim_with_old_record_fallback() {
-    let (client, name, store) = database().await;
-    let plan = plan();
+async fn publish_after_health(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+) -> (Record, NativePreparedWorkspaceProof) {
     store
-        .reconcile_native_prepared_target(Some(&plan), 1, NOW)
+        .reconcile_native_prepared_target(Some(plan), 1, NOW)
         .await
         .unwrap();
-    let record = publish_ready(&store).await;
-    let mut value = workspace_proof::document(&record, Some(&proof(&record))).unwrap();
+    let record = publish_ready(store).await;
+    let completion = proof(&record);
+    let mut value = workspace_proof::document(&record, Some(&completion)).unwrap();
     value.insert("lease_until", NOW);
     value.insert("check_after", NOW);
     store
@@ -267,6 +267,44 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
         .finish_native_prepared_work(&claim, claim.record.clone(), NOW, LATER)
         .await
         .unwrap();
+    (record, completion)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn workspace_completion_survives_production_prepared_admission_after_health() {
+    let (client, name, store) = database().await;
+    let plan = plan();
+    let (record, completion) = publish_after_health(&store, &plan).await;
+    open_ready_fixture::install_admission_routing(&store);
+    let request = admission(&store, &plan, "proof-owner", "proof-claim").await;
+    let SandboxAdmissionResult::Created(parent) = admit_at(&store, request, NOW)
+        .await
+        .expect("production admission must accept the post-health Prepared request")
+    else {
+        panic!("post-health Prepared request must create a fresh Sandbox");
+    };
+    assert_eq!(parent.id, record.payload.id);
+    let value = store
+        .native_prepared
+        .find_one(doc! {"_id":parent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let owned = read(&value).unwrap();
+    assert_eq!(
+        workspace_proof::read(&value, &owned.payload).unwrap(),
+        Some(completion)
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn workspace_completion_survives_health_and_claim_with_old_record_fallback() {
+    let (client, name, store) = database().await;
+    let plan = plan();
+    let (record, _) = publish_after_health(&store, &plan).await;
     open_ready_fixture::install_admission_routing(&store);
     let admission = admission(&store, &plan, "proof-owner", "proof-claim").await;
     let parent = super::adoption_tests::admit_retained_prepared_parent(&store, admission).await;

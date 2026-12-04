@@ -47,8 +47,8 @@ pub(super) async fn read_claimed_workspace(store: &MongoSandboxStore, kind: Kind
     row
 }
 
-// The numbered Workspace lease is five seconds from Mongo's clock
-// (2b67eb9a04, d578c45416). Its ordinary projection uses whole seconds.
+// The numbered Workspace lease is five seconds from Mongo's clock.
+// Its ordinary projection uses whole seconds.
 pub(super) fn numbered_workspace_lease(
     row: &Document,
     server_before: i64,
@@ -230,7 +230,7 @@ async fn never_activated_off_claims_keep_their_long_lease_and_version_one_shape(
     let (client, name) = database("work_floor_never_on").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     seed_ordinary_work(&store).await;
-    // 3886698770 retains ordinary Sandbox queue custody in OFF mode.
+    // OFF mode retains ordinary Sandbox queue custody.
     let kind = Kind::Sandbox;
     let requested = at(1860);
     claim_work(kind, &store, "legacy", at(0), requested.clone())
@@ -247,7 +247,7 @@ async fn never_activated_off_claims_keep_their_long_lease_and_version_one_shape(
         .is_none());
 
     // Workspace always acquires numbered RenewedV1 custody, even with
-    // ordinary renewal disabled (e1c349dc18, 3a836ac9f0).
+    // ordinary renewal disabled.
     let floor = client
         .database(&name)
         .collection::<Document>("sandbox_credentials");

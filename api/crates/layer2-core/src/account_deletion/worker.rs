@@ -76,7 +76,7 @@ impl AccountErasureWorker {
         let progress = checkpoint.clone();
         let committed = match self
             .store
-            .commit_checkpointed(deletion, events, expected, Some(&lease.token), checkpoint)
+            .commit(deletion, events, expected, Some(&lease.token), checkpoint)
             .await
         {
             Ok(()) => true,
@@ -138,12 +138,14 @@ impl AccountErasureWorker {
                 () = tokio::time::sleep(period) => {
                     let expected = deletion.revision;
                     let mut renewed = deletion.clone();
-                    if renewed.renew(lease.fence, &crate::now_rfc3339(), self.lease).is_err() {
-                        return Ok(None);
+                    match renewed.renew(lease.fence, &crate::now_rfc3339(), self.lease) {
+                        Ok(()) => {}
+                        Err(AccountDeletionError::StaleFence) => return Ok(None),
+                        Err(error) => return Err(error),
                     }
                     match self
                         .store
-                        .commit(renewed.clone(), Vec::new(), expected, Some(&lease.token))
+                        .commit(renewed.clone(), Vec::new(), expected, Some(&lease.token), None)
                         .await
                     {
                         Ok(()) => *deletion = renewed,
@@ -188,16 +190,20 @@ impl AccountErasureWorker {
             Ok(StepOutcome::Verified {
                 residue,
                 checkpoint,
-            }) if step == ErasureStep::VerifyNoResidue => {
-                let zero = residue.is_zero();
-                let classes = residue_classes(&residue);
-                deletion.residue = Some(residue);
-                if zero {
+            }) if step == ErasureStep::VerifyNoResidue => match (residue.is_zero(), checkpoint) {
+                (true, Some(evidence)) => {
+                    evidence.validate_completion(deletion.id.as_str(), &at)?;
+                    deletion.residue = Some(residue);
                     let event = deletion.complete(fence, &at, self.tombstone_retention)?;
-                    return Ok((vec![event], checkpoint));
+                    return Ok((vec![event], Some(evidence)));
                 }
-                deletion.block(fence, &at, ErasureBlock::ResidueFound { classes })?
-            }
+                (false, None) => {
+                    let classes = residue_classes(&residue);
+                    deletion.residue = Some(residue);
+                    deletion.block(fence, &at, ErasureBlock::ResidueFound { classes })?
+                }
+                _ => return Err(AccountDeletionError::Invalid),
+            },
             Ok(StepOutcome::Refused {
                 inventory,
                 reason,
@@ -206,14 +212,6 @@ impl AccountErasureWorker {
                 deletion.inventory = inventory;
                 let event = deletion.block(fence, &at, reason)?;
                 return Ok((vec![event], checkpoint));
-            }
-            Ok(StepOutcome::Completed { counts }) if step != ErasureStep::VerifyNoResidue => {
-                deletion.advance(fence, &at, counts)?
-            }
-            Ok(StepOutcome::Pending { retry_after }) => {
-                let until = crate::rfc3339_at(SystemTime::now() + retry_after);
-                deletion.defer(fence, &at, &until)?;
-                return Ok((Vec::new(), None));
             }
             Ok(_) => return Err(AccountDeletionError::Invalid),
             Err(ErasureFailure::Transient { reason }) => deletion.retry(fence, &at, reason)?,

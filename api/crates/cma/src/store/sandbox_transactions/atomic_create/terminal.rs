@@ -27,6 +27,9 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+#[path = "terminal/replay.rs"]
+mod replay;
+
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
@@ -45,7 +48,7 @@ async fn guard_rollback_snapshot(
         .await
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
-    if row.get_str("status").ok() == Some("provisioning") {
+    if replay::status(&row).map_err(ApplyError::Domain)? == SandboxStatus::Provisioning {
         let current = crate::store::sandboxes::read_sandbox(&row).map_err(ApplyError::Domain)?;
         if current.owner != parent.owner
             || current.origin != parent.origin
@@ -67,6 +70,10 @@ async fn guard_rollback_snapshot(
         if owner.matched_count != 1 {
             return Err(conflict());
         }
+    } else {
+        crate::store::work_schema::sandbox_operation_lease(&row).map_err(ApplyError::Domain)?;
+        crate::store::work_schema::sandbox_terminal_receipt_fence(&row)
+            .map_err(ApplyError::Domain)?;
     }
 
     Ok(row)
@@ -200,7 +207,19 @@ impl MongoSandboxStore {
         let mut write =
             phases.prepare_phase_r(ctx, proof, cause, doc! {"$set": fields}, startup_result)?;
         write.unset_after_digest(doc! { "op_retry_at_ms": "", "op_attempt": "" });
+        write.replace_replay(replay::predicate(write.replay().clone()));
         let mut session = self.client.start_session().await.map_err(unavailable)?;
+        if let Some(settled) = replay::settled(
+            self,
+            &mut session,
+            ctx,
+            write.replay(),
+            claim_cleanup.as_ref(),
+        )
+        .await?
+        {
+            return Ok(settled);
+        }
         start_transaction(&mut session).await.map_err(unavailable)?;
         let result = async {
             let fence = check_fence(
@@ -222,34 +241,15 @@ impl MongoSandboxStore {
                 FenceCheck::Current => {}
             }
             let persisted = guard_rollback_snapshot(self, &mut session, parent).await?;
-            // A prepared rollback publishes only with its proved compute checkpoint.
-            if ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox && claim_cleanup.is_none() {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-            }
-            if let Some(cleanup) = &claim_cleanup {
-                // A prepared Claim's checkpoint lives under its original
-                // operation; a cold Claim's under its recorded Claim POST.
-                let recorded = if ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox {
-                    persisted
-                        .get_document(crate::store::native_prepared::PREPARED_CLAIM_CLEANUP)
-                        .ok()
-                } else {
-                    persisted
-                        .get_document("op_create_provider_posts")
-                        .ok()
-                        .and_then(|posts| posts.get_document("claim").ok())
-                        .and_then(|claim| claim.get_document("claim_cleanup").ok())
-                };
-                let expected = mongodb::bson::serialize_to_document(cleanup).map_err(|error| {
-                    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
-                })?;
-                if recorded != Some(&expected) {
-                    return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-                }
-            }
+            let _ = replay::validate_cleanup(&persisted, ctx.lease.op_kind, claim_cleanup.as_ref())
+                .map_err(ApplyError::Domain)?;
             let result = phases
                 .publish_terminal_in_session(&write, &mut session)
                 .await?;
+            if result == Confirmed::Replayed(()) {
+                return replay::confirm_replay(&persisted, &ctx.lease, claim_cleanup.as_ref())
+                    .map_err(ApplyError::Domain);
+            }
             if result != Confirmed::Applied(()) {
                 return Ok(result);
             }
@@ -321,9 +321,15 @@ impl MongoSandboxStore {
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => Ok(Confirmed::Applied(())),
             CommitOutcome::Unknown(error) => {
-                phases
-                    .confirm_terminal_commit(&session, &write, error)
-                    .await
+                replay::confirm_unknown(
+                    self,
+                    &session,
+                    &ctx.lease,
+                    write.replay(),
+                    claim_cleanup.as_ref(),
+                    error,
+                )
+                .await
             }
             CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
         }

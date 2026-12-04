@@ -128,16 +128,21 @@ impl MongoAgentOwnership {
             })
             .await
             .map_err(unavailable)?;
-        self.heartbeat_member(&member.instance_id, false).await
+        let membership = self.current_membership().await?;
+        if !membership.members.iter().any(|row| {
+            row.instance_id == member.instance_id && !row.draining && row.is_live(membership.now_ms)
+        }) {
+            return Err(OwnershipError::Stale);
+        }
+        Ok(membership)
     }
 
-    pub(super) async fn heartbeat_member(
+    pub(super) async fn drain_member(
         &self,
         instance_id: &str,
-        draining: bool,
     ) -> Result<Membership, OwnershipError> {
-        let (filter, change) = membership_update(instance_id, draining);
-        let operation = if draining { "drain" } else { "heartbeat" };
+        let (filter, change) = membership_update(instance_id, true);
+        let operation = "drain";
         let updated = if self.uses_member_admission(instance_id) {
             let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
             timeout_at(deadline, async {
@@ -177,25 +182,29 @@ impl MongoAgentOwnership {
                 .map_err(unavailable)?
         };
         if updated.matched_count != 1 {
+            self.validate_member_expiry(instance_id).await?;
             return Err(OwnershipError::Stale);
         }
         self.membership().await
     }
 
-    pub(super) async fn admitted_heartbeat(
+    pub(super) async fn bounded_heartbeat(
         &self,
         instance_id: &str,
         until: Instant,
-    ) -> Result<Membership, OwnershipError> {
+    ) -> Result<Membership, HeartbeatError> {
+        if until <= Instant::now() {
+            return Err(HeartbeatError::Deadline);
+        }
         let membership = timeout_at(until, async {
             let permit = self
                 .admit_member_write(instance_id, until, "heartbeat")
                 .await
-                .map_err(unavailable)?;
+                .map_err(|_| HeartbeatError::Deadline)?;
             let mut session = self.client.start_session().await.map_err(unavailable)?;
             let max_time_ms =
                 heartbeat_max_time_ms(until.saturating_duration_since(Instant::now()))
-                    .ok_or_else(|| unavailable("heartbeat has no remaining write budget"))?;
+                    .ok_or(HeartbeatError::Deadline)?;
             let (filter, change) = membership_update(instance_id, false);
             // Use one command without automatic retry so a code 50 reply settles
             // this attempt. A retry could mask an earlier ambiguous write.
@@ -240,18 +249,43 @@ impl MongoAgentOwnership {
                 },
             )
             .await
-            .map_err(unavailable)?;
+            .map_err(|error| {
+                if matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50) {
+                    HeartbeatError::Deadline
+                } else {
+                    unavailable(error).into()
+                }
+            })?;
             if !matched {
-                return Err(OwnershipError::Stale);
+                // A failed predicate never repairs a malformed stored expiry.
+                // Inspect the exact row within the original confirmation budget.
+                self.validate_member_expiry(instance_id).await?;
+                return Err(OwnershipError::Stale.into());
             }
-            self.membership().await
+            self.membership().await.map_err(HeartbeatError::from)
         })
         .await
-        .map_err(unavailable)??;
+        .map_err(|_| HeartbeatError::Deadline)??;
         if Instant::now() >= until {
-            return Err(unavailable("heartbeat confirmation deadline elapsed"));
+            return Err(HeartbeatError::Deadline);
         }
         Ok(membership)
+    }
+
+    async fn validate_member_expiry(&self, instance_id: &str) -> Result<(), OwnershipError> {
+        if let Some(row) = self
+            .members
+            .find_one(doc! {"_id": instance_id})
+            .projection(doc! {"expires_at": 1})
+            .read_concern(ReadConcern::majority())
+            .selection_criteria(ReadPreference::Primary.into())
+            .max_time(Duration::from_millis(STORE_DEADLINE_MS))
+            .await
+            .map_err(unavailable)?
+        {
+            row.get_datetime("expires_at").map_err(invalid)?;
+        }
+        Ok(())
     }
 }
 
@@ -276,7 +310,10 @@ pub(super) async fn live_remaining_ms(
 fn membership_update(instance_id: &str, draining: bool) -> (Document, Vec<Document>) {
     let mut filter = doc! {
         "_id": instance_id, "protocol": i64::from(PROTOCOL_VERSION),
-        "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+        "$expr": {"$and": [
+            {"$eq": [{"$type": "$expires_at"}, "date"]},
+            {"$gt": ["$expires_at", "$$NOW"]},
+        ]},
     };
     if !draining {
         filter.insert("draining", false);

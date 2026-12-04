@@ -61,18 +61,26 @@ impl Host for LiveHost {
 /// directly so `F` (fix-binary) translators outside the mount namespace work.
 fn translator_from_proc(proc_self: &Path) -> Result<Option<Translator>, String> {
     let exe = proc_self.join("exe");
-    let (Ok(own_path), Ok(own)) = (std::fs::read_link(&exe), std::fs::metadata(&exe)) else {
-        return Ok(None);
-    };
+    let own_path = std::fs::read_link(&exe)
+        .map_err(|error| format!("read supervisor executable link: {error}"))?;
+    let own =
+        std::fs::metadata(&exe).map_err(|error| format!("stat supervisor executable: {error}"))?;
     let maps = std::fs::read(proc_self.join("maps"))
         .map_err(|error| format!("inspect supervisor mappings: {error}"))?;
     let auxv = std::fs::read(proc_self.join("auxv"))
         .map_err(|error| format!("inspect supervisor auxiliary vector: {error}"))?;
+    let command = read_command(&proc_self.join("cmdline"))
+        .map_err(|error| format!("inspect supervisor command line: {error}"))?;
+    let argv0 = command
+        .iter()
+        .position(|byte| *byte == 0)
+        .filter(|end| *end > 0)
+        .map(|end| &command[..end]);
     let own = Image {
         path: own_path.as_os_str().as_bytes(),
         identity: FileIdentity::of(&own),
     };
-    Ok(binfmt_translator(&maps, own, maps::loader_base(&auxv)))
+    binfmt_translator(&maps, own, maps::loader_base(&auxv)?, argv0)
 }
 
 /// Exempt a process only after two complete, independently validated

@@ -114,7 +114,11 @@ async fn stage(
         return Ok(false);
     };
     let debt = candidate(&row)?;
-    let authority = decode_sealed_credential_authority(&row)?;
+    if matches!(debt.payload, DebtPayload::Invalid(_)) {
+        return Err(WriterError::Invalid(
+            "claimed credential debt changed before settlement",
+        ));
+    }
     let lineage = LINEAGE_FIELDS.iter().any(|field| row.contains_key(field));
     let parents = database.collection::<Document>("sandboxes");
     let parent = parents
@@ -134,7 +138,13 @@ async fn stage(
         if fenced.matched_count != 1 {
             return Err(WriterError::Superseded);
         }
-        finalize_retired_credential_custody(session, database, &debt, authority.as_ref()).await?;
+        finalize_retired_credential_custody(
+            session,
+            database,
+            &debt,
+            debt.credential_issuance_authority.as_ref(),
+        )
+        .await?;
     }
     let changed = rows
         .update_one(filter.clone(), update.clone())

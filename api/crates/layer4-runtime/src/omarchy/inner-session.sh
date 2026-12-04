@@ -1,10 +1,7 @@
 #!/bin/bash
 set -euo pipefail
-desktop_ready_file=$1
-rfb_socket=$2
-if ! { : >&3; } 2>/dev/null; then
-  exec 3>&2
-fi
+desktop_ready_file=$1 rfb_socket=$2
+{ : >&3; } 2>/dev/null || exec 3>&2
 startup_started_us=${EPOCHREALTIME/./}
 startup_stage=environment
 startup_event() {
@@ -14,9 +11,8 @@ startup_event() {
 }
 export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
 export PATH=/home/cma/.local/bin:/usr/local/bin:/usr/share/omarchy/bin:/usr/bin
-export XDG_CURRENT_DESKTOP=Hyprland XDG_SESSION_TYPE=wayland LANG=en_US.UTF-8
+export XDG_CURRENT_DESKTOP=Hyprland XDG_SESSION_TYPE=wayland LANG=en_US.UTF-8 XCURSOR_SIZE=24
 export QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software QSG_RHI_BACKEND=software
-export XCURSOR_SIZE=24
 mkdir -p "$HOME/.config" "$HOME/.local/state/omarchy" "$HOME/.local/share/applications"
 if [[ ! -e "$HOME/.config/omarchy/shell.json" ]]; then
   cp -an "$OMARCHY_PATH/config/." "$HOME/.config/"
@@ -45,7 +41,6 @@ source_dir, templates_dir = omarchy_path / "themes/tokyo-night", omarchy_path / 
 user_theme_dir, user_templates_dir = home / ".config/omarchy/themes/tokyo-night", home / ".config/omarchy/themed"
 lock_path = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "omarchy-theme-set.lock"
 DENIED_REPO_FILES = {"alacritty.toml", "foot.ini", "ghostty.conf", "kitty.conf", "vscode.json"}
-
 KEY_RE, VAL_RE = re.compile(r"^[A-Za-z0-9_-]+$"), re.compile(r"^[A-Za-z0-9#(),._+/% -]*$")
 HEX6_RE, HEX68_RE = re.compile(r"^#[0-9A-Fa-f]{6}$"), re.compile(r"^#([0-9A-Fa-f]{6})(?:[0-9A-Fa-f]{2})?$")
 RGB_HEX_RE = re.compile(r"^[Rr][Gg][Bb][Aa]?\(([0-9A-Fa-f]{6})(?:[0-9A-Fa-f]{2})?\)$")
@@ -121,20 +116,19 @@ def is_stg(x: Path, sd: Path) -> bool:
 def hop_link(cur: Path, tgt: str, rest: list[str]) -> tuple[Path, list[str]]:
     return (Path("/"), list(Path(tgt).parts[1:]) + rest) if os.path.isabs(tgt) else (cur.parent, [x for x in tgt.split("/") if x and x != "."] + rest)
 def touches_staging(p: Path) -> bool:
-    try:
-        sd, cur, rest, hops = state_dir.resolve(), Path("/"), list(p.absolute().parts[1:]), 0
-        while rest:
-            if (seg := rest.pop(0)) in ("", "."): continue
-            cur = cur.parent if seg == ".." else cur / seg
-            if is_stg(cur, sd): return True
-            if seg != ".." and cur.is_symlink():
-                if (hops := hops + 1) > 40: return True
-                cur, rest = hop_link(cur, os.readlink(cur), rest)
-        return False
-    except OSError: return True
+    sd, cur, rest, hops = state_dir.resolve(strict=True), Path("/"), list(p.absolute().parts[1:]), 0
+    while rest:
+        if (seg := rest.pop(0)) in ("", "."): continue
+        cur = cur.parent if seg == ".." else cur / seg
+        if is_stg(cur, sd): return True
+        if seg != ".." and (observed := stat_if_present(cur)) and stat.S_ISLNK(observed.st_mode):
+            if (hops := hops + 1) > 40: return True
+            cur, rest = hop_link(cur, os.readlink(cur), rest)
+    return False
 def read_ext(p: Path) -> bytes | None:
-    try: return None if touches_staging(p) or not p.is_file() else p.read_bytes()
-    except OSError: return None
+    if touches_staging(p): return None
+    observed = stat_if_present(p, follow_symlinks=True)
+    return p.read_bytes() if observed and stat.S_ISREG(observed.st_mode) else None
 def read_virtual(name: str, dirs: set[str], files: dict[str, bytes], links: dict[str, str]) -> bytes | None:
     parts, resolved, hops = [p for p in name.split("/") if p and p != "."], [], 0
     while parts:
@@ -173,26 +167,43 @@ def apply_shell_overrides(dirs: set[str], files: dict[str, bytes], links: dict[s
         links.pop("shell.toml", None); files["shell.toml"] = shell_raw
 def overlay_tree(root: Path, dirs: set[str], files: dict[str, bytes], links: dict[str, str], *, from_repo: bool) -> None:
     def put_entry(entry: Path, rel: str) -> None:
-        if entry.is_symlink():
+        mode = entry.lstat().st_mode
+        if stat.S_ISLNK(mode):
             if not from_repo and rel not in dirs: files.pop(rel, None); links[rel] = os.readlink(entry)
-        elif entry.is_dir():
+        elif stat.S_ISDIR(mode):
             if rel not in files and rel not in links:
                 dirs.add(rel)
                 for child in sorted(entry.iterdir()):
                     if not (from_repo and child.name.startswith(".")): put_entry(child, f"{rel}/{child.name}")
-        elif entry.is_file() and rel not in dirs: links.pop(rel, None); files[rel] = entry.read_bytes()
+        elif stat.S_ISREG(mode) and rel not in dirs: links.pop(rel, None); files[rel] = entry.read_bytes()
     for entry in sorted(root.iterdir()):
-        if not entry.name.startswith(".") and not (from_repo and (entry.is_symlink() or entry.name in DENIED_REPO_FILES or entry.name.endswith(".lua"))):
+        if not entry.name.startswith(".") and not (from_repo and (entry.name in DENIED_REPO_FILES or entry.name.endswith(".lua"))):
             put_entry(entry, entry.name)
+def input_is_dir(path: Path) -> bool:
+    if stat_if_present(path) is None:
+        if path != path.parent:
+            input_is_dir(path.parent)
+        return False
+    if not stat.S_ISDIR(path.stat().st_mode):
+        raise SystemExit(f"theme input is not a directory: {path}")
+    return True
+def input_templates(path: Path) -> list[Path]:
+    if not input_is_dir(path): return []
+    return sorted(entry for entry in path.iterdir() if entry.name.endswith(".tpl"))
 def build_expected() -> tuple[set[str], dict[str, bytes], dict[str, str]]:
-    if not source_dir.is_dir(): raise SystemExit(f"missing default omarchy theme directory: {source_dir}")
+    if not input_is_dir(source_dir): raise SystemExit(f"missing default omarchy theme directory: {source_dir}")
     dirs: set[str] = set(); files: dict[str, bytes] = {}; links: dict[str, str] = {}
     overlay_tree(source_dir, dirs, files, links, from_repo=False)
-    if user_theme_dir.is_dir(): overlay_tree(user_theme_dir, dirs, files, links, from_repo=not user_theme_dir.is_symlink() and (user_theme_dir / ".git").is_dir())
+    if input_is_dir(user_theme_dir):
+        git_dir = None
+        if not stat.S_ISLNK(user_theme_dir.lstat().st_mode):
+            git_dir = stat_if_present(user_theme_dir / ".git", follow_symlinks=True)
+        from_repo = git_dir is not None and stat.S_ISDIR(git_dir.st_mode)
+        overlay_tree(user_theme_dir, dirs, files, links, from_repo=from_repo)
     colors_bytes = read_virtual("colors.toml", dirs, files, links)
     if colors_bytes is None: raise SystemExit(f"missing colors.toml in default theme: {source_dir / 'colors.toml'}")
     colors = parse_and_resolve_colors(colors_bytes, read_virtual("light.mode", dirs, files, links) is not None)
-    tpl_files = (sorted(user_templates_dir.glob("*.tpl")) if user_templates_dir.is_dir() else []) + (sorted(templates_dir.glob("*.tpl")) if templates_dir.is_dir() else [])
+    tpl_files = input_templates(user_templates_dir) + input_templates(templates_dir)
     tpl_texts = [(tpl, tpl.read_bytes().decode("utf-8")) for tpl in tpl_files]
     replacements, seen_mix, seen_grad = [], set(), set()
     for key, val in colors.items():
@@ -220,39 +231,48 @@ def build_expected() -> tuple[set[str], dict[str, bytes], dict[str, str]]:
         if not read_virtual(req, dirs, files, links): raise SystemExit(f"incomplete rendered default theme: missing {req}")
     return dirs, files, links
 def is_non_default_user_theme() -> bool:
-    try:
-        if not stat.S_ISREG(marker_path.lstat().st_mode): return False
-        raw = marker_path.read_bytes()
-        name = raw[:-1].decode("utf-8").strip() if raw.endswith(b"\n") and b"\r" not in raw else ""
-        return bool(name and name != "tokyo-night" and stat.S_ISDIR(current_dir.lstat().st_mode) and any(current_dir.iterdir()))
-    except (OSError, UnicodeDecodeError): return False
+    marker = stat_if_present(marker_path)
+    if marker is None or not stat.S_ISREG(marker.st_mode): return False
+    raw = marker_path.read_bytes()
+    try: name = raw[:-1].decode("utf-8").strip() if raw.endswith(b"\n") and b"\r" not in raw else ""
+    except UnicodeDecodeError: return False
+    if not name or name == "tokyo-night": return False
+    theme = stat_if_present(current_dir)
+    return theme is not None and stat.S_ISDIR(theme.st_mode) and any(current_dir.iterdir())
 def is_managed_temp(p: Path) -> bool:
-    try:
-        st, tail = p.lstat(), p.name[16:]
-        if not (tail and tail.isascii() and tail.isdigit()): return False
-        if p.name.startswith(".background.tmp."): return stat.S_ISLNK(st.st_mode) and os.readlink(p) == wallpaper_target
-        if p.name.startswith(".theme.name.tmp."): return stat.S_ISREG(st.st_mode) and b"tokyo-night\n".startswith(p.read_bytes())
-    except OSError: pass
-    return False
+    prefix, tail = p.name[:16], p.name[16:]
+    if prefix not in (".background.tmp.", ".theme.name.tmp.") or not (tail and tail.isascii() and tail.isdigit()): return False
+    mode = p.lstat().st_mode
+    if prefix == ".background.tmp.": return stat.S_ISLNK(mode) and os.readlink(p) == wallpaper_target
+    return stat.S_ISREG(mode) and b"tokyo-night\n".startswith(p.read_bytes())
 def bg_managed_or_absent() -> bool:
-    try: return not os.path.lexists(bg_path) or (stat.S_ISLNK(bg_path.lstat().st_mode) and os.readlink(bg_path) == wallpaper_target)
-    except OSError: return False
+    observed = stat_if_present(bg_path)
+    return observed is None or (stat.S_ISLNK(observed.st_mode) and os.readlink(bg_path) == wallpaper_target)
+def stat_if_present(path: Path, *, follow_symlinks: bool = False):
+    try: return path.stat(follow_symlinks=follow_symlinks)
+    except FileNotFoundError: return None
+def theme_entries(root: Path):
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                observed = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(observed.st_mode): pending.append(entry.path)
+                yield Path(entry.path), observed
 def is_managed_tree(root: Path, dirs: set[str], files: dict[str, bytes], links: dict[str, str], *, strict: bool) -> bool:
-    if not os.path.lexists(root): return True
-    try:
-        if not stat.S_ISDIR(root.lstat().st_mode): return False
-        for dp, dns, fns in os.walk(root, followlinks=False):
-            for n in dns + fns:
-                p = Path(dp) / n; st = p.lstat(); rel = p.relative_to(root).as_posix()
-                if stat.S_ISDIR(st.st_mode): ok = rel in dirs
-                elif stat.S_ISLNK(st.st_mode): ok = (rel in links and os.readlink(p) == links[rel]) if strict else (rel in links or rel in files)
-                elif stat.S_ISREG(st.st_mode): ok = (rel in files and files[rel].startswith(p.read_bytes())) if strict else (rel in files or rel in links)
-                else: ok = False
-                if not ok: return False
-        return True
-    except OSError: return False
+    root_info = stat_if_present(root)
+    if root_info is None: return True
+    if not stat.S_ISDIR(root_info.st_mode): return False
+    for p, st in theme_entries(root):
+        rel = p.relative_to(root).as_posix()
+        if stat.S_ISDIR(st.st_mode): ok = rel in dirs
+        elif stat.S_ISLNK(st.st_mode): ok = (rel in links and os.readlink(p) == links[rel]) if strict else (rel in links or rel in files)
+        elif stat.S_ISREG(st.st_mode): ok = (rel in files and files[rel].startswith(p.read_bytes())) if strict else (rel in files or rel in links)
+        else: ok = False
+        if not ok: return False
+    return True
 def all_temps_managed() -> bool:
-    return not state_dir.is_dir() or all(is_managed_temp(p) for p in state_dir.iterdir() if p.name.startswith((".theme.name.tmp.", ".background.tmp.")))
+    return all(is_managed_temp(p) for p in state_dir.iterdir() if p.name.startswith((".theme.name.tmp.", ".background.tmp.")))
 def virtual_links_valid(dirs: set[str], files: dict[str, bytes], links: dict[str, str]) -> bool:
     try:
         sd = state_dir.resolve(); td, bd = sd / "theme", sd / "background"
@@ -279,33 +299,31 @@ def virtual_links_valid(dirs: set[str], files: dict[str, bytes], links: dict[str
                     elif rest and not stat.S_ISDIR(st.st_mode): return False
         return True
     except OSError: return False
-def clean_staging_residue(dirs: set[str] | None = None, files: dict[str, bytes] | None = None, links: dict[str, str] | None = None) -> None:
-    if dirs is not None and os.path.lexists(next_dir) and is_managed_tree(next_dir, dirs, files, links, strict=True): shutil.rmtree(next_dir, ignore_errors=True)
-    if state_dir.is_dir():
-        for p in state_dir.iterdir():
-            if is_managed_temp(p): p.unlink(missing_ok=True)
+def clean_staging_residue(dirs: set[str], files: dict[str, bytes], links: dict[str, str]) -> None:
+    if stat_if_present(next_dir) is not None and is_managed_tree(next_dir, dirs, files, links, strict=True): shutil.rmtree(next_dir)
+    for p in state_dir.iterdir():
+        if is_managed_temp(p): p.unlink(missing_ok=True)
 def published_valid() -> bool:
-    try:
-        if not current_dir.is_dir() or current_dir.is_symlink(): return False
-        if any(not (p := current_dir / r).is_file() or p.stat().st_size == 0 or touches_staging(p) for r in ("colors.toml", "hyprland.lua", "shell.toml")): return False
-        return not any((p := Path(dp) / n).is_symlink() and (not p.exists() or touches_staging(p)) for dp, dns, fns in os.walk(current_dir, followlinks=False) for n in dns + fns)
-    except OSError: return False
+    root = stat_if_present(current_dir)
+    if root is None or not stat.S_ISDIR(root.st_mode): return False
+    for name in ("colors.toml", "hyprland.lua", "shell.toml"):
+        required = current_dir / name
+        observed = stat_if_present(required, follow_symlinks=True)
+        if observed is None or not stat.S_ISREG(observed.st_mode) or not observed.st_size or touches_staging(required): return False
+    return not any(stat.S_ISLNK(info.st_mode) and (stat_if_present(p, follow_symlinks=True) is None or touches_staging(p)) for p, info in theme_entries(current_dir))
 def is_exact_tokyo_night(dirs: set[str], files: dict[str, bytes], links: dict[str, str], dir_mode: int, file_mode: int) -> bool:
-    try:
-        mst, cst = marker_path.lstat(), current_dir.lstat()
-        if not stat.S_ISREG(mst.st_mode) or stat.S_IMODE(mst.st_mode) != file_mode or marker_path.read_bytes() != b"tokyo-night\n": return False
-        if not stat.S_ISLNK(bg_path.lstat().st_mode) or os.readlink(bg_path) != wallpaper_target: return False
-        if not stat.S_ISDIR(cst.st_mode) or stat.S_IMODE(cst.st_mode) != dir_mode: return False
-        found_dirs, found_files, found_links = set(), set(), set()
-        for dp, dns, fns in os.walk(current_dir, followlinks=False):
-            for n in dns + fns:
-                p = Path(dp) / n; pst = p.lstat(); rel = p.relative_to(current_dir).as_posix()
-                if stat.S_ISLNK(pst.st_mode) and links.get(rel) == os.readlink(p): found_links.add(rel)
-                elif stat.S_ISDIR(pst.st_mode) and stat.S_IMODE(pst.st_mode) == dir_mode: found_dirs.add(rel)
-                elif stat.S_ISREG(pst.st_mode) and stat.S_IMODE(pst.st_mode) == file_mode and rel in files and p.read_bytes() == files[rel]: found_files.add(rel)
-                else: return False
-        return found_dirs == dirs and found_files == set(files) and found_links == set(links)
-    except OSError: return False
+    mst, cst, bst = (stat_if_present(p) for p in (marker_path, current_dir, bg_path))
+    if not mst or not stat.S_ISREG(mst.st_mode) or stat.S_IMODE(mst.st_mode) != file_mode or marker_path.read_bytes() != b"tokyo-night\n": return False
+    if not bst or not stat.S_ISLNK(bst.st_mode) or os.readlink(bg_path) != wallpaper_target: return False
+    if not cst or not stat.S_ISDIR(cst.st_mode) or stat.S_IMODE(cst.st_mode) != dir_mode: return False
+    found_dirs, found_files, found_links = set(), set(), set()
+    for p, pst in theme_entries(current_dir):
+        rel = p.relative_to(current_dir).as_posix()
+        if stat.S_ISLNK(pst.st_mode) and links.get(rel) == os.readlink(p): found_links.add(rel)
+        elif stat.S_ISDIR(pst.st_mode) and stat.S_IMODE(pst.st_mode) == dir_mode: found_dirs.add(rel)
+        elif stat.S_ISREG(pst.st_mode) and stat.S_IMODE(pst.st_mode) == file_mode and rel in files and p.read_bytes() == files[rel]: found_files.add(rel)
+        else: return False
+    return found_dirs == dirs and found_files == set(files) and found_links == set(links)
 if is_non_default_user_theme(): raise SystemExit(0)
 cur_umask = os.umask(0o077); os.umask(cur_umask)
 dir_mode, file_mode = 0o777 & ~cur_umask, 0o666 & ~cur_umask
@@ -315,24 +333,26 @@ except FileExistsError: lock_fd = os.open(lock_path, os.O_RDONLY | os.O_NONBLOCK
 with os.fdopen(lock_fd, "rb") as lock_file:
     fcntl.flock(lock_file, fcntl.LOCK_EX)
     if is_non_default_user_theme(): raise SystemExit(0)
-    try: dirs, files, links = build_expected()
-    except BaseException:
-        if os.path.lexists(marker_path): marker_path.unlink()
-        raise
-    if not (bg_managed_or_absent() and is_managed_tree(current_dir, dirs, files, links, strict=False) and is_managed_tree(next_dir, dirs, files, links, strict=True) and all_temps_managed() and virtual_links_valid(dirs, files, links)):
-        if os.path.lexists(marker_path): marker_path.unlink()
-        raise SystemExit("refusing to overwrite unmanaged owner state")
-    if is_exact_tokyo_night(dirs, files, links, dir_mode, file_mode) and published_valid():
-        clean_staging_residue(dirs, files, links); raise SystemExit(0)
     try:
-        if marker_path.exists() or marker_path.is_symlink(): marker_path.unlink()
+        dirs, files, links = build_expected()
+        if not (bg_managed_or_absent() and is_managed_tree(current_dir, dirs, files, links, strict=False) and is_managed_tree(next_dir, dirs, files, links, strict=True) and all_temps_managed() and virtual_links_valid(dirs, files, links)):
+            raise SystemExit("refusing to overwrite unmanaged owner state")
+        fast_start = is_exact_tokyo_night(dirs, files, links, dir_mode, file_mode) and published_valid()
+        if fast_start:
+            clean_staging_residue(dirs, files, links)
+            if stat_if_present(next_dir) is not None: raise OSError("theme staging cleanup incomplete")
+    except BaseException:
+        marker_path.unlink(missing_ok=True)
+        raise
+    if fast_start: raise SystemExit(0)
+    marker_path.unlink(missing_ok=True)
+    try:
         clean_staging_residue(dirs, files, links)
         next_dir.mkdir(parents=True)
         for rel_d in sorted(dirs): (next_dir / rel_d).mkdir(parents=True, exist_ok=True)
         for rel_f, data in sorted(files.items()): (next_dir / rel_f).write_bytes(data)
         for rel_l, tgt in sorted(links.items()): os.symlink(tgt, next_dir / rel_l)
-        if current_dir.exists() or current_dir.is_symlink():
-            shutil.rmtree(current_dir) if current_dir.is_dir() and not current_dir.is_symlink() else current_dir.unlink()
+        if stat_if_present(current_dir) is not None: shutil.rmtree(current_dir)
         os.replace(next_dir, current_dir)
         tmp_bg = state_dir / f".background.tmp.{os.getpid()}"
         tmp_bg.unlink(missing_ok=True); os.symlink(wallpaper_target, tmp_bg)
@@ -367,28 +387,19 @@ stop() {
   wait "${browser_manager:-}" "${children[@]}" 2>/dev/null || true
 }
 trap stop EXIT INT TERM
-# Inherit the desktop D-Bus/theme environment and monitor the outer owner.
 python3 /usr/local/bin/cma-desktop-browser --serve "$CMA_DESKTOP_OWNER_PID" --wayland </dev/null >/tmp/cma-browser-manager.log 2>&1 9>&- &
 browser_manager=$!
-export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman
-export WLR_RENDERER_ALLOW_SOFTWARE=1
+export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_RENDERER_ALLOW_SOFTWARE=1
 for device in /dev/dri/renderD*; do
   if [[ -r "$device" && -w "$device" ]]; then
     export WLR_RENDERER=gles2 WLR_RENDER_DRM_DEVICE="$device"
     break
   fi
 done
-# VKMS has a primary node only. Its dumb buffers are supported by Mesa's
-# software renderer; vgem's render node denies MODE_CREATE_DUMB.
+# VKMS primary-node dumb buffers work with Mesa software rendering. The vgem render node denies MODE_CREATE_DUMB.
 device=$(python3 /usr/share/cma-omarchy/graphics-device.py)
-if [[ -n "$device" ]]; then
-  export WLR_RENDERER=gles2 WLR_RENDER_DRM_DEVICE="$device"
-fi
-if [[ "$WLR_RENDERER" == pixman ]]; then
-  export AQ_WL_SHM=1
-fi
-# The host only transports the actual Hyprland desktop. No host keybindings
-# intercept the owner's input; every inner window occupies the whole output.
+[[ -z "$device" ]] || export WLR_RENDERER=gles2 WLR_RENDER_DRM_DEVICE="$device"
+[[ "$WLR_RENDERER" != pixman ]] || export AQ_WL_SHM=1
 mkdir -p /tmp/cma-labwc
 cat > /tmp/cma-labwc/rc.xml <<'XML'
 <labwc_config>
@@ -401,8 +412,7 @@ startup_event host_compositor
 labwc --config-dir /tmp/cma-labwc --debug >/tmp/cma-labwc.log 2>&1 &
 children+=("$!")
 export WAYLAND_DISPLAY=wayland-0
-# A killed compositor can leave its socket path behind. Wait until the
-# replacement compositor accepts the connection and applies the output mode.
+# A stale socket can survive a crash. Wait for the replacement to accept connections and apply the output mode.
 output_deadline=$((SECONDS + 10))
 until [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] &&
     timeout 2s wlr-randr --output HEADLESS-1 --custom-mode 1280x800@30Hz >/tmp/cma-wlr-randr.log 2>&1; do
@@ -412,8 +422,6 @@ until [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] &&
   fi
   sleep 0.1
 done
-# Capture the Wayland output directly. CMA's authenticated relay is its only
-# remote entry point; the X11 viewer is an in-Sandbox adapter for native tools.
 rfb_listener=(127.0.0.1 5900)
 rfb_viewer=127.0.0.1:5900
 if [[ -n "$rfb_socket" ]]; then
@@ -445,15 +453,12 @@ while True:
         if time.monotonic()>=deadline:
             sys.exit(1)
         time.sleep(.05)' "$rfb_socket" "${children[1]}"
-# FLTK must use X11 even though the compositor's client environment is Wayland.
 startup_event capture_helper
 env -u WAYLAND_DISPLAY FLTK_BACKEND=x11 vncviewer -display :99 -Shared -SecurityTypes None -FullScreen=0 \
   -RemoteResize=0 -ShortcutModifiers= -AcceptClipboard=0 -SendClipboard=0 \
   -geometry 1280x800+0+0 "$rfb_viewer" >/tmp/cma-vncviewer.log 2>&1 &
 children+=("$!")
 for ((i=0;i<100;i++)); do
-  # FLTK fullscreen windows can omit WM_CLASS/title without a window manager.
-  # It always sets _NET_WM_PID, including on override-redirect windows.
   window=$(xdotool search --onlyvisible --pid "${children[2]}" | head -1 || true)
   [[ -z "$window" ]] || break
   kill -0 "${children[2]}"
@@ -462,7 +467,6 @@ done
 [[ -n "$window" ]]
 xdotool set_window --name CMA-Omarchy-Transport "$window"
 xdotool windowsize "$window" 1280 800 windowmove "$window" 0 0
-export WAYLAND_DISPLAY=wayland-0
 startup_event compositor_output
 AQ_WL_FULLSCREEN=1 Hyprland --config /usr/share/cma-omarchy/hyprland.lua >/tmp/cma-hyprland.log 2>&1 &
 children+=("$!")
@@ -481,8 +485,6 @@ for ((i=0;i<100;i++)); do
   kill -0 "$hypr_pid"
   sleep 0.1
 done
-# A running compositor on its fallback headless output does not prove that the
-# Omarchy desktop is connected to the output being streamed to its owner.
 hyprctl -j monitors | tee /tmp/cma-hyprland-monitors.log | jq -e 'any(.[]; (.name | startswith("WAYLAND-")) and .width == 1280 and .height == 800)' >/dev/null
 startup_event browser_window
 for ((i=0;i<300;i++)); do

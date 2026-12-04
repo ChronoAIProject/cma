@@ -8,7 +8,9 @@ use kube::{
 use crate::HomeVolumeAttachment;
 
 use super::{
-    api_error, model, rejected,
+    api_error,
+    cleanup::CleanupObservation,
+    model, rejected,
     retirement_inventory::{associated, owners},
     spare_inventory::{warm_pool_label_matches, CLAIM_UID_LABEL},
     unavailable, AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolCleanup,
@@ -158,8 +160,11 @@ impl AgentSandboxPools {
                 .owner_references
                 .as_deref()
                 .unwrap_or_default();
-            let assigned = claim.sandbox_name.as_deref() == Some(&member.name_any());
-            if owners.iter().any(|owner| owner.uid == claim.uid) || assigned {
+            let name = member.name_any();
+            // An unassigned cold member takes its Claim's name.
+            let known_name =
+                name == claim.name || claim.sandbox_name.as_deref() == Some(name.as_str());
+            if known_name || owners.iter().any(|owner| owner.uid == claim.uid) {
                 self.cleanup_member(&member, claim)?;
                 let pvc_uid = if claim.request.home.policy.is_native_vct() {
                     let volume = self
@@ -198,14 +203,10 @@ impl AgentSandboxPools {
         Ok(owned)
     }
 
-    pub(super) async fn cleanup_pods_absent(&self, original: &NativePoolCleanup) -> Result<()> {
-        self.cleanup_pod_absence_version(original).await.map(|_| ())
-    }
-
-    pub(super) async fn cleanup_pod_absence_version(
+    pub(super) async fn observe_cleanup_pods(
         &self,
         original: &NativePoolCleanup,
-    ) -> Result<String> {
+    ) -> Result<CleanupObservation> {
         let claim_name = match &original.claim {
             Some(claim) => claim.name.clone(),
             // Cold members take the Claim name, even if the Claim disappeared
@@ -228,6 +229,11 @@ impl AgentSandboxPools {
             .collect();
         let mut live_members = None;
         let (pods, version) = complete_with_version(&self.pods).await?;
+        if version == "0" {
+            return Err(unavailable(
+                "native cleanup Pod inventory has no current version",
+            ));
+        }
         for pod in pods {
             if pod.namespace().as_deref() != Some(&self.config.namespace) {
                 return Err(rejected("native cleanup Pod is outside its namespace"));
@@ -248,7 +254,9 @@ impl AgentSandboxPools {
                             .any(|member| member.uid == owner.uid)
                 })
             {
-                return Err(unavailable("native member Pods remain present"));
+                return Ok(CleanupObservation::Pending(
+                    "native member Pods remain present",
+                ));
             }
             // A late member may lose its Sandbox owner reference before its
             // identity reaches the cleanup plan. Pool evidence still blocks.
@@ -262,7 +270,9 @@ impl AgentSandboxPools {
                     continue;
                 }
                 if member_names.contains(owner.name.as_str()) {
-                    return Err(unavailable("native member Pods remain present"));
+                    return Ok(CleanupObservation::Pending(
+                        "native member Pods remain present",
+                    ));
                 }
                 // List members after Pods so a missing parent cannot be
                 // inferred from an earlier cleanup snapshot.
@@ -287,7 +297,9 @@ impl AgentSandboxPools {
                         .iter()
                         .any(|o| claim_uid == Some(o.uid.as_str()) || o.name == claim_name)
                     {
-                        return Err(unavailable("native claim still owns a running member"));
+                        return Ok(CleanupObservation::Pending(
+                            "native claim still owns a running member",
+                        ));
                     }
                     continue;
                 }
@@ -313,7 +325,9 @@ impl AgentSandboxPools {
                 );
             }
         }
-        Ok(version)
+        Ok(CleanupObservation::Absent {
+            pod_list_version: version,
+        })
     }
 }
 

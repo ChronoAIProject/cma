@@ -1,5 +1,11 @@
 use super::*;
 use layer3_adapter::wire::v4::{AgentReopenOutcome, RuntimeIdentity};
+#[cfg(test)]
+use layer3_adapter::{
+    hosted::{matching_sandbox_owner, with_acknowledged_sandbox_owner},
+    owner_protocol::SandboxOwnerAcknowledgement,
+    wire::v4::MutationProvenance,
+};
 use tokio::sync::oneshot;
 
 pub(in crate::sandbox::worker_tests) struct OpenedProcess {
@@ -94,7 +100,9 @@ impl NativeBackend {
         } else {
             0
         };
-        let response = self.inner.exchange_mutation(&pod, request).await?;
+        let response = self
+            .exchange_mutation_for_fixture_pod(handle, &pod, request)
+            .await?;
         if let HostedMutationReceipt::RestoreAndReopen(batch) = &response {
             self.reopened_conversations.lock().unwrap().extend(
                 batch
@@ -148,6 +156,25 @@ impl NativeBackend {
         Ok(response)
     }
 
+    #[cfg(test)]
+    async fn exchange_mutation_for_fixture_pod(
+        &self,
+        provider_handle: &RuntimeHandle,
+        pod: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        let effect = self.inner.exchange_mutation(pod, request);
+        let Some(provenance) = mutation_provenance(request) else {
+            return effect.await;
+        };
+        let Some(owner) = matching_sandbox_owner(provider_handle, &provenance.runtime)? else {
+            return effect.await;
+        };
+        // The fixture uses a separate handle to address the same acknowledged receiver.
+        let acknowledgement = SandboxOwnerAcknowledgement { owner };
+        with_acknowledged_sandbox_owner(pod, &acknowledgement, effect).await
+    }
+
     pub(super) async fn attach_typed_agent(
         &self,
         handle: &RuntimeHandle,
@@ -197,5 +224,23 @@ impl NativeBackend {
             async move { original.send(input).await }
         });
         Ok(channel)
+    }
+}
+
+#[cfg(test)]
+fn mutation_provenance(request: &HostedMutation) -> Option<&MutationProvenance> {
+    match request {
+        HostedMutation::Bootstrap(request) => request.provenance.as_ref(),
+        HostedMutation::BootstrapPrepared(request) => request.provenance.as_ref(),
+        HostedMutation::InitializeWorkspace(request) => request.provenance.as_ref(),
+        HostedMutation::RemoveWorkspace(request) => request.provenance.as_ref(),
+        HostedMutation::OpenComplete(request) => request.provenance.as_ref(),
+        HostedMutation::PurgeSlot(request) => request.provenance.as_ref(),
+        HostedMutation::RestoreAndReopen(request) => request.provenance.as_ref(),
+        HostedMutation::PrepareResources(request) => request.provenance.as_ref(),
+        HostedMutation::Restart(request) => request.provenance.as_ref(),
+        HostedMutation::Stop(request) => request.provenance.as_ref(),
+        HostedMutation::InstallSkill(request) => request.provenance.as_ref(),
+        HostedMutation::RotateCredential(request) => request.provenance.as_ref(),
     }
 }

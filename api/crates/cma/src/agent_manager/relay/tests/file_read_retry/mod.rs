@@ -5,6 +5,7 @@ use l3::hosted::HostedControlTransport;
 use l3::wire::RequestFrame;
 use l3::SandboxAdapter;
 use layer2_core::{
+    agent_ownership::MaintenancePolicy,
     resource_access::ResourceAccessService,
     sandbox::{
         agent_filesystem::AgentFileService,
@@ -111,7 +112,7 @@ impl Steady {
         let client = Client::with_uri_str(uri).await.unwrap();
         let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
         let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
-        let coordinator = OwnershipCoordinator::prepare_with_options(
+        let coordinator = OwnershipCoordinator::prepare_with_policy_options(
             ownership,
             Member {
                 instance_id: "steady-owner".into(),
@@ -123,6 +124,7 @@ impl Steady {
                 max_owned_agents: 16,
             },
             false,
+            MaintenancePolicy::Legacy,
             true,
         );
         coordinator.activate().await.unwrap();

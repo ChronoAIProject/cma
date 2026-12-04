@@ -182,15 +182,30 @@ impl AccountDeletionStore for FailingRequestStore {
         self.inner.claim_due(holder, now, lease).await
     }
 
+    async fn committed(
+        &self,
+        intended: &AccountDeletion,
+        checkpoint: Option<&ErasureCheckpoint>,
+    ) -> Result<bool, AccountDeletionError> {
+        self.inner.committed(intended, checkpoint).await
+    }
+
     async fn commit(
         &self,
         deletion: AccountDeletion,
         events: Vec<ErasureEvent>,
         expected_revision: u64,
         expected_lease_token: Option<&str>,
+        checkpoint: Option<ErasureCheckpoint>,
     ) -> Result<(), AccountDeletionError> {
         self.inner
-            .commit(deletion, events, expected_revision, expected_lease_token)
+            .commit(
+                deletion,
+                events,
+                expected_revision,
+                expected_lease_token,
+                checkpoint,
+            )
             .await
     }
 }

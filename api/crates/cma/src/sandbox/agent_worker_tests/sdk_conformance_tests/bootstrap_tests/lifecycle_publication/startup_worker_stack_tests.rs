@@ -1,4 +1,4 @@
-//! Part B production witness on Tokio workers with a requested stack of 2 MiB
+//! Production startup tests on Tokio workers with a requested stack of 2 MiB
 //! for `workspace_wait_requeues_after_concurrent_initial_credential_delivery`.
 //! The selector's own Mongo fixture is built and advanced on a joined
 //! large-stack thread against the setup runtime, so its futures need not be
@@ -35,7 +35,7 @@ const VERIFIED: &str = "Agent open receipt verified";
 /// production task bodies are spawned onto the measured workers.
 fn on_fixture_thread(body: fn()) {
     std::thread::Builder::new()
-        .name("parte-fixture-thread".into())
+        .name("worker-stack-fixture-thread".into())
         .stack_size(FIXTURE_STACK)
         .spawn(body)
         .unwrap()
@@ -213,7 +213,7 @@ impl Slot {
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
 fn workspace_wait_requeue_and_startup_takeover_on_two_mib_scheduler_workers() {
-    record_environment("b-startup");
+    record_environment("startup-publication");
     on_fixture_thread(startup_witness);
 }
 
@@ -238,6 +238,13 @@ fn startup_witness() {
         let admitted = h.stored(&waiting.id).await;
         let requests = h.backend.requests().await.len();
         let logs = h.store.agent_log(&waiting.id, 0, 100).await.unwrap();
+        assert_eq!(
+            logs.iter()
+                .filter(|entry| matches!(entry.kind, AgentLogKind::ConversationOpened { .. }))
+                .count(),
+            0,
+            "ConversationOpened must be absent from the pre-Open log",
+        );
         (authority, admitted, requests, logs)
     });
     let capture = Capture::install();
@@ -381,7 +388,7 @@ fn startup_witness() {
         assert_eq!(open.request.authority_fence, fence);
         assert_eq!(open.request.request.resources.base, tree.base_commit);
         eprintln!(
-            "parte-witness b-startup published agent={} original_fence={} fence={fence}",
+            "worker-stack startup-publication published agent={} original_fence={} fence={fence}",
             waiting.id, original.lease.op_fence
         );
         fixture.cleanup().await;

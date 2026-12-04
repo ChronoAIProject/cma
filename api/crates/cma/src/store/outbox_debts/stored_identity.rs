@@ -11,7 +11,7 @@ mod tests;
 /// A supplemental retirement credential debt keeps its original seal's
 /// operation and fence under its own key. Its decoder verifies that key
 /// against the exact newly discovered credential identity.
-pub(super) fn verify_stored_identity(row: &Document) -> Result<(), WriterError> {
+pub(in crate::store) fn verify_stored_identity(row: &Document) -> Result<(), WriterError> {
     let sandbox = string(row, "sandbox_id")?;
     string(row, "owner_id")?;
     let debt_kind = kind(row)?;

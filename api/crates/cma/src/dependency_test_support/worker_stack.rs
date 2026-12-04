@@ -1,9 +1,9 @@
 //! Production stack witnesses on Tokio workers with a requested stack of
-//! 2 MiB, shared by the Part B/E/K/L witness modules. Fixtures are built on
+//! 2 MiB. Fixtures are built on
 //! a separate large-stack setup runtime, so only the production entry runs on
 //! the measured workers. Worker starts and witness entries are printed as
 //! they happen, so an aborted run still names its workers. The OS-reported
-//! stack bound follows the reviewed Part D witness: Darwin may report up to
+//! stack bound allows for platform reporting: Darwin may report up to
 //! 64 KiB above the request, Linux reports the request exactly.
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -12,7 +12,7 @@ use tracing_subscriber::{layer::SubscriberExt as _, registry::LookupSpan, Layer}
 
 pub(crate) const TWO_MIB: usize = 2_097_152;
 const SETUP_STACK: usize = 64 * 1024 * 1024;
-pub(crate) const WORKER_NAME: &str = "parte-stack-worker";
+pub(crate) const WORKER_NAME: &str = "sandbox-stack-worker";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Site {
@@ -174,7 +174,7 @@ impl Capture {
         found
             .into_iter()
             .map(|marker| {
-                eprintln!("parte-witness marker {what}: {marker:?}");
+                eprintln!("worker-stack marker {what}: {marker:?}");
                 (format!("{what}: {message}"), marker.site)
             })
             .collect()
@@ -199,7 +199,7 @@ impl Workers {
             .on_thread_start(move || {
                 let site = site();
                 eprintln!(
-                    "parte-witness worker-start {site:?} requested={stack} page={}",
+                    "worker-stack worker-start {site:?} requested={stack} page={}",
                     page_size()
                 );
                 record.lock().unwrap().push(site);
@@ -228,7 +228,7 @@ impl Workers {
             .chain(sites)
         {
             eprintln!(
-                "parte-witness site {what}: {site:?} requested={} page={}",
+                "worker-stack site {what}: {site:?} requested={} page={}",
                 self.stack,
                 page_size()
             );
@@ -243,7 +243,7 @@ impl Workers {
 pub(crate) fn setup_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
-        .thread_name("parte-fixture-setup")
+        .thread_name("worker-stack-fixture-setup")
         .thread_stack_size(SETUP_STACK)
         .enable_all()
         .build()
@@ -272,16 +272,16 @@ pub(crate) fn on_workers<T: Send + 'static>(
 ) -> (T, (String, Site)) {
     on(&workers.runtime, async move {
         let entry = site();
-        eprintln!("parte-witness entry {what}: {entry:?}");
+        eprintln!("worker-stack entry {what}: {entry:?}");
         (future.await, (format!("entry {what}"), entry))
     })
 }
 
-/// The measured workers set their stack size explicitly. Record the
-/// inherited setting, which the qualification runner leaves unset.
+/// The measured workers set their stack size explicitly. Log
+/// `RUST_MIN_STACK` and the system page size for diagnostics.
 pub(crate) fn record_environment(witness: &str) {
     eprintln!(
-        "parte-witness {witness} RUST_MIN_STACK={:?} page={}",
+        "worker-stack {witness} RUST_MIN_STACK={:?} page={}",
         std::env::var_os("RUST_MIN_STACK"),
         page_size()
     );

@@ -23,6 +23,15 @@ struct AfterHeartbeat {
     holding: AtomicBool,
 }
 
+impl AfterHeartbeat {
+    async fn after_heartbeat(&self, instance: &str) {
+        if instance == "manager-a" && self.armed.swap(false, Ordering::SeqCst) {
+            self.heartbeat_done.notify_one();
+            self.effect_held.notified().await;
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl OwnershipStore for AfterHeartbeat {
     async fn register(&self, member: Member) -> Result<Membership, OwnershipError> {
@@ -34,12 +43,21 @@ impl OwnershipStore for AfterHeartbeat {
         draining: bool,
     ) -> Result<Membership, OwnershipError> {
         let membership = self.store.heartbeat(instance, draining).await?;
-        if instance == "manager-a" && self.armed.swap(false, Ordering::SeqCst) {
-            self.heartbeat_done.notify_one();
-            self.effect_held.notified().await;
-        }
+        self.after_heartbeat(instance).await;
         Ok(membership)
     }
+    async fn heartbeat_until(
+        &self,
+        id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError> {
+        let membership = self.store.heartbeat_until(id, until).await?;
+        tokio::time::timeout_at(until, self.after_heartbeat(id))
+            .await
+            .map_err(|_| HeartbeatError::Deadline)?;
+        Ok(membership)
+    }
+
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.store.membership().await
     }
@@ -272,7 +290,7 @@ async fn acquisition_retry_rechecks_assignment_after_known_abort() {
         .expect("CHRONO_TEST_MONGODB_FAILPOINT_URI must name a disposable replica set");
     let admin_client = Client::with_uri_str(&uri).await.unwrap();
     let admin = admin_client.database("admin");
-    let name = format!("cma_e2_retry_{}", uuid::Uuid::new_v4().simple());
+    let name = format!("cma_placement_retry_{}", uuid::Uuid::new_v4().simple());
     let database = admin_client.database(&name);
     let joiner = MongoAgentOwnership::open(&admin_client, &name)
         .await
@@ -280,8 +298,8 @@ async fn acquisition_retry_rechecks_assignment_after_known_abort() {
     joiner.register(member("a")).await.unwrap();
     database.create_collection("agents").await.unwrap();
     let target = AgentPlacementTarget {
-        agent_id: AgentId("agt_e2_retry".into()),
-        sandbox_id: SandboxId("sbx-e2-rebalance-0731".into()),
+        agent_id: AgentId("agt_placement_retry".into()),
+        sandbox_id: SandboxId("sbx-rebalance-0261".into()),
     };
     let shard = i32::from(sandbox_shard_id(target.sandbox_id.as_str()));
     assert_eq!(shard, 4);
@@ -373,7 +391,7 @@ async fn same_parent_agents_use_one_placement_for_acquisition_and_retry() {
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
         .expect("CHRONO_TEST_MONGODB_URI must name a MongoDB replica set");
-    let name = format!("cma_e2_placement_{}", uuid::Uuid::new_v4().simple());
+    let name = format!("cma_parent_placement_{}", uuid::Uuid::new_v4().simple());
     let client = Client::with_uri_str(uri).await.unwrap();
     let database = client.database(&name);
     database.create_collection("agents").await.unwrap();
@@ -382,15 +400,15 @@ async fn same_parent_agents_use_one_placement_for_acquisition_and_retry() {
     let mut assigned = member("b");
     assigned.max_owned_agents = 2;
     store.register(assigned).await.unwrap();
-    let parent = SandboxId("sbx-e2-rebalance-0731".into());
+    let parent = SandboxId("sbx-rebalance-0261".into());
     let shard = sandbox_shard_id(parent.as_str());
     assert_eq!(shard, 4);
     let agents = database.collection::<Document>("agents");
     let mut incumbents = Vec::new();
     for (id, bucket) in [
-        ("agt_e2_first", Bson::Int32(i32::from(shard))),
-        ("agt_e2_second", Bson::Int64(i64::from(shard))),
-        ("agt_e2_waiting", Bson::Int32(i32::from(shard))),
+        ("agt_placement_first", Bson::Int32(i32::from(shard))),
+        ("agt_placement_second", Bson::Int64(i64::from(shard))),
+        ("agt_placement_waiting", Bson::Int32(i32::from(shard))),
     ] {
         let lineage = doc! {
             "sandbox_id": parent.as_str(),
@@ -425,7 +443,7 @@ async fn same_parent_agents_use_one_placement_for_acquisition_and_retry() {
                 .unwrap();
         }
         assert!(store.acquire_target(&target, "a").await.unwrap().is_none());
-        if id == "agt_e2_waiting" {
+        if id == "agt_placement_waiting" {
             assert!(store.acquire_target(&target, "b").await.unwrap().is_none());
             assert!(store.owner(&target.agent_id).await.unwrap().is_none());
             continue;
@@ -435,9 +453,10 @@ async fn same_parent_agents_use_one_placement_for_acquisition_and_retry() {
         let repeated = store.acquire_target(&target, "b").await.unwrap().unwrap();
         assert_eq!(repeated.token, first.token);
         let wrong = AgentPlacementTarget {
-            sandbox_id: SandboxId("sbx-e2-16".into()),
+            sandbox_id: SandboxId("sbx-other-parent-0000".into()),
             ..target.clone()
         };
+        assert_ne!(sandbox_shard_id(wrong.sandbox_id.as_str()), shard);
         assert_eq!(
             store.acquire_target(&wrong, "b").await,
             Err(OwnershipError::Stale)

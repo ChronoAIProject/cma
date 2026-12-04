@@ -1,4 +1,4 @@
-//! Synchronous constructors for the B3 Mongo contract scenarios.
+//! Synchronous constructors for the MongoDB lifecycle queue tests.
 //!
 //! Each constructor builds its child future in its own short-lived frame and
 //! pins it on the heap, so the awaiting scenario's poll frame keeps only the

@@ -134,7 +134,6 @@ impl Fixture {
         .concat()
     }
 
-    /// The verdict under the supervisor's own translator.
     fn check(&self, process: &Path) -> Result<bool, String> {
         inspect(process, &host(Some(self.translator.clone())))
     }
@@ -146,7 +145,10 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        let cleanup = std::fs::remove_dir_all(&self.root);
+        if !std::thread::panicking() {
+            cleanup.expect("remove control relay fixture directory");
+        }
     }
 }
 
@@ -224,15 +226,13 @@ fn translated_relay_is_exempt_only_under_the_supervisors_own_translator() {
     let fixture = Fixture::new();
     let process = fixture.translated_relay(&fixture.guest_maps());
     assert_eq!(fixture.check(&process), Ok(true));
-    // A native supervisor never accepts the translated form.
     assert_eq!(inspect(&process, &host(None)), Ok(false));
     let mut elsewhere = fixture.translator.clone();
     elsewhere.path = b"/other/translator".to_vec();
     assert_eq!(inspect(&process, &host(Some(elsewhere))), Ok(false));
 }
 
-/// SA-09 controls A-D and the live shape E: anonymous code is the translator's
-/// only at the exact range of a code cache the supervisor itself maps.
+/// Anonymous code must match a supervisor code-cache interval exactly.
 #[test]
 fn every_executable_mapping_needs_an_owner() {
     let fixture = Fixture::new();
@@ -244,13 +244,14 @@ fn every_executable_mapping_needs_an_owner() {
         cache.clone(),
     ]
     .concat();
-    // E: the supervisor's own maps yield the translator and its exact cache.
     let live = binfmt_translator(
         supervisor.as_bytes(),
         image("/srv/supervisor", library(1)),
         None,
+        Some(path.as_bytes()),
     )
-    .unwrap();
+    .expect("supervisor maps should decode")
+    .expect("supervisor maps should identify the translator");
     assert_eq!(live, fixture.translator);
     let (mut none, mut other) = (live.clone(), live.clone());
     none.code_caches.clear();
@@ -261,19 +262,19 @@ fn every_executable_mapping_needs_an_owner() {
     let evil = line(0x900000000000, "r-xp", library(21), "/tmp/evil.so");
     let moved = |range| guest.replace(&cache, &unbacked(range, "rwxp", ""));
     for (maps, translator, relay) in [
-        // A: unattributed anonymous code below the translator base.
+        // Unattributed anonymous code below the translator base.
         (guest.clone() + &below, &live, false),
-        // B: unattributed above the base: an extra region, or the relay's cache
+        // Unattributed above the base: an extra region, or the relay's cache
         // when the supervisor maps no cache or a different range.
         (guest.clone() + &above, &live, false),
         (guest.clone(), &none, false),
         (guest.clone(), &other, false),
-        // C: an unrecognized file-backed image.
+        // An unrecognized file-backed image.
         (guest.clone() + &evil, &live, false),
-        // D: no additional mapping, with or without a code cache.
+        // No additional mapping, with or without a code cache.
         (guest.clone(), &live, true),
         (guest.replace(&cache, ""), &none, true),
-        // E: the same cache at any other start or end is unattributed.
+        // The same cache at any other start or end is unattributed.
         (moved((CACHE.0 + 0x1000, CACHE.1)), &live, false),
         (moved((CACHE.0, CACHE.1 - 0x1000)), &live, false),
         (moved((CACHE.0 - 0x1000, CACHE.1 + 0x1000)), &live, false),
@@ -387,38 +388,37 @@ fn supervisor_translator_is_the_one_foreign_executable_program_mapping() {
         "7fff00000000-7fff00001000 r-xp 00000000 00:00 0                          [vdso]\n".into(),
     ]
     .concat();
-    let find = |maps: &str| binfmt_translator(maps.as_bytes(), own_image, Some(base));
-    assert_eq!(find(&native), None);
-    assert_eq!(binfmt_translator(native.as_bytes(), own_image, None), None);
-
+    let find =
+        |maps: &str, argv0| binfmt_translator(maps.as_bytes(), own_image, Some(base), Some(argv0));
+    assert_eq!(find(&native, LIBC.as_bytes()), Ok(None));
+    let result = binfmt_translator(native.as_bytes(), own_image, None, Some(loader.as_bytes()));
+    assert_eq!(result, Ok(None));
+    let translator = "/opt/binfmt/translator";
     let found = Translator {
-        path: b"/opt/binfmt/translator".to_vec(),
+        path: translator.as_bytes().to_vec(),
         identity: library(2),
         base: BASE - 0x27000,
         code_caches: vec![CACHE],
         mode: TranslatorMode::Prefixed,
     };
-    // Its base is the lowest of its mappings, whatever their permissions. Its
-    // code caches are the anonymous executable regions above that base only.
     let translated = native
         + &unbacked((0x7f0000600000, 0x7f0000601000), "r-xp", "")
-        + &line(BASE - 0x27000, "r--p", library(2), "/opt/binfmt/translator")
-        + &line(BASE, "r-xp", library(2), "/opt/binfmt/translator")
+        + &line(BASE - 0x27000, "r--p", library(2), translator)
+        + &line(BASE, "r-xp", library(2), translator)
         + &unbacked((BASE + 0x1000, BASE + 0x2000), "rw-p", "")
         + &unbacked(CACHE, "rwxp", "");
-    assert_eq!(find(&translated), Some(found));
+    assert_eq!(find(&translated, translator.as_bytes()), Ok(Some(found)));
     let ambiguous = translated + &line(0x900000000000, "r-xp", library(3), "/opt/binfmt/other");
-    assert_eq!(find(&ambiguous), None);
-
-    // A loader without a shared-object name is excluded by AT_BASE.
+    assert_eq!(find(&ambiguous, translator.as_bytes()), Ok(None));
     let bare = [
         supervisor,
         line(base, "r--p", library(31), "/lib/ld-bare"),
         line(base + 0x1000, "r-xp", library(31), "/lib/ld-bare"),
     ]
     .concat();
-    assert_eq!(find(&bare), None);
-    assert!(binfmt_translator(bare.as_bytes(), own_image, None).is_some());
+    assert_eq!(find(&bare, b"/lib/ld-bare"), Ok(None));
+    let discovered = binfmt_translator(bare.as_bytes(), own_image, None, Some(b"/lib/ld-bare"));
+    assert!(matches!(discovered, Ok(Some(_))));
 }
 
 #[cfg(target_os = "linux")]
@@ -437,10 +437,10 @@ fn auxiliary_vector_names_the_loader_base() {
     };
     assert_eq!(
         loader_base(&auxv(&[(3, 0x40), (7, 0x7f0000400000), (0, 0)])),
-        Some(0x7f0000400000)
+        Ok(Some(0x7f0000400000))
     );
-    assert_eq!(loader_base(&auxv(&[(3, 0x40), (0, 0)])), None);
-    assert_eq!(loader_base(&auxv(&[(7, 0), (0, 0)])), None);
+    assert_eq!(loader_base(&auxv(&[(3, 0x40), (0, 0)])), Ok(None));
+    assert_eq!(loader_base(&auxv(&[(7, 0), (0, 0)])), Ok(None));
 }
 
 #[test]

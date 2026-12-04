@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_ownership::{
-    MaintenanceStep, Membership, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION,
+    HeartbeatError, MaintenanceStep, Membership, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION,
 };
 
 impl OwnershipCoordinator {
@@ -8,13 +8,12 @@ impl OwnershipCoordinator {
     /// in the coordinator, independently of the caller's returned wake hint.
     pub async fn maintain_step(&self) -> Result<MaintenanceStep, OwnershipError> {
         if !self.contains_failures() {
-            return self
-                .maintain_legacy()
-                .await
-                .map(|hints| MaintenanceStep::Confirmed {
-                    hints,
-                    next_at: Instant::now() + Duration::from_millis(HEARTBEAT_INTERVAL_MS),
-                });
+            let outcome = self.maintain_legacy_confirmed().await?;
+            let next_at = Instant::now() + Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+            return Ok(match outcome {
+                Some(hints) => MaintenanceStep::Confirmed { hints, next_at },
+                None => MaintenanceStep::RetryAt(next_at),
+            });
         }
         let result = self.retry_step().await;
         if result.is_err() {
@@ -66,7 +65,10 @@ impl OwnershipCoordinator {
         };
         let membership = match result {
             Ok(Ok(membership)) => membership,
-            Err(_) | Ok(Err(OwnershipError::Unavailable(_))) => {
+            Err(_)
+            | Ok(Err(
+                HeartbeatError::Deadline | HeartbeatError::Store(OwnershipError::Unavailable(_)),
+            )) => {
                 if !self.is_ready() {
                     return Err(OwnershipError::Stale);
                 }
@@ -89,7 +91,7 @@ impl OwnershipCoordinator {
                 retry.next_at = next_at;
                 return Ok(MaintenanceStep::RetryAt(retry.next_at));
             }
-            Ok(Err(error)) => return Err(error),
+            Ok(Err(HeartbeatError::Store(error))) => return Err(error),
         };
         let proof = episode.proof();
         let until = self.validate_heartbeat(now, &membership)?;

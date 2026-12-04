@@ -25,13 +25,13 @@ use mongodb::bson::Document;
 use fixture::{payload_from_doc, AmInstance, ColdAmEnv};
 use k8s_api::{MEMBER, POD, PODS};
 
-pub(self) fn expected_open_op(sandbox_id: &str, op_id: &str, orig_fence: u64) -> String {
+fn expected_open_op(sandbox_id: &str, op_id: &str, orig_fence: u64) -> String {
     DeterministicKeyTree::new(sandbox_id, op_id, orig_fence)
         .supervisor_operation_key("open_agent_complete")
         .to_string()
 }
 
-pub(self) fn assert_zero_side_effects(env: &ColdAmEnv, am: &AmInstance, open_baseline: usize) {
+fn assert_zero_side_effects(env: &ColdAmEnv, am: &AmInstance, open_baseline: usize) {
     let t = &am.proxy.telemetry;
     assert_eq!(
         t.owner_headers.load(Ordering::SeqCst),
@@ -88,7 +88,7 @@ fn assert_same_active_claim(at_claim: &Document, at_validated: &Document) {
     }
 }
 
-pub(self) fn assert_preserved_ready_baseline(
+fn assert_preserved_ready_baseline(
     baseline: &Document,
     final_doc: &Document,
     expected_rev: i64,
@@ -125,7 +125,7 @@ pub(self) fn assert_preserved_ready_baseline(
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 fn native_prepared_ready_cold_am_fences_status_during_lease_takeover() {
     std::thread::Builder::new()
-        .name("p0-3-cold-am-fixture".into())
+        .name("prepared-ready-cold-am".into())
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
             tokio::runtime::Builder::new_current_thread()
@@ -272,7 +272,7 @@ fn positive_uncontended_cold_am_handoff() -> Pin<Box<dyn Future<Output = ()> + S
         );
         assert_zero_side_effects(&env, &env.am_b, 0);
         eprintln!(
-            "[P0-3 phase 1 PASS] positive_uncontended_cold_am_handoff sandbox_id={sandbox_id} fence_b={fence_b} rev={}->{} post_k8s_calls={}",
+            "positive_uncontended_cold_am_handoff sandbox_id={sandbox_id} fence_b={fence_b} rev={}->{} post_k8s_calls={}",
             ready_rev,
             ready_rev + 1,
             post_calls.len()
@@ -388,7 +388,7 @@ fn request_leg_lease_takeover_rejects_stale_fence() -> Pin<Box<dyn Future<Output
         assert_preserved_ready_baseline(&ready_doc, &final_doc, ready_rev + 1, fence_b);
         assert_zero_side_effects(&env, &env.am_b, 0);
         eprintln!(
-            "[P0-3 phase 2 PASS] request_leg_lease_takeover sandbox_id={sandbox_id} fA={fence_a} fB={fence_b} wire_code={} a_outcome=Conflict rev={}->{}",
+            "request_leg_lease_takeover sandbox_id={sandbox_id} fA={fence_a} fB={fence_b} wire_code={} a_outcome=Conflict rev={}->{}",
             failure.code,
             ready_rev,
             ready_rev + 1
@@ -478,7 +478,7 @@ fn response_leg_lease_takeover_blocks_delayed_ok() -> Pin<Box<dyn Future<Output 
         assert_preserved_ready_baseline(&ready_doc, &final_doc, ready_rev + 1, fence_b);
         assert_zero_side_effects(&env, &env.am_b, 0);
         eprintln!(
-            "[P0-3 phase 3 PASS] response_leg_lease_takeover sandbox_id={sandbox_id} fA={fence_a} fB={fence_b} a_adapter=Ok(fA) a_outcome=Conflict rev={}->{}",
+            "response_leg_lease_takeover sandbox_id={sandbox_id} fA={fence_a} fB={fence_b} a_adapter=Ok(fA) a_outcome=Conflict rev={}->{}",
             ready_rev,
             ready_rev + 1
         );

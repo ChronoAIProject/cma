@@ -124,6 +124,24 @@ pub enum OwnershipError {
     Unavailable(String),
 }
 
+/// Failure of a serving heartbeat with a caller-supplied cutoff.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HeartbeatError {
+    #[error("ownership operation exceeded its deadline")]
+    Deadline,
+    #[error(transparent)]
+    Store(#[from] OwnershipError),
+}
+
+impl HeartbeatError {
+    pub fn into_ownership_error(self) -> OwnershipError {
+        match self {
+            Self::Deadline => OwnershipError::Unavailable(self.to_string()),
+            Self::Store(error) => error,
+        }
+    }
+}
+
 /// The production adapter uses majority writes and transaction fences. A released
 /// owner row retains its epoch forever; acquisition must never reset that counter.
 #[async_trait::async_trait]
@@ -141,13 +159,12 @@ pub trait OwnershipStore: Send + Sync {
         draining: bool,
     ) -> Result<Membership, OwnershipError>;
     /// Use the caller's cutoff for admission, the serving write and its readback.
+    /// Report expiry of that budget as a deadline even when the store observes it first.
     async fn heartbeat_until(
         &self,
         instance_id: &str,
-        _until: tokio::time::Instant,
-    ) -> Result<Membership, OwnershipError> {
-        self.heartbeat(instance_id, false).await
-    }
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError>;
     async fn membership(&self) -> Result<Membership, OwnershipError>;
     /// Confirm that the exact single-use member ID has expired or is absent.
     async fn member_expiry_confirmed(&self, _instance_id: &str) -> Result<bool, OwnershipError> {

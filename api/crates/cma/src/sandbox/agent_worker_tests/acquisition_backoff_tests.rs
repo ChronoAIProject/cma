@@ -2,7 +2,7 @@ use super::*;
 use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
 use crate::sandbox::agent_scheduler::AgentScheduler;
 use layer2_core::agent_ownership::{
-    Membership, OwnershipError, OwnershipLease, OwnershipToken, ParentPlacement,
+    HeartbeatError, Membership, OwnershipError, OwnershipLease, OwnershipToken, ParentPlacement,
 };
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
@@ -31,6 +31,14 @@ impl OwnershipStore for AcquisitionFault {
 
     async fn heartbeat(&self, id: &str, draining: bool) -> Result<Membership, OwnershipError> {
         self.inner.heartbeat(id, draining).await
+    }
+
+    async fn heartbeat_until(
+        &self,
+        id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, HeartbeatError> {
+        self.inner.heartbeat_until(id, until).await
     }
 
     async fn membership(&self) -> Result<Membership, OwnershipError> {

@@ -1,6 +1,7 @@
 use super::*;
 use crate::diagnostic_context::DiagnosticContext;
 use layer3_adapter::file_read_diagnostics::{self, measure, Stage};
+use std::{future::Future, pin::Pin};
 
 impl AgentFileService {
     pub fn with_read_timings(self: Arc<Self>, enabled: bool) -> Arc<Self> {
@@ -50,59 +51,62 @@ impl AgentFileService {
         .await
     }
 
-    async fn read_inner(
-        &self,
-        caller: &crate::Caller,
-        context: Option<&CallerContext>,
-        credential: Option<&str>,
-        agent_id: &AgentId,
-        path: &str,
+    fn read_inner<'a>(
+        &'a self,
+        caller: &'a crate::Caller,
+        context: Option<&'a CallerContext>,
+        credential: Option<&'a str>,
+        agent_id: &'a AgentId,
+        path: &'a str,
         max_bytes: u64,
-    ) -> Result<AgentFileReadReceipt, AgentFileError> {
-        let authorized = measure(
-            Stage::Authorization,
-            self.authorize(
-                caller,
-                context,
-                credential,
-                agent_id,
-                ResourceCapability::ViewFiles,
-                AccessPurpose::Read,
-            ),
-        )
-        .await?;
-        let request = runtime_request(
-            &authorized.snapshot.lineage.sandbox,
-            agent_id,
-            path,
-            false,
-            |sandbox, boot_id| {
-                Ok(AgentFileReadRequest {
-                    owner_access: authorized
-                        .decision
-                        .allows(ResourceCapability::ManageSharing),
-                    protected_paths: Vec::new(),
-                    sandbox_id: sandbox.id.to_string(),
-                    runtime_generation: generation(sandbox)?,
-                    boot_id,
-                    home_identity: None,
-                    path: path.into(),
-                    max_bytes,
-                })
-            },
-        )?;
-        let response = self
-            .adapter
-            .read_agent_file(
-                &RuntimeHandle(runtime(&authorized.snapshot.lineage.sandbox)?),
-                &request,
+    ) -> Pin<Box<impl Future<Output = Result<AgentFileReadReceipt, AgentFileError>> + 'a>> {
+        // Keep the read future out of the timed and untimed dispatcher frames.
+        Box::pin(async move {
+            let authorized = measure(
+                Stage::Authorization,
+                self.authorize(
+                    caller,
+                    context,
+                    credential,
+                    agent_id,
+                    ResourceCapability::ViewFiles,
+                    AccessPurpose::Read,
+                ),
             )
             .await?;
-        measure(
-            Stage::FinalFence,
-            self.finish(&authorized, agent_id, ResourceCapability::ViewFiles),
-        )
-        .await?;
-        Ok(response)
+            let request = runtime_request(
+                &authorized.snapshot.lineage.sandbox,
+                agent_id,
+                path,
+                false,
+                |sandbox, boot_id| {
+                    Ok(AgentFileReadRequest {
+                        owner_access: authorized
+                            .decision
+                            .allows(ResourceCapability::ManageSharing),
+                        protected_paths: Vec::new(),
+                        sandbox_id: sandbox.id.to_string(),
+                        runtime_generation: generation(sandbox)?,
+                        boot_id,
+                        home_identity: None,
+                        path: path.into(),
+                        max_bytes,
+                    })
+                },
+            )?;
+            let response = self
+                .adapter
+                .read_agent_file(
+                    &RuntimeHandle(runtime(&authorized.snapshot.lineage.sandbox)?),
+                    &request,
+                )
+                .await?;
+            measure(
+                Stage::FinalFence,
+                self.finish(&authorized, agent_id, ResourceCapability::ViewFiles),
+            )
+            .await?;
+            Ok(response)
+        })
     }
 }

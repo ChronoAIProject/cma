@@ -2,8 +2,8 @@
 
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
-    AgentPlacementTarget, LifecycleLeaseClaim, LifecycleResource, Member, Membership,
-    OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore, OwnershipToken,
+    AgentPlacementTarget, HeartbeatError, LifecycleLeaseClaim, LifecycleResource, Member,
+    Membership, OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore, OwnershipToken,
     ParentPlacement, ReconciliationOwner, DEFAULT_LEASE_MS, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -225,7 +225,7 @@ impl OwnershipStore for MongoAgentOwnership {
         instance_id: &str,
         draining: bool,
     ) -> Result<Membership, OwnershipError> {
-        if !draining && self.uses_member_admission(instance_id) {
+        if !draining {
             return self
                 .heartbeat_until(
                     instance_id,
@@ -234,20 +234,18 @@ impl OwnershipStore for MongoAgentOwnership {
                             layer2_core::agent_ownership::STORE_DEADLINE_MS,
                         ),
                 )
-                .await;
+                .await
+                .map_err(HeartbeatError::into_ownership_error);
         }
-        self.heartbeat_member(instance_id, draining).await
+        self.drain_member(instance_id).await
     }
 
     async fn heartbeat_until(
         &self,
         instance_id: &str,
         until: tokio::time::Instant,
-    ) -> Result<Membership, OwnershipError> {
-        if self.uses_member_admission(instance_id) {
-            return self.admitted_heartbeat(instance_id, until).await;
-        }
-        self.heartbeat_member(instance_id, false).await
+    ) -> Result<Membership, HeartbeatError> {
+        self.bounded_heartbeat(instance_id, until).await
     }
 
     async fn membership(&self) -> Result<Membership, OwnershipError> {

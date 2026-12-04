@@ -34,27 +34,15 @@ pub trait AccountDeletionStore: Send + Sync {
         now: &str,
         lease: Duration,
     ) -> Result<Option<AccountDeletion>, AccountDeletionError>;
+    /// Write the receipt, events and supplied effect progress atomically.
     async fn commit(
         &self,
         deletion: AccountDeletion,
         events: Vec<ErasureEvent>,
         expected_revision: u64,
         expected_lease_token: Option<&str>,
-    ) -> Result<(), AccountDeletionError>;
-    /// `commit` with effect progress written in the same transaction, so a
-    /// checkpoint can never outlive the receipt authority that wrote it.
-    async fn commit_checkpointed(
-        &self,
-        deletion: AccountDeletion,
-        events: Vec<ErasureEvent>,
-        expected_revision: u64,
-        expected_lease_token: Option<&str>,
         checkpoint: Option<ErasureCheckpoint>,
-    ) -> Result<(), AccountDeletionError> {
-        let _ = checkpoint;
-        self.commit(deletion, events, expected_revision, expected_lease_token)
-            .await
-    }
+    ) -> Result<(), AccountDeletionError>;
     /// After an uncertain commit: whether exactly this transition is the
     /// durable state, including its effect progress. A competing transition
     /// from the same revision is never mistaken for it.
@@ -62,10 +50,7 @@ pub trait AccountDeletionStore: Send + Sync {
         &self,
         intended: &AccountDeletion,
         checkpoint: Option<&ErasureCheckpoint>,
-    ) -> Result<bool, AccountDeletionError> {
-        let _ = checkpoint;
-        Ok(self.get(&intended.id).await?.as_ref() == Some(intended))
-    }
+    ) -> Result<bool, AccountDeletionError>;
 }
 #[async_trait]
 pub trait AccountErasureEffects: Send + Sync {

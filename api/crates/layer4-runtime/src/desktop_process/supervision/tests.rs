@@ -29,7 +29,10 @@ async fn omarchy_waits_for_the_current_launchers_readiness_marker() {
             .args([
                 "-B",
                 "-c",
-                include_str!("../../omarchy/session_tests.py"),
+                concat!(
+                    include_str!("../../omarchy/session_tests.py"),
+                    include_str!("../../omarchy/theme_io_tests.py"),
+                ),
                 include_str!("../../omarchy/session.sh"),
                 include_str!("../../omarchy/inner-session.sh"),
             ])

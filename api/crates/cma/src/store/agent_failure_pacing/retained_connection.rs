@@ -238,11 +238,13 @@ impl MongoSandboxStore {
             }),
             revisions,
             prior,
-            inspection: self
-                .agent_inspection_parking
-                .then(|| inspection::Retained::observe(&row, &sandbox_row))
-                .flatten()
-                .map(Box::new),
+            // Executing Turns use numbered operation custody. The eligibility
+            // check above excludes other in-flight operations.
+            inspection: if self.agent_inspection_parking && agent.operation_lease().is_none() {
+                inspection::Retained::observe(&row, &sandbox_row)?.map(Box::new)
+            } else {
+                None
+            },
             parents_ready: sandbox.status == SandboxStatus::Active
                 && workspace.status == WorkspaceStatus::Ready
                 && worktree.status == WorktreeStatus::Ready,

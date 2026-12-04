@@ -18,6 +18,14 @@ use crate::store::agent_failure_pacing::{
 };
 use crate::store::MongoSandboxStore;
 
+type RetainedRetirementsGuard<'a> =
+    std::sync::MutexGuard<'a, std::collections::HashMap<AgentId, Arc<RetainedAttempt>>>;
+
+pub(super) enum RetainedRun<T> {
+    Completed(T),
+    Parked,
+}
+
 impl AgentWorker {
     pub(super) async fn reconcile_retained_connection(
         &self,
@@ -134,7 +142,7 @@ impl AgentWorker {
                                     false
                                 }));
                     if !retired {
-                        self.hold_retained_retirement(&target.agent_id, attempt.clone());
+                        self.hold_retained_retirement(&target.agent_id, attempt.clone())?;
                         return Err(SandboxStoreError::Unavailable(
                             "consumed Agent inspection park was not retired".into(),
                         ));
@@ -169,30 +177,38 @@ impl AgentWorker {
                 .await
                 .map_err(|_| SandboxStoreError::Conflict)?;
         }
-        self.run_parking_retained(store, &authority, attempt.clone(), Box::pin(work))
-            .await
+        match self
+            .run_parking_retained(store, &authority, attempt.clone(), Box::pin(work))
+            .await?
+        {
+            RetainedRun::Completed(installed) => Ok(installed),
+            RetainedRun::Parked => Ok(false),
+        }
     }
 
     /// Run connection work as the outermost user of this authority. A receiver refusal
     /// revokes the authority and cancels the work, so a refused retained recovery is
     /// parked only after the run, under the epoch that admitted it.
-    pub(super) async fn run_parking_retained<T: Default>(
+    pub(super) async fn run_parking_retained<T>(
         &self,
         store: &MongoSandboxStore,
         authority: &Arc<Authority>,
         attempt: Arc<RetainedAttempt>,
         work: impl Future<Output = Result<T, SandboxStoreError>>,
-    ) -> Result<T, SandboxStoreError> {
-        let outcome = authority.run(RETAINED.scope(attempt.clone(), work)).await;
-        if outcome.is_err()
-            && authority.receiver_cancelled()
-            && self
-                .park_retained_refusal(store, &authority.token, &attempt)
-                .await?
-        {
-            return Ok(T::default());
+    ) -> Result<RetainedRun<T>, SandboxStoreError> {
+        match authority.run(RETAINED.scope(attempt.clone(), work)).await {
+            Ok(result) => result.map(RetainedRun::Completed),
+            Err(_) => {
+                if authority.receiver_cancelled()
+                    && self
+                        .park_retained_refusal(store, &authority.token, &attempt)
+                        .await?
+                {
+                    return Ok(RetainedRun::Parked);
+                }
+                Err(SandboxStoreError::Conflict)
+            }
         }
-        outcome.map_err(|_| SandboxStoreError::Conflict)?
     }
 
     /// A parked Agent waits for its operator or probe. The one exception is a park this
@@ -208,26 +224,47 @@ impl AgentWorker {
             return Ok(false);
         }
         Ok(!(self.dependencies.registry.target_is_attached(target)
-            && self.retained_retirement(&target.agent_id).is_some()))
+            && self.retained_retirement(&target.agent_id)?.is_some()))
     }
 
-    fn retained_retirements(
-        &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<AgentId, Arc<RetainedAttempt>>> {
-        self.retained_retirements.lock().unwrap_or_else(|poisoned| {
-            tracing::error!("retained retirement state was poisoned; recovering it");
-            poisoned.into_inner()
+    fn retained_retirements(&self) -> Result<RetainedRetirementsGuard<'_>, SandboxStoreError> {
+        self.retained_retirements.lock().map_err(|_| {
+            SandboxStoreError::Unavailable("retained retirement state was poisoned".into())
         })
     }
 
-    fn hold_retained_retirement(&self, agent: &AgentId, attempt: Arc<RetainedAttempt>) {
-        let mut held = self.retained_retirements();
+    fn hold_retained_retirement(
+        &self,
+        agent: &AgentId,
+        attempt: Arc<RetainedAttempt>,
+    ) -> Result<(), SandboxStoreError> {
+        let mut held = self.retained_retirements()?;
         held.insert(agent.clone(), attempt);
+        Ok(())
     }
 
-    fn retained_retirement(&self, agent: &AgentId) -> Option<Arc<RetainedAttempt>> {
-        let held = self.retained_retirements();
-        held.get(agent).cloned()
+    fn retained_retirement(
+        &self,
+        agent: &AgentId,
+    ) -> Result<Option<Arc<RetainedAttempt>>, SandboxStoreError> {
+        let held = self.retained_retirements()?;
+        Ok(held.get(agent).cloned())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poison_retained_retirements_for_test(&self, target: &LiveAgentTarget) {
+        assert!(self.dependencies.registry.target_is_attached(target));
+        let held = self.retained_retirements.lock().unwrap();
+        assert!(held
+            .get(&target.agent_id)
+            .and_then(|attempt| attempt.admitted())
+            .is_some_and(ConnectionRetryObservation::consumed_park));
+        let interruption = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _held = held;
+            panic!("interrupted retained retirement update");
+        }));
+        assert!(interruption.is_err());
+        assert!(self.retained_retirements.is_poisoned());
     }
 
     /// Finish retiring a park this owner consumed for a conversation it holds attached.
@@ -235,16 +272,16 @@ impl AgentWorker {
         &self,
         store: &MongoSandboxStore,
         target: &LiveAgentTarget,
-    ) {
-        let Some(attempt) = self.retained_retirement(&target.agent_id) else {
-            return;
+    ) -> Result<(), SandboxStoreError> {
+        let Some(attempt) = self.retained_retirement(&target.agent_id)? else {
+            return Ok(());
         };
         let Some(observed) = attempt.admitted() else {
-            return;
+            return Ok(());
         };
         match store.complete_retained_inspection(observed).await {
             Ok(true) => {
-                let mut held = self.retained_retirements();
+                let mut held = self.retained_retirements()?;
                 if held
                     .get(&target.agent_id)
                     .is_some_and(|current| Arc::ptr_eq(current, &attempt))
@@ -260,6 +297,7 @@ impl AgentWorker {
                 tracing::warn!(agent_id = %target.agent_id, %error, "Completing a consumed Agent inspection park retirement failed");
             }
         }
+        Ok(())
     }
 
     async fn record_retained_refusal(

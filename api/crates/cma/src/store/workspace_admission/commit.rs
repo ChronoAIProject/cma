@@ -7,7 +7,10 @@ use cma_am_mongo_primitives::guarded::{
     transition_with_fence, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::agent_ownership::ScopedCandidate;
-use mongodb::options::{ReadConcern, WriteConcern};
+use mongodb::{
+    bson::Document,
+    options::{ReadConcern, WriteConcern},
+};
 
 mod child_finality;
 mod effect_target;
@@ -36,19 +39,53 @@ pub(in crate::store) async fn admitted_candidate(
         .find_one(doc! {"_id": id.as_str()})
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    Ok(row
-        .as_ref()
-        .map(|row| read_workspace(row).map(|workspace| (row, workspace)))
-        .transpose()?
-        .filter(|(row, workspace)| {
-            row.get_document("op_lease").is_ok() || workspace.is_unclaimed_initial_prepare()
-        })
-        .map(|(_, workspace)| ScopedCandidate {
-            shard_id: layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str()),
-            sandbox_id: workspace.sandbox_id.clone(),
-            id: workspace,
-            placement_revision: 0,
-        }))
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let workspace = read_workspace(&row)?;
+    let Some(kind) = workspace.operation_kind() else {
+        return Ok(None);
+    };
+    if workspace_operation_lease(row.get("op_lease"), kind)?.is_none()
+        && !workspace.is_unclaimed_initial_prepare()
+    {
+        return Ok(None);
+    }
+    Ok(Some(ScopedCandidate {
+        shard_id: layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str()),
+        sandbox_id: workspace.sandbox_id.clone(),
+        id: workspace,
+        placement_revision: 0,
+    }))
+}
+
+/// Validate present numbered Workspace custody before routing or orphan deferral.
+pub(in crate::store) fn workspace_operation_lease(
+    raw: Option<&Bson>,
+    expected_kind: MajorOpKind,
+) -> Result<Option<&Document>, SandboxStoreError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let corrupt = || SandboxStoreError::Corrupt("invalid Workspace operation lease".into());
+    let lease = raw.as_document().ok_or_else(corrupt)?;
+    if !matches!(lease.get("op_kind"), Some(Bson::String(_)))
+        || !matches!(lease.get("phase"), Some(Bson::String(_)))
+    {
+        return Err(corrupt());
+    }
+    let active: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(lease.clone()).map_err(|_| corrupt())?;
+    if active.op_kind != expected_kind
+        || active.op_id.is_empty()
+        || active.owner_member.is_empty()
+        || active.op_fence == 0
+        || active.originating_fence() == 0
+        || active.originating_fence() > active.op_fence
+    {
+        return Err(corrupt());
+    }
+    Ok(Some(lease))
 }
 
 pub(in crate::store) async fn operation(

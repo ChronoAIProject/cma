@@ -83,3 +83,107 @@ async fn the_owner_census_route_is_owner_scoped_and_versioned() {
         json!({"connections": 1, "channels": 0, "complete": true})
     );
 }
+
+#[tokio::test]
+async fn the_owner_census_refuses_inconsistent_listed_connection_bodies() {
+    let fixture = Fixture::new().await;
+    let service = fixture.service();
+    let store = fixture.store();
+    let mut written = connection("alice", false);
+    written.channel_record = Some(uuid::Uuid::new_v4().to_string());
+    let id = written.id.clone();
+    store.save_connection(&written, None).await.unwrap();
+    let claim = index_id("platform-bot", &["telegram", "fixture-bot"]);
+    store
+        .save(
+            &claim,
+            "alice",
+            &Stored::BotClaim(BotClaim {
+                owner: "alice".into(),
+                connection_id: id.clone(),
+                released: false,
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .owner_census(&owner("alice", false))
+            .await
+            .unwrap()
+            .connections,
+        2
+    );
+
+    let mut foreign = written.clone();
+    foreign.owner = "bob".into();
+    let mut wrong_id = written.clone();
+    wrong_id.id = uuid::Uuid::new_v4().to_string();
+    let records = fixture.records().connections();
+    let id_key = cmaeg_core::ids::RecordId::new(&id).unwrap();
+    let mut missing_tag = serde_json::to_value(Stored::Connection(Box::new(written))).unwrap();
+    missing_tag.as_object_mut().unwrap().remove("record_kind");
+    let cases = [
+        serde_json::to_value(Stored::Connection(Box::new(foreign))).unwrap(),
+        serde_json::to_value(Stored::Connection(Box::new(wrong_id))).unwrap(),
+        missing_tag,
+    ];
+    let mut version = 1;
+    for payload in cases {
+        let bytes = serde_json::to_vec(&payload).unwrap();
+        let sealed = cmaeg_core::seal::seal_connection(&fixture.keys, &id, &bytes).unwrap();
+        version = records
+            .put(&id_key, "alice", &sealed, Some(version))
+            .await
+            .unwrap();
+        assert!(matches!(
+            service.owner_census(&owner("alice", false)).await,
+            Err(Error::Unavailable)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn the_owner_census_counts_a_discord_source_lease_from_its_writer() {
+    let fixture = Fixture::new().await;
+    let service = fixture.service();
+    let id = crate::discord::journal_fixture::write_source_lease_for_census(
+        fixture.records(),
+        fixture.keys.clone(),
+        "alice",
+    )
+    .await;
+    assert_eq!(
+        service.owner_census(&owner("alice", false)).await.unwrap(),
+        OwnerCensus {
+            connections: 1,
+            channels: 0,
+            complete: true
+        },
+    );
+
+    let records = fixture.records().connections();
+    let original = records
+        .get(records.record_url(&id).unwrap().as_str())
+        .await
+        .unwrap();
+    let payload = open_connection(&fixture.keys, &id, &original.blob)
+        .unwrap()
+        .payload;
+    let wrong_id = uuid::Uuid::new_v4().to_string();
+    let sealed = cmaeg_core::seal::seal_connection(&fixture.keys, &wrong_id, &payload).unwrap();
+    records
+        .put(
+            &cmaeg_core::ids::RecordId::new(wrong_id).unwrap(),
+            "alice",
+            &sealed,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.owner_census(&owner("alice", false)).await,
+        Err(Error::Unavailable)
+    ));
+}

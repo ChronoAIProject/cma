@@ -269,19 +269,26 @@ async fn progress(
     let id = deletion.id.as_str();
     let progress = store.database.collection::<Document>(PROGRESS);
     if deletion.status == AccountDeletionStatus::Completed {
-        if let Some(evidence) = checkpoint {
-            store
-                .database
-                .collection::<Document>(DRAIN_EVIDENCE)
-                .insert_one(doc! {
-                    "_id": id, "evidence": &evidence.0,
-                    "committed_at": deletion.completed_at.as_deref().unwrap_or_default(),
-                    "published": false, "claim": mongodb::bson::Bson::Null,
-                })
-                .session(&mut *session)
-                .await
-                .map_err(AttemptError::Driver)?;
-        }
+        let evidence = checkpoint.ok_or(AttemptError::Domain(AccountDeletionError::Invalid))?;
+        let committed_at = deletion
+            .completed_at
+            .as_deref()
+            .ok_or(AttemptError::Domain(AccountDeletionError::Invalid))?;
+        evidence
+            .validate_completion(id, committed_at)
+            .map_err(AttemptError::Domain)?;
+        let proof = completion_sha256(id, committed_at, &evidence.0);
+        store
+            .database
+            .collection::<Document>(DRAIN_EVIDENCE)
+            .insert_one(doc! {
+                "_id": id, "evidence": &evidence.0,
+                "committed_at": committed_at, COMPLETION_SHA256: proof,
+                "published": false, "claim": mongodb::bson::Bson::Null,
+            })
+            .session(&mut *session)
+            .await
+            .map_err(AttemptError::Driver)?;
         progress
             .delete_one(doc! {"_id": id})
             .session(&mut *session)
@@ -320,6 +327,10 @@ pub(super) async fn committed(
 ) -> Result<bool, AccountDeletionError> {
     use mongodb::options::ReadConcern;
     let id = intended.id.as_str();
+    let completed = intended.status == AccountDeletionStatus::Completed;
+    if completed && checkpoint.is_none() {
+        return Err(AccountDeletionError::Invalid);
+    }
     let current = store
         .records
         .find_one(doc! {"_id": id})
@@ -334,7 +345,7 @@ pub(super) async fn committed(
     let Some(checkpoint) = checkpoint else {
         return Ok(true);
     };
-    let (collection, field) = if intended.status == AccountDeletionStatus::Completed {
+    let (collection, field) = if completed {
         (DRAIN_EVIDENCE, "evidence")
     } else {
         (PROGRESS, "checkpoint")
@@ -346,11 +357,35 @@ pub(super) async fn committed(
         .read_concern(ReadConcern::majority())
         .await
         .map_err(driver)?;
-    Ok(row.is_some_and(|row| {
-        row.get_str(field).ok() == Some(checkpoint.0.as_str())
-            && (collection == DRAIN_EVIDENCE
-                || row.get_i64("receipt_revision").ok() == i64::try_from(intended.revision).ok())
-    }))
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let saved = row
+        .get_str(field)
+        .map_err(|_| AccountDeletionError::Invalid)?;
+    if completed {
+        let committed = row
+            .get_str("committed_at")
+            .map_err(|_| AccountDeletionError::Invalid)?;
+        ErasureCheckpoint(saved.to_owned()).validate_completion(id, committed)?;
+        let intended_at = intended
+            .completed_at
+            .as_deref()
+            .ok_or(AccountDeletionError::Invalid)?;
+        checkpoint.validate_completion(id, intended_at)?;
+        if !row
+            .get_str(COMPLETION_SHA256)
+            .is_ok_and(|proof| proof == completion_sha256(id, committed, saved))
+        {
+            return Err(AccountDeletionError::Invalid);
+        }
+        return Ok(saved == checkpoint.0 && committed == intended_at);
+    }
+    let revision = row
+        .get_i64("receipt_revision")
+        .map_err(|_| AccountDeletionError::Invalid)?;
+    let revision = u64::try_from(revision).map_err(|_| AccountDeletionError::Invalid)?;
+    Ok(saved == checkpoint.0 && revision == intended.revision)
 }
 enum AttemptError {
     Domain(AccountDeletionError),

@@ -339,15 +339,20 @@ async fn batch_renewal_retries_known_abort_and_reads_back_lost_commit() {
 #[ignore = "requires disposable failpoint-enabled Mongo via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn ambiguous_commit_never_extends_unconfirmed_deadline() {
     use super::super::mongo_renewal_faults::{Fault, RoutedStore};
-    use layer2_core::agent_ownership::OwnershipCoordinator;
+    use layer2_core::agent_ownership::{MaintenancePolicy, OwnershipCoordinator};
     use std::sync::{atomic::Ordering, Arc};
 
     let store = Arc::new(fixture().await);
     let agent = AgentId("withheld-batch-agent".into());
     seed_agent(&store, &agent, &SandboxId("withheld-batch-parent".into())).await;
     let routed = RoutedStore::new(store.clone(), agent.clone()).await;
-    let coordinator =
-        OwnershipCoordinator::prepare_with_options(routed.clone(), member(INSTANCE), false, true);
+    let coordinator = OwnershipCoordinator::prepare_with_policy_options(
+        routed.clone(),
+        member(INSTANCE),
+        false,
+        MaintenancePolicy::Legacy,
+        true,
+    );
     coordinator.activate().await.unwrap();
     let owner = coordinator.acquire(&agent).await.unwrap().unwrap();
     let before = store.owner(&agent).await.unwrap().unwrap();

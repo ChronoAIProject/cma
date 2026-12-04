@@ -315,8 +315,27 @@ pub(super) fn decode_watch_candidate(
     let attempts = u64::try_from(integer(watch, "attempts")?)
         .map_err(|_| WriterError::Invalid("late mint watch attempts"))?;
     let claim_revision = optional_integer(watch, "claim_revision")?
-        .map(|rev| u64::try_from(rev).map_err(|_| WriterError::Invalid("watch claim revision")))
+        .map(|revision| {
+            u64::try_from(revision)
+                .ok()
+                .filter(|revision| *revision > 0)
+                .ok_or(WriterError::Invalid("watch claim revision"))
+        })
         .transpose()?;
+    if attempts != 0 && claim_revision.is_none() {
+        return Err(WriterError::Invalid("watch claim revision missing"));
+    }
+    let stored_claim = watch.get("claim");
+    if let Some(claim) = stored_claim {
+        let claim = claim
+            .as_document()
+            .ok_or(WriterError::Invalid("watch claim document"))?;
+        claim_revision.ok_or(WriterError::Invalid("watch claim revision missing"))?;
+        string(claim, "member")?;
+        if integer(claim, "lease_until_ms")? <= 0 {
+            return Err(WriterError::Invalid("watch claim lease expiry"));
+        }
+    }
     Ok(LateMintWatchCandidate {
         debt_key: string(row, "_id")?.to_owned(),
         sandbox_id: string(row, "sandbox_id")?.to_owned(),
@@ -328,7 +347,11 @@ pub(super) fn decode_watch_candidate(
         expires_at_ms: integer(watch, "expires_at_ms")?,
         attempts,
         claim_revision,
-        stored_claim: watch.get("claim").cloned(),
+        stored_claim: stored_claim.cloned(),
         stored_claim_revision: watch.get("claim_revision").cloned(),
     })
 }
+
+#[cfg(test)]
+#[path = "codec_tests.rs"]
+mod tests;

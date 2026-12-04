@@ -1,4 +1,4 @@
-//! P0-3 maintenance tests for same-AM provider attachment-receipt cache isolation & missing durable Open proof.
+//! Tests that Prepared Ready ignores cached attachment receipts and requires durable Open proof.
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -16,7 +16,7 @@ use super::{assert_preserved_ready_baseline, assert_zero_side_effects, expected_
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 fn native_prepared_ready_same_am_ignores_attachment_receipt_cache() {
-    run_in_fixture_thread("p0-3-same-am-cache", || {
+    run_in_fixture_thread("prepared-ready-same-am-cache", || {
         run_same_am_ignores_attachment_receipt_cache()
     });
 }
@@ -24,7 +24,7 @@ fn native_prepared_ready_same_am_ignores_attachment_receipt_cache() {
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 fn native_prepared_ready_rejects_missing_durable_open_with_cached_receipt() {
-    run_in_fixture_thread("p0-3-missing-open-cache", || {
+    run_in_fixture_thread("prepared-ready-missing-open", || {
         run_rejects_missing_durable_open_with_cached_receipt()
     });
 }
@@ -169,7 +169,7 @@ fn run_same_am_ignores_attachment_receipt_cache() -> Pin<Box<dyn Future<Output =
         assert_zero_side_effects(&env, &env.am_a, 1);
 
         eprintln!(
-            "[P0-3 partial 1 PASS] native_prepared_ready_same_am_ignores_attachment_receipt_cache sandbox_id={sandbox_id} f1={fence_1} f2={fence_2} rev={}->{}->{} lookups=0",
+            "native_prepared_ready_same_am_ignores_attachment_receipt_cache sandbox_id={sandbox_id} f1={fence_1} f2={fence_2} rev={}->{}->{} lookups=0",
             ready_rev,
             ready_rev + 1,
             ready_rev + 2
@@ -355,7 +355,7 @@ fn run_rejects_missing_durable_open_with_cached_receipt() -> Pin<Box<dyn Future<
         );
 
         eprintln!(
-            "[P0-3 partial 3 PASS] native_prepared_ready_rejects_missing_durable_open_with_cached_receipt sandbox_id={sandbox_id} fA={fence_a} wire_code={} state=retiring rev={}->{} cache_intact=true lookups=0",
+            "native_prepared_ready_rejects_missing_durable_open_with_cached_receipt sandbox_id={sandbox_id} fA={fence_a} wire_code={} state=retiring rev={}->{} cache_intact=true lookups=0",
             failure.code,
             ready_rev,
             ready_rev + 1

@@ -45,7 +45,7 @@ async fn commit_with_stale_revision_conflicts() {
     let token = claimed.work.lease.as_ref().unwrap().token.clone();
     assert_eq!(
         store
-            .commit(claimed, vec![], original.revision, Some(&token))
+            .commit(claimed, vec![], original.revision, Some(&token), None)
             .await,
         Err(AccountDeletionError::Conflict)
     );
@@ -104,14 +104,14 @@ async fn renew_and_defer_commit_without_audit_sequence_gaps() {
         .renew(lease.fence, &at(1), Duration::from_secs(90))
         .unwrap();
     store
-        .commit(record.clone(), vec![], revision, Some(&lease.token))
+        .commit(record.clone(), vec![], revision, Some(&lease.token), None)
         .await
         .unwrap();
     let revision = record.revision;
     let ready = at(180);
     record.defer(lease.fence, &at(1), &ready).unwrap();
     store
-        .commit(record, vec![], revision, Some(&lease.token))
+        .commit(record, vec![], revision, Some(&lease.token), None)
         .await
         .unwrap();
     assert!(store
@@ -158,7 +158,7 @@ async fn commit_compares_the_callers_lease_token_with_persisted_authority() {
         .unwrap();
     assert_eq!(
         store
-            .commit(record.clone(), vec![], revision, Some("wrong-token"))
+            .commit(record.clone(), vec![], revision, Some("wrong-token"), None)
             .await,
         Err(AccountDeletionError::StaleFence)
     );
@@ -171,7 +171,7 @@ async fn commit_compares_the_callers_lease_token_with_persisted_authority() {
         .unwrap();
     assert_eq!(
         store
-            .commit(record, vec![], revision, Some(&lease.token))
+            .commit(record, vec![], revision, Some(&lease.token), None)
             .await,
         Err(AccountDeletionError::StaleFence)
     );

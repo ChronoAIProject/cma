@@ -7,7 +7,6 @@ use super::{
     Checkpoint, Dispatch, GatewayError, NativeDiscordJournal,
 };
 use crate::{
-    connections::store::index_id,
     records::{RecordClient, RecordError},
     turns::observer::ActivityObserver,
 };
@@ -91,7 +90,7 @@ impl DurableJournal {
         let authority = status.result(load_authority(&store, record).await)?;
         let observed = api.discover(&authority.token, &authority.bot_id).await?;
         status.step(Stage::Lease);
-        let id = index_id("discord-gateway-ownership-v1", &[&authority.bot_id]);
+        let id = source_lease_record_id(&authority.bot_id);
         let (now, started) = store.sample().await?;
         let loaded = status.result(store.load::<Lease>(&id, false).await)?;
         let expected = loaded.as_ref().map(|(_, version)| *version);

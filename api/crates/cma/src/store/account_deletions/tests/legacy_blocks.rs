@@ -126,7 +126,7 @@ async fn persisted_block_replays_and_resumes(kind: &str) {
     let mut rearmed = loaded.clone();
     let event = rearmed.rearm(&resumed_at).unwrap();
     store
-        .commit(rearmed, vec![event], loaded.revision, None)
+        .commit(rearmed, vec![event], loaded.revision, None, None)
         .await
         .unwrap();
     let mut claimed = store
@@ -143,7 +143,7 @@ async fn persisted_block_replays_and_resumes(kind: &str) {
         .advance(lease.fence, &resumed_at, BTreeMap::new())
         .unwrap();
     store
-        .commit(claimed, vec![event], revision, Some(&lease.token))
+        .commit(claimed, vec![event], revision, Some(&lease.token), None)
         .await
         .unwrap();
     let resumed = store.get(&id).await.unwrap().unwrap();

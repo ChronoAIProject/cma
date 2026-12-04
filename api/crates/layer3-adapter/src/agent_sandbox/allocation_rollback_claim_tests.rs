@@ -113,6 +113,7 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
         closed: true.into(),
         record: Mutex::new(journal.record.lock().unwrap().clone()),
         claim: Mutex::new(journal.claim.lock().unwrap().clone()),
+        ..Journal::default()
     };
     known_uid
         .observe_post(
@@ -140,6 +141,29 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
     ));
 
     journal.refuse_post(&post).await.unwrap();
+    // Isolate the refused Claim from the direct controller's inventory reads.
+    let claim_only = Journal {
+        closed: true.into(),
+        record: Mutex::default(),
+        claim: Mutex::new(journal.claim.lock().unwrap().clone()),
+        ..Journal::default()
+    };
+    *provider.claim_named_pod.lock().unwrap() = Some(post.name.clone());
+    assert!(client
+        .finalize_create_allocation(&rollback, &claim_only)
+        .await
+        .unwrap()
+        .is_none());
+
+    provider.fail_pod_inventory.store(true, SeqCst);
+    assert!(matches!(
+        client.finalize_create_allocation(&rollback, &claim_only).await,
+        Err(crate::AdapterError::Unavailable(message))
+            if message == "Kubernetes Sandbox operation failed"
+    ));
+    provider.fail_pod_inventory.store(false, SeqCst);
+    *provider.claim_named_pod.lock().unwrap() = None;
+
     let proof = client
         .finalize_create_allocation(&rollback, journal.as_ref())
         .await

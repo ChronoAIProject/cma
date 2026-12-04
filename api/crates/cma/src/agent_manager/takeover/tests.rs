@@ -65,6 +65,10 @@ impl ReceiverGrantStore for Fixture {
         Ok(self.undispatched_until)
     }
 
+    async fn active_receiver_epoch(&self, _: &Sandbox) -> Result<u64, SandboxStoreError> {
+        panic!("operation custody fixture does not read active receiver epochs")
+    }
+
     async fn admitted_operation(
         &self,
         sandbox: &Sandbox,
@@ -74,6 +78,15 @@ impl ReceiverGrantStore for Fixture {
             .admitted
             .clone()
             .filter(|ctx| ctx.sandbox_id == sandbox.id))
+    }
+
+    async fn renew_grant(
+        &self,
+        _: &WorkScope<'_>,
+        _: CustodyRequest<'_>,
+        _: &ReceiverGrant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        panic!("operation custody fixture does not renew receiver grants")
     }
 
     async fn confirm_grant(

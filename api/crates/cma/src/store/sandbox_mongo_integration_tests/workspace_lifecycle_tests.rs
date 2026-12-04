@@ -3,6 +3,7 @@ use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 
 mod authority_tests;
 mod credential_purge_tests;
+mod orphan_custody_tests;
 mod orphan_sweep_tests;
 mod paused_removal_tests;
 mod ready_publication_tests;

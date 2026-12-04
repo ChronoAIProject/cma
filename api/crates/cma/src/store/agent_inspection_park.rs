@@ -24,7 +24,8 @@ mod retained;
 pub(super) use claim::{for_claim, ClaimPark};
 pub(crate) use recovery::command;
 pub(super) use retained::{
-    connection, for_recovery, log_retained_park, RetainedClaim, RetainedRefusal,
+    connection, for_recovery, log_retained_park, marker_custody, MarkerCustody, RetainedClaim,
+    RetainedRefusal,
 };
 
 pub(super) const FIELD: &str = "runtime_inspection_park_v1";
@@ -264,9 +265,9 @@ async fn block_work(
     else {
         return Ok(None);
     };
-    let previous = agent.get_document(FIELD).ok();
-    if let Some(previous) = previous.filter(|previous| {
-        !previous.get_bool("retry_claimed").unwrap_or(false)
+    let previous = prior_park(claimed.id.as_str(), &agent).map_err(FenceError::Domain)?;
+    if let Some((previous, _)) = previous.as_ref().filter(|(previous, flags)| {
+        !flags.retry_claimed
             && [
                 "revision",
                 "epoch",
@@ -309,13 +310,14 @@ async fn block_work(
     {
         return Ok(None);
     }
-    let generation = next_observation_generation(previous).map_err(FenceError::Domain)?;
+    let generation = next_observation_generation(previous.as_ref().map(|(row, _)| *row))
+        .map_err(FenceError::Domain)?;
     let lease = row_lease(&agent).map_err(FenceError::Domain)?;
     let id = observation_id(&claimed.id, &lease, generation).map_err(FenceError::Domain)?;
     marker.insert("generation", generation);
     marker.insert("id", &id);
-    let had_probe = previous.is_some_and(|prior| {
-        (prior.contains_key("probe_at") || prior.get_bool("probe_spent").unwrap_or(false))
+    let had_probe = previous.is_some_and(|(prior, flags)| {
+        (flags.probe_at.is_some() || flags.probe_spent)
             && ["operation", "originating_fence", "binding"]
                 .iter()
                 .all(|field| prior.get(field) == marker.get(field))
@@ -340,6 +342,18 @@ async fn block_work(
         .await
         .map_err(FenceError::Driver)?;
     Ok((changed.matched_count == 1).then_some(id))
+}
+
+fn prior_park<'a>(
+    agent_id: &str,
+    row: &'a Document,
+) -> Result<Option<(&'a Document, retained::RetainedFlags)>, SandboxStoreError> {
+    let Some(value) = row.get(FIELD) else {
+        return Ok(None);
+    };
+    let previous = value.as_document().ok_or_else(invalid_observation)?;
+    let custody = marker_custody(agent_id, previous)?;
+    Ok(Some((previous, custody.flags)))
 }
 
 fn next_observation_generation(previous: Option<&Document>) -> Result<i64, SandboxStoreError> {
@@ -409,6 +423,35 @@ fn ownership_unavailable(error: impl std::fmt::Display) -> OwnershipError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbered_refusal_rejects_corrupt_prior_park() {
+        let key = observation_key("agt_fixture", "op_fixture", 1, 1).unwrap();
+        let valid = doc! {
+            "id": &key, "version": 1_i64, "operation": "op_fixture",
+            "fence": 1_i64, "originating_fence": 1_i64, "generation": 1_i64,
+            "binding": {"runtime_id": "fixture", "runtime_version": "fixture",
+                "bound_at": "2026-01-01T00:00:00Z"},
+        };
+        assert!(prior_park("agt_fixture", &doc! {}).unwrap().is_none());
+        let row = doc! {FIELD: &valid};
+        let (previous, flags) = prior_park("agt_fixture", &row).unwrap().unwrap();
+        assert_eq!(previous, &valid);
+        assert!(!flags.retry_claimed);
+
+        let mut mistyped_flags = valid;
+        mistyped_flags.insert("retry_claimed", "false");
+        for value in [
+            Bson::String("invalid park".into()),
+            Bson::Document(mistyped_flags),
+        ] {
+            let row = doc! {FIELD: value};
+            assert!(matches!(
+                prior_park("agt_fixture", &row),
+                Err(SandboxStoreError::Corrupt(_))
+            ));
+        }
+    }
 
     #[test]
     fn inspection_observation_replays_and_a_successor_has_a_distinct_key() {

@@ -86,7 +86,7 @@ impl Fixture {
         std::mem::take(&mut *self.commands.lock().unwrap())
     }
 
-    async fn heartbeat(&self, budget_ms: u64) -> Result<Membership, OwnershipError> {
+    async fn heartbeat(&self, budget_ms: u64) -> Result<Membership, HeartbeatError> {
         self.store
             .heartbeat_until(MEMBER, Instant::now() + Duration::from_millis(budget_ms))
             .await
@@ -95,7 +95,7 @@ impl Fixture {
     async fn heartbeat_with_pending_cleanup(
         &self,
         budget_ms: u64,
-    ) -> Result<Membership, OwnershipError> {
+    ) -> Result<Membership, HeartbeatError> {
         join_cleanup(async {
             let result = self.heartbeat(budget_ms).await;
             // This test runs on one thread. Poll admission before the spawned
@@ -124,7 +124,7 @@ async fn acknowledged_heartbeat_timeout_releases_admission_and_next_heartbeat_co
     let commands = fixture.take_commands();
     fixture.finish().await;
 
-    assert!(matches!(failed, Err(OwnershipError::Unavailable(_))));
+    assert_eq!(failed, Err(HeartbeatError::Deadline));
     assert!(succeeded
         .unwrap()
         .members
@@ -168,8 +168,11 @@ async fn ambiguous_heartbeat_reply_and_dropped_write_both_end_the_guarded_sessio
     let cancelled_commands = fixture.take_commands();
     fixture.finish().await;
 
-    assert!(matches!(ambiguous, Err(OwnershipError::Unavailable(_))));
-    assert!(matches!(cancelled, Err(OwnershipError::Unavailable(_))));
+    assert!(matches!(
+        ambiguous,
+        Err(HeartbeatError::Store(OwnershipError::Unavailable(_)))
+    ));
+    assert_eq!(cancelled, Err(HeartbeatError::Deadline));
     for commands in [ambiguous_commands, cancelled_commands] {
         let (_, write) = commands.iter().find(|(name, _)| name == WRITE).unwrap();
         let (_, cleanup) = commands
@@ -211,9 +214,9 @@ async fn exhausted_queue_budget_dispatches_nothing_and_late_confirmation_is_unav
     let late_commands = fixture.take_commands();
     fixture.finish().await;
 
-    assert!(matches!(expired, Err(OwnershipError::Unavailable(_))));
+    assert_eq!(expired, Err(HeartbeatError::Deadline));
     assert!(queued_commands.is_empty());
-    assert!(matches!(late, Err(OwnershipError::Unavailable(_))));
+    assert_eq!(late, Err(HeartbeatError::Deadline));
     assert!(late_commands.iter().any(|(name, _)| name == WRITE));
     assert!(late_commands.iter().any(|(name, _)| name == "find"));
     assert!(late_commands.iter().all(|(name, _)| name != "killSessions"));
@@ -238,12 +241,145 @@ async fn admitted_heartbeat_refuses_draining_and_expired_members() {
         .unwrap();
     fixture.finish().await;
 
-    assert_eq!(draining, Err(OwnershipError::Stale));
-    assert_eq!(expired, Err(OwnershipError::Stale));
+    assert_eq!(draining, Err(HeartbeatError::Store(OwnershipError::Stale)));
+    assert_eq!(expired, Err(HeartbeatError::Store(OwnershipError::Stale)));
     if let Some(row) = row {
         assert_eq!(
             row.get_datetime("expires_at").unwrap().timestamp_millis(),
             0
         );
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn serving_heartbeat_honors_the_cutoff_with_or_without_admission() {
+    for admitted in [false, true] {
+        let mut fixture = Fixture::new().await;
+        if !admitted {
+            fixture.store.admission = None;
+        }
+        let expired = fixture.store.heartbeat_until(MEMBER, Instant::now()).await;
+        let expired_commands = fixture.take_commands();
+        fixture
+            .fault(
+                WRITE,
+                doc! {"writeConcernError": {"code": 50_i32, "errmsg": "synthetic write concern"}},
+            )
+            .await;
+        let ambiguous = join_cleanup(fixture.heartbeat(1200)).await;
+        let ambiguous_commands = fixture.take_commands();
+        let confirmed = fixture.heartbeat(1200).await;
+        let confirmed_commands = fixture.take_commands();
+        let malformed = [
+            Bson::Timestamp(mongodb::bson::Timestamp {
+                time: 1,
+                increment: 0,
+            }),
+            Bson::Array(vec![Bson::DateTime(mongodb::bson::DateTime::now())]),
+        ];
+        for expiry in malformed {
+            fixture
+                .store
+                .members
+                .update_one(
+                    doc! {"_id": MEMBER},
+                    doc! {"$set": {"expires_at": expiry.clone()}},
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                fixture.heartbeat(1200).await,
+                Err(HeartbeatError::Store(OwnershipError::Invalid(_)))
+            ));
+            let row = fixture
+                .store
+                .members
+                .find_one(doc! {"_id": MEMBER})
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.get("expires_at"), Some(&expiry));
+            assert!(matches!(
+                fixture.store.heartbeat(MEMBER, true).await,
+                Err(OwnershipError::Invalid(_))
+            ));
+            let after_drain = fixture
+                .store
+                .members
+                .find_one(doc! {"_id": MEMBER})
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(after_drain, row);
+        }
+        fixture.finish().await;
+
+        assert_eq!(expired, Err(HeartbeatError::Deadline));
+        assert!(expired_commands.is_empty());
+        assert!(matches!(
+            ambiguous,
+            Err(HeartbeatError::Store(OwnershipError::Unavailable(_)))
+        ));
+        assert_eq!(
+            ambiguous_commands
+                .iter()
+                .filter(|(name, _)| name == WRITE)
+                .count(),
+            1
+        );
+        assert!(confirmed
+            .unwrap()
+            .members
+            .iter()
+            .any(|member| member.instance_id == MEMBER));
+        let writes: Vec<_> = confirmed_commands
+            .iter()
+            .filter(|(name, _)| name == WRITE)
+            .collect();
+        assert_eq!(writes.len(), 1);
+        assert!(matches!(writes[0].1.get_i64("maxTimeMS"), Ok(1..=950)));
+        assert!(confirmed_commands.iter().any(|(name, _)| name == "find"));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn startup_confirmation_does_not_dispatch_a_second_renewal() {
+    use layer2_core::agent_ownership::{OwnershipCoordinator, STORE_DEADLINE_MS};
+
+    let mut fixture = Fixture::new().await;
+    let startup_id = "startup-heartbeat";
+    fixture.store.admission = Some(Arc::new(MemberAdmission::new(startup_id.into())));
+    let member = Member {
+        instance_id: startup_id.into(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: "http://example.test:8080".into(),
+        expires_at_ms: 0,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: DEFAULT_MAX_OWNED_AGENTS,
+    };
+    fixture
+        .fault(
+            "find",
+            doc! {
+                "blockConnection": true,
+                "blockTimeMS": i32::try_from(STORE_DEADLINE_MS + 500).unwrap(),
+            },
+        )
+        .await;
+    let result = OwnershipCoordinator::register(Arc::new(fixture.store.clone()), member).await;
+    let commands = fixture.take_commands();
+    fixture.finish().await;
+
+    assert!(matches!(result, Err(OwnershipError::Unavailable(_))));
+    assert_eq!(
+        commands.iter().filter(|(name, _)| name == "insert").count(),
+        1
+    );
+    assert!(commands.iter().any(|(name, _)| name == "find"));
+    assert!(commands
+        .iter()
+        .all(|(name, _)| name != "update" && name != WRITE));
 }

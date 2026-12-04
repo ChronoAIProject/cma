@@ -262,12 +262,28 @@ async fn coherent_prepared_health_reuses_status_and_still_checks_exact_session()
             .count(),
         1
     );
+    let requests = harness.backend.requests().await;
+    let mut status_requests = requests[before..]
+        .iter()
+        .filter_map(|(handle, frame)| match frame {
+            RequestFrame::PreparedAgentStatus(request) => Some((handle, request)),
+            _ => None,
+        });
+    let (handle, request) = status_requests.next().expect("prepared status request");
+    assert!(status_requests.next().is_none());
+    let workspace = &prepared.workspaces[0];
+    let slot = AgentSlot::new(workspace.agents[0].id.as_str());
+    assert_eq!(request.slot, slot);
+    assert_eq!(request.workspace_id, workspace.id.as_str());
+    let runtime = harness.backend.snapshot(handle).await.unwrap();
+    let worktree = runtime
+        .worktrees
+        .get(&("workspace".into(), "wt-1".into()))
+        .expect("the inspected Agent must have its prepared Worktree");
+    assert_eq!(worktree.agent_id, slot);
     assert_eq!(
-        harness.backend.requests().await[before..]
-            .iter()
-            .filter(|(_, r)| matches!(r, RequestFrame::PreparedAgentStatus(_)))
-            .count(),
-        1
+        worktree.worktree_path,
+        "/home/cma/workspace/.worktrees/wt-1"
     );
     assert!(harness.actions.snapshot().is_empty());
 }

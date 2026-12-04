@@ -6,11 +6,9 @@ use sha2::{Digest, Sha256};
 
 use super::super::deployment::provider_request_identity;
 use super::{HostedMutation, InMemoryHostedBackend, MemoryRuntime, WorkspaceRecoveryRequests};
-use crate::owner_protocol::SandboxTransportOwner;
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4::{
-    BootstrapRuntimeRequest, InstallSkillRequest, PreparedAgentResources, PublishedWorkspace,
-    ReopenAgent, RotateCredentialRequest,
+    InstallSkillRequest, PreparedAgentResources, PublishedWorkspace, ReopenAgent,
 };
 use crate::wire::{ResponseFrame, WireFailure, WireOperation};
 use crate::{
@@ -19,42 +17,6 @@ use crate::{
 };
 use serde::Serialize;
 use tokio::sync::oneshot;
-
-#[derive(Default)]
-pub(super) struct CredentialRequests {
-    bootstrap: Mutex<Vec<(RuntimeHandle, BootstrapRuntimeRequest)>>,
-    bootstrap_owners: Mutex<Vec<SandboxTransportOwner>>,
-    rotations: Mutex<Vec<(RuntimeHandle, RotateCredentialRequest)>>,
-}
-
-impl CredentialRequests {
-    pub(super) fn record_bootstrap(
-        &self,
-        handle: &RuntimeHandle,
-        request: &BootstrapRuntimeRequest,
-    ) {
-        let mut bootstrap = self.bootstrap.lock().unwrap();
-        bootstrap.push((handle.clone(), request.clone()));
-        if let Some(provenance) = &request.provenance {
-            if let Ok(Some(owner)) =
-                super::super::sandbox_owner::matching_sandbox_owner(handle, &provenance.runtime)
-            {
-                self.bootstrap_owners.lock().unwrap().push(owner);
-            }
-        }
-    }
-
-    pub(super) fn record_rotation(
-        &self,
-        handle: &RuntimeHandle,
-        request: &RotateCredentialRequest,
-    ) {
-        self.rotations
-            .lock()
-            .unwrap()
-            .push((handle.clone(), request.clone()));
-    }
-}
 
 #[derive(Default)]
 pub(super) struct InstallSkillRequests(Mutex<Vec<(RuntimeHandle, InstallSkillRequest)>>);
@@ -161,38 +123,6 @@ impl InMemoryHostedBackend {
                 OpenCompleteReplyPause { committed, resume },
             );
         (arrival, release)
-    }
-
-    /// Record subsequent bootstrap and rotation requests for fixture assertions.
-    /// Request values contain credentials and should only be recorded in tests.
-    #[doc(hidden)]
-    pub fn record_credential_requests(&self) {
-        self.credential_requests
-            .get_or_init(CredentialRequests::default);
-    }
-
-    #[doc(hidden)]
-    pub fn bootstrap_requests(&self) -> Vec<(RuntimeHandle, BootstrapRuntimeRequest)> {
-        self.credential_requests
-            .get()
-            .map(|requests| requests.bootstrap.lock().unwrap().clone())
-            .unwrap_or_default()
-    }
-
-    #[doc(hidden)]
-    pub fn bootstrap_sandbox_owners(&self) -> Vec<SandboxTransportOwner> {
-        self.credential_requests
-            .get()
-            .map(|requests| requests.bootstrap_owners.lock().unwrap().clone())
-            .unwrap_or_default()
-    }
-
-    #[doc(hidden)]
-    pub fn rotate_credential_requests(&self) -> Vec<(RuntimeHandle, RotateCredentialRequest)> {
-        self.credential_requests
-            .get()
-            .map(|requests| requests.rotations.lock().unwrap().clone())
-            .unwrap_or_default()
     }
 
     /// Record subsequent typed skill-install requests for fixture assertions.

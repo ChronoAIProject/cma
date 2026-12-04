@@ -32,17 +32,9 @@ pub async fn with_acknowledged_sandbox_owner<F: Future>(
         .await
 }
 
-/// The Sandbox owner a send on `handle` for `runtime` presents as its
-/// ownership header. For test doubles that stand in for the hosted transport.
+/// The acknowledged Sandbox owner for this exact handle and runtime, if scoped.
 #[doc(hidden)]
-pub fn presented_sandbox_owner(
-    handle: &RuntimeHandle,
-    runtime: &RuntimeIdentity,
-) -> Option<SandboxTransportOwner> {
-    matching_sandbox_owner(handle, runtime).ok().flatten()
-}
-
-pub(super) fn matching_sandbox_owner(
+pub fn matching_sandbox_owner(
     handle: &RuntimeHandle,
     runtime: &RuntimeIdentity,
 ) -> crate::Result<Option<SandboxTransportOwner>> {
@@ -126,5 +118,16 @@ mod tests {
         })
         .await;
         assert!(sandbox_owner_header(&handle, &runtime).unwrap().is_none());
+        assert!(matching_sandbox_owner(&handle, &runtime).unwrap().is_none());
+
+        let mut malformed = acknowledgement.clone();
+        malformed.owner.epoch = 0;
+        with_acknowledged_sandbox_owner(&handle, &malformed, async {
+            assert!(matches!(
+                matching_sandbox_owner(&handle, &runtime),
+                Err(AdapterError::Rejected(message)) if message == "invalid Sandbox transport ownership token"
+            ));
+        })
+        .await;
     }
 }

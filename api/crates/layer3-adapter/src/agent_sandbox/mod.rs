@@ -60,7 +60,7 @@ pub use connection::{
     resolve_kubernetes_connection, NativeKubernetesConnection, RemoteKubernetesAuth,
     RemoteKubernetesConfig,
 };
-pub(crate) use model::{handle, parse_handle};
+pub(crate) use model::{handle, parse_handle, ready};
 pub use model::{AgentSandboxConfig, PodBinding};
 pub use network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{

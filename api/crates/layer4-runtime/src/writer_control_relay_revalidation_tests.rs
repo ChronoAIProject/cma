@@ -25,7 +25,13 @@ impl ProcBackedHost {
         std::fs::create_dir(&proc_self).unwrap();
         std::os::unix::fs::symlink(&fixture.translator_path, proc_self.join("exe")).unwrap();
         std::fs::write(proc_self.join("maps"), supervisor_maps).unwrap();
-        std::fs::write(proc_self.join("auxv"), []).unwrap();
+        std::fs::write(
+            proc_self.join("auxv"),
+            [0; 2 * std::mem::size_of::<usize>()],
+        )
+        .unwrap();
+        let command: Vec<_> = fixture.translator.path.iter().copied().chain([0]).collect();
+        std::fs::write(proc_self.join("cmdline"), command).unwrap();
         Self {
             proc_self,
             between: RefCell::new(None),
@@ -257,7 +263,10 @@ fn malformed_maps_records_are_rejected_in_supervisor_and_relay() {
         identity: fixture.translator.identity,
     };
     assert!(parse_maps(guest.as_bytes()).is_some());
-    assert!(binfmt_translator(sup_maps.as_bytes(), own, None).is_some());
+    assert!(matches!(
+        binfmt_translator(sup_maps.as_bytes(), own, None, None),
+        Ok(Some(_))
+    ));
 
     for bad_line in [
         "not a maps line\n",
@@ -277,13 +286,16 @@ fn malformed_maps_records_are_rejected_in_supervisor_and_relay() {
         // Supervisor discovery rejects any malformed line rather than dropping it.
         let bad_sup = format!("{sup_maps}{bad_line}");
         assert_eq!(
-            binfmt_translator(bad_sup.as_bytes(), own, None),
-            None,
+            binfmt_translator(bad_sup.as_bytes(), own, None, None),
+            Err("malformed supervisor mappings".into()),
             "supervisor accepted bad line: {bad_line:?}"
         );
         let proc_host = ProcBackedHost::new(&fixture, &bad_sup);
         let valid_relay = ocf_relay(&fixture, &guest);
-        assert_eq!(inspect(&valid_relay, &proc_host), Ok(false));
+        assert_eq!(
+            inspect(&valid_relay, &proc_host),
+            Err("malformed supervisor mappings".into())
+        );
 
         // Relay classification rejects any malformed line on both OCF and prefixed paths.
         let bad_guest = format!("{guest}{bad_line}");
@@ -394,3 +406,6 @@ fn pid_reuse_during_observation_is_rejected_by_closing_start_check() {
     proc_host.on_closing(2, move || std::fs::write(stat_path, "4242 (bad").unwrap());
     assert!(inspect(&malformed, &proc_host).is_err());
 }
+
+#[path = "writer_control_relay_self_exe_tests.rs"]
+mod self_exe_tests;

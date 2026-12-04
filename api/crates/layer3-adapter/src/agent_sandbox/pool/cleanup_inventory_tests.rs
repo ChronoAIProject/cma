@@ -1,3 +1,4 @@
+use super::cleanup::CleanupObservation;
 use super::{fixture::Fixture, *};
 use serde_json::{json, Value};
 
@@ -53,7 +54,12 @@ async fn cleanup_checks_fifty_two_unrelated_pods_with_one_fresh_member_list() {
         }
         state.calls.clear();
     }
-    fixture.client.cleanup_pods_absent(&original).await.unwrap();
+    fixture
+        .client
+        .observe_cleanup_pods(&original)
+        .await
+        .and_then(CleanupObservation::require_absence)
+        .unwrap();
     let calls = fixture.state.lock().unwrap().calls.clone();
     assert_eq!(
         calls.len(),
@@ -66,9 +72,19 @@ async fn cleanup_checks_fifty_two_unrelated_pods_with_one_fresh_member_list() {
     let original_member = fixture.state.lock().unwrap().rows[&path].clone();
     fixture.state.lock().unwrap().rows.get_mut(&path).unwrap()["metadata"]["uid"] =
         json!("replacement");
-    fixture.client.cleanup_pods_absent(&original).await.unwrap();
+    fixture
+        .client
+        .observe_cleanup_pods(&original)
+        .await
+        .and_then(CleanupObservation::require_absence)
+        .unwrap();
     fixture.state.lock().unwrap().rows.remove(&path);
-    fixture.client.cleanup_pods_absent(&original).await.unwrap();
+    fixture
+        .client
+        .observe_cleanup_pods(&original)
+        .await
+        .and_then(CleanupObservation::require_absence)
+        .unwrap();
     {
         let mut state = fixture.state.lock().unwrap();
         state.rows.insert(path.clone(), original_member.clone());
@@ -76,7 +92,12 @@ async fn cleanup_checks_fifty_two_unrelated_pods_with_one_fresh_member_list() {
         ambiguous["metadata"]["uid"] = json!("second-uid-for-same-name");
         state.rows.insert(format!("{path}-duplicate"), ambiguous);
     }
-    assert!(fixture.client.cleanup_pods_absent(&original).await.is_err());
+    assert!(fixture
+        .client
+        .observe_cleanup_pods(&original)
+        .await
+        .and_then(CleanupObservation::require_absence)
+        .is_err());
 }
 
 #[tokio::test]
@@ -99,7 +120,12 @@ async fn cleanup_rejects_a_fresh_unrecorded_member_owned_by_the_claim() {
         "ownerReferences":[{"apiVersion":API_VERSION,"kind":"SandboxClaim","name":claim.name,"uid":claim.uid}]}
     }));
     }
-    assert!(fixture.client.cleanup_pods_absent(&original).await.is_err());
+    assert!(fixture
+        .client
+        .observe_cleanup_pods(&original)
+        .await
+        .and_then(CleanupObservation::require_absence)
+        .is_err());
 }
 
 #[tokio::test]
@@ -228,7 +254,12 @@ async fn cleanup_blocks_orphans_with_matching_or_ambiguous_evidence() {
         let path = format!("{PODS}/{}", pod["metadata"]["name"].as_str().unwrap());
         fixture.state.lock().unwrap().rows.insert(path.clone(), pod);
         assert!(
-            fixture.client.cleanup_pods_absent(&original).await.is_err(),
+            fixture
+                .client
+                .observe_cleanup_pods(&original)
+                .await
+                .and_then(CleanupObservation::require_absence)
+                .is_err(),
             "{case}"
         );
         fixture.state.lock().unwrap().rows.remove(&path);
@@ -250,8 +281,9 @@ async fn cleanup_blocks_orphans_with_matching_or_ambiguous_evidence() {
         .insert(path, orphan(&claim.name, "cold-uid", json!({})));
     assert!(fixture
         .client
-        .cleanup_pods_absent(&unrecorded)
+        .observe_cleanup_pods(&unrecorded)
         .await
+        .and_then(CleanupObservation::require_absence)
         .is_err());
 }
 
@@ -280,7 +312,11 @@ async fn cleanup_waits_for_a_late_pool_pod_without_a_sandbox_owner_reference() {
             .remove("ownerReferences");
         let path = format!("{PODS}/{name}");
         fixture.state.lock().unwrap().rows.insert(path.clone(), pod);
-        let result = fixture.client.cleanup_pods_absent(&original).await;
+        let result = fixture
+            .client
+            .observe_cleanup_pods(&original)
+            .await
+            .and_then(CleanupObservation::require_absence);
         assert!(
             matches!(
                 result,
@@ -341,8 +377,9 @@ async fn cleanup_keeps_the_pvc_while_claim_or_pool_evidence_is_unresolved() {
     };
     assert!(fixture
         .client
-        .cleanup_pods_absent(&unrecorded)
+        .observe_cleanup_pods(&unrecorded)
         .await
+        .and_then(CleanupObservation::require_absence)
         .is_err());
     fixture.state.lock().unwrap().rows.remove(&pod_path);
 
@@ -402,4 +439,51 @@ async fn cleanup_keeps_the_pvc_while_claim_or_pool_evidence_is_unresolved() {
     let state = fixture.state.lock().unwrap();
     assert!(!state.rows.contains_key(super::home_tests::VOLUME));
     assert!(state.rows.contains_key(&foreign_path));
+}
+
+#[tokio::test]
+async fn cleanup_requires_current_pod_inventory_before_deleting_pvc() {
+    use super::home_tests::{assigned, VOLUME};
+
+    let fixture = Fixture::new().await;
+    let claim = assigned(&fixture).await;
+    let planned = fixture
+        .client
+        .plan_cleanup(&NativePoolCleanup {
+            request: claim.request.clone(),
+            claim: Some(claim),
+            members: Vec::new(),
+        })
+        .await
+        .unwrap();
+    fixture.state.lock().unwrap().read_replies.push_back((
+        PODS.into(),
+        200,
+        json!({"apiVersion": "v1", "kind": "PodList", "metadata": {"resourceVersion": "0"},
+            "items": []}),
+    ));
+    let delete_volume = format!("DELETE {VOLUME}");
+    assert!(matches!(
+        fixture.client.cleanup(&planned).await,
+        Err(crate::AdapterError::Unavailable(message))
+            if message == "native cleanup Pod inventory has no current version"
+    ));
+    {
+        let state = fixture.state.lock().unwrap();
+        assert!(state.read_replies.is_empty());
+        assert!(state.rows.contains_key(VOLUME));
+        assert!(!state.calls.iter().any(|(call, _)| call == &delete_volume));
+    }
+
+    fixture.client.cleanup(&planned).await.unwrap();
+    let state = fixture.state.lock().unwrap();
+    assert!(!state.rows.contains_key(VOLUME));
+    assert_eq!(
+        state
+            .calls
+            .iter()
+            .filter(|(call, _)| call == &delete_volume)
+            .count(),
+        1
+    );
 }

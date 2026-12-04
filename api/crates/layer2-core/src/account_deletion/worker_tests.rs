@@ -45,9 +45,11 @@ impl AccountErasureEffects for Scripted {
     }
 }
 
-fn completed(name: &str) -> Result<StepOutcome, ErasureFailure> {
-    Ok(StepOutcome::Completed {
+fn inventoried(name: &str, inventory: &ErasureInventory) -> Result<StepOutcome, ErasureFailure> {
+    Ok(StepOutcome::Inventoried {
         counts: BTreeMap::from([(name.to_owned(), 1)]),
+        inventory: inventory.clone(),
+        checkpoint: None,
     })
 }
 
@@ -62,7 +64,7 @@ fn clean_residue() -> ResidueReport {
 }
 
 /// The full successful script: one answer per step of `ERASURE_ORDER`.
-fn every_step() -> Vec<Result<StepOutcome, ErasureFailure>> {
+fn every_step(id: &AccountDeletionId) -> Vec<Result<StepOutcome, ErasureFailure>> {
     let inventory = ErasureInventory {
         sandboxes: vec!["sbx_owned".into()],
         counts: BTreeMap::from([("sandboxes".to_owned(), 1)]),
@@ -71,17 +73,28 @@ fn every_step() -> Vec<Result<StepOutcome, ErasureFailure>> {
     vec![
         Ok(StepOutcome::Inventoried {
             counts: inventory.counts.clone(),
-            inventory,
-            checkpoint: None,
+            inventory: inventory.clone(),
+            checkpoint: Some(ErasureCheckpoint("inventory-progress".into())),
         }),
-        completed("sandboxes"),
-        completed("homes"),
-        completed("records"),
-        completed("objects"),
-        completed("keys"),
+        inventoried("sandboxes", &inventory),
+        inventoried("homes", &inventory),
+        inventoried("records", &inventory),
+        inventoried("objects", &inventory),
+        inventoried("keys", &inventory),
         Ok(StepOutcome::Verified {
             residue: clean_residue(),
-            checkpoint: None,
+            checkpoint: Some(ErasureCheckpoint(
+                serde_json::to_string(&ErasureCompletionEvidence {
+                    receipt_id: id.as_str().to_owned(),
+                    sandbox_ids_sha256: "a".repeat(64),
+                    started_at_ms: 1_000,
+                    deadline_at_ms: 121_000,
+                    deadline_reached_at_ms: 121_000,
+                    qualified_minimum_ms: 120_000,
+                    fence_recheck_new_rows: 0,
+                })
+                .unwrap(),
+            )),
         }),
     ]
 }
@@ -104,7 +117,7 @@ fn worker(
 async fn every_step_runs_in_order_and_completes_the_erasure() {
     let store = Arc::new(MemoryAccountDeletionStore::default());
     let deletion = requested(&store).await;
-    let effects = Scripted::new(every_step());
+    let effects = Scripted::new(every_step(&deletion.id));
     let worker = worker(store.clone(), effects.clone());
     for _ in ERASURE_ORDER {
         assert_eq!(
@@ -127,6 +140,16 @@ async fn every_step_runs_in_order_and_completes_the_erasure() {
         ERASURE_ORDER.to_vec()
     );
     // The inventory step's census was recorded; completion keeps only counts.
+    for (step, count) in done.steps.iter().take(6).zip([
+        "sandboxes",
+        "sandboxes",
+        "homes",
+        "records",
+        "objects",
+        "keys",
+    ]) {
+        assert_eq!(step.counts, BTreeMap::from([(count.to_owned(), 1)]));
+    }
     assert_eq!(done.inventory.counts.get("sandboxes"), Some(&1));
     assert!(done.inventory.sandboxes.is_empty());
     assert!(done.subject.is_none() && done.completed_at.is_some());
@@ -138,8 +161,10 @@ async fn pending_defers_the_same_step_and_transient_failure_backs_off() {
     let store = Arc::new(MemoryAccountDeletionStore::default());
     let deletion = requested(&store).await;
     let effects = Scripted::new(vec![
-        Ok(StepOutcome::Pending {
+        Ok(StepOutcome::Progressed {
+            inventory: deletion.inventory.clone(),
             retry_after: Duration::ZERO,
+            checkpoint: None,
         }),
         Err(ErasureFailure::Transient {
             reason: ErasureFailureCode::Unavailable,
@@ -157,6 +182,7 @@ async fn pending_defers_the_same_step_and_transient_failure_backs_off() {
         (ErasureStep::Inventory, AccountDeletionStatus::Running)
     );
     assert!(deferred.work.lease.is_none() && deferred.steps.is_empty());
+    assert_eq!(deferred.inventory, deletion.inventory);
     // Due again at once; the transient failure schedules a backoff.
     assert_eq!(
         worker.tick().await.unwrap(),
@@ -206,7 +232,7 @@ async fn a_blocked_step_or_any_residue_stops_the_erasure() {
 
     let store = Arc::new(MemoryAccountDeletionStore::default());
     let deletion = requested(&store).await;
-    let mut script = every_step();
+    let mut script = every_step(&deletion.id);
     let mut residue = clean_residue();
     residue.records.insert("agents".into(), 2);
     residue.homes.push("home-1".into());
@@ -229,6 +255,8 @@ async fn a_blocked_step_or_any_residue_stops_the_erasure() {
     assert!(record.completed_at.is_none());
 }
 
+include!("worker_tests/verification_and_renewal.rs");
+
 /// How a store's commit fails.
 #[derive(Clone, Copy, PartialEq)]
 enum Fault {
@@ -241,6 +269,8 @@ enum Fault {
     /// A different transition from the same revision won, then the outcome
     /// was reported as unknown.
     Competing,
+    /// The receipt matches, but a different checkpoint was written.
+    CompetingCheckpoint,
 }
 
 /// A memory store whose commits fail with `Fault`.
@@ -289,21 +319,47 @@ impl AccountDeletionStore for Faulty {
     ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
         self.0.claim_due(holder, now, lease).await
     }
+    async fn committed(
+        &self,
+        intended: &AccountDeletion,
+        checkpoint: Option<&ErasureCheckpoint>,
+    ) -> Result<bool, AccountDeletionError> {
+        self.0.committed(intended, checkpoint).await
+    }
+
     async fn commit(
         &self,
         deletion: AccountDeletion,
         events: Vec<ErasureEvent>,
         expected: u64,
         token: Option<&str>,
+        checkpoint: Option<ErasureCheckpoint>,
     ) -> Result<(), AccountDeletionError> {
         match self.1 {
             Fault::Superseded => return Err(AccountDeletionError::StaleFence),
-            Fault::AckLost => self.0.commit(deletion, events, expected, token).await?,
+            Fault::AckLost => {
+                self.0
+                    .commit(deletion, events, expected, token, checkpoint)
+                    .await?;
+            }
             Fault::Aborted => {}
+            Fault::CompetingCheckpoint => {
+                self.0
+                    .commit(
+                        deletion,
+                        events,
+                        expected,
+                        token,
+                        Some(ErasureCheckpoint("different-progress".into())),
+                    )
+                    .await?;
+            }
             Fault::Competing => {
                 let mut competing = deletion;
                 competing.inventory.sandboxes.push("sbx_competing".into());
-                self.0.commit(competing, events, expected, token).await?;
+                self.0
+                    .commit(competing, events, expected, token, checkpoint)
+                    .await?;
             }
         }
         Err(AccountDeletionError::RecoveryRequired)
@@ -321,7 +377,7 @@ async fn an_unknown_commit_counts_only_when_its_exact_transition_is_durable() {
         let deletion = requested(&memory).await;
         let worker = worker(
             Arc::new(Faulty(memory.clone(), fault)),
-            Scripted::new(every_step()),
+            Scripted::new(every_step(&deletion.id)),
         );
         let tick = worker.tick().await.unwrap();
         let record = memory.get(&deletion.id).await.unwrap().unwrap();
@@ -339,12 +395,14 @@ async fn an_unknown_commit_counts_only_when_its_exact_transition_is_durable() {
     }
 }
 
+include!("worker_tests/checkpoint_readback.rs");
+
 #[tokio::test]
 async fn a_lost_lease_commits_nothing() {
     let memory = Arc::new(MemoryAccountDeletionStore::default());
     let deletion = requested(&memory).await;
     let store = Arc::new(Faulty(memory.clone(), Fault::Superseded));
-    let worker = worker(store, Scripted::new(every_step()));
+    let worker = worker(store, Scripted::new(every_step(&deletion.id)));
     assert_eq!(
         worker.tick().await.unwrap(),
         ErasureTick::Lost(deletion.id.clone())

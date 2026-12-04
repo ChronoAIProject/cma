@@ -79,22 +79,6 @@ impl OwnershipCoordinator {
         })
     }
 
-    /// Develop's batch-renewal entry point retains the legacy failure policy.
-    pub fn prepare_with_options(
-        store: Arc<dyn OwnershipStore>,
-        member: Member,
-        cleanup_pacing: bool,
-        batch_renewal: bool,
-    ) -> Arc<Self> {
-        Self::prepare_with_policy_options(
-            store,
-            member,
-            cleanup_pacing,
-            MaintenancePolicy::Legacy,
-            batch_renewal,
-        )
-    }
-
     pub fn is_registered(&self) -> bool {
         self.registered.load(Ordering::Acquire)
     }
@@ -148,6 +132,7 @@ mod tests;
 pub(super) mod membership_test_support {
     use super::super::super::Membership;
     use super::*;
+    use crate::agent_ownership::HeartbeatError;
 
     pub(in crate::agent_ownership) struct SampleStore {
         initial: Membership,
@@ -188,6 +173,20 @@ pub(super) mod membership_test_support {
                 .expect("scripted heartbeat");
             self.started.add_permits(1);
             Ok(reply.await.expect("heartbeat response"))
+        }
+
+        async fn heartbeat_until(
+            &self,
+            id: &str,
+            until: tokio::time::Instant,
+        ) -> Result<Membership, HeartbeatError> {
+            if tokio::time::Instant::now() >= until {
+                return Err(HeartbeatError::Deadline);
+            }
+            tokio::time::timeout_at(until, self.heartbeat(id, false))
+                .await
+                .map_err(|_| HeartbeatError::Deadline)?
+                .map_err(HeartbeatError::from)
         }
 
         async fn membership(&self) -> Result<Membership, OwnershipError> {

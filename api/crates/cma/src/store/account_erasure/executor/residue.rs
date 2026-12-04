@@ -109,10 +109,12 @@ pub(super) async fn run(
     // Whole-second receipt clocks: complete strictly after this check and the
     // drain's end, so checked_at < completed_at and reached <= completed_at.
     let drain = checkpoint.drain.ok_or_else(unavailable)?;
-    let after_ms = drain
-        .reached_at_ms
-        .max(1000 * layer2_core::seconds_from_rfc3339(&checked_at).unwrap_or(0) as i64);
-    wait_past_second(after_ms).await;
+    let checked_ms = layer2_core::seconds_from_rfc3339(&checked_at)
+        .filter(|seconds| *seconds != 0)
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_mul(1000))
+        .ok_or_else(unavailable)?;
+    wait_past_second(drain.reached_at_ms.max(checked_ms)).await?;
     Ok(StepOutcome::Verified {
         residue,
         checkpoint: Some(super::evidence::completion(deletion, checkpoint, &drain)),
@@ -183,13 +185,55 @@ pub(super) async fn owner_rows(
 }
 
 /// Sleep until the wall clock is in a later whole second than `after_ms`.
-async fn wait_past_second(after_ms: i64) {
-    let target = (after_ms.div_euclid(1000) + 1) * 1000;
-    let now = std::time::SystemTime::now()
+async fn wait_past_second(after_ms: i64) -> Result<(), ErasureFailure> {
+    let delay = completion_delay(after_ms, std::time::SystemTime::now())?;
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+        if !completion_delay(after_ms, std::time::SystemTime::now())?.is_zero() {
+            return Err(unavailable());
+        }
+    }
+    Ok(())
+}
+
+fn completion_delay(after_ms: i64, now: std::time::SystemTime) -> Result<Duration, ErasureFailure> {
+    let target = after_ms
+        .div_euclid(1000)
+        .checked_add(1)
+        .and_then(|next| next.checked_mul(1000))
+        .ok_or_else(unavailable)?;
+    let elapsed = now
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(target);
-    if target > now {
-        tokio::time::sleep(Duration::from_millis((target - now) as u64)).await;
+        .map_err(|_| unavailable())?;
+    let now = i64::try_from(elapsed.as_millis()).map_err(|_| unavailable())?;
+    if now >= target {
+        return Ok(Duration::ZERO);
+    }
+    let delay = u64::try_from(target - now).map_err(|_| unavailable())?;
+    Ok(Duration::from_millis(delay))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::UNIX_EPOCH;
+
+    #[test]
+    fn completion_wait_requires_a_valid_wall_clock_after_the_read() {
+        let checked_at = 1_796_000_000_000_i64;
+        let wall = UNIX_EPOCH + Duration::from_millis(1_796_000_000_500);
+        assert_eq!(
+            completion_delay(checked_at, wall),
+            Ok(Duration::from_millis(500))
+        );
+        assert_eq!(
+            completion_delay(checked_at, wall + Duration::from_millis(500)),
+            Ok(Duration::ZERO)
+        );
+        assert_eq!(
+            completion_delay(checked_at, UNIX_EPOCH - Duration::from_secs(1)),
+            Err(unavailable())
+        );
+        assert_eq!(completion_delay(i64::MAX, wall), Err(unavailable()));
     }
 }

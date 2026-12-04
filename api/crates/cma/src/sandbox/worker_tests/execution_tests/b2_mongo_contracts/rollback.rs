@@ -2,7 +2,51 @@ use super::*;
 use crate::sandbox::worker::fenced_timeout::{FencedTimeoutGuard, Outcome};
 #[path = "rollback/runtime_release.rs"]
 mod runtime_release;
+#[path = "rollback/settled_replay.rs"]
+mod settled_replay;
+use mongodb::bson::Bson;
 pub(super) use runtime_release::initial_runtime_release_preserves_admitted_agent_digest_after_release_advances;
+
+const OWNER_SLOT_RELEASED: &str = "owner_slot_released";
+
+fn owner_slot_is_unreleased(row: &Document) -> bool {
+    matches!(
+        row.get(OWNER_SLOT_RELEASED),
+        None | Some(Bson::Boolean(false))
+    )
+}
+
+fn check_unreleased_owner_slot(parent: &Document) {
+    assert!(
+        owner_slot_is_unreleased(parent),
+        "the provisioning Sandbox must keep its owner slot: {:?}",
+        parent.get(OWNER_SLOT_RELEASED)
+    );
+
+    // Use the stored provisioning row so the controls change only the slot field.
+    let mut control = parent.clone();
+    control.remove(OWNER_SLOT_RELEASED);
+    assert!(owner_slot_is_unreleased(&control));
+    control.insert(OWNER_SLOT_RELEASED, false);
+    assert!(owner_slot_is_unreleased(&control));
+
+    for invalid in [
+        Bson::Boolean(true),
+        Bson::Null,
+        Bson::String("false".into()),
+        Bson::Int32(0),
+        Bson::Int64(0),
+        Bson::Array(vec![Bson::Boolean(false)]),
+        Bson::Document(doc! {}),
+    ] {
+        control.insert(OWNER_SLOT_RELEASED, invalid);
+        assert!(
+            !owner_slot_is_unreleased(&control),
+            "released or malformed owner slot passed the check: {:?}",
+            control.get(OWNER_SLOT_RELEASED)
+        );
+    }
+}
 
 pub(super) fn assert_prepared_attachment(
     agent: &Document,
@@ -211,8 +255,11 @@ pub(super) fn fixture_home(id: &SandboxId) -> layer2_core::sandbox::SandboxHome 
     )
     .unwrap();
     home.request.scope = Some(
-        layer3_adapter::HomeVolumeScope::from_authority("b2-test-storage", &["b2-test-controller"])
-            .unwrap(),
+        layer3_adapter::HomeVolumeScope::from_authority(
+            "rollback-storage",
+            &["rollback-controller"],
+        )
+        .unwrap(),
     );
     home.bind(layer3_adapter::HomeVolumeReceipt {
         volume_id: home.request.volume_id.clone(),
@@ -359,7 +406,7 @@ pub(super) async fn verify_create_rollback(
                     .unwrap()
                     .unwrap();
                 assert_eq!(parent.get_str("status").unwrap(), "provisioning");
-                assert!(!parent.get_bool("owner_slot_released").unwrap_or(false));
+                check_unreleased_owner_slot(&parent);
                 let (proof, receipt) = recovery
                     .capture_create_rollback(&store, fenced, proof)
                     .await
@@ -383,17 +430,7 @@ pub(super) async fn verify_create_rollback(
                     .commit_create_rollback(&fenced, proof, cause, receipt, &now)
                     .await?;
                 assert_eq!(applied, Confirmed::Applied(()));
-                let reopened = MongoSandboxStore::open(database.client(), database.name())
-                    .await
-                    .unwrap();
-                let later = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(2));
-                let proof = allocation_proof(&fenced, 0).unwrap();
-                assert_eq!(
-                    reopened
-                        .commit_create_rollback(&fenced, proof, cause, replay, &later)
-                        .await?,
-                    Confirmed::Replayed(()),
-                );
+                settled_replay::require_read_only_replay(&database, &fenced, cause, replay).await;
                 Ok(applied)
             },
         )

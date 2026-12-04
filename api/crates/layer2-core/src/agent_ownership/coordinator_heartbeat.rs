@@ -1,7 +1,7 @@
-use super::super::Membership;
+use super::super::{HeartbeatError, Membership};
 use super::*;
 
-type BoundedHeartbeat = Result<Result<Membership, OwnershipError>, tokio::time::error::Elapsed>;
+type BoundedHeartbeat = Result<Result<Membership, HeartbeatError>, tokio::time::error::Elapsed>;
 
 pub(super) struct RenewalHeartbeat {
     pub(super) started: Instant,
@@ -23,12 +23,6 @@ impl OwnershipCoordinator {
         result
     }
 
-    pub(super) async fn maintain_legacy(&self) -> Result<Vec<Arc<Authority>>, OwnershipError> {
-        self.maintain_legacy_confirmed()
-            .await
-            .map(Option::unwrap_or_default)
-    }
-
     pub(super) async fn refresh_membership(
         &self,
     ) -> Result<Option<RenewalHeartbeat>, OwnershipError> {
@@ -48,6 +42,17 @@ impl OwnershipCoordinator {
             .map_err(|_| {
                 self.maintenance_error("member_local_deadline", None, OwnershipError::Stale)
             })?;
+        // Preserve the earlier local-lease boundary when the store's own timer wins.
+        if established_deadline < store_until
+            && Instant::now() >= established_deadline
+            && matches!(heartbeat, Ok(Err(HeartbeatError::Deadline)))
+        {
+            return Err(self.maintenance_error(
+                "member_local_deadline",
+                None,
+                OwnershipError::Stale,
+            ));
+        }
         // Neither membership nor any authority is extended by a skipped tick.
         let Some(membership) = self.heartbeat_membership(heartbeat)? else {
             return Ok(None);
@@ -98,11 +103,15 @@ impl OwnershipCoordinator {
                 self.skipped_heartbeats.store(0, Ordering::Release);
                 return Ok(Some(membership));
             }
-            Err(_) => ("heartbeat_call_timeout", deadline_exceeded()),
-            Ok(Err(error @ OwnershipError::Unavailable(_))) => {
+            Err(_) | Ok(Err(HeartbeatError::Deadline)) => {
+                ("heartbeat_call_timeout", deadline_exceeded())
+            }
+            Ok(Err(HeartbeatError::Store(error @ OwnershipError::Unavailable(_)))) => {
                 ("heartbeat_store_unavailable", error)
             }
-            Ok(Err(error)) => return Err(self.maintenance_error("member_heartbeat", None, error)),
+            Ok(Err(HeartbeatError::Store(error))) => {
+                return Err(self.maintenance_error("member_heartbeat", None, error));
+            }
         };
         // Only established, serving membership may wait for the next tick.
         // Drain, process failure and local expiry keep their fatal result;

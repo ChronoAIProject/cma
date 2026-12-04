@@ -84,8 +84,9 @@ pub(super) fn decode_admission(
 
 /// The unanimous original owner grant captured by the retirement seal for
 /// every target of this debt. Missing or disagreeing evidence yields none.
-pub(super) fn sealed_grant(row: &Document) -> Option<RetirementAuthorityVersion> {
-    let authority = decode_sealed_credential_authority(row).ok()??;
+pub(super) fn sealed_grant(
+    authority: &SealedCredentialAuthority,
+) -> Option<RetirementAuthorityVersion> {
     let mut grants = authority.targets.iter().map(|entry| entry.original_grant);
     let first = grants.next()??;
     grants.all(|grant| grant == Some(first)).then_some(first)

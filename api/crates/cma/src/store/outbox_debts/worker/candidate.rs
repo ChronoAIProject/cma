@@ -17,10 +17,32 @@ pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
         ),
         _ => (DebtPayload::Invalid(AttemptError::InvalidEnvelope), None),
     };
-    let (payload, reauthorization_admission) = match decode_admission(row) {
-        Ok(admission) => (payload, admission),
-        Err(_) => (DebtPayload::Invalid(AttemptError::InvalidEnvelope), None),
+    let reauthorization_parked = match (kind, row.get("last_error")) {
+        (CREDENTIAL, Some(raw @ Bson::String(_))) => {
+            mongodb::bson::deserialize_from_bson::<AttemptError>(raw.clone())
+                .ok()
+                .map(|error| error == AttemptError::ReauthorizationRequired)
+        }
+        (CREDENTIAL, Some(_)) => None,
+        (_, Some(Bson::String(error))) => {
+            Some(error == AttemptError::ReauthorizationRequired.as_str())
+        }
+        _ => Some(false),
     };
+    let (payload, reauthorization_admission, credential_issuance_authority, reauthorization_parked) =
+        match (
+            decode_admission(row),
+            decode_sealed_credential_authority(row),
+            reauthorization_parked,
+        ) {
+            (Ok(admission), Ok(authority), Some(parked)) => (payload, admission, authority, parked),
+            _ => (
+                DebtPayload::Invalid(AttemptError::InvalidEnvelope),
+                None,
+                None,
+                false,
+            ),
+        };
     Ok(DebtCandidate {
         debt_key: row
             .get_str("_id")
@@ -37,11 +59,12 @@ pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
         ),
         origin,
         payload,
-        reauthorization_parked: row.get_str("last_error").ok()
-            == Some(AttemptError::ReauthorizationRequired.as_str()),
+        reauthorization_parked,
         reauthorization_admission,
-        sealed_grant: sealed_grant(row),
-        credential_issuance_authority: decode_sealed_credential_authority(row).ok().flatten(),
+        sealed_grant: credential_issuance_authority
+            .as_ref()
+            .and_then(sealed_grant),
+        credential_issuance_authority,
         origin_fence: fence(row).ok(),
         stored_origin_fence: row.get("op_fence").cloned(),
         stored_claim,

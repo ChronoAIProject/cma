@@ -355,3 +355,33 @@ async fn reaction_user(
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
+
+pub(crate) async fn write_source_lease_for_census(
+    records: RecordClient,
+    keys: Arc<MasterKeyRing>,
+    owner: &str,
+) -> String {
+    use super::journal_model::{source_lease_record_id, Lease};
+
+    let lease = Lease {
+        kind: "discord_gateway_v1".into(),
+        bot_id: "77".into(),
+        owner: owner.to_owned(),
+        channel_record: uuid::Uuid::new_v4().to_string(),
+        revision: "a".repeat(64),
+        worker: uuid::Uuid::new_v4().to_string(),
+        epoch: 1,
+        lease_until: 30_000,
+        remaining: 1,
+        reset_at: 2_000,
+        identify_after: 0,
+        authorization: None,
+        checkpoint: None,
+    };
+    let id = source_lease_record_id(&lease.bot_id);
+    Store::new(records, keys)
+        .put_lease(&id, &lease, None, None)
+        .await
+        .unwrap();
+    id
+}

@@ -81,13 +81,11 @@ pub enum ErasureBlock {
     CorruptRecord {
         collection: String,
     },
-    /// Historical C1 record/event format; keep the exact wire name and fields.
-    /// The C2 publisher executor no longer emits this refusal.
+    /// Retained reference refusal accepted when reading persisted receipts and events.
     RetainedReferencePending {
         collection: String,
     },
-    /// Keep the C1/C2 record/event format when replacing identity handling.
-    /// C2 still emits this refusal; later identity executors retain only its reader.
+    /// A reference that requires identity redaction before account erasure can proceed.
     IdentityRedactionPending {
         collection: String,
     },
@@ -260,12 +258,6 @@ pub struct Receipt {
 }
 #[derive(Debug)]
 pub enum StepOutcome {
-    Completed {
-        counts: BTreeMap<String, u64>,
-    },
-    Pending {
-        retry_after: Duration,
-    },
     /// The step finished with this durable inventory, recorded before it advances.
     Inventoried {
         inventory: ErasureInventory,
@@ -296,6 +288,59 @@ pub enum StepOutcome {
 /// identity-free completion evidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErasureCheckpoint(pub String);
+
+impl ErasureCheckpoint {
+    pub fn validate_completion(
+        &self,
+        receipt_id: &str,
+        committed_at: &str,
+    ) -> Result<(), AccountDeletionError> {
+        let evidence: ErasureCompletionEvidence =
+            serde_json::from_str(&self.0).map_err(|_| AccountDeletionError::Invalid)?;
+        if !evidence.valid_for(receipt_id, committed_at) {
+            return Err(AccountDeletionError::Invalid);
+        }
+        Ok(())
+    }
+}
+/// Account erasure completion evidence requires at least two minutes of drain.
+const MIN_QUALIFIED_DRAIN_MS: i64 = 120_000;
+
+/// Identity-free evidence that the receipt passed its drain and fence recheck.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ErasureCompletionEvidence {
+    pub receipt_id: String,
+    pub sandbox_ids_sha256: String,
+    pub started_at_ms: i64,
+    pub deadline_at_ms: i64,
+    pub deadline_reached_at_ms: i64,
+    pub qualified_minimum_ms: i64,
+    pub fence_recheck_new_rows: u64,
+}
+
+impl ErasureCompletionEvidence {
+    pub fn valid_for(&self, id: &str, committed_at: &str) -> bool {
+        let committed_ms = crate::seconds_from_rfc3339(committed_at)
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(|seconds| seconds.checked_mul(1_000));
+        self.receipt_id == id
+            && crate::document_artifacts::valid_id(id, "acd_")
+            && self.sandbox_ids_sha256.len() == 64
+            && self
+                .sandbox_ids_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            && self.started_at_ms > 0
+            && self.qualified_minimum_ms >= MIN_QUALIFIED_DRAIN_MS
+            && self.deadline_at_ms.checked_sub(self.started_at_ms)
+                == Some(self.qualified_minimum_ms)
+            && self.deadline_reached_at_ms >= self.deadline_at_ms
+            && committed_ms.is_some_and(|at| at >= self.deadline_reached_at_ms)
+            && self.fence_recheck_new_rows == 0
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ErasureFailure {
     Transient { reason: ErasureFailureCode },

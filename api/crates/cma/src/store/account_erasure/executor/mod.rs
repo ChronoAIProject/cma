@@ -1,4 +1,4 @@
-//! Production effects of the account erasure worker (GO #36 Part L).
+//! Production effects of the account erasure worker.
 //!
 //! Each run does one bounded unit of its step for the claimed receipt and
 //! returns its progress as a checkpoint. The worker commits that checkpoint in

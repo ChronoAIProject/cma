@@ -390,18 +390,6 @@ pub(in crate::sandbox) fn provider_failure(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn create_retry_delay_caps_at_two_seconds_across_takeover() {
-        for (attempt, millis) in [(0, 250), (1, 500), (2, 1_000), (3, 2_000), (4, 2_000)] {
-            assert_eq!(create_retry_delay(attempt), Duration::from_millis(millis));
-        }
-    }
-}
-
 /// The exact inputs of one applied Create rollback commit, kept so tests can
 /// replay the identical publication.
 #[cfg(test)]
@@ -476,5 +464,17 @@ impl SettledCreateRollbackDigest {
             .partition(|digest| digest.sandbox_id == *sandbox);
         *settled = kept;
         taken
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_retry_delay_caps_at_two_seconds_across_takeover() {
+        for (attempt, millis) in [(0, 250), (1, 500), (2, 1_000), (3, 2_000), (4, 2_000)] {
+            assert_eq!(create_retry_delay(attempt), Duration::from_millis(millis));
+        }
     }
 }

@@ -182,14 +182,14 @@ impl Fixture {
         (hook, observed)
     }
 
-    /// A store on the same database whose client names itself `app`.
-    async fn store_named(&self, app: &str) -> MongoSandboxStore {
+    async fn store_named(&self, app: &str) -> (MongoSandboxStore, mongodb::Client) {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
             .expect("CHRONO_TEST_MONGODB_URI must name a MongoDB replica set");
         let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
         options.app_name = Some(app.into());
         let client = mongodb::Client::with_options(options).unwrap();
-        MongoSandboxStore::open(&client, &self.db).await.unwrap()
+        let store = MongoSandboxStore::open(&client, &self.db).await.unwrap();
+        (store, client)
     }
 
     /// Wait until the admitted expiry has passed on the store clock. Then
@@ -545,7 +545,7 @@ async fn custody_renewed_during_held_clock_sample_scenario() {
     let revive = fixture.admit_for(&revive, RACE_ADMITTED_MS).await;
     // Only the Revive store's client names itself, so only its clock
     // sample is held; the renewal reads the clock on the fixture client.
-    let clock_held = fixture.store_named(CLOCK_APP).await;
+    let (clock_held, _) = fixture.store_named(CLOCK_APP).await;
     let (hold, renewal) = fixture.hold_while_renewing(
         &revive,
         doc! {"failCommands": ["hello"], "appName": CLOCK_APP},

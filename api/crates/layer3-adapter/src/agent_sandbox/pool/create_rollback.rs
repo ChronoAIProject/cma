@@ -1,8 +1,8 @@
 use kube::{api::ListParams, ResourceExt};
 
 use super::{
-    api_error, claims, cleanup_inventory, model, rejected, unavailable, AgentSandboxPools,
-    NativePoolClaim, NativePoolCleanup, NativePoolMember, Result,
+    api_error, claims, cleanup::CleanupObservation, cleanup_inventory, model, rejected,
+    unavailable, AgentSandboxPools, NativePoolClaim, NativePoolCleanup, NativePoolMember, Result,
 };
 use crate::agent_sandbox::{allocation_dispatch, parse_handle};
 use crate::create_allocation::{
@@ -30,8 +30,8 @@ pub(super) enum ClaimRollbackGuard<'a> {
 }
 
 impl ClaimRollbackGuard<'_> {
-    async fn current(&self) -> Result<bool> {
-        Ok(match self {
+    pub(super) async fn confirm(&self) -> Result<()> {
+        let current = match self {
             Self::Cold {
                 rollback,
                 journal,
@@ -48,11 +48,8 @@ impl ClaimRollbackGuard<'_> {
                 journal,
                 checkpoint,
             } => journal.prepared_cleanup(rollback).await?.as_ref() == Some(*checkpoint),
-        })
-    }
-
-    pub(super) async fn confirm(&self) -> Result<()> {
-        if !self.current().await? {
+        };
+        if !current {
             return Err(unavailable("Create rollback Claim custody changed"));
         }
         Ok(())
@@ -104,19 +101,18 @@ impl AgentSandboxPools {
                     return Err(rejected("Create rollback Claim identity changed"));
                 }
                 journal.observe_post(&record.post, &object).await?;
-                let Some(current) = journal
+                let custody_lost = || unavailable("Create rollback Claim custody changed");
+                let current = journal
                     .fenced_post(rollback, AllocationResource::Claim)
                     .await?
-                else {
-                    return Ok(None);
-                };
+                    .ok_or_else(custody_lost)?;
                 if current.post != record.post
                     || current
                         .object
                         .as_ref()
                         .is_none_or(|original| original.uid != object.uid)
                 {
-                    return Ok(None);
+                    return Err(custody_lost());
                 }
                 record = current;
                 Some(claim)
@@ -160,9 +156,12 @@ impl AgentSandboxPools {
             return Err(rejected("Create rollback lost its bound native Sandbox"));
         }
         if prior != Some(&next) {
-            journal
+            if !journal
                 .checkpoint_claim_cleanup(rollback, &record, &next)
-                .await?;
+                .await?
+            {
+                return Err(unavailable("Create rollback Claim custody changed"));
+            }
             return Ok(None);
         }
         let guard = ClaimRollbackGuard::Cold {
@@ -184,10 +183,8 @@ impl AgentSandboxPools {
         claim_name: &str,
         claim_object: &AllocationObject,
     ) -> Result<Option<CreateAllocationFinality>> {
-        match self.cleanup_compute(next, Some(guard)).await {
-            Ok(()) => {}
-            Err(crate::AdapterError::Unavailable(_)) => return Ok(None),
-            Err(error) => return Err(error),
+        if let CleanupObservation::Pending(_) = self.cleanup_compute(next, Some(guard)).await? {
+            return Ok(None);
         }
         let Some(claim_list_version) = self.absent_create_claim(claim_name).await? else {
             return Ok(None);
@@ -197,6 +194,7 @@ impl AgentSandboxPools {
         if controller_list_version == "0"
             || members.iter().any(|member| {
                 member.namespace().as_deref() != Some(self.config.namespace.as_str())
+                    || member.name_any() == claim_name
                     || next
                         .members
                         .iter()
@@ -211,13 +209,15 @@ impl AgentSandboxPools {
         {
             return Ok(None);
         }
-        let pod_list_version = self.cleanup_pod_absence_version(next).await?;
-        if pod_list_version == "0"
-            || self.absent_create_claim(claim_name).await?.is_none()
-            || !guard.current().await?
-        {
+        let CleanupObservation::Absent { pod_list_version } =
+            self.observe_cleanup_pods(next).await?
+        else {
+            return Ok(None);
+        };
+        if self.absent_create_claim(claim_name).await?.is_none() {
             return Ok(None);
         }
+        guard.confirm().await?;
         Ok(Some(CreateAllocationFinality {
             rollback: rollback.clone(),
             controller: None,
@@ -332,25 +332,26 @@ impl AgentSandboxPools {
         {
             return Ok(None);
         }
-        let pod_list_version = self
-            .cleanup_pod_absence_version(&NativePoolCleanup {
+        let CleanupObservation::Absent { pod_list_version } = self
+            .observe_cleanup_pods(&NativePoolCleanup {
                 request: target.request.clone(),
                 claim: None,
                 members: Vec::new(),
             })
-            .await?;
+            .await?
+        else {
+            return Ok(None);
+        };
         let Some(claim_list_version) = self.absent_create_claim(name).await? else {
             return Ok(None);
         };
-        if pod_list_version == "0"
-            || journal
-                .fenced_post(rollback, AllocationResource::Claim)
-                .await?
-                .as_ref()
-                != Some(record)
-        {
-            return Ok(None);
+        ClaimRollbackGuard::Cold {
+            rollback,
+            journal,
+            record,
         }
+        .confirm()
+        .await?;
         Ok(Some(CreateAllocationFinality {
             rollback: rollback.clone(),
             controller: None,
