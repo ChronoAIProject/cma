@@ -57,6 +57,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
   const toInput = useRef<HTMLInputElement>(null);
   const errorId = useId();
   const [invalidSubmit, setInvalidSubmit] = useState(0);
+  const rejectSubmit = useCallback(() => setInvalidSubmit((attempt) => attempt + 1), []);
 
   const changed = selectionFields.some((field) => draft[field] !== selection[field]);
 
@@ -121,10 +122,10 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
           error: field ? { field } : message ? { message } : undefined,
         };
       });
-      if (field || message) setInvalidSubmit((attempt) => attempt + 1);
+      if (field || message) rejectSubmit();
       return !field && !message;
     },
-    [admin, selection],
+    [admin, rejectSubmit, selection],
   );
 
   const clearError = useCallback(() => {
@@ -138,6 +139,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
     errorId: error?.message ? errorId : undefined,
     fromInput,
     toInput,
+    rejectSubmit,
     changed,
     update,
     resolveDraft,

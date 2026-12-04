@@ -29,12 +29,17 @@ async fn default_http_deadline_remains_three_seconds() {
     let result =
         tokio::time::timeout(Duration::from_millis(3500), cache.keys_for(&url, "old")).await;
     server.abort();
-    assert_eq!(
-        result.unwrap(),
-        Err(Outcome::Refresh(Error::Transport(
-            TransportFailure::Request
-        )))
-    );
+    match result.unwrap() {
+        Err(Outcome::Refresh {
+            error:
+                Error::Transport(TransportFailure::Transient {
+                    cause: TransportCause::Timeout,
+                    retry_after: None,
+                }),
+            retry_after,
+        }) => assert!(!retry_after.remaining().is_zero()),
+        other => panic!("unexpected HTTP timeout outcome: {other:?}"),
+    }
     assert!(started.elapsed() >= Duration::from_secs(3));
     assert!(
         arrivals.try_recv().is_ok(),
@@ -235,14 +240,22 @@ async fn failed_refresh_preserves_fresh_keys_and_joiners_recheck_cooldown() {
         request.fail();
         assert_eq!(
             starter.await,
-            Err(Outcome::Refresh(Error::Transport(TransportFailure::Status)))
+            Err(failed(Error::Transport(TransportFailure::Status)))
         );
         let expected = if warm {
             Outcome::UnknownKey
         } else {
-            Outcome::Throttled
+            failed(Error::Transport(TransportFailure::Status))
         };
-        assert_eq!(joiner.await, Err(expected.clone()));
+        assert_eq!(joiner.await, Err(expected));
+        let expected = if warm {
+            Outcome::UnknownKey
+        } else {
+            Outcome::Cooldown {
+                error: Error::Transport(TransportFailure::Status),
+                retry_after: RetryAfter::after(Duration::from_secs(5)),
+            }
+        };
         assert_eq!(ready(f.cache.keys_for(A, "unknown")).await, Err(expected));
         if warm {
             assert!(ready(f.cache.keys_for(A, "old")).await.is_ok());
@@ -270,8 +283,11 @@ async fn rotated_keys_work_and_expired_keys_cannot_survive_a_failure() {
     tokio::pin!(old);
     pending(old.as_mut()).await;
     request.fail();
-    assert!(matches!(refresh.await, Err(Outcome::Refresh(_))));
-    assert_eq!(old.await, Err(Outcome::Throttled));
+    assert!(matches!(refresh.await, Err(Outcome::Refresh { .. })));
+    assert_eq!(
+        old.await,
+        Err(failed(Error::Transport(TransportFailure::Status)))
+    );
     tokio::time::advance(Duration::from_secs(5)).await;
     let refresh = f.cache.keys_for(A, "new");
     tokio::pin!(refresh);
@@ -384,7 +400,7 @@ async fn capacity_preserves_live_entries_flights_cooldowns_and_fresh_keys() {
     for entry in f.cache.entries.lock().unwrap().values() {
         let mut cache = entry.lock().unwrap();
         cache.flight = None;
-        cache.next_refresh = Some(Instant::now() + Duration::from_secs(5));
+        cache.next_refresh = Some(RetryAfter::after(Duration::from_secs(5)));
     }
     drop(sender);
     assert!(matches!(f.cache.entry(A), Err(Outcome::Capacity)));
@@ -419,10 +435,7 @@ async fn parser_and_transport_failures_keep_the_callers_error_vocabulary() {
             .reply
             .send(Err(failure))
             .unwrap();
-        assert_eq!(
-            lookup.await,
-            Err(Outcome::Refresh(Error::Transport(failure)))
-        );
+        assert_eq!(lookup.await, Err(failed(Error::Transport(failure))));
     }
     for (bytes, error) in [
         (Vec::new(), Error::Parse),
@@ -441,7 +454,7 @@ async fn parser_and_transport_failures_keep_the_callers_error_vocabulary() {
             .reply
             .send(Ok(bytes))
             .unwrap();
-        assert_eq!(lookup.await, Err(Outcome::Refresh(error)));
+        assert_eq!(lookup.await, Err(failed(error)));
     }
 }
 
@@ -464,4 +477,11 @@ async fn poisoned_entry_still_serves_cached_keys_and_refreshes() {
     tokio::time::advance(Duration::from_secs(60)).await;
     f.warm(A).await;
     assert!(ready(f.cache.keys_for(A, "old")).await.is_ok());
+}
+
+fn failed(error: Error) -> Outcome<Error> {
+    Outcome::Refresh {
+        error,
+        retry_after: RetryAfter::after(Duration::from_secs(5)),
+    }
 }

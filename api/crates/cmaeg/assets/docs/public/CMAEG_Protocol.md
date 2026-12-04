@@ -4048,30 +4048,30 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 | `POST /v1/messages/{message_ref}/reaction` | `setMessageReaction` |
 | `GET /v1/permissions` | `getPermissions` |
 | `GET /v1/relay-resource-connections` | `listRelayResourceConnections` |
-| `POST /v1/native-lark/{channel_id}` | Authenticate an encrypted callback from the separately provisioned native Lark/Feishu app. |
-| `POST /v1/telegram/{channel_id}` | Receive an authenticated native Telegram webhook. |
-| `GET /v1/whatsapp/{channel_id}` | Verify the native WhatsApp webhook against the channel's exact configured Meta challenge token. |
-| `POST /v1/whatsapp/{channel_id}` | Receive a signed native WhatsApp webhook for the channel's exact app, business account and phone. |
-| `GET /v1/channel-capabilities` | Discover platform setup methods and optional capabilities. |
-| `POST /v1/channel-connections` | Begin a durable owner-authorized gateway connection setup. |
-| `GET /v1/channel-connections` | List eligible ready connections for the selected owner. |
-| `GET /v1/channel-connections/{connection_ref}` | Read generic connection status and setup action. |
-| `DELETE /v1/channel-connections/{connection_ref}` | Cancel an unbound connection operation. |
-| `GET /v1/github/capabilities` | Report integration schema readiness and implemented native GitHub capabilities. |
-| `POST /v1/github/apps` | Register a pending App integration with an optional write-only webhook secret and required idempotency key. |
-| `GET /v1/github/apps` | List redacted App metadata for the authenticated owner with bounded cursor pagination. |
-| `GET /v1/github/apps/{app_ref}` | Read the authenticated owner's redacted App integration. |
-| `PATCH /v1/github/apps/{app_ref}` | Versioned, replay-safe display-name update for the owner; App identity and authority are immutable through this interface. |
-| `PUT /v1/github/apps/{app_ref}/webhook-secret` | Write-only setup/rotation for the owner with bounded credential overlap and redacted metadata. |
-| `POST /v1/github/apps/{app_ref}/verification` | Gateway-admin App-identity approval and atomic identity reservation; does not approve an installation or activate execution. |
-| `POST /v1/github/apps/{app_ref}/retirement` | Owner-scoped terminal retirement with CAS and idempotency; refuses subsequent webhook receipts and authority mutations. |
-| `POST /v1/github/installation-bindings` | Request a pending installation binding for an owned verified integration; idempotent, with no static proof authority. |
-| `POST /v1/github/installation-bindings/{binding_id}/verification` | Independently authenticated gateway-admin approval or explicit re-approval with CAS and an exact repository set. |
-| `GET /v1/github/installation-bindings/{binding_id}` | Read the owner's GitHub installation binding. |
-| `POST /v1/github/apps/{app_ref}/webhooks` | Receive and durably admit a signed native GitHub webhook. |
-| `GET /v1/github/deliveries/{receipt_id}` | Read a GitHub delivery receipt owned by the authenticated owner. |
-| `GET /v1/github/apps/{app_ref}/deliveries/{delivery_id}` | Recover a receipt by the original GitHub delivery ID. |
-| `GET /v1/github/tasks/{task_id}` | Read the durable admission task associated with a GitHub delivery. |
+| `POST /v1/native-lark/{channel_id}` | `receiveNativeLarkEvent` |
+| `POST /v1/telegram/{channel_id}` | `receiveTelegramUpdate` |
+| `GET /v1/whatsapp/{channel_id}` | `verifyNativeWhatsappWebhook` |
+| `POST /v1/whatsapp/{channel_id}` | `receiveNativeWhatsappWebhook` |
+| `GET /v1/channel-capabilities` | `getChannelCapabilities` |
+| `POST /v1/channel-connections` | `createChannelConnection` |
+| `GET /v1/channel-connections` | `listChannelConnections` |
+| `GET /v1/channel-connections/{connection_ref}` | `getChannelConnection` |
+| `DELETE /v1/channel-connections/{connection_ref}` | `cancelChannelConnection` |
+| `GET /v1/github/capabilities` | `getGitHubCapabilities` |
+| `POST /v1/github/apps` | `createGitHubAppIntegration` |
+| `GET /v1/github/apps` | `listGitHubAppIntegrations` |
+| `GET /v1/github/apps/{app_ref}` | `getGitHubAppIntegration` |
+| `PATCH /v1/github/apps/{app_ref}` | `updateGitHubAppIntegration` |
+| `PUT /v1/github/apps/{app_ref}/webhook-secret` | `setGitHubWebhookSecret` |
+| `POST /v1/github/apps/{app_ref}/verification` | `verifyGitHubAppIntegration` |
+| `POST /v1/github/apps/{app_ref}/retirement` | `retireGitHubAppIntegration` |
+| `POST /v1/github/installation-bindings` | `bindGitHubInstallation` |
+| `POST /v1/github/installation-bindings/{binding_id}/verification` | `verifyGitHubInstallationBinding` |
+| `GET /v1/github/installation-bindings/{binding_id}` | `getGitHubInstallationBinding` |
+| `POST /v1/github/apps/{app_ref}/webhooks` | `receiveGitHubWebhook` |
+| `GET /v1/github/deliveries/{receipt_id}` | `getGitHubDelivery` |
+| `GET /v1/github/apps/{app_ref}/deliveries/{delivery_id}` | `lookupGitHubDelivery` |
+| `GET /v1/github/tasks/{task_id}` | `getGitHubTask` |
 <!-- openapi-operations:end -->
 
 GitHub storage initializes in the background. Until initialization succeeds,

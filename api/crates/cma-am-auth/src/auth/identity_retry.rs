@@ -175,7 +175,7 @@ pub(super) async fn verify_detailed(
     if result
         .as_ref()
         .err()
-        .is_some_and(|failure| matches!(failure.error, Error::Rejected(_) | Error::Unavailable(_)))
+        .is_some_and(|failure| failure.error.invalidates_evidence())
     {
         auth.identity_store.invalidate_token(token);
     }

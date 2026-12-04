@@ -14,8 +14,14 @@ const CommandMenu = lazyRoute(() =>
   import('./CommandMenu').then((module) => ({ default: module.CommandMenu })),
 );
 
+const operationsCommandModule = {
+  preload: Operations.preload,
+  // OperationsRoute renders the resolved module directly.
+  isLoaded: () => Operations.getModule() !== undefined,
+};
+
 function commandRouteModule(route: AppRoute) {
-  if (route.kind === 'operations') return Operations;
+  if (route.kind === 'operations') return operationsCommandModule;
   if (route.kind === 'event_gateway' || isBotRoute(route)) return gatewayPortalModule;
 }
 

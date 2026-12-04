@@ -1,26 +1,16 @@
 import { useRef, useState } from 'react';
 import { useConnectionWizardRead } from '../data/connections/transientRead';
 import { ConnectionWizardSequence } from './ConnectionWizardSequence';
-import type { ConnectionClient, ConnectionReport, ConnectionTarget } from './client';
+import { useConnectionRetry } from './connectionRetry';
+import type { WizardProps } from './ConnectionWizard.types';
 
 export { RepositoryConnectionRepair } from './RepositoryConnectionRepair';
-
-export interface WizardProps {
-  readonly target: ConnectionTarget;
-  readonly onReady: (report: ConnectionReport) => void;
-  readonly onCancel?: () => void;
-  readonly forceSubscription?: boolean;
-  readonly expectedOwner?: string;
-  readonly presentation?: 'inline' | 'dialog';
-  readonly dialogTitle?: string;
-  readonly description?: string;
-  readonly repositoryRecovery?: boolean;
-  readonly client?: ConnectionClient;
-}
+export type { WizardProps } from './ConnectionWizard.types';
 
 export function ConnectionWizard(props: WizardProps) {
   const [retry, setRetry] = useState(0);
   const authority = useConnectionWizardRead(props.target.type === 'launch', props.expectedOwner);
+  const retryFloor = useConnectionRetry(props, authority);
   // Rechecking this wizard cannot rearm the action that opened it.
   const recoverySelected = useRef(false);
   return (
@@ -34,6 +24,7 @@ export function ConnectionWizard(props: WizardProps) {
         authority.epoch,
       ])}
       {...props}
+      retryFloor={retryFloor}
       expectedOwner={props.expectedOwner ?? authority.subject}
       read={authority.read}
       onRecoverySelected={() => {

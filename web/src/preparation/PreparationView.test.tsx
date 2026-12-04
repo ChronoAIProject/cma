@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentLifecycleOperationEvent, AgentLifecycleOperationView } from '../api/client';
 import { agentMascotAssets } from '../brand/agentMascotAssets';
+import { agentClient } from '../test/agent';
 import { PreparationView } from './PreparationView';
 import { recordPreparationObservation } from './preparationObservation';
 import { derivePreparationView, type PreparationFacts } from './preparationPresentation';
@@ -73,6 +74,85 @@ const receipt = { id: 'operation' };
 const succeeded = { id: receipt.id, status: 'succeeded', phase: 'completed', events: [] };
 
 afterEach(() => vi.useRealTimers());
+
+it('freezes the displayed setup total when a read is interrupted and resumes on fresh evidence', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] });
+  const acceptedAt = '2026-01-01T00:00:00Z';
+  const operation: AgentLifecycleOperationView = {
+    id: receipt.id,
+    status: 'running',
+    phase: 'sandbox_ready',
+    accepted_at: acceptedAt,
+    events: [
+      {
+        sequence: 1,
+        phase: 'sandbox_ready',
+        status: 'running',
+        message: 'Synthetic event',
+        occurred_at: '2026-01-01T00:01:46Z',
+      },
+    ],
+  };
+  const draw = (operation: AgentLifecycleOperationView, readError?: string) => (
+    <PreparationView model={derivePreparationView({ receipt, operation, readError })} />
+  );
+  const view = render(draw(operation));
+  await act(() => vi.advanceTimersByTimeAsync(110_000));
+  expect(screen.getByText('Setup elapsed: 3m 36s')).toBeVisible();
+
+  view.rerender(draw(operation, 'Setup status unavailable'));
+  expect(screen.getByText('Setup elapsed at interruption: 3m 36s')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(screen.getByText('Setup elapsed at interruption: 3m 36s')).toBeVisible();
+
+  view.rerender(draw(structuredClone(operation)));
+  expect(screen.getByText('Setup elapsed: 3m 41s')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(screen.getByText('Setup elapsed: 3m 42s')).toBeVisible();
+});
+
+it('restores timing from an authorized reread after remount and isolates a different operation', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] });
+  const client = agentClient();
+  const operation: AgentLifecycleOperationView = {
+    id: receipt.id,
+    status: 'running',
+    phase: 'sandbox_ready',
+    accepted_at: '2026-01-01T00:00:00Z',
+    events: [
+      {
+        sequence: 1,
+        phase: 'sandbox_ready',
+        status: 'running',
+        message: 'Synthetic event',
+        occurred_at: '2026-01-01T00:00:07Z',
+      },
+    ],
+  };
+  const draw = (value: AgentLifecycleOperationView) => (
+    <PreparationView
+      model={derivePreparationView({ receipt: { id: value.id }, operation: value })}
+    />
+  );
+  recordPreparationObservation(operation, client, 'owner');
+  const first = render(draw(operation));
+  await act(() => vi.advanceTimersByTimeAsync(209_000));
+  expect(screen.getByText('Setup elapsed: 3m 36s')).toBeVisible();
+  first.unmount();
+
+  const restored = structuredClone(operation);
+  recordPreparationObservation(restored, client, 'owner');
+  const second = render(draw(restored));
+  expect(screen.getByText('Setup elapsed: 3m 36s')).toBeVisible();
+
+  const newOperation = { ...operation, id: 'new-operation' };
+  recordPreparationObservation(newOperation, client, 'owner');
+  second.rerender(draw(newOperation));
+  expect(screen.getByText('Setup elapsed: 7s')).toBeVisible();
+  second.rerender(draw({ ...newOperation, accepted_at: undefined }));
+  expect(screen.getByText('Acceptance time unavailable')).toBeVisible();
+  expect(screen.queryByText(/^Setup elapsed/)).toBeNull();
+});
 
 it.each([
   [-200, [1, 2, 3]],
@@ -179,8 +259,9 @@ it('resumes from server progress received while hidden and keeps the focused tim
     />
   );
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const client = agentClient();
   try {
-    recordPreparationObservation(operation);
+    recordPreparationObservation(operation, client, 'owner');
     const view = render(draw(operation));
     expect(screen.getByRole('status')).toHaveTextContent('Waiting for connection');
     const time = view.container.querySelector('time')!;
@@ -195,7 +276,7 @@ it('resumes from server progress received while hidden and keeps the focused tim
       phase: 'recoverable_pending',
       events: [progress(1, 4), progress(2, 9)],
     };
-    recordPreparationObservation(updated);
+    recordPreparationObservation(updated, client, 'owner');
     view.rerender(draw(updated));
     expect(screen.getByRole('status')).toHaveTextContent('Setup is taking longer than expected');
     await act(() => vi.advanceTimersByTimeAsync(2_000));
@@ -206,11 +287,11 @@ it('resumes from server progress received while hidden and keeps the focused tim
     expect(screen.getByText('Setup elapsed: 11s')).toBeVisible();
     expect(time).toHaveFocus();
     const delayed = { ...updated, events: [...updated.events, progress(3, 10)] };
-    recordPreparationObservation(delayed, updated);
+    recordPreparationObservation(delayed, client, 'owner');
     view.rerender(draw(delayed));
     expect(screen.getByText('Setup elapsed: 11s')).toBeVisible();
     const repeated = { ...delayed, events: delayed.events.map((event) => ({ ...event })) };
-    recordPreparationObservation(repeated, delayed);
+    recordPreparationObservation(repeated, client, 'owner');
     view.unmount();
     render(draw(repeated));
     expect(screen.getByText('Setup elapsed: 11s')).toBeVisible();
@@ -340,12 +421,12 @@ it.each([false, true])('shows live setup immediately with a shared desktop=%s', 
   expect(screen.getByRole('status')).toHaveTextContent('Checking setup updates');
   expect(list.querySelector('.statedot__ping')).toBeNull();
   expect(within(row(label)).getByText('In progress')).toBeVisible();
-  expect(screen.getByText('Setup elapsed at last update: 6s')).toBeVisible();
+  expect(screen.getByText('Setup elapsed at interruption: 21s')).toBeVisible();
   act(() => {
     vi.setSystemTime(accepted + 25_000);
     fireEvent.focus(window);
   });
-  expect(screen.getByText('Setup elapsed at last update: 6s')).toBeVisible();
+  expect(screen.getByText('Setup elapsed at interruption: 21s')).toBeVisible();
 
   view.rerender(draw({ ...running, status: 'failed', phase: 'failed' }));
   expect(screen.getByText('Setup elapsed at last update: 6s')).toBeVisible();

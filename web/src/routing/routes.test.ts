@@ -64,6 +64,10 @@ describe('application routes', () => {
     '/operations/extra',
     '/docs/unknown-topic',
     '/docs/start-a-task/extra',
+    '/console-extra',
+    '/console/unknown',
+    '/event-gateway/legacy-console-extra',
+    '/event-gateway/legacy-console/unknown',
   ])('rejects malformed or unknown path %s', (pathname) => {
     expect(parseRoute(pathname)).toEqual({ kind: 'not_found', pathname });
   });
@@ -149,6 +153,32 @@ describe('application routes', () => {
     expect(result.current.route).toEqual({ kind: 'docs' });
     expect(window.location.pathname).toBe('/docs');
     expect(window.history.length).toBe(entries);
+  });
+
+  it.each(['/console', '/event-gateway/legacy-console'])(
+    'opens the documented channel console entry %s in Event Gateway (#5863)',
+    (path) => {
+      expect(parseRoute(path)).toEqual({ kind: 'event_gateway' });
+      window.history.replaceState({ example: 'retained' }, '', `${path}?example=1#channels`);
+      const entries = window.history.length;
+      const { result } = renderHook(() => useAppRouter());
+      expect(result.current.route).toEqual({ kind: 'event_gateway' });
+      expect(window.location.pathname).toBe('/event-gateway');
+      expect(window.location.search + window.location.hash).toBe('?example=1#channels');
+      expect(window.history.state).toMatchObject({ example: 'retained' });
+      expect(window.history.length).toBe(entries);
+    },
+  );
+
+  it('resolves a legacy console entry on browser history navigation (#5863)', () => {
+    window.history.replaceState(null, '', '/agent-manager');
+    const { result } = renderHook(() => useAppRouter());
+    act(() => {
+      window.history.replaceState(null, '', '/console');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(result.current.route).toEqual({ kind: 'event_gateway' });
+    expect(window.location.pathname).toBe('/event-gateway');
   });
 
   it('leaves an unknown address as written', () => {

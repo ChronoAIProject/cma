@@ -131,7 +131,11 @@ async fn attach_subject_inner(
             .scope(diagnostics::capture(super::identity_lifetime::scope(
                 &auth,
                 resolution,
-                super::identity_retry::unavailable,
+                || {
+                    layer2_core::StoreError::Unavailable(
+                        "authentication evidence expired or changed".into(),
+                    )
+                },
             ))),
     )
     .await;
@@ -174,16 +178,15 @@ async fn attach_subject_inner(
             ));
             failure_diagnostics::record(&error, failure);
             diagnostics::report(Operation::Authentication, Some(failure));
-            if let Some(seconds) = retry_after {
-                return identity_failure_after(seconds);
-            }
-            if (request.method() == axum::http::Method::GET
-                || request.uri().path() == "/auth/session")
-                && matches!(&error, layer2_core::StoreError::Unavailable(detail) if detail == "identity_provider_unavailable")
+            let mut response = if matches!(&error,
+                layer2_core::StoreError::Unavailable(detail)
+                    if detail == "identity_provider_unavailable")
             {
-                return identity_failure();
-            }
-            let mut response = create_refusal::authentication_store_failure(&auth, &request);
+                identity_failure_after(retry_after.unwrap_or(3))
+            } else {
+                store_failure()
+            };
+            create_refusal::decorate(&auth, &request, &mut response);
             if request.uri().path().starts_with("/auth/") {
                 response.headers_mut().insert(
                     axum::http::header::CACHE_CONTROL,

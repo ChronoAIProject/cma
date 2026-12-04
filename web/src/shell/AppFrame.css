@@ -311,3 +311,17 @@
     transition: none;
   }
 }
+
+@media print {
+  .frame:has([data-print-document]),
+  .frame__center:has([data-print-document]) {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+  .frame:has([data-print-document]) > .frame__sidebar,
+  .frame:has([data-print-document]) > .frame__details,
+  .frame__center:has([data-print-document]) > .frame__topbar {
+    display: none;
+  }
+}

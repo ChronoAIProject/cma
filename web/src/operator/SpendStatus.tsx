@@ -27,9 +27,16 @@ const observationFailures: Readonly<Record<string, string>> = {
 
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
+function validObservationTime(value: string): boolean {
+  if (!RFC3339.test(value) || Number.isNaN(Date.parse(value))) return false;
+  // Detect calendar and hour rollover in the supplied time, before applying its offset.
+  const localTime = value.slice(0, 19);
+  return new Date(`${localTime}Z`).toISOString().slice(0, 19) === localTime;
+}
+
 function observationErrors(observedThrough: string, units: string) {
   const errors: { observedThrough?: string; units?: string } = {};
-  if (!RFC3339.test(observedThrough) || Number.isNaN(Date.parse(observedThrough)))
+  if (!validObservationTime(observedThrough))
     errors.observedThrough =
       'Enter an RFC 3339 time with a time zone, such as 2026-11-30T00:00:00Z.';
   if (!/^(0|[1-9]\d*)$/.test(units) || !Number.isSafeInteger(Number(units)))
@@ -101,6 +108,7 @@ export function SpendStatus({
       }));
   };
   const submit = async (): Promise<ActionOutcome> => {
+    setRecorded(false);
     const next = observationErrors(observedThrough, units);
     setErrors(next);
     if (next.observedThrough !== undefined || next.units !== undefined)

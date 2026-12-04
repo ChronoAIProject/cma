@@ -213,7 +213,10 @@ impl Fixture {
                     .unwrap();
                 match refresh::refresh_if_needed(&self.auth, &mut state).await {
                     Ok(()) => true,
-                    Err(StoreError::Unavailable(_)) => false,
+                    Err(error @ StoreError::Unavailable(_)) => {
+                        assert_eq!(error, crate::auth::identity_retry::unavailable());
+                        false
+                    }
                     Err(error) => panic!("unexpected exchange failure: {error:?}"),
                 }
             }
@@ -244,11 +247,11 @@ impl Fixture {
                     return true;
                 }
                 assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(response.headers()[header::RETRY_AFTER], "3");
                 let body = to_bytes(response.into_body(), 4096).await.unwrap();
-                assert_eq!(
-                    serde_json::from_slice::<Value>(&body).unwrap()["code"],
-                    "resource_request_unavailable"
-                );
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["retryable"], true);
+                assert_eq!(body["code"], "resource_request_unavailable");
                 false
             }
             Operation::Jwks => match self.verifier.verify(&self.token).await {
@@ -256,7 +259,14 @@ impl Fixture {
                     assert_eq!(identity.subject, "fixture-owner");
                     true
                 }
-                Err(VerifyError::Unavailable(_)) => false,
+                Err(VerifyError::Retryable { cause, retry_after }) => {
+                    assert!(matches!(
+                        cause,
+                        TransportCause::Timeout | TransportCause::BodyTimeout
+                    ));
+                    assert!(!retry_after.remaining().is_zero());
+                    false
+                }
                 Err(error) => panic!("unexpected JWKS failure: {error:?}"),
             },
         }

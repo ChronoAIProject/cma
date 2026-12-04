@@ -17,6 +17,18 @@ async fn auth_retry_metadata_is_additive_and_contains_no_identity_evidence() {
             true,
             Some("3"),
         ),
+        (
+            super::identity_failure_after(60),
+            "identity_unavailable",
+            true,
+            Some("60"),
+        ),
+        (
+            super::identity_failure_after(0),
+            "identity_unavailable",
+            true,
+            Some("1"),
+        ),
         (super::store_failure(), "store_failed", false, None),
     ] {
         assert_eq!(response.status().as_u16(), 503);

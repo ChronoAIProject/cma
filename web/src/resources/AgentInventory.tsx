@@ -9,7 +9,7 @@ import { useAgentInventoryList } from '../data/resourceLists';
 import { useResourceOrganizations } from '../data/resourceAccess';
 import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { creationLabels } from '../agent/provenance';
-import { statusLabel } from '../vocabulary/status';
+import { statusLabel, statusLabelFromWire } from '../vocabulary/status';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
@@ -269,7 +269,7 @@ function Inventory({
                           className="agent-inventory__access"
                           value={accessSummaries.get(row.agent_id)}
                         />
-                        <span>{statusLabel(row.status)}</span>
+                        <span>{statusLabelFromWire(row.status)}</span>
                         <span>{creationLabels[row.creation_origin]}</span>
                         <span>{channelLabel(row.channel_usage)}</span>
                         <time dateTime={row.created_at}>

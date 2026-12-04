@@ -103,6 +103,29 @@ it('validates bytes and current authority before creating a download', async () 
   await screen.findByText('Artifact content did not match its published metadata.');
   expect(file.create).toHaveBeenCalledOnce();
 });
+it('withdraws the artifact read error announcement after a successful refresh', async () => {
+  const test = fixture();
+  const fetch = test.fetch.getMockImplementation()!;
+  const message = 'CMA had a problem on its side. Try again in a moment.';
+  let unavailable = true;
+  test.fetch.mockImplementation(async (input) =>
+    unavailable && new URL(String(input)).pathname.endsWith('/artifacts')
+      ? Response.json({ code: 'unavailable' }, { status: 503 })
+      : fetch(input),
+  );
+  render(<AgentArtifacts client={test.client} id="agt_1" />);
+  const announcements = () =>
+    Array.from(
+      document.querySelectorAll(
+        '[role="alert"], [data-live-announcer] [aria-live="assertive"] > *',
+      ),
+    ).filter((element) => element.textContent === message);
+  await waitFor(() => expect(announcements()).toHaveLength(1));
+  unavailable = false;
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh artifacts' }));
+  expect(await screen.findByRole('button', { name: 'Download Review.txt' })).toBeVisible();
+  expect(announcements()).toHaveLength(0);
+});
 it('refuses a policy change after artifact bytes were buffered', async () => {
   const test = fixture();
   await expect(

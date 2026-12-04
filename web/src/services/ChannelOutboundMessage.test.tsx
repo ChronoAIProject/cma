@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from './ChannelEditor';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
 import { NodeInspector } from './NodeInspector';
-import { outboundStorageKey } from './outboundJournal';
+import { outboundRecoveryKey, outboundStorageKey } from './outboundJournal';
 import { RelayCapabilitiesContext, type RelayDiscovery } from './RelayCapabilities';
 const channel = {
   channel_id: 'channel',
@@ -164,6 +164,64 @@ it('shows the QA provider error through send, two status reads and remount with 
   expect(fetch.mock.calls.map((call) => call[1]?.method)).toEqual(['POST', 'POST', 'GET', 'GET']);
   expect(sessionStorage.getItem(outboundStorageKey('alice', 'record'))).toBe(stored);
 });
+
+it.each(['false', 'true'])(
+  'replaces pending text when status reads report provider_failure with recovery enabled=%s (#2408)',
+  async (enabled) => {
+    vi.stubEnv('VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED', enabled);
+    const failed = {
+      ...receipt('committed', { outcome: 'unknown', reason: 'provider_failure' }),
+      rendering: { outcome: 'rendered' },
+    };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json(receipt(), 201))
+      .mockResolvedValueOnce(json(receipt('committed')))
+      .mockImplementation(async () => json(failed));
+    vi.stubGlobal('fetch', fetcher);
+    const mounted = view();
+    fireEvent.change(screen.getByLabelText('Message text'), {
+      target: { value: 'Synthetic notification' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Review message' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Send message' }));
+    await screen.findByText(/Delivery is in progress or uncertain/);
+    for (const count of [3, 4]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Check delivery status' }));
+      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(count));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Check delivery status' })).toBeEnabled(),
+      );
+      expect(screen.getByRole('status')).toHaveTextContent('Sending failed.');
+      expect(screen.getByRole('status')).toHaveTextContent('The provider reported an error.');
+      expect(screen.queryByText(/Delivery is in progress or uncertain/)).not.toBeInTheDocument();
+    }
+    mounted.unmount();
+    view();
+    expect(screen.getByRole('status')).toHaveTextContent('Sending failed.');
+    expect(screen.queryByRole('button', { name: 'Send message' })).not.toBeInTheDocument();
+    if (enabled === 'true') {
+      const separate = screen.getByRole('button', { name: 'Start a separate message' });
+      expect(separate).toBeDisabled();
+      fireEvent.click(screen.getByRole('checkbox', { name: /I understand/ }));
+      fireEvent.click(separate);
+      expect(screen.getByLabelText('Message text')).toHaveValue('');
+      expect(screen.getByRole('button', { name: 'Review message' })).toBeDisabled();
+      const archived = sessionStorage.getItem(outboundRecoveryKey('alice', 'record'));
+      expect(JSON.parse(archived!).intent.receipt).toEqual(failed);
+    } else {
+      expect(
+        screen.queryByRole('button', { name: 'Start a separate message' }),
+      ).not.toBeInTheDocument();
+    }
+    expect(fetcher.mock.calls.map((call) => call[1]?.method)).toEqual([
+      'POST',
+      'POST',
+      'GET',
+      'GET',
+    ]);
+  },
+);
 
 it('requires terminal confirmation after authoritative preparation expiry, including remount and status read', async () => {
   const fetch = vi

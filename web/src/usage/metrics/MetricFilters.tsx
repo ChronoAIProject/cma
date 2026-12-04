@@ -36,6 +36,7 @@ export function MetricFilters({
     errorId,
     fromInput,
     toInput,
+    rejectSubmit,
     changed,
     update,
     resolveDraft,
@@ -43,6 +44,9 @@ export function MetricFilters({
   } = useMetricFilterDraft(selection, admin);
   const searchId = useId();
   const searchHintId = `${searchId}-hint`;
+  const searchErrorId = `${searchId}-error`;
+  const searchError =
+    draft.search.length > 128 ? 'Sandbox name or ID prefix must be 128 characters or fewer.' : '';
   return (
     <Form
       invalidSubmit={invalidSubmit}
@@ -52,6 +56,10 @@ export function MetricFilters({
       aria-label="Usage filters"
       onSubmit={(event) => {
         event.preventDefault();
+        if (searchError) {
+          rejectSubmit();
+          return;
+        }
         const next = resolveDraft();
         if (validate(next)) onApply(next);
       }}
@@ -130,16 +138,26 @@ export function MetricFilters({
         </span>
         <Input
           id={searchId}
-          aria-describedby={searchHintId}
+          aria-invalid={searchError ? true : undefined}
+          aria-describedby={searchError ? `${searchHintId} ${searchErrorId}` : searchHintId}
           placement="usage-filter-control"
           type="search"
           value={draft.search}
-          maxLength={200}
           onChange={(event) => {
             const search = event.target.value;
             update((current) => ({ ...current, search }));
           }}
         />
+        {searchError && (
+          <AsyncStatus
+            as="p"
+            live="assertive"
+            className="usage-filter-range-error"
+            id={searchErrorId}
+          >
+            {searchError}
+          </AsyncStatus>
+        )}
       </div>
       <div className="usage-filter-discovery">
         <ReportSelector

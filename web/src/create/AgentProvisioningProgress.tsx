@@ -42,6 +42,7 @@ export function AgentProvisioningProgress({
     readonly stage: PreparationStage;
     readonly label: string;
     readonly now?: number;
+    readonly frozen: boolean;
     readonly atLastUpdate: boolean;
     readonly recordedFinish: boolean;
     readonly phaseHistoryUnavailable: boolean;
@@ -69,9 +70,11 @@ export function AgentProvisioningProgress({
           .at(-1)?.occurred_at
       : undefined;
   const elapsedLabel = task
-    ? task.atLastUpdate
-      ? 'Setup elapsed at last update'
-      : 'Setup elapsed'
+    ? task.frozen
+      ? 'Setup elapsed at interruption'
+      : task.atLastUpdate
+        ? 'Setup elapsed at last update'
+        : 'Setup elapsed'
     : 'Provisioning elapsed';
   const reportedSteps = events.some((event) => event.phase === 'desktop_preparation')
     ? [...agentProvisioningSteps, { phase: 'desktop_preparation', label: 'Desktop preparation' }]

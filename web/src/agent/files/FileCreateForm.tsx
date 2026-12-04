@@ -52,6 +52,13 @@ export function FileCreateForm({
     <form
       ref={ref}
       className="agent-files__create"
+      onKeyDown={(event) => {
+        if (renaming && event.key === 'Escape' && !busy) {
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || unchanged) return;

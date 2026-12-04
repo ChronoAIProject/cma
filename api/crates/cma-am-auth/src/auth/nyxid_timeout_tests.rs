@@ -7,6 +7,7 @@ use crate::auth::{
     refresh,
 };
 use axum::{http::Request as HttpRequest, routing::get, Router};
+use cma_service_auth::signing_keys::TransportCause;
 use layer2_core::{Authorization, StoreError, SubjectId};
 use serde_json::Value;
 use std::{
@@ -226,13 +227,13 @@ async fn jwks_refresh_and_joiners_finish_even_after_starter_cancellation() {
     .expect("the actual JWKS fetch must expire, including after its starter is cancelled");
     assert!(joined
         .iter()
-        .all(|result| matches!(result, Err(VerifyError::Unavailable(_)))));
+        .all(|result| matches!(result, Err(VerifyError::Retryable { cause: TransportCause::Timeout, retry_after }) if !retry_after.remaining().is_zero())));
     assert!(started.elapsed() >= BUDGET);
     assert!(started.elapsed() < LIMIT);
     assert_eq!(fixture.endpoint.calls.load(Ordering::SeqCst), 1);
     assert!(matches!(
         fixture.verifier.verify(&fixture.token).await,
-        Err(VerifyError::Unavailable(_))
+        Err(VerifyError::Retryable { cause: TransportCause::Timeout, retry_after }) if !retry_after.remaining().is_zero()
     ));
     assert_eq!(fixture.endpoint.calls.load(Ordering::SeqCst), 1);
 }
@@ -287,10 +288,10 @@ async fn held_metadata(operation: Operation) {
     let started = Instant::now();
     tokio::time::timeout(LIMIT, async {
         match operation {
-            Operation::Exchange => assert!(matches!(
+            Operation::Exchange => assert_eq!(
                 refresh::refresh_if_needed(&auth, &mut state).await,
-                Err(StoreError::Unavailable(_))
-            )),
+                Err(crate::auth::identity_retry::unavailable())
+            ),
             Operation::Proof => {
                 let entered = Arc::new(AtomicUsize::new(0));
                 let observed = entered.clone();
@@ -316,12 +317,12 @@ async fn held_metadata(operation: Operation) {
                     .await
                     .unwrap();
                 assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(response.headers()[header::RETRY_AFTER], "3");
                 assert_eq!(entered.load(Ordering::SeqCst), 0);
                 let body = to_bytes(response.into_body(), 4096).await.unwrap();
-                assert_eq!(
-                    serde_json::from_slice::<Value>(&body).unwrap()["code"],
-                    "resource_request_unavailable"
-                );
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["retryable"], true);
+                assert_eq!(body["code"], "resource_request_unavailable");
             }
             Operation::Jwks => unreachable!(),
         }
