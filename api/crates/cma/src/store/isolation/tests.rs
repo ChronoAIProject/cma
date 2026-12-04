@@ -334,6 +334,7 @@ fn only_the_exact_get_parameter_cluster_grant_joins_the_isolated_runtime_role() 
     for grant in [
         doc! {"resource":{"cluster":true},"actions":["setParameter"]},
         doc! {"resource":{"cluster":true},"actions":["getParameter","setParameter"]},
+        doc! {"resource":{"cluster":true},"actions":["getParameter","getParameter"]},
         doc! {"resource":{"cluster":true},"actions":["listDatabases"]},
         doc! {"resource":{"cluster":true},"actions":[]},
         doc! {"resource":{"cluster":true,"db":"cma"},"actions":["getParameter"]},
