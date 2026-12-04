@@ -202,7 +202,7 @@ const completedDirectoryRules = Object.entries(lockedDirectories).map(([rule, di
     'src/agent/controller.ts',
     'src/agent/transport/**',
   ],
-  ...(rule === 'no-local-focus-recovery' && {
+  ...(['no-local-focus-recovery', 'no-local-abort-controller'].includes(rule) && {
     languageOptions: { parserOptions: { projectService: true } },
   }),
   rules: { [`ui-contracts/${rule}`]: 'error' },

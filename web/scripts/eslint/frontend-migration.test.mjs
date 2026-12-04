@@ -6,24 +6,18 @@ import { ESLint } from 'eslint';
 import { expect, test } from 'vitest';
 
 const cwd = fileURLToPath(new URL('../../', import.meta.url));
-const eslint = new ESLint({
+const eslint = new ESLint({ cwd });
+const syntaxLint = new ESLint({
   cwd,
+  // These text probes check syntax and rule placement. The disk fixtures exercise type analysis.
   overrideConfig: {
-    // These text probes check syntax and rule placement. The disk fixtures exercise type analysis.
-    files: [
-      'src/bots/BotDetail.tsx',
-      'src/bots/model.ts',
-      'src/connections/ConnectionWizard.tsx',
-      'src/data/bots.ts',
-      'src/documents/DocumentTitle.tsx',
-      'src/operator/PlatformSettings.tsx',
-    ],
+    files: ['src/**/*.{ts,tsx}'],
     languageOptions: { parserOptions: { projectService: false } },
   },
 });
 
 async function expectDiagnostics(filePath, source, ruleIds) {
-  const [result] = await eslint.lintText(source, { filePath });
+  const [result] = await syntaxLint.lintText(source, { filePath });
   expect(result.fatalErrorCount).toBe(0);
   expect(result.warningCount).toBe(0);
   expect(result.messages.map(({ ruleId }) => ruleId)).toEqual(ruleIds);
@@ -225,6 +219,79 @@ test('rejects typed local focus recovery in a completed directory', async () => 
       'ui-contracts/no-local-focus-recovery',
     ]);
   });
+});
+
+test('rejects primitive wrappers resolved through aliases and barrels in completed directories', async () => {
+  await withTypedFixtures('documents', async (directory) => {
+    const barrel = join(directory, 'barrel.ts');
+    await writeFile(
+      barrel,
+      `
+      export { focusTarget as handoff } from '../../ui/focus';
+      export { createRequestCancellation as cancel } from '../../api-client/cancellation';
+    `,
+    );
+    const filePath = join(directory, 'caller.ts');
+    await writeFile(
+      filePath,
+      `
+      import * as helpers from './barrel';
+      import { handoff as focusTarget } from './barrel';
+      export const relay = helpers.cancel;
+      export function show(target: HTMLElement) {
+        focusTarget?.(target);
+        helpers['handoff'](target);
+        relay();
+      }
+      export function local(focusTarget: () => void) { focusTarget(); }
+    `,
+    );
+    const [result] = await eslint.lintFiles([filePath]);
+    expect(result.fatalErrorCount).toBe(0);
+    expect(result.messages.map(({ ruleId }) => ruleId)).toEqual([
+      'ui-contracts/no-local-focus-recovery',
+      'ui-contracts/no-local-focus-recovery',
+      'ui-contracts/no-local-abort-controller',
+    ]);
+  });
+});
+
+test('allows the recorded focus handoff only as many times as reviewed', async () => {
+  const filePath = 'src/documents/DocumentOutline.tsx';
+  const call = 'focusElement(heading, { preventScroll: true });';
+  const source = `import { focusElement } from '../ui/focus/focusElement';
+    export function show(heading: HTMLElement) { ${call} }`;
+  const [approved] = await eslint.lintText(source, { filePath });
+  expect(approved.messages).toEqual([]);
+  const [duplicate] = await eslint.lintText(source.replace(call, `${call} ${call}`), { filePath });
+  expect(duplicate.messages.map(({ ruleId }) => ruleId)).toEqual([
+    'ui-contracts/no-local-focus-recovery',
+  ]);
+});
+
+test('permits the shared command signal at its reviewed owner site', async () => {
+  const filePath = 'src/data/command.ts';
+  const lintOwner = new ESLint({
+    cwd,
+    overrideConfig: {
+      files: [filePath],
+      rules: { 'ui-contracts/no-local-abort-controller': 'error' },
+    },
+  });
+  const source = `import { createRequestCancellation } from '../api-client/cancellation';
+    export function request() {
+      const lifetime = createRequestCancellation();
+      return lifetime.signal;
+    }`;
+  const [owner] = await lintOwner.lintText(source, { filePath });
+  expect(owner.messages).toEqual([]);
+  const [added] = await lintOwner.lintText(
+    source.replace('return lifetime', 'createRequestCancellation(); return lifetime'),
+    { filePath },
+  );
+  expect(added.messages.map(({ ruleId }) => ruleId)).toEqual([
+    'ui-contracts/no-local-abort-controller',
+  ]);
 });
 
 test.each([
