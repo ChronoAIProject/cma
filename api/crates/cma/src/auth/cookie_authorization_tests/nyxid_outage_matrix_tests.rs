@@ -5,7 +5,7 @@ use axum::http::Method;
 
 #[path = "nyxid_outage_matrix_harness.rs"]
 mod harness;
-use harness::run;
+use harness::{application, assert_boundary, expire_owner, run, setup, Boundary};
 
 const READ: &str = "/api/v1/agents/outage-fixture";
 const INPUT: &str = "/api/v1/agents/outage-fixture/input";
@@ -190,4 +190,18 @@ entry!(read_proof, ReadProof);
 #[tokio::test]
 async fn create_refusal_evidence_disabled() {
     run(Entry::CookieFresh, Fault::Http503, Kind::Create, false).await;
+}
+
+#[tokio::test]
+async fn composed_jwks_and_refresh_delays_have_separate_operation_budgets() {
+    let (fixture, headers) = setup(Entry::ProxyRefresh, true).await;
+    expire_owner(&fixture).await;
+    let delay = Duration::from_millis(1600);
+    fixture.control.jwks.write().await.delay = delay;
+    fixture.control.exchange.write().await.delay = delay;
+    let boundary = Arc::new(Boundary::default());
+    let app = application(fixture.auth.clone(), boundary.clone());
+    let response = assert_boundary(&app, &headers, &boundary, Kind::Read, OK, true).await;
+    assert!(response.elapsed >= delay * 2);
+    assert_eq!(fixture.control.exchange_requests.load(Ordering::SeqCst), 1);
 }

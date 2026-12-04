@@ -2,6 +2,75 @@ use super::*;
 use std::{future::poll_fn, task::Poll};
 use tokio::sync::{mpsc, oneshot};
 
+#[tokio::test]
+async fn default_http_deadline_remains_three_seconds() {
+    use axum::{routing::get, Router};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/keys", listener.local_addr().unwrap());
+    let (reached, mut arrivals) = mpsc::unbounded_channel();
+    let app = Router::new().route(
+        "/keys",
+        get(move || {
+            reached.send(()).unwrap();
+            async {
+                std::future::pending::<()>().await;
+                "old"
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cache = Cache::new(
+        Config::new(Duration::from_secs(60), 1),
+        parse,
+        Error::Transport,
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let result =
+        tokio::time::timeout(Duration::from_millis(3500), cache.keys_for(&url, "old")).await;
+    server.abort();
+    assert_eq!(
+        result.unwrap(),
+        Err(Outcome::Refresh(Error::Transport(
+            TransportFailure::Request
+        )))
+    );
+    assert!(started.elapsed() >= Duration::from_secs(3));
+    assert!(
+        arrivals.try_recv().is_ok(),
+        "timeout must follow a real HTTP dispatch"
+    );
+    assert!(arrivals.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn default_http_client_still_accepts_a_response_after_the_auth_budget() {
+    use axum::{routing::get, Router};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/keys", listener.local_addr().unwrap());
+    let delay = Duration::from_millis(2700);
+    let app = Router::new().route(
+        "/keys",
+        get(move || async move {
+            tokio::time::sleep(delay).await;
+            "old"
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cache = Cache::new(
+        Config::new(Duration::from_secs(60), 1),
+        parse,
+        Error::Transport,
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let result =
+        tokio::time::timeout(Duration::from_millis(3500), cache.keys_for(&url, "old")).await;
+    server.abort();
+    assert!(result.unwrap().unwrap().contains("old"));
+    assert!(started.elapsed() >= delay);
+}
+
 const A: &str = "https://a.example/keys";
 const B: &str = "https://b.example/keys";
 #[derive(Debug, PartialEq, Eq)]
