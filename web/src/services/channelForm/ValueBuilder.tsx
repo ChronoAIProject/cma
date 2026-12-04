@@ -1,7 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '../../ui/Button';
+import { usePresenceExiting } from '../../ui/Presence';
+import { useEditableList } from '../../ui/focus/useEditableList';
+import { useFocusRecovery } from '../../ui/focus/useFocusRecovery';
 import { Choice, NumberField, Section, TextField, Toggle } from './Fields';
 import { object, without } from './model';
+const noItems: readonly unknown[] = [];
 const kind = (v: unknown) =>
   v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v === 'object' ? 'object' : typeof v;
 function empty(type: string): unknown {
@@ -29,37 +33,46 @@ export function ValueBuilder({
 }) {
   const [newKey, setNewKey] = useState('');
   const [newType, setNewType] = useState('string');
+  const rootRef = useRef<HTMLFieldSetElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const exiting = usePresenceExiting();
+  const items: readonly unknown[] = Array.isArray(value) ? value : noItems;
+  const list = useEditableList(items, onChange);
   const type = kind(value);
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: list.keys,
+    fallbackRef: addButton,
+    active: type === 'list' && !exiting,
+  });
   if (depth > 12) return <p>{label}: nested value retained unchanged (too deep to edit here).</p>;
   if (type === 'object' || type === 'list') {
     const entries =
       type === 'list'
-        ? (value as unknown[]).map((v, i) => [String(i), v] as const)
+        ? items.map((item, index) => [list.keys[index]!, item] as const)
         : Object.entries(object(value));
-    const replace = (key: string, next: unknown) =>
-      onChange(
-        type === 'list'
-          ? (value as unknown[]).map((v, i) => (String(i) === key ? next : v))
-          : { ...object(value), [key]: next },
-      );
     return (
-      <Section title={label}>
+      <Section key={list.scope} title={label} focusRootRef={type === 'list' ? rootRef : undefined}>
         {entries.map(([key, item], index) => (
-          <div className="channel-value-field" key={key}>
+          <div
+            className="channel-value-field"
+            key={key}
+            ref={type === 'list' ? itemRef(key) : undefined}
+          >
             <ValueBuilder
               label={type === 'list' ? `${label} ${index + 1}` : key}
               value={item}
-              onChange={(next) => replace(key, next)}
+              onChange={(next) =>
+                type === 'list'
+                  ? list.update(index, next)
+                  : onChange({ ...object(value), [key]: next })
+              }
               depth={depth + 1}
             />
             <Button
-              aria-label={`Remove ${label} ${key}`}
+              aria-label={`Remove ${label} ${type === 'list' ? index + 1 : key}`}
               onClick={() =>
-                onChange(
-                  type === 'list'
-                    ? (value as unknown[]).filter((_, i) => String(i) !== key)
-                    : without(object(value), [key]),
-                )
+                type === 'list' ? list.remove(index) : onChange(without(object(value), [key]))
               }
             >
               Remove {type === 'list' ? 'item' : 'field'}
@@ -77,13 +90,11 @@ export function ValueBuilder({
             onChange={setNewType}
           />
           <Button
+            ref={addButton}
             disabled={type === 'object' && (!newKey.trim() || Object.hasOwn(object(value), newKey))}
             onClick={() => {
-              onChange(
-                type === 'list'
-                  ? [...(value as unknown[]), empty(newType)]
-                  : { ...object(value), [newKey]: empty(newType) },
-              );
+              if (type === 'list') list.add(empty(newType));
+              else onChange({ ...object(value), [newKey]: empty(newType) });
               setNewKey('');
             }}
           >
