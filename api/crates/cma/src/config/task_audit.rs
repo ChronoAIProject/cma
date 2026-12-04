@@ -1,4 +1,4 @@
-//! Explicit admission cohort; no implicit process-start cutoff or historical backfill.
+//! Fixed admission cohort across restarts; no process-start cutoff or data writes.
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -8,6 +8,16 @@ pub(crate) struct Selection {
     pub from: String,
     pub to: Option<String>,
     pub overdue_seconds: u64,
+}
+impl Default for Selection {
+    fn default() -> Self {
+        Self {
+            // 2026-11-25 00:00 at UTC+08:00, fixed independently of restarts.
+            from: "2026-11-24T16:00:00Z".into(),
+            to: None,
+            overdue_seconds: 3600,
+        }
+    }
 }
 impl Selection {
     pub(crate) fn bounds(&self, observed: u64) -> Result<(u64, u64), &'static str> {
@@ -33,16 +43,13 @@ impl Selection {
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         let Some(value) = lookup("CHRONO_TASK_AUDIT_SELECTION")? else {
-            return Ok(Some(Self {
-                from: "2026-11-24T16:00:00Z".into(),
-                to: None,
-                overdue_seconds: 3600,
-            }));
+            return Ok(Some(Self::default()));
         };
         let parse = || {
             if value.len() > 512 {
                 return Err(());
             }
+            // JSON null explicitly disables sampling without changing defaults.
             let selection: Option<Self> = serde_json::from_str(&value).map_err(|_| ())?;
             // Future cutoffs are valid configuration; the sampler reports not_started.
             if let Some(selection) = &selection {
@@ -67,7 +74,8 @@ mod tests {
         let from = layer2_core::seconds_from_rfc3339(&default.from).unwrap();
         assert_eq!(default.bounds(from - 1), Err("not_started"));
         assert_eq!(default.bounds(from + 10), Ok((from, from + 10)));
-        assert_eq!(default.bounds(from + 86400), Ok((from, from + 86400)));
+        let restarted = Selection::from_lookup(&mut |_| Ok(None)).unwrap().unwrap();
+        assert_eq!(restarted.bounds(from + 86400), Ok((from, from + 86400)));
         assert!(Selection::from_lookup(&mut |_| Ok(Some("null".into())))
             .unwrap()
             .is_none());
@@ -96,6 +104,9 @@ mod tests {
             "{}".into(),
             "\"null\"".into(),
             "false".into(),
+            "true".into(),
+            "[]".into(),
+            "{".into(),
             " ".repeat(513),
             value.replace("00:00:00Z", "00:00:00+00:00"),
             value.replace("3600", "0"),
