@@ -43,6 +43,84 @@ fn member(id: &str) -> Member {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+async fn expired_membership_proof_requires_exact_authority() {
+    let store = fixture().await;
+    // Keep the expired row available until the deletion case.
+    store
+        .members
+        .drop_index("agent_manager_members_expiry")
+        .await
+        .unwrap();
+    store.register(member("original")).await.unwrap();
+    store.register(member("peer")).await.unwrap();
+    assert!(!store.member_expiry_confirmed("original").await.unwrap());
+
+    store
+        .members
+        .update_one(
+            doc! {"_id": "original"},
+            vec![doc! {"$set": {"expires_at": "$$NOW"}}],
+        )
+        .await
+        .unwrap();
+    assert!(store.member_expiry_confirmed("original").await.unwrap());
+
+    store
+        .members
+        .update_one(
+            doc! {"_id": "original"},
+            doc! {"$set": {"expires_at": "invalid"}},
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.member_expiry_confirmed("original").await,
+        Err(OwnershipError::Invalid(_))
+    ));
+
+    store
+        .members
+        .delete_one(doc! {"_id": "original"})
+        .await
+        .unwrap();
+    assert!(store.member_expiry_confirmed("original").await.unwrap());
+    assert!(!store.member_expiry_confirmed("peer").await.unwrap());
+
+    store
+        .members
+        .update_one(
+            doc! {"_id": "peer"},
+            doc! {"$set": {"protocol": i64::from(PROTOCOL_VERSION) + 1}},
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.member_expiry_confirmed("original").await,
+        Err(OwnershipError::IncompatibleProtocol)
+    ));
+
+    let admin = store.client.database("admin");
+    admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": {"times": 1},
+            "data": {
+                "failCommands": ["find"],
+                "namespace": format!("{}.{MEMBERS}", store.database.name()),
+                "errorCode": 50i32,
+            },
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.member_expiry_confirmed("original").await,
+        Err(OwnershipError::Unavailable(_))
+    ));
+    store.database.drop().await.unwrap();
+}
+
 async fn preferred(store: &MongoAgentOwnership, id: &AgentId) -> String {
     let sandbox = store
         .database

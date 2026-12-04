@@ -67,6 +67,36 @@ impl MongoAgentOwnership {
         Ok(membership)
     }
 
+    pub(super) async fn inspect_member_expiry(
+        &self,
+        instance_id: &str,
+    ) -> Result<bool, OwnershipError> {
+        let row = self
+            .members
+            .find_one(doc! {"_id": instance_id})
+            .projection(doc! {"_id": 0, "member": "$$ROOT", "server_now": "$$NOW"})
+            .selection_criteria(ReadPreference::Primary.into())
+            .read_concern(ReadConcern::majority())
+            .max_time(Duration::from_millis(STORE_DEADLINE_MS))
+            .await
+            .map_err(unavailable)?;
+        if let Some(row) = row {
+            let member = member_from(row.get_document("member").map_err(invalid)?)?;
+            if member.instance_id != instance_id {
+                return Err(invalid("unexpected member identity in expiry proof"));
+            }
+            if member.protocol != PROTOCOL_VERSION {
+                return Err(OwnershipError::IncompatibleProtocol);
+            }
+            let server_now = row.get_datetime("server_now").map_err(invalid)?;
+            if member.expires_at_ms > server_now.timestamp_millis() {
+                return Ok(false);
+            }
+        }
+        self.current_membership().await?;
+        Ok(true)
+    }
+
     pub(super) async fn register_member(
         &self,
         member: Member,

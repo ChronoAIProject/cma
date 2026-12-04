@@ -75,6 +75,22 @@ impl OwnershipCoordinator {
         self.quiesce_drain(until).await
     }
 
+    /// Confirm durable expiry after local admission and renewal have stopped.
+    pub async fn confirm_expired_membership(&self, until: Instant) -> Result<(), OwnershipError> {
+        if !self.is_draining() || !self.membership_expired() {
+            return Err(OwnershipError::Stale);
+        }
+        retirement::within(until, async {
+            while !retirement::stage(until, self.store.member_expiry_confirmed(&self.instance_id))
+                .await?
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Ok(())
+        })
+        .await
+    }
+
     /// Join acquisitions and renewals after confirming placement withdrawal.
     pub async fn quiesce_drain(&self, until: Instant) -> Result<(), OwnershipError> {
         if !self.is_draining() {

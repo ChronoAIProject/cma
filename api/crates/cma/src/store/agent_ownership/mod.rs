@@ -253,6 +253,10 @@ impl OwnershipStore for MongoAgentOwnership {
         self.current_membership().await
     }
 
+    async fn member_expiry_confirmed(&self, instance_id: &str) -> Result<bool, OwnershipError> {
+        self.inspect_member_expiry(instance_id).await
+    }
+
     async fn owner(&self, id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.owners
             .find_one(doc! {

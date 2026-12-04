@@ -304,11 +304,19 @@ pub(super) async fn serve(
         finish_drain(
             gate,
             deadline,
-            manager.drain_contained(DrainCause::OwnershipFailure, deadline),
+            manager.drain_after_membership_expiry(deadline),
         )
         .await?;
         joined?;
         quarantine::confirm_coverage_hold(coverage_hold).await?;
+        if gate.stopping() {
+            return Ok(Outcome::Stopped);
+        }
+        if dependency.has_failed() || probe.topology.has_failed() {
+            return Err(
+                "Agent Manager MongoDB topology or billing authority is incompatible".into(),
+            );
+        }
         return Ok(Outcome::Retry);
     }
     drain::teardown_with_openapi(

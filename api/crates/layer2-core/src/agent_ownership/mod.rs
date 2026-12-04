@@ -149,6 +149,12 @@ pub trait OwnershipStore: Send + Sync {
         self.heartbeat(instance_id, false).await
     }
     async fn membership(&self) -> Result<Membership, OwnershipError>;
+    /// Confirm that the exact single-use member ID has expired or is absent.
+    async fn member_expiry_confirmed(&self, _instance_id: &str) -> Result<bool, OwnershipError> {
+        Err(OwnershipError::Unavailable(
+            "member expiry proof is unsupported".into(),
+        ))
+    }
     async fn owner(&self, agent_id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError>;
     /// A page of observations may defer background work. Missing observations
     /// always fall back to ordinary acquisition.
