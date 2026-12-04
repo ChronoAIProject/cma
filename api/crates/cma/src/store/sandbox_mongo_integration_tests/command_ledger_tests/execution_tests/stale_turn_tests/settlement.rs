@@ -177,8 +177,10 @@ async fn exercise_settlement(
                 .await
                 .unwrap();
             if race == Some(Race::Oversize) {
-                let mut text = "a".repeat(220 * 1024);
-                for cursor in [3, 5] {
+                // Each fragment contributes both a delta and a flushed message.
+                // Two observations must fit before the settlement exhausts the budget.
+                let bytes_per_fragment = 110 * 1024;
+                for (cursor, text) in [(3, "a"), (5, "b")] {
                     recorder
                         .record_update(
                             &agent.id,
@@ -187,9 +189,9 @@ async fn exercise_settlement(
                             &output(
                                 cursor,
                                 ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
-                                    ContentChunk::new(ContentBlock::from(std::mem::take(
-                                        &mut text,
-                                    ))),
+                                    ContentChunk::new(ContentBlock::from(
+                                        text.repeat(bytes_per_fragment),
+                                    )),
                                 )),
                             ),
                             layer2_core::now_rfc3339(),
@@ -211,7 +213,6 @@ async fn exercise_settlement(
                         )
                         .await
                         .unwrap();
-                    text = "b".repeat(220 * 1024);
                 }
                 final_cursor = 7;
                 recorder
