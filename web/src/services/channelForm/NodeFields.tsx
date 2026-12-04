@@ -13,6 +13,7 @@ import { NativeLarkCredentialsFields } from './NativeLarkSourceFields';
 import { WhatsappCredentialsFields } from './WhatsappSourceFields';
 import { ManagedConnectionFields } from './ManagedConnectionFields';
 import { Button } from '../../ui/Button';
+import { recoverFocus } from '../../ui/plate';
 import { ChannelPolicyFields } from './ChannelPolicyFields';
 import { CredentialsFields } from './CredentialsFields';
 import { fitPartition } from './authoringRules';
@@ -61,6 +62,8 @@ export function NodeFields({
 }) {
   const discovery = useRelayCapabilities();
   const sourceDrafts = useRef(new Map<number, Map<string, Fields>>());
+  const addProducer = useRef<HTMLButtonElement>(null);
+  const precedingRemove = useRef<HTMLButtonElement>(null);
   const sources = records(draft.sources);
   if (!create && section.kind === 'producer' && section.index === sources.length)
     sources.push(defaultSource('nyxid_relay'));
@@ -75,6 +78,9 @@ export function NodeFields({
     onChange(create && key === 'sources' ? fitPartition(discovery, value) : value);
   };
   function removeProducer(index: number) {
+    if (index === sources.length - 1) {
+      recoverFocus(precedingRemove.current ?? addProducer.current);
+    }
     const drafts = sourceDrafts.current;
     drafts.delete(index);
     for (let next = index + 1; next < sources.length; next++) {
@@ -229,7 +235,10 @@ export function NodeFields({
                     />
                   ) : null}
                   {create && index > 0 ? (
-                    <Button onClick={() => removeProducer(index)}>
+                    <Button
+                      ref={index === sources.length - 2 ? precedingRemove : undefined}
+                      onClick={() => removeProducer(index)}
+                    >
                       Remove producer {index + 1}
                     </Button>
                   ) : null}
@@ -239,6 +248,7 @@ export function NodeFields({
           : null}
         {create && draft.connection_ref === undefined ? (
           <Button
+            ref={addProducer}
             disabled={sources.length >= 4}
             onClick={() => set('sources', [...sources, defaultSource('custom')])}
           >
