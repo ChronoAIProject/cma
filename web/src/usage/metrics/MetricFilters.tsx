@@ -28,10 +28,24 @@ export function MetricFilters({
   readonly sandboxReport?: UsageMetricReport;
   readonly selectionUnavailable?: boolean;
 }) {
-  const { draft, error, errorId, fromInput, toInput, changed, update, resolveDraft, validate } =
-    useMetricFilterDraft(selection, admin);
+  const {
+    draft,
+    error,
+    errorId,
+    fromInput,
+    toInput,
+    searchInput,
+    focusSearch,
+    changed,
+    update,
+    resolveDraft,
+    validate,
+  } = useMetricFilterDraft(selection, admin);
   const searchId = useId();
   const searchHintId = `${searchId}-hint`;
+  const searchErrorId = `${searchId}-error`;
+  const searchError =
+    draft.search.length > 128 ? 'Sandbox name or ID prefix must be 128 characters or fewer.' : '';
   return (
     <form
       className="usage-metric-filters"
@@ -40,6 +54,10 @@ export function MetricFilters({
       aria-label="Usage filters"
       onSubmit={(event) => {
         event.preventDefault();
+        if (searchError) {
+          focusSearch();
+          return;
+        }
         const next = resolveDraft();
         if (validate(next)) onApply(next);
       }}
@@ -117,17 +135,23 @@ export function MetricFilters({
           Copy the ID below the Sandbox name.
         </span>
         <Input
+          ref={searchInput}
           id={searchId}
-          aria-describedby={searchHintId}
+          aria-invalid={searchError ? true : undefined}
+          aria-describedby={searchError ? `${searchHintId} ${searchErrorId}` : searchHintId}
           placement="usage-filter-control"
           type="search"
           value={draft.search}
-          maxLength={200}
           onChange={(event) => {
             const search = event.target.value;
             update((current) => ({ ...current, search }));
           }}
         />
+        {searchError && (
+          <p className="usage-filter-range-error" id={searchErrorId} role="alert">
+            {searchError}
+          </p>
+        )}
       </div>
       <div className="usage-filter-discovery">
         <ReportSelector

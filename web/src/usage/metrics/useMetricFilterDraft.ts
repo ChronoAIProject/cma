@@ -56,11 +56,24 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
   const error = sameFilters ? stored.error : undefined;
   const fromInput = useRef<HTMLInputElement>(null);
   const toInput = useRef<HTMLInputElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searchFocusPending = useRef(false);
+  const [searchFocusSeq, setSearchFocusSeq] = useState(0);
+  const focusSearch = useCallback(() => {
+    searchFocusPending.current = true;
+    setSearchFocusSeq((seq) => seq + 1);
+  }, []);
   const errorId = useId();
   useLayoutEffect(() => {
     // Attach the description before moving focus so assistive technology can read it.
-    if (error) focusTarget(fromInput.current);
-  }, [error]);
+    const target = searchFocusPending.current
+      ? searchInput.current
+      : error
+        ? fromInput.current
+        : null;
+    searchFocusPending.current = false;
+    if (target) focusTarget(target);
+  }, [error, searchFocusSeq]);
 
   const changed = selectionFields.some((field) => draft[field] !== selection[field]);
 
@@ -136,6 +149,8 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
     errorId: error ? errorId : undefined,
     fromInput,
     toInput,
+    searchInput,
+    focusSearch,
     changed,
     update,
     resolveDraft,
