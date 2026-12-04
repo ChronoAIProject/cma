@@ -51,7 +51,8 @@ pub async fn request_for_bearer(
         }
         Err(
             error @ (ProviderVerificationError::Transient(_)
-            | ProviderVerificationError::RateLimited(_)),
+            | ProviderVerificationError::RateLimited(_)
+            | ProviderVerificationError::Incomplete { .. }),
         ) => {
             error.record_unavailable();
             Err(super::identity_retry::unavailable())
@@ -107,10 +108,11 @@ pub(super) async fn verify_subject_expected(
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
     let result =
         verify_subject_once(auth, metadata, access_token, expected_subject, deadline).await;
-    if matches!(
-        &result,
-        Err(ProviderVerificationError::Rejected(_) | ProviderVerificationError::Unavailable(_))
-    ) {
+    if result
+        .as_ref()
+        .err()
+        .is_some_and(ProviderVerificationError::invalidates_evidence)
+    {
         auth.identity_store.invalidate_token(access_token);
     }
     result
@@ -163,7 +165,8 @@ async fn verify_subject_once(
             match result {
                 Err(
                     error @ (ProviderVerificationError::Transient(_)
-                    | ProviderVerificationError::RateLimited(_)),
+                    | ProviderVerificationError::RateLimited(_)
+                    | ProviderVerificationError::Incomplete { .. }),
                 ) => Ok(Err(error)),
                 result => result.map(Ok),
             }
@@ -188,7 +191,8 @@ async fn verify_subject_once(
             match result {
                 Err(
                     error @ (ProviderVerificationError::Transient(_)
-                    | ProviderVerificationError::RateLimited(_)),
+                    | ProviderVerificationError::RateLimited(_)
+                    | ProviderVerificationError::Incomplete { .. }),
                 ) => Ok(Err(error)),
                 result => result.map(Ok),
             }

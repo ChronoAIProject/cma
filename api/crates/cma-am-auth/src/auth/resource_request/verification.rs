@@ -3,11 +3,20 @@ use std::time::{Duration, SystemTime};
 use layer2_core::{Authorization, SubjectId};
 use serde_json::Value;
 
+use crate::provider::{
+    identity_http,
+    identity_throttle::RetryAfter,
+    provider_http,
+    verification_error::{IncompleteReason, ProviderVerificationError},
+};
+use tokio::time::{timeout_at, Instant};
+
 use super::{descriptor::Descriptor, AuthMode, AuthState};
 
 pub(super) enum Error {
     Rejected,
     Unavailable,
+    Retryable(ProviderVerificationError),
 }
 
 pub(super) struct Verified {
@@ -33,7 +42,11 @@ pub(super) async fn verify(
         .agent_key_service_id
         .as_deref()
         .ok_or(Error::Rejected)?;
-    let metadata = auth.metadata().await.map_err(|_| Error::Unavailable)?;
+    let deadline = Instant::now() + crate::auth::identity_retry::DEADLINE;
+    let metadata = timeout_at(deadline, auth.verification_metadata_until(deadline))
+        .await
+        .map_err(|_| provider_error(ProviderVerificationError::Transient("timeout")))?
+        .map_err(provider_error)?;
     let endpoint = metadata
         .introspection_endpoint
         .as_deref()
@@ -51,32 +64,50 @@ pub(super) async fn verify(
     if let Some(content_type) = descriptor.content_type.as_deref() {
         form.push(("request_content_type", content_type));
     }
-    let mut response = auth
-        .http
-        .post(endpoint)
-        .form(&form)
-        .send()
+    let response = timeout_at(deadline, auth.http.post(endpoint).form(&form).send())
         .await
-        .map_err(|_| Error::Unavailable)?;
-    if !response.status().is_success() {
-        return Err(Error::Unavailable);
-    }
-    const MAX_EVIDENCE: usize = 64 * 1024;
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_EVIDENCE as u64)
-    {
-        return Err(Error::Unavailable);
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| Error::Unavailable)? {
-        if bytes.len().saturating_add(chunk.len()) > MAX_EVIDENCE {
-            return Err(Error::Unavailable);
+        .map_err(|_| provider_error(ProviderVerificationError::Transient("timeout")))?
+        .map_err(|error| provider_error(ProviderVerificationError::transport(error)))?;
+    match response.status().as_u16() {
+        429 => {
+            return Err(Error::Retryable(ProviderVerificationError::RateLimited(
+                RetryAfter::from_headers(response.headers()),
+            )))
         }
-        bytes.extend_from_slice(&chunk);
+        502 | 503 => {
+            return Err(provider_error(ProviderVerificationError::status(
+                response.status(),
+            )))
+        }
+        _ if !response.status().is_success() => return Err(Error::Unavailable),
+        _ => {}
     }
-    let body: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Unavailable)?;
+    let body: Value = timeout_at(
+        deadline,
+        provider_http::read_evidence(response, identity_http::MAX_BYTES),
+    )
+    .await
+    .map_err(|_| incomplete(IncompleteReason::BodyTimeout))?
+    .map_err(|error| match error {
+        provider_http::EvidenceReadError::Timeout => incomplete(IncompleteReason::BodyTimeout),
+        provider_http::EvidenceReadError::Read => incomplete(IncompleteReason::BodyRead),
+        _ => Error::Unavailable,
+    })?;
     validate(body, service_id, descriptor, SystemTime::now())
+}
+
+fn provider_error(error: ProviderVerificationError) -> Error {
+    if error.http_retryable() {
+        Error::Retryable(error)
+    } else {
+        Error::Unavailable
+    }
+}
+fn incomplete(reason: IncompleteReason) -> Error {
+    Error::Retryable(ProviderVerificationError::Incomplete {
+        reason,
+        retry_after: None,
+    })
 }
 
 fn validate(
