@@ -1,5 +1,23 @@
-use axum::http::StatusCode;
+use std::time::SystemTime;
+
+use axum::{
+    http::{header, HeaderValue, StatusCode},
+    response::Response,
+};
+use layer2_core::sandbox::agent_io::{FundingAdmissionRefusal, FundingRefusalReason};
 use layer2_core::sandbox::model_credit::FundingError;
+use serde::Serialize;
+use serde_json::json;
+
+/// Evidence scoped to this exact request. Its presence means admission was
+/// definitively refused. The revision is an opaque identifier.
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct FundingRefusalEvidence {
+    version: u8,
+    state: &'static str,
+    attempt_revision: String,
+    retry: &'static str,
+}
 
 pub(crate) fn projection(
     reason: FundingError,
@@ -55,4 +73,55 @@ pub(crate) fn projection(
             "forbidden",
         ),
     }
+}
+
+pub(crate) fn refusal_fields(
+    refusal: &FundingAdmissionRefusal,
+) -> (
+    StatusCode,
+    &'static str,
+    &'static str,
+    &'static str,
+    FundingRefusalEvidence,
+) {
+    let (status, slug, _, code) = projection(refusal.reason().into());
+    let (detail, retry) = match refusal.reason() {
+        FundingRefusalReason::Unavailable => (
+            "Funding authorization is temporarily unavailable. Work did not start. Retry the original request after the indicated delay.",
+            "same_request",
+        ),
+        FundingRefusalReason::Insufficient => (
+            "There are not enough model credits to start this task. Ask the person who manages model funding to add credits, then retry the original request.",
+            "after_funding_change",
+        ),
+        FundingRefusalReason::Unsupported => (
+            "Funding authorization is not supported for this model route. Work did not start.",
+            "unsupported",
+        ),
+    };
+    let evidence = FundingRefusalEvidence {
+        version: 1,
+        state: "refused",
+        attempt_revision: refusal.attempt_revision().to_string(),
+        retry,
+    };
+    (status, slug, detail, code, evidence)
+}
+
+pub(crate) fn apply_retry_after(response: &mut Response, refusal: &FundingAdmissionRefusal) {
+    if let Some(seconds) = refusal.retry_after_seconds(SystemTime::now()) {
+        response.headers_mut().insert(
+            header::RETRY_AFTER,
+            HeaderValue::from_str(&seconds.to_string()).expect("integer Retry-After"),
+        );
+    }
+}
+
+pub(crate) fn rest_refusal(refusal: FundingAdmissionRefusal) -> Response {
+    let (status, slug, detail, code, evidence) = refusal_fields(&refusal);
+    let mut body = crate::rest::problem_document(status, slug, detail, code);
+    body["admission"] = json!(evidence);
+    let mut response = crate::rest::problem_response(status, body);
+    apply_retry_after(&mut response, &refusal);
+    response
 }

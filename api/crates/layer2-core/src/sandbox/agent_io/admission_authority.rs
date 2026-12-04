@@ -176,3 +176,21 @@ impl AgentCommandService {
         result.map_err(|_| CommandLedgerError::Unavailable.into())
     }
 }
+
+pub(in crate::sandbox::agent_io) async fn bounded<T>(
+    work: impl std::future::Future<Output = T>,
+) -> Result<T, CommandAdmissionError> {
+    tokio::time::timeout(IO_BOUND, work)
+        .await
+        .map_err(|_| CommandLedgerError::Unavailable.into())
+}
+
+pub(in crate::sandbox::agent_io) fn command_capability(
+    command: &AgentCommand,
+) -> ResourceCapability {
+    match command {
+        AgentCommand::Message { .. } => ResourceCapability::Interact,
+        AgentCommand::Steer { .. } | AgentCommand::Interrupt => ResourceCapability::OperateAgent,
+        AgentCommand::AnswerApproval { .. } => ResourceCapability::ResolveApproval,
+    }
+}

@@ -1,3 +1,4 @@
+use crate::model_funding_problem::FundingRefusalEvidence;
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -26,6 +27,8 @@ struct ResponsesV2Error<'a> {
     message: &'a str,
     #[schema(required = true)]
     param: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    admission: Option<FundingRefusalEvidence>,
 }
 
 pub(super) fn error(
@@ -47,6 +50,7 @@ pub(super) fn error(
                 code,
                 message,
                 param,
+                admission: None,
             },
         }),
     )
@@ -223,6 +227,15 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
         | CommandAdmissionError::Input(
             layer2_core::sandbox::AgentOperationError::AdmissionPaused,
         ) => admission_paused(),
+        CommandAdmissionError::FundingRefused(refusal) => {
+            let (status, _, message, code, evidence) = crate::model_funding_problem::refusal_fields(&refusal);
+            let kind = if status.is_server_error() { "server_error" } else { "invalid_request_error" };
+            let mut response = (status, Json(ResponsesV2ErrorEnvelope {
+                error: ResponsesV2Error { kind, code, message, param: None, admission: Some(evidence) },
+            })).into_response();
+            crate::model_funding_problem::apply_retry_after(&mut response, &refusal);
+            response
+        }
         CommandAdmissionError::Input(
             layer2_core::sandbox::AgentOperationError::ModelFundingUnsupported,
         ) => model_funding(layer2_core::sandbox::model_credit::FundingError::Unsupported),
@@ -453,4 +466,9 @@ async fn binding_invalid_input_remains_invalid() {
         "invalid_response_input",
     )
     .await;
+}
+
+#[tokio::test]
+async fn funding_refusal_contract() {
+    crate::model_funding_problem_tests::assert_funding_refusal_contract(admission, true).await;
 }

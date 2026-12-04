@@ -3,6 +3,7 @@ type LimitProblem = {
   readonly code?: string;
   readonly message: string;
   readonly retryAfterMs?: number;
+  readonly fundingRetry?: 'same_request' | 'after_funding_change';
 };
 
 const modelLimits: Readonly<Record<string, string>> = {
@@ -76,6 +77,17 @@ export function limitMessage(
   retryAt = retryDeadline(problem.retryAfterMs),
 ): string | undefined {
   const { status, code } = problem;
+  if (status === 503 && code === 'model_funding_unavailable')
+    return problem.fundingRetry === 'same_request' && retryAt !== undefined
+      ? `Funding authorization is temporarily unavailable. This submission was refused before work started. ${retrySentence(retryAt)}`
+      : 'Funding authorization is temporarily unavailable. Check the status of the original request before trying again.';
+  if (status === 402 && code === 'model_funding_insufficient') {
+    const guidance =
+      'There are not enough model credits for this request. Ask the person who manages model funding to add credits.';
+    return problem.fundingRetry === 'after_funding_change'
+      ? `${guidance} Then retry the original request.`
+      : `${guidance} Check the status of the original request before trying again.`;
+  }
   if (status === 429 && code === 'rate_limited') return rateLimitMessage(retryAt);
   if (status === 429 && code === 'sandbox_limit_reached')
     return 'Your Sandbox allowance is full. Review your existing Sandboxes and try again when capacity is available.';

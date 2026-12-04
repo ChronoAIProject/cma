@@ -21,6 +21,7 @@ export function inputRefusalJournal(
   key: string,
   readInput: () => InputRecord | null,
 ) {
+  const fundingKey = `${key}:funding`;
   const cooldownKey = `${key}:retry-at`;
   const evidence = (input: InputRecord, aborted?: true) =>
     JSON.stringify({ key: input.key, body: responseBody(input), aborted });
@@ -30,6 +31,31 @@ export function inputRefusalJournal(
   };
   const matches = (input: InputRecord, aborted?: true) =>
     pending(input) && storage.getItem(key) === evidence(input, aborted);
+
+  const fundingRetryAt = (input: InputRecord) => {
+    const raw = storage.getItem(fundingKey);
+    if (raw === null) return undefined;
+    let record: unknown;
+    try {
+      record = JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+    if (
+      record !== null &&
+      typeof record === 'object' &&
+      'input' in record &&
+      record.input === evidence(input) &&
+      'after' in record &&
+      typeof record.after === 'number' &&
+      Number.isSafeInteger(record.after)
+    )
+      return record.after;
+  };
+  const canRetryFunding = (input: InputRecord) => {
+    const after = fundingRetryAt(input);
+    return pending(input) && after !== undefined && after <= Date.now();
+  };
 
   return {
     remember(input: InputRecord, retryAfterMs?: number) {
@@ -53,6 +79,19 @@ export function inputRefusalJournal(
       storage.removeItem(key);
       return true;
     },
+    rememberFunding(input: InputRecord, delay: number) {
+      if (pending(input))
+        storage.setItem(
+          fundingKey,
+          JSON.stringify({ input: evidence(input), after: Date.now() + delay }),
+        );
+    },
+    canRetryFunding,
+    consumeFunding(input: InputRecord) {
+      if (!canRetryFunding(input)) return false;
+      storage.removeItem(fundingKey);
+      return true;
+    },
     clear(input: InputRecord) {
       readInput();
       // The settled input's evidence is already unusable even if cleanup fails.
@@ -60,6 +99,7 @@ export function inputRefusalJournal(
         const current = storage.getItem(key);
         if (current === evidence(input) || current === evidence(input, true))
           storage.removeItem(key);
+        if (fundingRetryAt(input) !== undefined) storage.removeItem(fundingKey);
       } catch {
         /* Keep the durable settlement. */
       }

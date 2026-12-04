@@ -101,12 +101,12 @@ impl AgentTurnFunding {
         ModelCredit::new(self.authority.as_ref(), self.gateway.as_ref())
     }
 
-    pub(in crate::sandbox) async fn reserve_admission(
+    pub(in crate::sandbox) async fn prepare_admission(
         &self,
         admission: &CommandReservation,
         agent: &Agent,
         sandbox: &Sandbox,
-    ) -> Result<AdmissionHold, FundingError> {
+    ) -> Result<Reservation, FundingError> {
         if !matches!(admission.envelope.command, AgentCommand::Message { .. }) {
             return Err(FundingError::Unsupported);
         }
@@ -129,14 +129,25 @@ impl AgentTurnFunding {
             .gateway
             .first_phase_limit(&selected, &message.command)
             .await?;
-        let mut reservation = Reservation {
+        Ok(Reservation {
             id: message.phase.clone(),
             command: Some(proposed),
             binding: self.credit().binding(&selected).await?,
             limit,
             request_digest: self.gateway.digest(&message.request(None)),
-        };
+        })
+    }
+
+    pub(in crate::sandbox) async fn reserve_admission(
+        &self,
+        mut reservation: Reservation,
+    ) -> Result<AdmissionHold, FundingError> {
         let hold = self.authority.reserve_command(&reservation).await?;
+        let fingerprint = &reservation
+            .command
+            .as_ref()
+            .ok_or(FundingError::CheckpointChanged)?
+            .intent_fingerprint;
         let checkpoint = &hold.checkpoint;
         let identity = checkpoint
             .reservation
@@ -146,7 +157,7 @@ impl AgentTurnFunding {
         if checkpoint.state != PhaseState::Reserved {
             return Err(FundingError::CheckpointChanged);
         }
-        if identity.intent_fingerprint != admission.envelope.request_fingerprint {
+        if &identity.intent_fingerprint != fingerprint {
             return Err(FundingError::CheckpointChanged);
         }
         reservation.command = Some(identity.clone());

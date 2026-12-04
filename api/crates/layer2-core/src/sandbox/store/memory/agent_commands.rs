@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use crate::ids::AgentCommandId;
 use crate::sandbox::agent_io::{
     validate_command_reservation, AdmittedAgentCommand, AgentCommandStore, AgentResponseStatus,
-    CommandLedgerError, CommandReservation, CommandReservationResult,
+    BeginFundingAdmission, CommandLedgerError, CommandReservation, CommandReservationResult,
+    FundingAdmissionAttempt, FundingRefusalReason,
 };
 use crate::sandbox::store::InMemorySandboxStore;
 
@@ -210,6 +211,97 @@ impl AgentCommandStore for InMemorySandboxStore {
         Ok(record)
     }
 
+    async fn begin_funding_admission(
+        &self,
+        request: &CommandReservation,
+    ) -> Result<BeginFundingAdmission, CommandLedgerError> {
+        request.validate()?;
+        let mut state = self.lock();
+        let key = (request.scope(), request.key_sha256.clone());
+        if let Some(id) = state.agent_command_keys.get(&key) {
+            let record = state
+                .agent_commands
+                .get(id)
+                .ok_or(CommandLedgerError::Corrupt)?;
+            return Ok(BeginFundingAdmission::Existing(Box::new(record.clone())));
+        }
+        let key = FundingAdmissionAttempt::key(request);
+        let decision = FundingAdmissionAttempt::start(
+            state.funding_admission_attempts.get(&key),
+            request,
+            std::time::SystemTime::now(),
+        )?;
+        if let BeginFundingAdmission::Started(attempt) = &decision {
+            state
+                .funding_admission_attempts
+                .insert(key, attempt.clone());
+        }
+        Ok(decision)
+    }
+
+    async fn refuse_funding_admission(
+        &self,
+        request: &CommandReservation,
+        expected: &FundingAdmissionAttempt,
+        reason: FundingRefusalReason,
+    ) -> Result<FundingAdmissionAttempt, CommandLedgerError> {
+        request.require_current_authority()?;
+        let mut state = self.lock();
+        if state
+            .agent_command_keys
+            .contains_key(&(request.scope(), request.key_sha256.clone()))
+        {
+            return Err(CommandLedgerError::Unavailable);
+        }
+        let key = FundingAdmissionAttempt::key(request);
+        FundingAdmissionAttempt::require_writer(
+            state.funding_admission_attempts.get(&key),
+            Some(expected),
+            request,
+        )?;
+        let refused = expected.refused(reason, std::time::SystemTime::now());
+        state
+            .funding_admission_attempts
+            .insert(key, refused.clone());
+        Ok(refused)
+    }
+
+    async fn recover_funding_admission(
+        &self,
+        request: &CommandReservation,
+        expected: &FundingAdmissionAttempt,
+    ) -> Result<(), CommandLedgerError> {
+        request.require_current_authority()?;
+        let mut state = self.lock();
+        if state
+            .agent_command_keys
+            .contains_key(&(request.scope(), request.key_sha256.clone()))
+        {
+            return Ok(());
+        }
+        let key = FundingAdmissionAttempt::key(request);
+        FundingAdmissionAttempt::require_writer(
+            state.funding_admission_attempts.get(&key),
+            Some(expected),
+            request,
+        )?;
+        state
+            .funding_admission_attempts
+            .insert(key, expected.recoverable());
+        Ok(())
+    }
+
+    async fn reserve_funded_command(
+        &self,
+        request: CommandReservation,
+        expected: &FundingAdmissionAttempt,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        request.require_non_channel()?;
+        request.validate()?;
+        let mut state = self.lock();
+        reserve_at_funding_attempt(&mut state, &request, Some(expected))
+    }
+
     async fn reserve_command(
         &self,
         request: CommandReservation,
@@ -237,6 +329,14 @@ pub(super) fn reserve(
     state: &mut super::super::State,
     request: &CommandReservation,
 ) -> Result<CommandReservationResult, CommandLedgerError> {
+    reserve_at_funding_attempt(state, request, None)
+}
+
+fn reserve_at_funding_attempt(
+    state: &mut super::super::State,
+    request: &CommandReservation,
+    attempt: Option<&FundingAdmissionAttempt>,
+) -> Result<CommandReservationResult, CommandLedgerError> {
     request.require_current_authority()?;
     super::bindings::require_conversation_authority(state, request.binding.as_ref())
         .map_err(|_| CommandLedgerError::Conflict)?;
@@ -255,6 +355,12 @@ pub(super) fn reserve(
             .ok_or(CommandLedgerError::Corrupt)?;
         return request.replay(current.clone());
     }
+    let funding_key = FundingAdmissionAttempt::key(request);
+    FundingAdmissionAttempt::require_writer(
+        state.funding_admission_attempts.get(&funding_key),
+        attempt,
+        request,
+    )?;
     if let Some(event) = request.envelope.external_event_key() {
         if state
             .agent_commands
@@ -378,6 +484,11 @@ pub(super) fn reserve(
         .entry(request.envelope.agent_id.clone())
         .or_default()
         .last_order = order;
+    if let Some(attempt) = attempt {
+        state
+            .funding_admission_attempts
+            .insert(funding_key, attempt.admitted());
+    }
     state.agent_command_keys.insert(key, id.clone());
     state.agent_commands.insert(id, record.clone());
     Ok(CommandReservationResult::Created(Box::new(record)))

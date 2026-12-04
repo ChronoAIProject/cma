@@ -28,7 +28,9 @@ export const requestRecoveryDiagnostics = () => ({ ...counts });
 export function transientRequestFailure(error: unknown): boolean {
   return (
     error instanceof TransportError ||
-    (error instanceof ApiError && [429, 502, 503, 504].includes(error.status))
+    (error instanceof ApiError &&
+      !error.fundingRetry &&
+      [429, 502, 503, 504].includes(error.status))
   );
 }
 

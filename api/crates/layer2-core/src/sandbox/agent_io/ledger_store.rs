@@ -93,6 +93,44 @@ pub trait AgentCommandStore: Send + Sync {
         Err(CommandLedgerError::Unavailable)
     }
 
+    /// Start an attempt or recover current state under the same write fence as
+    /// the command ledger. Older store implementations fail closed.
+    async fn begin_funding_admission(
+        &self,
+        _request: &CommandReservation,
+    ) -> Result<super::BeginFundingAdmission, CommandLedgerError> {
+        Err(CommandLedgerError::Unavailable)
+    }
+
+    /// Publish a definitive refusal only if this pending revision still owns
+    /// admission and the executable receipt does not exist.
+    async fn refuse_funding_admission(
+        &self,
+        _request: &CommandReservation,
+        _expected: &super::FundingAdmissionAttempt,
+        _reason: super::FundingRefusalReason,
+    ) -> Result<super::FundingAdmissionAttempt, CommandLedgerError> {
+        Err(CommandLedgerError::Unavailable)
+    }
+
+    /// Fence a completed writer before an exact retry can recover its hold.
+    async fn recover_funding_admission(
+        &self,
+        _request: &CommandReservation,
+        _expected: &super::FundingAdmissionAttempt,
+    ) -> Result<(), CommandLedgerError> {
+        Err(CommandLedgerError::Unavailable)
+    }
+
+    /// Check the attempt revision and commit its admitted state with the receipt.
+    async fn reserve_funded_command(
+        &self,
+        _request: CommandReservation,
+        _expected: &super::FundingAdmissionAttempt,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        Err(CommandLedgerError::Unavailable)
+    }
+
     /// Atomically deduplicate, assign a per-Agent order, check the bounded queue
     /// and retain the receipt. No TTL may silently make an old key reusable.
     /// `KnownAborted` proves an acknowledged pre-commit abort and permits a

@@ -64,7 +64,11 @@ export function errorFromBody(
       code,
       requestId,
       retryAfterMilliseconds(response),
-      Object.freeze({ type: value.type, param: value.param }),
+      Object.freeze({
+        type: value.type,
+        param: value.param,
+        ...(value.admission === undefined ? {} : { admission: value.admission }),
+      }),
     );
   }
   const code = nonEmptyText(body.code);

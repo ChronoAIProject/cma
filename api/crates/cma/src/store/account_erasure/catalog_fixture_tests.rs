@@ -30,6 +30,7 @@ fn fixtures(subject: &str, suffix: &str) -> Vec<(&'static str, Document)> {
     for collection in [
         "agent_artifacts",
         "agent_commands",
+        "agent_command_funding_attempts",
         "agent_access_tools",
         "agent_log",
         "agent_log_segments",

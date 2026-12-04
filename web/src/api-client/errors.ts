@@ -45,6 +45,36 @@ export class ApiError extends CmaError {
     return typeof this.extensions.reason === 'string' ? this.extensions.reason : undefined;
   }
 
+  get fundingRetry(): 'same_request' | 'after_funding_change' | undefined {
+    const admission = this.extensions.admission;
+    if (
+      admission === null ||
+      typeof admission !== 'object' ||
+      !('version' in admission) ||
+      admission.version !== 1 ||
+      !('state' in admission) ||
+      admission.state !== 'refused' ||
+      !('attempt_revision' in admission) ||
+      typeof admission.attempt_revision !== 'string' ||
+      !/^[1-9][0-9]{0,19}$/.test(admission.attempt_revision) ||
+      !('retry' in admission)
+    )
+      return undefined;
+    if (
+      this.status === 503 &&
+      this.code === 'model_funding_unavailable' &&
+      admission.retry === 'same_request' &&
+      this.retryAfterMs !== undefined
+    )
+      return 'same_request';
+    if (
+      this.status === 402 &&
+      this.code === 'model_funding_insufficient' &&
+      admission.retry === 'after_funding_change'
+    )
+      return 'after_funding_change';
+  }
+
   /** Whether a later request could plausibly receive a different answer. */
   get isRetryable(): boolean {
     return this.status === 429 || this.status >= 500;

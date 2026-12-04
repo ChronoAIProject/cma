@@ -103,23 +103,27 @@ async function reconcileInput(
 ): Promise<boolean | 'refused'> {
   const canRelease = inputRefusalRecoveryEnabled && journal.inputRefusal.matches(input);
   const canRetry = explicit && journal.inputRefusal.canRetryAborted(input);
+  const canRetryFunding = explicit && journal.inputRefusal.canRetryFunding(input);
   const receipt = await findReceipt(
     sdk,
     journal,
     input,
     options.signal,
     options.recovery?.timeoutMs,
-    canRelease || canRetry,
+    canRelease || canRetry || canRetryFunding,
   );
   if (receipt) {
     await confirm(receipt);
     return true;
   }
-  if (receipt !== null || (!canRelease && !canRetry)) return false;
+  if (receipt !== null || (!canRelease && !canRetry && !canRetryFunding)) return false;
 
   await options.authorize?.();
   options.signal?.throwIfAborted();
-  if (canRetry && journal.inputRefusal.consumeAborted(input)) {
+  if (
+    (canRetry && journal.inputRefusal.consumeAborted(input)) ||
+    (canRetryFunding && journal.inputRefusal.consumeFunding(input))
+  ) {
     const result = await submit(sdk, journal, input, options);
     return result === 'refused' ? result : journal.read()?.state === 'accepted';
   }
@@ -219,6 +223,10 @@ async function submit(
         await send();
       } catch (error) {
         if (confirmationFailure !== undefined) throw confirmationFailure;
+        if (!receiptObserved && error instanceof ApiError && error.fundingRetry) {
+          request.signal.throwIfAborted();
+          journal.inputRefusal.rememberFunding(input, error.retryAfterMs ?? 0);
+        }
         // Any retry now looks up this key. Failures after dispatch cannot release custody.
         uncertainAdmission =
           transientRequestFailure(error) ||

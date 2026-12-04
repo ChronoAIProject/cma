@@ -47,6 +47,7 @@ pub(super) const WORKTREES: &str = "worktrees";
 pub(super) const AGENTS: &str = "agents";
 pub(super) const AGENT_REUSE_BINDINGS: &str = "agent_reuse_bindings";
 pub(super) const AGENT_LOG: &str = "agent_log";
+pub(super) const AGENT_COMMAND_FUNDING_ATTEMPTS: &str = "agent_command_funding_attempts";
 pub(super) const AGENT_COMMANDS: &str = "agent_commands";
 pub(super) const AGENT_ARTIFACTS: &str = "agent_artifacts";
 pub(super) const SANDBOX_CONTROLS: &str = "sandbox_controls";
@@ -154,6 +155,7 @@ pub struct MongoSandboxStore {
     pub(super) agent_creation_provenance: Collection<Document>,
     pub(super) agent_channel_usage: Collection<Document>,
     pub(super) channel_usage_events: Collection<Document>,
+    pub(super) agent_command_funding_attempts: Collection<Document>,
     pub(super) agent_commands: Collection<Document>,
     pub(super) model_budget: Collection<Document>,
     pub(super) budget_settings: Collection<Document>,

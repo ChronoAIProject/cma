@@ -130,6 +130,7 @@ pub(super) async fn observe<T>(
                 ) => "authority_unavailable",
                 CommandAdmissionError::Authority(_) => "authority_refusal",
                 CommandAdmissionError::Input(_) => "invalid_input",
+                CommandAdmissionError::FundingRefused(_) => "funding_refused",
                 CommandAdmissionError::ModelMismatch => "model_mismatch",
             },
         ),

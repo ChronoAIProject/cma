@@ -98,6 +98,10 @@ impl MongoSandboxStore {
             agent_creation_provenance: majority_collection(&database, "agent_creation_provenance"),
             agent_channel_usage: majority_collection(&database, "agent_channel_usage"),
             channel_usage_events: majority_collection(&database, "channel_usage_events"),
+            agent_command_funding_attempts: majority_collection(
+                &database,
+                AGENT_COMMAND_FUNDING_ATTEMPTS,
+            ),
             agent_commands: majority_collection(&database, AGENT_COMMANDS),
             model_budget: majority_collection(&database, store::budget::COLLECTION),
             budget_settings: majority_collection(&database, "platform_settings"),

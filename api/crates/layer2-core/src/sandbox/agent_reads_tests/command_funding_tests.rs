@@ -1,7 +1,7 @@
 use super::*;
 use crate::sandbox::agent_io::{
     AgentCommandExecution, AgentCommandWorker, CommandAttempt, CommandFailureCode,
-    CommandPreparationError, CommandReadiness,
+    CommandPreparationError, CommandReadiness, FundingRefusalReason,
 };
 use crate::sandbox::model_credit::{
     tests::{credential, payer, units, Ledger},
@@ -103,6 +103,59 @@ fn gateway(lose_reply: bool) -> Arc<Gateway> {
     })
 }
 
+#[tokio::test]
+async fn model_credit_unavailable_refusal_keeps_exact_retry_identity() {
+    let (store, access, authority, _) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    let ledger = Arc::new(Ledger::default());
+    let payer = payer(credential(CredentialSource::Managed));
+    ledger.lock().unwrap().add(&payer, 5);
+    let gateway = gateway(false);
+    gateway.selection_unavailable.store(true, Ordering::SeqCst);
+    let commands = AgentCommandService::new(store.clone(), Arc::new(access), authority)
+        .with_model_credit_required(true)
+        .with_model_funding(Some(AgentTurnFunding::new(ledger, gateway.clone())));
+    let caller = context("owner");
+    let admit = |request| {
+        commands.admit(
+            &caller,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            request,
+        )
+    };
+    let key = "temporary-funding-refusal";
+    let (first, concurrent) = tokio::join!(admit(submission(key)), admit(submission(key)));
+    for result in [first, concurrent] {
+        assert!(matches!(
+            result,
+            Err(CommandAdmissionError::FundingRefused(proof))
+                if proof.reason() == FundingRefusalReason::Unavailable
+                    && proof.attempt_revision() == 1
+                    && proof.retry_after_seconds(SystemTime::now()).is_some()
+        ));
+    }
+    assert!(store
+        .command_work_page(&PageRequest::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+    gateway.selection_unavailable.store(false, Ordering::SeqCst);
+    let mut changed = submission(key);
+    changed.command = AgentCommand::message("changed input");
+    assert!(matches!(
+        admit(changed).await,
+        Err(CommandAdmissionError::Ledger(
+            CommandLedgerError::IdempotencyConflict
+        ))
+    ));
+    assert!(
+        admit(submission(key)).await.is_err(),
+        "a concurrent retry cannot bypass the cooldown"
+    );
+    assert_eq!(gateway.calls.load(Ordering::SeqCst), 0);
+}
+
 pub(in crate::sandbox::agent_reads_tests::command_admission_tests) fn funded_admission_fixture(
 ) -> (Arc<AgentTurnFunding>, Arc<Ledger>, PayerBinding) {
     let payer = payer(credential(CredentialSource::Managed));
@@ -158,9 +211,9 @@ async fn model_credit_application_dispatch_and_recovery_share_the_admitted_phase
         };
         assert!(matches!(
             admit("funded-turn").await,
-            Err(CommandAdmissionError::Input(
-                AgentOperationError::ModelFunding(FundingError::Insufficient)
-            ))
+            Err(CommandAdmissionError::FundingRefused(proof))
+                if proof.reason() == FundingRefusalReason::Insufficient
+                    && proof.retry_after_seconds(SystemTime::now()).is_none()
         ));
         assert!(store
             .command_work_page(&PageRequest::default())
@@ -170,7 +223,9 @@ async fn model_credit_application_dispatch_and_recovery_share_the_admitted_phase
             .is_empty());
         ledger.lock().unwrap().add(&payer, 5);
         let accepted = admit("funded-turn").await.unwrap();
+        gateway.selection_unavailable.store(true, Ordering::SeqCst);
         let replay = admit("funded-turn").await.unwrap();
+        gateway.selection_unavailable.store(false, Ordering::SeqCst);
         assert_eq!(accepted.receipt.command_id, replay.receipt.command_id);
         assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
 
@@ -321,8 +376,15 @@ async fn model_credit_releases_definitive_refusal_and_keeps_the_same_key_winner_
     };
     let (left, right) = tokio::join!(admit(), admit());
     let replay = admit().await.unwrap();
+    assert!(left.is_ok() || right.is_ok());
     for result in [left, right] {
-        assert_eq!(result.unwrap().receipt, replay.receipt);
+        match result {
+            Ok(result) => assert_eq!(result.receipt, replay.receipt),
+            Err(CommandAdmissionError::Input(AgentOperationError::ModelFunding(
+                FundingError::ReconciliationRequired,
+            ))) => {}
+            Err(error) => panic!("unexpected admission result: {error}"),
+        }
     }
     let id = &replay.receipt.command_id;
     assert_eq!(

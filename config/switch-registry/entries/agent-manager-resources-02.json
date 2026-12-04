@@ -164,7 +164,7 @@
       "allowed_values": [false, true],
       "dependencies": [],
       "rollback_class": "restore_input",
-      "issues": [4836],
+      "issues": [2565, 4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
       "read_contract": {"origin": "rust", "default_sources": ["am-flag"], "boundary": "read"},

@@ -135,3 +135,62 @@ pub(crate) async fn assert_invalid_contract(
     assert_eq!(body["error"]["code"], expected_code);
     assert!(!body.to_string().contains("synthetic-private-input"));
 }
+
+pub(crate) async fn assert_funding_refusal_contract(
+    project: impl Fn(layer2_core::sandbox::agent_io::CommandAdmissionError) -> Response,
+    nested: bool,
+) {
+    use layer2_core::sandbox::agent_io::{
+        CommandAdmissionError, FundingAdmissionRefusal, FundingRefusalReason,
+    };
+
+    for (reason, status, code, retry) in [
+        (
+            FundingRefusalReason::Unavailable,
+            503,
+            "model_funding_unavailable",
+            "same_request",
+        ),
+        (
+            FundingRefusalReason::Insufficient,
+            402,
+            "model_funding_insufficient",
+            "after_funding_change",
+        ),
+        (
+            FundingRefusalReason::Unsupported,
+            503,
+            "model_funding_unsupported",
+            "unsupported",
+        ),
+    ] {
+        let response = project(CommandAdmissionError::FundingRefused(
+            FundingAdmissionRefusal::for_test(reason),
+        ));
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            response
+                .headers()
+                .get("retry-after")
+                .map(|header| header.to_str().unwrap()),
+            (reason == FundingRefusalReason::Unavailable).then_some("5"),
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let problem = if nested { &body["error"] } else { &body };
+        assert_eq!(problem["code"], code);
+        assert_eq!(
+            problem["admission"],
+            serde_json::json!({
+                "version": 1, "state": "refused", "attempt_revision": "1", "retry": retry,
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn agui_funding_refusal_contract() {
+    assert_funding_refusal_contract(crate::conversation::commands::admission_failure, false).await;
+}
