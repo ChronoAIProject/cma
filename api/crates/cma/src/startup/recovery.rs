@@ -119,21 +119,28 @@ async fn supervise(
     #[cfg(feature = "qualification-hooks")] qualification: Option<crate::qualification::Options>,
 ) -> Result<(), String> {
     let topology = Dependency::default();
-    let database = tokio::select! {
-        biased;
-        () = gate.stopped() => return Ok(()),
-        result = timeout(Duration::from_secs(10), dependency::OBSERVE.scope(topology.clone(), connect_probe(config))) => {
-            result.map_err(|_| "MongoDB startup configuration exceeded its deadline")??
-        }
-    };
-    let probe = StartupProbe {
-        database,
-        topology,
-        process_started: startup_started,
-    };
     let mut number = 0;
     let mut backoff = FIRST_BACKOFF;
-    while let Some(check) = await_mongo(&probe, gate, number + 1).await? {
+    loop {
+        // A failed or timed-out schema check can drop in-flight reads on this
+        // pool. Start each generation with a fresh probe client so its first
+        // ping is independent of the previous generation's outstanding reads.
+        let database = tokio::select! {
+            biased;
+            () = gate.stopped() => return Ok(()),
+            () = topology.failed() => return Err("MongoDB startup topology is incompatible".into()),
+            result = timeout(Duration::from_secs(10), dependency::OBSERVE.scope(topology.clone(), connect_probe(config))) => {
+                result.map_err(|_| "MongoDB startup configuration exceeded its deadline")??
+            }
+        };
+        let probe = StartupProbe {
+            database,
+            topology: topology.clone(),
+            process_started: startup_started,
+        };
+        let Some(check) = await_mongo(&probe, gate, number + 1).await? else {
+            break;
+        };
         number += 1;
         tracing::info!(
             generation = number,
@@ -157,6 +164,11 @@ async fn supervise(
         match result? {
             generation::Outcome::Stopped => return Ok(()),
             generation::Outcome::Retry if recovery_enabled(config) => {
+                tracing::info!(
+                    generation = number,
+                    phase = "retry",
+                    "Agent Manager service generation"
+                );
                 if !retry_delay(gate, backoff).await {
                     break;
                 }
