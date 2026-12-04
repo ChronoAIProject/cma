@@ -50,6 +50,14 @@ export function useEditableList<T, Edit = undefined>(
   return {
     keys,
     scope,
+    moveUp: (index: number) => {
+      if (index < 1 || index >= values.length) return;
+      const nextValues = [...values];
+      const nextKeys = [...keys];
+      [nextValues[index - 1], nextValues[index]] = [nextValues[index]!, nextValues[index - 1]!];
+      [nextKeys[index - 1], nextKeys[index]] = [nextKeys[index]!, nextKeys[index - 1]!];
+      change(nextValues, nextKeys);
+    },
     update: (index: number, value: T, edit?: Edit) =>
       change(
         values.map((item, position) => (position === index ? value : item)),

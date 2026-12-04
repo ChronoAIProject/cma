@@ -1,4 +1,11 @@
-import { useCallback, useId, useRef, type ReactNode, type RefObject } from 'react';
+import {
+  useCallback,
+  useId,
+  useRef,
+  type ReactNode,
+  type RefCallback,
+  type RefObject,
+} from 'react';
 import { usePresenceExiting } from '../../ui/Presence';
 import { useEditableList } from '../../ui/focus/useEditableList';
 import { useFocusRecovery } from '../../ui/focus/useFocusRecovery';
@@ -19,6 +26,7 @@ export function Section({
   children,
   navigation,
   focusRootRef,
+  focusItemRef,
 }: {
   path?: string;
   title: string;
@@ -27,6 +35,7 @@ export function Section({
   children: ReactNode;
   navigation?: boolean;
   focusRootRef?: RefObject<HTMLFieldSetElement | null>;
+  focusItemRef?: RefCallback<HTMLFieldSetElement>;
 }) {
   const validationPath = useValidationPath(path);
   const { id, ref, navigable, depth } = useConfigurationSection(title, navigation);
@@ -34,8 +43,9 @@ export function Section({
     (element: HTMLFieldSetElement | null) => {
       ref.current = element;
       if (focusRootRef) focusRootRef.current = element;
+      return focusItemRef?.(element);
     },
-    [ref, focusRootRef],
+    [ref, focusRootRef, focusItemRef],
   );
   return (
     <fieldset

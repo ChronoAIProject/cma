@@ -1,5 +1,8 @@
-import { useId } from 'react';
+import { useId, useMemo, useRef } from 'react';
 import { Button } from '../../ui/Button';
+import { useEditableList } from '../../ui/focus/useEditableList';
+import { useFocusRecovery } from '../../ui/focus/useFocusRecovery';
+import { usePresenceExiting } from '../../ui/Presence';
 import { ConsumerTargetsField } from './ConsumerTargetsField';
 import { Section, StringList, TextField, Toggle } from './Fields';
 import { object, optional, records, strings, type Fields } from './model';
@@ -97,19 +100,32 @@ export function RoutingRulesSection({
   value: Fields;
   onChange: (next: Fields) => void;
 }) {
-  const rules = records(value.rules);
+  const rules = useMemo(() => records(value.rules), [value.rules]);
   const consumers = channelConsumers(value);
   const maxTargets = effectiveMaxTargets(value);
   const validation = routingRulesValidation(value);
   const rulesErrorId = useId();
   const serverRulesError = useServerFieldError('/routing/rules');
   const rulesError = validation.rulesError ?? serverRulesError;
-  const setRules = (next: Fields[]) => onChange(optional(value, 'rules', next));
-  const updateRule = (index: number, next: Fields) =>
-    setRules(rules.map((rule, i) => (i === index ? next : rule)));
+  const rootRef = useRef<HTMLFieldSetElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const exiting = usePresenceExiting();
+  const list = useEditableList(
+    rules,
+    (next) => onChange(optional(value, 'rules', next)),
+    // The form copies its JSON draft when applying a change.
+    (left, right) => JSON.stringify(left) === JSON.stringify(right),
+  );
+  const updateRule = list.update;
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: list.keys,
+    fallbackRef: addButton,
+    active: !exiting,
+  });
 
   return (
-    <Section title="Routing rules" path="/routing/rules">
+    <Section key={list.scope} title="Routing rules" path="/routing/rules" focusRootRef={rootRef}>
       <p className="channel-field-hint">
         Rules run in order. The first match chooses the consumers. Empty match fields allow any
         value.
@@ -120,10 +136,16 @@ export function RoutingRulesSection({
         </p>
       ) : null}
       {rules.map((rule, index) => {
+        const key = list.keys[index]!;
         const when = object(rule.when);
         const ruleErrors = validation.rules[index] ?? { invalidKinds: [], targetItems: [] };
         return (
-          <Section key={index} title={`Rule ${index + 1}`} path={`/routing/rules/${index}`}>
+          <Section
+            key={key}
+            title={`Rule ${index + 1}`}
+            path={`/routing/rules/${index}`}
+            focusItemRef={itemRef(key)}
+          >
             <TextField
               path={`/routing/rules/${index}/id`}
               label={`Rule ${index + 1} ID`}
@@ -166,36 +188,19 @@ export function RoutingRulesSection({
               onChange={(targets) => updateRule(index, { ...rule, targets })}
             />
             <div className="service-actions">
-              <Button
-                disabled={index === 0}
-                onClick={() => {
-                  const next = [...rules];
-                  [next[index - 1], next[index]] = [next[index]!, next[index - 1]!];
-                  setRules(next);
-                }}
-              >
+              <Button disabled={index === 0} onClick={() => list.moveUp(index)}>
                 Move rule {index + 1} up
               </Button>
-              <Button onClick={() => setRules(rules.filter((_, i) => i !== index))}>
-                Remove rule {index + 1}
-              </Button>
+              <Button onClick={() => list.remove(index)}>Remove rule {index + 1}</Button>
             </div>
           </Section>
         );
       })}
       <Button
+        ref={addButton}
         aria-describedby={rulesError ? rulesErrorId : undefined}
         disabled={rules.length >= maxRoutingRules}
-        onClick={() =>
-          setRules([
-            ...rules,
-            {
-              id: nextRuleId(rules),
-              when: {},
-              targets: ['default'],
-            },
-          ])
-        }
+        onClick={() => list.add({ id: nextRuleId(rules), when: {}, targets: ['default'] })}
       >
         Add routing rule
       </Button>
