@@ -4,6 +4,8 @@ import { ApiError } from '../api-client/errors';
 import type { PartitionInspection } from '../api-client/cmaeg/types';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { FormField } from '../ui/forms/FormField';
+import { fieldState } from '../ui/forms/fieldBinding';
 import type { Denied } from './client';
 import { usePartitionRead } from '../data/services/partitions';
 
@@ -129,7 +131,11 @@ export function PartitionComparison({
   );
   const checking =
     check.kind === 'loading' && check.version === version && check.consumer === consumer;
-  const validKey = partitionKey.length > 0 && new TextEncoder().encode(partitionKey).length <= 8192;
+  const keyError =
+    new TextEncoder().encode(partitionKey).length > 8192
+      ? 'Partition key must be at most 8192 bytes in UTF-8.'
+      : undefined;
+  const validKey = partitionKey.length > 0 && !keyError;
 
   async function inspect() {
     if (request.current || !partition.enabled || !validKey) return;
@@ -176,17 +182,25 @@ export function PartitionComparison({
           void inspect();
         }}
       >
-        <label>
-          Partition key
-          <Input
-            value={partitionKey}
-            readOnly={checking}
-            onChange={(event) => {
-              setPartitionKey(event.target.value);
-              setCheck({ kind: 'idle' });
-            }}
-          />
-        </label>
+        <FormField
+          label="Partition key"
+          className="channel-value-field"
+          errorClassName="channel-field-error"
+          revision={partitionKey}
+          state={fieldState(partitionKey, keyError)}
+        >
+          {(binding) => (
+            <Input
+              {...binding}
+              value={partitionKey}
+              readOnly={checking}
+              onChange={(event) => {
+                setPartitionKey(event.target.value);
+                setCheck({ kind: 'idle' });
+              }}
+            />
+          )}
+        </FormField>
         <label>
           Consumer
           <select

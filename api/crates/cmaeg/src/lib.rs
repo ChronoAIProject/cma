@@ -172,31 +172,20 @@ pub async fn run_configured(
 }
 
 async fn run_gateway() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let commonmark_relay = config::CommonmarkRelay::from_env()?;
-    let complete_replies = config::nyxid_complete_replies_from_env()?;
-    let native_media = config::nyxid_native_media_from_env()?;
-    let relay_text_edits = config::relay_text_edits_from_env()?;
-    let lark_cards = config::lark_cards_from_env()?;
-    let consumer_interactions = config::consumer_interactions_from_env()?;
-    let whatsapp_interactions = config::whatsapp_interactions_from_env()?;
-    let whatsapp_templates = config::whatsapp_templates_from_env()?;
-    let telegram_effects = config::telegram_message_effects_from_env()?;
-    let telegram_media_effects = config::telegram_media_effects_from_env()?;
+    let features = serve::ServeFeatureFlags {
+        commonmark_relay: config::CommonmarkRelay::from_env()?,
+        complete_replies: config::nyxid_complete_replies_from_env()?,
+        native_media: config::nyxid_native_media_from_env()?,
+        relay_text_edits: config::relay_text_edits_from_env()?,
+        lark_cards: config::lark_cards_from_env()?,
+        consumer_interactions: config::consumer_interactions_from_env()?,
+        whatsapp_interactions: config::whatsapp_interactions_from_env()?,
+        whatsapp_templates: config::whatsapp_templates_from_env()?,
+        telegram_effects: config::telegram_message_effects_from_env()?,
+        telegram_media_effects: config::telegram_media_effects_from_env()?,
+    };
     let config = Config::from_env()?;
-    serve::serve(
-        config,
-        complete_replies,
-        commonmark_relay,
-        native_media,
-        relay_text_edits,
-        lark_cards,
-        whatsapp_templates,
-        whatsapp_interactions,
-        consumer_interactions,
-        telegram_effects,
-        telegram_media_effects,
-    )
-    .await
+    serve::serve(config, features).await
 }
 
 /// Replace Rust's default panic hook, which prints the panic payload to

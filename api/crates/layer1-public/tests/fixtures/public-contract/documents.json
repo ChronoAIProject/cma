@@ -1611,7 +1611,8 @@
         "body": [
           {
             "subject": "document-reader",
-            "permission": "comment"
+            "permission": "comment",
+            "display_name": "Name document-reader"
           }
         ],
         "bodyKind": "json"

@@ -1,34 +1,8 @@
-//! WhatsApp issuance gates and authenticated relay controls/templates.
+//! Authenticated WhatsApp relay controls and template preparation.
 use super::{DeliveryOutcome, PreparedReply, RelayClient, ReplyAddress, REQUEST_MAX_BYTES};
 use cmaeg_core::{channel::Platform, message::WhatsappTemplate};
 
 impl RelayClient {
-    /// One uploaded media header with native private reply buttons.
-    pub fn with_native_whatsapp_media_controls(mut self, enabled: bool) -> Self {
-        self.native_whatsapp_media_controls = enabled;
-        self
-    }
-    pub(in crate::delivery) fn native_whatsapp_media_controls_enabled(&self) -> bool {
-        self.native_whatsapp_media_controls
-    }
-
-    pub fn with_native_whatsapp_groups(mut self, enabled: bool) -> Self {
-        self.native_whatsapp_groups = enabled;
-        self
-    }
-    pub(in crate::delivery) fn native_whatsapp_groups_enabled(&self) -> bool {
-        self.native_whatsapp_groups
-    }
-
-    /// Native template replies require their independent reader rollout.
-    pub fn with_native_whatsapp_templates(mut self, enabled: bool) -> Self {
-        self.native_whatsapp_templates = enabled;
-        self
-    }
-    pub(in crate::delivery) fn native_whatsapp_templates_enabled(&self) -> bool {
-        self.native_whatsapp_templates
-    }
-
     /// Issue native controls only after compatible card and admission readers serve.
     pub fn with_native_whatsapp_interactions(mut self, enabled: bool) -> Self {
         self.native_whatsapp_interactions = enabled;
@@ -36,14 +10,6 @@ impl RelayClient {
     }
     pub(crate) fn native_whatsapp_interactions_enabled(&self) -> bool {
         self.native_whatsapp_interactions
-    }
-
-    pub fn with_native_whatsapp_outbound_media(mut self, enabled: bool) -> Self {
-        self.native_whatsapp_outbound_media = enabled;
-        self
-    }
-    pub(crate) fn native_whatsapp_outbound_media_enabled(&self) -> bool {
-        self.native_whatsapp_outbound_media
     }
 
     /// Gate new WhatsApp controls until all readers support durable callbacks.

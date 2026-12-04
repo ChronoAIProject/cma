@@ -62,9 +62,16 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto('/event-gateway');
   await expect(page.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
-  await expect(
-    page.getByLabel('Illustrative event journey').locator('.channel-map__node'),
-  ).toHaveCount(4);
+  const illustration = page.getByLabel('Illustrative event journey', { exact: true });
+  await expect(illustration.locator('.channel-map__node')).toHaveCount(4);
+  await expect(illustration.getByRole('application')).toHaveCount(0);
+  const figure = page.getByRole('figure', { name: 'Illustrative event journey' });
+  await expect(figure).toHaveAccessibleDescription(
+    'An event channel routes events from applications and messaging platforms to a Chrono Agent.',
+  );
+  const credit = figure.getByRole('link', { name: 'React Flow attribution' });
+  await credit.press('Tab');
+  await expect(figure.locator(':focus')).toHaveCount(0);
   await expect(
     page.getByRole('group', { name: 'Navigation view' }).getByRole('button', { name: 'Consumers' }),
   ).toBeVisible();
@@ -74,6 +81,7 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
     .getByRole('treeitem', { name: /^Team workspace/ })
     .click();
   const map = page.getByRole('region', { name: 'Delivery map' });
+  await expect(map.getByRole('application', { name: 'Delivery map' })).toBeVisible();
   await expect(map.getByRole('button', { name: /^(Producer|Channel|Consumer):/ })).toHaveCount(7);
   await map.getByRole('button', { name: /Channel: Team workspace/ }).click();
   const editor = page.locator('.channel-node-editor');

@@ -168,21 +168,13 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
             state.native_discord.discovery_enabled() && state.native_discord_admission_enabled,
         ),
         native_discord_capacity: Some(crate::discord::selection::MAX_RECORDS),
-        native_whatsapp_writes_enabled: Some(state.native_whatsapp_writes_enabled),
-        native_whatsapp_message_events_enabled: Some(
-            state.native_whatsapp_message_events_enabled && state.native_whatsapp_admission_enabled,
-        ),
-        native_whatsapp_forms_enabled: Some(
-            state.native_whatsapp_forms_enabled && state.native_whatsapp_admission_enabled,
-        ),
+        native_whatsapp_writes_enabled: Some(state.native_whatsapp_admission_enabled),
+        native_whatsapp_message_events_enabled: Some(state.native_whatsapp_admission_enabled),
+        native_whatsapp_forms_enabled: Some(state.whatsapp_forms_available()),
         native_whatsapp_flow_writes_enabled: Some(
-            state.native_whatsapp_flow_writes_enabled && state.native_whatsapp_admission_enabled,
+            state.whatsapp_flows_ready && state.native_whatsapp_admission_enabled,
         ),
-        native_whatsapp_groups_writes_enabled: Some(
-            state.native_whatsapp_groups_writes_enabled
-                && state.native_whatsapp_writes_enabled
-                && state.native_whatsapp_admission_enabled,
-        ),
+        native_whatsapp_groups_writes_enabled: Some(state.native_whatsapp_admission_enabled),
         native_whatsapp_auto_activation_enabled: Some(state.native_whatsapp_admission_enabled),
         dynamic_sources_writes_enabled: true,
         outbound_messages_writes_enabled: Some(state.outbound_admission().is_ok()),

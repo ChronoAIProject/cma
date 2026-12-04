@@ -100,11 +100,8 @@ impl NativeMediaCapabilities {
             event.reply,
             cmaeg_core::seal::ReplyAddress::WhatsappGroup(_)
         ) {
-            Self::native_whatsapp_group(
-                state.native_whatsapp_outbound_media_enabled
-                    && state.native_whatsapp_groups_enabled
-                    && native_whatsapp_templates(true, channel, event, activity, verified),
-            )
+            native_whatsapp_templates(channel, event, activity, verified)
+                .then(Self::native_whatsapp_group)
         } else if matches!(activity.source, SourceKind::NativeLark(_)) {
             crate::native_lark::credentials(&channel.definition, &event.reply).map(|_| {
                 let mut capabilities = Self::native_lark();
@@ -126,31 +123,27 @@ impl NativeMediaCapabilities {
                 capabilities
             })
         } else if matches!(activity.source, SourceKind::Whatsapp { .. }) {
-            Self::native_whatsapp(state.native_whatsapp_outbound_media_enabled).map(
-                |mut capabilities| {
-                    if verified
-                        && state.native_media_presentations_enabled
-                        && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
-                    {
-                        capabilities.kinds.push("voice".into());
-                        capabilities.presentation_profiles =
-                            Some(vec![NativePresentationProfile::voice(false)]);
-                    }
-                    if verified
-                        && state.native_whatsapp_media_controls_enabled
-                        && state.native_whatsapp_interactions_enabled
-                        && (event.consumer.is_none() || state.consumer_interactions_enabled)
-                        && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
-                        && crate::interactions::whatsapp::eligible(channel, event, activity)
-                    {
-                        let mut controls = MediaControlsCapabilities::single(0);
-                        controls.kinds = Some(["image", "file", "video"].map(String::from).into());
-                        controls.choices = false;
-                        capabilities.controls = Some(controls);
-                    }
-                    capabilities
-                },
-            )
+            let mut capabilities = Self::native_whatsapp();
+            if verified
+                && state.native_media_presentations_enabled
+                && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
+            {
+                capabilities.kinds.push("voice".into());
+                capabilities.presentation_profiles =
+                    Some(vec![NativePresentationProfile::voice(false)]);
+            }
+            if verified
+                && state.native_whatsapp_interactions_enabled
+                && (event.consumer.is_none() || state.consumer_interactions_enabled)
+                && matches!(event.reply, cmaeg_core::seal::ReplyAddress::Whatsapp { .. })
+                && crate::interactions::whatsapp::eligible(channel, event, activity)
+            {
+                let mut controls = MediaControlsCapabilities::single(0);
+                controls.kinds = Some(["image", "file", "video"].map(String::from).into());
+                controls.choices = false;
+                capabilities.controls = Some(controls);
+            }
+            Some(capabilities)
         } else {
             Self::for_source(&activity.source, state.native_media_enabled).map(
                 |mut capabilities| {
@@ -255,8 +248,8 @@ impl NativeMediaCapabilities {
         }
     }
 
-    pub(super) fn native_whatsapp(enabled: bool) -> Option<Self> {
-        enabled.then(|| Self {
+    pub(super) fn native_whatsapp() -> Self {
+        Self {
             presentation_profiles: None,
             albums: None,
             controls: None,
@@ -276,17 +269,16 @@ impl NativeMediaCapabilities {
             max_caption_chars: Some(1024),
             sticker: Some(NativeStickerCapabilities::whatsapp()),
             video: Some(NativeVideoCapabilities::whatsapp()),
-        })
+        }
     }
-    pub(super) fn native_whatsapp_group(enabled: bool) -> Option<Self> {
-        Self::native_whatsapp(enabled).map(|mut capabilities| {
-            capabilities.kinds.retain(|kind| kind != "sticker");
-            if let Some(mimes) = &mut capabilities.mime_types {
-                mimes.retain(|mime| mime != "image/webp");
-            }
-            capabilities.sticker = None;
-            capabilities
-        })
+    pub(super) fn native_whatsapp_group() -> Self {
+        let mut capabilities = Self::native_whatsapp();
+        capabilities.kinds.retain(|kind| kind != "sticker");
+        if let Some(mimes) = &mut capabilities.mime_types {
+            mimes.retain(|mime| mime != "image/webp");
+        }
+        capabilities.sticker = None;
+        capabilities
     }
     pub(super) fn for_source(source: &SourceKind, enabled: bool) -> Option<Self> {
         let supported = match source {

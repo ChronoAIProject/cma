@@ -232,7 +232,8 @@ export function RouteBoundary({
   readonly children: ReactNode;
   readonly fallback?: ReactNode;
   readonly focus?: boolean;
-  readonly managesTitle?: boolean;
+  /** Use 'initial' when the content owns the title after it mounts. */
+  readonly managesTitle?: boolean | 'initial';
   readonly observeArrival?: boolean;
   readonly title?: string;
 }) {
@@ -253,7 +254,9 @@ export function RouteBoundary({
         fallback={fallback ?? <RouteLoading label={routeLoadingLabel(route)} />}
         onRetry={() => setAttempt((count) => count + 1)}
       >
-        <DocumentTitleScope visible={!navigation || !managesTitle}>{children}</DocumentTitleScope>
+        <DocumentTitleScope visible={!navigation || managesTitle !== true}>
+          {children}
+        </DocumentTitleScope>
         <template ref={ready} />
       </RouteContentBoundary>
       <RouteArrival
@@ -261,7 +264,7 @@ export function RouteBoundary({
         attempt={attempt}
         title={title}
         focus={focus}
-        managesTitle={managesTitle}
+        managesTitle={managesTitle === true}
         ready={ready}
       />
     </>

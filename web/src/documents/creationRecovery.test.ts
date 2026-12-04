@@ -3,7 +3,7 @@ import { readCreationRecovery, writeCreationRecovery } from './creationRecovery'
 
 const owner = 'owner-a';
 const key = `cma:document-creation:${JSON.stringify([location.origin, owner])}`;
-const recovery = {
+const legacyRecovery = {
   request: {
     title: 'Example document',
     key: '00000000-0000-4000-8000-000000000001',
@@ -12,25 +12,42 @@ const recovery = {
   uncertain: true,
 };
 
+const recovery = {
+  ...legacyRecovery,
+  request: { ...legacyRecovery.request, markdown: '\n' },
+};
+
 afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.clear();
 });
 
 it('restores an existing session record for its owner and keeps the write format compatible', () => {
-  sessionStorage.setItem(key, JSON.stringify({ version: 1, recovery }));
-  expect(readCreationRecovery(owner).recovery).toMatchObject(recovery);
+  sessionStorage.setItem(key, JSON.stringify({ version: 1, recovery: legacyRecovery }));
+  const restored = readCreationRecovery(owner).recovery!;
+  expect(restored).toMatchObject({
+    ...legacyRecovery,
+    request: { ...legacyRecovery.request, markdown: '# Untitled\n' },
+  });
   expect(readCreationRecovery('owner-b')).toEqual({});
 
-  const failed = { ...recovery, status: 503 };
+  const failed = { ...legacyRecovery, request: restored.request, status: 503 };
   expect(writeCreationRecovery(owner, failed)).toBeUndefined();
   expect(JSON.parse(sessionStorage.getItem(key) ?? 'null')).toEqual({
     version: 1,
-    recovery: failed,
+    recovery: { ...legacyRecovery, status: 503 },
   });
   expect(readCreationRecovery(owner).recovery).toMatchObject(failed);
   expect(writeCreationRecovery(owner)).toBeUndefined();
   expect(sessionStorage.getItem(key)).toBeNull();
+});
+
+it('preserves the new blank payload across a remount and rejects incompatible saved payloads', () => {
+  expect(writeCreationRecovery(owner, recovery)).toBeUndefined();
+  expect(JSON.parse(sessionStorage.getItem(key) ?? 'null')).toEqual({ version: 2, recovery });
+  expect(readCreationRecovery(owner).recovery).toMatchObject(recovery);
+  sessionStorage.setItem(key, JSON.stringify({ version: 2, recovery: legacyRecovery }));
+  expect(readCreationRecovery(owner).error).toContain('session storage');
 });
 
 it('reports a corrupt record without removing the saved recovery evidence', () => {
