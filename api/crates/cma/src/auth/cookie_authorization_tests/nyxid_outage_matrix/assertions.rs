@@ -16,19 +16,31 @@ pub(super) async fn run(entry: Entry, fault: Fault, kind: Kind, evidence: bool) 
     *fixture.provider.reply.write().await = Some(fault);
     let before = fixture.provider.calls.load(Ordering::SeqCst);
     let keys_before = fixture.provider.jwks_calls.load(Ordering::SeqCst);
-    let started = std::time::Instant::now();
-    let response = tokio::time::timeout(Duration::from_secs(3), fixture.request(kind))
-        .await
-        .expect("fault response must finish before 3s without caller cancellation");
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "{entry:?}/{fault:?}/{kind:?} exceeded the auth response budget: {:?}",
-        started.elapsed()
-    );
+    let (response, elapsed) = bounded_request(&fixture, kind).await;
     let category = category(entry, fault, kind);
-    check(&fixture, entry, fault, kind, evidence, "fault", response).await;
+    check(&fixture, entry, fault, kind, evidence, "fault", &response);
+    let attempted = fixture.provider.calls.load(Ordering::SeqCst) - before;
     if entry == Entry::ProxyNoOwner || category == 2 {
-        assert_eq!(fixture.provider.calls.load(Ordering::SeqCst), before);
+        assert_eq!(attempted, 0);
+    } else {
+        assert!(
+            (1..=6).contains(&attempted),
+            "unexpected provider dispatches: {attempted}"
+        );
+        if fault == Fault::Hung {
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                fixture.provider.gate.reached.notified(),
+            )
+            .await
+            .expect("hung endpoint must actually be reached");
+        }
+        if fault == Fault::Delayed {
+            assert!(
+                elapsed >= DELAY,
+                "delayed response returned after {elapsed:?}"
+            );
+        }
     }
     if matches!(entry, Entry::CookieRefresh | Entry::ProxyRefresh) && category == 0 {
         assert_eq!(fixture.provider.token_calls.load(Ordering::SeqCst), 1);
@@ -38,23 +50,99 @@ pub(super) async fn run(entry: Entry, fault: Fault, kind: Kind, evidence: bool) 
             fixture.provider.jwks_calls.load(Ordering::SeqCst),
             keys_before + 1
         );
-        let response = fixture.request(kind).await;
-        check(&fixture, entry, fault, kind, evidence, "cooldown", response).await;
-        assert_eq!(
-            fixture.provider.jwks_calls.load(Ordering::SeqCst),
-            keys_before + 1
-        );
     }
     *fixture.provider.reply.write().await = None;
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(6)).await;
-    tokio::time::resume();
+    if fault == Fault::Hung {
+        fixture.provider.gate.release.notify_waiters();
+    }
+
+    if entry.retains_cooldown() && fault == Fault::RateLimited {
+        let before = fixture.provider.calls.load(Ordering::SeqCst);
+        let (response, _) = bounded_request(&fixture, kind).await;
+        check(
+            &fixture, entry, fault, kind, evidence, "cooldown", &response,
+        );
+        assert!(fixture.provider.calls.load(Ordering::SeqCst) - before <= 1);
+        advance_idle(RETRY_AFTER).await;
+    }
+    if entry == Entry::ProxyExpiredKeys && fault != Fault::Delayed {
+        let before = fixture.provider.calls.load(Ordering::SeqCst);
+        let keys_before = fixture.provider.jwks_calls.load(Ordering::SeqCst);
+        let (response, _) = bounded_request(&fixture, kind).await;
+        check(
+            &fixture,
+            entry,
+            fault,
+            kind,
+            evidence,
+            "JWKS cooldown after clear",
+            &response,
+        );
+        assert_eq!(fixture.provider.calls.load(Ordering::SeqCst), before);
+        assert_eq!(
+            fixture.provider.jwks_calls.load(Ordering::SeqCst),
+            keys_before
+        );
+        if fault == Fault::RateLimited {
+            advance_idle(RETRY_AFTER).await;
+            let (response, _) = bounded_request(&fixture, kind).await;
+            check(
+                &fixture,
+                entry,
+                fault,
+                kind,
+                evidence,
+                "JWKS cooldown exceeds Retry-After",
+                &response,
+            );
+            assert_eq!(fixture.provider.calls.load(Ordering::SeqCst), before);
+            assert_eq!(
+                fixture.provider.jwks_calls.load(Ordering::SeqCst),
+                keys_before
+            );
+            advance_idle(Duration::from_secs(3)).await;
+        } else {
+            advance_idle(Duration::from_secs(5)).await;
+        }
+    }
+    recover(&fixture, entry, fault, kind, evidence).await;
+    if category == 2 {
+        recover(&fixture, entry, fault, Kind::Read, evidence).await;
+    }
+}
+
+async fn bounded_request(
+    fixture: &fixtures::Fixture,
+    kind: Kind,
+) -> ((StatusCode, HeaderMap, Value), Duration) {
+    let started = std::time::Instant::now();
+    let response = tokio::time::timeout(Duration::from_secs(3), fixture.request(kind))
+        .await
+        .expect("auth response must finish before 3s without caller cancellation");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "auth response took {elapsed:?}"
+    );
+    (response, elapsed)
+}
+
+async fn recover(
+    fixture: &fixtures::Fixture,
+    entry: Entry,
+    fault: Fault,
+    kind: Kind,
+    evidence: bool,
+) {
     let prior_entered = fixture.entered.load(Ordering::SeqCst);
     let prior_writes = fixture.writes.load(Ordering::SeqCst);
-    let response = fixture.request(kind).await;
-    if category == 2 {
-        assert_eq!(response.0, StatusCode::FORBIDDEN);
+    let before = fixture.provider.calls.load(Ordering::SeqCst);
+    let (response, _) = bounded_request(fixture, kind).await;
+    if entry == Entry::ReadProof && kind != Kind::Read {
+        check(fixture, entry, fault, kind, evidence, "recovery", &response);
         assert_eq!(fixture.entered.load(Ordering::SeqCst), prior_entered);
+        assert_eq!(fixture.writes.load(Ordering::SeqCst), prior_writes);
+        assert_eq!(fixture.provider.calls.load(Ordering::SeqCst), before);
     } else {
         assert_eq!(
             response.0,
@@ -67,20 +155,37 @@ pub(super) async fn run(entry: Entry, fault: Fault, kind: Kind, evidence: bool) 
             fixture.writes.load(Ordering::SeqCst),
             prior_writes + usize::from(kind != Kind::Read)
         );
+        assert!(response.2.get("code").is_none());
+        assert!(response.2.get("retryable").is_none());
+        assert!(!response.1.contains_key(header::RETRY_AFTER));
+        assert!(!response.1.contains_key("cma-create-attempt"));
+        if entry == Entry::ProxyNoOwner {
+            assert_eq!(fixture.provider.calls.load(Ordering::SeqCst), before);
+        }
     }
-    log(entry, fault, kind, evidence, "recovery", &response);
+    log(
+        entry,
+        fault,
+        kind,
+        evidence,
+        "first eligible recovery",
+        &response,
+    );
 }
-async fn check(
+fn check(
     f: &fixtures::Fixture,
     entry: Entry,
     fault: Fault,
     kind: Kind,
     evidence: bool,
     phase: &str,
-    response: (StatusCode, HeaderMap, Value),
+    response: &(StatusCode, HeaderMap, Value),
 ) {
     let category = category(entry, fault, kind);
-    let (status, headers, body) = &response;
+    let (status, headers, body) = response;
+    if !status.is_success() {
+        assert_eq!(body["status"], status.as_u16());
+    }
     match category {
         0 | 1 => {
             assert_eq!(*status, StatusCode::SERVICE_UNAVAILABLE);
@@ -105,8 +210,10 @@ async fn check(
                 if phase == "fault" && fault != Fault::Hung {
                     assert_eq!(delay, 5);
                 }
-            } else {
+            } else if phase == "fault" {
                 assert_eq!(delay, if fault == Fault::RateLimited { 2 } else { 3 });
+            } else {
+                assert!(delay > 0);
             }
             assert_eq!(
                 headers.get_all("cma-create-attempt").iter().count(),
@@ -129,6 +236,9 @@ async fn check(
         }
         _ => {
             assert_eq!(*status, StatusCode::OK);
+            assert!(body.get("code").is_none());
+            assert!(body.get("retryable").is_none());
+            assert!(!headers.contains_key(header::RETRY_AFTER));
             assert_eq!(f.entered.load(Ordering::SeqCst), 1);
             assert_eq!(
                 f.writes.load(Ordering::SeqCst),
@@ -137,7 +247,7 @@ async fn check(
             assert!(!headers.contains_key("cma-create-attempt"));
         }
     }
-    log(entry, fault, kind, evidence, phase, &response);
+    log(entry, fault, kind, evidence, phase, response);
 }
 fn log(
     entry: Entry,

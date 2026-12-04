@@ -1,5 +1,7 @@
 use super::*;
 use axum::body::{to_bytes, Body};
+use axum::middleware::Next;
+use layer1_public::AuthenticatedCaller;
 
 pub(super) struct Fixture {
     pub provider: provider::Provider,
@@ -93,9 +95,7 @@ impl Fixture {
             assert!(auth.resolve_request(&warm_headers).await.unwrap().is_some());
             headers.insert(crate::auth::nyxid_proxy::HEADER, token.parse().unwrap());
             if entry == Entry::ProxyExpiredKeys {
-                tokio::time::pause();
-                tokio::time::advance(Duration::from_secs(301)).await;
-                tokio::time::resume();
+                advance_idle(Duration::from_secs(300)).await;
             }
         } else {
             match entry {
@@ -131,15 +131,16 @@ impl Fixture {
         }
         let entered = Arc::new(AtomicUsize::new(0));
         let writes = Arc::new(AtomicUsize::new(0));
-        let handler = {
+        async fn admitted(AuthenticatedCaller(caller): AuthenticatedCaller) -> StatusCode {
+            assert_eq!(caller.subject, SubjectId::new("owner"));
+            assert!(caller.authorization.allows(Capability::UseOwnSandboxes));
+            StatusCode::OK
+        }
+        let boundary = {
             let (entered, writes) = (entered.clone(), writes.clone());
-            move |request: Request<Body>| {
+            move |request: Request<Body>, next: Next| {
                 let (entered, writes) = (entered.clone(), writes.clone());
                 async move {
-                    assert!(request
-                        .extensions()
-                        .get::<layer1_public::AuthenticatedSubject>()
-                        .is_some());
                     entered.fetch_add(1, Ordering::SeqCst);
                     if request.method() != Method::GET {
                         if request.uri().path() == Kind::Input.path() {
@@ -150,14 +151,15 @@ impl Fixture {
                         }
                         writes.fetch_add(1, Ordering::SeqCst);
                     }
-                    StatusCode::OK
+                    next.run(request).await
                 }
             }
         };
         let app = Router::new()
-            .route(Kind::Read.path(), get(handler.clone()))
-            .route(Kind::Input.path(), post(handler.clone()))
-            .route(Kind::Create.path(), post(handler))
+            .route(Kind::Read.path(), get(admitted))
+            .route(Kind::Input.path(), post(admitted))
+            .route(Kind::Create.path(), post(admitted))
+            .layer(axum::middleware::from_fn(boundary))
             .layer(axum::middleware::from_fn_with_state(
                 auth,
                 crate::auth::attach_subject,

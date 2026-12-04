@@ -8,6 +8,16 @@ mod cases;
 mod fixtures;
 mod provider;
 
+const RETRY_AFTER: Duration = Duration::from_secs(2);
+const DELAY: Duration = Duration::from_millis(100);
+
+// Keep HTTP and request deadlines on real time; advance only idle cache clocks.
+async fn advance_idle(duration: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(duration).await;
+    tokio::time::resume();
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
     CookieFresh,
@@ -19,6 +29,12 @@ enum Entry {
     ProxyExpiredKeys,
     ProxyNoOwner,
     ReadProof,
+}
+
+impl Entry {
+    fn retains_cooldown(self) -> bool {
+        matches!(self, Self::CookieFresh | Self::DirectJwt | Self::ProxyOwner)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
@@ -86,9 +102,7 @@ fn universe_has_exactly_the_required_partition() {
 #[tokio::test]
 async fn composed_jwks_and_refresh_delays_have_separate_operation_budgets() {
     let fixture = fixtures::Fixture::new(Entry::ProxyRefresh, true).await;
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(301)).await;
-    tokio::time::resume();
+    advance_idle(Duration::from_secs(301)).await;
     let delay = Duration::from_millis(1600);
     *fixture.provider.jwks_delay.write().await = delay;
     *fixture.provider.token_delay.write().await = delay;
