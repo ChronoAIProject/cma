@@ -11,7 +11,7 @@ use super::roster_fixtures::{
     run_until_rollback_fenced, slot_key, two_slot_create,
 };
 use super::*;
-use crate::sandbox::worker::fenced_timeout::RollbackCause;
+use crate::sandbox::worker::fenced_timeout::{constructed, RollbackCause};
 use crate::sandbox::{LiveAgentRegistry, SandboxReconciler};
 use crate::store::MongoProfileStore;
 use layer2_core::sandbox::store::{
@@ -442,8 +442,8 @@ async fn cold_create_roster_refusal_requires_confirmed_abort_before_retry() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cold_create_unresolved_pinned_revision_never_publishes_pause_eligible() {
     for missing in [true, false] {
-        let (fixture, probe) = PhaseCProbe::fixture().await;
-        let create = two_slot_create(&fixture).await;
+        let (fixture, probe) = constructed(PhaseCProbe::fixture).await;
+        let create = constructed(|| two_slot_create(&fixture)).await;
         let reason = break_second_revision(&fixture, &create, missing).await;
         let pins = &create.profile.content.agent_profiles;
         let read = fixture
@@ -461,7 +461,10 @@ async fn cold_create_unresolved_pinned_revision_never_publishes_pause_eligible()
         assert_eq!(admitted_pins(&fixture, &create.sandbox).await, *pins);
         let worker = &probe.worker(&fixture);
         let bound = Duration::from_secs(60);
-        let (refused, committed) = run_until_failed(&fixture, &create, worker, bound).await;
+        // Heavy steps are built and boxed outside this frame, so the test runs
+        // on the default test thread stack.
+        let (refused, committed) =
+            constructed(|| run_until_failed(&fixture, &create, worker, bound)).await;
         assert!(refused.is_none(), "the broken pin reached Phase C");
         assert!(probe.attempts().is_empty(), "a Phase C transaction ran");
         let calls = fixture.backend().calls.snapshot();
@@ -470,8 +473,9 @@ async fn cold_create_unresolved_pinned_revision_never_publishes_pause_eligible()
             .runtime_observations()
             .bootstrap_requests()
             .is_empty());
-        assert_nothing_published(&fixture, &create, None).await;
-        assert_failed_create(&fixture, &create, RollbackCause::EffectRefused, committed).await;
+        constructed(|| assert_nothing_published(&fixture, &create, None)).await;
+        let cause = RollbackCause::EffectRefused;
+        constructed(|| assert_failed_create(&fixture, &create, cause, committed)).await;
         fixture.finish().await;
     }
     let fixture = FencedNativeFixture::new_managed(Vec::new()).await;

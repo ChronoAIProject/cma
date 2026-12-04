@@ -2,7 +2,7 @@
 //! the original operation.
 use super::super::public_pause::assert_public_pause_refused;
 use super::{now_ms, observe_withheld, PinnedCreate};
-use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause};
+use crate::sandbox::worker::fenced_timeout::{constructed, Confirmed, RollbackCause};
 use crate::sandbox::worker::native_create::{CommittedCreateRollback, SettledCreateRollbackDigest};
 use crate::sandbox::worker::SandboxWorker;
 use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
@@ -72,7 +72,7 @@ pub(in super::super) async fn assert_failed_create(
         "{events:?}"
     );
     assert_public_pause_refused(fixture, &failed.id).await;
-    assert_identical_replay(fixture, create, committed, cause).await;
+    constructed(|| assert_identical_replay(fixture, create, committed, cause)).await;
 }
 
 fn active_events(events: &[SandboxEvent]) -> usize {
@@ -264,7 +264,9 @@ async fn assert_identical_replay(
         receipt,
         at,
     } = committed;
-    let replay = fresh.commit_create_rollback(&ctx, proof.clone(), cause, receipt.clone(), &at);
+    let replay = constructed(|| {
+        fresh.commit_create_rollback(&ctx, proof.clone(), cause, receipt.clone(), &at)
+    });
     let replay = replay.await;
     eprintln!(
         "replay {cause:?} op {} fence {} originating {} terminal {terminal:?}: {replay:?}",
@@ -282,7 +284,8 @@ async fn assert_identical_replay(
         receipt,
         at,
     };
-    assert_set_only_receipt_replay(fixture, create, &fresh, committed, terminal).await;
+    constructed(|| assert_set_only_receipt_replay(fixture, create, &fresh, committed, terminal))
+        .await;
 }
 
 /// A terminal settled before retry cleanup kept its retry schedule, and its
@@ -321,18 +324,19 @@ async fn assert_set_only_receipt_replay(
     // The replay predicate accepts the stored receipt for the set-only
     // encoding and refuses it once retry cleanup joins the digest.
     let phases = store.sandbox_phases("provisioning");
-    let set_only = phases
-        .commit_rollback_phase(&ctx, proof.clone(), cause, settled.mutation.clone())
-        .await;
+    let set_only = constructed(|| {
+        phases.commit_rollback_phase(&ctx, proof.clone(), cause, settled.mutation.clone())
+    })
+    .await;
     assert!(
         matches!(set_only, Ok(Confirmed::Replayed(()))),
         "{set_only:?}"
     );
     let mut hashed_cleanup = settled.mutation.clone();
     hashed_cleanup.insert("$unset", doc! {"op_retry_at_ms": "", "op_attempt": ""});
-    let unset = phases
-        .commit_rollback_phase(&ctx, proof.clone(), cause, hashed_cleanup)
-        .await;
+    let unset =
+        constructed(|| phases.commit_rollback_phase(&ctx, proof.clone(), cause, hashed_cleanup))
+            .await;
     assert!(matches!(unset, Ok(Confirmed::Superseded)), "{unset:?}");
     assert_eq!(durable_rows(fixture).await, before);
     // Rebuild the earlier row: the same receipt with the retry schedule the
@@ -352,7 +356,7 @@ async fn assert_set_only_receipt_replay(
         assert_eq!(earlier.get(field), Some(value), "{earlier:?}");
     }
     let rebuilt = durable_rows(fixture).await;
-    let replay = store.commit_create_rollback(&ctx, proof, cause, receipt, &at);
+    let replay = constructed(|| store.commit_create_rollback(&ctx, proof, cause, receipt, &at));
     let replay = replay.await;
     eprintln!(
         "set-only receipt {cause:?} retry {:?}: set-only {set_only:?} with cleanup {unset:?} \

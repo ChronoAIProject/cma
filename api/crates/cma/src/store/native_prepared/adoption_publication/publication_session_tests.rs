@@ -6,7 +6,8 @@
 //! whose reservation reply is outstanding.
 use super::PUBLICATION_SESSION;
 use crate::sandbox::prepared_create_replay_test_support::ExecutedCreate;
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::sandbox::worker::fenced_timeout::{constructed, Confirmed, OperationContext};
+use crate::sandbox::worker::native_create::PreparedCreateReceipt;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::store::SandboxEventStore;
@@ -16,6 +17,8 @@ use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::options::{ClientOptions, WriteConcern};
 use mongodb::Collection;
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::oneshot;
 
@@ -87,7 +90,13 @@ impl Rows {
     }
 }
 
-async fn rows(fixture: &ExecutedCreate) -> Rows {
+/// Built and boxed outside the awaiting test frame, like every heavy child
+/// future here, so a test runs on the default test thread stack.
+fn rows(fixture: &ExecutedCreate) -> Pin<Box<impl Future<Output = Rows> + '_>> {
+    constructed(|| rows_of(fixture))
+}
+
+async fn rows_of(fixture: &ExecutedCreate) -> Rows {
     let store = &fixture.store;
     let commands = fixture.database.collection::<Document>("agent_commands");
     let mut collections = Vec::new();
@@ -120,7 +129,26 @@ struct Observed {
     sent: Arc<Mutex<Vec<(String, Document)>>>,
 }
 
-async fn observed(database: &mongodb::Database) -> Observed {
+fn observed(database: &mongodb::Database) -> Pin<Box<impl Future<Output = Observed> + '_>> {
+    constructed(|| observed_on(database))
+}
+
+fn executed() -> Pin<Box<impl Future<Output = ExecutedCreate>>> {
+    constructed(ExecutedCreate::new)
+}
+
+/// One Phase C attempt of the fixture's operation through `store`.
+fn publish<'a>(
+    store: &'a MongoSandboxStore,
+    fixture: &'a ExecutedCreate,
+    receipt: PreparedCreateReceipt,
+) -> Pin<Box<impl Future<Output = Result<Confirmed<()>, SandboxStoreError>> + 'a>> {
+    constructed(move || {
+        store.commit_prepared_create(&fixture.operation, &fixture.custody, receipt, &fixture.at)
+    })
+}
+
+async fn observed_on(database: &mongodb::Database) -> Observed {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
     let mut options = ClientOptions::parse(uri).await.unwrap();
     let sent = Arc::new(Mutex::new(Vec::new()));
@@ -163,11 +191,11 @@ impl Observed {
         assert!(writes.is_empty(), "{writes:?}");
     }
 
-    async fn commit(&self, fixture: &ExecutedCreate) -> Result<Confirmed<()>, SandboxStoreError> {
-        let receipt = fixture.receipt();
-        self.store
-            .commit_prepared_create(&fixture.operation, &fixture.custody, receipt, &fixture.at)
-            .await
+    fn commit<'a>(
+        &'a self,
+        fixture: &'a ExecutedCreate,
+    ) -> Pin<Box<impl Future<Output = Result<Confirmed<()>, SandboxStoreError>> + 'a>> {
+        publish(&self.store, fixture, fixture.receipt())
     }
 }
 
@@ -178,7 +206,7 @@ impl Observed {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn stale_custody_starts_no_transaction_and_withholds_an_unresolved_record() {
-    let fixture = ExecutedCreate::new().await;
+    let fixture = executed().await;
     let id = fixture.receipt.parent.id.as_str();
     let sandboxes = &fixture.store.sandboxes;
     let mut held = fixture.database.client().start_session().await.unwrap();
@@ -235,7 +263,7 @@ async fn stale_custody_starts_no_transaction_and_withholds_an_unresolved_record(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn a_reservation_replaced_before_its_start_never_starts_a_transaction() {
-    let fixture = ExecutedCreate::new().await;
+    let fixture = executed().await;
     let id = fixture.receipt.parent.id.as_str();
     let sandboxes = fixture.store.sandboxes.clone();
     let before = rows(&fixture).await;
@@ -275,15 +303,7 @@ async fn a_reservation_replaced_before_its_start_never_starts_a_transaction() {
         .write_concern(WriteConcern::majority())
         .await
         .unwrap();
-    let store = &fixture.store;
-    let published = store
-        .commit_prepared_create(
-            &fixture.operation,
-            &fixture.custody,
-            fixture.receipt(),
-            &fixture.at,
-        )
-        .await;
+    let published = publish(&fixture.store, &fixture, fixture.receipt()).await;
     assert_eq!(published, Ok(Confirmed::Applied(())));
     let mut settled = rows(&fixture).await;
     assert_eq!(settled.take_record(id), None);
@@ -299,7 +319,7 @@ async fn a_reservation_replaced_before_its_start_never_starts_a_transaction() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn an_unchanged_reservation_without_live_custody_never_starts_a_transaction() {
-    let fixture = ExecutedCreate::new().await;
+    let fixture = executed().await;
     let id = fixture.receipt.parent.id.as_str();
     let sandboxes = fixture.store.sandboxes.clone();
     let lease = &fixture.operation.lease;
@@ -353,15 +373,7 @@ async fn an_unchanged_reservation_without_live_custody_never_starts_a_transactio
         assert_eq!(rows(&fixture).await, before, "{case}");
         eprintln!("{case} before start: {refused:?}; transactions 0, kills 0, writes {writes:?}");
     }
-    let published = fixture
-        .store
-        .commit_prepared_create(
-            &fixture.operation,
-            &fixture.custody,
-            fixture.receipt(),
-            &fixture.at,
-        )
-        .await;
+    let published = publish(&fixture.store, &fixture, fixture.receipt()).await;
     assert_eq!(published, Ok(Confirmed::Applied(())));
     fixture.database.drop().await.unwrap();
 }
@@ -374,7 +386,7 @@ async fn an_unchanged_reservation_without_live_custody_never_starts_a_transactio
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn an_observer_never_ends_a_session_whose_reservation_reply_is_outstanding() {
-    let fixture = ExecutedCreate::new().await;
+    let fixture = executed().await;
     let id = fixture.receipt.parent.id.as_str();
     let (reached, at_reply) = oneshot::channel();
     let (release, released) = oneshot::channel();
@@ -383,12 +395,7 @@ async fn an_observer_never_ends_a_session_whose_reservation_reply_is_outstanding
         .unwrap()
         .insert(id.to_owned(), (reached, released));
     let observer = observed(&fixture.database).await;
-    let writer = fixture.store.commit_prepared_create(
-        &fixture.operation,
-        &fixture.custody,
-        fixture.receipt(),
-        &fixture.at,
-    );
+    let writer = publish(&fixture.store, &fixture, fixture.receipt());
     let observe = async {
         at_reply.await.unwrap();
         let visible = fixture
@@ -433,18 +440,10 @@ async fn an_observer_never_ends_a_session_whose_reservation_reply_is_outstanding
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn a_settled_create_replays_by_reads_alone_after_its_deadline() {
-    let fixture = ExecutedCreate::new().await;
+    let fixture = executed().await;
     let id = fixture.receipt.parent.id.as_str();
     assert_eq!(
-        fixture
-            .store
-            .commit_prepared_create(
-                &fixture.operation,
-                &fixture.custody,
-                fixture.receipt(),
-                &fixture.at,
-            )
-            .await,
+        publish(&fixture.store, &fixture, fixture.receipt()).await,
         Ok(Confirmed::Applied(()))
     );
     // The stored lease and original deadline move before the server clock;
@@ -472,10 +471,7 @@ async fn a_settled_create_replays_by_reads_alone_after_its_deadline() {
     let mut changed = fixture.receipt();
     changed.resources.receipt.output_stream_id = uuid::Uuid::from_u128(2);
     assert_ne!(changed.resources, fixture.receipt.resources);
-    let superseded = reopened
-        .store
-        .commit_prepared_create(&fixture.operation, &fixture.custody, changed, &fixture.at)
-        .await;
+    let superseded = publish(&reopened.store, &fixture, changed).await;
     assert_eq!(superseded, Ok(Confirmed::Superseded));
     reopened.assert_reads_only();
     assert_eq!(rows(&fixture).await, before);

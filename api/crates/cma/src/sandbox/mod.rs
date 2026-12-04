@@ -77,7 +77,7 @@ pub(crate) use unavailable_credentials::UnavailableSandboxCredentials;
 #[cfg(test)]
 pub(crate) mod prepared_create_replay_test_support {
     use super::agent_worker::prepared_replay::transfer_fixture::PreparedTransferFixture;
-    use super::worker::fenced_timeout::OperationContext;
+    use super::worker::fenced_timeout::{constructed, OperationContext};
     use super::worker::native_create::PreparedCreateReceipt;
     use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
     use std::sync::Arc;
@@ -102,9 +102,12 @@ pub(crate) mod prepared_create_replay_test_support {
         }
 
         pub(crate) async fn new() -> Self {
-            let fixture = PreparedTransferFixture::new().await;
+            // Each child future is built and boxed outside this frame.
+            let fixture = constructed(PreparedTransferFixture::new).await;
             let receiver = fixture.receiver();
-            let receipt = fixture.execute(receiver.clone()).await.unwrap();
+            let receipt = constructed(|| fixture.execute(receiver.clone()))
+                .await
+                .unwrap();
             assert_eq!(receipt.resources, fixture.result);
             assert_eq!(
                 receiver.settled.lock().unwrap().as_ref(),

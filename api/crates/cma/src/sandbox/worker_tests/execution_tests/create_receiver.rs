@@ -36,19 +36,16 @@ impl SandboxWorker {
         Box::pin(with_create_fixture_receiver(store, claim, effect))
     }
 
-    pub(in crate::sandbox) async fn execute_prepared_create_in_fixture_scope(
-        &self,
-        store: &MongoSandboxStore,
-        credentials: &ManagedSandboxCredentials,
-        custody: &MongoSandboxCredentialStore,
-        claim: &OperationContext,
-    ) -> Result<PreparedCreateReceipt, PhaseBError> {
-        with_create_fixture_receiver(
-            store,
-            claim,
-            self.execute_prepared_create(store, credentials, custody, claim),
-        )
-        .await
+    pub(in crate::sandbox) fn execute_prepared_create_in_fixture_scope<'a>(
+        &'a self,
+        store: &'a MongoSandboxStore,
+        credentials: &'a ManagedSandboxCredentials,
+        custody: &'a MongoSandboxCredentialStore,
+        claim: &'a OperationContext,
+    ) -> BoxFuture<'a, Result<PreparedCreateReceipt, PhaseBError>> {
+        // Keep the prepared Create future out of the nested receiver scope frames.
+        let effect = Box::pin(self.execute_prepared_create(store, credentials, custody, claim));
+        Box::pin(with_create_fixture_receiver(store, claim, effect))
     }
 }
 
