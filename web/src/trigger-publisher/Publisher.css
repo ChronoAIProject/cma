@@ -208,22 +208,33 @@
 .trigger-draft-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-height: 28px;
-  padding: 2px 8px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 6px;
-  color: var(--dsw-alias-preview-light-label);
-  background: var(--dsw-alias-preview-light-bg);
-  font: var(--dsw-font-xs-13);
-  font-weight: 600;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  /* The preview palette matches the public SVG across application themes. */
+  --trigger-badge-fill: #fff;
+  --trigger-badge-stroke: #d0d7de;
+  --trigger-badge-ink: #1f2328;
 }
 .trigger-draft-badge[data-theme='dark'] {
-  color: var(--dsw-alias-preview-dark-label);
-  background: var(--dsw-alias-preview-dark-bg);
+  --trigger-badge-fill: #0d1117;
+  --trigger-badge-stroke: #30363d;
+  --trigger-badge-ink: #f0f6fc;
 }
-.trigger-draft-badge img {
-  flex: none;
+.trigger-draft-badge svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.trigger-draft-badge rect {
+  fill: var(--trigger-badge-fill);
+  stroke: var(--trigger-badge-stroke);
+}
+.trigger-draft-badge text {
+  fill: var(--trigger-badge-ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
 }
 .trigger-placements > li {
   display: flex;
