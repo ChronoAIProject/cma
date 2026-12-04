@@ -125,7 +125,7 @@ async fn invoke(State(state): State<Arc<AccessState>>, request: Request) -> Resp
     let Ok(_permit) = state.concurrency.try_acquire() else {
         return busy();
     };
-    match tokio::time::timeout(DEADLINE, accept(&state, request)).await {
+    match tokio::time::timeout(DEADLINE, Box::pin(accept(&state, request))).await {
         Ok(response) => response,
         Err(_) => diagnostics::unavailable(diagnostics::UnavailableReason::AcceptTimeout),
     }
@@ -214,18 +214,15 @@ async fn accept(state: &AccessState, request: Request) -> Response {
     }
     let recovery = rpc.method == "tools/call"
         && rpc.params.get("name").and_then(Value::as_str) == Some(computer_recovery::NAME);
+    // Keep the dispatcher state out of the request future on both paths.
+    let invocation = Box::pin(dispatch::invoke(state, &capability, rpc));
     if recovery {
-        return match tokio::time::timeout(
-            Duration::from_secs(10),
-            dispatch::invoke(state, &capability, rpc),
-        )
-        .await
-        {
+        return match tokio::time::timeout(Duration::from_secs(10), invocation).await {
             Ok(response) => response,
             Err(_) => diagnostics::unavailable(diagnostics::UnavailableReason::AcceptTimeout),
         };
     }
-    dispatch::invoke(state, &capability, rpc).await
+    invocation.await
 }
 
 #[derive(Deserialize)]
