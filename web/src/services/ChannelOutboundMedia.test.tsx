@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Channel } from './ChannelEditor';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
@@ -136,6 +137,40 @@ it('removes an attachment without changing the other typed records', async () =>
     JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string).message.native_attachments,
   ).toHaveLength(1);
 });
+
+it.each([
+  { count: 1, removed: 1 },
+  { count: 2, removed: 1 },
+  { count: 2, removed: 2 },
+  { count: 4, removed: 4 },
+])(
+  'keeps keyboard focus in the composer after removing attachment $removed of $count',
+  async ({ count, removed }) => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    render(content(true));
+    const user = userEvent.setup();
+    fireEvent.change(screen.getByLabelText('Message text'), { target: { value: 'Draft message' } });
+    for (let index = 0; index < count; index++) add(`https://media.example/item-${index}`);
+
+    screen.getByLabelText(`Caption ${removed} (optional)`).focus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: `Remove attachment ${removed}` })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: /^Remove attachment/ })).toHaveLength(count - 1);
+    if (count === 1) {
+      expect(screen.getByRole('button', { name: 'Add media attachment' })).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole('button', { name: 'Review message' })).toHaveFocus();
+    } else {
+      const adjacent = Math.min(removed, count - 1);
+      expect(screen.getByRole('button', { name: `Media type ${adjacent}` })).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole('textbox', { name: `HTTPS URL ${adjacent}` })).toHaveFocus();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
 
 it('recovers an uncertain media review after reload with the exact request and idempotency key', async () => {
   const fetch = vi

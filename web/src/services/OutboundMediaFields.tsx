@@ -1,4 +1,7 @@
+import { useRef } from 'react';
 import { Button } from '../ui/Button';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { usePresenceExiting } from '../ui/Presence';
 import { Choice, Section, TextField } from './channelForm/Fields';
 import {
   maxOutboundMedia,
@@ -15,15 +18,25 @@ export function OutboundMediaFields({
   readonly items: readonly OutboundMediaDraft[];
   readonly onChange: (items: OutboundMediaDraft[]) => void;
 }) {
+  const addButton = useRef<HTMLButtonElement>(null);
+  const rootRef = useRef<HTMLFieldSetElement>(null);
+  const exiting = usePresenceExiting();
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: items.map(({ id }) => id),
+    fallbackRef: addButton,
+    active: !exiting,
+  });
   const update = (id: string, patch: Partial<OutboundMediaDraft>) =>
     onChange(items.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+
   return (
-    <Section title="Media attachments">
+    <Section title="Media attachments" focusRootRef={rootRef}>
       <p className="channel-field-hint">
         Add up to four public HTTPS media URLs. Message text is optional when media is attached.
       </p>
       {items.map((item, index) => (
-        <Section key={item.id} title={`Attachment ${index + 1}`}>
+        <Section key={item.id} title={`Attachment ${index + 1}`} focusItemRef={itemRef(item.id)}>
           <div className="channel-form-grid">
             <Choice
               label={`Media type ${index + 1}`}
@@ -65,6 +78,7 @@ export function OutboundMediaFields({
         </Section>
       ))}
       <Button
+        ref={addButton}
         disabled={items.length >= maxOutboundMedia}
         onClick={() =>
           onChange([
