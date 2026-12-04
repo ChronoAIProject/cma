@@ -133,7 +133,7 @@ pub(crate) async fn verify_slot_namespace_absence(siblings: &[(i32, u64)]) -> Re
 /// `is_relay` decides whether a live process is the fixed non-writing control
 /// relay. Production passes `writer_control_relay::is_nonwriting_relay`.
 #[cfg(any(target_os = "linux", test))]
-fn verify_fallback_absence(
+pub(super) fn verify_fallback_absence(
     table: &BTreeMap<i32, ProcessRecord>,
     supervisor: i32,
     siblings: &[(i32, u64)],

@@ -2,8 +2,19 @@
 //! Python processes, altered argv and a different interpreter remain writers.
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+
+#[path = "writer_control_relay_maps.rs"]
+mod maps;
+
+use maps::{
+    binfmt_translator, validated_executable_maps, FileIdentity, Image, MappedImage, OwnedImage,
+    Translator, TranslatorMode,
+};
+#[cfg(test)]
+use maps::{device_numbers, loader_base, parse_maps};
+#[cfg(any(target_os = "linux", test))]
+use maps::{library_path, root_owned_read_only};
 
 #[cfg(target_os = "linux")]
 pub(crate) fn is_nonwriting_relay(pid: i32) -> Result<bool, String> {
@@ -17,8 +28,10 @@ trait Host {
     fn translator(&self) -> Result<Option<Translator>, String>;
     /// Whether `path` is a root-owned, non-writable shared library with `identity`.
     fn trusted_library(&self, path: &[u8], identity: FileIdentity) -> Result<bool, String>;
-    /// Runs after the exemption decision and before revalidation.
+    /// Runs after the first validated observation and before revalidation.
     fn before_revalidation(&self) {}
+    /// Runs after reading an observation's evidence and before its closing start-time check.
+    fn before_closing_start_check(&self) {}
 }
 
 #[cfg(target_os = "linux")]
@@ -27,26 +40,14 @@ struct LiveHost;
 #[cfg(target_os = "linux")]
 impl Host for LiveHost {
     fn translator(&self) -> Result<Option<Translator>, String> {
-        // A translator reports the guest program for `/proc/self/exe` but
-        // still appears as a mapping of its own in `/proc/self/maps`.
-        let Ok(own) = std::fs::read_link("/proc/self/exe").and_then(std::fs::metadata) else {
-            return Ok(None);
-        };
-        let maps = std::fs::read("/proc/self/maps")
-            .map_err(|error| format!("inspect supervisor mappings: {error}"))?;
-        let auxv = std::fs::read("/proc/self/auxv")
-            .map_err(|error| format!("inspect supervisor auxiliary vector: {error}"))?;
-        Ok(binfmt_translator(
-            &maps,
-            FileIdentity::of(&own),
-            loader_base(&auxv),
-        ))
+        translator_from_proc(Path::new("/proc/self"))
     }
 
     fn trusted_library(&self, path: &[u8], identity: FileIdentity) -> Result<bool, String> {
         if !library_path(path) {
             return Ok(false);
         }
+        use std::os::unix::fs::MetadataExt;
         match std::fs::metadata(std::ffi::OsStr::from_bytes(path)) {
             Ok(file) => Ok(FileIdentity::of(&file) == identity
                 && root_owned_read_only(file.uid(), file.mode())),
@@ -56,49 +57,138 @@ impl Host for LiveHost {
     }
 }
 
+/// Inspect `/proc/self` for an active binfmt_misc translator, stating `exe`
+/// directly so `F` (fix-binary) translators outside the mount namespace work.
+fn translator_from_proc(proc_self: &Path) -> Result<Option<Translator>, String> {
+    let exe = proc_self.join("exe");
+    let (Ok(own_path), Ok(own)) = (std::fs::read_link(&exe), std::fs::metadata(&exe)) else {
+        return Ok(None);
+    };
+    let maps = std::fs::read(proc_self.join("maps"))
+        .map_err(|error| format!("inspect supervisor mappings: {error}"))?;
+    let auxv = std::fs::read(proc_self.join("auxv"))
+        .map_err(|error| format!("inspect supervisor auxiliary vector: {error}"))?;
+    let own = Image {
+        path: own_path.as_os_str().as_bytes(),
+        identity: FileIdentity::of(&own),
+    };
+    Ok(binfmt_translator(&maps, own, maps::loader_base(&auxv)))
+}
+
+/// Exempt a process only after two complete, independently validated
+/// observations of the same process lifetime agree on start time, argv,
+/// executable and interpreter identities, translator authority, and every
+/// executable mapping.
 fn inspect(process: &Path, host: &impl Host) -> Result<bool, String> {
+    let first = match observe(process, host, None)? {
+        Observed::Valid(observation) => observation,
+        Observed::Writer => return Ok(false),
+        Observed::Exited => return Ok(true),
+    };
+    host.before_revalidation();
+    match observe(process, host, Some(first.started))? {
+        Observed::Valid(second) => Ok(second == first),
+        Observed::Writer => Ok(false),
+        Observed::Exited => Ok(true),
+    }
+}
+
+fn observe(
+    process: &Path,
+    host: &impl Host,
+    prior_started: Option<u64>,
+) -> Result<Observed<Observation>, String> {
     let started = match start_time(process) {
         Ok(started) => started,
-        Err(error) if vanished(&error) => return Ok(true),
+        Err(error) if vanished(&error) => return Ok(Observed::Exited),
         Err(error) => return Err(format!("inspect potential control relay start: {error}")),
     };
-    let first = match read_command(&process.join("cmdline")) {
+    if prior_started.is_some_and(|prior| prior != started) {
+        return Ok(Observed::Writer);
+    }
+    let command = match read_command(&process.join("cmdline")) {
         Ok(command) => command,
-        Err(error) if vanished(&error) => return Ok(true),
-        Err(error) => return Err(format!("inspect potential control relay: {error}")),
+        Err(error) => return check_vanished(process, &error, "inspect potential control relay"),
     };
-    let native = layer3_adapter::runtime_control_relay::matches_command_line(&first);
-    if !native && translated_command(&first).is_none() {
-        return Ok(false);
+    let native = layer3_adapter::runtime_control_relay::matches_command_line(&command);
+    if !native && translated_command(&command).is_none() {
+        return Ok(Observed::Writer);
     }
     let executable = match std::fs::read_link(process.join("exe")) {
         Ok(executable) => executable,
-        Err(error) if vanished(&error) => return Ok(true),
-        Err(error) => return Err(format!("inspect control relay executable: {error}")),
+        Err(error) => return check_vanished(process, &error, "inspect control relay executable"),
     };
     let expected = std::fs::canonicalize(layer3_adapter::runtime_control_relay::PROGRAM)
         .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
-    let exempt = if native {
-        executable == expected
+    let pinned = std::fs::metadata(&expected)
+        .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
+    let interpreter = OwnedImage {
+        path: expected.as_os_str().as_bytes().to_vec(),
+        identity: FileIdentity::of(&pinned),
+    };
+    let running = match std::fs::metadata(process.join("exe")) {
+        Ok(running) => FileIdentity::of(&running),
+        Err(error) => {
+            return check_vanished(process, &error, "inspect control relay executable identity")
+        }
+    };
+    let executable_bytes = executable.as_os_str().as_bytes().to_vec();
+    let translated = if native && executable == expected {
+        if running != interpreter.identity {
+            return Ok(Observed::Writer);
+        }
+        None
     } else {
-        runs_translated_interpreter(process, &first, &executable, &expected, host)?
+        let candidate = Candidate {
+            command: &command,
+            executable: Image {
+                path: &executable_bytes,
+                identity: running,
+            },
+            interpreter: interpreter.as_ref(),
+            native_command: native,
+        };
+        match observe_translated(process, candidate, host)? {
+            Observed::Valid(proof) => Some(proof),
+            Observed::Writer => return Ok(Observed::Writer),
+            Observed::Exited => return Ok(Observed::Exited),
+        }
     };
-    if !exempt {
-        return Ok(false);
-    }
-    host.before_revalidation();
-    let last = match read_command(&process.join("cmdline")) {
-        Ok(last) => last,
-        Err(error) if vanished(&error) => return Ok(true),
-        Err(error) => return Err(format!("revalidate control relay command: {error}")),
-    };
-    // A reused PID has a different start time.
-    let ended = match start_time(process) {
-        Ok(ended) => ended,
-        Err(error) if vanished(&error) => return Ok(true),
+    host.before_closing_start_check();
+    let closing = match start_time(process) {
+        Ok(closing) => closing,
+        Err(error) if vanished(&error) => return Ok(Observed::Exited),
         Err(error) => return Err(format!("revalidate control relay start: {error}")),
     };
-    Ok(last == first && ended == started)
+    if closing != started {
+        return Ok(Observed::Writer);
+    }
+    Ok(Observed::Valid(Observation {
+        started,
+        command,
+        executable: executable_bytes,
+        executable_identity: running,
+        interpreter,
+        translated,
+    }))
+}
+
+/// Treat a missing proc entry as process exit only after confirming that the
+/// process itself has vanished from `/proc/<pid>/stat`; any live process
+/// (same or reused PID) remains a writer.
+fn check_vanished<T>(
+    process: &Path,
+    error: &std::io::Error,
+    context: &str,
+) -> Result<Observed<T>, String> {
+    if !vanished(error) {
+        return Err(format!("{context}: {error}"));
+    }
+    match start_time(process) {
+        Err(stat_error) if vanished(&stat_error) => Ok(Observed::Exited),
+        Ok(_) => Ok(Observed::Writer),
+        Err(stat_error) => Err(format!("confirm control relay exit: {stat_error}")),
+    }
 }
 
 /// binfmt_misc without the preserve-argv0 flag prefixes the translator path
@@ -110,281 +200,70 @@ fn translated_command(command: &[u8]) -> Option<&[u8]> {
         .then_some(translator)
 }
 
-/// Accept a translated relay only when it runs under the supervisor's own
-/// translator and executes only the pinned interpreter and trusted libraries.
-fn runs_translated_interpreter(
+struct Candidate<'a> {
+    command: &'a [u8],
+    executable: Image<'a>,
+    interpreter: Image<'a>,
+    native_command: bool,
+}
+
+/// Validate a translated relay observation under the supervisor's translator,
+/// argv convention, pinned interpreter, trusted libraries, kernel pages and
+/// exact supervisor code caches.
+fn observe_translated(
     process: &Path,
-    command: &[u8],
-    executable: &Path,
-    expected: &Path,
+    candidate: Candidate<'_>,
     host: &impl Host,
-) -> Result<bool, String> {
-    let Some(prefix) = translated_command(command) else {
-        return Ok(false);
-    };
+) -> Result<Observed<TranslatedObservation>, String> {
     let Some(translator) = host.translator()? else {
-        return Ok(false);
+        return Ok(Observed::Writer);
     };
-    if prefix != translator.path || executable.as_os_str().as_bytes() != translator.path {
-        return Ok(false);
-    }
-    let running = match std::fs::metadata(process.join("exe")) {
-        Ok(running) => FileIdentity::of(&running),
-        Err(error) if vanished(&error) => return Ok(true),
-        Err(error) => {
-            return Err(format!(
-                "inspect control relay executable identity: {error}"
-            ))
+    let command_matches = match translator.mode {
+        TranslatorMode::Prefixed => {
+            !candidate.native_command
+                && translated_command(candidate.command) == Some(translator.path.as_slice())
         }
+        TranslatorMode::PreservesArgv0 => candidate.native_command,
     };
-    if running != translator.identity {
-        return Ok(false);
+    if !command_matches
+        || candidate.executable.path != translator.path
+        || candidate.executable.identity != translator.identity
+    {
+        return Ok(Observed::Writer);
     }
-    let pinned = std::fs::metadata(expected)
-        .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
     let maps = match std::fs::read(process.join("maps")) {
         Ok(maps) => maps,
-        Err(error) if vanished(&error) => return Ok(true),
-        Err(error) => return Err(format!("inspect control relay mappings: {error}")),
+        Err(error) => return check_vanished(process, &error, "inspect control relay mappings"),
     };
-    let interpreter = Image {
-        path: expected.as_os_str().as_bytes(),
-        identity: FileIdentity::of(&pinned),
-    };
-    executes_only(&maps, interpreter, &translator, host)
-}
-
-/// Every executable mapping is accounted for. The lowest is the guest
-/// program. Each other one is that program, the translator, a trusted library,
-/// the kernel's own code page, or unnamed anonymous memory at exactly the range
-/// of a code cache the translator also maps in the supervisor. Any other
-/// executable memory, including anonymous memory at any other address or size,
-/// named regions and deleted or memfd files, keeps the process a writer.
-fn executes_only(
-    maps: &[u8],
-    interpreter: Image<'_>,
-    translator: &Translator,
-    host: &impl Host,
-) -> Result<bool, String> {
-    let own = Image {
-        path: &translator.path,
-        identity: translator.identity,
-    };
-    let mut images = mapped_images(maps).filter(|image| image.executable);
-    let Some(first) = images.next() else {
-        return Ok(false);
-    };
-    if !interpreter.is(&first) {
-        return Ok(false);
-    }
-    for image in images {
-        let accounted = interpreter.is(&image)
-            || own.is(&image)
-            || image.kernel_page()
-            || (image.anonymous() && translator.code_caches.contains(&(image.start, image.end)))
-            || (image.is_file()
-                && !image.path.ends_with(b" (deleted)")
-                && host.trusted_library(&image.path, image.identity)?);
-        if !accounted {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// The one file-backed executable mapping in the supervisor's own maps that
-/// is neither its program, its dynamic loader nor a shared object, with the
-/// lowest address at which that file is mapped and the supervisor's own
-/// unnamed anonymous executable regions above it: the translator's code caches.
-fn binfmt_translator(
-    maps: &[u8],
-    own: FileIdentity,
-    loader_base: Option<u64>,
-) -> Option<Translator> {
-    let loader = loader_base.and_then(|base| {
-        mapped_images(maps)
-            .find(|image| image.start == base && image.is_file())
-            .map(|image| image.identity)
-    });
-    let mut found: Option<Translator> = None;
-    for image in mapped_images(maps).filter(|image| image.executable && image.is_file()) {
-        if image.identity == own || Some(image.identity) == loader || contains(&image.path, b".so")
-        {
-            continue;
-        }
-        match &found {
-            None => {
-                found = Some(Translator {
-                    path: image.path,
-                    identity: image.identity,
-                    base: 0,
-                    code_caches: Vec::new(),
-                })
-            }
-            Some(known) if known.path == image.path && known.identity == image.identity => {}
-            Some(_) => return None,
-        }
-    }
-    let mut found = found?;
-    found.base = mapped_images(maps)
-        .filter(|image| image.path == found.path && image.identity == found.identity)
-        .map(|image| image.start)
-        .min()?;
-    found.code_caches = mapped_images(maps)
-        .filter(|image| image.executable && image.anonymous() && image.start >= found.base)
-        .map(|image| (image.start, image.end))
-        .collect();
-    Some(found)
-}
-
-/// The `AT_BASE` entry of an auxiliary vector: the dynamic loader's address.
-fn loader_base(auxv: &[u8]) -> Option<u64> {
-    const AT_BASE: usize = 7;
-    let width = std::mem::size_of::<usize>();
-    let word = |bytes: &[u8]| bytes.try_into().ok().map(usize::from_ne_bytes);
-    auxv.chunks_exact(2 * width)
-        .find_map(|pair| {
-            let (key, value) = pair.split_at(width);
-            (word(key)? == AT_BASE).then(|| word(value)).flatten()
-        })
-        .and_then(|base| u64::try_from(base).ok())
-        .filter(|base| *base != 0)
-}
-
-fn library_path(path: &[u8]) -> bool {
-    let name = path.rsplit(|byte| *byte == b'/').next().unwrap_or_default();
-    (path.starts_with(b"/lib/") || path.starts_with(b"/usr/lib/"))
-        && !contains(path, b"/../")
-        && !contains(path, b"/./")
-        && name.len() > 3
-        && (name.ends_with(b".so") || contains(name, b".so."))
-}
-
-fn root_owned_read_only(uid: u32, mode: u32) -> bool {
-    uid == 0 && mode & 0o022 == 0
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Translator {
-    path: Vec<u8>,
-    identity: FileIdentity,
-    /// The lowest address of the translator in the supervisor's own maps.
-    base: u64,
-    /// Exact `[start, end)` of each unnamed anonymous executable region the
-    /// supervisor maps at or above `base`.
-    code_caches: Vec<(u64, u64)>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FileIdentity {
-    device: (u64, u64),
-    inode: u64,
-}
-
-impl FileIdentity {
-    fn of(file: &std::fs::Metadata) -> Self {
-        Self {
-            device: device_numbers(file.dev()),
-            inode: file.ino(),
-        }
+    match validated_executable_maps(&maps, candidate.interpreter, &translator, host)? {
+        Some(executable_maps) => Ok(Observed::Valid(TranslatedObservation {
+            translator,
+            executable_maps,
+        })),
+        None => Ok(Observed::Writer),
     }
 }
 
-/// An exact file: its canonical path and identity.
-#[derive(Clone, Copy)]
-struct Image<'a> {
-    path: &'a [u8],
-    identity: FileIdentity,
+enum Observed<T> {
+    Valid(T),
+    Writer,
+    Exited,
 }
 
-impl Image<'_> {
-    fn is(&self, mapped: &MappedImage) -> bool {
-        mapped.path == self.path && mapped.identity == self.identity
-    }
+#[derive(PartialEq, Eq)]
+struct Observation {
+    started: u64,
+    command: Vec<u8>,
+    executable: Vec<u8>,
+    executable_identity: FileIdentity,
+    interpreter: OwnedImage,
+    translated: Option<TranslatedObservation>,
 }
 
-/// One `/proc/<pid>/maps` line: range, perms, offset, dev, inode, path.
-struct MappedImage {
-    start: u64,
-    end: u64,
-    executable: bool,
-    identity: FileIdentity,
-    path: Vec<u8>,
-}
-
-impl MappedImage {
-    fn is_file(&self) -> bool {
-        self.identity.inode != 0
-    }
-
-    fn unbacked(&self) -> bool {
-        self.identity.device == (0, 0) && self.identity.inode == 0
-    }
-
-    /// Unnamed anonymous memory.
-    fn anonymous(&self) -> bool {
-        self.unbacked() && self.path.is_empty()
-    }
-
-    /// The kernel's own code page.
-    fn kernel_page(&self) -> bool {
-        self.unbacked() && (self.path == b"[vdso]" || self.path == b"[vsyscall]")
-    }
-
-    fn parse(line: &[u8]) -> Option<Self> {
-        let mut rest = line;
-        let mut field = || {
-            let start = rest.iter().position(|byte| *byte != b' ')?;
-            let trimmed = &rest[start..];
-            let end = trimmed
-                .iter()
-                .position(|byte| *byte == b' ')
-                .unwrap_or(trimmed.len());
-            let (value, tail) = trimmed.split_at(end);
-            rest = tail;
-            Some(value)
-        };
-        let (start, end) = std::str::from_utf8(field()?).ok()?.split_once('-')?;
-        let perms = field()?;
-        let _offset = field()?;
-        let (major, minor) = std::str::from_utf8(field()?).ok()?.split_once(':')?;
-        let inode = std::str::from_utf8(field()?).ok()?.parse().ok()?;
-        let path_start = rest
-            .iter()
-            .position(|byte| *byte != b' ')
-            .unwrap_or(rest.len());
-        Some(Self {
-            start: u64::from_str_radix(start, 16).ok()?,
-            end: u64::from_str_radix(end, 16).ok()?,
-            executable: perms.get(2) == Some(&b'x'),
-            identity: FileIdentity {
-                device: (
-                    u64::from_str_radix(major, 16).ok()?,
-                    u64::from_str_radix(minor, 16).ok()?,
-                ),
-                inode,
-            },
-            path: rest[path_start..].to_vec(),
-        })
-    }
-}
-
-fn mapped_images(maps: &[u8]) -> impl Iterator<Item = MappedImage> + '_ {
-    maps.split(|byte| *byte == b'\n')
-        .filter_map(MappedImage::parse)
-}
-
-/// Split a Linux `st_dev` into the major and minor numbers that maps prints.
-fn device_numbers(device: u64) -> (u64, u64) {
-    let major = ((device >> 8) & 0xfff) | ((device >> 32) & !0xfff);
-    let minor = (device & 0xff) | ((device >> 12) & !0xff);
-    (major, minor)
+#[derive(PartialEq, Eq)]
+struct TranslatedObservation {
+    translator: Translator,
+    executable_maps: Vec<MappedImage>,
 }
 
 /// Field 22 of `/proc/<pid>/stat`, counted after the parenthesized command.

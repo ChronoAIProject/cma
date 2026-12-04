@@ -16,10 +16,7 @@ fn pinned() -> FileIdentity {
 }
 
 fn args(values: &[&str]) -> Vec<Vec<u8>> {
-    values
-        .iter()
-        .map(|value| value.as_bytes().to_vec())
-        .collect()
+    values.iter().map(|v| v.as_bytes().to_vec()).collect()
 }
 
 fn relay() -> Vec<Vec<u8>> {
@@ -30,6 +27,13 @@ fn library(inode: u64) -> FileIdentity {
     FileIdentity {
         device: (0, 0x53),
         inode,
+    }
+}
+
+fn image(path: &str, identity: FileIdentity) -> Image<'_> {
+    Image {
+        path: path.as_bytes(),
+        identity,
     }
 }
 
@@ -73,6 +77,7 @@ impl Fixture {
             identity: FileIdentity::of(&std::fs::metadata(&translator_path).unwrap()),
             base: BASE,
             code_caches: vec![CACHE],
+            mode: TranslatorMode::Prefixed,
         };
         Self {
             root,
@@ -240,7 +245,12 @@ fn every_executable_mapping_needs_an_owner() {
     ]
     .concat();
     // E: the supervisor's own maps yield the translator and its exact cache.
-    let live = binfmt_translator(supervisor.as_bytes(), library(1), None).unwrap();
+    let live = binfmt_translator(
+        supervisor.as_bytes(),
+        image("/srv/supervisor", library(1)),
+        None,
+    )
+    .unwrap();
     assert_eq!(live, fixture.translator);
     let (mut none, mut other) = (live.clone(), live.clone());
     none.code_caches.clear();
@@ -282,44 +292,28 @@ fn other_executable_images_remain_writers() {
     let deleted = format!("{LIBC} (deleted)");
     let mut replaced = pinned();
     replaced.inode += 1;
+    let py = line(0x420000, "r-xp", pinned(), &python);
+    let extra = |addr, ino, path| guest.clone() + &line(addr, "r-xp", library(ino), path);
     for maps in [
         String::new(),
         // Another program is the guest image and maps the interpreter later.
         line(0x200000, "r-xp", library(20), "/bin/bash") + &guest,
-        guest.clone()
-            + &line(
-                0x900000000000,
-                "r-xp",
-                library(22),
-                "/usr/lib/libuntrusted.so",
-            ),
-        guest.clone()
-            + &line(
-                0x900000000000,
-                "r-xp",
-                library(23),
-                "/memfd:payload (deleted)",
-            ),
+        extra(0x900000000000, 22, "/usr/lib/libuntrusted.so"),
+        extra(0x900000000000, 23, "/memfd:payload (deleted)"),
         guest.replace("r-xp", "r--p"),
         // Only trusted libraries and the translator execute: no guest program.
-        guest.replace(&line(0x420000, "r-xp", pinned(), &python), ""),
-        guest.replace(
-            &line(0x420000, "r-xp", pinned(), &python),
-            &line(0x420000, "r-xp", replaced, &python),
-        ),
+        guest.replace(&py, ""),
+        guest.replace(&py, &line(0x420000, "r-xp", replaced, &python)),
         guest.replace(&format!(" {python}\n"), &format!(" {python} (deleted)\n")),
         // Executable memory the relay never creates: anonymous code before
         // the guest program, and named or file-less regions.
         format!("{}{guest}", unbacked((0x300000, 0x301000), "r-xp", "")),
-        format!(
-            "{guest}{}",
-            unbacked((0xa00000, 0xa21000), "rwxp", "[heap]")
-        ),
+        guest.clone() + &unbacked((0xa00000, 0xa21000), "rwxp", "[heap]"),
         format!("{guest}{}", unbacked(CACHE, "rwxp", "[stack]")),
         format!("{guest}{}", unbacked(CACHE, "rwxp", "[anon:jit]")),
-        guest.clone() + &line(0xffffb7ff2000, "r-xp", library(24), "[vdso]"),
-        guest.clone() + &line(0x7f0000300000, "r-xp", library(25), "/memfd:evil"),
-        guest.clone() + &line(0x7f0000400000, "r-xp", library(13), &deleted),
+        extra(0xffffb7ff2000, 24, "[vdso]"),
+        extra(0x7f0000300000, 25, "/memfd:evil"),
+        extra(0x7f0000400000, 13, &deleted),
     ] {
         let process = fixture.translated_relay(&maps);
         assert_eq!(fixture.check(&process), Ok(false), "maps:\n{maps}");
@@ -380,6 +374,7 @@ fn an_altered_command_remains_a_writer() {
 #[test]
 fn supervisor_translator_is_the_one_foreign_executable_program_mapping() {
     let own = library(1);
+    let own_image = image("/usr/local/bin/layer4-runtime", own);
     let base = 0x7f0000400000;
     let supervisor = line(0x555555554000, "r-xp", own, "/usr/local/bin/layer4-runtime");
     let loader = "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
@@ -391,15 +386,16 @@ fn supervisor_translator_is_the_one_foreign_executable_program_mapping() {
         "7fff00000000-7fff00001000 r-xp 00000000 00:00 0                          [vdso]\n".into(),
     ]
     .concat();
-    let find = |maps: &str| binfmt_translator(maps.as_bytes(), own, Some(base));
+    let find = |maps: &str| binfmt_translator(maps.as_bytes(), own_image, Some(base));
     assert_eq!(find(&native), None);
-    assert_eq!(binfmt_translator(native.as_bytes(), own, None), None);
+    assert_eq!(binfmt_translator(native.as_bytes(), own_image, None), None);
 
     let found = Translator {
         path: b"/opt/binfmt/translator".to_vec(),
         identity: library(2),
         base: BASE - 0x27000,
         code_caches: vec![CACHE],
+        mode: TranslatorMode::Prefixed,
     };
     // Its base is the lowest of its mappings, whatever their permissions. Its
     // code caches are the anonymous executable regions above that base only.
@@ -420,8 +416,8 @@ fn supervisor_translator_is_the_one_foreign_executable_program_mapping() {
         line(base + 0x1000, "r-xp", library(31), "/lib/ld-bare"),
     ]
     .concat();
-    assert_eq!(binfmt_translator(bare.as_bytes(), own, Some(base)), None);
-    assert!(binfmt_translator(bare.as_bytes(), own, None).is_some());
+    assert_eq!(find(&bare), None);
+    assert!(binfmt_translator(bare.as_bytes(), own_image, None).is_some());
 }
 
 #[cfg(target_os = "linux")]
@@ -485,7 +481,7 @@ fn maps_and_stat_fields_match_linux_encoding() {
         "555555555000-555555556000 r-xp 00001000 00:1a6 1350811                   /usr/bin/python3.12";
     let image = MappedImage::parse(line.as_bytes()).unwrap();
     assert_eq!(image.start, 0x555555555000);
-    assert!(image.executable);
+    assert!(image.executable() && !image.writable());
     assert_eq!(
         (image.identity.device, image.identity.inode),
         ((0, 0x1a6), 1350811)
@@ -498,3 +494,6 @@ fn maps_and_stat_fields_match_linux_encoding() {
     std::fs::write(process.join("stat"), "4242 (python3 S 0").unwrap();
     assert!(start_time(&process).is_err());
 }
+
+#[path = "writer_control_relay_ocf_tests.rs"]
+mod ocf_tests;
