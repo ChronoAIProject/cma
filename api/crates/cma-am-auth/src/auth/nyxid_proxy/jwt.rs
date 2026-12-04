@@ -2,7 +2,7 @@
 //!
 //! This is identity evidence, never an OAuth token or renewable owner custody.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use cma_service_auth::signing_keys::{self, Cache, Outcome, TransportFailure};
+use cma_service_auth::signing_keys::{self, Cache, Outcome, TransportCause, TransportFailure};
 use ring::signature::{RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA256};
 use serde::Deserialize;
 use std::{
@@ -33,6 +33,11 @@ pub enum VerifyError {
     Rejected(&'static str),
     #[error("NyxID service identity verification unavailable: {0}")]
     Unavailable(&'static str),
+    #[error("NyxID signing key provider unavailable")]
+    Retryable {
+        cause: TransportCause,
+        retry_after: cma_service_auth::retry_after::RetryAfter,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +82,14 @@ impl signing_keys::KeySet for KeySet {
 }
 fn transport_error(failure: TransportFailure) -> VerifyError {
     VerifyError::Unavailable(match failure {
+        TransportFailure::Transient { cause, retry_after } => {
+            return VerifyError::Retryable {
+                cause,
+                retry_after: retry_after.unwrap_or_else(|| {
+                    cma_service_auth::retry_after::RetryAfter::after(Duration::from_secs(3))
+                }),
+            }
+        }
         TransportFailure::Request => "jwks_request",
         TransportFailure::Status => "jwks_status",
         TransportFailure::Bounds => "jwks_bounds",
@@ -99,11 +112,14 @@ impl Verifier {
         {
             return Err(VerifyError::Unavailable("trust_configuration"));
         }
-        let cache = Cache::new_with_timeout(
+        let cache = Cache::new_with_timeout_and_retry_after(
             signing_keys::Config::new(CACHE_TTL, 1),
             KeySet::parse,
             transport_error,
             crate::auth::identity_retry::DEADLINE,
+            |headers| {
+                crate::provider::identity_throttle::RetryAfter::from_headers(headers).shared()
+            },
         )
         .map_err(|_| VerifyError::Unavailable("http_client"))?;
         Ok(Self { config, cache })
@@ -129,7 +145,17 @@ impl Verifier {
             .map_err(|outcome| match outcome {
                 Outcome::UnknownKey => VerifyError::Rejected("signing_key_unknown"),
                 Outcome::Throttled => VerifyError::Unavailable("jwks_refresh_throttled"),
-                Outcome::Refresh(error) => error,
+                Outcome::Refresh { error, retry_after }
+                | Outcome::Cooldown { error, retry_after } => match error {
+                    VerifyError::Retryable {
+                        cause,
+                        retry_after: hint,
+                    } => VerifyError::Retryable {
+                        cause,
+                        retry_after: retry_after.later(hint),
+                    },
+                    error => error,
+                },
                 Outcome::FlightLost => VerifyError::Unavailable("jwks_refresh"),
                 Outcome::Capacity => VerifyError::Unavailable("jwks_capacity"),
             })

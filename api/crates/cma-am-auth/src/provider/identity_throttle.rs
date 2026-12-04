@@ -1,14 +1,11 @@
 //! Provider backoff is a lower bound, independent of the caller's wait budget.
 use std::{cell::Cell, future::Future, time::Duration};
 
+use cma_service_auth::retry_after::RetryAfter as SharedRetryAfter;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
-use tokio::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RetryAfter {
-    observed: Instant,
-    delay: Duration,
-}
+pub struct RetryAfter(SharedRetryAfter);
 
 impl RetryAfter {
     pub fn from_headers(headers: &HeaderMap) -> Self {
@@ -21,24 +18,18 @@ impl RetryAfter {
             .filter_map(|value| parse(value, std::time::SystemTime::now()))
             .max()
             .unwrap_or(Duration::from_secs(1));
-        Self {
-            observed: Instant::now(),
-            delay,
-        }
+        Self(SharedRetryAfter::after(delay))
     }
 
     pub fn remaining(self) -> Duration {
-        self.delay.saturating_sub(self.observed.elapsed())
+        self.0.remaining()
     }
-
     pub fn seconds(self) -> u64 {
-        let remaining = self.remaining();
-        remaining
-            .as_secs()
-            .saturating_add(u64::from(remaining.subsec_nanos() > 0))
-            .max(1)
+        self.0.seconds()
     }
-
+    pub fn shared(self) -> SharedRetryAfter {
+        self.0
+    }
     pub fn record(self) {
         let _ = HINT.try_with(|hint| hint.set(Some(hint.get().unwrap_or(0).max(self.seconds()))));
     }
@@ -64,22 +55,49 @@ pub async fn capture<F: Future>(future: F) -> (F::Output, Option<u64>) {
     .await
 }
 
-/// Concurrent endpoint rejection is handled before this selection. If either
-/// endpoint throttles, retrying both must respect the longer provider delay.
+impl From<SharedRetryAfter> for RetryAfter {
+    fn from(value: SharedRetryAfter) -> Self {
+        Self(value)
+    }
+}
+
+/// Hard errors have already won at the join boundary. Incomplete evidence must
+/// remain ineligible for inline retry even when its sibling supplies a throttle.
 pub fn select<T, U>(
     first: &Result<T, super::verification_error::ProviderVerificationError>,
     second: &Result<U, super::verification_error::ProviderVerificationError>,
 ) -> Option<super::verification_error::ProviderVerificationError> {
     use super::verification_error::ProviderVerificationError as Error;
-    [first.as_ref().err(), second.as_ref().err()]
-        .into_iter()
+    let errors = [first.as_ref().err(), second.as_ref().err()];
+    let hint = errors
+        .iter()
         .flatten()
         .filter_map(|error| match error {
-            Error::RateLimited(hint) => Some(*hint),
+            Error::RateLimited(hint)
+            | Error::Incomplete {
+                retry_after: Some(hint),
+                ..
+            } => Some(*hint),
             _ => None,
         })
-        .max_by_key(|hint| hint.remaining())
-        .map(Error::RateLimited)
+        .max_by_key(|hint| hint.remaining());
+    if let Some(reason) = errors.iter().flatten().find_map(|error| match error {
+        Error::Incomplete { reason, .. } => Some(*reason),
+        _ => None,
+    }) {
+        Some(Error::Incomplete {
+            reason,
+            retry_after: hint,
+        })
+    } else {
+        hint.map(Error::RateLimited).or_else(|| {
+            errors
+                .into_iter()
+                .flatten()
+                .find(|error| matches!(error, Error::Transient(_)))
+                .cloned()
+        })
+    }
 }
 
 #[cfg(test)]
