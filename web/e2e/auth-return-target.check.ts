@@ -187,6 +187,39 @@ for (const width of [390, 1600]) {
       for (const sprite of await landing.locator('.sign-in-landing__step-art img').all()) {
         expect(await sprite.boundingBox()).toMatchObject({ width: 128, height: 128 });
       }
+      const stages = landing.locator('.sign-in-landing__step-art');
+      for (const stage of await stages.all()) {
+        const box = (await stage.boundingBox())!;
+        expect(await stage.locator('img').boundingBox()).toMatchObject({
+          y: expect.closeTo(box.y + 56, 1),
+        });
+      }
+      await expect(landing.locator('.sign-in-landing__pips span:not([data-filled])')).toHaveCount(
+        3,
+      );
+      await expect(
+        landing.locator('.sign-in-landing__pips span:not([data-filled])').first(),
+      ).toHaveCSS('border-top-color', theme === 'light' ? 'rgb(185, 200, 180)' : 'rgb(76, 95, 82)');
+      if (width === 390) {
+        const lines = await landing
+          .getByText('Guide your Agent', { exact: false })
+          .evaluate((p) => {
+            const text = p.firstChild!;
+            const range = document.createRange();
+            const words = Array.from((text.textContent ?? '').matchAll(/\S+/g));
+            const rows = new Map<number, string[]>();
+            for (const { 0: word, index } of words) {
+              range.setStart(text, index);
+              range.setEnd(text, index + word.length);
+              const top = range.getBoundingClientRect().top;
+              const line = rows.get(top) ?? [];
+              line.push(word);
+              rows.set(top, line);
+            }
+            return Array.from(rows.values(), (line) => line.join(' '));
+          });
+        expect(lines.at(-1)).toBe('together.');
+      }
       const lockup = landing.getByRole('img', { name: 'CMA' });
       expect(await lockup.boundingBox()).toMatchObject({
         x: width === 390 ? 16 : 184,

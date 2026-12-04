@@ -220,8 +220,8 @@ it('bounds decorative playback across viewport pauses and settles on a static po
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('holds the landing Ready frame and plays the reference cycle within the motion cap', () => {
-  const player = fixture(4000, 'ready');
+it('holds the landing Ready frame and continues looping after four seconds', () => {
+  const player = fixture(undefined, 'ready');
   player.show('ready');
   player.intersect(true);
   advance(1299);
@@ -237,10 +237,13 @@ it('holds the landing Ready frame and plays the reference cycle within the motio
     advance(step);
     expect(player.sprite()?.style.transform).toBe(`translateX(${-16 * frame}px)`);
   }
-  advance(1399);
-  expect(player.sprite()).not.toBeNull();
-  advance(1);
+  advance(1400);
+  expect(player.sprite()?.style.transform).toBe('translateX(-16px)');
+  player.show('ready', player.scope, false);
   expect(player.sprite()).toBeNull();
+  player.show('ready');
+  advance(0);
+  expect(player.sprite()?.style.transform).toBe('translateX(0px)');
 });
 
 it.each([

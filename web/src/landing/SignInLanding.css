@@ -17,6 +17,7 @@
 .sign-in-landing :focus-visible {
   outline: 2px solid var(--ds-landing-ink);
   outline-offset: 3px;
+  box-shadow: none;
 }
 
 .sign-in-landing .sign-in-landing__skip:focus {
@@ -164,6 +165,17 @@
 .sign-in-landing__hero :focus-visible {
   outline-color: var(--ds-landing-hero-ink);
 }
+.sign-in-landing .sign-in-landing__motion {
+  position: absolute;
+  inset: 16px 16px auto auto;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--ds-landing-hero-ink);
+}
+.sign-in-landing .sign-in-landing__motion:hover {
+  background: var(--ds-landing-checker);
+}
 .sign-in-landing__clouds {
   position: absolute;
   inset: 0;
@@ -276,7 +288,7 @@
   font-size: 25px;
   letter-spacing: 0.03em;
 }
-.sign-in-landing .sign-in-landing__start:hover:not(:disabled) {
+.sign-in-landing .sign-in-landing__start:hover:not(:disabled, :focus-visible) {
   box-shadow: var(--ds-landing-start-hover-shadow);
   translate: 0 2px;
 }
@@ -284,6 +296,10 @@
   box-shadow: none;
   scale: none;
   translate: 0 6px;
+}
+.sign-in-landing .sign-in-landing__start:focus-visible {
+  box-shadow: none;
+  transition: none;
 }
 .sign-in-landing .sign-in-landing__start:disabled {
   cursor: progress;
@@ -375,6 +391,7 @@
     var(--ds-landing-quiet);
 }
 .sign-in-landing__step-art > .sign-in-landing__sprite {
+  display: flex;
   margin-bottom: -12px;
 }
 .sign-in-landing__stage {
@@ -397,10 +414,11 @@
 .sign-in-landing__pips span {
   width: 12px;
   height: 12px;
-  border: 2px solid var(--ds-landing-edge);
+  border: 2px solid var(--ds-landing-pip-edge);
   background: transparent;
 }
 .sign-in-landing__pips [data-filled] {
+  border-color: var(--ds-landing-edge);
   background: var(--ds-landing-lime);
 }
 .sign-in-landing__step-copy {
@@ -420,6 +438,7 @@
   color: var(--ds-landing-muted);
   font-size: 15px;
   line-height: 1.5;
+  text-wrap: wrap;
 }
 .sign-in-landing__footer > div,
 .sign-in-landing__legal {
@@ -458,6 +477,9 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .sign-in-landing .sign-in-landing__motion {
+    display: none;
+  }
   .sign-in-landing .sign-in-landing__start {
     transition: none;
   }

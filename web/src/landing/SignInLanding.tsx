@@ -13,7 +13,8 @@ import './SignInLanding.css';
 
 const HOW_SECTION_ID = 'sign-in-landing-how';
 const HOW_HREF = `#${HOW_SECTION_ID}`;
-const LANDING_PLAYBACK = { scope: {}, enabled: true, maxDurationMs: 4000 };
+const LANDING_PLAYBACK_SCOPE = {};
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 
 const STEPS = [
   {
@@ -88,7 +89,7 @@ function titleSize() {
   return window.matchMedia?.(compactTitleQuery).matches ? 128 : 192;
 }
 
-function TitleMascot() {
+function TitleMascot({ playing }: { readonly playing: boolean }) {
   const size = useSyncExternalStore(subscribeTitleSize, titleSize);
   return (
     <div className="sign-in-landing__brand">
@@ -98,7 +99,7 @@ function TitleMascot() {
           size={size}
           artwork={landingMascotAssets.ready}
           decorative
-          playback={LANDING_PLAYBACK}
+          playback={{ scope: LANDING_PLAYBACK_SCOPE, enabled: playing }}
         />
       </span>
     </div>
@@ -108,8 +109,10 @@ function TitleMascot() {
 function StageArt({
   stage,
   step,
+  playing,
 }: {
   readonly stage: number;
+  readonly playing: boolean;
   readonly step: (typeof STEPS)[number];
 }) {
   return (
@@ -126,7 +129,7 @@ function StageArt({
           size={128}
           artwork={landingMascotAssets[step.action]}
           decorative
-          playback={LANDING_PLAYBACK}
+          playback={{ scope: LANDING_PLAYBACK_SCOPE, enabled: playing }}
         />
       </span>
     </div>
@@ -142,6 +145,7 @@ export function SignInLanding({
   readonly legalTerms?: LegalTerms;
   readonly destination?: 'Agent Manager' | 'Event Gateway' | 'Consumers';
 }) {
+  const [playing, setPlaying] = useState(true);
   const [phase, setPhase] = useState<'ready' | 'entering' | 'failed'>('ready');
   const busy = phase === 'entering';
   const pending = useRef(false);
@@ -176,7 +180,7 @@ export function SignInLanding({
           setPhase('failed');
         });
       },
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200,
+      window.matchMedia(REDUCED_MOTION_QUERY).matches ? 0 : 200,
     );
     return () => clearTimeout(timer);
   }, [busy]);
@@ -200,7 +204,17 @@ export function SignInLanding({
               </svg>
             ))}
           </div>
-          <TitleMascot />
+          <TitleMascot playing={playing} />
+          <Button
+            placement="sign-in-landing__motion"
+            aria-label={playing ? 'Pause mascot animation' : 'Play mascot animation'}
+            onClick={() => setPlaying(!playing)}
+            icon={
+              <svg viewBox="0 0 16 16" fill="currentColor">
+                <path d={playing ? 'M4 3h3v10H4zm5 0h3v10H9z' : 'M5 3l8 5-8 5z'} />
+              </svg>
+            }
+          />
           <div className="sign-in-landing__copy">
             <h1 id={titleId}>Cloud Agents</h1>
             <p>An Agent with its own computer</p>
@@ -258,7 +272,7 @@ export function SignInLanding({
           <ol className="sign-in-landing__grid" role="list">
             {STEPS.map((step, index) => (
               <li key={step.action} className="sign-in-landing__card">
-                <StageArt stage={index + 1} step={step} />
+                <StageArt stage={index + 1} step={step} playing={playing} />
                 <div className="sign-in-landing__step-copy">
                   <h3>{step.title}</h3>
                   <p>{step.body}</p>

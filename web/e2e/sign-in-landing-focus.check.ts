@@ -142,3 +142,29 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+test('LOCAL landing sprites keep playing until motion is paused', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1600, height: 1400 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await new LocalStartup().route(page, baseURL!);
+  await page.route('**/auth/session', (route) => route.fulfill({ json: { authenticated: false } }));
+  await page.clock.install();
+  await page.goto('/');
+  const sprites = page.locator('.sign-in-landing .agent-mascot__sprite img:visible');
+  const posters = page.locator('.sign-in-landing .agent-mascot__poster');
+  await expect(sprites).toHaveCount(4);
+  await page.clock.fastForward(5000);
+  await expect(sprites).toHaveCount(4);
+  const pause = page.getByRole('button', { name: 'Pause mascot animation' });
+  await pause.press('Enter');
+  const play = page.getByRole('button', { name: 'Play mascot animation' });
+  await expect(play).toBeFocused();
+  await expect(sprites).toHaveCount(0);
+  await expect(posters).toHaveCount(4);
+  await play.press('Enter');
+  await expect(sprites).toHaveCount(4);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(pause).toBeHidden();
+  await expect(sprites).toHaveCount(0);
+  await expect(posters).toHaveCount(4);
+});
