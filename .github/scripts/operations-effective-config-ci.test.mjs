@@ -4,6 +4,7 @@ import test from "node:test";
 import { jobRunning } from "./ci-web-jobs.mjs";
 
 const workflow = readFileSync(new URL("../workflows/ci-web.yml", import.meta.url), "utf8");
+const journeys = readFileSync(new URL("../workflows/ci-web-journeys.yml", import.meta.url), "utf8");
 const config = readFileSync(new URL("../../web/e2e/operations-a11y-copy.config.ts", import.meta.url), "utf8");
 const matrix = readFileSync(new URL("../../web/e2e/operations-a11y-matrix.ts", import.meta.url), "utf8");
 const invocation = 'run: "npx playwright test --config e2e/operations-a11y-copy.config.ts"';
@@ -15,7 +16,7 @@ function verify(workflowText, configText, matrixText) {
   const step = job.split('name: "' + stepName + '"\n')[1].split("\n      -")[0];
   assert.ok(step.includes(invocation));
   assert.doesNotMatch(step, /continue-on-error/);
-  assert.match(workflowText, /node --test [^\n]*operations-effective-config-ci\.test\.mjs/);
+  assert.match(journeys, /node --test [^\n]*operations-effective-config-ci\.test\.mjs/);
   assert.ok(configText.match(/testMatch:\s*\[([^\]]*)\]/)?.[1].includes(suite));
   assert.match(matrixText, /\[390, 1600\]/);
   assert.match(matrixText, /\['light', 'dark'\]/);

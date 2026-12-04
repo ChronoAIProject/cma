@@ -64,10 +64,10 @@ pub struct RoutedIngress {
     native_discovery: crate::discord::selection::Selection,
     non_human_providers: BTreeSet<String>,
     replay_providers: BTreeSet<String>,
-    admission_enabled: bool,
     binding_preparation_enabled: bool,
     binding_replacement_bindings: BTreeSet<String>,
-    pub(crate) quoted_context_enabled: bool,
+    #[cfg(test)]
+    pub(crate) legacy_quote_writer: bool,
     sync_delivery_enabled: bool,
     stream_monitor: Option<crate::turns::routed::StreamMonitor>,
     custom_media_providers: BTreeSet<String>,
@@ -92,10 +92,10 @@ impl RoutedIngress {
             native_discovery: Default::default(),
             non_human_providers,
             replay_providers,
-            admission_enabled: true,
             binding_preparation_enabled: false,
             binding_replacement_bindings: BTreeSet::new(),
-            quoted_context_enabled: false,
+            #[cfg(test)]
+            legacy_quote_writer: false,
             sync_delivery_enabled: false,
             stream_monitor: None,
             custom_media_providers: BTreeSet::new(),
@@ -169,14 +169,6 @@ impl RoutedIngress {
         self.binding_replacement_bindings = replacements;
         self
     }
-    pub fn with_quoted_context(mut self, enabled: bool) -> Self {
-        self.quoted_context_enabled = enabled;
-        self
-    }
-    pub fn with_admissions_enabled(mut self, enabled: bool) -> Self {
-        self.admission_enabled = enabled;
-        self
-    }
     pub fn with_sync_delivery(mut self, enabled: bool) -> Self {
         self.sync_delivery_enabled = enabled;
         self
@@ -239,7 +231,7 @@ impl RoutedIngress {
                 let OrdinaryPlan::Routed(mut plan) = decision else {
                     return Ok(None);
                 };
-                if !self.admission_enabled || !self.schedule.accepting() {
+                if !self.schedule.accepting() {
                     return Err(Problem::new(
                         ProblemCode::ProviderUnavailable,
                         503,

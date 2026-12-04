@@ -34,9 +34,10 @@ pub fn router(state: ToolsState) -> Router {
 }
 
 pub(crate) fn gateway_router(
-    state: ToolsState,
+    state: crate::tools::ToolsRouterState,
     side_messages: Option<crate::delivery::side_messages::SideMessageDelivery>,
 ) -> Router {
+    let state = state.into_tools();
     router_with_side_messages(state.clone(), side_messages)
         .merge(super::media::router(state.clone()))
         .merge(crate::mcp::router(state))

@@ -76,12 +76,16 @@ impl AuthState {
             .await
         {
             Ok(result) => result,
-            Err(error @ (CustodyError::Store(_) | CustodyError::ConsumptionChanged)) => {
-                return Err(error.into_store());
-            }
-            Err(error @ (CustodyError::Changed | CustodyError::PublicationChanged(_))) => {
-                let allow_current = matches!(error, CustodyError::PublicationChanged(_));
-                let counter = if allow_current {
+            Err(CustodyError::Store(error)) => return Err(error),
+            Err(
+                error @ (CustodyError::Changed
+                | CustodyError::PublicationChanged(_)
+                | CustodyError::ConsumptionChanged),
+            ) => {
+                let counter = if matches!(
+                    error,
+                    CustodyError::PublicationChanged(_) | CustodyError::ConsumptionChanged
+                ) {
                     "cma_browser_cookie_publication_recovery_total"
                 } else {
                     "cma_browser_cookie_rotation_total"
@@ -89,7 +93,7 @@ impl AuthState {
                 // This is a restart of authentication. The handler has not been dispatched.
                 let retried = timeout_at(
                     deadline,
-                    self.retry_browser_authority(&id, &state, deadline, allow_current, counter),
+                    self.retry_browser_authority(&id, &state, deadline, error, counter),
                 )
                 .await;
                 match retried {
@@ -134,7 +138,7 @@ impl AuthState {
         id: &SecretDigest,
         previous: &SubjectAuthState,
         deadline: Instant,
-        allow_current: bool,
+        cause: CustodyError,
         counter: &'static str,
     ) -> Result<Option<(RequestAuth, Option<BrowserVerification>)>, CustodyError> {
         let Some((login, Some(state))) = self.store.browser_session(id).await? else {
@@ -143,16 +147,19 @@ impl AuthState {
         if !live_login_matches(&login, id, &previous.subject) {
             return Ok(None);
         }
+        let unchanged = previous
+            .usable_tokens(SystemTime::now())
+            .is_some_and(|tokens| {
+                cookie_authorization::require_matching_custody(previous, tokens, &state, true)
+                    .is_ok()
+            });
+        if unchanged && matches!(cause, CustodyError::ConsumptionChanged) {
+            return Err(CustodyError::Store(
+                CustodyError::ConsumptionChanged.into_store(),
+            ));
+        }
         let eligible = usable_successor(previous, &state)
-            || (allow_current
-                && previous
-                    .usable_tokens(SystemTime::now())
-                    .is_some_and(|tokens| {
-                        cookie_authorization::require_matching_custody(
-                            previous, tokens, &state, true,
-                        )
-                        .is_ok()
-                    }));
+            || (unchanged && matches!(cause, CustodyError::PublicationChanged(_)));
         if !eligible {
             return Ok(None);
         }

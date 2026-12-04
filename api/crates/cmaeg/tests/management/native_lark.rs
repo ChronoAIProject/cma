@@ -74,7 +74,6 @@ fn state(
     state.providers = Arc::new(
         ProviderClient::new(registry, Duration::from_secs(1), Duration::from_secs(2), 8).unwrap(),
     );
-    state.native_lark_writes_enabled = true;
     state.native_lark_admission_enabled = true;
     let platform = Arc::new(Platform::default());
     state.native_lark = Some(Arc::new(
@@ -121,7 +120,7 @@ async fn update(base: &str, saved: &Value, input: &Value) -> reqwest::Response {
 }
 
 #[tokio::test]
-async fn native_lark_history_opt_out_persists_with_gates_off_and_platform_unavailable() {
+async fn native_lark_history_opt_out_persists_without_admission_and_platform_unavailable() {
     for region in ["lark", "feishu"] {
         let provider = FakeProvider::start(FakeProviderConfig::default()).await;
         let cma = FakeCma::start(false).await;
@@ -135,7 +134,6 @@ async fn native_lark_history_opt_out_persists_with_gates_off_and_platform_unavai
         task.await.unwrap();
 
         let mut disabled = enabled;
-        disabled.native_lark_writes_enabled = false;
         disabled.native_lark_admission_enabled = false;
         platform.unavailable.store(true, Ordering::SeqCst);
         let (base, stop, task) = serve_app(disabled).await;

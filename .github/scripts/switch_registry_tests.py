@@ -8,9 +8,15 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
-from switch_registry.legacy_scope_tests import check_legacy_callback_scope
+from switch_registry.build_input_tests import check_reviewed_generator
+from switch_registry.compatibility_tests import check_bundle_discard_scope
+from switch_registry.iteration_tests import check_loop_key_source
+from switch_registry.legacy_scope_tests import LegacyScopeTests
 from switch_registry.schema import CATALOG
+from switch_registry.governance_tests import GovernanceTests
+from switch_registry.test_fixtures import row
 from switch_registry_scan import main
 
 SCHEMA = Path(__file__).resolve().parents[2] / CATALOG / "schema.json"
@@ -29,40 +35,15 @@ mod fixture {
 """
 
 
-def row(key, path, symbol, **updates):
-    service = updates.get("service", "agent_manager")
-    site = {"path": path, "symbol": symbol}
-    value = {
-        "id": f"{service}:{key}",
-        "key": key,
-        "service": service,
-        "kind": "bool",
-        "default": {"literal": False},
-        "definition": site,
-        "read_sites": [site],
-        "owner_role": "application",
-        "lifecycle": "startup",
-        "supported_environments": ["development"],
-        "restart": "service_rollout",
-        "allowed_values": [False, True],
-        "dependencies": [],
-        "rollback_class": "restore_input",
-        "issues": [1],
-        "expiry_policy": "not_supported",
-        "exposure": "safe",
-        "read_contract": {
-            "origin": "rust",
-            "default_sources": ["rust"],
-            "boundary": "read",
-        },
-        "status": "active",
-    }
-    return value | updates
+class SwitchRegistryTests(LegacyScopeTests, unittest.TestCase):
+    def test_bundle_discard_requires_exact_compatibility_site(self):
+        check_bundle_discard_scope(self)
 
+    def test_implicit_iteration_requires_proven_key_source(self):
+        check_loop_key_source(self)
 
-class SwitchRegistryTests(unittest.TestCase):
-    def test_legacy_callback_scope_rejects_downstream_mutations(self):
-        check_legacy_callback_scope(self, RUST)
+    def test_reviewed_build_input_changes_require_verified_evidence(self):
+        check_reviewed_generator(self, RUST)
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="switch-registry-test-")
@@ -483,3 +464,11 @@ fn parser() -> Result<bool, ()> {
             [read.default for read in read_defaults(REPLICA, parse(changed, RUST))],
             [True],
         )
+
+
+class SwitchGovernanceTests(GovernanceTests, unittest.TestCase):
+    pass
+
+
+if __name__ == "__main__":
+    unittest.main()

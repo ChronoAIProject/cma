@@ -14,7 +14,6 @@ fn interface_feature_flags_are_strict_independent_booleans() {
     assert!(!config.features.github_repository_preflight);
     assert!(!config.features.nyxid_resource_request);
     assert!(!config.features.document_revocation_reserve);
-    assert!(!config.features.retained_context_lookup);
     assert!(!config.features.control_receipt_lookup);
     assert!(!config.features.read_only_input_receipts);
     assert!(!config.features.event_driven_reconciliation);
@@ -29,7 +28,6 @@ fn interface_feature_flags_are_strict_independent_booleans() {
         "CHRONO_GITHUB_REPOSITORY_PREFLIGHT_ENABLED",
         "CHRONO_NYXID_RESOURCE_REQUEST_ENABLED",
         "CHRONO_DOCUMENT_REVOCATION_RESERVE_ENABLED",
-        "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED",
         "CHRONO_RESPONSE_CONTROL_RECEIPT_LOOKUP_ENABLED",
         "CHRONO_RESPONSE_INPUT_RECEIPT_READ_ONLY_ENABLED",
         "CHRONO_AGENT_RECONCILIATION_EVENT_DRIVEN_ENABLED",
@@ -102,10 +100,6 @@ fn interface_feature_flags_are_strict_independent_booleans() {
         assert_eq!(
             config.features.document_revocation_reserve,
             key == "CHRONO_DOCUMENT_REVOCATION_RESERVE_ENABLED"
-        );
-        assert_eq!(
-            config.features.retained_context_lookup,
-            key == "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED"
         );
         assert_eq!(
             config.features.control_receipt_lookup,

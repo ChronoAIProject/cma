@@ -23,10 +23,7 @@ pub(super) const MAX_RETAINED_REVISIONS: usize = 12;
 
 pub(crate) fn configure(config: &crate::Config, state: &mut ManagementState) -> Result<(), String> {
     if config.profile_revisions_enabled
-        && (!config.routing.recovery_enabled
-            || !config.routing.admission_enabled
-            || !state.records.channel_mutation_custody()
-            || state.records.database().is_none())
+        && (!state.records.channel_mutation_custody() || state.records.database().is_none())
     {
         return Err(
             "channel profile revisions require durable routed admission and local mutation custody"

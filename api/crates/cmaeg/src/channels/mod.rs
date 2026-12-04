@@ -27,6 +27,7 @@ pub mod resolver;
 #[path = "../../../cmaeg-core/tests/routing_policy/fixture.rs"]
 pub(crate) mod routing_fixture;
 pub mod routing_update;
+mod sender_stop;
 pub mod source_check;
 pub(crate) mod state;
 mod test_turn;

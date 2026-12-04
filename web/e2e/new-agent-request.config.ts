@@ -51,6 +51,7 @@ export default defineConfig({
   },
   use: {
     baseURL: preview.origin,
+    headless: true,
     serviceWorkers: 'block',
     trace: 'retain-on-failure',
     video: 'off',

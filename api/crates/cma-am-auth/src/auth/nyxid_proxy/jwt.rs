@@ -99,10 +99,11 @@ impl Verifier {
         {
             return Err(VerifyError::Unavailable("trust_configuration"));
         }
-        let cache = Cache::new(
+        let cache = Cache::new_with_timeout(
             signing_keys::Config::new(CACHE_TTL, 1),
             KeySet::parse,
             transport_error,
+            crate::auth::identity_retry::DEADLINE,
         )
         .map_err(|_| VerifyError::Unavailable("http_client"))?;
         Ok(Self { config, cache })
