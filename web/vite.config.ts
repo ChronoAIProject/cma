@@ -6,6 +6,7 @@ import {
   replicaRecoveryEnabled,
   recoveryEvidence,
 } from './build/recovery';
+import { webBuildEvidence } from './build/webBuildEvidence';
 import { systemText } from './build/systemText';
 import { componentCatalogue } from './build/componentCatalogue';
 import { compressLargeChunks } from './build/compressLargeChunks';
@@ -24,6 +25,11 @@ export default defineConfig(({ command, mode }) => {
       compressLargeChunks(),
       buildIdentityEvidence(identity),
       recoveryEvidence(identity, recovery, inputRefusal),
+      webBuildEvidence(identity, {
+        CHRONO_WEB_REPLICA_RECOVERY_ENABLED: process.env.CHRONO_WEB_REPLICA_RECOVERY_ENABLED,
+        CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED:
+          process.env.CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED,
+      }),
       ...(command === 'serve' && mode === 'fixtures' ? [devFixtures()] : []),
     ],
     build: {

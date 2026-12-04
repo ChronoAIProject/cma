@@ -22,6 +22,40 @@ describe('Effective configuration', () => {
     expect(client.admin.readEffectiveConfig).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    'shows read-only Web build evidence when enabled is %s',
+    async (enabled) => {
+      vi.stubEnv('VITE_WEB_BUILD_CONFIGURATION_ENABLED', enabled ? 'true' : undefined);
+      try {
+        const client = operatorClient();
+        client.admin.readEffectiveConfig.mockResolvedValue(
+          parseEffectiveConfig(configSnapshot('agent-manager'), 'agent-manager'),
+        );
+        window.history.replaceState(null, '', '/operations?tab=effective_config');
+        render(<Operations client={client} capabilities={['configure_platform']} />);
+        await screen.findByText('EXAMPLE_FLAG');
+        const disclosure = screen.queryByText('Web build configuration', { selector: 'summary' });
+        if (!enabled) {
+          expect(disclosure).not.toBeInTheDocument();
+          return;
+        }
+        expect(disclosure).toBeVisible();
+        await userEvent.click(disclosure!);
+        const table = screen.getByRole('table', { name: 'Web build values' });
+        expect(
+          within(table).getByRole('rowheader', { name: 'VITE_SAVED_DOCUMENT_EXPORT_ENABLED' }),
+        ).toBeVisible();
+        expect(screen.getByText('Deployment scope unverified')).toBeVisible();
+        expect(client.admin.readEffectiveConfig).toHaveBeenCalledExactlyOnceWith(
+          'agent-manager',
+          expect.anything(),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it('moves focus to the selected Operations tab when access to the view disappears', async () => {
     const client = operatorClient();
     client.admin.readEffectiveConfig.mockResolvedValue(
