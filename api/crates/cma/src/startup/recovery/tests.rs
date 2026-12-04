@@ -516,9 +516,14 @@ pub(super) mod mongo {
             let mut fault =
                 doc! {"failCommands":[command],"appName":profile::APP,"namespace":&namespace};
             fault.extend(failure);
-            verify_schema_retry(&fixture.db, &bind, http(), fault, || {
-                fixture.launch(&bind, &provider.to_string(), "isolated")
-            })
+            verify_schema_retry(
+                &fixture.db,
+                &bind,
+                http(),
+                fault,
+                fixture.output_dir(),
+                || fixture.command(&bind, &provider.to_string(), "isolated"),
+            )
             .await;
         }
         surface.abort();
@@ -539,9 +544,14 @@ pub(super) mod mongo {
             "namespace": format!("{}.runtime_backend_routes", fixture.db.name()),
             "blockConnection": true, "blockTimeMS": 250, "errorCode": 50,
         };
-        verify_schema_retry(&fixture.db, &bind, http(), fault, || {
-            fixture.launch(&bind, &provider.to_string(), "isolated")
-        })
+        verify_schema_retry(
+            &fixture.db,
+            &bind,
+            http(),
+            fault,
+            fixture.output_dir(),
+            || fixture.command(&bind, &provider.to_string(), "isolated"),
+        )
         .await;
         assert_eq!(routes.find_one(key).await.unwrap(), Some(before));
         fixture.cleanup().await;
@@ -778,6 +788,13 @@ pub(super) async fn verify_shard_membership(
 }
 
 async fn run_fixture_process() {
+    if std::env::var_os("CMA_E1_TRACE_SCHEMA_RETRY").is_some() {
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .with_ansi(false)
+            .try_init()
+            .unwrap();
+    }
     if std::env::var("CMA_E1_PROCESS_CHILD").as_deref() != Ok("shard-membership") {
         crate::startup::serve().await.unwrap();
         return;
