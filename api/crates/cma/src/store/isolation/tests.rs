@@ -320,6 +320,34 @@ async fn real_agent_manager_credential_cannot_read_gateway_or_images() {
         .unwrap();
     db.drop().await.unwrap();
 }
+
+#[test]
+fn only_the_exact_get_parameter_cluster_grant_joins_the_isolated_runtime_role() {
+    let base = role("cma").get_array("privileges").unwrap().clone();
+    let with = |grant: &Document| {
+        let mut grants = base.clone();
+        grants.push(grant.clone().into());
+        status(grants)
+    };
+    let exact = doc! {"resource":{"cluster":true},"actions":["getParameter"]};
+    validate(&with(&exact), "cma").unwrap();
+    for grant in [
+        doc! {"resource":{"cluster":true},"actions":["setParameter"]},
+        doc! {"resource":{"cluster":true},"actions":["getParameter","setParameter"]},
+        doc! {"resource":{"cluster":true},"actions":["listDatabases"]},
+        doc! {"resource":{"cluster":true},"actions":[]},
+        doc! {"resource":{"cluster":true,"db":"cma"},"actions":["getParameter"]},
+        doc! {"resource":{"cluster":false},"actions":["getParameter"]},
+        doc! {"resource":{"anyResource":true},"actions":["getParameter"]},
+        doc! {"resource":{"db":"other","collection":""},"actions":["getParameter"]},
+        doc! {"resource":{"db":"cma","collection":""},"actions":["getParameter"]},
+    ] {
+        assert!(validate(&with(&grant), "cma").is_err(), "{grant}");
+    }
+    // The privilege never stands in for the runtime role.
+    assert!(validate(&status(vec![exact.into()]), "cma").is_err());
+}
+
 #[test]
 fn rejects_foreign_and_database_wide_privileges() {
     let grants = role("cma").get_array("privileges").unwrap().clone();

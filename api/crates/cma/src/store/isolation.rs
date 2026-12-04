@@ -285,6 +285,10 @@ fn validate_index_role(
         .map_err(|_| denied())?
     {
         let grant = grant.as_document().ok_or_else(&denied)?;
+        // Account erasure reads the server's transaction lifetime.
+        if cma_service_auth::mongodb_authority::is_readonly_get_parameter_privilege(grant) {
+            continue;
+        }
         let resource = grant.get_document("resource").map_err(|_| denied())?;
         let collection = resource.get_str("collection").map_err(|_| denied())?;
         if resource.len() != 2
