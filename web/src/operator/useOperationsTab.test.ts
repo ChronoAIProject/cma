@@ -24,3 +24,36 @@ it('restores an Operations tab from browser navigation', () => {
   });
   expect(result.current[0]).toBe('settings');
 });
+
+it.each(['warm_pools', 'activity', 'effective_config', 'sandboxes'])(
+  'clears settings anchors when selecting %s without adding history or losing route state',
+  (tab) => {
+    const state = { route: 'operations' };
+    window.history.replaceState(
+      state,
+      '',
+      '/operations?tab=settings&owner=owner-2#setting-cloud_metering',
+    );
+    const entries = window.history.length;
+    const { result } = renderHook(() => useOperationsTab());
+    act(() => result.current[1](tab));
+    expect(result.current[0]).toBe(tab);
+    expect(new URLSearchParams(window.location.search).get('tab')).toBe(
+      tab === 'sandboxes' ? null : tab,
+    );
+    expect(new URLSearchParams(window.location.search).get('owner')).toBe('owner-2');
+    expect(window.location.hash).toBe('');
+    expect(window.history.state).toEqual(state);
+    expect(window.history.length).toBe(entries);
+  },
+);
+
+it('preserves an anchor while selecting Settings and preserves unrelated fragments', () => {
+  window.history.replaceState(null, '', '/operations?tab=settings#setting-platform_period');
+  const { result } = renderHook(() => useOperationsTab());
+  act(() => result.current[1]('settings'));
+  expect(window.location.hash).toBe('#setting-platform_period');
+  window.history.replaceState(null, '', '/operations?tab=settings#other-section');
+  act(() => result.current[1]('activity'));
+  expect(window.location.hash).toBe('#other-section');
+});

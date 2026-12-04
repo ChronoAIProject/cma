@@ -414,7 +414,7 @@ function MetricsDashboardContent({
           {!admin && <UsageAllocationOverview value={report.summary?.allocated_period ?? null} />}
           {admin && resourceDetails}
           <MetricTable
-            key={report.report_id}
+            key={detailScope}
             api={api}
             reportId={report.report_id}
             initialPage={initialPage}
