@@ -11,6 +11,7 @@ use crate::sandbox::worker::lifecycle::support::retained_reopen_agent_mutations;
 use crate::sandbox::worker::with_confirmed_sandbox_receiver;
 use crate::sandbox::{runtime_options, CredentialCustodyError, SandboxCredentialCustody};
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, SandboxStatus};
 use layer3_adapter::wire::v4::{AgentProcessPlan, CredentialPlan, ReopenAgent, RuntimeIdentity};
@@ -20,7 +21,19 @@ use layer3_adapter::{
 use sha2::{Digest, Sha256};
 
 impl NativeImageUpdate {
-    pub(super) async fn commit_reopen(
+    /// Allocate the reopen publication before Phase C or the rollback reopen
+    /// polls it. Boxing inside an async caller would still reserve its
+    /// construction temporary on that stack.
+    pub(super) fn commit_reopen<'a>(
+        &'a self,
+        ctx: &'a OperationContext,
+        receipt: ImageUpdateReceipt,
+        rollback: Option<(QuiescenceProof, RollbackCause)>,
+    ) -> BoxFuture<'a, Result<Confirmed<()>, SandboxStoreError>> {
+        Box::pin(self.commit_reopen_inner(ctx, receipt, rollback))
+    }
+
+    async fn commit_reopen_inner(
         &self,
         ctx: &OperationContext,
         receipt: ImageUpdateReceipt,

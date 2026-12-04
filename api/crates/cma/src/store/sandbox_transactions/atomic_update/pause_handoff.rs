@@ -3,6 +3,7 @@ use super::{conflict, corrupt, signed, ApplyError, MongoSandboxStore};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_controls::atomic_pause_revive::RetainedAgentPublication;
 use crate::store::MongoSandboxCredentialStore;
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{
@@ -158,16 +159,16 @@ impl ImageUpdateReopenCompanions<'_> {
             } else {
                 RetainedAgentPublication::UpdateTarget(attachment, operation_id)
             };
-            store
-                .publish_legacy_retained_agent(
-                    session,
-                    row,
-                    agent,
-                    change,
-                    &self.after.updated_at,
-                    kind,
-                )
-                .await?;
+            publish_legacy_agent(
+                store,
+                session,
+                row,
+                agent,
+                change,
+                &self.after.updated_at,
+                kind,
+            )
+            .await?;
         }
         store
             .clear_retained_reopen_tombstones(
@@ -181,6 +182,21 @@ impl ImageUpdateReopenCompanions<'_> {
             .append_image_update_status(session, self.before, self.after)
             .await
     }
+}
+
+/// Allocate one legacy Agent publication before the companion record polls
+/// it, so that frame does not reserve the publication's construction
+/// temporary. Other legacy publication callers keep their direct await.
+fn publish_legacy_agent<'a>(
+    store: &'a MongoSandboxStore,
+    session: &'a mut ClientSession,
+    row: &'a Document,
+    agent: &'a Agent,
+    change: &'a SandboxLifecycleAgentMutation,
+    at: &'a str,
+    publication: RetainedAgentPublication<'a>,
+) -> BoxFuture<'a, Result<(), ApplyError>> {
+    Box::pin(store.publish_legacy_retained_agent(session, row, agent, change, at, publication))
 }
 
 pub(super) fn attachment_fields(

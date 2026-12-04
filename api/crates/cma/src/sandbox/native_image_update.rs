@@ -86,15 +86,17 @@ impl NativeImageUpdate {
         self.reopen(ctx, boot, ReopenAttempt::UpdateTarget).await
     }
 
-    pub(in crate::sandbox) async fn commit_target(
-        &self,
-        ctx: &OperationContext,
+    pub(in crate::sandbox) fn commit_target<'a>(
+        &'a self,
+        ctx: &'a OperationContext,
         receipt: ImageUpdateReceipt,
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
-        if receipt.attempt != ReopenAttempt::UpdateTarget {
-            return Ok(Confirmed::Superseded);
-        }
-        self.commit_reopen(ctx, receipt, None).await
+    ) -> futures_util::future::BoxFuture<'a, Result<Confirmed<()>, SandboxStoreError>> {
+        Box::pin(async move {
+            if receipt.attempt != ReopenAttempt::UpdateTarget {
+                return Ok(Confirmed::Superseded);
+            }
+            self.commit_reopen(ctx, receipt, None).await
+        })
     }
 
     pub(in crate::sandbox) async fn fence_and_recover(

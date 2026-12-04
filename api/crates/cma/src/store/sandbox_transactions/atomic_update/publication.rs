@@ -16,6 +16,7 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{
@@ -47,6 +48,8 @@ pub(crate) struct ImageUpdateReopenChanges {
     pub(crate) attachments: BTreeMap<AgentId, HostedAttachmentIdentity>,
     pub(crate) tombstones: Vec<RetainedDirectoryTombstone>,
 }
+
+type ReopenVerification = Result<ImageUpdateReopenChanges, SandboxStoreError>;
 
 impl MongoSandboxStore {
     pub(crate) async fn publish_image_update_paused(
@@ -159,13 +162,22 @@ impl MongoSandboxStore {
 
     /// Verify the receipt against the current participant snapshot and commit
     /// the parent, per-slot publications, and exact tombstones together.
-    pub(crate) async fn publish_image_update_reopen(
+    /// The publication is allocated before the caller polls it: boxing inside
+    /// an async caller would still reserve its construction temporary there.
+    pub(crate) fn publish_image_update_reopen<'a>(
+        &'a self,
+        ctx: &'a OperationContext,
+        publication: ImageUpdatePublication<'a>,
+        verify: impl FnOnce(ImageUpdateReopenSnapshot) -> ReopenVerification + Send + 'a,
+    ) -> BoxFuture<'a, Result<Confirmed<()>, SandboxStoreError>> {
+        Box::pin(self.publish_image_update_reopen_inner(ctx, publication, verify))
+    }
+
+    async fn publish_image_update_reopen_inner(
         &self,
         ctx: &OperationContext,
         publication: ImageUpdatePublication<'_>,
-        verify: impl FnOnce(
-            ImageUpdateReopenSnapshot,
-        ) -> Result<ImageUpdateReopenChanges, SandboxStoreError>,
+        verify: impl FnOnce(ImageUpdateReopenSnapshot) -> ReopenVerification + Send,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let phases = self.sandbox_phases("rotating");
         let admitted_at_ms = phases.server_time_ms().await?;
@@ -203,14 +215,30 @@ impl MongoSandboxStore {
         Ok(outcome)
     }
 
-    async fn stage_image_update_reopen(
+    /// Allocate the staged transaction before the publication driver polls it.
+    fn stage_image_update_reopen<'a, 's: 'a>(
+        &'a self,
+        scope: TransactionScope<'s>,
+        ctx: &'a OperationContext,
+        publication: ImageUpdatePublication<'a>,
+        verify: impl FnOnce(ImageUpdateReopenSnapshot) -> ReopenVerification + Send + 'a,
+        admitted_at_ms: i64,
+    ) -> BoxFuture<'a, Result<(Confirmed<()>, Option<SandboxTerminalWrite>), ApplyError>> {
+        Box::pin(self.stage_image_update_reopen_inner(
+            scope,
+            ctx,
+            publication,
+            verify,
+            admitted_at_ms,
+        ))
+    }
+
+    async fn stage_image_update_reopen_inner(
         &self,
         mut scope: TransactionScope<'_>,
         ctx: &OperationContext,
         publication: ImageUpdatePublication<'_>,
-        verify: impl FnOnce(
-            ImageUpdateReopenSnapshot,
-        ) -> Result<ImageUpdateReopenChanges, SandboxStoreError>,
+        verify: impl FnOnce(ImageUpdateReopenSnapshot) -> ReopenVerification + Send,
         admitted_at_ms: i64,
     ) -> Result<(Confirmed<()>, Option<SandboxTerminalWrite>), ApplyError> {
         let phase = if publication.rollback.is_some() {
