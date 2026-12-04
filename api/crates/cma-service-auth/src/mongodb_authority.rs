@@ -31,14 +31,15 @@ impl MongoAuthorityMode {
 /// The one cluster-wide privilege a service credential may hold: reading server
 /// parameters. Account erasure reads `transactionLifetimeLimitSeconds` through
 /// it. It confers no data, write or configuration authority, so only the exact
-/// form is accepted: a `{cluster: true}` resource with exactly one action,
-/// `getParameter`.
+/// form is accepted: a grant of only `resource` and `actions`, a
+/// `{cluster: true}` resource and exactly one action, `getParameter`.
 pub fn is_readonly_get_parameter_privilege(grant: &Document) -> bool {
     let (Ok(resource), Ok(actions)) = (grant.get_document("resource"), grant.get_array("actions"))
     else {
         return false;
     };
-    resource.len() == 1
+    grant.len() == 2
+        && resource.len() == 1
         && matches!(resource.get("cluster"), Some(Bson::Boolean(true)))
         && actions.len() == 1
         && actions[0].as_str() == Some("getParameter")
@@ -171,6 +172,7 @@ mod tests {
             doc! {"resource":{"cluster":true},"actions":["setParameter"]},
             doc! {"resource":{"cluster":true},"actions":["getParameter","setParameter"]},
             doc! {"resource":{"cluster":true},"actions":["getParameter","getParameter"]},
+            doc! {"resource":{"cluster":true},"actions":["getParameter"],"extra":true},
             doc! {"resource":{"cluster":true},"actions":["listDatabases"]},
             doc! {"resource":{"cluster":true},"actions":[]},
             doc! {"resource":{"cluster":true,"db":"cma"},"actions":["getParameter"]},
