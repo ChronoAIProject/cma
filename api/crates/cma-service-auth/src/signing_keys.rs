@@ -54,8 +54,8 @@ pub type FetchFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Vec<u8>, TransportFailure>> + Send + 'a>>;
 
 /// Fetch bytes within the supplied bound and a finite deadline.
-/// The built-in HTTP implementation also
-/// disables redirects and enforces one-second connect and three-second total timeouts.
+/// The built-in HTTP implementation disables redirects and enforces a
+/// one-second connect timeout. Its total timeout defaults to three seconds.
 pub trait Fetcher: Send + Sync + 'static {
     fn fetch<'a>(&'a self, url: &'a str, max_body_bytes: usize) -> FetchFuture<'a>;
 }
@@ -121,9 +121,18 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
         parse: fn(&[u8]) -> Result<K, E>,
         transport_error: fn(TransportFailure) -> E,
     ) -> Result<Self, reqwest::Error> {
+        Self::new_with_timeout(config, parse, transport_error, Duration::from_secs(3))
+    }
+
+    pub fn new_with_timeout(
+        config: Config,
+        parse: fn(&[u8]) -> Result<K, E>,
+        transport_error: fn(TransportFailure) -> E,
+        total_timeout: Duration,
+    ) -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(1))
-            .timeout(Duration::from_secs(3))
+            .timeout(total_timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self::with_fetcher(
