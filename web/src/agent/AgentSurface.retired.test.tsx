@@ -98,7 +98,11 @@ it('chooses the retained host before active hooks and removes mutation/connectio
   }
   expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
   expect(screen.queryByText('Old runtime connection failed')).not.toBeInTheDocument();
-  expect(view.container.querySelector('[data-motion="live"]')).toBeNull();
+  const poster = view.container.querySelector('.retained-agent__header .agent-mascot__poster');
+  expect(poster).toHaveAttribute('src', expect.stringContaining('/rest/poster-'));
+  expect(poster).toHaveAttribute('width', '32');
+  expect(poster?.closest('.agent-mascot__artwork')).toHaveAttribute('aria-hidden', 'true');
+  expect(view.container.querySelector('.agent-mascot__sprite')).toBeNull();
   await act(async () => {});
   expect(connect).not.toHaveBeenCalled();
   expect(suggestionHook).not.toHaveBeenCalled();
@@ -182,7 +186,7 @@ it('does not present an active turn as thinking or rewrite its recorded outcome'
   };
   const view = render(<AgentSurface {...props} controller={agent} />);
   expect(view.container.querySelector('.active-thinking')).toBeNull();
-  expect(view.container.querySelector('[data-motion="live"]')).toBeNull();
+  expect(view.container.querySelector('.agent-mascot__sprite')).toBeNull();
   expect(active.activeRunId).toBe('1');
   expect(active.turnOutcomes).toEqual(conversation.turnOutcomes);
 });

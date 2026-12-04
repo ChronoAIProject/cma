@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { connectionClient, type ConnectionReport } from '../connections/client';
 import { accepted, binding, json, queuedPage } from './transport/controller.fixture';
 import { status } from './transport/queuedReconciliation.fixture';
@@ -12,6 +12,7 @@ import {
 } from './AgentSurface.optimistic.fixture';
 
 optimisticSetup();
+afterEach(() => vi.useRealTimers());
 
 it('does not flash a queue card when discovery finishes before the idle Send receipt', async () => {
   const { h } = await setup();
@@ -21,10 +22,11 @@ it('does not flash a queue card when discovery finishes before the idle Send rec
   await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
   h.listQueued.mockImplementation(async () => json(queuedPage('Immediate local message')));
   const reads = h.listQueued.mock.calls.length;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
   fireEvent(window, new Event('focus'));
-  await waitFor(() => expect(h.listQueued.mock.calls.length).toBeGreaterThan(reads), {
-    timeout: 3000,
-  });
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(h.listQueued.mock.calls.length).toBeGreaterThan(reads);
+  vi.useRealTimers();
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
   await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding));

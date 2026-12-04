@@ -14,7 +14,10 @@ import {
   completedInputReceipt,
 } from './transport/controller.fixture';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const saved = {
   status: 'ready',
@@ -214,17 +217,24 @@ it('shows a saved generated result after a pending read, reopens it, and recover
         ? [event.detail]
         : [],
     );
+  let pending!: (value: unknown) => void;
   const read = vi
     .fn()
-    .mockResolvedValueOnce({ status: 'pending', set: null })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          pending = resolve;
+        }),
+    )
     .mockResolvedValue(saved);
   const initial = await setup(read);
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+  await act(async () => pending({ status: 'pending', set: null }));
   expect(screen.queryByText('Suggested follow-ups')).not.toBeInTheDocument();
-  const button = await screen.findByRole(
-    'button',
-    { name: saved.set.items[0]!.text },
-    { timeout: 3000 },
-  );
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  const button = screen.getByRole('button', { name: saved.set.items[0]!.text });
+  vi.useRealTimers();
   expect(button).toBeEnabled();
   expect(read.mock.calls[0]?.slice(0, 2)).toEqual(['agt_1', saved.set.scope]);
   initial.view.unmount();

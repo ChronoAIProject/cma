@@ -1,7 +1,7 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useState } from 'react';
 import { Button } from '../ui/Button';
-import { CharacterAvatar } from '../character/CharacterAvatar';
+import { AgentMascot } from '../brand/AgentMascot';
 import type { AgentController } from './controller';
 import './AgentStatusPanel.css';
 
@@ -52,7 +52,7 @@ export function PendingRequestPanel({
   return (
     <section className="agent-pending-panel" aria-label="Pending request">
       <span className="agent-pending-panel__icon" aria-hidden="true">
-        <CharacterAvatar pose="thinking" size={48} />
+        <AgentMascot visual={{ action: 'idea', label: 'Pending request' }} size={48} decorative />
       </span>
       <div className="agent-pending-panel__body">
         <div role="alert">
