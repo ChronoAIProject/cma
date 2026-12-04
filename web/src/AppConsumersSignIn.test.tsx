@@ -23,12 +23,13 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-describe.each([false, true])('Consumers sign-in with explicit sign-out %s', (signedOut) => {
+describe.each([false, true])('Landing sign-in with explicit sign-out %s', (signedOut) => {
   it.each([
     ['/', '/agent-manager', 'click', 1440],
     ['/agent-manager', '/agent-manager', 'Enter', 390],
     ['/bots', '/bots', 'click', 1440],
     ['/bots', '/bots', 'Enter', 390],
+    ['/event-gateway', '/event-gateway', 'Enter', 390],
   ] as const)(
     '%s requests return_to=%s using %s at %ipx',
     async (path, returnTo, activation, width) => {

@@ -93,7 +93,7 @@ export function EventGatewayPortal({
       {content}
     </PortalFrame>
   );
-  if (explicitlySignedOut) {
+  if (explicitlySignedOut || state.status === 'anonymous') {
     return (
       <ServiceBody visible={visible}>
         <RouteBoundary route={route} observeArrival={visible}>
@@ -116,13 +116,7 @@ export function EventGatewayPortal({
         <ServiceBody visible={visible && !consumers}>
           <ServicePage
             service="event-gateway"
-            viewer={
-              state.status === 'authenticated'
-                ? `user:${state.user.id}`
-                : state.status === 'anonymous'
-                  ? 'anonymous'
-                  : undefined
-            }
+            viewer={state.status === 'authenticated' ? `user:${state.user.id}` : undefined}
             authority={
               state.status === 'authenticated'
                 ? JSON.stringify([...state.user.capabilities].sort())
@@ -156,39 +150,29 @@ export function EventGatewayPortal({
       ) : null}
       {consumerRoute ? (
         <ServiceBody visible={visible && consumers}>
-          {state.status === 'anonymous' ? (
-            <RouteBoundary route={consumerRoute} observeArrival={visible && consumers}>
-              <SignInLanding
-                destination="Consumers"
-                legalTerms={state.legalTerms}
-                onSignIn={() => signIn(routePath(consumerRoute))}
-              />
-            </RouteBoundary>
-          ) : (
-            <PortalFrame
-              fullWidth
-              route={consumerRoute}
-              onNavigate={onNavigate}
-              navigation={navigation('consumers')}
-              createAction={
-                canManage
-                  ? {
-                      label: 'New consumer',
-                      icon: <IconSparkle16 />,
-                      onCreate: () => onNavigate({ kind: 'bot_new' }),
-                    }
-                  : undefined
-              }
-              sidebarCollapsed={sidebarCollapsed}
-              onSidebarCollapsedChange={onSidebarCollapsedChange}
-            >
-              {consumerRoute.kind === 'bots' && canManage ? (
-                <GatewayWelcome kind="consumer" onCreate={() => onNavigate({ kind: 'bot_new' })} />
-              ) : (
-                <Consumers route={consumerRoute} onNavigate={onNavigate} />
-              )}
-            </PortalFrame>
-          )}
+          <PortalFrame
+            fullWidth
+            route={consumerRoute}
+            onNavigate={onNavigate}
+            navigation={navigation('consumers')}
+            createAction={
+              canManage
+                ? {
+                    label: 'New consumer',
+                    icon: <IconSparkle16 />,
+                    onCreate: () => onNavigate({ kind: 'bot_new' }),
+                  }
+                : undefined
+            }
+            sidebarCollapsed={sidebarCollapsed}
+            onSidebarCollapsedChange={onSidebarCollapsedChange}
+          >
+            {consumerRoute.kind === 'bots' && canManage ? (
+              <GatewayWelcome kind="consumer" onCreate={() => onNavigate({ kind: 'bot_new' })} />
+            ) : (
+              <Consumers route={consumerRoute} onNavigate={onNavigate} />
+            )}
+          </PortalFrame>
         </ServiceBody>
       ) : null}
     </>

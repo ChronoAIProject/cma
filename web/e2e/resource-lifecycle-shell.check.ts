@@ -54,11 +54,8 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('heading', { name: 'Identity sign-in' })).toBeVisible();
     expect(targets).toEqual(['/agent-manager', '/agent-manager', '/agent-manager']);
 
-    await page.route('**/api/event-gateway/auth/session', (route) =>
-      route.fulfill({ status: 401, json: { authenticated: false } }),
-    );
     await page.goto('/event-gateway');
-    const service = page.getByRole('link', { name: 'Sign in with NyxID', exact: true });
+    const service = page.getByRole('button', { name: 'Get Started', exact: true });
     await expect(service).toBeVisible();
     await service.press('Enter');
     await expect(page.getByRole('heading', { name: 'Identity sign-in' })).toBeVisible();
