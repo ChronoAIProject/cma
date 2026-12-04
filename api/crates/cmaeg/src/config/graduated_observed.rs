@@ -127,14 +127,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_telegram_message_events_writes_enabled,
         ),
         (
-            "CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED",
-            config.native_whatsapp_groups_writes_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_GROUPS_ENABLED",
-            config.native_whatsapp_groups_enabled,
-        ),
-        (
             "CMAEG_NATIVE_TELEGRAM_MEDIA_CONTROL_EDITS_ENABLED",
             config.native_telegram_media_control_edits_enabled,
         ),
@@ -151,22 +143,10 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_telegram_media_edits_enabled,
         ),
         (
-            "CMAEG_NATIVE_WHATSAPP_MESSAGE_EVENTS_ENABLED",
-            config.native_whatsapp_message_events_enabled,
-        ),
-        (
             "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
             config.native_whatsapp_forms_enabled,
         ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED",
-            config.native_whatsapp_flow_writes_enabled,
-        ),
         ("CMAEG_NATIVE_TYPING_ENABLED", config.native_typing_enabled),
-        (
-            "CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED",
-            config.native_whatsapp_writes_enabled,
-        ),
         (
             "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
             config.native_media_presentations_enabled,
@@ -184,16 +164,8 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_telegram_albums_enabled,
         ),
         (
-            "CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED",
-            config.native_whatsapp_outbound_media_enabled,
-        ),
-        (
             "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
             config.native_whatsapp_interactions_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_MEDIA_CONTROLS_ENABLED",
-            config.native_whatsapp_media_controls_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
@@ -202,10 +174,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED",
             config.native_telegram_received_reactions_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED",
-            config.native_whatsapp_templates_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
@@ -319,4 +287,86 @@ pub(super) fn check_retired_routing_inputs() {
             std::env::remove_var(key);
         }
     }
+}
+
+const RETIRED_WHATSAPP_SWITCHES: &[&str] = &[
+    "CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_GROUPS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_MEDIA_CONTROLS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_MESSAGE_EVENTS_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED",
+    "CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED",
+];
+
+#[test]
+fn retired_whatsapp_keys_are_absent_from_graduated_lookups() {
+    use crate::effective_config::registry::flags;
+    use std::env::VarError;
+
+    for name in RETIRED_WHATSAPP_SWITCHES {
+        assert!(flags::get(name).is_none(), "{name} still has a descriptor");
+        assert!(prerequisites(name).is_none(), "{name} is still graduated");
+    }
+    for name in names() {
+        assert!(super::flag(name, &mut |key| {
+            assert!(!RETIRED_WHATSAPP_SWITCHES.contains(&key), "read {key}");
+            Err(VarError::NotPresent)
+        })
+        .unwrap());
+    }
+}
+
+#[test]
+fn retired_whatsapp_inputs_are_ignored_during_startup() {
+    let origins = [
+        ("CMAEG_PUBLIC_URL", "https://gateway.example"),
+        ("CMAEG_CMA_BASE_URL", "https://manager.example"),
+        ("CMAEG_NYXID_BASE_URL", "https://identity.example"),
+    ];
+    probe(
+        "retired WhatsApp inputs",
+        &origins,
+        &["CMAEG_MASTER_KEYS", "CMAEG_CMA_SERVICE_TOKEN"],
+        &[],
+        "retired-whatsapp",
+    );
+}
+
+pub(super) fn check_retired_whatsapp_inputs() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+    let check_config = || {
+        let config = crate::Config::from_env().unwrap();
+        assert!(config.native_whatsapp_forms_enabled);
+        assert!(config.native_whatsapp_interactions_enabled);
+        assert!(config.native_whatsapp_media_enabled);
+        assert!(config.native_whatsapp_reactions_enabled);
+        assert!(config.native_whatsapp_structured_replies_enabled);
+        assert!(!crate::config::whatsapp_templates_from_env().unwrap());
+    };
+    check_config();
+    for value in ["true", "false", "", "TRUE", "1", "invalid"]
+        .map(OsStr::new)
+        .into_iter()
+        .chain([OsStr::from_bytes(&[0xff])])
+    {
+        for key in RETIRED_WHATSAPP_SWITCHES {
+            std::env::set_var(key, value);
+            check_config();
+            std::env::remove_var(key);
+        }
+        for key in RETIRED_WHATSAPP_SWITCHES {
+            std::env::set_var(key, value);
+        }
+        check_config();
+        for key in RETIRED_WHATSAPP_SWITCHES {
+            std::env::remove_var(key);
+        }
+    }
+    std::env::set_var("CMAEG_WHATSAPP_TEMPLATES_ENABLED", "true");
+    assert!(crate::config::whatsapp_templates_from_env().unwrap());
+    std::env::set_var("CMAEG_WHATSAPP_TEMPLATES_ENABLED", "invalid");
+    assert!(crate::config::whatsapp_templates_from_env().is_err());
 }

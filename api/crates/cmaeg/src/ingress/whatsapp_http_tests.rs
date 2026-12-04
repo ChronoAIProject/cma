@@ -318,7 +318,6 @@ async fn native_whatsapp_signed_group_ingress_applies_original_participant_and_g
         source["admission"] = json!({"type":"scoped","senders":{"type":"allowlist","ids":[if defect==1 {GROUP} else {"447700900123"}]},"chats":{"type":"allowlist","ids":[if defect==2 {"447700900123"} else {GROUP}]},"groups":if defect==3 {"deny"} else {"all"}});
         Arc::make_mut(&mut setup.channel).definition.sources =
             vec![serde_json::from_value(source).unwrap()];
-        setup.state = setup.state.with_whatsapp_groups(true);
         let app = setup.http();
         let body = envelope(vec![current(group_text("wamid.http-group"))]);
         let response = call(app.clone(), setup.callback(body.clone(), false)).await;

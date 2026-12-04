@@ -33,15 +33,11 @@ async fn native_whatsapp_control_discovery_requires_its_own_gate_and_exact_owner
 async fn native_whatsapp_media_control_discovery_requires_all_private_owner_gates() {
     for named in [false, true] {
         let (mut app, graph) = fixture_for(named).await;
-        for (media, controls, native, consumers, expected) in [
-            (true, true, true, true, true),
-            (false, true, true, true, false),
-            (true, false, true, true, false),
-            (true, true, false, true, false),
-            (true, true, true, false, !named),
+        for (native, consumers, expected) in [
+            (true, true, true),
+            (false, true, false),
+            (true, false, !named),
         ] {
-            app.state.native_whatsapp_outbound_media_enabled = media;
-            app.state.native_whatsapp_media_controls_enabled = controls;
             app.state.native_whatsapp_interactions_enabled = native;
             app.state.consumer_interactions_enabled = consumers;
             app.state.native_telegram_media_controls_enabled = true;
@@ -52,7 +48,7 @@ async fn native_whatsapp_media_control_discovery_requires_all_private_owner_gate
                 .capabilities
                 .native_media
                 .and_then(|native| native.controls);
-            assert_eq!(actual.is_some(), expected && media);
+            assert_eq!(actual.is_some(), expected);
             if let Some(actual) = actual {
                 assert_eq!(
                     serde_json::to_value(actual).unwrap(),
