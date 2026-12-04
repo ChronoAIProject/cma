@@ -1,0 +1,12 @@
+[package]
+name = "cmaeg-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+infer = { workspace = true }

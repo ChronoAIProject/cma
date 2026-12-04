@@ -38,6 +38,7 @@ cmaeg-core = { path = "../cmaeg-core", features = ["openapi"] }
 cmaeg-engine = { path = "../cmaeg-engine", features = ["openapi"] }
 cmaeg-execution = { path = "../cmaeg-execution" }
 cmaeg-http = { path = "../cmaeg-http" }
+cmaeg-media = { path = "../cmaeg-media" }
 cmaeg-telegram = { path = "../cmaeg-telegram" }
 axum = { workspace = true }
 dashmap = { workspace = true }
@@ -91,6 +92,7 @@ libc = { workspace = true }
 seccompiler = { workspace = true }
 
 [dev-dependencies]
+cmaeg-media = { path = "../cmaeg-media", features = ["test-support"] }
 # Exercise the public router with its real authentication extractors.
 tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }

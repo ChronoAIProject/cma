@@ -665,6 +665,7 @@ dependencies = [
  "cmaeg-engine",
  "cmaeg-execution",
  "cmaeg-http",
+ "cmaeg-media",
  "cmaeg-telegram",
  "dashmap",
  "futures-util",
@@ -766,6 +767,13 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cmaeg-media"
+version = "0.1.0"
+dependencies = [
+ "infer",
 ]
 
 [[package]]
