@@ -187,6 +187,9 @@ class Model:
                             alias = alias.removesuffix("?")
                             if not weak:
                                 live.add(alias)
+                                if (alias in manifest.features or alias in manifest.implicit) and any(
+                                        e.alias == alias and e.optional for e in manifest.dependencies):
+                                    enabled.add(alias)
                             if alias in live:
                                 requests.setdefault(alias, set()).add(child_feature)
                         else:
@@ -240,4 +243,3 @@ class Closure:
                 if hop.destination not in seen:
                     seen.add(hop.destination)
                     queue.append((hop.destination, path + (hop.destination,), hops + (hop,)))
-

@@ -57,6 +57,20 @@ utoipa = { workspace = true, optional = true }
     def model(self):
         return dag.Model(self.workspace, self.lock, self.documents)
 
+    def forwarding_core(self, token="bridge/marker"):
+        self.package("synthetic-bridge")
+        self.package("meteroid-utoipa")
+        return self.local("cmaeg-core", f'''
+[features]
+default = []
+openapi = ["dep:utoipa"]
+bridge = ["dep:bridge", "openapi"]
+export = ["{token}"]
+[dependencies]
+bridge = {{ package = "synthetic-bridge", version = "1", optional = true }}
+utoipa = {{ package = "meteroid-utoipa", version = "1", optional = true }}
+''', ["synthetic-bridge", "meteroid-utoipa"])
+
     def check(self, **kwargs):
         return dag.check_documents(self.workspace, self.lock, self.documents, **kwargs)
 

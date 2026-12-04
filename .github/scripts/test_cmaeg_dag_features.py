@@ -81,6 +81,20 @@ class LeafPolicyTests(Assertions):
         self.assertEqual(len(diagnostic.path), 5)
         self.assertIn("potential locked path", diagnostic.message)
 
+    def test_transitive_strong_forwarding_activates_core_schema(self):
+        world = World()
+        world.forwarding_core()
+        world.local("cmaeg-tools", '''
+[dependencies]
+cmaeg-core = { path = "../cmaeg-core", features = ["export"], default-features = false }
+''', ["cmaeg-core"])
+        report = self.assertCode(world, "LEAF_PURITY", "meteroid-utoipa")
+        diagnostic = next(d for d in report.diagnostics if d.code == "LEAF_PURITY")
+        self.assertEqual(diagnostic.root, "cmaeg-tools")
+        self.assertEqual(tuple(p.split()[0] for p in diagnostic.path),
+                         ("cmaeg-tools", "cmaeg-core", "meteroid-utoipa"))
+        self.assertIn("parent-features=bridge,export,openapi", diagnostic.evidence[-1])
+
     def test_external_default_features_false_does_not_prune_lock_edges(self):
         world = World()
         world.local("cmaeg-storage", '[dependencies]\ndriver = { version = "1", default-features = false }', ["driver"])
@@ -267,6 +281,75 @@ export = ["domain/openapi"]
 domain = { package = "cmaeg-core", path = "../cmaeg-core", optional = true }
 ''', ["cmaeg-core"])
         self.assertCode(world, "LEAF_PURITY")
+
+    def test_strong_forwarding_activates_same_named_parent_feature(self):
+        world = World()
+        world.forwarding_core()
+        model = world.model()
+        core = model.members["cmaeg-core"]
+        closure = model.closure(core, ("export",))
+        self.assertEqual(closure.features[core], {"default", "export", "bridge", "openapi"})
+        self.assertEqual({p.name for p in closure.reached},
+                         {"cmaeg-core", "synthetic-bridge", "meteroid-utoipa"})
+        bridge = next(hop for hop in closure.adjacency[core]
+                      if hop.dependency.alias == "bridge")
+        self.assertIn("requests=default,marker;", bridge.detail)
+        self.assertPass(world)
+
+    def test_weak_and_dep_forwarding_do_not_activate_same_named_parent_feature(self):
+        for token, requested, live, marker in (
+            ("bridge?/marker", ("export",), False, False),
+            ("dep:bridge", ("export",), True, False),
+            ("bridge?/marker", ("export", "enable"), True, True),
+        ):
+            with self.subTest(token=token, requested=requested):
+                world = World()
+                document = world.forwarding_core(token)
+                document["features"]["enable"] = ["dep:bridge"]
+                model = world.model()
+                core = model.members["cmaeg-core"]
+                closure = model.closure(core, requested)
+                self.assertEqual(closure.features[core], {"default", *requested})
+                reached = {p.name for p in closure.reached}
+                self.assertNotIn("meteroid-utoipa", reached)
+                self.assertEqual("synthetic-bridge" in reached, live)
+                if live:
+                    bridge = next(hop for hop in closure.adjacency[core]
+                                  if hop.dependency.alias == "bridge")
+                    self.assertIn("requests=default,marker;" if marker else "requests=default;",
+                                  bridge.detail)
+                self.assertPass(world)
+
+    def test_strong_forwarding_respects_implicit_feature_suppression(self):
+        for suppressed in (False, True):
+            with self.subTest(suppressed=suppressed):
+                world = World()
+                document = world.forwarding_core()
+                del document["features"]["bridge"]
+                if suppressed:
+                    document["features"]["enable"] = ["dep:bridge"]
+                model = world.model()
+                core = model.members["cmaeg-core"]
+                closure = model.closure(core, ("export",))
+                expected = {"default", "export"} if suppressed else {"default", "export", "bridge"}
+                self.assertEqual(closure.features[core], expected)
+                self.assertEqual({p.name for p in closure.reached},
+                                 {"cmaeg-core", "synthetic-bridge"})
+
+    def test_nonoptional_forwarding_leaves_same_named_parent_feature_inactive(self):
+        world = World()
+        document = world.forwarding_core()
+        document["dependencies"]["bridge"]["optional"] = False
+        document["features"]["bridge"] = ["openapi"]
+        model = world.model()
+        core = model.members["cmaeg-core"]
+        closure = model.closure(core, ("export",))
+        self.assertEqual(closure.features[core], {"default", "export"})
+        self.assertEqual({p.name for p in closure.reached}, {"cmaeg-core", "synthetic-bridge"})
+        bridge = next(hop for hop in closure.adjacency[core]
+                      if hop.dependency.alias == "bridge")
+        self.assertIn("requests=default,marker;", bridge.detail)
+        self.assertPass(world)
 
     def test_sibling_paths_unify_features_within_one_root(self):
         world = World()

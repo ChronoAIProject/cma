@@ -139,4 +139,3 @@ LEAVES = frozenset(POLICY["leaf_crates"])
 SCHEMA_PREFIXES = tuple(POLICY["schema_prefixes"])
 GATED = frozenset(POLICY["gated_schema_crates"])
 SECTIONS = tuple(POLICY["dependency_sections"])
-

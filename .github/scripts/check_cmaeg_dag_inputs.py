@@ -183,4 +183,3 @@ def validate_external_source(spec: dict, destination: PackageId):
             raise InputError("git URL or selector mismatch")
     elif not destination.source.startswith("registry+"):
         raise InputError("version-only dependency requires a registry lock source")
-

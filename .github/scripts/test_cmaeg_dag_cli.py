@@ -59,6 +59,32 @@ class CliTests(unittest.TestCase):
                 self.assertNotIn("Traceback", errors.getvalue())
                 self.assertEqual(json.loads(output.getvalue())["status"], "input-error" if malformed else "violation")
 
+    def test_cli_transitive_forwarding_schema_purity(self):
+        for token, expected in (("bridge/marker", 1), ("bridge?/marker", 0), ("dep:bridge", 0)):
+            with self.subTest(token=token):
+                world = World()
+                world.forwarding_core(token)
+                world.local("cmaeg-tools", '''
+[dependencies]
+cmaeg-core = { path = "../cmaeg-core", features = ["export"], default-features = false }
+''', ["cmaeg-core"])
+                world.write(self.root)
+                result = subprocess.run(
+                    [sys.executable, "-B", str(HERE / "check_cmaeg_dag.py"), str(self.root), "--json"],
+                    text=True, capture_output=True, env={**os.environ, "PATH": ""})
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "violation" if expected else "pass")
+                if expected:
+                    self.assertEqual(len(report["diagnostics"]), 1, report)
+                    diagnostic = report["diagnostics"][0]
+                    self.assertEqual(diagnostic["code"], "LEAF_PURITY")
+                    self.assertEqual(diagnostic["root"], "cmaeg-tools")
+                    self.assertEqual([p.split()[0] for p in diagnostic["path"]],
+                                     ["cmaeg-tools", "cmaeg-core", "meteroid-utoipa"])
+                else:
+                    self.assertEqual(report["diagnostics"], [])
+
     def test_cli_human_output_and_require_all_leaves(self):
         with tempfile.TemporaryDirectory(prefix=".dag-test-") as directory:
             root = self.fixture(directory)
@@ -164,4 +190,3 @@ exclude = ["crates/cmaeg-unknown"]
             self.assertEqual(dag.main([str(self.root)]), 2)
         self.assertIn("CMAEG DAG input error:", errors.getvalue())
         self.assertNotIn("Traceback", errors.getvalue())
-
