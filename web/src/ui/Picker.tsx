@@ -38,6 +38,7 @@ export interface PickerOption<Value extends string> {
 
 interface PickerProps<Value extends string> {
   readonly searchable?: boolean;
+  readonly wrapOptionLabels?: boolean;
   readonly anchorRef?: Ref<HTMLButtonElement>;
   /** Names the control for a screen reader, and never drawn by it. */
   readonly label: string;
@@ -79,6 +80,7 @@ export function Picker<Value extends string>({
   placement,
   size,
   searchable,
+  wrapOptionLabels,
   anchorRef,
 }: PickerProps<Value>) {
   const ownerExiting = usePresenceExiting();
@@ -97,6 +99,7 @@ export function Picker<Value extends string>({
   const choices = (
     <ListBox
       className="picker__list"
+      data-wrap-labels={wrapOptionLabels || undefined}
       autoFocus={searchable ? false : undefined}
       shouldFocusWrap
       items={options}
