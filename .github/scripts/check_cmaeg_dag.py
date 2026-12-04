@@ -1,285 +1,199 @@
 #!/usr/bin/env python3
-"""Check CMAEG's declared Cargo dependency graph without Cargo or network access."""
+"""Offline manifest/lock policy analysis using Python 3.12 stdlib; never invokes Cargo."""
+
+from __future__ import annotations
 
 import argparse
-from glob import has_magic
+from dataclasses import asdict, dataclass, field
+import json
 from pathlib import Path
 import sys
 import tomllib
 
+from check_cmaeg_dag_inputs import InputError, canonical_name, is_cmaeg
+from check_cmaeg_dag_model import Closure, Model
+from check_cmaeg_dag_policy import ALLOW, GATED, LEAVES, POLICY, SCHEMA_PREFIXES, SECTIONS
+
 
 REPO = Path(__file__).resolve().parents[2]
-FOUNDATION = {"cmaeg-core", "cmaeg-engine", "cmaeg-storage"}
-CHAT_PLATFORMS = {"cmaeg-discord", "cmaeg-whatsapp", "cmaeg-lark", "cmaeg-telegram"}
-ALLOW = {
-    "cmaeg-core": set(),  # T0
-    "cmaeg-engine": {  # T1a
-        "cmaeg-core", "cma-resource-execution-protocol",
-    },
-    "cmaeg-storage": {  # T1b
-        "cmaeg-core", "cmaeg-engine", "cma-service-auth",
-        "cma-service-migrations", "cma-resource-execution-protocol",
-    },
-    "cmaeg-media": FOUNDATION,  # T2
-    "cmaeg-providers": FOUNDATION,
-    "cmaeg-console": FOUNDATION,
-    "cmaeg-github": FOUNDATION,
-    **{name: FOUNDATION | {"cmaeg-media"} for name in CHAT_PLATFORMS},
-    "cmaeg-delivery": FOUNDATION | CHAT_PLATFORMS | {"cmaeg-media"},  # T3
-    "cmaeg-tools": FOUNDATION | CHAT_PLATFORMS | {
-        "cmaeg-media", "cmaeg-providers", "cmaeg-delivery",
-    },
-    "cmaeg-execution": FOUNDATION | {
-        "cmaeg-media", "cmaeg-providers", "cmaeg-delivery",
-    },
-    "cmaeg-ingress": FOUNDATION | CHAT_PLATFORMS | {  # T4a
-        "cmaeg-github", "cmaeg-delivery", "cmaeg-execution",
-    },
-}
-ALLOW["cmaeg-http"] = set(ALLOW)  # T4b: all registered lower service crates.
-ALLOW["cmaeg"] = set(ALLOW) | {  # T5: composition and shared technical libraries.
-    "cma-service-auth", "cma-service-migrations", "cma-resource-execution-protocol",
-    "cma-effective-config", "cma-runtime-policy", "cma-allocator-qualification",
-}
-FORBIDDEN = {
-    "cmaeg-core": {"axum", "mongodb", "reqwest"},
-    "cmaeg-engine": {"axum", "mongodb", "reqwest", "tokio-tungstenite", "seccompiler"},
-    "cmaeg-storage": {"axum", "reqwest"},
-    "cmaeg-github": {"axum"},
-    "cmaeg-execution": {"axum"},
-    "cmaeg-console": {"utoipa", "meteroid-utoipa", "utoipa-axum", "meteroid-utoipa-axum"},
-}
-FORBIDDEN_PREFIXES = {
-    "cmaeg-core": ("utoipa", "meteroid-utoipa-"),
-    "cmaeg-storage": ("utoipa", "meteroid-utoipa"),
-}
-# Cargo also accepts these legacy spellings; they must not bypass the gate.
-DEPENDENCY_SECTIONS = (
-    "dependencies", "build-dependencies", "dev-dependencies",
-    "build_dependencies", "dev_dependencies",
-)
 
 
-def canonical_name(name):
-    return name.lower().replace("_", "-")
+@dataclass(frozen=True, order=True)
+class Diagnostic:
+    code: str
+    root: str
+    message: str
+    path: tuple[str, ...] = ()
+    evidence: tuple[str, ...] = ()
 
 
-def is_cmaeg(name):
-    canonical = canonical_name(name)
-    return canonical == "cmaeg" or canonical.startswith("cmaeg-")
+@dataclass
+class Report:
+    members: tuple[str, ...]
+    checked_leaves: tuple[str, ...]
+    missing_leaves: tuple[str, ...]
+    diagnostics: list[Diagnostic] = field(default_factory=list)
+
+    @property
+    def ok(self):
+        return not self.diagnostics
 
 
-def read_manifest(path):
-    with path.open("rb") as source:
-        return tomllib.load(source)
+def check_structure(model: Model) -> list[Diagnostic]:
+    errors = []
+    graph = {p: set() for p in model.local}
+    for package, manifest in model.local.items():
+        if is_cmaeg(package.name) and package.name not in ALLOW:
+            errors.append(Diagnostic("UNREGISTERED", package.name, "unregistered CMAEG crate"))
+        for edge in manifest.dependencies:
+            target = edge.destination
+            if is_cmaeg(target.name) and (target.name not in ALLOW or target not in model.local):
+                errors.append(Diagnostic("MEMBERSHIP", package.name, f"{target.name}: unregistered or nonmember CMAEG dependency"))
+            if target in model.local and not edge.self_dev:
+                graph[package].add(target)
+                if is_cmaeg(package.name) and target.name not in ALLOW.get(package.name, ()):
+                    errors.append(Diagnostic("TIER", package.name,
+                                             f"[{edge.scope}] {edge.alias}: dependency is not allowed by the tier rule",
+                                             (package.name, target.name)))
+    visited, active, stack = set(), set(), []
 
+    def visit(package):
+        if package in active:
+            cycle = tuple(p.name for p in stack[stack.index(package):] + [package])
+            errors.append(Diagnostic("CYCLE", package.name, "dependency cycle: " + " -> ".join(cycle), cycle))
+        elif package not in visited:
+            active.add(package)
+            stack.append(package)
+            for destination in sorted(graph[package]):
+                visit(destination)
+            stack.pop()
+            active.remove(package)
+            visited.add(package)
 
-def table(document, key, context):
-    value = document.get(key, {})
-    if not isinstance(value, dict):
-        raise ValueError(f"{context}: {key} must be a table")
-    return value
-
-
-def package_name(document, path):
-    name = table(document, "package", path).get("name")
-    if not isinstance(name, str) or not name:
-        raise ValueError(f"{path}: missing package.name")
-    return canonical_name(name)
-
-
-def workspace_paths(workspace, key):
-    paths = workspace.get(key, [])
-    if not isinstance(paths, list) or any(not isinstance(p, str) for p in paths):
-        raise ValueError(f"workspace.{key} must be an array of paths")
-    return paths
-
-
-def is_excluded(manifest, excluded_dirs):
-    return any(manifest.parent.is_relative_to(directory) for directory in excluded_dirs)
-
-
-def member_paths(api, workspace, excluded_dirs):
-    paths = set()
-    for pattern in workspace_paths(workspace, "members"):
-        matches = [path.resolve() / "Cargo.toml" for path in api.glob(pattern)]
-        if not matches:
-            raise ValueError(f"workspace member does not exist: {pattern}")
-        # Explicit members override exclusions; only glob matches are filtered.
-        paths.update(path for path in matches
-                     if not has_magic(pattern) or not is_excluded(path, excluded_dirs))
-    return paths
-
-
-def dependency_tables(document, context):
-    scopes = [("", document)]
-    for target, config in table(document, "target", context).items():
-        if not isinstance(config, dict):
-            raise ValueError(f"{context}: target.{target} must be a table")
-        scopes.append((f"target.{target}.", config))
-    for prefix, config in scopes:
-        for section in DEPENDENCY_SECTIONS:
-            for alias, spec in table(config, section, context).items():
-                yield f"{prefix}{section}", alias, spec
-
-
-def resolve_dependency(alias, spec, inherited, manifest, api, documents):
-    base = manifest.parent
-    if isinstance(spec, dict) and "workspace" in spec:
-        key = canonical_name(alias)
-        if spec["workspace"] is not True or key not in inherited:
-            raise ValueError(f"{manifest}: unresolved workspace dependency {alias}")
-        if set(spec) - {"workspace", "features", "optional", "default-features"}:
-            raise ValueError(f"{manifest}: {alias} overrides an inherited dependency source")
-        spec = inherited[key]
-        base = api
-    if isinstance(spec, str):
-        return canonical_name(alias), None
-    if not isinstance(spec, dict) or "workspace" in spec:
-        raise ValueError(f"{manifest}: invalid dependency {alias}")
-    name = spec.get("package", alias)
-    if not isinstance(name, str) or not name:
-        raise ValueError(f"{manifest}: invalid package name for {alias}")
-    name = canonical_name(name)
-    path = None
-    if "path" in spec:
-        if not isinstance(spec["path"], str):
-            raise ValueError(f"{manifest}: invalid path for {alias}")
-        path = (base / spec["path"]).resolve() / "Cargo.toml"
-        if path not in documents:
-            documents[path] = read_manifest(path)
-        actual = package_name(documents[path], path)
-        if actual != name:
-            raise ValueError(f"{manifest}: dependency {alias} names {name}, path contains {actual}")
-    return name, path
-
-
-def discover_members(api, workspace, document, inherited, documents):
-    excluded_dirs = {(api / path).resolve() for path in workspace_paths(workspace, "exclude")}
-    paths = member_paths(api, workspace, excluded_dirs)
-    if "package" in document:
-        paths.add(api / "Cargo.toml")
-    members = {}
-    for path in sorted(paths):
-        if path not in documents:
-            documents[path] = read_manifest(path)
-        name = package_name(documents[path], path)
-        if name in members:
-            raise ValueError(f"duplicate workspace package: {name}")
-        members[name] = path
-    pending = list(members.values())
-    for manifest in pending:
-        if manifest != api / "Cargo.toml" and "workspace" in documents[manifest]:
-            raise ValueError(f"multiple workspace roots: {api / 'Cargo.toml'} and {manifest}")
-        for _, alias, spec in dependency_tables(documents[manifest], manifest):
-            name, local = resolve_dependency(alias, spec, inherited, manifest, api, documents)
-            if (local is None or local in paths or not local.is_relative_to(api)
-                    or is_excluded(local, excluded_dirs)):
-                continue
-            if name in members:
-                raise ValueError(f"{manifest}: {alias} does not point to workspace member {name}")
-            members[name] = local
-            paths.add(local)
-            pending.append(local)
-    return members
-
-
-def find_cycles(graph, roots):
-    """Include shared-library paths reachable from CMAEG, including dev edges."""
-    visited, active, stack, errors = set(), set(), [], []
-
-    def visit(name):
-        if name in active:
-            cycle = stack[stack.index(name):] + [name]
-            errors.append("dependency cycle: " + " -> ".join(cycle))
-            return
-        if name in visited:
-            return
-        active.add(name)
-        stack.append(name)
-        for dependency in sorted(graph[name]):
-            visit(dependency)
-        stack.pop()
-        active.remove(name)
-        visited.add(name)
-
-    for name in sorted(roots):
-        visit(name)
+    for root in sorted(p for p in model.local if is_cmaeg(p.name)):
+        visit(root)
     return errors
 
 
-def check_repository(root):
+def violations(closure: Closure, predicate, code: str, *, legacy_schema=None) -> list[Diagnostic]:
+    errors = []
+    for package, path, hops in closure.witnesses(ignore_dependency=legacy_schema):
+        if package != closure.root and predicate(package.name):
+            potential = any(h.certainty == "lock-potential" for h in hops)
+            errors.append(Diagnostic(code, closure.root.name,
+                                     ("potential locked path to " if potential else "active manifest path to ") + package.name,
+                                     tuple(p.label() for p in path), tuple(h.detail for h in hops)))
+    return errors
+
+
+def legacy_schema_edge(model, edge):
+    """Retain existing schema declarations in featureless core/engine manifests."""
+    return (edge.owner.name in GATED and not model.local[edge.owner].features
+            and not edge.optional and edge.destination.name.startswith(SCHEMA_PREFIXES)
+            and not edge.destination.name.startswith(
+                tuple(POLICY["legacy_schema_prefixes"].get(edge.owner.name, ()))))
+
+
+def check_documents(workspace: dict, lock: dict, documents: dict[str, dict],
+                    *, require_all_leaves=False, api=None) -> Report:
+    model = Model(workspace, lock, documents, api=api)
+    names = set(model.members)
+    report = Report(tuple(sorted(n for n in names if is_cmaeg(n))),
+                    tuple(sorted(names & LEAVES)), tuple(sorted(LEAVES - names)), check_structure(model))
+    if require_all_leaves and report.missing_leaves:
+        report.diagnostics.append(Diagnostic("MISSING_LEAVES", "workspace", ", ".join(report.missing_leaves)))
+    for name in report.members:
+        identity = model.members[name]
+        manifest = model.local[identity]
+        if name not in LEAVES | GATED and not POLICY["unconditional_forbidden"].get(name):
+            continue
+        selectable = set(manifest.features) | manifest.implicit
+        closure = model.closure(identity, selectable, force_optional=True)
+        exact = set(POLICY["unconditional_forbidden"].get(name, ()))
+        if name in LEAVES:
+            exact.update(set(POLICY["leaf_forbidden_exact"])
+                         - set(POLICY["leaf_forbidden_exceptions"].get(name, ())))
+        report.diagnostics.extend(violations(closure,
+            lambda n: n in exact or (name in LEAVES and (
+                n.startswith(SCHEMA_PREFIXES) or (is_cmaeg(n) and n not in ALLOW[name]))),
+            "LEAF_PURITY" if name in LEAVES else "FORBIDDEN"))
+        if name not in GATED:
+            continue
+        legacy = not manifest.features and not any(
+                e.optional and e.destination.name.startswith(SCHEMA_PREFIXES)
+                for e in manifest.dependencies)
+        allowed_schema = (lambda edge: legacy_schema_edge(model, edge)) if legacy else None
+        if legacy:
+            for edge in manifest.dependencies:
+                if edge.destination.name.startswith(tuple(POLICY["legacy_schema_prefixes"].get(name, ()))):
+                    report.diagnostics.append(Diagnostic("FORBIDDEN", name,
+                        f"[{edge.scope}] {edge.alias}: forbidden third-party dependency",
+                        (name, edge.destination.name)))
+        gate = POLICY["schema_gate"]
+        gate_closure = model.closure(identity, (gate,)) if gate in manifest.features else None
+        for edge in manifest.dependencies:
+            if edge.destination.name.startswith(SCHEMA_PREFIXES):
+                if legacy:
+                    continue  # The reviewed direct bans were checked above.
+                gate_enables = (gate_closure is not None and any(
+                    h.dependency == edge for h in gate_closure.adjacency.get(identity, ())))
+                if not edge.optional or edge.section != "dependencies" or not gate_enables:
+                    report.diagnostics.append(Diagnostic("SCHEMA_DECLARATION", name,
+                        f"[{edge.scope}] {edge.alias}: schema dependency must be optional and enabled by openapi in normal dependencies"))
+        report.diagnostics.extend(violations(model.closure(identity),
+                                            lambda n: n.startswith(SCHEMA_PREFIXES), "SCHEMA_DEFAULT",
+                                            legacy_schema=allowed_schema))
+        # Union all entrypoints that do not themselves imply the designated gate.
+        # This also catches two-feature weak-forwarding combinations.
+        nongated = {f for f in selectable
+                    if gate not in model.closure(identity, (f,)).features[identity]}
+        report.diagnostics.extend(violations(model.closure(identity, nongated),
+                                            lambda n: n.startswith(SCHEMA_PREFIXES), "SCHEMA_GATE",
+                                            legacy_schema=allowed_schema))
+    report.diagnostics = sorted(set(report.diagnostics))
+    return report
+
+
+def read_toml(path: Path) -> dict:
+    with path.open("rb") as stream:
+        return tomllib.load(stream)
+
+
+def check_repository(root: Path, *, require_all_leaves=False) -> Report:
     api = (Path(root) / "api").resolve()
-    root_manifest = api / "Cargo.toml"
-    document = read_manifest(root_manifest)
-    workspace = table(document, "workspace", root_manifest)
-    inherited = {}
-    for alias, spec in table(workspace, "dependencies", root_manifest).items():
-        key = canonical_name(alias)
-        if key in inherited:
-            raise ValueError(f"{root_manifest}: duplicate workspace dependency: {alias}")
-        inherited[key] = spec
-    documents = {root_manifest: document}
-    members = discover_members(api, workspace, document, inherited, documents)
-    gateway = {name for name in members if is_cmaeg(name)}
-    if not gateway:
-        raise ValueError("workspace has no CMAEG members")
-    errors = [f"{name}: unregistered CMAEG crate; register its allowlist before use"
-              for name in sorted(gateway - ALLOW.keys())]
-    graph = {name: set() for name in members}
-    for name, manifest in members.items():
-        for section, alias, spec in dependency_tables(documents[manifest], manifest):
-            dependency, local = resolve_dependency(
-                alias, spec, inherited, manifest, api, documents,
-            )
-            self_dev_dependency = (
-                section == "dev-dependencies"
-                and dependency == name
-                and isinstance(spec, dict)
-                and spec.get("path") == "."
-                and local == manifest
-            )
-            if dependency in members:
-                if local is not None and local != members[dependency]:
-                    raise ValueError(f"{manifest}: {alias} does not point to workspace member {dependency}")
-                if not self_dev_dependency:
-                    graph[name].add(dependency)
-            context = f"{manifest.relative_to(api)} [{section}] {name} -> {dependency}"
-            if alias != dependency:
-                context += f" (alias {alias})"
-            if is_cmaeg(dependency) and dependency not in ALLOW:
-                errors.append(f"{context}: unregistered CMAEG crate")
-            elif is_cmaeg(dependency) and dependency not in members:
-                errors.append(f"{context}: CMAEG dependency must be a workspace member")
-            if name not in gateway:
-                continue
-            if local is not None and dependency not in members and not is_cmaeg(dependency):
-                errors.append(f"{context}: local dependency must be a workspace member")
-            # Other dev/test-support and optional edges obey the downward allowlist.
-            internal = dependency in members or local is not None or is_cmaeg(dependency)
-            if internal and not self_dev_dependency and dependency not in ALLOW.get(name, set()):
-                errors.append(f"{context}: dependency is not allowed by the tier rule")
-            if (dependency in FORBIDDEN.get(name, set())
-                    or dependency.startswith(FORBIDDEN_PREFIXES.get(name, ()))):
-                errors.append(f"{context}: forbidden third-party dependency")
-    errors.extend(find_cycles(graph, gateway))
-    return sorted(gateway), errors
+    document = read_toml(api / "Cargo.toml")
+    return check_documents(document, read_toml(api / "Cargo.lock"), {},
+                           require_all_leaves=require_all_leaves, api=api)
 
 
-def main():
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", nargs="?", type=Path, default=REPO)
-    args = parser.parse_args()
+    parser.add_argument("--require-all-leaves", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
     try:
-        members, errors = check_repository(args.root)
-    except (OSError, ValueError) as error:
-        members, errors = [], [str(error)]
-    if errors:
-        for error in errors:
-            print(f"CMAEG DAG error: {error}", file=sys.stderr)
-        return 1
-    print(f"CMAEG DAG check passed: {len(members)} crates ({', '.join(members)}).")
-    return 0
+        report = check_repository(args.root, require_all_leaves=args.require_all_leaves)
+    except (OSError, ValueError, RecursionError) as error:
+        if args.json:
+            print(json.dumps({"status": "input-error", "error": str(error)}, sort_keys=True))
+        else:
+            print(f"CMAEG DAG input error: {error}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps({"status": "pass" if report.ok else "violation", **asdict(report)}, indent=2, sort_keys=True))
+    else:
+        for diagnostic in report.diagnostics:
+            print(f"CMAEG DAG {diagnostic.code}: {diagnostic.root}: {diagnostic.message}", file=sys.stderr)
+            if diagnostic.path:
+                print("  " + " -> ".join(diagnostic.path), file=sys.stderr)
+            for evidence in diagnostic.evidence:
+                print("    " + evidence, file=sys.stderr)
+        print(f"Checked {len(report.members)} CMAEG crates and "
+              f"{len(report.checked_leaves)}/{len(LEAVES)} strict leaves.")
+        if report.missing_leaves:
+            print("Absent leaves: " + ", ".join(report.missing_leaves))
+    return 0 if report.ok else 1
 
 
 if __name__ == "__main__":
