@@ -122,6 +122,10 @@
 .channel-inspector__test > .button {
   margin-block: 12px;
 }
+.channel-outbound-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .channel-inspector__checks {
   list-style: none;
   padding: 0;
