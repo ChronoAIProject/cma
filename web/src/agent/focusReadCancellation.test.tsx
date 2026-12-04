@@ -151,8 +151,9 @@ it('does not fail a skill catalog read while focus verifies the session', async 
   expect(view.result.current.failure).toBeUndefined();
   expect(source.searchSkills).toHaveBeenCalledTimes(1);
   await act(async () => auth.pending.resolve(signedIn));
-  await waitFor(() => expect(source.searchSkills).toHaveBeenCalledTimes(2));
-  expect(view.result.current.phase).toBe('ready');
+  await waitFor(() => expect(view.result.current.phase).toBe('ready'));
+  expect(source.searchSkills).toHaveBeenCalledTimes(2);
+  expect(view.result.current.entries).toEqual(page.items);
 });
 
 it.each([false, true])(
