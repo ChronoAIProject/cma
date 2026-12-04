@@ -1,7 +1,9 @@
 //! Create Phase C reservations of a staged prepared Create, observed on a
 //! dedicated client: an attempt without the operation's custody starts no
-//! transaction and classifies by reads alone, and an attempt whose
-//! reservation is replaced before its start never starts its transaction.
+//! transaction and classifies by reads alone, an attempt whose reservation
+//! is replaced or whose custody lapses or moves before its start never
+//! starts its transaction, and a same-process observer never ends a session
+//! whose reservation reply is outstanding.
 use super::PUBLICATION_SESSION;
 use crate::sandbox::prepared_create_replay_test_support::ExecutedCreate;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
@@ -15,24 +17,35 @@ use mongodb::options::{ClientOptions, WriteConcern};
 use mongodb::Collection;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
+use tokio::sync::oneshot;
 
-/// Another attempt's record, planted through the fixture's own client on
-/// its Sandbox in the next reservation-to-start interval there.
+/// A change set through the fixture's own client on its Sandbox in the next
+/// reservation-to-start interval there.
 type Replacement = (Collection<Document>, Document);
 static REPLACEMENTS: LazyLock<Mutex<HashMap<String, Replacement>>> = LazyLock::new(Mutex::default);
 
 pub(super) async fn interval(ctx: &OperationContext) {
     let planted = REPLACEMENTS.lock().unwrap().remove(ctx.sandbox_id.as_str());
-    if let Some((sandboxes, record)) = planted {
+    if let Some((sandboxes, change)) = planted {
         let replaced = sandboxes
-            .update_one(
-                doc! {"_id": ctx.sandbox_id.as_str()},
-                doc! {"$set": {PUBLICATION_SESSION: record}},
-            )
+            .update_one(doc! {"_id": ctx.sandbox_id.as_str()}, doc! {"$set": change})
             .write_concern(WriteConcern::majority())
             .await
             .unwrap();
         assert_eq!(replaced.modified_count, 1);
+    }
+}
+
+/// Holds the next reservation on a Sandbox after its write is applied and
+/// before the writer handles the reply: it signals, then waits for release.
+type Pause = (oneshot::Sender<()>, oneshot::Receiver<()>);
+static PAUSES: LazyLock<Mutex<HashMap<String, Pause>>> = LazyLock::new(Mutex::default);
+
+pub(super) async fn reserved(ctx: &OperationContext) {
+    let pause = PAUSES.lock().unwrap().remove(ctx.sandbox_id.as_str());
+    if let Some((reached, release)) = pause {
+        reached.send(()).unwrap();
+        release.await.unwrap();
     }
 }
 
@@ -231,13 +244,16 @@ async fn a_reservation_replaced_before_its_start_never_starts_a_transaction() {
         doc! {"id": "replacing-attempt"},
         "replacing-member",
     );
-    let planted = (sandboxes.clone(), replacement.clone());
+    let planted = (
+        sandboxes.clone(),
+        doc! {PUBLICATION_SESSION: replacement.clone()},
+    );
     REPLACEMENTS.lock().unwrap().insert(id.to_owned(), planted);
     let attempt = observed(&fixture.database).await;
     let refused = attempt.commit(&fixture).await;
     assert!(
         matches!(&refused, Err(SandboxStoreError::Unavailable(message))
-            if message.contains("replaced before its transaction")),
+            if message.contains("changed before its transaction")),
         "{refused:?}"
     );
     assert!(!REPLACEMENTS.lock().unwrap().contains_key(id));
@@ -271,6 +287,141 @@ async fn a_reservation_replaced_before_its_start_never_starts_a_transaction() {
     assert_eq!(published, Ok(Confirmed::Applied(())));
     let mut settled = rows(&fixture).await;
     assert_eq!(settled.take_record(id), None);
+    fixture.database.drop().await.unwrap();
+}
+
+/// An attempt whose reservation stays byte-identical while its lease lapses,
+/// its original deadline passes or a successor takes custody, between its
+/// reservation write and its transaction start, starts nothing: no
+/// transaction, no session kill and no write after the reservation. Its
+/// record is unchanged and nothing else is. With custody intact the same
+/// operation publishes.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn an_unchanged_reservation_without_live_custody_never_starts_a_transaction() {
+    let fixture = ExecutedCreate::new().await;
+    let id = fixture.receipt.parent.id.as_str();
+    let sandboxes = fixture.store.sandboxes.clone();
+    let lease = &fixture.operation.lease;
+    let stored = sandboxes.find_one(doc! {"_id": id}).await.unwrap().unwrap();
+    let stored_lease = stored.get_document("op_lease").unwrap().clone();
+    let past = now_ms() - 1_000;
+    let fence = i64::try_from(lease.op_fence).unwrap();
+    let cases = [
+        ("lease lapsed", doc! {"op_lease.lease_until_ms": past}),
+        ("deadline passed", doc! {"op_lease.deadline_at_ms": past}),
+        (
+            "custody moved",
+            doc! {"op_lease.op_fence": fence + 1, "op_lease.owner_member": "successor-member"},
+        ),
+    ];
+    let before = rows(&fixture).await;
+    for (case, lapse) in cases {
+        REPLACEMENTS
+            .lock()
+            .unwrap()
+            .insert(id.to_owned(), (sandboxes.clone(), lapse));
+        let attempt = observed(&fixture.database).await;
+        let refused = attempt.commit(&fixture).await;
+        assert!(
+            matches!(&refused, Err(SandboxStoreError::Unavailable(message))
+                if message.contains("changed before its transaction")),
+            "{case}: {refused:?}"
+        );
+        assert!(!REPLACEMENTS.lock().unwrap().contains_key(id));
+        let (starts, kills, writes) = attempt.effects();
+        assert_eq!((starts, kills), (0, 0), "{case}");
+        assert_eq!(writes, ["findAndModify"], "{case}: only the reservation");
+        // The former owner's own reservation is still in place, unchanged.
+        let mut after = rows(&fixture).await;
+        let record = after.take_record(id).expect(case);
+        assert_eq!(record.get_str("op_id").ok(), Some(lease.op_id.as_str()));
+        assert_eq!(record.get_i64("op_fence").ok(), Some(fence));
+        assert_eq!(
+            record.get_str("owner_member").ok(),
+            Some(lease.owner_member.as_str())
+        );
+        let restored = doc! {
+            "$set": {"op_lease": &stored_lease},
+            "$unset": {PUBLICATION_SESSION: ""},
+        };
+        sandboxes
+            .update_one(doc! {"_id": id}, restored)
+            .write_concern(WriteConcern::majority())
+            .await
+            .unwrap();
+        assert_eq!(rows(&fixture).await, before, "{case}");
+        eprintln!("{case} before start: {refused:?}; transactions 0, kills 0, writes {writes:?}");
+    }
+    let published = fixture
+        .store
+        .commit_prepared_create(
+            &fixture.operation,
+            &fixture.custody,
+            fixture.receipt(),
+            &fixture.at,
+        )
+        .await;
+    assert_eq!(published, Ok(Confirmed::Applied(())));
+    fixture.database.drop().await.unwrap();
+}
+
+/// A same-process observer with the same custody sees a reservation whose
+/// write is applied while its writer has not yet handled the reply. The
+/// writer is registered as running before that write, so the observer
+/// withholds: it ends no session, starts no transaction and writes nothing.
+/// The writer then publishes.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn an_observer_never_ends_a_session_whose_reservation_reply_is_outstanding() {
+    let fixture = ExecutedCreate::new().await;
+    let id = fixture.receipt.parent.id.as_str();
+    let (reached, at_reply) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    PAUSES
+        .lock()
+        .unwrap()
+        .insert(id.to_owned(), (reached, released));
+    let observer = observed(&fixture.database).await;
+    let writer = fixture.store.commit_prepared_create(
+        &fixture.operation,
+        &fixture.custody,
+        fixture.receipt(),
+        &fixture.at,
+    );
+    let observe = async {
+        at_reply.await.unwrap();
+        let visible = fixture
+            .store
+            .sandboxes
+            .find_one(doc! {"_id": id})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(visible.contains_key(PUBLICATION_SESSION), "{visible:?}");
+        let observed = observer.commit(&fixture).await;
+        let effects = observer.effects();
+        release.send(()).unwrap();
+        (observed, effects)
+    };
+    let (published, (observed, (starts, kills, writes))) = tokio::join!(writer, observe);
+    assert!(
+        matches!(&observed, Err(SandboxStoreError::Unavailable(message))
+            if message.contains("abort is unconfirmed")),
+        "{observed:?}"
+    );
+    assert_eq!(
+        (starts, kills),
+        (0, 0),
+        "{:?}",
+        observer.sent.lock().unwrap()
+    );
+    assert!(writes.is_empty(), "{writes:?}");
+    assert!(!PAUSES.lock().unwrap().contains_key(id));
+    assert_eq!(published, Ok(Confirmed::Applied(())));
+    let mut settled = rows(&fixture).await;
+    assert_eq!(settled.take_record(id), None);
+    eprintln!("observer during the reservation reply: {observed:?}; kills 0, transactions 0");
     fixture.database.drop().await.unwrap();
 }
 

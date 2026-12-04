@@ -10,9 +10,13 @@
 //!   operation under the same or an older custody, and only when that
 //!   attempt is not running in this process, then proves the parent free
 //!   with a bounded nontransactional write to it;
-//! - a reserving attempt rereads its exact record immediately before its
-//!   transaction starts, so a replaced starter never starts one. The check
-//!   inside the transaction remains the definitive guard.
+//! - an attempt is registered as running before its reservation write, so
+//!   no observer in this process ends its session while the reply is
+//!   outstanding;
+//! - a reserving attempt rereads its exact record under its live custody and
+//!   original deadline immediately before its transaction starts, so a
+//!   replaced or superseded starter never starts one. The check inside the
+//!   transaction remains the definitive guard.
 use super::unavailable;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::sandbox_mongo::MongoSandboxStore;
@@ -31,7 +35,7 @@ pub(in crate::store) const PUBLICATION_SESSION: &str = "op_create_publication_se
 const HOLD_BOUND: Duration = Duration::from_secs(2);
 const WITHHELD: &str =
     "Create publication abort is unconfirmed: an earlier attempt may hold the Sandbox";
-const REPLACED: &str = "Create publication reservation was replaced before its transaction";
+const REPLACED: &str = "Create publication reservation or custody changed before its transaction";
 
 /// Reservation tokens of the attempts still running in this process. Such a
 /// record belongs to a live attempt, never to one that returned.
@@ -91,7 +95,11 @@ impl MongoSandboxStore {
         session: &mut ClientSession,
         replay: &Document,
     ) -> Result<Reservation, SandboxStoreError> {
-        let current = doc! {
+        // Registered as running before the record can become visible: an
+        // observer in this process never ends a session whose attempt is
+        // still waiting for its reservation reply. A missed or failed write
+        // drops the registration with the attempt.
+        let attempt = PublicationSession::running(doc! {
             "op_id": &ctx.lease.op_id,
             "op_fence": signed(ctx.lease.op_fence)?,
             "deadline_at_ms": ctx.lease.deadline_at_ms,
@@ -99,18 +107,9 @@ impl MongoSandboxStore {
             "owner_epoch": signed(ctx.owner_epoch)?,
             "token": ObjectId::new(),
             "lsid": session.id().clone(),
-        };
+        });
         let id = ctx.sandbox_id.as_str();
-        // The current live custody: status, phase, owner, epoch, fence,
-        // generation and an unexpired lease, inside the original deadline.
-        let custody = crate::store::work_schema::sandbox_phase_filter(
-            "provisioning",
-            ctx,
-            ctx.lease.phase,
-            true,
-        )?;
-        let deadline = doc! {"$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]}};
-        let authority = doc! {"$and": [custody, deadline]};
+        let authority = live_custody(ctx)?;
         // The earlier record is read from the row this custody qualifies.
         let Some(row) = self
             .sandboxes
@@ -142,13 +141,15 @@ impl MongoSandboxStore {
         let filter = doc! {"$and": [authority.clone(), reserved]};
         let recorded = self
             .sandboxes
-            .find_one_and_update(filter, doc! {"$set": {PUBLICATION_SESSION: &current}})
+            .find_one_and_update(filter, doc! {"$set": {PUBLICATION_SESSION: &attempt.0}})
             .max_time(HOLD_BOUND)
             .write_concern(WriteConcern::majority())
             .session(&mut *session)
             .await;
+        #[cfg(test)]
+        tests::reserved(ctx).await;
         match recorded {
-            Ok(Some(_)) => Ok(Reservation::Reserved(PublicationSession::running(current))),
+            Ok(Some(_)) => Ok(Reservation::Reserved(attempt)),
             // Custody lost meanwhile is classified by reads alone; a replaced
             // record under intact custody is withheld.
             Ok(None) if !self.authorized(&authority, session).await? => {
@@ -169,7 +170,9 @@ impl MongoSandboxStore {
     }
 
     /// The reservation-to-start interval ends here: the attempt starts its
-    /// transaction only while the parent still names its exact record.
+    /// transaction only while the parent still names its exact record under
+    /// the operation's live custody and original deadline. An unchanged
+    /// record after the lease lapsed or custody moved starts nothing.
     pub(super) async fn confirm_reservation(
         &self,
         ctx: &OperationContext,
@@ -178,7 +181,8 @@ impl MongoSandboxStore {
     ) -> Result<(), SandboxStoreError> {
         #[cfg(test)]
         tests::interval(ctx).await;
-        let filter = doc! {"_id": ctx.sandbox_id.as_str(), PUBLICATION_SESSION: &recorded.0};
+        let marker = doc! {"_id": ctx.sandbox_id.as_str(), PUBLICATION_SESSION: &recorded.0};
+        let filter = doc! {"$and": [live_custody(ctx)?, marker]};
         let held = self
             .sandboxes
             .find_one(filter)
@@ -309,6 +313,19 @@ impl MongoSandboxStore {
             }
         }
     }
+}
+
+/// The operation's live custody: status, phase, owner, epoch, fence,
+/// generation and an unexpired lease, inside the original deadline.
+fn live_custody(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
+    let custody = crate::store::work_schema::sandbox_phase_filter(
+        "provisioning",
+        ctx,
+        ctx.lease.phase,
+        true,
+    )?;
+    let deadline = doc! {"$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]}};
+    Ok(doc! {"$and": [custody, deadline]})
 }
 
 /// The earlier record names this operation and deadline under this custody
