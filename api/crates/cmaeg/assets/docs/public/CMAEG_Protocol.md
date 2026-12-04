@@ -438,19 +438,11 @@ before. The graduated gates are:
 - `CMAEG_NATIVE_TELEGRAM_TOPIC_CREATION_ENABLED`
 - `CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED`
 - `CMAEG_NATIVE_TYPING_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_GROUPS_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_MEDIA_CONTROLS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_MESSAGE_EVENTS_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED`
-- `CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED`
 - `CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED`
 - `CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED`
 - `CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED`
@@ -4048,30 +4040,30 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 | `POST /v1/messages/{message_ref}/reaction` | `setMessageReaction` |
 | `GET /v1/permissions` | `getPermissions` |
 | `GET /v1/relay-resource-connections` | `listRelayResourceConnections` |
-| `POST /v1/native-lark/{channel_id}` | Authenticate an encrypted callback from the separately provisioned native Lark/Feishu app. |
-| `POST /v1/telegram/{channel_id}` | Receive an authenticated native Telegram webhook. |
-| `GET /v1/whatsapp/{channel_id}` | Verify the native WhatsApp webhook against the channel's exact configured Meta challenge token. |
-| `POST /v1/whatsapp/{channel_id}` | Receive a signed native WhatsApp webhook for the channel's exact app, business account and phone. |
-| `GET /v1/channel-capabilities` | Discover platform setup methods and optional capabilities. |
-| `POST /v1/channel-connections` | Begin a durable owner-authorized gateway connection setup. |
-| `GET /v1/channel-connections` | List eligible ready connections for the selected owner. |
-| `GET /v1/channel-connections/{connection_ref}` | Read generic connection status and setup action. |
-| `DELETE /v1/channel-connections/{connection_ref}` | Cancel an unbound connection operation. |
-| `GET /v1/github/capabilities` | Report integration schema readiness and implemented native GitHub capabilities. |
-| `POST /v1/github/apps` | Register a pending App integration with an optional write-only webhook secret and required idempotency key. |
-| `GET /v1/github/apps` | List redacted App metadata for the authenticated owner with bounded cursor pagination. |
-| `GET /v1/github/apps/{app_ref}` | Read the authenticated owner's redacted App integration. |
-| `PATCH /v1/github/apps/{app_ref}` | Versioned, replay-safe display-name update for the owner; App identity and authority are immutable through this interface. |
-| `PUT /v1/github/apps/{app_ref}/webhook-secret` | Write-only setup/rotation for the owner with bounded credential overlap and redacted metadata. |
-| `POST /v1/github/apps/{app_ref}/verification` | Gateway-admin App-identity approval and atomic identity reservation; does not approve an installation or activate execution. |
-| `POST /v1/github/apps/{app_ref}/retirement` | Owner-scoped terminal retirement with CAS and idempotency; refuses subsequent webhook receipts and authority mutations. |
-| `POST /v1/github/installation-bindings` | Request a pending installation binding for an owned verified integration; idempotent, with no static proof authority. |
-| `POST /v1/github/installation-bindings/{binding_id}/verification` | Independently authenticated gateway-admin approval or explicit re-approval with CAS and an exact repository set. |
-| `GET /v1/github/installation-bindings/{binding_id}` | Read the owner's GitHub installation binding. |
-| `POST /v1/github/apps/{app_ref}/webhooks` | Receive and durably admit a signed native GitHub webhook. |
-| `GET /v1/github/deliveries/{receipt_id}` | Read a GitHub delivery receipt owned by the authenticated owner. |
-| `GET /v1/github/apps/{app_ref}/deliveries/{delivery_id}` | Recover a receipt by the original GitHub delivery ID. |
-| `GET /v1/github/tasks/{task_id}` | Read the durable admission task associated with a GitHub delivery. |
+| `POST /v1/native-lark/{channel_id}` | `receiveNativeLarkEvent` |
+| `POST /v1/telegram/{channel_id}` | `receiveTelegramUpdate` |
+| `GET /v1/whatsapp/{channel_id}` | `verifyNativeWhatsappWebhook` |
+| `POST /v1/whatsapp/{channel_id}` | `receiveNativeWhatsappWebhook` |
+| `GET /v1/channel-capabilities` | `getChannelCapabilities` |
+| `POST /v1/channel-connections` | `createChannelConnection` |
+| `GET /v1/channel-connections` | `listChannelConnections` |
+| `GET /v1/channel-connections/{connection_ref}` | `getChannelConnection` |
+| `DELETE /v1/channel-connections/{connection_ref}` | `cancelChannelConnection` |
+| `GET /v1/github/capabilities` | `getGitHubCapabilities` |
+| `POST /v1/github/apps` | `createGitHubAppIntegration` |
+| `GET /v1/github/apps` | `listGitHubAppIntegrations` |
+| `GET /v1/github/apps/{app_ref}` | `getGitHubAppIntegration` |
+| `PATCH /v1/github/apps/{app_ref}` | `updateGitHubAppIntegration` |
+| `PUT /v1/github/apps/{app_ref}/webhook-secret` | `setGitHubWebhookSecret` |
+| `POST /v1/github/apps/{app_ref}/verification` | `verifyGitHubAppIntegration` |
+| `POST /v1/github/apps/{app_ref}/retirement` | `retireGitHubAppIntegration` |
+| `POST /v1/github/installation-bindings` | `bindGitHubInstallation` |
+| `POST /v1/github/installation-bindings/{binding_id}/verification` | `verifyGitHubInstallationBinding` |
+| `GET /v1/github/installation-bindings/{binding_id}` | `getGitHubInstallationBinding` |
+| `POST /v1/github/apps/{app_ref}/webhooks` | `receiveGitHubWebhook` |
+| `GET /v1/github/deliveries/{receipt_id}` | `getGitHubDelivery` |
+| `GET /v1/github/apps/{app_ref}/deliveries/{delivery_id}` | `lookupGitHubDelivery` |
+| `GET /v1/github/tasks/{task_id}` | `getGitHubTask` |
 <!-- openapi-operations:end -->
 
 GitHub storage initializes in the background. Until initialization succeeds,
@@ -4581,8 +4573,7 @@ and source authority. Confirmed messages retain durable receipts; unknown or
 partial delivery never automatically resends. See native Lark outbound media (maintainer guidance)
 for exact limits, remaining format gaps and official regional API evidence.
 
-Native WhatsApp private replies advertise a separate bounded subset only when
-`CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED=true`: `kinds: ["image", "file", "audio", "sticker", "video"]`,
+Native WhatsApp private replies advertise a separate bounded subset with `kinds: ["image", "file", "audio", "sticker", "video"]`,
 `mime_types: ["image/jpeg", "image/png", "application/pdf", "text/plain",
 "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -4755,11 +4746,11 @@ complete-reply gates, and neither of those gates enables text edit issuance.
 
 Native `whatsapp` source and source-request objects accept optional `group_ids`,
 at most 16 unique opaque Meta IDs. Absent/empty values preserve private behavior.
-New opt-ins require `CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED` and advertised
-`relay_authoring.native_whatsapp_groups_writes_enabled: true`. New group intake
-and sends independently require `CMAEG_NATIVE_WHATSAPP_GROUPS_ENABLED`. Current
-phone OBA status and existing group membership are verified read-only at authoring
-and before each effect. Exact retention/removal remains possible with writes off.
+An owner selects each existing group explicitly. Authoring discovery exposes
+`relay_authoring.native_whatsapp_groups_writes_enabled` when durable admission
+is available. The gateway verifies current phone OBA status and group membership
+at authoring and before each effect. An owner can retain or remove an existing
+selection without another provider lookup.
 
 Signed `messages[].group_id` becomes the group conversation; `messages[].from`
 remains the actor. Source allowlist and sender/chat/group admission rules all apply.
@@ -4771,7 +4762,7 @@ Ambiguous acceptance, receipt failure and partial delivery remain unknown withou
 automatic resend. See native groups (maintainer guidance) for current
 Meta eligibility, bounded membership proof and connected v25 acceptance limits.
 
-Group media requires the existing independent media gates. Discovery omits sticker
+Group media uses the same media budgets as private native replies. Discovery omits sticker
 and `image/webp`; the existing image/document/audio/video profiles and limits apply.
 Eligible group template discovery includes `whatsapp_templates: true` and optional
 `whatsapp_template_components: ["header", "body"]`; all button components refuse
@@ -4782,14 +4773,11 @@ unavailable.
 
 `OutboundMessage.whatsapp_template` is an optional typed object. It is accepted
 for a NyxID WhatsApp relay event when `CMAEG_WHATSAPP_TEMPLATES_ENABLED=true`,
-or for a verified private native WhatsApp event (or an opted-in group under its
-additional groups gate) under the independent
-`CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED=true` gate. The relay flag defaults to
-false; the native flag is a [graduated gate](#graduated-rollout-gates) and defaults to true.
-`readEventContext` then includes `capabilities.whatsapp_templates: true`; native
-discovery also requires exact current source custody and a matching sealed
-recipient. The capability is absent for other destinations and while the
-applicable gate is disabled. The template must already be approved in the destination
+for a verified private native WhatsApp event, or for a verified event in an
+explicitly configured native group. The relay flag defaults to false.
+`readEventContext` includes `capabilities.whatsapp_templates: true` when the
+destination supports templates. Native discovery requires exact current source
+custody and a matching sealed recipient. The template must already be approved in the destination
 WhatsApp Business account. Meta validates approval, the language variant and
 placeholder compatibility; the gateway does not create or approve templates.
 

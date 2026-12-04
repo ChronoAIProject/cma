@@ -7,18 +7,14 @@ use crate::whatsapp::{
 };
 
 #[tokio::test]
-async fn native_whatsapp_template_gate_is_independent_and_preflight_never_commits_invalid_messages()
-{
-    for defect in 0..9 {
+async fn native_whatsapp_template_preflight_never_commits_invalid_messages() {
+    for defect in 1..9 {
         let (mut sender, mut channel, event, graph, _server) = media_setup(vec![]).await;
-        sender.relay = sender
-            .relay
-            .with_whatsapp_templates(true)
-            .with_native_whatsapp_templates(defect != 0);
+
         let mut message = rich();
         let gate = RecordingGate::new(defect != 8);
         match defect {
-            0 | 8 => {}
+            8 => {}
             1 => Arc::make_mut(&mut channel).definition.sources.clear(),
             2 => Arc::make_mut(&mut channel).definition.secrets.whatsapp = None,
             3 => message.text = Some("cannot mix".into()),
@@ -58,8 +54,7 @@ async fn native_whatsapp_template_media_uses_existing_public_link_policy_before_
         "https://files.svc/a",
         "https://files.cluster.local/a",
     ] {
-        let (mut sender, channel, event, graph, _server) = media_setup(vec![]).await;
-        sender.relay = sender.relay.with_native_whatsapp_templates(true);
+        let (sender, channel, event, graph, _server) = media_setup(vec![]).await;
         let message =
             whatsapp::templates::tests::message(json!({"type":"image","image":{"link":link}}));
         let gate = RecordingGate::new(true);
@@ -82,9 +77,7 @@ async fn native_whatsapp_template_confirmation_requires_exact_recipient_and_sing
         json!({"messaging_product":"whatsapp","contacts":[{"wa_id":"447700900123"}],"messages":[{"id":""}]}),
         json!({"error":{"code":1}}),
     ] {
-        let (mut sender, channel, event, graph, _server) =
-            media_setup(vec![answer(response)]).await;
-        sender.relay = sender.relay.with_native_whatsapp_templates(true);
+        let (sender, channel, event, graph, _server) = media_setup(vec![answer(response)]).await;
         let receipt = send_media(
             &sender,
             &channel,
@@ -110,7 +103,6 @@ async fn native_whatsapp_template_transport_and_receipt_uncertainty_never_resend
             _ => unreachable!(),
         };
         let (mut sender, channel, event, graph, _server) = media_setup(vec![response]).await;
-        sender.relay = sender.relay.with_native_whatsapp_templates(true);
         if failure == 3 {
             sender.relay.whatsapp_receipts = Some(Arc::new(whatsapp::receipts::Store::new(
                 crate::records::RecordClient::new("http://127.0.0.1:1", "fixture").unwrap(),

@@ -385,6 +385,6 @@ test('LOCAL known refusal requires an explicit new request before editing its ti
   await page.getByRole('button', { name: 'Create document', exact: true }).click();
   await expect(page).toHaveURL(`/artifacts/${documentId}`);
   expect(attempts[2]!.key).not.toBe(attempts[0]!.key);
-  expect(attempts[2]!.body).toEqual({ title: 'Explicit new title', markdown: '# Untitled\n' });
+  expect(attempts[2]!.body).toEqual({ title: 'Explicit new title', markdown: '\n' });
   expect(fixture.boundary.errors).toEqual([]);
 });

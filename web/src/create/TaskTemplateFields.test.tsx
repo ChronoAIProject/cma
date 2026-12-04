@@ -26,6 +26,7 @@ function setup(overrides: Partial<CmaWebClient> = {}, viewerId = 'owner', worksp
     readTaskCreationSupport: async () => true,
     readTaskTemplateSupport: async () => true,
     readTaskTemplateV2Support: async () => true,
+    readWebsiteTemplateV3Support: async () => true,
     readSandboxCapacity: async () => AVAILABLE_CAPACITY,
     createAgentLifecycle: create,
     ...overrides,
@@ -77,7 +78,7 @@ it.each(taskTemplates)(
     await waitFor(() => expect(create).toHaveBeenCalledOnce());
     const template = parseTaskTemplate({
       id: definition.id,
-      version: 2,
+      version: definition.id === 'website' ? 3 : 2,
       fields: Object.fromEntries(
         definition.fields.map(({ key }) => [
           key,

@@ -112,6 +112,55 @@ for (const width of [390, 1600]) {
       }
       await openProducer();
       const composer = page.getByRole('region', { name: 'Send to saved destination' });
+      const accessibility = await page.context().newCDPSession(page);
+      await accessibility.send('Accessibility.enable');
+      const attachmentGroups = async () => {
+        const { nodes } = await accessibility.send('Accessibility.getFullAXTree');
+        return nodes.filter(
+          (node) => node.role?.value === 'group' && /^Attachment \d+$/.test(node.name?.value),
+        );
+      };
+      const addAttachment = composer.getByRole('button', { name: 'Add media attachment' });
+      const attachmentCount = width === 390 ? 2 : 3;
+      for (let index = 1; index <= attachmentCount; index++) {
+        await addAttachment.click();
+        await composer
+          .getByLabel(`HTTPS URL ${index}`, { exact: true })
+          .fill(`https://media.example/attachment-${index}.png`);
+      }
+      const beforeRemoval = Array.from(
+        { length: attachmentCount },
+        (_, index) => `Attachment ${index + 1}`,
+      );
+      const remove = (index: number) =>
+        composer.getByRole('button', { name: `Remove attachment ${index}`, exact: true });
+      const groups = await attachmentGroups();
+      expect(groups.map((node) => node.name?.value)).toEqual(beforeRemoval);
+      const survivingGroup = groups.at(-1)!;
+      await accessibility.send('Accessibility.getChildAXNodes', { id: survivingGroup.parentId! });
+      let updatedName = survivingGroup.name?.value;
+      accessibility.on('Accessibility.nodesUpdated', ({ nodes }) => {
+        const update = nodes.find((node) => node.nodeId === survivingGroup.nodeId);
+        if (update) updatedName = update.name?.value;
+      });
+      await remove(attachmentCount - 1).click();
+      await expect.poll(() => updatedName).toBe(`Attachment ${attachmentCount - 1}`);
+      expect((await attachmentGroups()).map((node) => node.name?.value)).toEqual(
+        beforeRemoval.slice(0, -1),
+      );
+      const last = composer.getByRole('group', {
+        name: `Attachment ${attachmentCount - 1}`,
+        exact: true,
+      });
+      await expect(last).toHaveAttribute('aria-label', `Attachment ${attachmentCount - 1}`);
+      await expect(
+        last.getByLabel(`HTTPS URL ${attachmentCount - 1}`, { exact: true }),
+      ).toHaveValue(`https://media.example/attachment-${attachmentCount}.png`);
+      await expect(
+        last.getByRole('button', { name: `Remove attachment ${attachmentCount - 1}`, exact: true }),
+      ).toBeVisible();
+      for (let index = attachmentCount - 1; index >= 1; index--) await remove(index).click();
+      await accessibility.detach();
       await composer.getByLabel('Message text').fill('Synthetic original message');
       await composer.getByRole('button', { name: 'Review message', exact: true }).click();
       await expect(
@@ -161,7 +210,11 @@ for (const width of [390, 1600]) {
         previous.getByRole('button', { name: 'Check previous delivery status' }),
       ).toBeEnabled();
       expect(calls[4]).toMatchObject({ method: 'GET', path: `${base}/original-delivery` });
-      await composer.getByLabel('Message text').fill('Synthetic separate message');
+      const firstLine = '短行甲';
+      const secondLine = 'Short B';
+      const lastParagraph = `Synthetic separate message ${'wrapped'.repeat(24)} End.`;
+      const separateMessage = `${firstLine}\n${secondLine}\n\n${lastParagraph}`;
+      await composer.getByLabel('Message text').fill(separateMessage);
       expect(calls).toHaveLength(5);
       await composer.getByRole('button', { name: 'Review message', exact: true }).click();
       await expect(
@@ -170,7 +223,41 @@ for (const width of [390, 1600]) {
       expect(calls).toHaveLength(6);
       expect(calls[5]?.key).toBeTruthy();
       expect(calls[5]?.key).not.toBe(calls[0]?.key);
-      expect(calls[5]?.body).toMatchObject({ message: { text: 'Synthetic separate message' } });
+      expect(calls[5]?.body).toMatchObject({ message: { text: separateMessage } });
+      const preview = composer.locator('p').filter({ hasText: firstLine });
+      await expect(preview).toBeVisible();
+      const layout = await preview.evaluate(
+        (element, lines) => {
+          const text = element.firstChild!;
+          const bounds = element.getBoundingClientRect();
+          const range = document.createRange();
+          const rangeAt = (start: number, end: number) => {
+            range.setStart(text, start);
+            range.setEnd(text, end);
+            return range.getBoundingClientRect();
+          };
+          const first = rangeAt(0, 1);
+          const second = rangeAt(lines.first + 1, lines.first + 2);
+          const paragraphStart = lines.first + lines.second + 3;
+          const paragraph = rangeAt(paragraphStart, paragraphStart + 1);
+          const finalCharacter = rangeAt(text.textContent!.length - 1, text.textContent!.length);
+          return {
+            explicitBreak: second.top > first.top,
+            blankLine: paragraph.top - second.top > second.top - first.top,
+            fits: element.scrollWidth <= element.clientWidth + 1,
+            endVisible:
+              finalCharacter.right <= bounds.right + 1 &&
+              finalCharacter.bottom <= bounds.bottom + 1,
+          };
+        },
+        { first: firstLine.length, second: secondLine.length },
+      );
+      expect(layout).toEqual({
+        explicitBreak: true,
+        blankLine: true,
+        fits: true,
+        endVisible: true,
+      });
       await composer.getByRole('button', { name: 'Send message', exact: true }).click();
       await expect(
         composer.getByRole('button', { name: 'New message', exact: true }),
@@ -181,7 +268,7 @@ for (const width of [390, 1600]) {
       expect(calls[6]).toMatchObject({
         method: 'POST',
         path: `${base}/separate-delivery/send`,
-        body: { text: 'Synthetic separate message' },
+        body: { text: separateMessage },
       });
       await composer.getByRole('button', { name: 'New message', exact: true }).click();
       await composer.getByLabel('Message text').fill('Synthetic expiring message');

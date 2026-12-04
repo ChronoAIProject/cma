@@ -165,7 +165,12 @@ export function registerChannelDefaultTargetsCases() {
     await picker.focus();
     await expect(picker).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('option', { name: option, exact: true })).toBeVisible();
+    const openedOption = page.getByRole('option', { name: option, exact: true });
+    await expect(openedOption).toBeVisible();
+    const optionLabel = openedOption.getByText(option, { exact: true });
+    await expect
+      .poll(() => optionLabel.evaluate((element) => element.scrollWidth - element.clientWidth))
+      .toBeLessThanOrEqual(1);
     await page.keyboard.press('Escape');
     await expect(picker).toBeFocused();
     await page.keyboard.press('Tab');

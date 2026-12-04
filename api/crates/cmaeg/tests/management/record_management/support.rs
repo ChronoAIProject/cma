@@ -72,7 +72,6 @@ pub(super) fn definition_from(body: Value) -> ChannelDefinition {
         BindingId::new("synthetic-binding").unwrap(),
         ConformanceLevel::L1,
         WriteFlags {
-            native_whatsapp: true,
             ..WriteFlags::default()
         },
     )

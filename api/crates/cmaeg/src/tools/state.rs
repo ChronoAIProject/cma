@@ -57,7 +57,6 @@ pub struct ToolsState {
     pub whatsapp_interactions_enabled: bool,
     /// Native issuance only; retained callback consumption is independent.
     pub native_whatsapp_interactions_enabled: bool,
-    pub native_whatsapp_media_controls_enabled: bool,
     pub consumer_interactions_enabled: bool,
     /// Advertise native relay media only after the deployed NyxID contract is verified.
     pub native_media_enabled: bool,
@@ -72,10 +71,7 @@ pub struct ToolsState {
     pub native_telegram_albums_enabled: bool,
     pub native_lark_thread_start_ready: bool,
     /// Bounded native WhatsApp image/document/audio/sticker/video uploads, independently gated.
-    pub native_whatsapp_outbound_media_enabled: bool,
     /// Approved native template replies, independently default-off from relay templates/uploads.
-    pub native_whatsapp_templates_enabled: bool,
-    pub native_whatsapp_groups_enabled: bool,
     /// Issue and advertise ordinary relay text edits after all readers are upgraded.
     pub relay_text_edits_enabled: bool,
     /// Advertise native Discord text/card editing after the selected reader rollout.

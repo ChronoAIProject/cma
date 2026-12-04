@@ -54,6 +54,16 @@ it.each(activations)(
   },
 );
 
+it.each([true, false])('keeps read-only semantics synchronized in %s mode', (initial) => {
+  const { content, setEditable } = setup(initial);
+  expect(content).toHaveAttribute('aria-readonly', String(!initial));
+  for (const editable of [!initial, initial]) {
+    setEditable(editable);
+    expect(content).toHaveAttribute('aria-readonly', String(!editable));
+    expect(content).toHaveAttribute('contenteditable', String(editable));
+  }
+});
+
 it('allows links initially readonly and observes later changes into and out of Edit', () => {
   const { content, setEditable, onChange } = setup(false);
   const link = screen.getByRole('link', { name: 'Example' });

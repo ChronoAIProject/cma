@@ -122,6 +122,36 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('describes simultaneous media URL and caption errors on their own fields', () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  render(content(true));
+  add('http://media.example/image.png');
+  const url = screen.getByRole('textbox', { name: 'HTTPS URL 1' });
+  const caption = screen.getByRole('textbox', { name: 'Caption 1 (optional)' });
+  const review = screen.getByRole('button', { name: 'Review message' });
+  fireEvent.change(caption, { target: { value: '😀'.repeat(257) } });
+
+  expect(url).toHaveAttribute('aria-invalid', 'true');
+  expect(url).toHaveAccessibleDescription(/Enter an HTTPS URL/);
+  expect(url).not.toHaveAccessibleDescription(/Caption/);
+  expect(caption).toHaveAttribute('aria-invalid', 'true');
+  expect(caption).toHaveAccessibleDescription(/Caption must contain 1–1024 bytes/);
+  expect(review).toBeDisabled();
+
+  fireEvent.change(url, { target: { value: 'https://media.example/image.png' } });
+  expect(url).not.toHaveAttribute('aria-invalid');
+  expect(url).toHaveAccessibleDescription('Required.');
+  expect(caption).toHaveAttribute('aria-invalid', 'true');
+  expect(review).toBeDisabled();
+
+  fireEvent.change(caption, { target: { value: '😀'.repeat(256) } });
+  expect(caption).not.toHaveAttribute('aria-invalid');
+  expect(caption).not.toHaveAccessibleDescription();
+  expect(review).toBeEnabled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('removes an attachment without changing the other typed records', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(receipt(), 201)));
   render(content(true));

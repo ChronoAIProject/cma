@@ -16,7 +16,7 @@ import { OutboundMediaFields, OutboundMediaReview } from './OutboundMediaFields'
 import {
   composeOutboundMessage,
   nativeAttachments,
-  outboundAttachmentError,
+  outboundAttachmentErrors,
   type OutboundMediaDraft,
 } from './outboundMedia';
 
@@ -78,16 +78,12 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
     ['telegram', 'lark', 'feishu', 'discord', 'whatsapp'].includes(
       draft ? draft.body.source_id.replace(/^relay_/, '') : text(source.platform),
     );
-  const mediaError = nativeAttachments(media)
-    .map((item, index) => {
-      const error = outboundAttachmentError(item);
-      return error ? `Attachment ${index + 1}: ${error}` : '';
-    })
-    .find(Boolean);
+  const mediaErrors = nativeAttachments(media).map(outboundAttachmentErrors);
+  const invalidMedia = mediaErrors.some((errors) => Object.keys(errors).length > 0);
   const hasMedia = (draft?.body.message.native_attachments?.length ?? media.length) > 0;
   const mediaUnavailable = hasMedia && !mediaEnabled;
   const canReview =
-    canCompose && (!!message.trim() || media.length > 0) && !mediaError && !mediaUnavailable;
+    canCompose && (!!message.trim() || media.length > 0) && !invalidMedia && !mediaUnavailable;
 
   async function act(action: 'prepare' | 'send' | 'read' | 'cancel') {
     if ((action === 'prepare' || action === 'send') && !canWrite()) return;
@@ -214,13 +210,15 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
             onChange={setRoute}
           />
           <TextField label="Message text" value={message} onChange={setMessage} multiline />
-          {mediaEnabled ? <OutboundMediaFields items={media} onChange={setMedia} /> : null}
+          {mediaEnabled ? (
+            <OutboundMediaFields items={media} errors={mediaErrors} onChange={setMedia} />
+          ) : null}
           {!mediaEnabled && media.length ? (
             <OutboundMediaReview items={nativeAttachments(media)} />
           ) : null}
-          {mediaError && mediaEnabled ? (
+          {invalidMedia && mediaEnabled ? (
             <AsyncStatus as="p" live="polite" className="channel-field-hint">
-              {mediaError}
+              Correct the attachment fields before reviewing.
             </AsyncStatus>
           ) : null}
         </fieldset>
@@ -230,7 +228,7 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
           <p className="channel-field-hint">
             Destination: {draft?.body.route_id ?? receipt?.route_id}
           </p>
-          <p>{draft?.body.message.text}</p>
+          <p className="channel-outbound-preview">{draft?.body.message.text}</p>
           <OutboundMediaReview items={draft?.body.message.native_attachments ?? []} />
         </div>
       ) : null}

@@ -52,9 +52,10 @@ export function DragHandle({
       aria-orientation="vertical"
       aria-label={label}
       tabIndex={value >= min ? 0 : -1}
-      aria-valuenow={value}
-      aria-valuemin={min}
+      // Publish the collapsed range before Chromium clamps the new width.
+      aria-valuemin={Math.min(value, min)}
       aria-valuemax={max}
+      aria-valuenow={value}
       aria-valuetext={`${Math.round(value)} pixels`}
       onKeyDown={(event) => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;

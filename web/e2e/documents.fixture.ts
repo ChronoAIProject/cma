@@ -32,7 +32,7 @@ export class LocalDocuments {
     document_revision: number;
     created_at: string;
   }[] = [];
-  shares: { subject: string; permission: string }[] = [];
+  shares: { subject: string; permission: string; display_name?: string }[] = [];
   links: { id: string; permission: string; created_at: string }[] = [];
   exists = true;
   saveFailures = 0;

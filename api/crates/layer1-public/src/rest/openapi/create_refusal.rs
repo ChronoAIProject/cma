@@ -24,9 +24,20 @@ pub(super) fn describe(document: &mut OpenApi) {
             .content
             .entry("application/json".into())
             .or_insert_with(|| Content::new(Some(Ref::from_schema_name("ProblemDocument"))));
-        response.description.push_str(
-            " Authentication authority failures use the store_failed problem with retryable=false.",
-        );
+        response
+            .content
+            .entry("application/problem+json".into())
+            .or_insert_with(|| Content::new(Some(Ref::from_schema_name("ProblemDocument"))));
+        response.description.push_str(concat!(
+            " Authentication authority failures use store_failed with retryable=false and application/json. ",
+            "Classified identity provider outages use identity_unavailable with retryable=true, ",
+            "application/problem+json, Cache-Control: no-store and a positive integer Retry-After. ",
+            "Retry metadata grants no authority and does not authorize mutation replay."
+        ));
+        response.headers.insert("Retry-After".into(), HeaderBuilder::new()
+            .schema(ObjectBuilder::new().schema_type(Type::Integer).minimum(Some(1)))
+            .description(Some("Optional positive delay in seconds for a classified identity provider outage; absent for store and local authority-fence failures."))
+            .build());
         response.headers.insert(
             HEADER.into(),
             HeaderBuilder::new()
@@ -45,3 +56,7 @@ pub(super) fn describe(document: &mut OpenApi) {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "create_refusal_tests.rs"]
+mod tests;

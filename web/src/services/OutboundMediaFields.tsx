@@ -6,6 +6,7 @@ import { Choice, Section, TextField } from './channelForm/Fields';
 import {
   maxOutboundMedia,
   outboundMediaKinds,
+  type OutboundAttachmentErrors,
   type OutboundMediaDraft,
   type OutboundMediaKind,
   type OutboundNativeAttachment,
@@ -13,9 +14,11 @@ import {
 
 export function OutboundMediaFields({
   items,
+  errors,
   onChange,
 }: {
   readonly items: readonly OutboundMediaDraft[];
+  readonly errors: readonly OutboundAttachmentErrors[];
   readonly onChange: (items: OutboundMediaDraft[]) => void;
 }) {
   const addButton = useRef<HTMLButtonElement>(null);
@@ -36,7 +39,12 @@ export function OutboundMediaFields({
         Add up to four public HTTPS media URLs. Message text is optional when media is attached.
       </p>
       {items.map((item, index) => (
-        <Section key={item.id} title={`Attachment ${index + 1}`} focusItemRef={itemRef(item.id)}>
+        <Section
+          key={item.id}
+          title={`Attachment ${index + 1}`}
+          aria-label={`Attachment ${index + 1}`}
+          focusItemRef={itemRef(item.id)}
+        >
           <div className="channel-form-grid">
             <Choice
               label={`Media type ${index + 1}`}
@@ -51,22 +59,26 @@ export function OutboundMediaFields({
               label={`HTTPS URL ${index + 1}`}
               value={item.url}
               required
+              validationMessage={errors[index]?.url}
               onChange={(url) => update(item.id, { url })}
             />
             <TextField
               label={`Filename ${index + 1} (optional)`}
               value={item.filename}
+              validationMessage={errors[index]?.filename}
               onChange={(filename) => update(item.id, { filename })}
             />
             <TextField
               label={`MIME type ${index + 1} (optional)`}
               value={item.mime}
+              validationMessage={errors[index]?.mime}
               onChange={(mime) => update(item.id, { mime })}
             />
           </div>
           <TextField
             label={`Caption ${index + 1} (optional)`}
             value={item.caption}
+            validationMessage={errors[index]?.caption}
             onChange={(caption) => update(item.id, { caption })}
           />
           <Button

@@ -62,7 +62,7 @@ export function PreparationView({
     () => ({ client, viewerId, authEpoch, requestKey, agentId, incarnation }),
     [client, viewerId, authEpoch, requestKey, agentId, incarnation],
   );
-  const now = usePreparationClock(model, visible !== false);
+  const { now, frozen } = usePreparationClock(model, visible !== false);
   if (model.started) return null;
   return (
     <section className="preparation" aria-label="Task preparation">
@@ -145,6 +145,7 @@ export function PreparationView({
         operation={model.operation}
         task={{
           now,
+          frozen,
           atLastUpdate: model.timing.atLastUpdate,
           recordedFinish: model.timing.recordedFinish,
           stage: model.stage,

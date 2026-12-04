@@ -75,7 +75,6 @@ fn state(
     state.providers = Arc::new(
         ProviderClient::new(registry, Duration::from_secs(1), Duration::from_secs(2), 8).unwrap(),
     );
-    state.native_whatsapp_writes_enabled = true;
     state.native_whatsapp_admission_enabled = true;
     let graph = Arc::new(Graph {
         valid,
@@ -101,7 +100,8 @@ async fn post(base: &str, body: &Value) -> reqwest::Response {
 }
 
 #[tokio::test]
-async fn native_whatsapp_management_refuses_missing_proof_or_rollout_requirements_before_writes() {
+async fn native_whatsapp_management_refuses_missing_proof_or_admission_prerequisites_before_writes()
+{
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
@@ -109,13 +109,16 @@ async fn native_whatsapp_management_refuses_missing_proof_or_rollout_requirement
         let (mut state, graph) = state(&provider, &cma, &nyxid, case != 0);
         let mut input = body();
         match case {
-            1 => state.native_whatsapp_writes_enabled = false,
-            2 => state.native_whatsapp_admission_enabled = false,
-            3 => {
+            1 => state.native_whatsapp_admission_enabled = false,
+            2 => {
                 input.as_object_mut().unwrap().remove("record_id");
             }
-            4 => input["partition"]["key"] = "thread".into(),
-            5 => state.providers = management_state(&provider, &cma, &nyxid, key_ring(1)).providers,
+            3 => input["partition"]["key"] = "thread".into(),
+            4 => state.providers = management_state(&provider, &cma, &nyxid, key_ring(1)).providers,
+            5 => {
+                state.native_whatsapp_forms_enabled = true;
+                input["sources"][0]["forms_enabled"] = true.into();
+            }
             _ => {}
         }
         let (base, stop, task) = serve_app(state).await;
@@ -218,7 +221,7 @@ async fn native_whatsapp_management_update_proves_new_source_and_initializes_mis
 }
 
 #[tokio::test]
-async fn native_whatsapp_management_retains_exact_source_and_credentials_with_authoring_off() {
+async fn native_whatsapp_management_retains_exact_source_and_credentials_without_new_admission() {
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
@@ -232,7 +235,6 @@ async fn native_whatsapp_management_retains_exact_source_and_credentials_with_au
     task.await.unwrap();
 
     let (mut disabled, graph) = state(&provider, &cma, &nyxid, false);
-    disabled.native_whatsapp_writes_enabled = false;
     disabled.native_whatsapp_admission_enabled = false;
     let (base, stop, task) = serve_app(disabled).await;
     input.as_object_mut().unwrap().remove("record_id");

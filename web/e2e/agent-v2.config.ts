@@ -35,6 +35,7 @@ export default defineConfig({
     'agent-active-turn.check.ts',
     'answer-feedback-focus.check.ts',
     'agent-session-reads.check.ts',
+    'answer-preview-links.check.ts',
     'contextual-suggestions.check.ts',
     'agent-v2-queued.check.ts',
     'agent-v2-queued-edit.check.ts',

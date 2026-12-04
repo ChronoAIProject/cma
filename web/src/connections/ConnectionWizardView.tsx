@@ -14,10 +14,13 @@ import {
 } from './client';
 import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
 import { GitHubConnectionCard } from './GithubConnectionCard';
+import { ConnectionRetryNotice } from './ConnectionRetryNotice';
+import type { useConnectionRetry } from './connectionRetry';
 
 type ConnectionAction = 'connect' | 'authorize';
 
 interface ViewProps {
+  retryFloor: ReturnType<typeof useConnectionRetry>;
   report: ConnectionReport | undefined;
   handoff: StartedConnection | undefined;
   running: boolean;
@@ -46,6 +49,7 @@ function connectionName(row: { readonly service: string; readonly display_name: 
 }
 
 export function ConnectionWizardView({
+  retryFloor,
   report,
   handoff,
   running,
@@ -67,6 +71,7 @@ export function ConnectionWizardView({
   resumeRequired,
   repositoryRepair: repositoryTarget,
 }: ViewProps) {
+  const waiting = retryFloor.remaining() > 0;
   const connected = report?.services.filter((row) => row.state === 'satisfied').length ?? 0;
   const missing = report?.services.filter((row) => row.state !== 'satisfied') ?? [];
   const repositoryRepair = repositoryTarget && report && needsManualGitHubRepair(report);
@@ -111,10 +116,15 @@ export function ConnectionWizardView({
       aria-busy={busy || report === undefined}
     >
       <p>{description}</p>
+      {waiting ? (
+        <ConnectionRetryNotice key={retryFloor.notBefore} retryFloor={retryFloor} />
+      ) : null}
       {report === undefined ? (
-        <AsyncStatus as="p" live="polite">
-          Checking your connections…
-        </AsyncStatus>
+        waiting ? null : (
+          <AsyncStatus as="p" live="polite">
+            Checking your connections…
+          </AsyncStatus>
+        )
       ) : (
         <>
           <AsyncStatus as="p" live="polite" className="connection-wizard__count">
@@ -225,7 +235,7 @@ export function ConnectionWizardView({
                       : 'Connect all'}
           </Button>
         )}
-        {error === undefined || repositoryRepair ? null : (
+        {(error === undefined && !waiting) || repositoryRepair ? null : (
           <Button onClick={onRetry}>Verify again</Button>
         )}
         {offersAuthorization ? (
@@ -245,6 +255,7 @@ export function ConnectionWizardView({
       open={
         !done &&
         (resumeRequired ||
+          waiting ||
           error !== undefined ||
           (report !== undefined && (!report.ready || forceSubscription || handoff !== undefined)))
       }

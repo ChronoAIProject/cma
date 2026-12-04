@@ -314,7 +314,7 @@ export function DocumentSharing({
         <ul className="document-sharing__list" aria-label="People with access">
           {shares.map((share) => (
             <li key={share.subject}>
-              <span title={share.subject}>{share.subject}</span>
+              <span title={share.subject}>{share.display_name?.trim() || share.subject}</span>
               <small>{share.permission === 'comment' ? 'Can comment' : 'Can view'}</small>
               <Button
                 size="sm"

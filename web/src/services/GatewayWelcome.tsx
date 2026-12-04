@@ -1,5 +1,5 @@
 import { Button } from '../ui/Button';
-import type { Ref } from 'react';
+import { useId, type Ref } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { DeliveryFlow } from './DeliveryFlow';
 import type { ChannelNode } from './channelTopology';
@@ -55,6 +55,7 @@ export function GatewayWelcome({
   readonly loading?: boolean;
   readonly headingRef?: Ref<HTMLHeadingElement>;
 }) {
+  const descriptionId = useId();
   return (
     <section
       className="gateway-welcome"
@@ -77,10 +78,20 @@ export function GatewayWelcome({
         ) : null}
         {loading ? <AsyncStatus kind="loading" message={`Loading ${kind}s…`} /> : null}
       </div>
-      <div className="gateway-welcome__diagram" aria-label="Illustrative event journey">
+      <figure
+        className="gateway-welcome__diagram"
+        aria-label="Illustrative event journey"
+        aria-describedby={descriptionId}
+      >
         <DeliveryFlow groups={illustration} illustrative />
-        <p>From your sources to your agents · An example of what you can connect</p>
-      </div>
+        <figcaption>
+          From your sources to your agents · An example of what you can connect
+          <span id={descriptionId} hidden>
+            An event channel routes events from applications and messaging platforms to a Chrono
+            Agent.
+          </span>
+        </figcaption>
+      </figure>
     </section>
   );
 }

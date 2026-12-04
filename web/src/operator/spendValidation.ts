@@ -5,6 +5,7 @@ import {
   type OwnerBudget,
   type SpendBudget,
 } from './spendBudget';
+import { validDayTimezone } from './spendTimezone';
 
 export type SpendErrors = Record<string, string>;
 type SpendEdit = string | { list: 'owners' | 'request_models'; removedIndex: number };
@@ -48,15 +49,6 @@ function periodInstant(value: string): number | undefined {
   // Date.parse can roll invalid calendar dates forward. The API rejects them.
   const canonical = new Date(milliseconds).toISOString().replace('.000Z', 'Z');
   return canonical === value ? milliseconds : undefined;
-}
-function timezone(value: string) {
-  if (!/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value)) return false;
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: value });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function validateSpendBudget(budget: SpendBudget): SpendErrors {
@@ -137,10 +129,7 @@ export function validateSpendBudget(budget: SpendBudget): SpendErrors {
       policy.max_unobserved_units >= policy.turn_limit
     )
       errors[`${path}.max_unobserved_units`] = 'Unobserved allowance must be below the turn cap.';
-    if (
-      new TextEncoder().encode(policy.day_timezone).length > 128 ||
-      !timezone(policy.day_timezone)
-    )
+    if (!validDayTimezone(policy.day_timezone))
       errors[`${path}.day_timezone`] = 'Enter a valid IANA timezone name.';
   }
   if (budget.default_policy) ownerPolicy(budget.default_policy, 'default_policy');

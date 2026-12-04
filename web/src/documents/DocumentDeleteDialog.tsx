@@ -54,6 +54,7 @@ export function DocumentDeleteDialog({
     <Modal
       open
       title="Delete document?"
+      focusHeadingOnOpen
       dismissible={!busy}
       onClose={onClose}
       getReturnFocus={getReturnFocus}

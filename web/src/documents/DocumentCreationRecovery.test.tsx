@@ -106,6 +106,17 @@ it.each([
   expect(onNavigate).not.toHaveBeenCalled();
 });
 
+it('sends a blank body for a titled document', async () => {
+  const api = client();
+  api.create.mockResolvedValue(created);
+  begin(api);
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+  expect(api.create.mock.calls[0]?.[0]).toEqual({
+    title: 'Original title',
+    markdown: '\n',
+  });
+});
+
 it('prevents duplicate submission and waits for confirmed success before navigation', async () => {
   const api = client();
   const pending = pendingDocument();

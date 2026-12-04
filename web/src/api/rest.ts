@@ -128,6 +128,8 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
       (await sdk.readOpenApi(options))['x-cma-task-templates-v1'] === true,
     readTaskTemplateV2Support: async (options) =>
       (await sdk.readOpenApi(options))['x-cma-task-templates-v2'] === true,
+    readWebsiteTemplateV3Support: async (options) =>
+      (await sdk.readOpenApi(options))['x-cma-website-template-v3'] === true,
     readTaskRepositorySupport: async (options) =>
       (await sdk.readOpenApi(options))['x-cma-task-repository'] === true,
     readTaskTitleModeSupport: async (options) =>
@@ -269,7 +271,9 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
       if (value.connection?.repository_scope_repair !== undefined)
         repositoryScopeRepair(value.connection.repository_scope_repair);
       if (value.failure !== undefined) agentLifecycleFailure(value.failure);
-      return value;
+      // Use the same-origin response clock to date a read even when the event history is old.
+      const responseTime = Date.parse(response.headers.get('date') ?? '');
+      return { ...value, responseTime: Number.isFinite(responseTime) ? responseTime : undefined };
     },
     uploadAgentAttachment: (id, file, options) => sdk.agentAttachments.upload(id, file, options),
     botViews: sdk,
@@ -361,9 +365,11 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
             : {
                 turnSequence: value.current_turn.turn_sequence,
                 inputTokens: value.current_turn.input_tokens,
+                cachedInputTokens: value.current_turn.cached_input_tokens ?? undefined,
                 outputTokens: value.current_turn.output_tokens,
               },
         inputTokens: value.input_tokens,
+        cachedInputTokens: value.cached_input_tokens ?? undefined,
         outputTokens: value.output_tokens,
         contextUsed: value.context_used,
         contextWindow: value.context_window,

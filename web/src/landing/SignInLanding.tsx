@@ -1,11 +1,13 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AgentMascot } from '../brand/AgentMascot';
 import { Button } from '../ui/Button';
 import { LegalNotice } from '../auth/LegalNotice';
 import type { LegalTerms } from '../auth/types';
 import './SignInLanding.css';
+
+const HOW_SECTION_ID = 'sign-in-landing-how';
 
 /** Where each service card returns after sign-in; every path is a canonical CMA route. */
 const SERVICES = [
@@ -49,7 +51,14 @@ export function SignInLanding({
   const [entering, setEntering] = useState<{ readonly returnTo?: string }>();
   const [failed, setFailed] = useState(false);
   const pending = useRef(false);
+  const howHeading = useRef<HTMLHeadingElement>(null);
   const signIn = useRef(onSignIn);
+  useLayoutEffect(() => {
+    // A delayed session check can mount the heading after native fragment scrolling.
+    if (window.location.hash === `#${HOW_SECTION_ID}`) {
+      howHeading.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
+  }, []);
   useEffect(() => {
     signIn.current = onSignIn;
   }, [onSignIn]);
@@ -97,7 +106,7 @@ export function SignInLanding({
               <Button variant="primary" onClick={() => activate()} disabled={busy}>
                 Get Started
               </Button>
-              <a className="button button--outline button--md" href="#sign-in-landing-how">
+              <a className="button button--outline button--md" href={`#${HOW_SECTION_ID}`}>
                 See how it works
               </a>
             </div>
@@ -123,9 +132,9 @@ export function SignInLanding({
           </div>
         </section>
 
-        <section className="sign-in-landing__section" aria-labelledby="sign-in-landing-how">
+        <section className="sign-in-landing__section" aria-labelledby={HOW_SECTION_ID}>
           <p className="sign-in-landing__kicker">How it works</p>
-          <h2 id="sign-in-landing-how" tabIndex={-1}>
+          <h2 id={HOW_SECTION_ID} ref={howHeading} tabIndex={-1}>
             From a first thought to work in motion
           </h2>
           <ol className="sign-in-landing__grid">

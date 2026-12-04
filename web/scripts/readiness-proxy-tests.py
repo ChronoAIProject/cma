@@ -30,6 +30,7 @@ STREAM_END = b"event: completed\ndata: finished\n\n"
 STREAM_BODY = STREAM_OPEN + b"data: " + b"x" * 4096 + b"\n\n" + STREAM_END
 ASSET_PATH = "/assets/entry-Dra1n.js"
 ASSET_BODY = b"export const retained = true;\n"
+EMBED_SCRIPT = ROOT / "web/public/embed/v1.js"
 
 
 def docker(*args):
@@ -111,6 +112,12 @@ server {
         if ($arg_state = unknown) { return 409 '{"code":"authorization_changed"}'; }
         return 200 '{"code":"cancelled"}';
     }
+    location ~ ^/api/v1/triggers/public/[^/]+/badge\\.svg$ {
+        default_type image/svg+xml;
+        add_header Referrer-Policy no-referrer always;
+        add_header Content-Security-Policy "default-src 'none'" always;
+        return 200 '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"></svg>';
+    }
     location = /auth/session {
         return 401 '{"code":"authentication_required"}';
     }
@@ -153,6 +160,7 @@ server {
             "--volume", f"{directory}/index.html:/tmp/readiness-static/index.html:ro",
             "--volume", f"{directory}/drain-stream:/tmp/readiness-static/drain-stream:ro",
             "--volume", f"{directory}/entry-Dra1n.js:/tmp/readiness-static{ASSET_PATH}:ro",
+            "--volume", f"{EMBED_SCRIPT}:/tmp/readiness-static/embed/v1.js:ro",
             "--volume", f"{directory}/web-clear-drain.sh:/docker-entrypoint.d/40-clear-web-drain.sh:ro",
             "--volume", f"{directory}/web-prestop.sh:/usr/local/bin/cma-web-prestop:ro",
             image,
@@ -194,6 +202,21 @@ server {
             return response.status, headers, response.read()
         finally:
             connection.close()
+
+    def test_public_embed_script_is_available_to_anonymous_cross_origin_hosts(self):
+        origin = {"Origin": "https://publisher.example"}
+        status, headers, script = self.request("GET", "/embed/v1.js", headers=origin)
+        self.assertEqual(status, 200)
+        self.assertEqual(script, EMBED_SCRIPT.read_bytes())
+        self.assertIn(headers.get("content-type", "").split(";", 1)[0],
+                      ("application/javascript", "text/javascript"))
+        self.assertEqual(headers.get("access-control-allow-origin"), "*")
+        self.assertNotIn("access-control-allow-credentials", headers)
+        self.assertEqual(headers.get("x-content-type-options"), "nosniff")
+        for unrelated_path in ("/", "/embed/missing.js", "/ready"):
+            with self.subTest(path=unrelated_path):
+                _, unrelated, _ = self.request("GET", unrelated_path, headers=origin)
+                self.assertNotIn("access-control-allow-origin", unrelated)
 
     def test_anonymous_ready_preserves_json(self):
         response = self.get("/ready")
@@ -340,6 +363,24 @@ server {
                     status, headers, _ = self.post("POST", prefix + suffix, size)
                     self.assertEqual(status, 413)
                     self.assertEqual(headers["referrer-policy"], ["no-referrer"])
+
+    def test_public_trigger_badge_has_only_no_referrer(self):
+        for prefix in ("/api/v1", "/api/agent-manager/v1"):
+            for badge, theme in [("pub_fixture", "auto"), ("pub_missing", "dark")]:
+                path = f"{prefix}/triggers/public/{badge}/badge.svg?theme={theme}"
+                with self.subTest(path=path):
+                    status, headers, body = self.request(
+                        "GET", path, headers={"Referer": "https://example.test/embed"}
+                    )
+                    self.assertEqual(status, 200)
+                    self.assertEqual(headers["referrer-policy"], ["no-referrer"])
+                    self.assertEqual(headers["content-type"], "image/svg+xml")
+                    self.assertEqual(headers["content-security-policy"], "default-src 'none'")
+                    self.assertTrue(body.startswith(b"<svg"))
+        self.assertEqual(
+            self.get("/api/v1/triggers/public/pub_fixture")[1]["referrer-policy"],
+            ["strict-origin-when-cross-origin"],
+        )
 
     def test_monitor_rejects_malformed_or_incomplete_assertions(self):
         for body in [b"{", b"null", b"[]", b'{}', b'{"status":"ready"}']:

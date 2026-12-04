@@ -206,13 +206,36 @@ describe('the pre-paint boot script', () => {
    * module gives.
    */
   const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
-  const inline = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+  function inlineScript(source: string) {
+    const fixture = new DOMParser().parseFromString(source, 'text/html');
+    return fixture.querySelector('script:not([src])')?.textContent ?? '';
+  }
+  const inline = inlineScript(html);
 
   /** Run the inline script against the current jsdom document. */
-  function boot() {
-    expect(inline.trim(), 'index.html has no inline boot script').not.toBe('');
-    new Function('window', 'document', inline)(window, document);
+  function boot(source = html) {
+    const script = inlineScript(source);
+    expect(script.trim(), 'index.html has no inline boot script').not.toBe('');
+    new Function('window', 'document', script)(window, document);
   }
+
+  it.each([
+    [
+      'script attributes',
+      html.replace('<script>', '<script nonce="fixture" type="text/javascript">'),
+    ],
+    ['multiline attributes', html.replace('<script>', '<SCRIPT\n nonce="fixture"\n>')],
+    [
+      'an HTML comment',
+      html.replace('<body>', '<body><!-- <script>throw new Error("comment");</script> -->'),
+    ],
+    ['an external script', html.replace('<body>', '<body><script src="/fixture.js"></script>')],
+  ])('finds and runs the boot script with %s', (_description, source) => {
+    expect(inlineScript(source)).toBe(inline);
+    expect(isDark()).toBe(false);
+    boot(source);
+    expect(isDark()).toBe(true);
+  });
 
   it.each([
     ['dark', false, true],

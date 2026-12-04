@@ -58,7 +58,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 34);
+    assert_eq!(GRADUATED.len(), 26);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -469,6 +469,7 @@ fn environment_probe() {
     match mode.as_str() {
         "on" => check(&[]),
         "retired-routing" => observed_settings::check_retired_routing_inputs(),
+        "retired-whatsapp" => observed_settings::check_retired_whatsapp_inputs(),
         "off" => check(&names().collect::<Vec<_>>()),
         // The child is single-threaded, so it may change its own environment.
         "each" => {

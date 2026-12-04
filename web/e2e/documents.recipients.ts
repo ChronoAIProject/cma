@@ -3,6 +3,38 @@ import { LocalDocuments, documentId } from './documents.fixture';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark']) {
+    test(`LOCAL named grants stay identifiable after reopening Share at ${width}px ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      const fixture = new LocalDocuments();
+      fixture.shares = [
+        { subject: 'Reviewer-A', display_name: 'Local Reviewer', permission: 'read' },
+        { subject: 'Legacy-Reviewer', permission: 'comment' },
+      ];
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await fixture.route(page, baseURL!);
+      await page.goto(`/artifacts/${documentId}`);
+      await expect(page.locator('body')).toHaveCSS('color-scheme', theme);
+
+      const share = page.getByRole('button', { name: 'Share', exact: true });
+      const dialog = page.getByRole('dialog', { name: 'Share Product brief' });
+      const people = dialog.getByRole('list', { name: 'People with access' });
+      for (const reload of [false, false, true]) {
+        if (reload) await page.reload();
+        await share.press('Enter');
+        await expect(people.getByText('Local Reviewer', { exact: true })).toBeVisible();
+        await expect(people.getByText('Legacy-Reviewer', { exact: true })).toBeVisible();
+        await dialog.getByRole('button', { name: 'Done', exact: true }).press('Enter');
+        await expect(dialog).toBeHidden();
+        await expect(share).toBeFocused();
+      }
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.boundary.errors).toEqual([]);
+    });
+
     test(`LOCAL unresolved document recipients leave sharing unchanged at ${width}px ${theme}`, async ({
       page,
       baseURL,

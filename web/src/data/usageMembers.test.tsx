@@ -1,9 +1,11 @@
 import { ApiError } from '@cma/client';
 import { act, waitFor } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import type { PropsWithChildren } from 'react';
+import { expect, it, vi } from 'vitest';
 import { renderHookWithQueryClient as renderHook } from '../test/query';
-import { asOf, metricRow, metricsClient } from '../usage/metrics/testFixtures';
+import { asOf, metricRow, metricsClient, reportFixture } from '../usage/metrics/testFixtures';
 import { useUsageCharts, useUsageFilterOptions, useUsageSandboxPage } from './usageMembers';
+import { QueryIdentity } from './queryIdentity';
 
 it('continues an explicitly scoped filter discovery from loading to an empty page', async () => {
   const api = metricsClient();
@@ -69,13 +71,17 @@ it('aborts all chart reads on unmount and cannot reuse their late results', asyn
         release.push(() => resolve({ lines: [] }));
       }),
   );
-  const first = renderHook(() => useUsageCharts(api, 'first-report', 'sandbox', undefined, true));
+  const first = renderHook(() =>
+    useUsageCharts(api, reportFixture(false, 'first-report'), 'sandbox', undefined, true),
+  );
   await waitFor(() => expect(api.series).toHaveBeenCalledTimes(3));
   first.unmount();
   expect(api.series.mock.calls.every(([, options]) => options.signal.aborted)).toBe(true);
   await act(async () => release.forEach((finish) => finish()));
   api.series.mockResolvedValue({ lines: [] });
-  const second = renderHook(() => useUsageCharts(api, 'next-report', 'sandbox', 'cpu', true));
+  const second = renderHook(() =>
+    useUsageCharts(api, reportFixture(false, 'next-report'), 'sandbox', 'cpu', true),
+  );
   await waitFor(() => expect(second.result.current.data).toEqual([{ lines: [] }]));
   expect(api.series.mock.calls.map(([id, request]) => [id, request.metric])).toEqual([
     ['first-report', 'cpu'],
@@ -84,3 +90,46 @@ it('aborts all chart reads on unmount and cannot reuse their late results', asyn
     ['next-report', 'cpu'],
   ]);
 });
+
+it('retains chart data for a replacement report only until the replacement is refused', async () => {
+  const api = metricsClient();
+  const report = reportFixture();
+  const hook = renderHook(({ report }) => useUsageCharts(api, report, 'total', 'disk', true), {
+    initialProps: { report },
+  });
+  await waitFor(() => expect(hook.result.current.data).toHaveLength(1));
+  const previous = hook.result.current.data;
+  let refuse!: (error: Error) => void;
+  api.series.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        refuse = reject;
+      }),
+  );
+  hook.rerender({ report: { ...report, report_id: 'replacement' } });
+  expect(hook.result.current).toMatchObject({ data: previous, loading: false, revalidating: true });
+  await waitFor(() => expect(api.series).toHaveBeenCalledTimes(2));
+  await act(async () => refuse(new ApiError(403, 'Access denied')));
+  await waitFor(() => expect(hook.result.current.error?.denied).toBe(true));
+  expect(hook.result.current.data).toBeUndefined();
+});
+
+it.each(['source', 'authorization'] as const)(
+  'does not retain charts across a new %s',
+  async (change) => {
+    let api = metricsClient();
+    let epoch = 0;
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <QueryIdentity value={{ epoch, ready: true, canRead: () => true }}>{children}</QueryIdentity>
+    );
+    const report = reportFixture();
+    const hook = renderHook(() => useUsageCharts(api, report, 'total', 'disk', true), { wrapper });
+    await waitFor(() => expect(hook.result.current.data).toHaveLength(1));
+    if (change === 'source') api = metricsClient();
+    else epoch++;
+    api.series = vi.fn().mockImplementation(() => new Promise(() => {}));
+    hook.rerender();
+    expect(hook.result.current.data).toBeUndefined();
+    expect(hook.result.current.loading).toBe(true);
+  },
+);

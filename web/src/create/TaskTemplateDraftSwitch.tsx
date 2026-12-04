@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
-import { compileTaskTemplate, templateDefinition, type TaskTemplateId } from './taskTemplateModel';
+import {
+  compileTaskTemplate,
+  editableTaskTemplate,
+  templateDefinition,
+  type TaskTemplateId,
+} from './taskTemplateModel';
 import type { useTaskDraft } from './taskDraft';
 import { TaskDraftRecovery } from './TaskDraftRecovery';
 
@@ -55,7 +60,7 @@ export function useTaskTemplateDraftSwitch(
   };
   const clear = () => {
     setCopy(undefined);
-    const compiled = draft.template && compileTaskTemplate(draft.template);
+    const compiled = draft.template && compileTaskTemplate(editableTaskTemplate(draft.template));
     const hasFields = draft.template && Object.values(draft.template.fields).some(Boolean);
     if (compiled?.issue && hasFields) setConfirmation('partial');
     else if (!compiled?.issue && draft.text && draft.text !== compiled?.text)

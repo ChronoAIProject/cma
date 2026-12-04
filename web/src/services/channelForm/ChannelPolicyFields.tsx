@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import {
   ackDelayHint,
   ackDelayMessage,
@@ -6,10 +7,12 @@ import {
 } from './replyValidation';
 import { useRelayCapabilities } from '../RelayCapabilities';
 import { Button } from '../../ui/Button';
+import { recoverFocus } from '../../ui/plate';
 import { AdmissionFields } from './AdmissionFields';
 import { Choice, NumberField, Section, StringList, TextField, Toggle } from './Fields';
 import {
   customGroupingApplies,
+  fitPartition,
   nextSink,
   partitionKeys,
   partitionKeyUnavailable,
@@ -37,6 +40,9 @@ export function ChannelPolicyFields({
 }) {
   const discovery = useRelayCapabilities();
   const hmacErrors = useHmacReferenceErrors();
+  const removeButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const removedDestination = useRef<number | undefined>(undefined);
   const name = text(value.name);
   const nativeLark = records(value.sources).some((source) => source.type === 'native_lark');
   const threadWritesDisabled = discovery.authoring?.thread_contract_writes_enabled === false;
@@ -44,6 +50,12 @@ export function ChannelPolicyFields({
     reply = object(value.reply),
     sinks = records(reply.sinks),
     thread = object(reply.thread_contract);
+  useLayoutEffect(() => {
+    const index = removedDestination.current;
+    if (index === undefined) return;
+    removedDestination.current = undefined;
+    recoverFocus(removeButtons.current[Math.max(0, index - 1)] ?? addButton.current);
+  });
   const set = (key: string, next: unknown) => onChange(optional(value, key, next));
   const setReply = (key: string, next: unknown) => set('reply', optional(reply, key, next));
   return (
@@ -103,14 +115,12 @@ export function ChannelPolicyFields({
                 unavailable: partitionKeyUnavailable(discovery, option.value, value.sources),
               }))}
               onChange={(key) =>
-                set('partition', {
-                  // A separate custom-event grouping applies only beneath a chat grouping.
-                  ...(['conversation_and_sender', 'conversation', 'thread'].includes(key)
-                    ? partition
-                    : optional(partition, 'custom_key', undefined)),
-                  version: partition.version ?? 1,
-                  key,
-                })
+                onChange(
+                  fitPartition(discovery, {
+                    ...value,
+                    partition: { ...partition, version: partition.version ?? 1, key },
+                  }),
+                )
               }
             />
             {customGroupingApplies(discovery, value.sources) || partition.custom_key != null ? (
@@ -218,18 +228,23 @@ export function ChannelPolicyFields({
                   </>
                 ) : null}
                 <Button
-                  onClick={() =>
+                  ref={(element) => {
+                    removeButtons.current[index] = element;
+                  }}
+                  onClick={() => {
+                    removedDestination.current = index;
                     setReply(
                       'sinks',
                       sinks.filter((_, i) => i !== index),
-                    )
-                  }
+                    );
+                  }}
                 >
                   Remove destination {index + 1}
                 </Button>
               </Section>
             ))}
             <Button
+              ref={addButton}
               disabled={sinks.length >= 3}
               onClick={() => setReply('sinks', [...sinks, nextSink(sinks)])}
             >

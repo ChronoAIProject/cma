@@ -471,7 +471,11 @@ export function ConsoleContent({
             <ConsoleNotices error={actions.error} fileDownload={fileDownload} />
             <RouteBoundary
               route={route}
-              managesTitle={route.kind !== 'agent' && route.kind !== 'sandbox'}
+              managesTitle={
+                route.kind === 'document'
+                  ? 'initial'
+                  : route.kind !== 'agent' && route.kind !== 'sandbox'
+              }
               fallback={openingPreparationFallback(taskPreparation.operation, {
                 client,
                 viewerId: user.id,

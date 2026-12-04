@@ -1,7 +1,7 @@
 import type { AgentEvent, AgentLiveEvent, AgentStatus, AgentUsage } from '../api/types';
 import { orderEntries } from './chronology';
 export { conversationFromTranscript } from './transcript';
-import { durableUsage } from './usage';
+import { durableUsage, liveUsage } from './usage';
 import { clearLiveGapRun, durableAssistantMessage, liveMessage } from './liveMessage';
 import { liveTool, reportToolExitCode, updateTool } from './toolCalls';
 import { setPlan } from './plans';
@@ -324,21 +324,7 @@ function patchState(
           }),
         };
   }
-  if (path === '/usage') {
-    const usage = object(item.value);
-    const turn = object(usage?.currentTurn);
-    return usage === undefined
-      ? state
-      : durableUsage(state, {
-          input_tokens: usage.inputTokens,
-          output_tokens: usage.outputTokens,
-          context_used: usage.contextUsed,
-          context_window: usage.contextWindow,
-          turn_sequence: turn?.turnSequence,
-          turn_input_tokens: turn?.inputTokens,
-          turn_output_tokens: turn?.outputTokens,
-        });
-  }
+  if (path === '/usage') return liveUsage(state, item.value);
   if (path.startsWith('/usage/')) {
     const field = path.slice('/usage/'.length);
     const usage = state.usage ?? {
@@ -357,7 +343,11 @@ function patchState(
       contextWindow: 'contextWindow',
     };
     const key = fields[field];
-    return key === undefined ? state : { ...state, usage: { ...usage, [key]: value } };
+    if (key === undefined) return state;
+    // A legacy partial input patch carries no matching cache observation.
+    const cache =
+      key === 'inputTokens' && value !== usage.inputTokens ? undefined : usage.cachedInputTokens;
+    return { ...state, usage: { ...usage, [key]: value, cachedInputTokens: cache } };
   }
   if (path === '/status' && text(item.value) !== undefined) {
     if (

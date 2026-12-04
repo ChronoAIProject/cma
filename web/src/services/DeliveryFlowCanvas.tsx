@@ -271,6 +271,9 @@ export function DeliveryFlowCanvas({
     >
       <ReactFlow
         aria-label="Delivery map"
+        aria-hidden={illustrative || undefined}
+        inert={illustrative || undefined}
+        proOptions={illustrative ? { hideAttribution: true } : undefined}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -306,6 +309,19 @@ export function DeliveryFlowCanvas({
           />
         ) : null}
       </ReactFlow>
+      {/* The static figure provides the text alternative. Keep the credit reachable outside its inert canvas. */}
+      {illustrative ? (
+        <div className="react-flow__panel bottom right react-flow__attribution">
+          <a
+            href="https://reactflow.dev"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="React Flow attribution"
+          >
+            React Flow
+          </a>
+        </div>
+      ) : null}
       {overlay ? (
         <div ref={overlayElement} className="delivery-flow__overlay">
           {overlay}

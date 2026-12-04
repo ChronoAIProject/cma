@@ -68,10 +68,9 @@ function topEscapeDismiss(platePanel?: HTMLElement): EscapeDismissEntry | undefi
 }
 
 function focusInitial(panel: HTMLElement) {
-  const reachable = focusable(panel);
-  const first =
-    reachable.find((element) => element.dataset.initialFocus === 'true') ?? reachable[0];
-  (first ?? panel).focus();
+  const preferred = panel.querySelectorAll<HTMLElement>('[data-initial-focus="true"]');
+  if (Array.from(preferred).some((element) => recoverFocus(element))) return;
+  (focusable(panel)[0] ?? panel).focus();
 }
 
 /**
