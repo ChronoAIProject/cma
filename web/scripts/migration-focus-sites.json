@@ -101,13 +101,6 @@
   {
     "path": "agent/files/FilePreview.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( button )",
-    "owner": "caller",
-    "reason": "Switching image preview mode selects its corresponding control."
-  },
-  {
-    "path": "agent/files/FilePreview.tsx",
-    "metric": "focus",
     "anchor": "focusTarget ( editor . current )",
     "owner": "caller",
     "reason": "The file preview selects the text editor."
@@ -125,6 +118,13 @@
     "anchor": "focusTarget ( inputRef . current )",
     "owner": "caller",
     "reason": "File creation selects the form input."
+  },
+  {
+    "path": "agent/files/useFileRename.ts",
+    "metric": "focus",
+    "anchor": "focusTarget ( cancelledFocus . current )",
+    "owner": "caller",
+    "reason": "Cancelling a file rename restores focus to the control that opened it."
   },
   {
     "path": "agent/files/useFileRename.ts",
