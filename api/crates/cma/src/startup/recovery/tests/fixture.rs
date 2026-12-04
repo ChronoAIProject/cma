@@ -406,7 +406,6 @@ impl Fixture {
                 "--ignored",
                 "--nocapture",
             ])
-            .env("RUST_MIN_STACK", "33554432")
             .env("CMA_E1_PROCESS_CHILD", "1");
         command
     }
