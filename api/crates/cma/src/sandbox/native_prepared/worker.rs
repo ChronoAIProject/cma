@@ -128,6 +128,23 @@ impl NativePreparedWorker {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        store: Arc<MongoSandboxStore>,
+        adapter: Arc<dyn SandboxAdapter>,
+        deployment_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            store,
+            adapter,
+            deployment_id: deployment_id.into(),
+            desired: None,
+            target: 0,
+            machine_desired: None,
+            machine_target: 0,
+        }
+    }
+
     async fn reconcile_targets(
         &self,
         shutdown: &watch::Receiver<bool>,
@@ -254,7 +271,10 @@ impl NativePreparedWorker {
         })
     }
 
-    async fn run_claim(&self, claim: NativePreparedClaim) -> Result<(), SandboxStoreError> {
+    pub(crate) async fn run_claim(
+        &self,
+        claim: NativePreparedClaim,
+    ) -> Result<(), SandboxStoreError> {
         let operation = async {
             if claim.record.state == WarmSandboxState::Retiring {
                 super::retire_step(self.adapter.as_ref(), &claim.record)

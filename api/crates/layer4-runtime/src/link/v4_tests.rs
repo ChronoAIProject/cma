@@ -445,5 +445,7 @@ async fn v4_contract_routes_round_trip() {
 mod open_notice_tests;
 #[path = "v4_prepared_bootstrap_tests.rs"]
 mod prepared_bootstrap_tests;
+#[path = "v4_prepared_status_tests.rs"]
+mod prepared_status_tests;
 #[path = "v4_receipt_replay_tests.rs"]
 mod receipt_replay_tests;

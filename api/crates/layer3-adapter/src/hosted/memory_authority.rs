@@ -77,6 +77,65 @@ struct Admission<'a> {
 }
 
 impl MutationLedger {
+    /// Read-only preparation lease check for one unowned prepared Agent slot.
+    pub(super) fn verify_prepared_slot_authority(
+        &self,
+        workspace: &str,
+        slot: &AgentSlot,
+        open_rt_op_id: &str,
+        receiver: &RuntimeIdentity,
+        authority_fence: u64,
+    ) -> crate::Result<()> {
+        if authority_fence == 0 {
+            return Err(AdapterError::Rejected(
+                "prepared_agent_stale_fence: preparation lease fence is invalid".into(),
+            ));
+        }
+        let workspace_scope = MutationScope::Workspace(workspace.to_owned());
+        let slot_scope = MutationScope::Agent {
+            workspace: workspace.to_owned(),
+            slot: slot.clone(),
+        };
+        for scope in [&MutationScope::Runtime, &workspace_scope, &slot_scope] {
+            if let Some(ledger) = self.scopes.get(scope) {
+                if authority_fence < ledger.current_fence {
+                    return Err(AdapterError::Rejected(
+                        "prepared_agent_stale_fence: preparation lease fence is stale".into(),
+                    ));
+                }
+            }
+        }
+        let parent = self.scopes.get(&workspace_scope);
+        if parent.is_some_and(|ledger| ledger.descendants_blocked) {
+            return Err(AdapterError::Rejected(
+                "prepared_agent_unavailable: prepared workspace was superseded".into(),
+            ));
+        }
+        let parent_barrier = parent.map_or(0, |ledger| ledger.descendant_barrier);
+        let Some(receipt) = self.receipts.get(open_rt_op_id) else {
+            return Err(AdapterError::Rejected(
+                "prepared_agent_unavailable: prepared open operation is absent".into(),
+            ));
+        };
+        let latest = self
+            .scopes
+            .get(&slot_scope)
+            .and_then(|ledger| ledger.completion_order.back())
+            .map(String::as_str);
+        if receipt.scope != slot_scope
+            || receipt.action != "open_agent_complete"
+            || receipt.parent_barrier != parent_barrier
+            || receipt.receiver.as_ref() != Some(receiver)
+            || receipt.result.is_err()
+            || latest != Some(open_rt_op_id)
+        {
+            return Err(AdapterError::Rejected(
+                "prepared_agent_unavailable: prepared open receipt does not match this slot".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// The caller holds the runtime lock from admission through completion.
     /// An exact replay may carry a newer envelope around the same terminal result.
     fn execute<T, R>(

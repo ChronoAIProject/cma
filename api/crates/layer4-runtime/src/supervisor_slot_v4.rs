@@ -440,6 +440,7 @@ impl Supervisor {
                     launch: process.launch.clone(),
                     bridge: process.bridge.clone(),
                     slot: Some(process.clone()),
+                    prepared_probe_fence: std::sync::atomic::AtomicU64::new(0),
                 },
             );
             process

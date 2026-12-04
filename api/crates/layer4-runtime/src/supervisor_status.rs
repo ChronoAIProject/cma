@@ -1,5 +1,8 @@
-use layer3_adapter::{RuntimeStatus, RuntimeStatusRequest};
+use layer3_adapter::{
+    PreparedAgentStatus, PreparedAgentStatusRequest, RuntimeStatus, RuntimeStatusRequest,
+};
 
+use super::agent::receipts::SlotBinding;
 use super::{Phase, Supervisor};
 use crate::failure::{Result, RuntimeError};
 
@@ -120,6 +123,164 @@ impl Supervisor {
         status.validate_for(&request).map_err(|_| invalid())?;
         Ok(status)
     }
+
+    pub(super) async fn prepared_agent_status(
+        &self,
+        request: PreparedAgentStatusRequest,
+    ) -> Result<PreparedAgentStatus> {
+        request.validate().map_err(|_| {
+            prepared_invalid(
+                "prepared_agent_identity_invalid",
+                "prepared agent status request is invalid",
+            )
+        })?;
+        if request.sandbox_id != self.config.sandbox_id
+            || request.generation != self.config.generation
+            || self.config.home_identity.as_ref() != Some(&request.home_identity)
+            || request.boot_id != self.boot_id
+        {
+            return Err(prepared_invalid(
+                "prepared_agent_identity_invalid",
+                "prepared agent status does not match this runtime boot or identity",
+            ));
+        }
+        let home = crate::persistent_home::verify(&self.config)?.ok_or_else(|| {
+            prepared_invalid(
+                "prepared_agent_identity_invalid",
+                "prepared agent status requires a bound persistent home",
+            )
+        })?;
+        let installation = crate::install_state::inspect(&self.config)?;
+        if !home.installation_ready(installation.as_ref())? {
+            return Err(prepared_invalid(
+                "prepared_agent_not_unowned",
+                "prepared runtime installation proof is absent",
+            ));
+        }
+        if *self.phase.read().await != Phase::Installed {
+            return Err(prepared_invalid(
+                "prepared_agent_not_unowned",
+                "prepared runtime is not in the unowned installed phase",
+            ));
+        }
+        self.mutations
+            .mutation_ledger()?
+            .verify_prepared_slot_authority(
+                request.workspace_id.clone(),
+                request.slot.as_str().to_owned(),
+                request.open_rt_op_id.clone(),
+                self.boot_id.clone(),
+                request.authority_fence,
+            )
+            .await?;
+        let binding = SlotBinding::read(&self.config, &request.slot)?.ok_or_else(|| {
+            prepared_invalid(
+                "prepared_agent_slot_invalid",
+                "prepared agent slot binding is absent",
+            )
+        })?;
+        let Some(resources) = binding.resources.as_ref() else {
+            return Err(prepared_invalid(
+                "prepared_agent_slot_invalid",
+                "prepared agent slot resources are absent",
+            ));
+        };
+        if binding.slot != request.slot
+            || binding.workspace != request.workspace_id
+            || binding.operation != request.open_rt_op_id
+            || binding.conversation.as_ref() != Some(&request.conversation_id)
+            || binding.home_adoption.is_some()
+            || !binding.writer.as_ref().is_some_and(|writer| {
+                writer.boot == self.boot_id && writer.operation == request.open_rt_op_id
+            })
+            || crate::workspace_removal_paths::inspect_live(
+                &self.config.home,
+                &binding.workspace,
+                &binding.worktree.workspace,
+            )? != crate::workspace_removal_paths::Presence::Original
+            || !binding
+                .home_identity
+                .is_some_and(|id| id.require(std::path::Path::new(&resources.home)).is_ok())
+            || !binding.worktree_identity.is_some_and(|id| {
+                id.require(std::path::Path::new(&resources.worktree_path))
+                    .is_ok()
+            })
+        {
+            return Err(prepared_invalid(
+                "prepared_agent_slot_invalid",
+                "prepared agent slot binding does not match the recorded open operation",
+            ));
+        }
+        let phase = self.phase.read().await;
+        if *phase != Phase::Installed {
+            return Err(prepared_invalid(
+                "prepared_agent_not_unowned",
+                "prepared runtime left the unowned installed phase",
+            ));
+        }
+        let agents = self.agents.read().await;
+        let Some(agent_process) = agents.get(&request.slot) else {
+            return Err(prepared_invalid(
+                "prepared_agent_not_live",
+                "prepared agent process is not live",
+            ));
+        };
+        let Some(slot_process) = agent_process.slot.as_ref() else {
+            return Err(prepared_invalid(
+                "prepared_agent_not_live",
+                "prepared agent process is not live",
+            ));
+        };
+        if slot_process.bridge.is_ended() {
+            return Err(prepared_invalid(
+                "prepared_agent_not_live",
+                "prepared agent process has exited",
+            ));
+        }
+        if slot_process
+            .attachment_launch_key(&request.open_rt_op_id)
+            .as_deref()
+            != Some(request.open_rt_op_id.as_str())
+            || !slot_process.confirms_conversation(&request.conversation_id)
+            || slot_process.launch.cwd != resources.worktree_path
+            || slot_process.launch.home != resources.home
+        {
+            return Err(prepared_invalid(
+                "prepared_agent_session_mismatch",
+                "prepared agent process does not match the accepted open operation or conversation",
+            ));
+        }
+        if !agent_process.observe_prepared_probe_fence(request.authority_fence) {
+            return Err(prepared_invalid(
+                "prepared_agent_stale_fence",
+                "prepared agent status authority fence is behind a newer preparation claim",
+            ));
+        }
+        drop(agents);
+        drop(phase);
+        let status = PreparedAgentStatus {
+            sandbox_id: request.sandbox_id.clone(),
+            generation: request.generation,
+            home_identity: request.home_identity.clone(),
+            boot_id: self.boot_id.clone(),
+            workspace_id: request.workspace_id.clone(),
+            slot: request.slot.clone(),
+            open_rt_op_id: request.open_rt_op_id.clone(),
+            conversation_id: request.conversation_id.clone(),
+            authority_fence: request.authority_fence,
+        };
+        status.validate_for(&request).map_err(|_| {
+            prepared_invalid(
+                "prepared_agent_identity_invalid",
+                "prepared agent status failed response validation",
+            )
+        })?;
+        Ok(status)
+    }
+}
+
+fn prepared_invalid(code: &'static str, detail: &'static str) -> RuntimeError {
+    RuntimeError::rejected(code, detail)
 }
 
 fn invalid() -> RuntimeError {

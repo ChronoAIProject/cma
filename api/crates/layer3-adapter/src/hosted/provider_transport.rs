@@ -56,6 +56,8 @@ pub struct ProviderHostedControlTransport {
     bounded_update_relay: bool,
     shared_runtime_output: bool,
     native_close_agent_lane: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    attachment_identity_lookups: Arc<std::sync::Mutex<BTreeMap<(RuntimeHandle, AgentSlot), usize>>>,
 }
 
 #[derive(Clone)]
@@ -477,3 +479,6 @@ mod binding;
 mod capacity_proof;
 #[path = "provider_stale_turn.rs"]
 mod stale_turn;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "provider_transport_test_support.rs"]
+mod test_support;

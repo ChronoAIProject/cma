@@ -346,6 +346,12 @@ impl ProviderHostedControlTransport {
     )> {
         use super::super::hosted_control_transport::current_attachment_identity;
 
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let mut counts = self.attachment_identity_lookups.lock().unwrap();
+            *counts.entry(key.clone()).or_default() += 1;
+        }
+
         let supplied_identity = current_attachment_identity();
         let (mut identity, pinned_stream) = {
             let state = self.state.lock().await;

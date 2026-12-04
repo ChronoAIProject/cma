@@ -7,6 +7,8 @@ use layer3_adapter::{
 };
 use std::collections::VecDeque;
 
+#[path = "native_prepared_health_tests/cross_am_tests.rs"]
+mod cross_am_tests;
 #[path = "native_prepared_health_tests/retry_tests.rs"]
 mod retry_tests;
 
@@ -47,6 +49,7 @@ struct Probe {
     inspections: AtomicUsize,
     plain_adoptions: AtomicUsize,
     separate_status: AtomicUsize,
+    session_checks: AtomicUsize,
     reconnects: AtomicUsize,
 }
 
@@ -126,8 +129,15 @@ impl HostedBackend for CoherentBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
-        if matches!(request, RequestFrame::RuntimeStatus(_)) {
-            self.probe.separate_status.fetch_add(1, Ordering::SeqCst);
+        match &request {
+            RequestFrame::RuntimeStatus(_) => {
+                self.probe.separate_status.fetch_add(1, Ordering::SeqCst);
+            }
+            RequestFrame::PreparedAgentStatus(_) => {
+                self.probe.session_checks.fetch_add(1, Ordering::SeqCst);
+                apply_fault(&self.probe.session_faults).await?;
+            }
+            _ => {}
         }
         self.backend.exchange(handle, request).await
     }
@@ -142,15 +152,7 @@ impl HostedBackend for CoherentBackend {
         settings: HostedAgentOpenSettings,
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {
-        let running = self.backend.snapshot(handle).await.unwrap();
-        let original = running.agents.get(slot).expect("prepared Agent slot");
-        assert_eq!(original.0.as_ref(), conversation_id);
-        assert!(running
-            .worktrees
-            .values()
-            .any(|worktree| &worktree.agent_id == slot && worktree.worktree_path == cwd));
         self.probe.reconnects.fetch_add(1, Ordering::SeqCst);
-        apply_fault(&self.probe.session_faults).await?;
         self.backend
             .attach_agent(
                 handle,
@@ -189,6 +191,7 @@ fn coherent(
         inspections: AtomicUsize::new(0),
         plain_adoptions: AtomicUsize::new(0),
         separate_status: AtomicUsize::new(0),
+        session_checks: AtomicUsize::new(0),
         reconnects: AtomicUsize::new(0),
     });
     let adapter = CodexAdapter::with_backend(
@@ -250,11 +253,19 @@ async fn coherent_prepared_health_reuses_status_and_still_checks_exact_session()
     assert_eq!(probe.inspections.load(Ordering::SeqCst), 1);
     assert_eq!(probe.plain_adoptions.load(Ordering::SeqCst), 0);
     assert_eq!(probe.separate_status.load(Ordering::SeqCst), 0);
-    assert_eq!(probe.reconnects.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.session_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
     assert_eq!(
         harness.backend.requests().await[before..]
             .iter()
             .filter(|(_, r)| matches!(r, RequestFrame::RuntimeStatus(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        harness.backend.requests().await[before..]
+            .iter()
+            .filter(|(_, r)| matches!(r, RequestFrame::PreparedAgentStatus(_)))
             .count(),
         1
     );
@@ -280,6 +291,7 @@ async fn coherent_prepared_health_retires_changed_process_credential_or_agent_co
         assert_eq!(next, retired);
         assert_eq!(probe.inspections.load(Ordering::SeqCst), 1);
         assert_eq!(probe.separate_status.load(Ordering::SeqCst), 0);
+        assert_eq!(probe.session_checks.load(Ordering::SeqCst), 0);
         assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
         assert!(harness.actions.snapshot().is_empty());
     }
@@ -300,6 +312,7 @@ async fn coherent_prepared_health_rejects_foreign_home_image_or_missing_status()
             check(adapter.as_ref(), &prepared).await,
             Err(AdapterError::Rejected(_))
         ));
+        assert_eq!(probe.session_checks.load(Ordering::SeqCst), 0);
         assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
         assert_eq!(probe.separate_status.load(Ordering::SeqCst), 0);
         assert!(harness.actions.snapshot().is_empty());
@@ -317,7 +330,8 @@ async fn coherent_prepared_health_recovers_lost_status_in_the_same_step() {
         .lose_next_response(WireOperation::RuntimeStatus);
     assert_eq!(check(adapter.as_ref(), &prepared).await.unwrap(), prepared);
     assert_eq!(probe.inspections.load(Ordering::SeqCst), 2);
-    assert_eq!(probe.reconnects.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.session_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
     assert_eq!(probe.separate_status.load(Ordering::SeqCst), 0);
 }
 
@@ -338,6 +352,7 @@ async fn coherent_prepared_inspection_allows_initial_installation_without_owner_
     assert_eq!(probe.inspections.load(Ordering::SeqCst), 1);
     assert_eq!(probe.plain_adoptions.load(Ordering::SeqCst), 0);
     assert_eq!(probe.separate_status.load(Ordering::SeqCst), 0);
+    assert_eq!(probe.session_checks.load(Ordering::SeqCst), 0);
     assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
     assert!(harness.actions.snapshot().is_empty());
 }
@@ -361,6 +376,7 @@ async fn coherent_prepared_health_absent_runtime_keeps_retirement_semantics() {
         "missing coherent observation retains ordinary adoption fallback"
     );
     assert_eq!(probe.separate_status.load(Ordering::SeqCst), 0);
+    assert_eq!(probe.session_checks.load(Ordering::SeqCst), 0);
     assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
     assert!(harness.actions.snapshot().is_empty());
 }
@@ -382,7 +398,8 @@ async fn coherent_prepared_health_session_failure_is_not_hidden_by_process_statu
         failure
     );
     assert_eq!(probe.inspections.load(Ordering::SeqCst), 1);
-    assert_eq!(probe.reconnects.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.session_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.reconnects.load(Ordering::SeqCst), 0);
     assert_eq!(probe.separate_status.load(Ordering::SeqCst), 0);
     assert!(harness.actions.snapshot().is_empty());
 }

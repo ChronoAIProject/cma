@@ -241,7 +241,13 @@ impl SandboxAdapter for HostedAdapter {
     async fn runtime_status(&self, handle: &RuntimeHandle) -> Result<crate::RuntimeStatus> {
         self.inspect_runtime_status(handle).await
     }
-
+    async fn prepared_agent_status(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::PreparedAgentStatusRequest,
+    ) -> Result<crate::PreparedAgentStatus> {
+        self.inspect_prepared_agent_status(handle, request).await
+    }
     async fn provision_runtime(&self, request: &RuntimeProvisionRequest) -> Result<RuntimeHandle> {
         if crate::create_allocation::ALLOCATION_DISPATCH
             .try_with(|_| ())
@@ -260,14 +266,12 @@ impl SandboxAdapter for HostedAdapter {
         self.provision_rendered(&request.released_spec(), rendered)
             .await
     }
-
     async fn runtime_termination(
         &self,
         handle: &RuntimeHandle,
     ) -> Result<Option<crate::RuntimeTermination>> {
         self.backend.runtime_termination(handle).await
     }
-
     async fn runtime_inventory(&self) -> Result<Vec<RuntimeObservation>> {
         self.inventory_exact().await
     }

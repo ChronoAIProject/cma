@@ -54,6 +54,7 @@ struct MemoryAgent {
     rt_op_id: String,
     boot_id: String,
     accepted_fence: u64,
+    prepared_probe_fence: u64,
     launch: lifecycle::AgentProcessPlan,
     output_stream_id: uuid::Uuid,
     running: bool,
