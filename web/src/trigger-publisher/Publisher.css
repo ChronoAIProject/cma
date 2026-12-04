@@ -208,22 +208,31 @@
 .trigger-draft-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-height: 28px;
-  padding: 2px 8px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 6px;
-  color: var(--dsw-alias-preview-light-label);
-  background: var(--dsw-alias-preview-light-bg);
-  font: var(--dsw-font-xs-13);
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.trigger-draft-badge svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.trigger-draft-badge rect {
+  fill: var(--dsw-alias-trigger-badge-light-bg);
+  stroke: var(--dsw-alias-trigger-badge-light-border);
+}
+.trigger-draft-badge text {
+  fill: var(--dsw-alias-trigger-badge-light-label);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+  font-size: 13px;
   font-weight: 600;
 }
-.trigger-draft-badge[data-theme='dark'] {
-  color: var(--dsw-alias-preview-dark-label);
-  background: var(--dsw-alias-preview-dark-bg);
+.trigger-draft-badge[data-theme='dark'] rect {
+  fill: var(--dsw-alias-trigger-badge-dark-bg);
+  stroke: var(--dsw-alias-trigger-badge-dark-border);
 }
-.trigger-draft-badge img {
-  flex: none;
+.trigger-draft-badge[data-theme='dark'] text {
+  fill: var(--dsw-alias-trigger-badge-dark-label);
 }
 .trigger-placements > li {
   display: flex;

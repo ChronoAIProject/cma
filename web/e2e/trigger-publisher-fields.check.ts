@@ -1,6 +1,76 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { publisherFixture } from './public-journeys.fixture';
 import { expectFieldError, expectFieldErrorCleared } from './field-error';
+
+for (const width of [390, 1600]) {
+  for (const appearance of ['light', 'dark'] as const) {
+    test(`LOCAL Trigger draft badge artwork at ${width}px in ${appearance}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: appearance, reducedMotion: 'reduce' });
+      await page.addInitScript(
+        (theme) => localStorage.setItem('cma:appearance', theme),
+        appearance,
+      );
+      const { harness, boundary } = await publisherFixture(page, baseURL!, 'owner');
+      await page.goto('/triggers/manage');
+      const next = page.getByRole('button', { name: 'Next', exact: true });
+      await next.click();
+      await next.click();
+      const labels = page.getByRole('group', { name: 'Button label (draft previews)' });
+      const keys = ['open_in_cma', 'chat_with_this', 'run_with_cma', 'try_it'];
+      const sharedMark = readFileSync(
+        new URL(`../src/assets/brand/pixel/mark-${appearance}.svg`, import.meta.url),
+        'utf8',
+      );
+      for (const [index, key] of keys.entries()) {
+        // These fixtures record the output of the public badge route.
+        const publicBadge = readFileSync(
+          new URL(
+            `../../api/crates/layer1-public/tests/fixtures/trigger-badges/${key}-${appearance}-available.svg`,
+            import.meta.url,
+          ),
+          'utf8',
+        );
+        const row = labels.locator('label').nth(index);
+        const artwork = row.locator('svg');
+        const radio = row.getByRole('radio');
+        await expect(radio).toHaveAccessibleName(
+          publicBadge.match(/<title[^>]*>([^<]+)<\/title>/)![1]!,
+        );
+        await expect(row.getByText('Draft', { exact: true })).toBeVisible();
+        await expect(artwork).toHaveAttribute(
+          'viewBox',
+          publicBadge.match(/viewBox="([^"]+)"/)![1]!,
+        );
+        await expect(artwork.locator('rect')).toHaveCSS(
+          'fill',
+          appearance === 'dark' ? 'rgb(13, 17, 23)' : 'rgb(255, 255, 255)',
+        );
+        const mark = await artwork.locator('image').getAttribute('href');
+        const response = await page.request.get(new URL(mark!, baseURL).href);
+        expect(response.ok()).toBe(true);
+        const svg = await response.text();
+        expect(svg.trim()).toBe(sharedMark.trim());
+      }
+      await labels.screenshot({ path: info.outputPath(`draft-badges-${width}-${appearance}.png`) });
+      const theme = page.getByRole('button', { name: 'Theme', exact: true });
+      await theme.click();
+      await page
+        .getByRole('option', { name: appearance === 'dark' ? 'Light' : 'Dark', exact: true })
+        .click();
+      await expect(labels.locator('.trigger-draft-badge').first()).toHaveAttribute(
+        'data-theme',
+        appearance === 'dark' ? 'light' : 'dark',
+      );
+      expect(harness.commands).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {

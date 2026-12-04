@@ -115,6 +115,13 @@ body {
   --dsw-alias-preview-light-label: var(--dsw-static-zinc-950);
   --dsw-alias-preview-dark-bg: var(--dsw-static-zinc-925);
   --dsw-alias-preview-dark-label: var(--dsw-static-zinc-50);
+  /* Both palettes are available because the preview can select either public badge theme. */
+  --dsw-alias-trigger-badge-light-bg: var(--dsw-static-zinc-0);
+  --dsw-alias-trigger-badge-light-border: #d0d7de;
+  --dsw-alias-trigger-badge-light-label: #1f2328;
+  --dsw-alias-trigger-badge-dark-bg: #0d1117;
+  --dsw-alias-trigger-badge-dark-border: #30363d;
+  --dsw-alias-trigger-badge-dark-label: #f0f6fc;
   --dsw-alias-bg-base: var(--dsw-static-zinc-0);
   --dsw-alias-bg-layer-1: var(--dsw-static-zinc-0);
   --dsw-alias-bg-layer-2: var(--dsw-static-zinc-75);
