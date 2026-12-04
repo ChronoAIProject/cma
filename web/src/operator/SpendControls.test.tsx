@@ -33,6 +33,47 @@ const change = (label: string, value: string) =>
 const save = () => screen.getByRole('button', { name: 'Save settings' });
 
 describe('admin spend controls', () => {
+  it.each(['Etc/Unknown', 'Asia/Singapore', 'Factory'])(
+    'saves a numeric cap edit while preserving the saved timezone %s',
+    async (day_timezone) => {
+      const { client, budget, initial, user } = setup();
+      budget.default_policy = { ...budget.default_policy!, day_timezone };
+      render(<PlatformSettings client={client} />);
+      await openSettingsEditors();
+      change('Per-turn cap (accounting units)', '80');
+      await user.click(save());
+      expect(client.admin.replaceSettings).toHaveBeenCalledTimes(1);
+      expect(client.admin.replaceSettings).toHaveBeenCalledWith(
+        {
+          expected_revision: initial.revision,
+          settings: {
+            ...initial.settings,
+            model_budget: {
+              ...budget,
+              default_policy: { ...budget.default_policy, turn_limit: 80 },
+            },
+          },
+        },
+        { signal: expect.any(AbortSignal) },
+      );
+      await screen.findByText('Settings saved at revision 5.');
+    },
+  );
+  it.each(['Day-boundary timezone (IANA)', 'Owner override 1: Day-boundary timezone (IANA)'])(
+    'blocks the retired US/Pacific-New alias in %s before saving',
+    async (label) => {
+      const { client, user } = setup();
+      render(<PlatformSettings client={client} />);
+      await openSettingsEditors();
+      change(label, 'US/Pacific-New');
+      await user.click(save());
+      expect(client.admin.replaceSettings).not.toHaveBeenCalled();
+      expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByLabelText(label)).toHaveAccessibleDescription(
+        'Enter a valid IANA timezone name.',
+      );
+    },
+  );
   it('saves configured units with the loaded revision and preserves policies when disabled', async () => {
     const { client, budget, initial, user } = setup();
     render(<PlatformSettings client={client} />);
