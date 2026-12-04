@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from switch_registry.build_input_tests import check_reviewed_generator
+from switch_registry.compatibility_tests import check_bundle_discard_scope
 from switch_registry.iteration_tests import check_loop_key_source
 from switch_registry.legacy_scope_tests import LegacyScopeTests
 from switch_registry.schema import CATALOG
@@ -35,6 +36,9 @@ mod fixture {
 
 
 class SwitchRegistryTests(LegacyScopeTests, unittest.TestCase):
+    def test_bundle_discard_requires_exact_compatibility_site(self):
+        check_bundle_discard_scope(self)
+
     def test_implicit_iteration_requires_proven_key_source(self):
         check_loop_key_source(self)
 

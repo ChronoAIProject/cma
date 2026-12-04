@@ -2,10 +2,11 @@
 mod switch_cases;
 use switch_cases::SWITCHES;
 
-use super::super::{BackendFreeConfig, Config, StartupConfig};
+use super::super::{feature_switches, BackendFreeConfig, Config, FeatureFlags, StartupConfig};
 use super::runtime_canaries::{agent_catalog, native_config};
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
+const CONTEXT_LOOKUP: &str = "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED";
 const OWNER: &str = "synthetic-owner";
 const WARM_POOL: &str = "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED";
 const STARTUP_HEALTH: &str = "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED";
@@ -344,6 +345,93 @@ fn extension_keeps_bundle_validation_and_empty_defaults() {
     assert_eq!(
         native(&[(BUNDLE, &oversized)]).unwrap_err(),
         format!("{BUNDLE} exceeds 16384 bytes")
+    );
+}
+
+#[test]
+fn retired_context_lookup_accepts_legacy_inputs_without_changing_features() {
+    let defaults = native(&[]).unwrap().features;
+    for value in ["true", "false", "", "TRUE", "1", "\"true\"", "legacy=value"] {
+        let entry = format!("{CONTEXT_LOOKUP}={value}");
+        for input in [
+            (CONTEXT_LOOKUP, value),
+            (BUNDLE, &entry),
+            ("CHRONO_FEATURE_SWITCHES_1", &entry),
+        ] {
+            assert_eq!(native(&[input]).unwrap().features, defaults);
+        }
+        assert_eq!(
+            native(&[(BUNDLE, &entry), (CONTEXT_LOOKUP, "ignored")])
+                .unwrap()
+                .features,
+            defaults
+        );
+    }
+}
+
+#[test]
+fn retired_context_lookup_preserves_bundle_refusals() {
+    const FIRST: &str = "CHRONO_FEATURE_SWITCHES_1";
+    const SECOND: &str = "CHRONO_FEATURE_SWITCHES_2";
+    let enabled = format!("{CONTEXT_LOOKUP}=true");
+    let discarded = format!("{CONTEXT_LOOKUP}=ignored");
+    for source in [BUNDLE, FIRST] {
+        assert_eq!(
+            native(&[(source, CONTEXT_LOOKUP)]).unwrap_err(),
+            format!("{source} entry 1 must be a key=value pair")
+        );
+        assert_eq!(
+            native(&[(source, &format!("{enabled},"))]).unwrap_err(),
+            format!("{source} entry 2 must be a key=value pair")
+        );
+        assert_eq!(
+            native(&[(source, &format!("{enabled},{discarded}"))]).unwrap_err(),
+            format!("{source} entry 2 repeats {CONTEXT_LOOKUP}")
+        );
+        assert_eq!(
+            native(&[(source, &enabled), (SECOND, &discarded)]).unwrap_err(),
+            format!("{CONTEXT_LOOKUP} appears in both {source} and {SECOND}")
+        );
+    }
+    assert_eq!(
+        native(&[(FIRST, &enabled), (CONTEXT_LOOKUP, "false")]).unwrap_err(),
+        format!(
+            "{CONTEXT_LOOKUP} appears in both {FIRST} and standalone variable {CONTEXT_LOOKUP}"
+        )
+    );
+    for (source, limit) in [(BUNDLE, 16384), (FIRST, 4096)] {
+        let oversized = format!("{enabled}{}", " ".repeat(limit));
+        assert_eq!(
+            native(&[(source, &oversized)]).unwrap_err(),
+            format!("{source} exceeds {limit} bytes")
+        );
+    }
+}
+
+#[test]
+fn retired_context_lookup_never_reads_the_standalone_value() {
+    const FIRST: &str = "CHRONO_FEATURE_SWITCHES_1";
+    let bundle = format!("{CONTEXT_LOOKUP}=ignored");
+    let checked_lookup = |part| {
+        let bundle = &bundle;
+        move |key: &str| {
+            assert_ne!(key, CONTEXT_LOOKUP, "retired value requested");
+            Ok((key == FIRST && part).then(|| bundle.clone()))
+        }
+    };
+    let mut lookup =
+        feature_switches::with_bundle(checked_lookup(false), [CONTEXT_LOOKUP.to_owned()]).unwrap();
+    FeatureFlags::from_lookup(&mut lookup).unwrap();
+
+    let conflict = feature_switches::with_bundle(
+        checked_lookup(true),
+        [FIRST.to_owned(), CONTEXT_LOOKUP.to_owned()],
+    );
+    assert_eq!(
+        conflict.err().unwrap(),
+        format!(
+            "{CONTEXT_LOOKUP} appears in both {FIRST} and standalone variable {CONTEXT_LOOKUP}"
+        )
     );
 }
 

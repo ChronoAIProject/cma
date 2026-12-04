@@ -279,15 +279,12 @@ async fn binding_missing_agent_is_an_explicit_permanent_refusal() {
 async fn buffered_retained_context_path_preserves_success_and_concealment() {
     for enabled in [false, true] {
         observations::scope(enabled, async {
-            let (app, _, _, principal) =
-                super::binding_tests::fixture_for_owner_with_router_and_context(
-                    layer2_core::sandbox::binding::BindingConversationState::Ready,
-                    false,
-                    "human",
-                    None,
-                    true,
-                )
-                .await;
+            let (app, _, _, principal) = super::binding_tests::fixture_for_owner(
+                layer2_core::sandbox::binding::BindingConversationState::Ready,
+                false,
+                "human",
+            )
+            .await;
             let expected = context();
             let body = json!({
                 "conversation":"conversation-external",

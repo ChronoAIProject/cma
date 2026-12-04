@@ -5,7 +5,7 @@ use super::{Config, OWNER};
 type Switch = (&'static str, fn(&Config) -> bool);
 
 // The approved additions and their expected effective configuration fields.
-pub(super) const SWITCHES: [Switch; 56] = [
+pub(super) const SWITCHES: [Switch; 55] = [
     ("CHRONO_ADMIN_RUNTIME_INVENTORY_ENABLED", |config| {
         config.features.admin_runtime_inventory
     }),
@@ -84,9 +84,6 @@ pub(super) const SWITCHES: [Switch; 56] = [
     }),
     ("CHRONO_CMAEG_BINDING_PREPARATION_ENABLED", |config| {
         config.gateway.as_ref().unwrap().binding_preparation_enabled
-    }),
-    ("CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED", |config| {
-        config.features.retained_context_lookup
     }),
     ("CHRONO_COMMAND_CANCEL_WAKE_ENABLED", |config| {
         config.features.command_cancel_wake
