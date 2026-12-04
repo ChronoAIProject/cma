@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AgentLifecycleCreateInput } from '../api/client';
 import {
   compileTaskTemplate,
+  editableTaskTemplate,
   emptyTemplate,
   type TaskTemplate,
   type TaskTemplateId,
@@ -177,7 +178,7 @@ export function useTaskDraft(
     changeTemplate: (template: TaskTemplate) => change(keepTaskTemplate(current.current, template)),
     clearTemplate: () => {
       const template = current.current.template;
-      const compiled = template ? compileTaskTemplate(template) : undefined;
+      const compiled = template ? compileTaskTemplate(editableTaskTemplate(template)) : undefined;
       return switchDraft({
         ...(template ? keepTaskTemplate(current.current, template) : current.current),
         template: undefined,

@@ -3,6 +3,7 @@ import vectors from '../../../api/crates/layer2-core/src/sandbox/task_template_v
 import {
   compileTaskTemplate,
   changeTemplateField,
+  editableTaskTemplate,
   emptyTemplate,
   legacyTemplate,
   parseTaskTemplate,
@@ -52,6 +53,19 @@ describe('versioned task templates', () => {
     { id: 'research', version: 1, fields: { topic: 'valid', extra: 'value' } },
     { id: 'research', version: 1, fields: { topic: 'valid' }, extra: true },
   ])('rejects malformed metadata: %j', (value) => expect(() => parseTaskTemplate(value)).toThrow());
+});
+
+it('converts legacy website drafts to the downloadable prompt when editing', () => {
+  const legacy = legacyTemplate('Build a one-page website for [project] and share a preview link.');
+  expect(legacy).toEqual({ id: 'website', version: 1, fields: { project: '' } });
+  const filled = changeTemplateField(legacy!, 'project', 'Sample site');
+  const editable = editableTaskTemplate(filled);
+  expect(compileTaskTemplate(editable).text).toBe(
+    'Build a one-page website for Sample site. Deliver a standalone index.html file that I can download and open directly in my browser.',
+  );
+  const edited = changeTemplateField(editable, 'project', 'Updated site', true);
+  expect(edited.version).toBe(3);
+  expect(filled.version).toBe(1);
 });
 
 it('preserves legacy compilation until the owner edits a draft', () => {
