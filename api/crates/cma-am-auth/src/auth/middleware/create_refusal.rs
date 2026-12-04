@@ -20,8 +20,7 @@ impl AuthState {
 }
 
 /// Called only when the resolver error prevents the request from reaching Next.
-pub(super) fn authentication_store_failure(auth: &AuthState, request: &Request) -> Response {
-    let mut response = super::store_failure();
+pub(super) fn decorate(auth: &AuthState, request: &Request, response: &mut Response) {
     if auth.create_refusal_evidence_enabled
         && request.method() == Method::POST
         && CREATE_PATHS.contains(&request.uri().path())
@@ -33,7 +32,6 @@ pub(super) fn authentication_store_failure(auth: &AuthState, request: &Request) 
             .headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
-    response
 }
 
 #[cfg(test)]

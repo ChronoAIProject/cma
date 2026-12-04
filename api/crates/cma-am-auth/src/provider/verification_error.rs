@@ -1,5 +1,11 @@
 //! Distinguish an explicit credential refusal from unavailable provider evidence.
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IncompleteReason {
+    BodyTimeout,
+    BodyRead,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProviderVerificationError {
     #[error("{0}")]
@@ -11,6 +17,11 @@ pub enum ProviderVerificationError {
     Transient(&'static str),
     #[error("identity provider rate limited")]
     RateLimited(super::identity_throttle::RetryAfter),
+    #[error("identity provider evidence incomplete")]
+    Incomplete {
+        reason: IncompleteReason,
+        retry_after: Option<super::identity_throttle::RetryAfter>,
+    },
 }
 
 /// Travels with an unfinished flight's result, so each consumer retains the
@@ -60,6 +71,10 @@ impl VerificationFailure {
                 ProviderVerificationError::Rejected(_) => "rejected",
                 ProviderVerificationError::Unavailable(_) => "unknown",
                 ProviderVerificationError::RateLimited(_) => "rate_limited",
+                ProviderVerificationError::Incomplete { reason, .. } => match reason {
+                    IncompleteReason::BodyTimeout => "body_timeout",
+                    IncompleteReason::BodyRead => "body_read",
+                },
                 ProviderVerificationError::Transient(reason) => match *reason {
                     "timeout" => "timeout",
                     "connection" => "connection",
@@ -97,10 +112,28 @@ impl From<ProviderVerificationError> for VerificationFailure {
 }
 
 impl ProviderVerificationError {
+    pub fn invalidates_evidence(&self) -> bool {
+        matches!(
+            self,
+            Self::Rejected(_) | Self::Unavailable(_) | Self::Incomplete { .. }
+        )
+    }
+
+    pub fn http_retryable(&self) -> bool {
+        matches!(
+            self,
+            Self::Transient(_) | Self::RateLimited(_) | Self::Incomplete { .. }
+        )
+    }
+
     pub fn reason(&self) -> &'static str {
         match self {
             Self::Transient(reason) => reason,
             Self::RateLimited(_) => "http_429",
+            Self::Incomplete { reason, .. } => match reason {
+                IncompleteReason::BodyTimeout => "body_timeout",
+                IncompleteReason::BodyRead => "body_read",
+            },
             Self::Rejected(_) => "rejected",
             Self::Unavailable(_) => "invalid_evidence",
         }
@@ -111,8 +144,8 @@ impl ProviderVerificationError {
     pub fn record_unavailable(&self) {
         use layer2_core::dependency_diagnostics::{Dependency, Failure, Reason};
         let reason = match self.reason() {
-            "timeout" => Reason::Timeout,
-            "connection" => Reason::Connection,
+            "timeout" | "body_timeout" => Reason::Timeout,
+            "connection" | "body_read" => Reason::Connection,
             "http_502" => Reason::BadGateway,
             "http_503" => Reason::UpstreamUnavailable,
             "http_429" => Reason::RateLimited,
@@ -121,7 +154,12 @@ impl ProviderVerificationError {
             _ => Reason::Unknown,
         };
         Failure::new(Dependency::IdentityProvider, reason).record();
-        if let Self::RateLimited(hint) = self {
+        if let Self::RateLimited(hint)
+        | Self::Incomplete {
+            retry_after: Some(hint),
+            ..
+        } = self
+        {
             hint.record();
         }
     }
@@ -154,9 +192,10 @@ impl ProviderVerificationError {
         use layer2_core::sandbox::agent_io::CommandAuthorizationError;
         match self {
             Self::Rejected(_) => CommandAuthorizationError::Revoked,
-            Self::Unavailable(_) | Self::Transient(_) | Self::RateLimited(_) => {
-                CommandAuthorizationError::Unavailable
-            }
+            Self::Unavailable(_)
+            | Self::Transient(_)
+            | Self::RateLimited(_)
+            | Self::Incomplete { .. } => CommandAuthorizationError::Unavailable,
         }
     }
 }

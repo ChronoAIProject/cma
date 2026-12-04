@@ -231,29 +231,33 @@ async fn valid_fallback_reaches_handler_and_forged_request_header_proves_nothing
 }
 
 #[tokio::test]
-async fn identity_retry_response_has_no_create_refusal_evidence() {
-    let (auth, upstream) = with_provider(StatusCode::TOO_MANY_REQUESTS).await;
-    let (app, calls) = sentinel(auth, false);
-    let response = app
-        .oneshot(bearer_with_proxy(AGENTS).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        response
-            .headers()
-            .get_all("cma-create-attempt")
-            .iter()
-            .count(),
-        0
-    );
-    assert!(response.headers().contains_key(header::RETRY_AFTER));
-    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
-    let problem: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(problem["code"], "identity_unavailable");
-    assert_eq!(problem["retryable"], true);
-    upstream.abort();
+async fn identity_retry_response_marks_only_enabled_pre_handler_creates() {
+    for enabled in [false, true] {
+        for path in [AGENTS, SANDBOXES, "/api/v1/agents/"] {
+            let (auth, upstream) = with_provider(StatusCode::TOO_MANY_REQUESTS).await;
+            let (app, calls) = sentinel(auth.with_create_refusal_evidence(enabled), false);
+            let response = app
+                .oneshot(bearer_with_proxy(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(
+                response
+                    .headers()
+                    .get_all("cma-create-attempt")
+                    .iter()
+                    .count(),
+                usize::from(enabled && [AGENTS, SANDBOXES].contains(&path))
+            );
+            assert!(response.headers().contains_key(header::RETRY_AFTER));
+            let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+            let problem: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(problem["code"], "identity_unavailable");
+            assert_eq!(problem["retryable"], true);
+            upstream.abort();
+        }
+    }
 }
 
 #[tokio::test]

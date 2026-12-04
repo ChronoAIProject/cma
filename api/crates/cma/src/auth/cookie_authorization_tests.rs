@@ -43,8 +43,6 @@ mod connection_route_tests;
 mod deferred_command_tests;
 #[path = "cookie_authorization_tests/gateway_session_tests.rs"]
 mod gateway_session_tests;
-#[path = "cookie_authorization_tests/nyxid_outage_matrix_tests.rs"]
-mod nyxid_outage_matrix_tests;
 #[path = "cookie_authorization_tests/personal_owner_tests.rs"]
 mod personal_owner_tests;
 #[path = "cookie_authorization_tests/protected_outage_counts.rs"]
@@ -369,3 +367,9 @@ mod cooldown_tests;
 mod live_evidence_tests;
 #[path = "cookie_authorization_tests/replica_verification_tests.rs"]
 mod replica_verification_tests;
+
+#[path = "cookie_authorization_tests/fix2_retry_policy_tests.rs"]
+mod fix2_retry_policy_tests;
+
+#[path = "cookie_authorization_tests/nyxid_outage_matrix/mod.rs"]
+mod nyxid_outage_matrix;
