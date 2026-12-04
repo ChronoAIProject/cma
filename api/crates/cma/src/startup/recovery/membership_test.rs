@@ -1,0 +1,167 @@
+use super::mongo_regressions::provider;
+use super::tests::mongo::{bind_test_address, http, until_ready, Fixture};
+use super::*;
+use mongodb::{bson::Document, options::ReadConcern};
+use reqwest::StatusCode;
+use tokio::{io::AsyncWriteExt as _, net::TcpStream, task::JoinSet};
+
+pub(super) async fn expired_mongo_membership_recovers_while_pool_work_is_held() {
+    let fixture = Fixture::start(0, false).await;
+    let (inventory, server) = provider().await;
+    let (proxy_addr, online, forwarder) = mongo_proxy(&fixture.uri).await;
+    let mut proxy_uri = url::Url::parse(&fixture.uri).unwrap();
+    proxy_uri.set_host(Some("127.0.0.1")).unwrap();
+    proxy_uri.set_port(Some(proxy_addr.port())).unwrap();
+
+    let barrier = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bind = bind_test_address();
+    let origin = format!("http://{bind}");
+    let started = Instant::now();
+    let mut process = fixture
+        .command(&bind, &inventory.to_string(), "isolated")
+        .env(
+            "CMA_E1_TEST_POOL_BARRIER",
+            barrier.local_addr().unwrap().to_string(),
+        )
+        .env("CHRONO_MONGODB_URI", proxy_uri.as_str())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let pid = process.id().unwrap();
+    let (mut held_pool, _) = timeout(Duration::from_secs(10), barrier.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let client = http();
+    until_ready(&client, &origin, "/readyz", &mut process, started).await;
+    let members = fixture
+        .db
+        .collection::<Document>("cma_agent_manager_members");
+    let original = members.find_one(doc! {}).await.unwrap().unwrap();
+    let original_id = original.get("_id").unwrap();
+    let original_expiry = *original.get_datetime("expires_at").unwrap();
+    online.send_replace(false);
+    let now = timeout(Duration::from_secs(30), async {
+        let mut withdrawn = false;
+        let mut expiry = original_expiry;
+        loop {
+            assert!(
+                process.try_wait().unwrap().is_none(),
+                "temporary expiry terminated the process"
+            );
+            let response = client.get(format!("{origin}/readyz")).send().await.unwrap();
+            let status = response.status();
+            if response.json::<serde_json::Value>().await.unwrap()["reason"] == "startup" {
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                withdrawn = true;
+            }
+            if withdrawn {
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(
+                    client
+                        .get(format!("{origin}/ready"))
+                        .send()
+                        .await
+                        .unwrap()
+                        .status(),
+                    StatusCode::SERVICE_UNAVAILABLE
+                );
+                let now = dependency::profile::clock(&fixture.db).await;
+                if let Some(row) = members
+                    .find_one(doc! {"_id": original_id})
+                    .selection_criteria(ReadPreference::Primary.into())
+                    .read_concern(ReadConcern::majority())
+                    .await
+                    .unwrap()
+                {
+                    expiry = expiry.max(*row.get_datetime("expires_at").unwrap());
+                }
+                if now >= expiry {
+                    break now;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("membership must expire and withdraw the generation within the outage budget");
+    assert!(now >= original_expiry);
+    assert_eq!(
+        client
+            .get(format!("{origin}/livez"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+
+    online.send_replace(true);
+    assert_eq!(
+        client
+            .get(format!("{origin}/ready"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    held_pool.write_all(b"1").await.unwrap();
+    let (mut replacement_pool, _) = timeout(Duration::from_secs(25), barrier.accept())
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "replacement pool barrier timed out (child status: {:?})",
+                process.try_wait().unwrap()
+            )
+        })
+        .unwrap();
+    replacement_pool.write_all(b"1").await.unwrap();
+    until_ready(&client, &origin, "/readyz", &mut process, Instant::now()).await;
+    assert_eq!(process.id(), Some(pid));
+    let replacement = members
+        .find_one(doc! {"_id":{"$ne":original_id}})
+        .await
+        .unwrap()
+        .expect("replacement membership has a fresh identity");
+    assert!(replacement.get_datetime("expires_at").unwrap() > &now);
+    process.kill().await.unwrap();
+    forwarder.abort();
+    server.abort();
+    fixture.cleanup().await;
+}
+
+async fn mongo_proxy(uri: &str) -> (SocketAddr, watch::Sender<bool>, tokio::task::JoinHandle<()>) {
+    let direct = url::Url::parse(uri).unwrap();
+    let backend = (
+        direct.host_str().unwrap().to_owned(),
+        direct.port().unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (online, state) = watch::channel(true);
+    let forwarder = tokio::spawn(async move {
+        let mut connections = JoinSet::new();
+        loop {
+            tokio::select! {
+                client = listener.accept() => {
+                    let (mut client, _) = client.unwrap();
+                    let mut state = state.clone();
+                    if *state.borrow() {
+                        let backend = backend.clone();
+                        connections.spawn(async move {
+                            let mut server = TcpStream::connect(backend).await.unwrap();
+                            tokio::select! {
+                                biased;
+                                _ = state.wait_for(|online| !*online) => (),
+                                _ = tokio::io::copy_bidirectional(&mut client, &mut server) => (),
+                            }
+                        });
+                    }
+                }
+                _ = connections.join_next(), if !connections.is_empty() => (),
+            };
+        }
+    });
+    (address, online, forwarder)
+}
