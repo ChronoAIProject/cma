@@ -198,8 +198,16 @@ impl Runtime {
     pub(super) fn assert_counts(&self, probes: usize) {
         self.assert_counts_with_confirmation(probes, 0);
     }
+    /// The receiver refuses ownership again, as before its repair.
+    pub(super) fn refuse_again(&self) {
+        self.counts.repaired.store(false, Ordering::SeqCst);
+        self.counts.cleanup.store(false, Ordering::SeqCst);
+    }
+
+    /// A repaired receiver completes the owner protocol, including revocation acknowledgement.
     pub(super) fn repair(&self) {
         self.counts.repaired.store(true, Ordering::SeqCst);
+        self.counts.cleanup.store(true, Ordering::SeqCst);
     }
 
     pub(super) fn hold_first_close(&self) {
@@ -224,6 +232,18 @@ impl Runtime {
         assert_eq!(self.counts.confirm.load(Ordering::SeqCst), controls);
         assert_eq!(self.counts.control.load(Ordering::SeqCst), controls);
         assert_eq!(self.counts.acp.load(Ordering::SeqCst), 0);
+    }
+
+    /// Challenge, confirm, control and ACP exchanges the receiver has served.
+    pub(super) fn receiver_counts(&self) -> [usize; 4] {
+        let counts = &self.counts;
+        [
+            &counts.challenge,
+            &counts.confirm,
+            &counts.control,
+            &counts.acp,
+        ]
+        .map(|count| count.load(Ordering::SeqCst))
     }
 
     pub(super) fn revocations(&self) -> usize {

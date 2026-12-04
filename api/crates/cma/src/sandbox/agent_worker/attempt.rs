@@ -104,6 +104,17 @@ impl AgentWorker {
             agent_id: candidate.id.clone(),
             sandbox_id: candidate.sandbox_id.clone(),
         };
+        // A parked inspection waits for its operator retry or bounded probe. A new
+        // owner must not take custody of the refused receiver's work.
+        if self
+            .dependencies
+            .store
+            .agent_inspection_parked(&candidate.id)
+            .await
+            .map_err(|error| attempt.store(Origin::OwnershipAcquire, error))?
+        {
+            return Ok(ScheduleOutcome::Idle);
+        }
         let acquiring = tokio::time::Instant::now();
         let acquired = self.acquire_pending_work(ownership, &target).await;
         timing.ownership_acquire_ms = Some(elapsed_ms(acquiring));
@@ -211,15 +222,16 @@ impl AgentWorker {
                                 ScheduleOutcome::Idle
                             });
                         }
-                        return self
-                            .run_pending_skill_in(
+                        return super::support::constructed(|| {
+                            self.run_pending_skill_in(
                                 &scope,
                                 candidate,
                                 now,
                                 attempt,
                                 &scope_is_current,
                             )
-                            .await;
+                        })
+                        .await;
                     };
                     if !claim.matches_candidate(candidate, scope.member_instance_id)
                         || claim.context.owner_epoch != authority.token.epoch
@@ -237,7 +249,8 @@ impl AgentWorker {
                     use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
                     timing.operation = Some(claim.context.lease.op_kind);
                     let executing = tokio::time::Instant::now();
-                    let outcome = claim.execute(self, operations, &scope_is_current).await;
+                    let execute = || claim.execute(self, operations, &scope_is_current);
+                    let outcome = super::support::constructed(execute).await;
                     timing.execution_ms = Some(elapsed_ms(executing));
                     let outcome = outcome.map_err(|error| {
                         let error = match error {

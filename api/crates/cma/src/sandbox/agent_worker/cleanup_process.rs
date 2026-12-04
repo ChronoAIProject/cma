@@ -1,3 +1,4 @@
+use super::super::support::constructed;
 use super::super::{
     support::effects::{AgentOperationClaim, ScopedAgentControls},
     AgentWorker,
@@ -51,8 +52,7 @@ impl AgentWorker {
 
         if lease.op_kind == MajorOpKind::RestartAgent {
             if lease.phase == OpExecPhase::FencingRollback {
-                return self
-                    .run_scoped_restart_rollback(store, &agent, lease)
+                return constructed(|| self.run_scoped_restart_rollback(store, &agent, lease))
                     .await
                     .map_err(Into::into);
             }
@@ -78,8 +78,7 @@ impl AgentWorker {
                     },
                 );
             }
-            return self
-                .run_scoped_restart(store, &agent, lease)
+            return constructed(|| self.run_scoped_restart(store, &agent, lease))
                 .await
                 .map_err(Into::into);
         }
@@ -99,8 +98,7 @@ impl AgentWorker {
         {
             return Err(ExecError::MismatchedProof);
         }
-        let context = self
-            .control_context(&agent, lease)
+        let context = constructed(|| self.control_context(&agent, lease))
             .await
             .map_err(|failure| {
                 layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
@@ -202,24 +200,19 @@ impl AgentWorker {
                         return Ok(Outcome::Superseded)
                     }
                     Ok(Err(error)) => {
-                        return self
-                            .retry_control_receiver(store, &agent, lease, error)
-                            .await
-                            .map_err(Into::into);
+                        let retry = || self.retry_control_receiver(store, &agent, lease, error);
+                        return constructed(retry).await.map_err(Into::into);
                     }
                     Err(_) => return Ok(Outcome::AwaitingQuiescence),
                 };
                 let ack = DurableAgentControlReceipt::stop(&request, reply)
                     .map_err(|_| ExecError::MismatchedProof)?;
-                store
-                    .settle_scoped_owner_stop(
-                        &agent,
-                        lease,
-                        &ack,
-                        &context.publication_parents(),
-                        layer2_core::now_rfc3339(),
-                    )
-                    .await?
+                let parents = context.publication_parents();
+                let settled_at = layer2_core::now_rfc3339();
+                constructed(|| {
+                    store.settle_scoped_owner_stop(&agent, lease, &ack, &parents, settled_at)
+                })
+                .await?
             }
             MajorOpKind::DeleteAgent => {
                 let request = FencedRequest::new_v4(
@@ -250,22 +243,22 @@ impl AgentWorker {
                         return Ok(Outcome::Superseded)
                     }
                     Ok(Err(error)) => {
-                        return self
-                            .retry_control_receiver(store, &agent, lease, error)
-                            .await
-                            .map_err(Into::into);
+                        let retry = || self.retry_control_receiver(store, &agent, lease, error);
+                        return constructed(retry).await.map_err(Into::into);
                     }
                     Err(_) => return Ok(Outcome::AwaitingQuiescence),
                 };
-                store
-                    .finish_active_agent_delete(
+                let finished_at = layer2_core::now_rfc3339();
+                constructed(|| {
+                    store.finish_active_agent_delete(
                         &agent,
                         lease,
                         &request,
                         &response,
-                        &layer2_core::now_rfc3339(),
+                        &finished_at,
                     )
-                    .await?
+                })
+                .await?
             }
             _ => return Err(ExecError::MismatchedProof),
         };
@@ -489,6 +482,6 @@ impl ScopedAgentControls for MongoAgentControls {
                 "Agent worker stopped".into(),
             )
         })?;
-        worker.run_claimed_agent_control(&self.store, claim).await
+        constructed(|| worker.run_claimed_agent_control(&self.store, claim)).await
     }
 }

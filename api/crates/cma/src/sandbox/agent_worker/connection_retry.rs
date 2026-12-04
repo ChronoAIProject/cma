@@ -1,11 +1,15 @@
 //! Recover an authenticated retained connection under the routed Agent owner.
+use std::future::Future;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use layer2_core::agent_ownership::{
-    execution_authority, AgentPlacementTarget, ScopedCandidate, WorkScope,
+    execution_authority, AgentPlacementTarget, Authority, ScopedCandidate, WorkScope,
 };
 use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError};
+use layer2_core::AgentId;
 
+use super::inspection_park::{RetainedAttempt, RETAINED};
 use super::startup_support::AttachmentFailure;
 use super::AgentWorker;
 use crate::sandbox::live_agents::LiveAgentTarget;
@@ -74,58 +78,188 @@ impl AgentWorker {
             conversation_id: observed.conversation_id.clone(),
             runtime_generation: observed.runtime_generation,
         };
-        authority
-            .run(async {
-                let attempt_started = tokio::time::Instant::now();
-                let now = SystemTime::now();
-                let ConnectionRetryAdmission::Due(retry) =
-                    store.admit_connection_retry(observed, now).await?
-                else {
-                    return Ok(false);
-                };
-                if self.config.parent_not_ready_pacing_enabled && !retry.parents_ready {
+        // A routed sweep owns the outermost run of this authority and parks after it.
+        let routed = RETAINED.try_with(Clone::clone).ok();
+        let attempt = routed.clone().unwrap_or_default();
+        let work = async {
+            let attempt_started = tokio::time::Instant::now();
+            let now = SystemTime::now();
+            let ConnectionRetryAdmission::Due(retry) =
+                store.admit_connection_retry(observed, now).await?
+            else {
+                return Ok(false);
+            };
+            if self.config.parent_not_ready_pacing_enabled && !retry.parents_ready {
+                if authority.is_current() {
+                    self.record_retained_refusal(
+                        store,
+                        &retry,
+                        ConnectionRetryRefusal::ParentNotReady,
+                        now + attempt_started.elapsed(),
+                    )
+                    .await?;
+                }
+                return Ok(false);
+            }
+            let ConnectionRetryAdmission::Due(retry) =
+                store.claim_retained_inspection(retry).await?
+            else {
+                return Ok(false);
+            };
+            let retry = attempt.admit(retry);
+            let attached = layer3_adapter::owner_protocol::observe_inspection_failure(
+                attempt.observer(),
+                None,
+                Box::pin(self.attach_runtime_witness(
+                    store,
+                    &authority,
+                    &target,
+                    &candidate.sandbox_id,
+                    None,
+                )),
+            )
+            .await;
+            match attached {
+                Ok(installed) => {
+                    // A consumed park is confirmed before recovery reports success. Until
+                    // then the verified attachment keeps this attempt's exact witness, and
+                    // the next sweep completes the retirement without a receiver exchange.
+                    let retired = !retry.consumed_park()
+                        || (authority.is_current()
+                            && store
+                                .complete_retained_inspection(retry)
+                                .await
+                                .unwrap_or_else(|error| {
+                                    tracing::warn!(agent_id = %target.agent_id, %error, "Confirming a consumed Agent inspection park failed");
+                                    false
+                                }));
+                    if !retired {
+                        self.hold_retained_retirement(&target.agent_id, attempt.clone());
+                        return Err(SandboxStoreError::Unavailable(
+                            "consumed Agent inspection park was not retired".into(),
+                        ));
+                    }
+                    if installed {
+                        self.wake_command_scheduler(&target.agent_id);
+                    }
                     if authority.is_current() {
-                        self.record_retained_refusal(
-                            store,
-                            &retry,
-                            ConnectionRetryRefusal::ParentNotReady,
-                            now + attempt_started.elapsed(),
-                        )
-                        .await?;
-                    }
-                    return Ok(false);
-                }
-                match self
-                    .attach_runtime_witness(store, &authority, &target, &candidate.sandbox_id, None)
-                    .await
-                {
-                    Ok(installed) => {
-                        if installed {
-                            self.wake_command_scheduler(&target.agent_id);
+                        if let Err(error) = store.clear_connection_retry(retry).await {
+                            tracing::debug!(agent_id = %target.agent_id, %error, "Clearing retained connection retry evidence failed");
                         }
-                        if authority.is_current() {
-                            if let Err(error) = store.clear_connection_retry(&retry).await {
-                                tracing::debug!(agent_id = %target.agent_id, %error, "Clearing retained connection retry evidence failed");
-                            }
-                        }
-                        Ok(installed)
                     }
-                    Err(AttachmentFailure::Store(SandboxStoreError::Conflict)) => Ok(false),
-                    Err(AttachmentFailure::InspectionUnavailable(_)) if authority.is_current() => {
-                        self.record_retained_refusal(
-                            store,
-                            &retry,
-                            ConnectionRetryRefusal::RuntimeUnavailable,
-                            now + attempt_started.elapsed(),
-                        )
-                        .await?;
-                        Ok(false)
-                    }
-                    Err(error) => Err(error.into()),
+                    Ok(installed)
                 }
-            })
+                Err(AttachmentFailure::Store(SandboxStoreError::Conflict)) => Ok(false),
+                Err(AttachmentFailure::InspectionUnavailable(_)) if authority.is_current() => {
+                    self.record_retained_refusal(
+                        store,
+                        retry,
+                        ConnectionRetryRefusal::RuntimeUnavailable,
+                        now + attempt_started.elapsed(),
+                    )
+                    .await?;
+                    Ok(false)
+                }
+                Err(error) => Err(error.into()),
+            }
+        };
+        if routed.is_some() {
+            return authority
+                .run(Box::pin(work))
+                .await
+                .map_err(|_| SandboxStoreError::Conflict)?;
+        }
+        self.run_parking_retained(store, &authority, attempt.clone(), Box::pin(work))
             .await
-            .map_err(|_| SandboxStoreError::Conflict)?
+    }
+
+    /// Run connection work as the outermost user of this authority. A receiver refusal
+    /// revokes the authority and cancels the work, so a refused retained recovery is
+    /// parked only after the run, under the epoch that admitted it.
+    pub(super) async fn run_parking_retained<T: Default>(
+        &self,
+        store: &MongoSandboxStore,
+        authority: &Arc<Authority>,
+        attempt: Arc<RetainedAttempt>,
+        work: impl Future<Output = Result<T, SandboxStoreError>>,
+    ) -> Result<T, SandboxStoreError> {
+        let outcome = authority.run(RETAINED.scope(attempt.clone(), work)).await;
+        if outcome.is_err()
+            && authority.receiver_cancelled()
+            && self
+                .park_retained_refusal(store, &authority.token, &attempt)
+                .await?
+        {
+            return Ok(T::default());
+        }
+        outcome.map_err(|_| SandboxStoreError::Conflict)?
+    }
+
+    /// A parked Agent waits for its operator or probe. The one exception is a park this
+    /// process consumed and verified: its conversation stays attached here, and the sweep
+    /// completes the retirement under the same owner.
+    pub(super) async fn parked_for_reconciliation(
+        &self,
+        store: &MongoSandboxStore,
+        target: &LiveAgentTarget,
+    ) -> Result<bool, SandboxStoreError> {
+        use layer2_core::sandbox::store::AgentWorkerStore as _;
+        if !store.agent_inspection_parked(&target.agent_id).await? {
+            return Ok(false);
+        }
+        Ok(!(self.dependencies.registry.target_is_attached(target)
+            && self.retained_retirement(&target.agent_id).is_some()))
+    }
+
+    fn retained_retirements(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<AgentId, Arc<RetainedAttempt>>> {
+        self.retained_retirements.lock().unwrap_or_else(|poisoned| {
+            tracing::error!("retained retirement state was poisoned; recovering it");
+            poisoned.into_inner()
+        })
+    }
+
+    fn hold_retained_retirement(&self, agent: &AgentId, attempt: Arc<RetainedAttempt>) {
+        let mut held = self.retained_retirements();
+        held.insert(agent.clone(), attempt);
+    }
+
+    fn retained_retirement(&self, agent: &AgentId) -> Option<Arc<RetainedAttempt>> {
+        let held = self.retained_retirements();
+        held.get(agent).cloned()
+    }
+
+    /// Finish retiring a park this owner consumed for a conversation it holds attached.
+    pub(super) async fn complete_attached_retirement(
+        &self,
+        store: &MongoSandboxStore,
+        target: &LiveAgentTarget,
+    ) {
+        let Some(attempt) = self.retained_retirement(&target.agent_id) else {
+            return;
+        };
+        let Some(observed) = attempt.admitted() else {
+            return;
+        };
+        match store.complete_retained_inspection(observed).await {
+            Ok(true) => {
+                let mut held = self.retained_retirements();
+                if held
+                    .get(&target.agent_id)
+                    .is_some_and(|current| Arc::ptr_eq(current, &attempt))
+                {
+                    held.remove(&target.agent_id);
+                }
+                drop(held);
+                // Commands deferred behind the unconfirmed park may now run.
+                self.wake_command_scheduler(&target.agent_id);
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(agent_id = %target.agent_id, %error, "Completing a consumed Agent inspection park retirement failed");
+            }
+        }
     }
 
     async fn record_retained_refusal(

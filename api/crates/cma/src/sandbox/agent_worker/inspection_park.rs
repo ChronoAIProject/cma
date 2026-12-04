@@ -2,6 +2,7 @@
 use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin};
 use super::support::WorkerFailure;
 use super::*;
+use crate::store::agent_failure_pacing::ConnectionRetryObservation;
 use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, RuntimeBinding, Sandbox};
 use layer3_adapter::owner_protocol::{InspectionRefusal, StagingInspectionRefusal};
@@ -86,10 +87,7 @@ impl AgentWorker {
             return Ok(false);
         };
         let refusal = &inspection.refusal;
-        if refusal.owner.agent_id != token.agent_id.as_str()
-            || refusal.owner.instance_id != token.instance_id
-            || refusal.owner.epoch != token.epoch
-            || refusal.owner.protocol != token.protocol
+        if !refused(refusal, token)
             || refusal.receiver.runtime_id() != inspection.binding.runtime_id
         {
             return Ok(false);
@@ -106,4 +104,66 @@ impl AgentWorker {
             .await
             .map_err(|error| attempt.store(Origin::Execute, error))
     }
+}
+
+/// One retained recovery's admitted observation and its receiver's refusal. The
+/// outermost run of the authority owns the slot because a refusal cancels the run.
+#[derive(Default)]
+pub(super) struct RetainedAttempt {
+    admitted: OnceLock<ConnectionRetryObservation>,
+    refusal: Arc<OnceLock<InspectionRefusal>>,
+}
+
+tokio::task_local! {
+    pub(super) static RETAINED: Arc<RetainedAttempt>;
+}
+
+impl RetainedAttempt {
+    pub(super) fn admit(
+        &self,
+        observed: ConnectionRetryObservation,
+    ) -> &ConnectionRetryObservation {
+        self.admitted.get_or_init(move || observed)
+    }
+
+    pub(super) fn admitted(&self) -> Option<&ConnectionRetryObservation> {
+        self.admitted.get()
+    }
+
+    pub(super) fn observer(&self) -> impl Fn(InspectionRefusal) + Send + Sync + 'static {
+        let refusal = self.refusal.clone();
+        move |observed| {
+            let _ = refusal.set(observed);
+        }
+    }
+}
+
+impl AgentWorker {
+    /// Park a retained recovery whose bound receiver refused this exact owner.
+    pub(super) async fn park_retained_refusal(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        token: &OwnershipToken,
+        attempt: &RetainedAttempt,
+    ) -> Result<bool, layer2_core::sandbox::store::SandboxStoreError> {
+        let (Some(retry), Some(refusal)) = (attempt.admitted.get(), attempt.refusal.get()) else {
+            return Ok(false);
+        };
+        if !refused(refusal, token)
+            || retry.inspected_runtime() != Some(refusal.receiver.runtime_id())
+        {
+            return Ok(false);
+        }
+        store
+            .park_retained_inspection(retry, token, refusal.failure)
+            .await
+    }
+}
+
+/// The receiver refused this exact owner, not an older or foreign one.
+fn refused(refusal: &InspectionRefusal, token: &OwnershipToken) -> bool {
+    refusal.owner.agent_id == token.agent_id.as_str()
+        && refusal.owner.instance_id == token.instance_id
+        && refusal.owner.epoch == token.epoch
+        && refusal.owner.protocol == token.protocol
 }

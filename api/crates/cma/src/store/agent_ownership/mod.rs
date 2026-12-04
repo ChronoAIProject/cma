@@ -19,6 +19,7 @@ mod acquisition;
 pub(super) mod admission;
 mod binding_diagnostics;
 mod effects;
+pub(in crate::store) use effects::WORK_EPOCH;
 mod failure;
 mod lifecycle_renewal;
 mod membership;

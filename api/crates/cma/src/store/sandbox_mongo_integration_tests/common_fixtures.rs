@@ -371,23 +371,32 @@ pub(super) async fn claim_startup_fixture(
     store: &MongoSandboxStore,
     suffix: &str,
 ) -> layer2_core::sandbox::store::AgentStartupClaim {
-    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
-    use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
-    use layer2_core::sandbox::RuntimeBinding;
-
-    let mut parent = sandbox(&format!("sbx_agent_work_{suffix}"));
-    parent.name = suffix.into();
-    parent.runtime = Some(RuntimeBinding {
+    let runtime = layer2_core::sandbox::RuntimeBinding {
         boot_id: Some("0123456789abcdef0123456789abcdef".into()),
         runtime_id: format!("runtime-{suffix}"),
         runtime_version: "fixture-image".into(),
         provision_generation: Some(1),
         bound_at: NOW.into(),
-    });
+    };
+    let home = super::native_home_fixture::native_home;
+    claim_startup_fixture_bound(store, suffix, runtime, home).await
+}
+
+/// Claim startup with the parent runtime binding and Home its numbered Ready will record.
+pub(super) async fn claim_startup_fixture_bound(
+    store: &MongoSandboxStore,
+    suffix: &str,
+    runtime: layer2_core::sandbox::RuntimeBinding,
+    home: fn(&SandboxId) -> layer2_core::sandbox::SandboxHome,
+) -> layer2_core::sandbox::store::AgentStartupClaim {
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
+
+    let mut parent = sandbox(&format!("sbx_agent_work_{suffix}"));
+    parent.name = suffix.into();
+    parent.runtime = Some(runtime);
     parent.lifecycle.runtime_generation_high_water = 1;
-    parent.lifecycle.home = Some(Box::new(super::native_home_fixture::native_home(
-        &parent.id,
-    )));
+    parent.lifecycle.home = Some(Box::new(home(&parent.id)));
     store.create_sandbox(parent.clone()).await.unwrap();
     let workspace = ready_workspace(
         &parent,

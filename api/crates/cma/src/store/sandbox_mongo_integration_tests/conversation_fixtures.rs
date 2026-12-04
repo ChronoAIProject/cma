@@ -62,13 +62,22 @@ pub(in crate::store) async fn ready_conversation_fixture(
     store: &MongoSandboxStore,
     suffix: &str,
 ) -> Agent {
+    let claimed = super::common_fixtures::claim_startup_fixture(store, suffix).await;
+    publish_ready_fixture(store, claimed, suffix).await
+}
+
+/// Publish numbered Ready for a startup claimed against the caller's parent binding.
+pub(in crate::store) async fn publish_ready_fixture(
+    store: &MongoSandboxStore,
+    claimed: layer2_core::sandbox::store::AgentStartupClaim,
+    suffix: &str,
+) -> Agent {
     use layer2_core::sandbox::store::{AgentStartupPublication, AgentStartupReady};
     use layer3_adapter::wire::v4::{
         AgentProcessPlan, AgentResourcePlan, MutationProvenance, OpenAgentCompletePayload,
         RuntimeIdentity, WorktreeTarget,
     };
 
-    let claimed = super::common_fixtures::claim_startup_fixture(store, suffix).await;
     let effect_key = claimed
         .lease
         .effect_keys(claimed.agent.id.as_str())

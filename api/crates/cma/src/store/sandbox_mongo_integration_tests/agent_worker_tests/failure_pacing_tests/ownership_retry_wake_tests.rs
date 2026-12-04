@@ -18,6 +18,17 @@ pub(super) fn member(id: &str) -> Member {
     }
 }
 
+/// The parent runtime binding the fixture receiver serves.
+pub(super) fn retained_binding(handle: &str) -> layer2_core::sandbox::RuntimeBinding {
+    layer2_core::sandbox::RuntimeBinding {
+        runtime_id: handle.into(),
+        boot_id: Some("a".repeat(32)),
+        runtime_version: "image-v1".into(),
+        provision_generation: Some(1),
+        bound_at: NOW.into(),
+    }
+}
+
 pub(super) async fn bind_runtime(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -25,33 +36,9 @@ pub(super) async fn bind_runtime(
 ) -> layer3_adapter::HomeVolumeAttachment {
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let revision = parent.revision;
-    parent.runtime = Some(layer2_core::sandbox::RuntimeBinding {
-        runtime_id: handle.into(),
-        boot_id: Some("a".repeat(32)),
-        runtime_version: "image-v1".into(),
-        provision_generation: Some(1),
-        bound_at: NOW.into(),
-    });
+    parent.runtime = Some(retained_binding(handle));
     parent.lifecycle.runtime_generation_high_water = 1;
-    let mut home = layer2_core::sandbox::SandboxHome::reserve(
-        &parent.id,
-        layer3_adapter::HomeVolumePolicy {
-            mode: Default::default(),
-            storage_class: "fixture".into(),
-            capacity_gib: 64,
-            template_name: "fixture-seed".into(),
-            template_generation: "generation-one".into(),
-        },
-    )
-    .unwrap();
-    home.bind(layer3_adapter::HomeVolumeReceipt {
-        native_authority: None,
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "fixture-home".into(),
-        storage_generation: "original".into(),
-    })
-    .unwrap();
+    let home = retained_home(&parent.id);
     let attachment = home.attachment().unwrap();
     parent.lifecycle.home = Some(Box::new(home));
     parent.revision += 1;
@@ -72,6 +59,30 @@ pub(super) async fn bind_runtime(
     );
     assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(parent));
     attachment
+}
+
+/// The bound Home the fixture receiver adopts.
+pub(super) fn retained_home(id: &layer2_core::SandboxId) -> layer2_core::sandbox::SandboxHome {
+    let mut home = layer2_core::sandbox::SandboxHome::reserve(
+        id,
+        layer3_adapter::HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture".into(),
+            capacity_gib: 64,
+            template_name: "fixture-seed".into(),
+            template_generation: "generation-one".into(),
+        },
+    )
+    .unwrap();
+    home.bind(layer3_adapter::HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-home".into(),
+        storage_generation: "original".into(),
+    })
+    .unwrap();
+    home
 }
 
 pub(super) async fn fixture(

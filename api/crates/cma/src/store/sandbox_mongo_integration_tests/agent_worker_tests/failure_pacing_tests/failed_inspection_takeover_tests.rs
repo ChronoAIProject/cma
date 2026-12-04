@@ -5,21 +5,36 @@ use layer2_core::sandbox::{
     store::AgentStartupReady,
 };
 
-#[tokio::test]
+#[test]
 #[ignore = "requires a disposable MongoDB replica set"]
-async fn failed_inspection_parks_across_owner_takeover() {
-    tokio::try_join!(
-        Box::pin(observe_takeover(Inspection::Stop, "auth", false)),
-        Box::pin(observe_takeover(Inspection::Reconnect, "auth", false)),
-        Box::pin(observe_takeover(
-            Inspection::Reconnect,
-            "confirm_ambiguous",
-            false
-        )),
-        Box::pin(observe_takeover(Inspection::Stop, "auth", true)),
-        Box::pin(observe_takeover(Inspection::Stop, "after_close", false)),
-    )
-    .unwrap();
+fn failed_inspection_parks_across_owner_takeover() {
+    // Five concurrent owner takeovers nest deep debug state machines. Run them on a
+    // test-owned thread instead of depending on the harness thread's stack size.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                tokio::try_join!(
+                    Box::pin(observe_takeover(Inspection::Stop, "auth", false)),
+                    Box::pin(observe_takeover(Inspection::Reconnect, "auth", false)),
+                    Box::pin(observe_takeover(
+                        Inspection::Reconnect,
+                        "confirm_ambiguous",
+                        false
+                    )),
+                    Box::pin(observe_takeover(Inspection::Stop, "auth", true)),
+                    Box::pin(observe_takeover(Inspection::Stop, "after_close", false)),
+                )
+                .unwrap();
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 async fn observe_takeover(
@@ -27,11 +42,29 @@ async fn observe_takeover(
     refusal: &'static str,
     interrupt_retry: bool,
 ) -> Result<(), OwnershipError> {
+    let arm = format!("{inspection:?} refusal={refusal} interrupt_retry={interrupt_retry}");
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let client = Client::with_uri_str(uri).await.unwrap();
     let name = format!("inspection_takeover_{}", uuid::Uuid::new_v4().simple());
     let standalone = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let agent = ready_conversation_fixture(&standalone, "inspection").await;
+    // Numbered Ready records the parent binding the receiver fixture serves.
+    let seeded = retained_binding(HANDLE);
+    let claimed = Box::pin(claim_startup_fixture_bound(
+        &standalone,
+        "inspection",
+        seeded.clone(),
+        retained_home,
+    ))
+    .await;
+    let home = claimed
+        .sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    let agent = Box::pin(publish_ready_fixture(&standalone, claimed, "inspection")).await;
     let row = standalone
         .agents
         .find_one(doc! {"_id": agent.id.as_str()})
@@ -77,7 +110,35 @@ async fn observe_takeover(
         .save_worktree(revision, worktree.clone())
         .await
         .unwrap();
-    let home = bind_runtime(&standalone, &agent, HANDLE).await;
+    let parent = standalone
+        .get_sandbox(&agent.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        parent.runtime.as_ref(),
+        Some(&seeded),
+        "the parent keeps the receiver's seeded binding"
+    );
+    let startup_home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    assert_eq!(
+        startup_home, home,
+        "the receiver adopts the Home recorded by startup"
+    );
+    let published = row.get_document("runtime_attachment").unwrap();
+    assert_eq!(
+        published.get_str("runtime_id").unwrap(),
+        seeded.runtime_id,
+        "Ready published the receiver's seeded binding"
+    );
+    assert_eq!(published.get_str("boot_id").ok(), seeded.boot_id.as_deref());
+    assert_eq!(published.get_i64("provision_generation").ok(), Some(1));
     let crash_after_close = refusal == "after_close";
     let runtime = Runtime::start(if crash_after_close { "auth" } else { refusal }).await;
     let confirmations = usize::from(refusal == "confirm_ambiguous");
@@ -121,7 +182,7 @@ async fn observe_takeover(
             assert!(admitted.is_none());
         }
     }
-    assert!(!run_inspection(inspection, &worker, &first, &before, "first").await);
+    assert!(!run_inspection(&arm, inspection, &worker, &first, &before, "first").await);
     runtime.assert_counts_with_confirmation(1, confirmations);
     let authority = first_manager.owned().await.pop().unwrap();
     assert!(authority.receiver_cancelled());
@@ -155,7 +216,41 @@ async fn observe_takeover(
         .await
         .unwrap()
         .unwrap();
-    let marker = row.get_document(field).unwrap();
+    let marker = row
+        .get_document(field)
+        .expect("a refused inspection must persist its park");
+    if let Some(admitted) = &admitted {
+        let held: layer2_core::sandbox::lifecycle::ActiveOpLease =
+            mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+                .unwrap();
+        assert_eq!(held.op_kind, MajorOpKind::StopAgent, "{arm}");
+        assert_eq!(held.op_id, admitted.op_id, "{arm}");
+        assert_eq!(
+            held.originating_fence(),
+            admitted.originating_fence(),
+            "{arm}"
+        );
+        assert_eq!(
+            marker.get_str("operation").unwrap(),
+            admitted.op_id,
+            "{arm}"
+        );
+        assert_eq!(
+            marker.get_i64("fence").unwrap(),
+            held.op_fence as i64,
+            "{arm}"
+        );
+        assert_eq!(
+            marker.get_i64("originating_fence").unwrap(),
+            admitted.originating_fence() as i64,
+            "{arm}"
+        );
+        assert_eq!(
+            marker.get_i64("epoch").unwrap(),
+            original.token.epoch as i64,
+            "{arm}"
+        );
+    }
     if confirmations == 0 {
         assert_eq!(marker.get_str("phase").unwrap(), "challenge");
         assert_eq!(marker.get_str("reason").unwrap(), "http_auth_refused");
@@ -164,6 +259,11 @@ async fn observe_takeover(
         assert_eq!(marker.get_str("phase").unwrap(), "confirm");
     }
     let park_id = marker.get_str("id").unwrap();
+    let marker_custody = (
+        marker.get_str("operation").unwrap_or_default().to_owned(),
+        marker.get_i64("fence").unwrap_or_default(),
+        marker.get_i64("originating_fence").unwrap_or_default(),
+    );
     owners.heartbeat("first", true).await?;
     tokio::time::timeout(Duration::from_secs(18), async {
         while owners.owner(&agent.id).await.unwrap().is_some() {
@@ -193,7 +293,7 @@ async fn observe_takeover(
         runtime.transport.clone(),
         home.clone(),
     );
-    let healthy = ready_conversation_fixture(&standalone, "healthy").await;
+    let healthy = Box::pin(ready_conversation_fixture(&standalone, "healthy")).await;
     // An idle Ready Agent has no scheduled work. Admit a non-parked Stop
     // so the discovery page still has a positive control.
     standalone
@@ -211,10 +311,13 @@ async fn observe_takeover(
             .unwrap();
         assert!(due.contains(&healthy.id));
         assert!(!due.contains(&agent.id));
-        assert!(!run_inspection(inspection, &worker, &second, &agent, "second").await);
+        assert!(!run_inspection(&arm, inspection, &worker, &second, &agent, "second").await);
     }
     runtime.assert_counts_with_confirmation(1, confirmations);
-    assert!(second_manager.owned().await.is_empty());
+    assert!(
+        second_manager.owned().await.is_empty(),
+        "{inspection:?} {refusal}: a parked Agent acquired a successor owner"
+    );
     let raw_owner = client
         .database(&name)
         .collection::<mongodb::bson::Document>("cma_agent_manager_owners");
@@ -249,7 +352,11 @@ async fn observe_takeover(
         };
         assert!(
             second_authority
-                .run(second.claim_scoped_agent_control(&scope, &candidate, SystemTime::now()))
+                .run(Box::pin(second.claim_scoped_agent_control(
+                    &scope,
+                    &candidate,
+                    SystemTime::now()
+                )))
                 .await?
                 .unwrap()
                 .is_none(),
@@ -263,7 +370,11 @@ async fn observe_takeover(
         .await
         .unwrap());
         let (claimed, parent, _, _, lease, status, _) = second_authority
-            .run(second.claim_scoped_agent_control(&scope, &candidate, SystemTime::now()))
+            .run(Box::pin(second.claim_scoped_agent_control(
+                &scope,
+                &candidate,
+                SystemTime::now(),
+            )))
             .await?
             .unwrap()
             .unwrap();
@@ -275,7 +386,11 @@ async fn observe_takeover(
         changed_binding.boot_id = Some("b".repeat(32));
         assert_eq!(
             second_authority
-                .run(second.confirm_agent_inspection(&claimed, &lease, &changed_binding))
+                .run(Box::pin(second.confirm_agent_inspection(
+                    &claimed,
+                    &lease,
+                    &changed_binding
+                )))
                 .await
                 .unwrap(),
             Err(SandboxStoreError::Conflict)
@@ -291,7 +406,9 @@ async fn observe_takeover(
             .unwrap();
         assert_eq!(
             second_authority
-                .run(second.confirm_agent_inspection(&claimed, &lease, binding))
+                .run(Box::pin(
+                    second.confirm_agent_inspection(&claimed, &lease, binding)
+                ))
                 .await
                 .unwrap(),
             Err(SandboxStoreError::Conflict)
@@ -357,6 +474,7 @@ async fn observe_takeover(
         );
         runtime.assert_counts(1);
         client.database(&name).drop().await.unwrap();
+        stop_pass("interrupted_claim", &marker_custody);
         return Ok(());
     }
 
@@ -376,7 +494,9 @@ async fn observe_takeover(
         runtime.repair();
         runtime.hold_first_close();
         let target = agent.id.clone();
-        let task = tokio::spawn(async move { worker.run_one(&target, SystemTime::now()).await });
+        let task = spawn_on_production_worker(format!("{arm} close"), move || async move {
+            worker.run_one(&target, SystemTime::now()).await
+        });
         tokio::time::timeout(Duration::from_secs(8), runtime.close_received())
             .await
             .unwrap();
@@ -408,18 +528,42 @@ async fn observe_takeover(
         )
         .await?;
         let worker = build_worker(successor.clone(), manager, runtime.transport.clone(), home);
-        assert!(run_inspection(inspection, &worker, &successor, &agent, "first-restarted").await);
-        assert_stop_finality(&successor, &agent.id, admitted.as_ref().unwrap()).await;
+        assert!(
+            run_inspection(
+                &arm,
+                inspection,
+                &worker,
+                &successor,
+                &agent,
+                "first-restarted"
+            )
+            .await
+        );
+        Box::pin(assert_stop_finality(
+            &successor,
+            &agent.id,
+            admitted.as_ref().unwrap(),
+        ))
+        .await;
         runtime.assert_close_replayed();
         client.database(&name).drop().await.unwrap();
+        stop_pass("after_close", &marker_custody);
         return Ok(());
     }
     if confirmations == 0 {
         runtime.repair();
-        assert!(run_inspection(inspection, &worker, &second, &agent, "second").await);
+        assert!(
+            run_inspection(&arm, inspection, &worker, &second, &agent, "second").await,
+            "{inspection:?} {refusal}: the reviewed retry did not advance"
+        );
         let advanced = second.get_agent(&agent.id).await.unwrap().unwrap();
         let controls = if inspection == Inspection::Stop {
-            assert_stop_finality(&second, &agent.id, admitted.as_ref().unwrap()).await;
+            Box::pin(assert_stop_finality(
+                &second,
+                &agent.id,
+                admitted.as_ref().unwrap(),
+            ))
+            .await;
             3
         } else {
             assert_eq!(advanced.status, parked.status);
@@ -434,8 +578,50 @@ async fn observe_takeover(
         };
         runtime.assert_repaired_probe(controls);
         assert!(!second.agent_inspection_parked(&agent.id).await.unwrap());
+        let raw = second
+            .agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        if let Some(admitted) = admitted.as_ref() {
+            // A numbered park stays, confirmed, on the operation its reviewed retry settled.
+            let confirmed = raw
+                .get_document(field)
+                .unwrap_or_else(|_| panic!("{arm}: the reviewed retry keeps its confirmed park"));
+            assert_eq!(
+                confirmed.get_bool("inspection_confirmed").ok(),
+                Some(true),
+                "{arm}: the reviewed retry confirms its consumed park"
+            );
+            assert_eq!(
+                confirmed.get_str("operation").unwrap(),
+                admitted.op_id,
+                "{arm}"
+            );
+            let origin = admitted.originating_fence() as i64;
+            assert_eq!(
+                confirmed.get_i64("originating_fence").unwrap(),
+                origin,
+                "{arm}"
+            );
+            let settled = raw.get_document("agent_settled_operation").unwrap();
+            assert_eq!(
+                settled.get_str("operation_id").unwrap(),
+                admitted.op_id,
+                "{arm}"
+            );
+            // The reviewed retry's claim fence is the fence its settlement recorded.
+            let settled_fence = settled.get_i64("op_fence").unwrap();
+            assert_eq!(confirmed.get_i64("fence").unwrap(), settled_fence, "{arm}");
+        } else {
+            assert!(
+                !raw.contains_key(field),
+                "{arm}: the reviewed retry retires its consumed park"
+            );
+        }
     } else {
-        assert!(!run_inspection(inspection, &worker, &second, &agent, "second").await);
+        assert!(!run_inspection(&arm, inspection, &worker, &second, &agent, "second").await);
         runtime.assert_counts_with_confirmation(2, 2 * confirmations);
         let next = second
             .agents
@@ -445,7 +631,9 @@ async fn observe_takeover(
             .unwrap();
         let next = next.get_document(field).unwrap();
         assert_ne!(next.get_str("id").unwrap(), park_id);
-        assert!(next.get_bool("probe_spent").unwrap());
+        assert!(next
+            .get_bool("probe_spent")
+            .expect("a refusal after the reviewed retry spends its probe"));
     }
     let next = second
         .agents
@@ -458,12 +646,21 @@ async fn observe_takeover(
         original.token.epoch as i64 + 1
     );
     println!(
-        "inspection={inspection:?} unchanged_epoch={} deferred_attempts=3 reviewed_retry=1",
+        "inspection={inspection:?} refusal={refusal} unchanged_epoch={} deferred_attempts=3 reviewed_retry=1",
         original.token.epoch
     );
 
     client.database(&name).drop().await.unwrap();
+    if inspection == Inspection::Stop {
+        stop_pass("auth", &marker_custody);
+    }
     Ok(())
+}
+
+fn stop_pass(arm: &str, (operation, fence, originating): &(String, i64, i64)) {
+    println!(
+        "PART_F_STOP_PASS arm={arm} operation={operation} park_fence={fence} originating_fence={originating}"
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -473,6 +670,7 @@ enum Inspection {
 }
 
 async fn run_inspection(
+    arm: &str,
     inspection: Inspection,
     worker: &Arc<AgentWorker>,
     store: &Arc<MongoSandboxStore>,
@@ -480,20 +678,30 @@ async fn run_inspection(
     member: &str,
 ) -> bool {
     match inspection {
-        Inspection::Stop => worker.run_one(&agent.id, SystemTime::now()).await.unwrap(),
+        Inspection::Stop => {
+            let (worker, id) = (worker.clone(), agent.id.clone());
+            on_production_worker(format!("{arm} {member}"), move || async move {
+                worker.run_one(&id, SystemTime::now()).await
+            })
+            .await
+            .unwrap_or_else(|error| panic!("{arm} {member}: Stop attempt failed: {error:?}"))
+        }
         Inspection::Reconnect => {
-            let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
-            let scope = WorkScope {
-                member_instance_id: member,
-                protocol: PROTOCOL_VERSION,
-                buckets: &buckets,
-                placement_revision: 1,
-            };
-            worker
-                .scoped_connections(store.clone())
-                .reconcile_in(&scope, SystemTime::now())
-                .await
-                .unwrap()
+            let (worker, store) = (worker.clone(), store.clone());
+            let (sandbox, member) = (agent.sandbox_id.clone(), member.to_owned());
+            on_production_worker(format!("{arm} {member}"), move || async move {
+                let buckets = [layer2_core::sandbox_shard_id(sandbox.as_str())];
+                let scope = WorkScope {
+                    member_instance_id: &member,
+                    protocol: PROTOCOL_VERSION,
+                    buckets: &buckets,
+                    placement_revision: 1,
+                };
+                let connections = worker.scoped_connections(store);
+                connections.reconcile_in(&scope, SystemTime::now()).await
+            })
+            .await
+            .unwrap()
                 > 0
         }
     }

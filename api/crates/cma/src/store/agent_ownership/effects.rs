@@ -4,7 +4,7 @@ use super::*;
 use layer2_core::agent_ownership::execution_owner;
 use layer2_core::sandbox::store::SandboxStoreError;
 
-pub(super) const WORK_EPOCH: &str = "agent_manager_work_epoch";
+pub(in crate::store) const WORK_EPOCH: &str = "agent_manager_work_epoch";
 
 impl MongoSandboxStore {
     pub(in crate::store) async fn fence_reopened_owners(

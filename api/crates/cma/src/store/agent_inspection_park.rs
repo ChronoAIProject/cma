@@ -20,8 +20,12 @@ mod claim;
 mod confirm;
 pub(super) use confirm::confirm;
 pub(super) mod recovery;
+mod retained;
 pub(super) use claim::{for_claim, ClaimPark};
 pub(crate) use recovery::command;
+pub(super) use retained::{
+    connection, for_recovery, log_retained_park, RetainedClaim, RetainedRefusal,
+};
 
 pub(super) const FIELD: &str = "runtime_inspection_park_v1";
 pub(super) const CLAIM_PROOF: &str = "runtime_inspection_claim_v1";
@@ -50,8 +54,7 @@ pub(super) fn filter(store: &MongoSandboxStore, matching: bool) -> Vec<Document>
     let active = doc! {"$and": [
         {"$eq": [format!("{marker}.version"), 1_i64]},
         {"$eq": [{"$type": format!("{marker}.id")}, "string"]},
-        {"$eq": [format!("{marker}.operation"), "$op_lease.op_id"]},
-        {"$eq": [format!("{marker}.fence"), "$op_lease.op_fence"]},
+        {"$or": [numbered_custody(&marker), retained::custody(&marker)]},
         {"$ne": [format!("{marker}.retry"), true]},
         {"$ne": [format!("{marker}.inspection_confirmed"), true]},
         {"$or": [
@@ -73,6 +76,20 @@ pub(super) fn filter(store: &MongoSandboxStore, matching: bool) -> Vec<Document>
         doc! {"$match": {"$expr": if matching { parked } else {doc! {"$not": [parked]}}}},
         doc! {"$unset": PARENT},
     ]
+}
+
+/// Aggregation custody of a retained park on the Agent row being matched.
+pub(super) fn retained_custody() -> Document {
+    retained::custody(&format!("${FIELD}"))
+}
+
+/// Aggregation custody of a numbered park: the exact operation lease that observed it.
+fn numbered_custody(marker: &str) -> Document {
+    doc! {"$and": [
+        {"$eq": [{"$type": format!("{marker}.operation")}, "string"]},
+        {"$eq": [format!("{marker}.operation"), "$op_lease.op_id"]},
+        {"$eq": [format!("{marker}.fence"), "$op_lease.op_fence"]},
+    ]}
 }
 
 pub(super) async fn parked(

@@ -15,10 +15,12 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::options::{ReadConcern, WriteConcern};
+use mongodb::options::{ReadConcern, UpdateModifications, WriteConcern};
 use mongodb::{ClientSession, Collection};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime};
+
+mod inspection;
 
 const FIELD: &str = "retained_connection_retry_v1";
 const PARENT_FENCE: &str = "runtime_writer_claim_fence";
@@ -42,9 +44,11 @@ pub(crate) struct ConnectionRetryObservation {
     fence: Box<RetryWriteFence>,
     revisions: AgentRetryObservation,
     prior: Option<Bson>,
+    inspection: Option<Box<inspection::Retained>>,
     pub(crate) parents_ready: bool,
 }
 
+#[derive(Clone)]
 struct RetryWriteFence {
     owner: Option<OwnershipToken>,
     agent: Document,
@@ -186,6 +190,7 @@ impl MongoSandboxStore {
             "workspace_id",
             "worktree_id",
             FIELD,
+            crate::store::agent_inspection_park::FIELD,
         ] {
             exact(&mut filter, field, row.get(field));
         }
@@ -233,6 +238,11 @@ impl MongoSandboxStore {
             }),
             revisions,
             prior,
+            inspection: self
+                .agent_inspection_parking
+                .then(|| inspection::Retained::observe(&row, &sandbox_row))
+                .flatten()
+                .map(Box::new),
             parents_ready: sandbox.status == SandboxStatus::Active
                 && workspace.status == WorkspaceStatus::Ready
                 && worktree.status == WorktreeStatus::Ready,
@@ -282,7 +292,7 @@ impl MongoSandboxStore {
         };
         let marker = mongodb::bson::serialize_to_bson(&marker)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        self.write_connection_retry(&observed.fence, doc! {"$set": {(FIELD): marker}})
+        self.write_connection_retry(&observed.fence, doc! {"$set": {(FIELD): marker}}, None)
             .await
     }
 
@@ -294,15 +304,18 @@ impl MongoSandboxStore {
         if observed.prior.is_none() {
             return Ok(false);
         }
-        self.write_connection_retry(&observed.fence, doc! {"$unset": {(FIELD): ""}})
+        self.write_connection_retry(&observed.fence, doc! {"$unset": {(FIELD): ""}}, None)
             .await
     }
 
+    /// `committed` names the Agent row this exact write leaves behind, for an unknown commit.
     async fn write_connection_retry(
         &self,
         fence: &RetryWriteFence,
-        mutation: Document,
+        mutation: impl Into<UpdateModifications>,
+        committed: Option<Document>,
     ) -> Result<bool, SandboxStoreError> {
+        let mutation = mutation.into();
         let (Some(ownership), Some(owner)) = (&self.agent_ownership, &fence.owner) else {
             return Ok(false);
         };
@@ -328,9 +341,17 @@ impl MongoSandboxStore {
                 Ok(true) => match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => return Ok(true),
                     CommitOutcome::Retry(_) => continue,
-                    CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
-                        return Err(unavailable(error));
+                    CommitOutcome::Unknown(error) => {
+                        let Some(committed) = &committed else {
+                            return Err(unavailable(error));
+                        };
+                        let found = self.agents.find_one(committed.clone()).await;
+                        return match found.map_err(unavailable)? {
+                            Some(_) => Ok(true),
+                            None => Err(unavailable(error)),
+                        };
                     }
+                    CommitOutcome::Failed(error) => return Err(unavailable(error)),
                 },
                 outcome => {
                     session.abort_guarded().await.map_err(unavailable)?;
@@ -353,7 +374,7 @@ impl MongoSandboxStore {
     async fn apply_connection_retry(
         &self,
         fence: &RetryWriteFence,
-        mutation: &Document,
+        mutation: &UpdateModifications,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
         for (collection, filter, valid) in [

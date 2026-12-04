@@ -213,6 +213,9 @@ pub(crate) struct AgentWorker {
     maintenance: reconcile::MaintenanceChecks,
     capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
     startup_timings: Mutex<HashMap<AgentId, startup_timing::StartupPhaseDurations>>,
+    /// Exact consumed parks whose verified attachment is live here but whose retirement
+    /// was not yet confirmed. Only this witness lets a sweep finish without the receiver.
+    retained_retirements: Mutex<HashMap<AgentId, Arc<inspection_park::RetainedAttempt>>>,
     completion_admission_slots: Arc<Semaphore>,
     #[cfg(test)]
     completion_admission_lookup: Mutex<Option<CompletionAdmissionLookup>>,
@@ -245,6 +248,7 @@ impl AgentWorker {
             maintenance: reconcile::MaintenanceChecks::default(),
             capacity_restart,
             startup_timings: Mutex::new(HashMap::new()),
+            retained_retirements: Mutex::new(HashMap::new()),
             completion_admission_slots: Arc::new(Semaphore::new(CREATE_COMPLETION_ADMISSION_SLOTS)),
             #[cfg(test)]
             completion_admission_lookup: Mutex::new(None),

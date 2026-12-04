@@ -27,6 +27,18 @@ pub(super) use crate::sandbox::runtime_mapping::runtime_capabilities;
 pub(super) use crate::sandbox::runtime_mapping::runtime_options;
 pub(super) use mapping::{validate_runtime_skills, validate_skills};
 
+/// Allocate a large child future before its async caller polls it. Boxing inside an async
+/// caller still reserves the child's construction temporary on that caller's stack.
+pub(super) fn constructed<'a, F, Fut>(
+    construct: F,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Fut::Output> + Send + 'a>>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future + Send + 'a,
+{
+    Box::pin(construct())
+}
+
 pub(super) struct AgentContext {
     pub(super) sandbox: Sandbox,
     pub(super) workspace: Workspace,

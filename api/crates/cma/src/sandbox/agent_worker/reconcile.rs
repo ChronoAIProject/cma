@@ -205,14 +205,14 @@ impl AgentWorker {
             sweep.candidates += 1;
             let cursor = budget.map(|_| candidate.agent_id.to_string());
             let agent_id = candidate.agent_id.clone();
-            match self
-                .reconcile_candidate_with_ownership(
-                    candidate,
-                    &mut sweep.counts,
-                    &mut owners,
-                    connection_scope,
-                )
-                .await
+            // Box each candidate: its debug state machine stays off the sweep's stack.
+            match Box::pin(self.reconcile_candidate_with_ownership(
+                candidate,
+                &mut sweep.counts,
+                &mut owners,
+                connection_scope,
+            ))
+            .await
             {
                 Ok(()) => {}
                 Err(SandboxStoreError::Corrupt(_)) => {
@@ -279,9 +279,7 @@ impl AgentWorker {
             return Ok(());
         }
         if self
-            .dependencies
-            .store
-            .agent_inspection_parked(&candidate.agent_id)
+            .parked_for_reconciliation(connection_scope.0, &target)
             .await?
         {
             counts.ownership_skipped += 1;
@@ -305,10 +303,9 @@ impl AgentWorker {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        authority
-            .run(self.reconcile_candidate(candidate, &target, counts, connection_scope))
+        let work = Box::pin(self.reconcile_candidate(candidate, &target, counts, connection_scope));
+        self.run_parking_retained(connection_scope.0, &authority, Default::default(), work)
             .await
-            .map_err(|_| SandboxStoreError::Conflict)?
     }
 
     async fn reconcile_candidate(
@@ -324,6 +321,8 @@ impl AgentWorker {
                 .owned_target_is_recording(target, &authority.token)
         });
         if attached {
+            self.complete_attached_retirement(connection_scope.0, target)
+                .await;
             // The scan already validated this monotonic applied revision.
             // Skip completed maintenance without rereading the entire Agent.
             // Pending refreshes still reread and fence all mutable authority.
@@ -386,21 +385,22 @@ impl AgentWorker {
                 if migration.is_some() {
                     counts.transport_attempts += 1;
                 }
-                let result = self
-                    .dependencies
-                    .operations
-                    .refresh_managed_context_at_origin(
-                        &candidate.agent_id,
-                        desired_revision,
-                        crate::agent_lifecycle::guidance::managed_v3(),
-                        &[
-                            crate::agent_lifecycle::guidance::managed_v3().into(),
-                            crate::agent_lifecycle::guidance::managed_v2().into(),
-                            crate::agent_lifecycle::guidance::GITHUB_API_V1.into(),
-                        ],
-                        migration.map(|migration| migration.origin.as_str()),
-                    )
-                    .await;
+                let result = Box::pin(
+                    self.dependencies
+                        .operations
+                        .refresh_managed_context_at_origin(
+                            &candidate.agent_id,
+                            desired_revision,
+                            crate::agent_lifecycle::guidance::managed_v3(),
+                            &[
+                                crate::agent_lifecycle::guidance::managed_v3().into(),
+                                crate::agent_lifecycle::guidance::managed_v2().into(),
+                                crate::agent_lifecycle::guidance::GITHUB_API_V1.into(),
+                            ],
+                            migration.map(|migration| migration.origin.as_str()),
+                        ),
+                )
+                .await;
                 if migration.is_some() && matches!(&result, Ok(false)) {
                     counts.transport_attempts -= 1;
                 }
@@ -467,10 +467,7 @@ impl AgentWorker {
             placement_revision: scope.placement_revision,
             id: candidate,
         };
-        if self
-            .reconcile_retained_connection(store, scope, &candidate)
-            .await?
-        {
+        if Box::pin(self.reconcile_retained_connection(store, scope, &candidate)).await? {
             counts.scheduled += 1;
         }
         Ok(())
