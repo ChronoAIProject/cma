@@ -30,6 +30,7 @@ STREAM_END = b"event: completed\ndata: finished\n\n"
 STREAM_BODY = STREAM_OPEN + b"data: " + b"x" * 4096 + b"\n\n" + STREAM_END
 ASSET_PATH = "/assets/entry-Dra1n.js"
 ASSET_BODY = b"export const retained = true;\n"
+EMBED_SCRIPT = ROOT / "web/public/embed/v1.js"
 
 
 def docker(*args):
@@ -153,6 +154,7 @@ server {
             "--volume", f"{directory}/index.html:/tmp/readiness-static/index.html:ro",
             "--volume", f"{directory}/drain-stream:/tmp/readiness-static/drain-stream:ro",
             "--volume", f"{directory}/entry-Dra1n.js:/tmp/readiness-static{ASSET_PATH}:ro",
+            "--volume", f"{EMBED_SCRIPT}:/tmp/readiness-static/embed/v1.js:ro",
             "--volume", f"{directory}/web-clear-drain.sh:/docker-entrypoint.d/40-clear-web-drain.sh:ro",
             "--volume", f"{directory}/web-prestop.sh:/usr/local/bin/cma-web-prestop:ro",
             image,
@@ -194,6 +196,21 @@ server {
             return response.status, headers, response.read()
         finally:
             connection.close()
+
+    def test_public_embed_script_is_available_to_anonymous_cross_origin_hosts(self):
+        origin = {"Origin": "https://publisher.example"}
+        status, headers, script = self.request("GET", "/embed/v1.js", headers=origin)
+        self.assertEqual(status, 200)
+        self.assertEqual(script, EMBED_SCRIPT.read_bytes())
+        self.assertIn(headers.get("content-type", "").split(";", 1)[0],
+                      ("application/javascript", "text/javascript"))
+        self.assertEqual(headers.get("access-control-allow-origin"), "*")
+        self.assertNotIn("access-control-allow-credentials", headers)
+        self.assertEqual(headers.get("x-content-type-options"), "nosniff")
+        for unrelated_path in ("/", "/embed/missing.js", "/ready"):
+            with self.subTest(path=unrelated_path):
+                _, unrelated, _ = self.request("GET", unrelated_path, headers=origin)
+                self.assertNotIn("access-control-allow-origin", unrelated)
 
     def test_anonymous_ready_preserves_json(self):
         response = self.get("/ready")
