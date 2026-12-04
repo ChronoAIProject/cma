@@ -1,0 +1,123 @@
+//! A prepared Create's rollback authority: the fenced parent, its exact
+//! claimed preparation and the compute cleanup checkpoint, all recorded under
+//! the original operation. The prepared Home and cold POST journal are not
+//! touched, so Home equality with the preparation keeps holding.
+use super::{claimed, prepared_create_lineage, unavailable};
+use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::sandbox::worker::native_create::PreparedCreateLineage;
+use crate::store::sandbox_mongo::MongoSandboxStore;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::{Sandbox, SandboxStoreError};
+use layer3_adapter::agent_sandbox::NativePoolCleanup;
+use mongodb::bson::{doc, Bson, Document};
+use mongodb::options::{ReadConcern, WriteConcern};
+
+/// The validated compute cleanup checkpoint of a prepared Create rollback.
+pub(crate) const PREPARED_CLAIM_CLEANUP: &str = "op_prepared_claim_cleanup";
+
+fn authority(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
+    if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
+        || ctx.lease.phase != OpExecPhase::FencingRollback
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    crate::store::work_schema::sandbox_phase_filter(
+        "provisioning",
+        ctx,
+        OpExecPhase::FencingRollback,
+        true,
+    )
+}
+
+fn corrupt(error: impl ToString) -> SandboxStoreError {
+    SandboxStoreError::Corrupt(error.to_string())
+}
+
+fn prepared_checkpoint(row: &Document) -> Result<Option<NativePoolCleanup>, SandboxStoreError> {
+    match row.get(PREPARED_CLAIM_CLEANUP) {
+        None => Ok(None),
+        Some(Bson::Document(value)) => {
+            let cleanup: NativePoolCleanup =
+                mongodb::bson::deserialize_from_document(value.clone()).map_err(corrupt)?;
+            cleanup.validate().map_err(corrupt)?;
+            Ok(Some(cleanup))
+        }
+        Some(_) => Err(corrupt("prepared Claim cleanup checkpoint is invalid")),
+    }
+}
+
+impl MongoSandboxStore {
+    /// One majority snapshot of the fenced parent, its exact claimed
+    /// preparation and the current cleanup checkpoint.
+    pub(crate) async fn read_prepared_rollback(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<
+        Option<(Sandbox, PreparedCreateLineage, Option<NativePoolCleanup>)>,
+        SandboxStoreError,
+    > {
+        let filter = authority(ctx)?;
+        let mut session = self
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(unavailable)?;
+        let Some(row) = self
+            .sandboxes
+            .find_one(filter)
+            .session(&mut session)
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(None);
+        };
+        let parent = crate::store::sandboxes::read_sandbox(&row)?;
+        let checkpoint = prepared_checkpoint(&row)?;
+        let Some(record) = claimed(self, &parent, &mut session).await? else {
+            return Ok(None);
+        };
+        Ok(Some((parent, prepared_create_lineage(record)?, checkpoint)))
+    }
+
+    /// `None` once the original Phase R authority no longer holds.
+    pub(crate) async fn prepared_claim_cleanup(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<Option<NativePoolCleanup>>, SandboxStoreError> {
+        self.sandboxes
+            .find_one(authority(ctx)?)
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(unavailable)?
+            .map(|row| prepared_checkpoint(&row))
+            .transpose()
+    }
+
+    /// Replace exactly `prior` under the current Phase R authority.
+    pub(crate) async fn checkpoint_prepared_claim_cleanup(
+        &self,
+        ctx: &OperationContext,
+        prior: Option<&NativePoolCleanup>,
+        next: &NativePoolCleanup,
+    ) -> Result<bool, SandboxStoreError> {
+        next.validate().map_err(corrupt)?;
+        let encode = |cleanup: &NativePoolCleanup| {
+            mongodb::bson::serialize_to_document(cleanup).map_err(corrupt)
+        };
+        let recorded = match prior {
+            Some(prior) => doc! {PREPARED_CLAIM_CLEANUP: encode(prior)?},
+            None => doc! {PREPARED_CLAIM_CLEANUP: {"$exists": false}},
+        };
+        let result = self
+            .sandboxes
+            .update_one(
+                doc! {"$and": [authority(ctx)?, recorded]},
+                doc! {"$set": {PREPARED_CLAIM_CLEANUP: encode(next)?}},
+            )
+            .write_concern(WriteConcern::majority())
+            .await
+            .map_err(unavailable)?;
+        Ok(result.matched_count == 1)
+    }
+}

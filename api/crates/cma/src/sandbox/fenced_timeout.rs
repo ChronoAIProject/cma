@@ -81,6 +81,7 @@ pub(crate) enum QuiescenceTarget {
 }
 
 /// Identity confirmed by the effect receipt and bound to its observation.
+#[cfg_attr(test, derive(Clone))]
 #[derive(Debug, Serialize)]
 pub(crate) struct QuiescenceAuthority {
     /// Action ID echoed by the authenticated receipt.
@@ -91,6 +92,7 @@ pub(crate) struct QuiescenceAuthority {
 }
 
 /// Facts observed after the external fence took effect on the recorded target.
+#[cfg_attr(test, derive(Clone))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum QuiescenceEvidence {
@@ -119,6 +121,7 @@ pub(crate) enum QuiescenceEvidence {
     },
 }
 
+#[cfg_attr(test, derive(Clone))]
 #[derive(Debug)]
 pub(crate) struct QuiescenceProof(QuiescenceEvidence);
 
@@ -363,7 +366,10 @@ impl<'a> FencedTimeoutGuard<'a> {
                         return Err(SandboxStoreError::RetainedRuntimeUnverified.into());
                     }
                     Ok(Ok(output)) if within_budget => {
-                        return Ok(outcome(commit_c(output).await?, Outcome::Published));
+                        return Ok(outcome(
+                            constructed(|| commit_c(output)).await?,
+                            Outcome::Published,
+                        ));
                     }
                     Ok(Err(PhaseBError::RetryAfter(delay))) if within_budget => {
                         let delay_ms = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
@@ -418,14 +424,17 @@ impl<'a> FencedTimeoutGuard<'a> {
             ?cause,
             "Rollback fence confirmed"
         );
-        let Some(confirmed) = fence_and_confirm(&rollback).await? else {
+        let Some(confirmed) = constructed(|| fence_and_confirm(&rollback)).await? else {
             tracing::debug!(action_key = %action.as_str(), "Rollback awaits quiescence");
             return Ok(Outcome::AwaitingQuiescence);
         };
         if !confirmed.matches(&rollback) {
             return Err(ExecError::MismatchedProof);
         }
-        let terminal = outcome(commit_r(confirmed, cause).await?, Outcome::RolledBack);
+        let terminal = outcome(
+            constructed(|| commit_r(confirmed, cause)).await?,
+            Outcome::RolledBack,
+        );
         tracing::debug!(action_key = %action.as_str(), ?terminal, "Rollback publication resolved");
         Ok(terminal)
     }
@@ -439,6 +448,13 @@ pub(super) fn native_retry_published(class: Option<&'static str>) {
             "Initial native readiness retry published; original Claim retained"
         );
     }
+}
+
+/// Build a child future in this synchronous frame and box it. The awaiting
+/// async frame then holds only the box; constructing the child inline would
+/// keep its by-value construction temporaries in that frame while it polls.
+pub(crate) fn constructed<F: Future>(child: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(child())
 }
 
 fn outcome(result: Confirmed<()>, applied: Outcome) -> Outcome {

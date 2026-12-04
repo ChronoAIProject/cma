@@ -1,0 +1,333 @@
+//! Create Phase C reservations of a staged prepared Create, observed on a
+//! dedicated client: an attempt without the operation's custody starts no
+//! transaction and classifies by reads alone, and an attempt whose
+//! reservation is replaced before its start never starts its transaction.
+use super::PUBLICATION_SESSION;
+use crate::sandbox::prepared_create_replay_test_support::ExecutedCreate;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::store::sandbox_mongo::MongoSandboxStore;
+use futures_util::TryStreamExt;
+use layer2_core::sandbox::store::SandboxEventStore;
+use layer2_core::sandbox::{SandboxEvent, SandboxStoreError};
+use mongodb::bson::{doc, oid::ObjectId, Document};
+use mongodb::event::{command::CommandEvent, EventHandler};
+use mongodb::options::{ClientOptions, WriteConcern};
+use mongodb::Collection;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+
+/// Another attempt's record, planted through the fixture's own client on
+/// its Sandbox in the next reservation-to-start interval there.
+type Replacement = (Collection<Document>, Document);
+static REPLACEMENTS: LazyLock<Mutex<HashMap<String, Replacement>>> = LazyLock::new(Mutex::default);
+
+pub(super) async fn interval(ctx: &OperationContext) {
+    let planted = REPLACEMENTS.lock().unwrap().remove(ctx.sandbox_id.as_str());
+    if let Some((sandboxes, record)) = planted {
+        let replaced = sandboxes
+            .update_one(
+                doc! {"_id": ctx.sandbox_id.as_str()},
+                doc! {"$set": {PUBLICATION_SESSION: record}},
+            )
+            .write_concern(WriteConcern::majority())
+            .await
+            .unwrap();
+        assert_eq!(replaced.modified_count, 1);
+    }
+}
+
+fn now_ms() -> i64 {
+    mongodb::bson::DateTime::now().timestamp_millis()
+}
+
+/// An attempt record of the fixture's operation under its fence.
+fn record(fixture: &ExecutedCreate, lsid: Document, owner: &str) -> Document {
+    let lease = &fixture.operation.lease;
+    doc! {
+        "op_id": &lease.op_id,
+        "op_fence": i64::try_from(lease.op_fence).unwrap(),
+        "deadline_at_ms": lease.deadline_at_ms,
+        "owner_member": owner,
+        "owner_epoch": i64::try_from(fixture.operation.owner_epoch).unwrap(),
+        "token": ObjectId::new(),
+        "lsid": lsid,
+    }
+}
+
+/// The Create's durable rows: its parent, Workspace, Worktree, Agent and
+/// prepared reservation collections in id order, its commands and events.
+#[derive(Debug, PartialEq)]
+struct Rows {
+    collections: Vec<Vec<Document>>,
+    events: Vec<SandboxEvent>,
+}
+
+impl Rows {
+    /// Remove and return the parent's reservation record.
+    fn take_record(&mut self, id: &str) -> Option<Document> {
+        let parent = self.collections[0]
+            .iter_mut()
+            .find(|row| row.get_str("_id").ok() == Some(id))
+            .unwrap();
+        let record = parent.remove(PUBLICATION_SESSION)?;
+        record.as_document().cloned()
+    }
+}
+
+async fn rows(fixture: &ExecutedCreate) -> Rows {
+    let store = &fixture.store;
+    let commands = fixture.database.collection::<Document>("agent_commands");
+    let mut collections = Vec::new();
+    for collection in [
+        &store.sandboxes,
+        &store.workspaces,
+        &store.worktrees,
+        &store.agents,
+        &store.native_prepared,
+        &commands,
+    ] {
+        let found = collection
+            .find(doc! {})
+            .sort(doc! {"_id": 1})
+            .await
+            .unwrap();
+        collections.push(found.try_collect().await.unwrap());
+    }
+    let id = &fixture.receipt.parent.id;
+    let events = store.sandbox_events(id, 0, 200).await.unwrap();
+    Rows {
+        collections,
+        events,
+    }
+}
+
+/// A store on a dedicated client that records every command it sends.
+struct Observed {
+    store: MongoSandboxStore,
+    sent: Arc<Mutex<Vec<(String, Document)>>>,
+}
+
+async fn observed(database: &mongodb::Database) -> Observed {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let sink = sent.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            let command = (event.command_name.clone(), event.command.clone());
+            sink.lock().unwrap().push(command);
+        }
+    }));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&client, database.name())
+        .await
+        .unwrap();
+    sent.lock().unwrap().clear();
+    Observed { store, sent }
+}
+
+impl Observed {
+    /// Transactions started, session kills and write commands sent.
+    fn effects(&self) -> (usize, usize, Vec<String>) {
+        let sent = self.sent.lock().unwrap();
+        let starts = sent
+            .iter()
+            .filter(|(_, body)| matches!(body.get_bool("startTransaction"), Ok(true)))
+            .count();
+        let kills = sent.iter().filter(|(name, _)| name == "killSessions");
+        let writes = ["insert", "update", "findAndModify", "delete"];
+        let written = sent
+            .iter()
+            .filter(|(name, _)| writes.contains(&name.as_str()))
+            .map(|(name, _)| name.clone())
+            .collect();
+        (starts, kills.count(), written)
+    }
+
+    fn assert_reads_only(&self) {
+        let (starts, kills, writes) = self.effects();
+        assert_eq!((starts, kills), (0, 0), "{:?}", self.sent.lock().unwrap());
+        assert!(writes.is_empty(), "{writes:?}");
+    }
+
+    async fn commit(&self, fixture: &ExecutedCreate) -> Result<Confirmed<()>, SandboxStoreError> {
+        let receipt = fixture.receipt();
+        self.store
+            .commit_prepared_create(&fixture.operation, &fixture.custody, receipt, &fixture.at)
+            .await
+    }
+}
+
+/// Without the operation's custody an attempt starts no transaction, writes
+/// nothing and ends no session. A parent that still records an earlier
+/// attempt, whose transaction holds it, is withheld; one without a record
+/// is superseded, exactly as the terminal guard decides.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn stale_custody_starts_no_transaction_and_withholds_an_unresolved_record() {
+    let fixture = ExecutedCreate::new().await;
+    let id = fixture.receipt.parent.id.as_str();
+    let sandboxes = &fixture.store.sandboxes;
+    let mut held = fixture.database.client().start_session().await.unwrap();
+    let owner = fixture.operation.lease.owner_member.clone();
+    let earlier = record(&fixture, held.id().clone(), &owner);
+    // The lease lapses: the operation's custody is gone.
+    let lapsed = doc! {PUBLICATION_SESSION: &earlier, "op_lease.lease_until_ms": now_ms() - 1_000};
+    let written = sandboxes
+        .update_one(doc! {"_id": id}, doc! {"$set": lapsed})
+        .write_concern(WriteConcern::majority())
+        .await
+        .unwrap();
+    assert_eq!(written.modified_count, 1);
+    // Opened first: opening a store checks its indexes.
+    let attempt = observed(&fixture.database).await;
+    // The recorded attempt's transaction still holds the parent.
+    held.start_transaction().await.unwrap();
+    let holds = doc! {"$set": {"held_by_recorded_attempt": true}};
+    sandboxes
+        .update_one(doc! {"_id": id}, holds)
+        .session(&mut held)
+        .await
+        .unwrap();
+    let before = rows(&fixture).await;
+    let withheld = attempt.commit(&fixture).await;
+    assert!(
+        matches!(&withheld, Err(SandboxStoreError::Unavailable(message))
+            if message.contains("abort is unconfirmed")),
+        "{withheld:?}"
+    );
+    attempt.assert_reads_only();
+    held.abort_transaction().await.unwrap();
+    assert_eq!(rows(&fixture).await, before);
+    eprintln!("stale custody with an unresolved record: {withheld:?}, reads only");
+
+    let cleared = doc! {"$unset": {PUBLICATION_SESSION: ""}};
+    sandboxes
+        .update_one(doc! {"_id": id}, cleared)
+        .write_concern(WriteConcern::majority())
+        .await
+        .unwrap();
+    let before = rows(&fixture).await;
+    let attempt = observed(&fixture.database).await;
+    assert_eq!(attempt.commit(&fixture).await, Ok(Confirmed::Superseded));
+    attempt.assert_reads_only();
+    assert_eq!(rows(&fixture).await, before);
+    fixture.database.drop().await.unwrap();
+}
+
+/// An attempt whose reservation is replaced between its reservation write
+/// and its transaction start never starts that transaction: it rereads its
+/// exact record first, leaves the replacement in place and changes nothing
+/// else. Once the replacement is resolved, the operation publishes.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn a_reservation_replaced_before_its_start_never_starts_a_transaction() {
+    let fixture = ExecutedCreate::new().await;
+    let id = fixture.receipt.parent.id.as_str();
+    let sandboxes = fixture.store.sandboxes.clone();
+    let before = rows(&fixture).await;
+    let replacement = record(
+        &fixture,
+        doc! {"id": "replacing-attempt"},
+        "replacing-member",
+    );
+    let planted = (sandboxes.clone(), replacement.clone());
+    REPLACEMENTS.lock().unwrap().insert(id.to_owned(), planted);
+    let attempt = observed(&fixture.database).await;
+    let refused = attempt.commit(&fixture).await;
+    assert!(
+        matches!(&refused, Err(SandboxStoreError::Unavailable(message))
+            if message.contains("replaced before its transaction")),
+        "{refused:?}"
+    );
+    assert!(!REPLACEMENTS.lock().unwrap().contains_key(id));
+    let (starts, kills, writes) = attempt.effects();
+    assert_eq!((starts, kills), (0, 0));
+    assert_eq!(
+        writes,
+        ["findAndModify"],
+        "only the reservation was written"
+    );
+    let mut after = rows(&fixture).await;
+    assert_eq!(after.take_record(id), Some(replacement));
+    assert_eq!(after, before);
+    eprintln!("replaced starter: {refused:?}, transactions started 0");
+
+    let resolved = doc! {"$unset": {PUBLICATION_SESSION: ""}};
+    sandboxes
+        .update_one(doc! {"_id": id}, resolved)
+        .write_concern(WriteConcern::majority())
+        .await
+        .unwrap();
+    let store = &fixture.store;
+    let published = store
+        .commit_prepared_create(
+            &fixture.operation,
+            &fixture.custody,
+            fixture.receipt(),
+            &fixture.at,
+        )
+        .await;
+    assert_eq!(published, Ok(Confirmed::Applied(())));
+    let mut settled = rows(&fixture).await;
+    assert_eq!(settled.take_record(id), None);
+    fixture.database.drop().await.unwrap();
+}
+
+/// A settled Create replays from a reopened store by reads alone after its
+/// lease and original deadline have passed, with a record whose clear was
+/// lost still on the parent: the identical receipt is Replayed and a changed
+/// receipt at the same fence is Superseded. Nothing is started, written or
+/// ended, and every row is unchanged.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn a_settled_create_replays_by_reads_alone_after_its_deadline() {
+    let fixture = ExecutedCreate::new().await;
+    let id = fixture.receipt.parent.id.as_str();
+    assert_eq!(
+        fixture
+            .store
+            .commit_prepared_create(
+                &fixture.operation,
+                &fixture.custody,
+                fixture.receipt(),
+                &fixture.at,
+            )
+            .await,
+        Ok(Confirmed::Applied(()))
+    );
+    // The stored lease and original deadline move before the server clock;
+    // the receipt predicate never reads either.
+    let past = now_ms() - 1_000;
+    let owner = fixture.operation.lease.owner_member.clone();
+    let stale = record(&fixture, doc! {"id": "returned-attempt"}, &owner);
+    let aged = doc! {
+        "op_lease.lease_until_ms": past,
+        "op_lease.deadline_at_ms": past,
+        PUBLICATION_SESSION: stale,
+    };
+    let written = fixture
+        .store
+        .sandboxes
+        .update_one(doc! {"_id": id}, doc! {"$set": aged})
+        .write_concern(WriteConcern::majority())
+        .await
+        .unwrap();
+    assert_eq!(written.modified_count, 1);
+    let before = rows(&fixture).await;
+    let reopened = observed(&fixture.database).await;
+    assert_eq!(reopened.commit(&fixture).await, Ok(Confirmed::Replayed(())));
+    reopened.assert_reads_only();
+    let mut changed = fixture.receipt();
+    changed.resources.receipt.output_stream_id = uuid::Uuid::from_u128(2);
+    assert_ne!(changed.resources, fixture.receipt.resources);
+    let superseded = reopened
+        .store
+        .commit_prepared_create(&fixture.operation, &fixture.custody, changed, &fixture.at)
+        .await;
+    assert_eq!(superseded, Ok(Confirmed::Superseded));
+    reopened.assert_reads_only();
+    assert_eq!(rows(&fixture).await, before);
+    eprintln!("settled replay after the deadline: Replayed, then Superseded; reads only");
+    fixture.database.drop().await.unwrap();
+}

@@ -15,6 +15,8 @@ mod children;
 mod commit;
 #[path = "adoption_publication/pinned_agents.rs"]
 mod pinned_agents;
+#[path = "adoption_publication/publication_session.rs"]
+mod publication_session;
 #[path = "adoption_settlement.rs"]
 mod settlement;
 

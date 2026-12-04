@@ -30,12 +30,12 @@ impl SandboxPolicySource for AutomaticPauseOff {
     }
 }
 
-/// GET the Sandbox, then POST its Pause, as its owner. Returns the GET body
-/// and the Pause status.
+/// GET the Sandbox, then POST its Pause, as its owner. Returns the GET body,
+/// the Pause status and the Pause response body.
 pub(super) async fn public_pause(
     fixture: &FencedNativeFixture,
     sandbox: &Sandbox,
-) -> (serde_json::Value, StatusCode) {
+) -> (serde_json::Value, StatusCode, serde_json::Value) {
     let database = fixture.database();
     let profiles = Arc::new(InMemoryProfileStore::default());
     let service = SandboxService::with_policy_source(
@@ -80,17 +80,27 @@ pub(super) async fn public_pause(
     let paused = paused
         .expect("Pause is never held by a transaction")
         .unwrap();
-    (serde_json::from_slice(&body).unwrap(), paused.status())
+    let status = paused.status();
+    let refusal = to_bytes(paused.into_body(), 1 << 20).await.unwrap();
+    let refusal = serde_json::from_slice(&refusal).unwrap_or(serde_json::Value::Null);
+    (serde_json::from_slice(&body).unwrap(), status, refusal)
 }
 
-/// The GET withholds Pause and the POST is refused without changing the
+/// The GET withholds Pause because the Sandbox is not Active, and the POST
+/// receives the lifecycle's exact not-active refusal without changing the
 /// stored Sandbox.
 pub(super) async fn assert_public_pause_refused(fixture: &FencedNativeFixture, id: &SandboxId) {
     let before = fixture.stored(id).await;
-    let (shown, paused) = public_pause(fixture, &before).await;
+    assert_ne!(before.status, SandboxStatus::Active, "{before:?}");
+    let (shown, paused, refusal) = public_pause(fixture, &before).await;
     assert_ne!(shown["status"], "active", "{shown}");
-    assert_eq!(shown["lifecycle"]["pause"]["allowed"], false, "{shown}");
-    assert_ne!(paused, StatusCode::ACCEPTED);
+    let eligibility = serde_json::json!({"allowed": false, "reason": "not_active"});
+    assert_eq!(shown["lifecycle"]["pause"], eligibility, "{shown}");
+    assert_eq!(paused, StatusCode::CONFLICT, "{refusal}");
+    assert_eq!(refusal["status"], 409, "{refusal}");
+    assert_eq!(refusal["code"], "sandbox_not_active", "{refusal}");
+    let kind = refusal["type"].as_str().unwrap_or_default();
+    assert!(kind.ends_with("/resource-conflict"), "{refusal}");
     let after = fixture.stored(id).await;
     assert_eq!(
         (after.status, after.revision),
@@ -101,7 +111,7 @@ pub(super) async fn assert_public_pause_refused(fixture: &FencedNativeFixture, i
 /// The first GET that offers Pause is followed by an accepted Pause.
 pub(super) async fn assert_public_pause_admitted(fixture: &FencedNativeFixture, id: &SandboxId) {
     let active = fixture.stored(id).await;
-    let (shown, paused) = public_pause(fixture, &active).await;
+    let (shown, paused, _) = public_pause(fixture, &active).await;
     assert_eq!(shown["status"], "active", "{shown}");
     assert_eq!(shown["lifecycle"]["pause"]["allowed"], true, "{shown}");
     assert_eq!(paused, StatusCode::ACCEPTED);

@@ -14,6 +14,8 @@ mod outbox_fixture;
 
 #[path = "native_prepared_tests.rs"]
 mod native_prepared_tests;
+#[path = "native_prepared_finality_fixture.rs"]
+pub(super) mod prepared_finality;
 pub(super) use native_prepared_tests::assert_prepared_terminal_transactions;
 
 pub(super) const NATIVE_POOL_FIXTURE_IMAGE: &str = "registry.example/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -36,6 +38,7 @@ pub(super) struct Pools {
     observed: Notify,
     entered: Notify,
     resume: Notify,
+    pub(super) prepared: prepared_finality::PreparedClaimFixture,
 }
 
 fn unavailable() -> AdapterError {
@@ -107,6 +110,15 @@ impl Pools {
 
 #[async_trait::async_trait]
 impl NativePoolControl for Pools {
+    async fn finalize_prepared_claim(
+        &self,
+        rollback: &layer3_adapter::create_allocation::CreateAllocationRollback,
+        member: &NativePoolMember,
+        journal: &dyn layer3_adapter::create_allocation::PreparedClaimRollbackJournal,
+    ) -> layer3_adapter::Result<Option<layer3_adapter::create_allocation::CreateAllocationFinality>>
+    {
+        self.prepared.finalize(rollback, member, journal).await
+    }
     async fn inventory_claims(&self) -> layer3_adapter::Result<Vec<NativePoolClaim>> {
         Ok(self.claim.lock().unwrap().iter().cloned().collect())
     }
@@ -434,6 +446,7 @@ pub(super) fn pools_with_store(
         observed: Notify::new(),
         entered: Notify::new(),
         resume: Notify::new(),
+        prepared: Default::default(),
     })
 }
 

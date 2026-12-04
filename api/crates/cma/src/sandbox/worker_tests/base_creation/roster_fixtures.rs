@@ -14,6 +14,7 @@ use layer2_core::sandbox::{AgentOrigin, SandboxEventKind, WorkspaceStatus};
 use layer2_core::DEFAULT_AGENT_PROFILE_ID;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReadConcern;
+use rollback::{applied_commit, CommittedRollback};
 pub(super) use rollback::{
     assert_failed_create, assert_rollback_fenced, drive_rollback_commit,
     journal_original_allocation, run_until_rollback_fenced,
@@ -174,19 +175,44 @@ pub(super) async fn conflict_slot(
     create: &PinnedCreate,
     index: u16,
 ) {
-    let key = slot_key(create, index);
-    fixture
+    let seeded = held_binding(create, index);
+    let bindings = fixture
         .database()
-        .collection::<Document>("agent_reuse_bindings")
-        .insert_one(doc! {
-            "_id": binding_id(create.sandbox.owner.as_str(), &key),
-            "document_schema_version": 1_i64,
-            "owner": create.sandbox.owner.as_str(),
-            "creation_key": key,
-            "fingerprint": "0".repeat(64),
-        })
-        .await
-        .unwrap();
+        .collection::<Document>("agent_reuse_bindings");
+    bindings.insert_one(seeded.clone()).await.unwrap();
+    assert_eq!(majority_binding(fixture, create, index).await, seeded);
+}
+
+/// The entire binding document that holds a slot's creation key elsewhere.
+fn held_binding(create: &PinnedCreate, index: u16) -> Document {
+    let key = slot_key(create, index);
+    doc! {
+        "_id": binding_id(create.sandbox.owner.as_str(), &key),
+        "document_schema_version": 1_i64,
+        "owner": create.sandbox.owner.as_str(),
+        "creation_key": key,
+        "fingerprint": "0".repeat(64),
+    }
+}
+
+/// The one majority-committed binding row for a slot's creation key.
+async fn majority_binding(
+    fixture: &FencedNativeFixture,
+    create: &PinnedCreate,
+    index: u16,
+) -> Document {
+    use futures_util::TryStreamExt as _;
+    let filter = doc! {
+        "owner": create.sandbox.owner.as_str(),
+        "creation_key": slot_key(create, index),
+    };
+    let bindings = fixture
+        .database()
+        .collection::<Document>("agent_reuse_bindings");
+    let rows = bindings.find(filter).read_concern(ReadConcern::majority());
+    let rows: Vec<Document> = rows.await.unwrap().try_collect().await.unwrap();
+    let [row] = <[Document; 1]>::try_from(rows).unwrap_or_else(|rows| panic!("{rows:?}"));
+    row
 }
 
 pub(super) async fn lift_conflict(
@@ -216,7 +242,7 @@ async fn majority_count(fixture: &FencedNativeFixture, collection: &str, filter:
 
 /// Majority readback after a refused or rolled-back publication: no Agent,
 /// Worktree or Ready Workspace exists, the staged slot 0 binding was rolled
-/// back, and the refusing slot 1 binding is untouched.
+/// back, and the refusing slot's entire preexisting binding is untouched.
 pub(super) async fn assert_nothing_published(
     fixture: &FencedNativeFixture,
     create: &PinnedCreate,
@@ -238,14 +264,9 @@ pub(super) async fn assert_nothing_published(
         0
     );
     if let Some(index) = refused_slot {
-        let refused = doc! {
-            "_id": binding_id(owner, &slot_key(create, index)),
-            "fingerprint": "0".repeat(64),
-        };
-        assert_eq!(
-            majority_count(fixture, "agent_reuse_bindings", refused).await,
-            1
-        );
+        // The refusing slot's preexisting binding is byte-for-byte unchanged.
+        let held = majority_binding(fixture, create, index).await;
+        assert_eq!(held, held_binding(create, index));
     }
 }
 
@@ -282,13 +303,13 @@ pub(super) async fn run_until_failed(
     create: &PinnedCreate,
     worker: &SandboxWorker,
     bound: Duration,
-) -> (Sandbox, Option<i64>) {
+) -> (Option<i64>, CommittedRollback) {
     let deadline = SystemTime::now() + bound;
     let mut last_refusal = None;
     loop {
         let current = observe_withheld(fixture, create).await;
         if current.status == SandboxStatus::Failed {
-            return (current, last_refusal);
+            return (last_refusal, applied_commit(create));
         }
         assert!(
             SystemTime::now() < deadline,
@@ -370,4 +391,19 @@ pub(super) async fn assert_complete_roster(fixture: &FencedNativeFixture, create
         .count();
     assert_eq!(completions, 1);
     assert_public_pause_admitted(fixture, &active.id).await;
+}
+
+/// The pins of the Workspace the Create admitted, read back from its seed.
+pub(super) async fn admitted_pins(
+    fixture: &FencedNativeFixture,
+    sandbox: &Sandbox,
+) -> Vec<AgentProfileRef> {
+    let rows = fixture.database().collection::<Document>("sandboxes");
+    let row = rows.find_one(doc! {"_id": sandbox.id.as_str()}).await;
+    let row = row.unwrap().unwrap();
+    let seed = row.get_document("op_create_workspace").unwrap();
+    let profile = seed.get_document("profile").unwrap().clone();
+    let profile: WorkspaceProfileSnapshot =
+        mongodb::bson::deserialize_from_document(profile).unwrap();
+    profile.content.agent_profiles
 }

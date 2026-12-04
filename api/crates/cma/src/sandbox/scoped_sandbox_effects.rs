@@ -1,5 +1,6 @@
 //! Connect numbered Sandbox dispatch to the production operation providers.
 
+use crate::sandbox::worker::fenced_timeout::constructed;
 use std::{
     sync::{Arc, Weak},
     time::{SystemTime, UNIX_EPOCH},
@@ -249,15 +250,28 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
             MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
         ) {
             let worker = self.worker()?;
-            let Some(proof) = worker.fence_create_allocation(&self.store, ctx).await? else {
-                return Ok(None);
+            // A prepared Claim was posted by its preparer: only provider
+            // finality for that exact Claim can quiesce it, never the cold proof.
+            let captured = if ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox {
+                let Some((proof, confirmed)) =
+                    worker.fence_prepared_create(&self.store, ctx).await?
+                else {
+                    return Ok(None);
+                };
+                worker
+                    .capture_prepared_rollback(&self.store, ctx, proof, confirmed)
+                    .await?
+            } else {
+                let Some(proof) = worker.fence_create_allocation(&self.store, ctx).await? else {
+                    return Ok(None);
+                };
+                worker
+                    .capture_create_rollback(&self.store, ctx, proof)
+                    .await?
             };
-            return Ok(worker
-                .capture_create_rollback(&self.store, ctx, proof)
-                .await?
-                .map(|(proof, receipt)| {
-                    (proof, RetainedRollbackReceipt::Create(Box::new(receipt)))
-                }));
+            return Ok(captured.map(|(proof, receipt)| {
+                (proof, RetainedRollbackReceipt::Create(Box::new(receipt)))
+            }));
         }
         let Some(sandbox) = self.store.get_sandbox(&ctx.sandbox_id).await? else {
             return Ok(None);
@@ -294,19 +308,22 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
         let at = layer2_core::rfc3339_at(now);
         let publication = match (ctx.lease.op_kind, receipt) {
             (MajorOpKind::ProvisionSandbox, RetainedReceipt::ColdCreate(receipt)) => {
-                self.store
-                    .commit_cold_create(ctx, &self.credential_store, *receipt, &at)
-                    .await
+                constructed(|| {
+                    self.store
+                        .commit_cold_create(ctx, &self.credential_store, *receipt, &at)
+                })
+                .await
             }
             (MajorOpKind::ClaimPreparedSandbox, RetainedReceipt::PreparedCreate(receipt)) => {
-                self.store
-                    .commit_prepared_create(ctx, &self.credential_store, *receipt, &at)
-                    .await
+                constructed(|| {
+                    self.store
+                        .commit_prepared_create(ctx, &self.credential_store, *receipt, &at)
+                })
+                .await
             }
             (MajorOpKind::PauseSandbox, RetainedReceipt::Pause(receipt)) => {
-                self.worker()?
-                    .publish_admitted_pause(&self.store, ctx, receipt, &at)
-                    .await
+                let worker = self.worker()?;
+                constructed(|| worker.publish_admitted_pause(&self.store, ctx, receipt, &at)).await
             }
             (MajorOpKind::ReviveSandbox, RetainedReceipt::Revive(receipt)) => {
                 let now_ms = now
@@ -316,10 +333,10 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
                     .ok_or(SandboxStoreError::InvalidTransaction(
                         "invalid publication time",
                     ))?;
-                receipt.publish(&self.store, ctx, now_ms, &at).await
+                constructed(|| receipt.publish(&self.store, ctx, now_ms, &at)).await
             }
             (MajorOpKind::UpdateSandboxImage, RetainedReceipt::ImageUpdate(receipt)) => {
-                self.image_update.commit_target(ctx, *receipt).await
+                constructed(|| self.image_update.commit_target(ctx, *receipt)).await
             }
             _ => Err(SandboxStoreError::InvalidTransaction(
                 "receipt does not match the admitted Sandbox operation",
@@ -344,24 +361,31 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
                 MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
                 RetainedRollbackReceipt::Create(receipt),
             ) => {
-                self.store
-                    .commit_create_rollback(ctx, proof, cause, *receipt, &at)
-                    .await
+                constructed(|| {
+                    self.store
+                        .commit_create_rollback(ctx, proof, cause, *receipt, &at)
+                })
+                .await
             }
             (MajorOpKind::PauseSandbox, RetainedRollbackReceipt::Pause) => {
-                self.worker()?
-                    .publish_cancelled_retained_pause(&self.store, ctx, proof, cause, &at)
-                    .await
+                let worker = self.worker()?;
+                constructed(|| {
+                    worker.publish_cancelled_retained_pause(&self.store, ctx, proof, cause, &at)
+                })
+                .await
             }
             (MajorOpKind::ReviveSandbox, RetainedRollbackReceipt::Revive(receipt)) => {
-                receipt
-                    .publish(&self.store, &self.credential_store, ctx, cause, &at)
-                    .await
+                constructed(|| {
+                    receipt.publish(&self.store, &self.credential_store, ctx, cause, &at)
+                })
+                .await
             }
             (MajorOpKind::UpdateSandboxImage, RetainedRollbackReceipt::ImageUpdate(receipt)) => {
-                self.image_update
-                    .commit_rollback(ctx, proof, *receipt, cause)
-                    .await
+                constructed(|| {
+                    self.image_update
+                        .commit_rollback(ctx, proof, *receipt, cause)
+                })
+                .await
             }
             _ => Err(SandboxStoreError::InvalidTransaction(
                 "rollback receipt does not match the admitted Sandbox operation",

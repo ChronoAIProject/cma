@@ -8,8 +8,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use super::fenced_timeout::{
-    Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
-    PhaseBError, QuiescenceProof, RollbackCause, TimeoutPersistence,
+    constructed, Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource,
+    Outcome, PhaseBError, QuiescenceProof, RollbackCause, TimeoutPersistence,
 };
 
 use super::scheduling::receiver_authority::SandboxDispatchAuthority;
@@ -174,12 +174,13 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
             None
         };
         let tracking = Mutex::new(execution);
+        let tracking = &tracking;
         self.timeout
             .run(
                 ctx,
-                async {
+                constructed(move || async move {
                     let lease = tracking.lock().unwrap().clone();
-                    let effect = async {
+                    let effect = constructed(move || async move {
                         match operation {
                             ClaimPreparedSandbox => {
                                 self.effects.create(ctx, CreatePath::Prepared).await
@@ -190,7 +191,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                             UpdateSandboxImage => self.effects.update_image(ctx).await,
                             _ => unreachable!("only timed Sandbox operations reach Phase B"),
                         }
-                    };
+                    });
                     tokio::select! {
                         biased;
                         () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => {
@@ -202,7 +203,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                                 .unwrap_or(Err(PhaseBError::CustodyLost))
                         }
                     }
-                },
+                }),
                 async |rollback| {
                     // Entering R1 invalidates the executing effect's proof. The
                     // next sweep qualifies the receiver or allocation for R1.
@@ -233,7 +234,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                     tokio::select! {
                         biased;
                         () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => Ok(None),
-                        output = self.run_effect(self.effects.fence_and_confirm(&rollback)) => {
+                        output = self.run_effect(constructed(|| self.effects.fence_and_confirm(&rollback))) => {
                             output.unwrap_or(Ok(None))
                         },
                     }

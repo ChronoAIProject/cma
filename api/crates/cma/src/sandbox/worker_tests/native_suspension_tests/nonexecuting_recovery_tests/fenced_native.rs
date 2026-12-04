@@ -21,6 +21,8 @@ mod credentials;
 #[path = "fenced_native/receiver.rs"]
 mod receiver;
 
+#[path = "fenced_native/production_workers.rs"]
+mod production_workers;
 #[path = "fenced_native/steps.rs"]
 mod steps;
 #[path = "fenced_native/workers.rs"]
@@ -280,7 +282,13 @@ impl FencedNativeFixture {
     }
 
     pub(in super::super) async fn step(&self, id: &SandboxId, now: SystemTime, image: &str) {
-        self.step_with_worker(id, now, &self.worker(image)).await;
+        match production_workers::ProductionWorkers::armed() {
+            Some(workers) => {
+                self.step_on_production_workers(id, now, self.worker(image), &workers)
+                    .await
+            }
+            None => self.step_with_worker(id, now, &self.worker(image)).await,
+        }
     }
 
     pub(in crate::sandbox::worker_tests) async fn drive(

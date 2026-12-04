@@ -7,6 +7,8 @@ impl FencedNativeFixture {
         now: SystemTime,
         worker: &SandboxWorker,
     ) {
+        let inline = super::production_workers::ProductionWorkers::armed().is_none();
+        assert!(inline, "an inline step while the 2 MiB witness is armed");
         let due = self.retry_at(id).await.map_or(now, |retry| retry.max(now));
         if let Ok(wait) = due.duration_since(SystemTime::now()) {
             tokio::time::sleep(wait).await;

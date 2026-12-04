@@ -404,6 +404,8 @@ mod progress;
 mod receiver;
 #[path = "atomic_create/terminal.rs"]
 mod terminal;
+#[path = "atomic_create/terminal_replay.rs"]
+mod terminal_replay;
 
 #[cfg(test)]
 pub(in crate::store) use progress::retirement_slot_release;

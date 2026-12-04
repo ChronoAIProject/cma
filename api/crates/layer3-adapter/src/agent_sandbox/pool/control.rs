@@ -64,6 +64,19 @@ pub trait ColdPoolMutationGuard: Send + Sync {
 /// Native pool effects exposed to durable control-plane workers and operators.
 #[async_trait::async_trait]
 pub trait NativePoolControl: Send + Sync {
+    /// Prove that a prepared Create's original Claim, its assigned member and
+    /// every owned Pod are gone. Home storage stays with the caller's outbox.
+    async fn finalize_prepared_claim(
+        &self,
+        _rollback: &crate::create_allocation::CreateAllocationRollback,
+        _member: &super::NativePoolMember,
+        _journal: &dyn crate::create_allocation::PreparedClaimRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        Err(crate::AdapterError::Unsupported(
+            "prepared Claim rollback is unavailable".into(),
+        ))
+    }
+
     async fn cold_pool_discovery(
         &self,
         _bindings: &[NativePoolBinding],
@@ -299,6 +312,16 @@ impl NativePoolControl for AgentSandboxPools {
         sandbox_ids: &std::collections::BTreeSet<String>,
     ) -> Result<Vec<String>> {
         self.sandbox_census(sandbox_ids).await
+    }
+
+    async fn finalize_prepared_claim(
+        &self,
+        rollback: &crate::create_allocation::CreateAllocationRollback,
+        member: &super::NativePoolMember,
+        journal: &dyn crate::create_allocation::PreparedClaimRollbackJournal,
+    ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
+        self.finalize_prepared_claim(rollback, member, journal)
+            .await
     }
 
     async fn cold_pool_discovery(

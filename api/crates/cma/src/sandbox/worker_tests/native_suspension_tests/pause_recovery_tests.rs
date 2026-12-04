@@ -27,6 +27,25 @@ fn unpublished_recovery_anchor_reopens_then_resumes_owner_pause() {
     });
 }
 
+/// Both owner-Pause scenarios above with every worker step spawned as the
+/// production scheduler's sweep task on 2 MiB Tokio workers.
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+fn unpublished_recovery_reopens_then_resumes_owner_pause_exactly_once_on_2mib_production_workers() {
+    FencedNativeFixture::on_production_workers("recovery resumes owner Pause", || async {
+        exercise_owner_pause(false, Some("Paused by you.".into())).await;
+        exercise_owner_pause(false, None).await;
+    });
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+fn unpublished_recovery_anchor_reopens_then_resumes_owner_pause_on_2mib_production_workers() {
+    FencedNativeFixture::on_production_workers("recovery anchor resumes owner Pause", || async {
+        exercise_owner_pause(true, Some("Paused by you.".into())).await;
+    });
+}
+
 async fn exercise_owner_pause(rollback: bool, notice: Option<String>) {
     let f = FencedNativeFixture::new().await;
     let created = f.create_with_empty_bootstrap_roster().await;
@@ -181,10 +200,18 @@ async fn exercise_owner_pause(rollback: bool, notice: Option<String>) {
     f.finish().await;
 }
 
+/// The authentic receipt replays identically twice in a row and a stale
+/// digest is refused; no call changes the majority parent, its events or any
+/// child row.
 async fn assert_replay(f: &FencedNativeFixture, ctx: &OperationContext, receipt_row: &Document) {
     let rows = f.database().collection::<Document>("sandboxes");
     let identity = doc! {"_id": ctx.sandbox_id.as_str()};
-    let before = rows.find_one(identity.clone()).await.unwrap().unwrap();
+    let majority = || {
+        rows.find_one(identity.clone())
+            .read_concern(mongodb::options::ReadConcern::majority())
+    };
+    let before = majority().await.unwrap().unwrap();
+    let children = companions(f, &ctx.sandbox_id).await;
     let events = f
         .store
         .sandbox_events(&ctx.sandbox_id, 0, 200)
@@ -206,6 +233,7 @@ async fn assert_replay(f: &FencedNativeFixture, ctx: &OperationContext, receipt_
     let sandbox = f.stored(&ctx.sandbox_id).await;
     for (digest, outcome) in [
         (receipt, Confirmed::Replayed(())),
+        (receipt, Confirmed::Replayed(())),
         (&"f".repeat(64), Confirmed::StaleFence),
     ] {
         assert_eq!(
@@ -225,10 +253,7 @@ async fn assert_replay(f: &FencedNativeFixture, ctx: &OperationContext, receipt_
                 .unwrap(),
             outcome
         );
-        assert_eq!(
-            rows.find_one(identity.clone()).await.unwrap(),
-            Some(before.clone())
-        );
+        assert_eq!(majority().await.unwrap(), Some(before.clone()));
         assert_eq!(
             f.store
                 .sandbox_events(&ctx.sandbox_id, 0, 200)
@@ -236,6 +261,7 @@ async fn assert_replay(f: &FencedNativeFixture, ctx: &OperationContext, receipt_
                 .unwrap(),
             events
         );
+        assert_eq!(companions(f, &ctx.sandbox_id).await, children);
     }
 }
 
@@ -306,8 +332,10 @@ async fn companions(f: &FencedNativeFixture, id: &layer2_core::SandboxId) -> Vec
     let database = f.database();
     let read = |collection: &'static str, filter: Document| {
         let rows = database.collection::<Document>(collection);
+        let majority = mongodb::options::ReadConcern::majority();
         async move {
-            let found = rows.find(filter).sort(doc! {"_id": 1}).await.unwrap();
+            let found = rows.find(filter).sort(doc! {"_id": 1});
+            let found = found.read_concern(majority).await.unwrap();
             found.try_collect::<Vec<_>>().await.unwrap()
         }
     };
@@ -366,6 +394,15 @@ async fn status_changes(f: &FencedNativeFixture, id: &layer2_core::SandboxId) ->
 async fn exercise_pinned_resume(complete: bool) {
     let notice = Some("Paused by you.".to_owned());
     let f = FencedNativeFixture::new().await;
+    // The original Pause starts from an empty bootstrap roster and the slot is
+    // pinned after it. This recovery repairs a stalled replacement allocation
+    // that never existed (`unpublished_allocation_source`), and the model
+    // admits no Agent into that kind of recovery
+    // (layer2-core sandbox/unpublished_recovery.rs, `validate`): a cold-Create
+    // Agent parked by the original Pause is refused below, before provider
+    // I/O and at admission. The fixture backend does implement the provider
+    // recovery command (`recovery_plan`); Agent-bearing recovery is the
+    // separate stalled-reopen kind, whose replacement runtime was bound.
     let created = f.create_with_empty_bootstrap_roster().await;
     let active = f
         .drive(&created.id, SandboxStatus::Active, &runtime_image())
@@ -388,6 +425,32 @@ async fn exercise_pinned_resume(complete: bool) {
         "test".into(),
     );
     let proof = verifier.verify(&snapshot).await.unwrap();
+    // A parked Agent cannot ride this allocation-source recovery: the snapshot
+    // and the admission refuse it with the exact incomplete-proof error, and
+    // the parent stays exactly as it was.
+    let incomplete = || {
+        SandboxStoreError::InvalidTransaction("unpublished runtime recovery proof is not complete")
+    };
+    let mut carried = snapshot.clone();
+    let mut parked =
+        crate::sandbox::worker_tests::lifecycle_queue_tests::ready_agent(&carried.sandbox, now);
+    parked.status = layer2_core::sandbox::AgentStatus::Paused;
+    carried.agents.push(parked);
+    assert_eq!(carried.validate(), Err(incomplete()));
+    let held = f.stored(&carried.sandbox.id).await;
+    let refused = f
+        .store
+        .admit_unpublished_runtime_recovery(SandboxUnpublishedRecoveryRequest {
+            snapshot: carried,
+            proof: proof.clone(),
+            target_runtime_version: TARGET.into(),
+            released_runtime: None,
+            automatic: false,
+            requested_at: rfc3339_at(now),
+        })
+        .await;
+    assert_eq!(refused.unwrap_err(), incomplete());
+    assert_eq!(f.stored(&held.id).await, held);
     let admitted = f
         .store
         .admit_unpublished_runtime_recovery(SandboxUnpublishedRecoveryRequest {

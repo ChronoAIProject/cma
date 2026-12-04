@@ -54,6 +54,7 @@ pub(crate) struct PreparedCreateLineage {
     pub(crate) agent_profile: AgentProfileSnapshot,
 }
 
+#[cfg_attr(test, derive(Clone))]
 #[derive(serde::Serialize)]
 pub(crate) struct CreateStartup {
     pub(crate) agent: Agent,
@@ -62,6 +63,7 @@ pub(crate) struct CreateStartup {
     pub(crate) hold: Option<String>,
 }
 
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct CreateRollbackReceipt {
     pub(crate) parent: Sandbox,
     pub(crate) startup: Option<CreateStartup>,
@@ -397,5 +399,82 @@ mod tests {
         for (attempt, millis) in [(0, 250), (1, 500), (2, 1_000), (3, 2_000), (4, 2_000)] {
             assert_eq!(create_retry_delay(attempt), Duration::from_millis(millis));
         }
+    }
+}
+
+/// The exact inputs of one applied Create rollback commit, kept so tests can
+/// replay the identical publication.
+#[cfg(test)]
+pub(crate) struct CommittedCreateRollback {
+    pub(crate) ctx: OperationContext,
+    pub(crate) proof: super::fenced_timeout::QuiescenceProof,
+    pub(crate) cause: super::fenced_timeout::RollbackCause,
+    pub(crate) receipt: CreateRollbackReceipt,
+    pub(crate) at: String,
+}
+
+#[cfg(test)]
+static APPLIED_CREATE_ROLLBACKS: std::sync::Mutex<Vec<CommittedCreateRollback>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+impl CommittedCreateRollback {
+    pub(crate) fn applied(self) {
+        APPLIED_CREATE_ROLLBACKS.lock().unwrap().push(self);
+    }
+
+    /// Every applied Create rollback commit recorded for this Sandbox.
+    pub(crate) fn take(sandbox: &layer2_core::SandboxId) -> Vec<Self> {
+        let mut applied = APPLIED_CREATE_ROLLBACKS.lock().unwrap();
+        let (taken, kept) = applied
+            .drain(..)
+            .partition(|commit| commit.ctx.sandbox_id == *sandbox);
+        *applied = kept;
+        taken
+    }
+}
+
+/// What a settled Create rollback's receipt digest covered, with the retry
+/// schedule its parent carried before that terminal, so tests can rebuild the
+/// row an earlier set-only terminal left and replay against it.
+#[cfg(test)]
+pub(crate) struct SettledCreateRollbackDigest {
+    pub(crate) sandbox_id: layer2_core::SandboxId,
+    pub(crate) mutation: mongodb::bson::Document,
+    pub(crate) companions: mongodb::bson::Document,
+    pub(crate) retry_schedule: mongodb::bson::Document,
+}
+
+#[cfg(test)]
+static SETTLED_CREATE_ROLLBACKS: std::sync::Mutex<Vec<SettledCreateRollbackDigest>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+impl SettledCreateRollbackDigest {
+    pub(crate) fn record(
+        sandbox_id: &layer2_core::SandboxId,
+        (mutation, companions): &(mongodb::bson::Document, mongodb::bson::Document),
+        persisted: &mongodb::bson::Document,
+    ) {
+        let retry_schedule = ["op_retry_at_ms", "op_attempt"]
+            .into_iter()
+            .filter_map(|field| Some((field.to_owned(), persisted.get(field)?.clone())))
+            .collect();
+        SETTLED_CREATE_ROLLBACKS.lock().unwrap().push(Self {
+            sandbox_id: sandbox_id.clone(),
+            mutation: mutation.clone(),
+            companions: companions.clone(),
+            retry_schedule,
+        });
+    }
+
+    /// Every staged Create rollback terminal recorded for this Sandbox.
+    pub(crate) fn take(sandbox: &layer2_core::SandboxId) -> Vec<Self> {
+        let mut settled = SETTLED_CREATE_ROLLBACKS.lock().unwrap();
+        let (taken, kept) = settled
+            .drain(..)
+            .partition(|digest| digest.sandbox_id == *sandbox);
+        *settled = kept;
+        taken
     }
 }

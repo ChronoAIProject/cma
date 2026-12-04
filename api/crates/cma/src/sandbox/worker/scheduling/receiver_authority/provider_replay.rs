@@ -26,6 +26,15 @@ pub(super) async fn read_provider_replay(
                 .await?
                 .then_some(ProviderReplay::CreateRollback))
         }
+        // A prepared Create's Phase R fences its original Claim at the
+        // provider; the runtime that missed its deadline cannot be required
+        // to answer an owner challenge first.
+        MajorOpKind::ClaimPreparedSandbox if claim.lease.phase == OpExecPhase::FencingRollback => {
+            Ok(store
+                .read_prepared_rollback(claim)
+                .await?
+                .map(|_| ProviderReplay::CreateRollback))
+        }
         MajorOpKind::ProvisionSandbox => Ok(store
             .confirm_recorded_cold_allocation(claim)
             .await?

@@ -115,6 +115,31 @@ impl CreateAllocationFinality {
     }
 }
 
+#[cfg(feature = "test-support")]
+impl CreateAllocationFinality {
+    /// A deterministic fixture provider's proof that the checkpointed Claim,
+    /// its members and every owned Pod are gone for this exact rollback.
+    pub fn fixture_claim_absent(
+        rollback: CreateAllocationRollback,
+        cleanup: NativePoolCleanup,
+    ) -> Self {
+        let claim = cleanup.claim.as_ref().map(|claim| AllocationObject {
+            uid: claim.uid.clone(),
+            resource_version: claim.resource_version.clone(),
+        });
+        Self {
+            rollback,
+            controller: None,
+            claim,
+            claim_list_version: Some("fixture".into()),
+            claim_compute_inventory: None,
+            claim_cleanup: Some(cleanup),
+            controller_list_version: "fixture".into(),
+            pod_list_version: "fixture".into(),
+        }
+    }
+}
+
 impl CreateAllocationFinality {
     pub fn matches(&self, rollback: &CreateAllocationRollback) -> bool {
         self.rollback == *rollback
@@ -164,6 +189,28 @@ pub trait AllocationRollbackJournal: AllocationDispatchJournal {
     ) -> Result<bool> {
         Ok(false)
     }
+}
+
+/// Durable custody of a prepared Create's original native Claim cleanup.
+/// The checkpoint lives under the original operation; the cold POST journal
+/// is not involved because a prepared Claim was posted by its preparer.
+#[async_trait::async_trait]
+pub trait PreparedClaimRollbackJournal: Send + Sync {
+    /// The checkpoint recorded under the still-current Phase R authority and
+    /// placement. Lost custody is `Unavailable`, never an empty checkpoint.
+    async fn prepared_cleanup(
+        &self,
+        rollback: &CreateAllocationRollback,
+    ) -> Result<Option<NativePoolCleanup>>;
+
+    /// Replace exactly `prior` with `next` under current Phase R custody,
+    /// before any provider deletion depends on it.
+    async fn checkpoint_prepared_cleanup(
+        &self,
+        rollback: &CreateAllocationRollback,
+        prior: Option<&NativePoolCleanup>,
+        next: &NativePoolCleanup,
+    ) -> Result<()>;
 }
 
 #[async_trait::async_trait]

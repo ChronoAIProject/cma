@@ -97,7 +97,7 @@ impl CreateStartup {
 
 impl MongoSandboxStore {
     /// Commit rollback only after a qualified provider absence proof.
-    pub(crate) async fn commit_create_rollback(
+    pub(super) async fn commit_create_rollback_once(
         &self,
         ctx: &OperationContext,
         proof: QuiescenceProof,
@@ -191,8 +191,15 @@ impl MongoSandboxStore {
             .transpose()?
             .unwrap_or_default();
         let phases = self.sandbox_phases("provisioning");
-        let write =
+        // The receipt digest covers the canonical set-only publication, so an
+        // identical replay of a terminal settled before retry cleanup still
+        // matches it. Settled work then drops the transient retry schedule;
+        // the durable lease, terminal digest, cause and proof remain.
+        #[cfg(test)]
+        let canonical = (doc! {"$set": fields.clone()}, startup_result.clone());
+        let mut write =
             phases.prepare_phase_r(ctx, proof, cause, doc! {"$set": fields}, startup_result)?;
+        write.unset_after_digest(doc! { "op_retry_at_ms": "", "op_attempt": "" });
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
         let result = async {
@@ -215,12 +222,24 @@ impl MongoSandboxStore {
                 FenceCheck::Current => {}
             }
             let persisted = guard_rollback_snapshot(self, &mut session, parent).await?;
+            // A prepared rollback publishes only with its proved compute checkpoint.
+            if ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox && claim_cleanup.is_none() {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
             if let Some(cleanup) = &claim_cleanup {
-                let recorded = persisted
-                    .get_document("op_create_provider_posts")
-                    .ok()
-                    .and_then(|posts| posts.get_document("claim").ok())
-                    .and_then(|claim| claim.get_document("claim_cleanup").ok());
+                // A prepared Claim's checkpoint lives under its original
+                // operation; a cold Claim's under its recorded Claim POST.
+                let recorded = if ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox {
+                    persisted
+                        .get_document(crate::store::native_prepared::PREPARED_CLAIM_CLEANUP)
+                        .ok()
+                } else {
+                    persisted
+                        .get_document("op_create_provider_posts")
+                        .ok()
+                        .and_then(|posts| posts.get_document("claim").ok())
+                        .and_then(|claim| claim.get_document("claim_cleanup").ok())
+                };
                 let expected = mongodb::bson::serialize_to_document(cleanup).map_err(|error| {
                     ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
                 })?;
@@ -234,6 +253,10 @@ impl MongoSandboxStore {
             if result != Confirmed::Applied(()) {
                 return Ok(result);
             }
+            #[cfg(test)]
+            crate::sandbox::worker::native_create::SettledCreateRollbackDigest::record(
+                &parent.id, &canonical, &persisted,
+            );
             if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
                 !home.released && home.receipt.is_none() && home.native_pool.is_none()
             }) {

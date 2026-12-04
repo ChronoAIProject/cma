@@ -262,6 +262,19 @@ fn worker_updates_a_retained_image_without_installing_again() {
     });
 }
 
+/// The same Op 8 scenario with every worker step spawned as the production
+/// scheduler's sweep task on 2 MiB Tokio workers.
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+fn worker_updates_a_retained_image_on_2mib_production_workers() {
+    super::native_suspension_tests::FencedNativeFixture::on_production_workers(
+        "retained image update",
+        || async {
+            retained::worker_updates_a_retained_image_without_installing_again().await;
+        },
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn worker_rejects_unpinned_rotation_target_before_bootstrap_restore() {

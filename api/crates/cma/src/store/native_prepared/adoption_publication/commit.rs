@@ -1,4 +1,5 @@
 //! Commit Create Phase C with the retained operation and receipt.
+use super::publication_session::{PublicationSession, Reservation};
 use super::{unavailable, CreateSuccessLineage};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::agent_log_segments::transaction_scope::{
@@ -58,29 +59,42 @@ impl MongoSandboxStore {
         fields.insert(CREATE_PUBLICATION_AT, at);
         let phases = self.sandbox_phases("provisioning");
         let write = phases.prepare_phase_c(ctx, doc! {"$set": fields}, lineage.receipt()?)?;
-        let body = CreatePublication {
-            store: self,
-            ctx,
-            custody,
-            parent,
-            credential,
-            lineage: &lineage,
-            phases: &phases,
-            write: &write,
-            active: &active,
-            at,
-        };
         let pinned = lineage.pinned();
         const MAX_ATTEMPTS: usize = 3;
         for attempt in 1..=MAX_ATTEMPTS {
             let mut session = self.client.start_session().await.map_err(unavailable)?;
+            // No transaction starts while an earlier attempt may hold the
+            // parent, and none at all once the operation's custody is gone.
+            let recorded = match self
+                .reserve_publication(ctx, &mut session, write.replay())
+                .await?
+            {
+                Reservation::Reserved(recorded) => recorded,
+                Reservation::Settled(settled) => return Ok(settled),
+            };
+            let body = CreatePublication {
+                store: self,
+                ctx,
+                custody,
+                parent,
+                credential,
+                lineage: &lineage,
+                phases: &phases,
+                write: &write,
+                active: &active,
+                reservation: &recorded,
+                at,
+            };
+            self.confirm_reservation(ctx, &recorded, &mut session)
+                .await?;
             let mut scope = match TransactionScope::start_create_publication(&mut session).await {
                 Ok(scope) => scope,
                 Err(failure) => {
-                    if failure.confirmed_fence_abort
-                        && retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await
-                    {
-                        continue;
+                    if failure.confirmed_fence_abort {
+                        self.clear_publication_session(ctx, &recorded).await;
+                        if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
+                            continue;
+                        }
                     }
                     return Err(unavailable(failure.error));
                 }
@@ -98,6 +112,7 @@ impl MongoSandboxStore {
                             "Create publication abort is unconfirmed after a roster refusal".into(),
                         ));
                     }
+                    self.clear_publication_session(ctx, &recorded).await;
                     tracing::warn!(
                         sandbox_id = %parent.id,
                         error = %refusal,
@@ -110,14 +125,17 @@ impl MongoSandboxStore {
             match result {
                 Ok(Confirmed::Applied(())) => {}
                 Err(ApplyError::Driver(error)) if is_transaction_write_conflict(&error) => {
-                    if confirm_precommit_abort(session).await
-                        && retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await
-                    {
-                        continue;
+                    if confirm_precommit_abort(session).await {
+                        self.clear_publication_session(ctx, &recorded).await;
+                        if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
+                            continue;
+                        }
                     }
                     return Err(unavailable(error));
                 }
                 other => {
+                    // The guarded abort can suppress a failure: the record
+                    // stays until a later attempt proves the parent free.
                     session.abort_guarded().await.map_err(unavailable)?;
                     return other.map_err(|err| match err {
                         ApplyError::Domain(error) => error,
@@ -133,6 +151,7 @@ impl MongoSandboxStore {
                         .await?
                 }
                 CommitOutcome::Retry(error) if is_transaction_write_conflict(&error) => {
+                    self.clear_publication_session(ctx, &recorded).await;
                     if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
                         continue;
                     }
@@ -142,6 +161,9 @@ impl MongoSandboxStore {
                     return Err(unavailable(error))
                 }
             };
+            // The terminal receipt resolved this attempt; the receipt itself
+            // stays byte-identical for replay.
+            self.clear_publication_session(ctx, &recorded).await;
             if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
                 self.sandbox_admitted.notify_one();
                 if matches!(lineage, CreateSuccessLineage::Prepared(_)) || !pinned.is_empty() {
@@ -166,6 +188,7 @@ struct CreatePublication<'a> {
     phases: &'a MongoSandboxPhases<'a>,
     write: &'a SandboxTerminalWrite,
     active: &'a Sandbox,
+    reservation: &'a PublicationSession,
     at: &'a str,
 }
 
@@ -181,6 +204,7 @@ impl CreatePublicationBody for CreatePublication<'_> {
             phases,
             write,
             active,
+            reservation,
             at,
         } = *self;
         let stored = store
@@ -189,6 +213,14 @@ impl CreatePublicationBody for CreatePublication<'_> {
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?;
+        // The definitive transaction-start boundary: only the exact
+        // reserving attempt proceeds. A replacement after this snapshot
+        // makes this transaction's own parent write conflict instead.
+        if !reservation.holds(stored.as_ref()) {
+            return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
+                "Create publication reservation was replaced".into(),
+            )));
+        }
         let result = phases.publish_terminal_in_session(write, session).await?;
         if result != Confirmed::Applied(()) {
             return Ok(result);

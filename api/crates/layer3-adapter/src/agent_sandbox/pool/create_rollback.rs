@@ -2,30 +2,57 @@ use kube::{api::ListParams, ResourceExt};
 
 use super::{
     api_error, claims, cleanup_inventory, model, rejected, unavailable, AgentSandboxPools,
-    NativePoolClaim, NativePoolCleanup, Result,
+    NativePoolClaim, NativePoolCleanup, NativePoolMember, Result,
 };
 use crate::agent_sandbox::{allocation_dispatch, parse_handle};
 use crate::create_allocation::{
-    AllocationResource, AllocationRollbackJournal, CreateAllocationClaim, CreateAllocationFinality,
-    CreateAllocationRollback, RecordedAllocationPost,
+    AllocationObject, AllocationResource, AllocationRollbackJournal, CreateAllocationClaim,
+    CreateAllocationFinality, CreateAllocationRollback, PreparedClaimRollbackJournal,
+    RecordedAllocationPost,
 };
 use crate::HomeVolumeScope;
 
-pub(super) struct ClaimRollbackGuard<'a> {
-    rollback: &'a CreateAllocationRollback,
-    journal: &'a dyn AllocationRollbackJournal,
-    record: &'a RecordedAllocationPost,
+/// Current custody of the Claim cleanup, reconfirmed before every provider
+/// deletion and after the final inventory.
+pub(super) enum ClaimRollbackGuard<'a> {
+    /// A cold Create's own recorded Claim POST.
+    Cold {
+        rollback: &'a CreateAllocationRollback,
+        journal: &'a dyn AllocationRollbackJournal,
+        record: &'a RecordedAllocationPost,
+    },
+    /// A prepared Create's checkpoint under its original operation.
+    Prepared {
+        rollback: &'a CreateAllocationRollback,
+        journal: &'a dyn PreparedClaimRollbackJournal,
+        checkpoint: &'a NativePoolCleanup,
+    },
 }
 
 impl ClaimRollbackGuard<'_> {
+    async fn current(&self) -> Result<bool> {
+        Ok(match self {
+            Self::Cold {
+                rollback,
+                journal,
+                record,
+            } => {
+                journal
+                    .fenced_post(rollback, AllocationResource::Claim)
+                    .await?
+                    .as_ref()
+                    == Some(*record)
+            }
+            Self::Prepared {
+                rollback,
+                journal,
+                checkpoint,
+            } => journal.prepared_cleanup(rollback).await?.as_ref() == Some(*checkpoint),
+        })
+    }
+
     pub(super) async fn confirm(&self) -> Result<()> {
-        if self
-            .journal
-            .fenced_post(self.rollback, AllocationResource::Claim)
-            .await?
-            .as_ref()
-            != Some(self.record)
-        {
+        if !self.current().await? {
             return Err(unavailable("Create rollback Claim custody changed"));
         }
         Ok(())
@@ -138,17 +165,31 @@ impl AgentSandboxPools {
                 .await?;
             return Ok(None);
         }
-        let guard = ClaimRollbackGuard {
+        let guard = ClaimRollbackGuard::Cold {
             rollback,
             journal,
             record: &record,
         };
-        match self.cleanup_compute(&next, Some(&guard)).await {
+        self.finish_claim_rollback(rollback, &guard, &next, &record.post.name, claim_object)
+            .await
+    }
+
+    /// Compute-only cleanup of the checkpointed Claim, then fresh complete
+    /// Claim, controller and owned-Pod inventories with custody reconfirmed.
+    async fn finish_claim_rollback(
+        &self,
+        rollback: &CreateAllocationRollback,
+        guard: &ClaimRollbackGuard<'_>,
+        next: &NativePoolCleanup,
+        claim_name: &str,
+        claim_object: &AllocationObject,
+    ) -> Result<Option<CreateAllocationFinality>> {
+        match self.cleanup_compute(next, Some(guard)).await {
             Ok(()) => {}
             Err(crate::AdapterError::Unavailable(_)) => return Ok(None),
             Err(error) => return Err(error),
         }
-        let Some(claim_list_version) = self.absent_create_claim(&record.post.name).await? else {
+        let Some(claim_list_version) = self.absent_create_claim(claim_name).await? else {
             return Ok(None);
         };
         let (members, controller_list_version) =
@@ -170,14 +211,10 @@ impl AgentSandboxPools {
         {
             return Ok(None);
         }
-        let pod_list_version = self.cleanup_pod_absence_version(&next).await?;
+        let pod_list_version = self.cleanup_pod_absence_version(next).await?;
         if pod_list_version == "0"
-            || self.absent_create_claim(&record.post.name).await?.is_none()
-            || journal
-                .fenced_post(rollback, AllocationResource::Claim)
-                .await?
-                .as_ref()
-                != Some(&record)
+            || self.absent_create_claim(claim_name).await?.is_none()
+            || !guard.current().await?
         {
             return Ok(None);
         }
@@ -187,10 +224,81 @@ impl AgentSandboxPools {
             claim: Some(claim_object.clone()),
             claim_list_version: Some(claim_list_version),
             claim_compute_inventory: None,
-            claim_cleanup: Some(next),
+            claim_cleanup: Some(next.clone()),
             controller_list_version,
             pod_list_version,
         }))
+    }
+
+    /// A prepared Create's original Claim was posted by its preparer, so its
+    /// cleanup authority is the assigned Claim and the admitted member from
+    /// the qualified prepared Home, checkpointed under the original operation.
+    /// Seeding that member keeps finality provable after the member is gone.
+    pub(in crate::agent_sandbox) async fn finalize_prepared_claim(
+        &self,
+        rollback: &CreateAllocationRollback,
+        member: &NativePoolMember,
+        journal: &dyn PreparedClaimRollbackJournal,
+    ) -> Result<Option<CreateAllocationFinality>> {
+        let invalid = || rejected("prepared Create rollback belongs to another Claim");
+        let target = rollback.native_claim.as_deref().ok_or_else(invalid)?;
+        let recorded = target.recorded.as_ref().ok_or_else(invalid)?;
+        let bound = rollback.original_runtime.as_ref().ok_or_else(invalid)?;
+        let (member_name, member_uid) = parse_handle(bound)?;
+        let desired = model::claim(&self.config, &target.request)?;
+        if recorded.request != target.request
+            || recorded.name != desired.name_any()
+            || recorded.sandbox_name.as_deref() != Some(member_name)
+            || member.name != member_name
+            || member.uid != member_uid
+            || target.request.home.sandbox_id != rollback.allocation.sandbox_id
+            || target.request.runtime_generation != rollback.allocation.runtime_generation
+        {
+            return Err(invalid());
+        }
+        let prior = journal.prepared_cleanup(rollback).await?;
+        let original = prior.clone().unwrap_or_else(|| NativePoolCleanup {
+            request: target.request.clone(),
+            claim: Some(recorded.clone()),
+            members: vec![member.clone()],
+        });
+        if original.request != target.request
+            || original.claim.as_ref().is_none_or(|claim| {
+                claim.name != recorded.name
+                    || claim.uid != recorded.uid
+                    || claim.sandbox_name != recorded.sandbox_name
+            })
+        {
+            return Err(invalid());
+        }
+        let next = self.plan_cleanup(&original).await?;
+        // The checkpoint must name the original bound member before any delete.
+        if !next
+            .members
+            .iter()
+            .any(|seen| seen.name == member.name && seen.uid == member.uid)
+        {
+            return Err(rejected(
+                "prepared Create rollback lost its bound native Sandbox",
+            ));
+        }
+        if prior.as_ref() != Some(&next) {
+            journal
+                .checkpoint_prepared_cleanup(rollback, prior.as_ref(), &next)
+                .await?;
+            return Ok(None);
+        }
+        let claim_object = AllocationObject {
+            uid: recorded.uid.clone(),
+            resource_version: recorded.resource_version.clone(),
+        };
+        let guard = ClaimRollbackGuard::Prepared {
+            rollback,
+            journal,
+            checkpoint: &next,
+        };
+        self.finish_claim_rollback(rollback, &guard, &next, &recorded.name, &claim_object)
+            .await
     }
 
     async fn finalize_refused_claim(

@@ -43,6 +43,29 @@ impl Sent {
         WRITES.contains(&self.name.as_str())
     }
 
+    /// The session and number of the transaction this command belongs to.
+    pub(super) fn transaction(&self) -> Option<(Document, i64)> {
+        match self.body.get_bool("autocommit") {
+            Ok(false) => Some((
+                self.body.get_document("lsid").ok()?.clone(),
+                self.body.get_i64("txnNumber").ok()?,
+            )),
+            _ => None,
+        }
+    }
+
+    /// The first wire command of a transaction, whatever it does next.
+    pub(super) fn starts_transaction(&self) -> bool {
+        matches!(self.body.get_bool("startTransaction"), Ok(true))
+    }
+
+    pub(super) fn touches_roster(&self) -> bool {
+        matches!(
+            self.target(),
+            Some("agent_reuse_bindings" | "agents" | "worktrees")
+        )
+    }
+
     fn writes(&self, collection: &str, text: Option<&str>) -> bool {
         self.target() == Some(collection)
             && self.is_write()
@@ -65,6 +88,63 @@ pub(super) fn mentions(value: &Bson, text: &str) -> bool {
         Bson::Array(values) => values.iter().any(|value| mentions(value, text)),
         _ => false,
     }
+}
+
+/// The original operation's identity as a guarded filter names it.
+pub(super) struct Operation<'a> {
+    pub(super) sandbox: &'a str,
+    pub(super) op_id: &'a str,
+    pub(super) fence: i64,
+    pub(super) deadline: i64,
+}
+
+impl Operation<'_> {
+    /// A full phase filter of this Sandbox under this exact operation.
+    fn guards(&self, filter: &Document) -> bool {
+        filter.get_str("_id").ok() == Some(self.sandbox)
+            && filter.get_str("op_lease.op_id").ok() == Some(self.op_id)
+            && filter.get_i64("op_lease.op_fence").ok() == Some(self.fence)
+            && filter.get_i64("op_lease.deadline_at_ms").ok() == Some(self.deadline)
+            && filter.contains_key("op_lease.owner_member")
+            && filter.contains_key("op_lease.phase")
+    }
+
+    /// The live incumbent's guarded confirmation read: a plain majority
+    /// find under the full phase filter, outside any transaction.
+    pub(super) fn confirms(&self, sent: &Sent) -> bool {
+        sent.name == "find"
+            && sent.target() == Some("sandboxes")
+            && sent.transaction().is_none()
+            && sent
+                .body
+                .get_document("filter")
+                .is_ok_and(|filter| self.guards(filter))
+    }
+
+    /// The expired-lease claim: a transactional read of this operation that
+    /// also requires its exact lease to have lapsed.
+    pub(super) fn claims_expired(&self, sent: &Sent) -> bool {
+        sent.name == "find"
+            && sent.target() == Some("sandboxes")
+            && sent.transaction().is_some()
+            && sent.body.get_document("filter").is_ok_and(|filter| {
+                self.guards(filter)
+                    && filter
+                        .get_document("op_lease.lease_until_ms")
+                        .is_ok_and(|lease| lease.contains_key("$lte"))
+            })
+    }
+}
+
+/// The single row a read returned, if exactly one.
+pub(super) fn one_row(sent: &Sent) -> bool {
+    let Some(Ok(reply)) = &sent.reply else {
+        return false;
+    };
+    let batch = reply
+        .get_document("cursor")
+        .and_then(|cursor| cursor.get_array("firstBatch"));
+    ok(reply) && batch.is_ok_and(|batch| batch.len() == 1)
 }
 
 /// The command stages the Active publication: a `$set` of the publication
@@ -217,25 +297,6 @@ impl Attempt {
     pub(super) fn aborts_unacknowledged(&self) -> bool {
         let aborts = self.aborts();
         !aborts.is_empty() && aborts.iter().all(|abort| abort.lost_reply())
-    }
-
-    /// A fresh attempt the still-open original transaction stopped at its
-    /// first write: the parent publication hit write conflict 112, nothing
-    /// else was written, no roster binding was read and no commit was sent.
-    pub(super) fn stopped_at_parent(&self) -> bool {
-        let writes = self.sent.iter().filter(|sent| sent.is_write());
-        let roster = self.sent.iter().any(|sent| {
-            matches!(
-                sent.target(),
-                Some("agent_reuse_bindings" | "agents" | "worktrees")
-            )
-        });
-        matches!(writes.collect::<Vec<_>>().as_slice(), [first]
-            if first.target() == Some("sandboxes")
-                && sets_key(&Bson::Document(first.body.clone()))
-                && first.failed_with(WRITE_CONFLICT))
-            && !roster
-            && !self.commit_sent()
     }
 
     pub(super) fn commit_sent(&self) -> bool {

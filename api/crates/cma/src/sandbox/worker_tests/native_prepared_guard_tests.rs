@@ -359,6 +359,29 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
         } else {
             None
         };
+        // A prepared rollback publishes only with its proved compute
+        // checkpoint, recorded under the original operation.
+        let checkpoint = if rollback {
+            let home = parent.lifecycle.home.as_deref().unwrap();
+            let native = home.native_pool.as_deref().unwrap();
+            let origin = home.receipt.as_ref().unwrap().native_authority.as_deref();
+            let checkpoint = layer3_adapter::agent_sandbox::NativePoolCleanup {
+                request: native.request.clone(),
+                claim: native.claim.clone(),
+                members: vec![layer3_adapter::agent_sandbox::NativePoolMember::new(
+                    native.claim.as_ref().unwrap().sandbox_name.clone().unwrap(),
+                    origin.unwrap().sandbox_uid.clone(),
+                    Some(origin.unwrap().pvc_uid.clone()),
+                )],
+            };
+            assert!(store
+                .checkpoint_prepared_claim_cleanup(&ctx, None, &checkpoint)
+                .await
+                .unwrap());
+            Some(checkpoint)
+        } else {
+            None
+        };
         let failed = || CreateRollbackReceipt {
             parent: parent.clone(),
             startup: startup.as_ref().map(|startup| {
@@ -370,7 +393,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
                 }
             }),
             observed_home: None,
-            claim_cleanup: None,
+            claim_cleanup: checkpoint.clone(),
         };
         let parent_row = database.collection::<Document>("sandboxes");
         let filter = doc! {"_id": parent.id.as_str()};
@@ -473,4 +496,470 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
         assert_eq!(snapshot().await, committed);
         database.drop().await.unwrap();
     }
+}
+
+/// A real prepared claim runs through the scoped worker into Phase R. While
+/// the provider withholds finality, or answers for another authority, the
+/// same operation stays fenced and nothing publishes. Once the provider
+/// proves the exact Claim's compute gone, the worker itself commits Phase R.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_create_worker_waits_for_finality_then_commits_rollback() {
+    Box::pin(prepared_phase_r()).await;
+}
+
+async fn prepared_phase_r() {
+    use super::super::prepared_finality::{PreparedFinality, PreparedRequest};
+    use crate::sandbox::worker::fenced_timeout::RollbackCause;
+    use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
+    use futures_util::TryStreamExt as _;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+    use layer2_core::sandbox::store::SandboxEventStore as _;
+    use layer2_core::sandbox::{SandboxEventKind, SandboxStatus};
+    use mongodb::bson::Bson;
+    use mongodb::bson::{doc, Document};
+    use mongodb::options::ReadConcern;
+
+    let fixture = FencedNativeFixture::new().await;
+    let database = fixture.database();
+    let pools = fixture.backend().pools.clone().unwrap();
+    let parent = fixture
+        .store
+        .claimed_prepared_create_fixture(fixture.harness().create().await)
+        .await;
+    // Real admission upserts the owner's admission row; this fixture claims
+    // its parent directly, and the rollback terminal fences that row.
+    database
+        .collection::<Document>("sandbox_admissions")
+        .update_one(
+            doc! {"_id": parent.owner.as_str()},
+            doc! {"$inc": {"fence": 1_i64}, "$setOnInsert": {"document_schema_version": 1_i64}},
+        )
+        .upsert(true)
+        .await
+        .unwrap();
+    let at = layer2_core::now_rfc3339();
+    let admitted = fixture
+        .store
+        .stage_prepared_create_fixture(&parent, &at, true)
+        .await;
+    let id = parent.id.clone();
+    let home = parent.lifecycle.home.as_deref().unwrap();
+    let claim = home.native_pool.as_deref().unwrap().claim.clone().unwrap();
+    let authority = home.receipt.as_ref().unwrap().native_authority.as_ref();
+    let member = NativePoolMember::new(
+        claim.sandbox_name.clone().unwrap(),
+        authority.unwrap().sandbox_uid.clone(),
+        Some(authority.unwrap().pvc_uid.clone()),
+    );
+    let lineage = fixture
+        .store
+        .read_owned_prepared_create(&parent)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace = &lineage.reserved.workspaces[0];
+    let slot = &workspace.agents[0];
+    let children = [
+        ("workspaces", workspace.id.as_str()),
+        ("worktrees", slot.worktree_id.as_str()),
+        ("agents", slot.id.as_str()),
+    ];
+    let majority = async |collection: &str, filter: Document| {
+        database
+            .collection::<Document>(collection)
+            .find(filter)
+            .read_concern(ReadConcern::majority())
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap()
+    };
+    let child_rows = async || {
+        let mut rows = Vec::new();
+        for (collection, child) in children {
+            rows.push(majority(collection, doc! {"_id": child}).await);
+        }
+        rows
+    };
+    let debts = async || {
+        majority(
+            cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS,
+            doc! {"sandbox_id": id.as_str()},
+        )
+        .await
+    };
+    let staged = child_rows().await;
+    // Admission alone writes the managed credential's mint guard. The fenced
+    // sweeps must neither add a debt nor touch that guard.
+    let admission_debts = debts().await;
+    let managed = parent.credential.source.is_managed();
+    assert_eq!(
+        admission_debts.len(),
+        usize::from(managed),
+        "{admission_debts:?}"
+    );
+    let mint = admitted.keys().credential_issuance_key();
+    let originating = i64::try_from(admitted.lease.originating_fence()).unwrap();
+    for guard in &admission_debts {
+        assert_eq!(
+            guard.get_str("kind").ok(),
+            Some("credential_revoke"),
+            "{guard:?}"
+        );
+        assert_eq!(
+            guard.get_str("status").ok(),
+            Some("guard_pending"),
+            "{guard:?}"
+        );
+        assert_eq!(
+            guard.get_str("op_id").ok(),
+            Some(admitted.lease.op_id.as_str())
+        );
+        assert_eq!(
+            guard.get_i64("op_fence").ok(),
+            Some(originating),
+            "{guard:?}"
+        );
+        let payload = guard.get_document("payload").unwrap();
+        assert_eq!(payload, &doc! {"mint_op_id": mint.as_str()}, "{guard:?}");
+    }
+    let worker = fixture.worker(NATIVE_POOL_FIXTURE_IMAGE);
+
+    // The prepared runtime never becomes ready: the original deadline fences it.
+    let bound = SystemTime::now() + Duration::from_secs(120);
+    let fenced = loop {
+        let current = fixture.stored(&id).await;
+        let lease = current.in_flight_operation().unwrap().clone();
+        if lease.phase == OpExecPhase::FencingRollback {
+            break lease;
+        }
+        assert!(SystemTime::now() < bound, "never fenced: {current:?}");
+        let result = worker.run_one(&id, SystemTime::now()).await;
+        eprintln!("prepared run: {result:?}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    let same_operation = |lease: &ActiveOpLease| {
+        assert_eq!(lease.op_id, admitted.lease.op_id, "{lease:?}");
+        assert_eq!(lease.op_kind, admitted.lease.op_kind, "{lease:?}");
+        assert_eq!(
+            lease.originating_fence(),
+            admitted.lease.originating_fence()
+        );
+        assert_eq!(
+            lease.deadline_at_ms, admitted.lease.deadline_at_ms,
+            "{lease:?}"
+        );
+    };
+    same_operation(&fenced);
+    let events_of = async || fixture.store.sandbox_events(&id, 0, 200).await.unwrap();
+    let failed_count = |events: &[layer2_core::sandbox::SandboxEvent]| {
+        events
+            .iter()
+            .filter(|event| matches!(event.kind, SandboxEventKind::Failed { .. }))
+            .count()
+    };
+    let active_count = |events: &[layer2_core::sandbox::SandboxEvent]| {
+        events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    SandboxEventKind::StatusChanged {
+                        to: SandboxStatus::Active,
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    for mode in [PreparedFinality::Withheld, PreparedFinality::Mismatched] {
+        pools.prepared.set(mode);
+        for _ in 0..2 {
+            let asked = pools.prepared.requests().len();
+            let result = worker.run_one(&id, SystemTime::now()).await;
+            eprintln!("{mode:?} sweep: {result:?}");
+            // This sweep reached the provider with the exact admitted request,
+            // and its answer was the one this mode gives.
+            let reached = pools.prepared.requests().split_off(asked);
+            assert!(
+                !reached.is_empty(),
+                "{mode:?} sweep never reached the provider"
+            );
+            for request in &reached {
+                assert_eq!(request.mode, mode, "{request:?}");
+                assert_eq!(request.rollback.write_fence, fenced.op_fence, "{request:?}");
+                // Withheld returns no finality; Mismatched returns the
+                // deliberately wrong receipt for this exact request.
+                let expected = (mode == PreparedFinality::Mismatched).then_some(false);
+                assert_eq!(request.answered_matching, expected, "{request:?}");
+            }
+            let row = majority("sandboxes", doc! {"_id": id.as_str()}).await;
+            assert_eq!(
+                row[0].get_str("status").ok(),
+                Some("provisioning"),
+                "{row:?}"
+            );
+            let current = fixture.stored(&id).await;
+            let lease = current.in_flight_operation().unwrap();
+            assert_eq!(lease.phase, OpExecPhase::FencingRollback, "{mode:?}");
+            same_operation(lease);
+            assert!(current.failure.is_none(), "{current:?}");
+            let events = events_of().await;
+            assert_eq!((failed_count(&events), active_count(&events)), (0, 0));
+            assert_eq!(debts().await, admission_debts, "{mode:?}");
+            assert_eq!(child_rows().await, staged, "{mode:?}");
+            assert!(!row[0].contains_key("op_terminal_result"), "{mode:?}");
+        }
+    }
+
+    pools.prepared.set(PreparedFinality::Final);
+    let bound = SystemTime::now() + Duration::from_secs(60);
+    while fixture.stored(&id).await.status != SandboxStatus::Failed {
+        assert!(
+            SystemTime::now() < bound,
+            "the worker never committed Phase R"
+        );
+        let result = worker.run_one(&id, SystemTime::now()).await;
+        eprintln!("final sweep: {result:?}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let row = majority("sandboxes", doc! {"_id": id.as_str()})
+        .await
+        .remove(0);
+    let lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    same_operation(&lease);
+    let fence = i64::try_from(lease.op_fence).unwrap();
+    let terminal = row.get_document("op_terminal_result").unwrap();
+    assert_eq!(terminal.get_i64("op_fence").ok(), Some(fence), "{row:?}");
+    let phase = mongodb::bson::serialize_to_bson(&OpExecPhase::FencingRollback).unwrap();
+    assert_eq!(row.get("op_committed_phase"), Some(&phase), "{row:?}");
+    let cause = mongodb::bson::serialize_to_bson(&RollbackCause::Deadline).unwrap();
+    assert_eq!(row.get("op_rollback_cause"), Some(&cause), "{row:?}");
+    let requests = pools.prepared.requests();
+    let proof = row.get_document("op_rollback_proof").unwrap();
+    assert_eq!(proof.get_str("kind").ok(), Some("allocation"), "{proof:?}");
+    let surviving = proof.get("surviving_pods");
+    assert!(
+        matches!(surviving, Some(Bson::Int32(0) | Bson::Int64(0))),
+        "{proof:?}"
+    );
+    assert_eq!(proof.get_bool("late_requests_fenced").ok(), Some(true));
+    assert_eq!(proof.get_bool("inventory_complete").ok(), Some(true));
+    // The proof authority is the admitted operation's quiescence action and
+    // generation, held by the exact lease and epoch that committed Phase R
+    // and named in the provider request that proved finality.
+    let int = |value: Option<&Bson>| match value {
+        Some(Bson::Int32(value)) => Some(i64::from(*value)),
+        Some(Bson::Int64(value)) => Some(*value),
+        _ => None,
+    };
+    let signed = |value: u64| Some(i64::try_from(value).unwrap());
+    let proved = proof.get_document("authority").unwrap();
+    let key = admitted.quiescence_key();
+    let asked = &requests.last().unwrap().rollback;
+    assert_eq!(asked.action_key, key.as_str());
+    assert_eq!(
+        proved.get_str("action_key").ok(),
+        Some(key.as_str()),
+        "{proved:?}"
+    );
+    let generation = int(proved.get("runtime_generation"));
+    assert_eq!(
+        generation,
+        signed(admitted.runtime_generation),
+        "{proved:?}"
+    );
+    let owner = proved.get_str("owner_member").ok();
+    assert_eq!(owner, Some(lease.owner_member.as_str()), "{proved:?}");
+    assert_eq!(owner, Some(asked.owner_member.as_str()), "{proved:?}");
+    let epoch = int(proved.get("owner_epoch"));
+    assert_eq!(epoch, int(row.get("owner_epoch")), "{proved:?}");
+    assert_eq!(epoch, signed(asked.owner_epoch), "{proved:?}");
+    let target = mongodb::bson::serialize_to_bson(&admitted.quiescence_target).unwrap();
+    assert_eq!(proof.get("target"), Some(&target), "{proof:?}");
+    let checkpoint = row.get_document("op_prepared_claim_cleanup").unwrap();
+    let checkpoint: NativePoolCleanup =
+        mongodb::bson::deserialize_from_document(checkpoint.clone()).unwrap();
+    assert_eq!(checkpoint.claim.as_ref(), Some(&claim));
+    assert_eq!(checkpoint.members, vec![member.clone()]);
+    for transient in ["op_retry_at_ms", "op_attempt"] {
+        assert!(!row.contains_key(transient), "{transient}: {row:?}");
+    }
+    let work = row
+        .get_document("record")
+        .unwrap()
+        .get_document("work")
+        .unwrap();
+    assert!(
+        matches!(work.get("lease"), None | Some(Bson::Null)),
+        "{work:?}"
+    );
+    assert_eq!(
+        row.get_bool("owner_slot_released").ok(),
+        Some(true),
+        "{row:?}"
+    );
+    let failed = fixture.stored(&id).await;
+    assert_eq!(
+        failed.failure.as_ref().unwrap().class,
+        "sandbox_create_timeout"
+    );
+    assert!(failed.runtime.is_none(), "{failed:?}");
+    let native = failed
+        .lifecycle
+        .home
+        .as_deref()
+        .unwrap()
+        .native_pool
+        .as_deref()
+        .unwrap();
+    assert_eq!(native.cleanup.as_ref(), Some(&checkpoint));
+    for (rows, (collection, _)) in child_rows().await.iter().zip(children) {
+        let row = &rows[0];
+        let record = row.get_document("record").ok();
+        let status = row
+            .get_str("status")
+            .ok()
+            .or_else(|| record.and_then(|record| record.get_str("status").ok()));
+        assert_eq!(status, Some("failed"), "{collection}: {row:?}");
+    }
+    let events = events_of().await;
+    let recorded = events.iter().filter(|event| {
+        matches!(&event.kind, SandboxEventKind::Failed { failure } if Some(failure) == failed.failure.as_ref())
+    });
+    assert_eq!(
+        (
+            recorded.count(),
+            failed_count(&events),
+            active_count(&events)
+        ),
+        (1, 1, 0)
+    );
+    let settled_debts = debts().await;
+    eprintln!("settled outbox rows: {settled_debts:?}");
+    let kind = |row: &Document| row.get_str("kind").unwrap_or_default().to_owned();
+    let homes: Vec<_> = settled_debts
+        .iter()
+        .filter(|row| kind(row) == "home_storage_release")
+        .collect();
+    assert_eq!(homes.len(), 1, "{settled_debts:?}");
+    let release = homes[0];
+    assert_eq!(
+        release.get_str("op_id").ok(),
+        Some(admitted.lease.op_id.as_str())
+    );
+    assert_eq!(
+        release.get_i64("op_fence").ok(),
+        Some(originating),
+        "{release:?}"
+    );
+    assert_eq!(release.get_str("sandbox_id").ok(), Some(id.as_str()));
+    assert_eq!(release.get_str("resource_kind").ok(), Some("sandbox"));
+    assert_eq!(release.get_str("resource_id").ok(), Some(id.as_str()));
+    assert_eq!(
+        release.get_str("owner_id").ok(),
+        Some(parent.owner.as_str())
+    );
+    assert_eq!(
+        release.get_str("status").ok(),
+        Some("pending"),
+        "{release:?}"
+    );
+    let payload = release.get_document("payload").unwrap();
+    assert_eq!(
+        payload.get_str("allocation_id").ok(),
+        claim.sandbox_name.as_deref()
+    );
+    let member_uid = authority.unwrap().sandbox_uid.as_str();
+    assert_eq!(payload.get_str("allocation_uid").ok(), Some(member_uid));
+    let home_request: layer3_adapter::HomeVolumeRequest =
+        mongodb::bson::deserialize_from_bson(payload.get("home").unwrap().clone()).unwrap();
+    assert_eq!(home_request, home.request);
+    let receipt: Option<layer3_adapter::HomeVolumeReceipt> =
+        mongodb::bson::deserialize_from_bson(payload.get("receipt").unwrap().clone()).unwrap();
+    assert_eq!(receipt.as_ref(), home.receipt.as_ref());
+    // The credential guard stays independent of the Home release: the same
+    // admission guard, now resolved by the rollback terminal. Without a
+    // reserved mint the rollback settles it; a reserved mint is activated.
+    let credentials: Vec<_> = settled_debts
+        .iter()
+        .filter(|row| kind(row) == "credential_revoke")
+        .collect();
+    assert_eq!(
+        credentials.len(),
+        admission_debts.len(),
+        "{settled_debts:?}"
+    );
+    for (guard, admitted_guard) in credentials.iter().zip(&admission_debts) {
+        assert_eq!(guard.get("_id"), admitted_guard.get("_id"), "{guard:?}");
+        assert_eq!(
+            guard.get_str("op_id").ok(),
+            Some(admitted.lease.op_id.as_str())
+        );
+        assert_eq!(
+            guard.get_i64("op_fence").ok(),
+            Some(originating),
+            "{guard:?}"
+        );
+        let payload = guard.get_document("payload").unwrap();
+        assert_eq!(payload, &doc! {"mint_op_id": mint.as_str()}, "{guard:?}");
+        let resolved = if admitted_guard.contains_key("prepared") {
+            "pending"
+        } else {
+            "settled"
+        };
+        assert_eq!(guard.get_str("status").ok(), Some(resolved), "{guard:?}");
+        assert!(guard.contains_key("guard_resolution"), "{guard:?}");
+    }
+    assert_eq!(homes.len() + credentials.len(), settled_debts.len());
+    // A further sweep is inert: no second terminal, event or debt.
+    let result = worker.run_one(&id, SystemTime::now()).await;
+    eprintln!("after terminal: {result:?}");
+    assert_eq!(debts().await, settled_debts);
+    assert_eq!(events_of().await, events);
+    assert_eq!(pools.prepared.requests().len(), requests.len());
+    // Exactly one provider answer proved this request's Claim final, and it
+    // came from the permitted cleanup, never from the earlier sweeps.
+    let proved: Vec<_> = requests
+        .iter()
+        .filter(|request| request.answered_matching == Some(true))
+        .collect();
+    assert_eq!(proved.len(), 1, "{requests:?}");
+    assert_eq!(proved[0].mode, PreparedFinality::Final, "{requests:?}");
+    // Every provider request named the exact claimed runtime and authority.
+    for PreparedRequest {
+        rollback: request,
+        member: observed,
+        ..
+    } in &requests
+    {
+        assert_eq!(observed, &member);
+        assert_eq!(
+            request
+                .original_runtime
+                .as_ref()
+                .map(|handle| handle.0.as_str()),
+            parent
+                .runtime
+                .as_ref()
+                .map(|binding| binding.runtime_id.as_str())
+        );
+        let target = request.native_claim.as_deref().unwrap();
+        assert_eq!(target.recorded.as_ref(), Some(&claim));
+        assert_eq!(request.allocation.operation_id, admitted.lease.op_id);
+        // Each sweep wrote under its own lease: the Phase R fence, or a later
+        // re-acquired one, never beyond the fence that committed.
+        let fences = fenced.op_fence..=lease.op_fence;
+        assert!(fences.contains(&request.write_fence), "{request:?}");
+    }
+    // Fences never go back, and the proof that committed Phase R was issued
+    // under the committing lease's own fence.
+    let fences: Vec<_> = requests.iter().map(|r| r.rollback.write_fence).collect();
+    assert!(fences.is_sorted(), "{fences:?}");
+    assert_eq!(proved[0].rollback.write_fence, lease.op_fence, "{fences:?}");
+    fixture.finish().await;
 }

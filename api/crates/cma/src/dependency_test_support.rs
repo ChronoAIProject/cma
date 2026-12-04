@@ -1,20 +1,23 @@
 pub(crate) use cma_am_auth::dependency_test_support::*;
 
-/// Drive a test whose native fixture and Mongo futures are larger than the
-/// default test thread stack on a thread that names its own stack, so the
-/// test does not depend on `RUST_MIN_STACK`.
+/// Drive a test whose fixture work exceeds the default test thread stack even
+/// with its future boxed on the heap. The boxed test future is polled on a
+/// named, joined test-owned thread with a 16 MiB stack, so the test does not
+/// depend on `RUST_MIN_STACK` and an overflow names this thread. It supplies no
+/// default-stack credit: the shipped worker path has its own 2 MiB witness.
 pub(crate) fn on_test_stack<F>(test: impl FnOnce() -> F + Send + 'static)
 where
     F: std::future::Future<Output = ()>,
 {
     std::thread::Builder::new()
-        .stack_size(32 * 1024 * 1024)
+        .name("cma-test-fixture-16mib".into())
+        .stack_size(16 * 1024 * 1024)
         .spawn(move || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(test());
+                .block_on(Box::pin(async move { test().await }));
         })
         .unwrap()
         .join()

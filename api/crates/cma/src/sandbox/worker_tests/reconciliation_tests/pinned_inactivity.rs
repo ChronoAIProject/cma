@@ -272,9 +272,13 @@ pub(super) async fn exercise_pinned_roster_inactivity(complete: bool) {
     );
 
     if complete {
+        let parent = fixture.stored(&active.id).await;
+        let children = sandbox_agents(&fixture, &active).await;
+        let history = history_rows(&fixture, &active).await;
         assert!(reconciler.run_due(swept_at).await.unwrap());
         let pausing = fixture.stored(&active.id).await;
         assert_eq!(pausing.status, SandboxStatus::Pausing);
+        assert_parked_lineage(&fixture, &parent, &pausing, &children, history).await;
         assert_eq!(
             pausing.in_flight_operation().unwrap().op_kind,
             MajorOpKind::PauseSandbox
@@ -334,4 +338,77 @@ pub(super) async fn exercise_pinned_roster_inactivity(complete: bool) {
         assert_eq!(history_rows(&fixture, &active).await, (worktrees, log));
     }
     fixture.finish().await;
+}
+
+/// The admitted inactivity Pause is the parent's next operation, and it parks
+/// every child under that same admission: each Agent keeps its lineage, gains
+/// exactly one revision and command fence, is fenced by the store's successor
+/// of the parent's Pause lease, and its durable log gains exactly the parking
+/// entries ending in its Paused transition. Worktrees and every earlier raw
+/// log row are unchanged.
+async fn assert_parked_lineage(
+    fixture: &FencedNativeFixture,
+    parent: &Sandbox,
+    pausing: &Sandbox,
+    children: &[Agent],
+    (worktrees, log): (Vec<Document>, Vec<Document>),
+) {
+    use layer2_core::sandbox::store::AgentLogStore as _;
+
+    let previous = parent.operation_lease().unwrap();
+    let admitted = pausing.in_flight_operation().unwrap();
+    assert_ne!(admitted.op_id, previous.op_id);
+    assert_eq!(admitted.originating_fence(), previous.op_fence + 1);
+    let parked = sandbox_agents(fixture, pausing).await;
+    assert_eq!(parked.len(), children.len());
+    for before in children {
+        let after = parked.iter().find(|agent| agent.id == before.id).unwrap();
+        let lineage = |agent: &Agent| {
+            (
+                agent.worktree_id.clone(),
+                agent.workspace_id.clone(),
+                agent.sandbox_id.clone(),
+                agent.owner.clone(),
+                agent.creation_key.clone(),
+                agent.creation_fingerprint.clone(),
+                agent.profile.clone(),
+                agent.origin.clone(),
+                agent.created_at.clone(),
+            )
+        };
+        assert_eq!(lineage(after), lineage(before), "{after:?}");
+        assert_eq!(after.status, AgentStatus::Paused, "{after:?}");
+        assert_eq!(after.work.next_fence, before.work.next_fence + 1);
+        assert_eq!(after.revision, before.revision + 1, "{after:?}");
+        // Pause admission fences each parked child with the successor of the
+        // parent's admitted Pause (`paused_agent_successor`): the same
+        // operation, kind and owner member, the parent's deadline (admitted at
+        // deadline minus the kind's budget, plus that budget), at the child's
+        // own next operation fence.
+        let lease = after.operation_lease().expect("parked under the Pause");
+        assert_eq!(lease.op_id, admitted.op_id, "{after:?}");
+        assert_eq!(lease.op_kind, admitted.op_kind, "{after:?}");
+        assert_eq!(lease.owner_member, admitted.owner_member, "{after:?}");
+        assert_eq!(lease.deadline_at_ms, admitted.deadline_at_ms, "{after:?}");
+        assert_eq!(lease.op_fence, before.operation_fence() + 1, "{after:?}");
+        assert_eq!(after.operation_fence(), lease.op_fence, "{after:?}");
+        assert!(after.work.lease.is_none(), "{after:?}");
+        let last = before.conversation.last_seq;
+        assert!(after.conversation.last_seq > last, "{after:?}");
+        // The durable log, whatever its storage format, gains exactly the
+        // parking entries, the last being this child's Paused transition.
+        let entries = fixture.store.agent_log(&after.id, last, 200).await.unwrap();
+        let seqs: Vec<u64> = entries.iter().map(|entry| entry.seq).collect();
+        let expected: Vec<u64> = (last + 1..=after.conversation.last_seq).collect();
+        assert_eq!(seqs, expected, "{entries:?}");
+        let paused = layer2_core::sandbox::AgentLogKind::StatusChanged {
+            from: before.status,
+            to: AgentStatus::Paused,
+        };
+        assert_eq!(entries.last().map(|entry| &entry.kind), Some(&paused));
+    }
+    let (now_worktrees, now_log) = history_rows(fixture, pausing).await;
+    assert_eq!(now_worktrees, worktrees);
+    // Every earlier raw log row is retained exactly.
+    assert!(log.iter().all(|row| now_log.contains(row)), "{now_log:?}");
 }

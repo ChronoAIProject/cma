@@ -4,9 +4,13 @@ use std::sync::Arc;
 
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::SandboxStoreError;
+use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use layer3_adapter::create_allocation::{
     AllocationResource, AllocationRollbackJournal, CreateAllocationClaim, CreateAllocationRollback,
 };
+
+#[path = "provisioning_prepared.rs"]
+mod prepared;
 
 use super::fenced_timeout::{
     ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
@@ -87,6 +91,28 @@ impl SandboxWorker {
         ctx: &OperationContext,
         proof: QuiescenceProof,
     ) -> Result<Option<(QuiescenceProof, CreateRollbackReceipt)>, ExecError> {
+        self.capture_rollback(store, ctx, proof, None).await
+    }
+
+    /// A prepared rollback carries exactly the checkpoint its provider proved.
+    pub(crate) async fn capture_prepared_rollback(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        proof: QuiescenceProof,
+        confirmed: NativePoolCleanup,
+    ) -> Result<Option<(QuiescenceProof, CreateRollbackReceipt)>, ExecError> {
+        self.capture_rollback(store, ctx, proof, Some(confirmed))
+            .await
+    }
+
+    async fn capture_rollback(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        proof: QuiescenceProof,
+        confirmed: Option<NativePoolCleanup>,
+    ) -> Result<Option<(QuiescenceProof, CreateRollbackReceipt)>, ExecError> {
         if !proof.matches(ctx) {
             return Err(ExecError::MismatchedProof);
         }
@@ -149,6 +175,15 @@ impl SandboxWorker {
                     )
                 })?
                 .and_then(|record| record.claim_cleanup)
+        } else if ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox {
+            // Exactly the checkpoint the provider proved; the terminal
+            // requalifies the same value in its transaction.
+            let confirmed = confirmed.ok_or(SandboxStoreError::Conflict)?;
+            let recorded = store.prepared_claim_cleanup(ctx).await?.flatten();
+            if recorded.as_ref() != Some(&confirmed) {
+                return Ok(None);
+            }
+            Some(confirmed)
         } else {
             None
         };

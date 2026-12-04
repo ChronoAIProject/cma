@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 #[cfg(test)]
 use super::super::sandbox_save::operation_phase::unavailable;
 use super::super::sandbox_save::operation_phase::{value, MongoSandboxPhases, CAUSE};
+mod replay;
 
 const TERMINAL_RESULT: &str = "op_terminal_result";
 const COMMITTED_PHASE: &str = "op_committed_phase";
@@ -131,6 +132,11 @@ pub(crate) struct SandboxTerminalWrite {
 impl SandboxTerminalWrite {
     pub(in crate::store) fn replace_replay(&mut self, replay: Document) {
         self.replay = replay;
+    }
+
+    /// Clear transient fields with this write, outside its receipt digest.
+    pub(in crate::store) fn unset_after_digest(&mut self, fields: Document) {
+        self.mutation.insert("$unset", fields);
     }
 }
 

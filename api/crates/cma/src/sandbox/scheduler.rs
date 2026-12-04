@@ -63,6 +63,27 @@ impl SandboxSweep for RoutedSweep<WorkspaceWorker> {
     }
 }
 
+/// One lifecycle sweep, exactly as the scheduler spawns it: the sweep future
+/// is built and polled inside its own task on a runtime worker.
+fn sweep_task(
+    worker: Arc<dyn SandboxSweep>,
+) -> impl std::future::Future<Output = Result<usize, SandboxStoreError>> + Send + 'static {
+    async move {
+        layer2_core::diagnostic_context::DiagnosticContext::background("sandbox_scheduler")
+            .scope(worker.run_due(SystemTime::now()))
+            .await
+    }
+}
+
+/// The routed Sandbox sweep task the production scheduler spawns.
+#[cfg(test)]
+pub(crate) fn routed_sandbox_sweep_task(
+    worker: Arc<SandboxWorker>,
+    routing: DispatchRouting,
+) -> impl std::future::Future<Output = Result<usize, SandboxStoreError>> + Send + 'static {
+    sweep_task(Arc::new(RoutedSweep { worker, routing }))
+}
+
 impl SandboxScheduler {
     pub(crate) fn for_capacity_recovery(worker: Arc<CapacityRecoverySweep>) -> Self {
         Self {
@@ -183,17 +204,13 @@ impl SandboxScheduler {
                                     let worker = Arc::clone(&scheduler.worker);
                                     // A slow transfer must not prevent another resource (or a
                                     // newly fenced cancellation) from claiming its due work.
-                                    sweeps.spawn(async move {
-                                        layer2_core::diagnostic_context::DiagnosticContext::background("sandbox_scheduler").scope(worker.run_due(SystemTime::now())).await
-                                    });
+                                    sweeps.spawn(sweep_task(worker));
                                 }
                             }
                             // Do not consume the retained hint while capacity is full.
                             _ = scheduler.admitted.notified(), if sweeps.len() < scheduler.concurrent_sweeps => {
                                 let worker = Arc::clone(&scheduler.worker);
-                                sweeps.spawn(async move {
-                                    layer2_core::diagnostic_context::DiagnosticContext::background("sandbox_scheduler").scope(worker.run_due(SystemTime::now())).await
-                                });
+                                sweeps.spawn(sweep_task(worker));
                             }
                         }
                         activity.scheduled();
