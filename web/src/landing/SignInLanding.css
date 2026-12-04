@@ -277,6 +277,7 @@
   border: 2px solid;
 }
 .sign-in-landing .sign-in-landing__start {
+  position: relative;
   flex-basis: 162px;
   gap: 12px;
   padding: 0 22px;
@@ -300,6 +301,14 @@
 .sign-in-landing .sign-in-landing__start:focus-visible {
   box-shadow: none;
   transition: none;
+}
+/* Keep the raised key separate from the keyboard focus indicator. */
+.sign-in-landing__start:focus-visible:not(:active)::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  box-shadow: var(--ds-landing-start-shadow);
+  pointer-events: none;
 }
 .sign-in-landing .sign-in-landing__start:disabled {
   cursor: progress;

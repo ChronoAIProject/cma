@@ -91,7 +91,14 @@ for (const width of [390, 1600]) {
       const shortcut = page.getByRole('link', { name: 'See how it works', exact: true });
       const heading = page.getByRole('heading', { level: 2, name: destination, exact: true });
       const next = page.getByRole('contentinfo').getByRole('link', { name: 'Terms of Service' });
+      const restingShadow = await start.evaluate((button) => getComputedStyle(button).boxShadow);
+      expect(restingShadow).toMatch(/ 0px 6px 0px 0px$/);
       await start.focus();
+      await expect(start).toHaveCSS('outline-width', '2px');
+      await expect(start).toHaveCSS('outline-offset', '3px');
+      expect(await start.evaluate((button) => getComputedStyle(button, '::after').boxShadow)).toBe(
+        restingShadow,
+      );
       await page.keyboard.press('Tab');
       await expect(shortcut).toBeFocused();
       await page.keyboard.press('Enter');
