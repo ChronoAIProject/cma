@@ -619,20 +619,10 @@ async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adop
 {
     use super::retirement_case6::faults::RecordingRetirementProvider;
     use super::status_reuse_tests::ReviveRuntime;
-    use crate::outbox::home::tests::settle_claimed_home;
-    use crate::sandbox::native_retire::{
-        original_native_runtime_id, RetireRequest, RetireTarget, RetirementOutcome,
-        RetirementPublication,
-    };
-    use crate::sandbox::worker::lifecycle::support::RetainedEffectError;
     use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
-    use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
-    use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
     use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer2_core::sandbox::SandboxHomeRecovery;
-    use layer2_core::OutboxStatus;
-    use layer3_adapter::AdapterError;
 
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
     let store = Arc::new(store);
@@ -669,21 +659,102 @@ async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adop
     let runtime = Arc::new(ReviveRuntime::new(&reviving, ctx.runtime_generation));
     runtime.lose_resume.store(true, Ordering::SeqCst);
     let worker = retained_worker(store.clone(), runtime.clone()).await;
+    let fixture = LostResume {
+        store: &store,
+        ctx: &ctx,
+        paused: &paused,
+        reviving: &reviving,
+        worker: &worker,
+        runtime: &runtime,
+        provider: &provider,
+        original: &original,
+        original_home: &original_home,
+        attachment: &attachment,
+        shard,
+    };
+    // Sibling boxed phases: the Resume frame returns before retirement and its
+    // outbox settlement are entered.
+    lost_resume_phase(&fixture).await;
+    retirement_phase(&fixture).await;
+    database.drop().await.unwrap();
+}
+
+/// Borrowed scenario state shared by the two sibling phases of the lost
+/// Resume reply, so each phase polls from its own heap-pinned frame.
+struct LostResume<'a> {
+    store: &'a crate::store::MongoSandboxStore,
+    ctx: &'a crate::sandbox::worker::fenced_timeout::OperationContext,
+    paused: &'a layer2_core::sandbox::Sandbox,
+    reviving: &'a layer2_core::sandbox::Sandbox,
+    worker: &'a crate::sandbox::worker::SandboxWorker,
+    runtime: &'a super::status_reuse_tests::ReviveRuntime,
+    provider: &'a super::retirement_case6::faults::RecordingRetirementProvider,
+    original: &'a layer2_core::sandbox::RuntimeBinding,
+    original_home: &'a Option<Box<layer2_core::sandbox::SandboxHome>>,
+    attachment: &'a layer3_adapter::HomeVolumeAttachment,
+    shard: u16,
+}
+
+/// Build the admitted Resume in this short-lived frame and pin it before it
+/// enters the receiver scope.
+fn lost_resume_effect<'a>(
+    fixture: &'a LostResume<'a>,
+) -> futures_util::future::LocalBoxFuture<
+    'a,
+    std::result::Result<
+        (layer3_adapter::RuntimeHandle, layer3_adapter::RuntimeStatus),
+        crate::sandbox::worker::lifecycle::support::RetainedEffectError,
+    >,
+> {
+    Box::pin(fixture.worker.resume_retained_sandbox(
+        fixture.store,
+        fixture.ctx,
+        fixture.reviving,
+        &fixture.original.runtime_version,
+        fixture.ctx.runtime_generation,
+        None,
+    ))
+}
+
+/// Place the pinned Resume in the receiver scope at provider version "1".
+fn resume_placed<'a, T: 'a>(
+    store: &'a crate::store::MongoSandboxStore,
+    ctx: &'a crate::sandbox::worker::fenced_timeout::OperationContext,
+    effect: futures_util::future::LocalBoxFuture<'a, T>,
+) -> futures_util::future::LocalBoxFuture<'a, T> {
+    use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
+
+    Box::pin(retained_fixture_scope(store, ctx, "1", effect))
+}
+
+fn lost_resume_phase<'a>(
+    fixture: &'a LostResume<'a>,
+) -> futures_util::future::LocalBoxFuture<'a, ()> {
+    Box::pin(assert_lost_resume_reply(fixture))
+}
+
+fn retirement_phase<'a>(
+    fixture: &'a LostResume<'a>,
+) -> futures_util::future::LocalBoxFuture<'a, ()> {
+    Box::pin(retire_after_lost_resume(fixture))
+}
+
+async fn assert_lost_resume_reply(fixture: &LostResume<'_>) {
+    use crate::sandbox::worker::lifecycle::support::RetainedEffectError;
+    use layer3_adapter::AdapterError;
+
+    let LostResume {
+        store,
+        ctx,
+        paused,
+        runtime,
+        original,
+        original_home,
+        ..
+    } = *fixture;
+    let resume = lost_resume_effect(fixture);
     assert!(matches!(
-        retained_fixture_scope(
-            &store,
-            &ctx,
-            "1",
-            worker.resume_retained_sandbox(
-                &store,
-                &ctx,
-                &reviving,
-                &original.runtime_version,
-                ctx.runtime_generation,
-                None,
-            ),
-        )
-        .await,
+        resume_placed(store, ctx, resume).await,
         Err(RetainedEffectError::Adapter(AdapterError::Unavailable(_)))
     ));
     assert!(runtime.resumed.load(Ordering::SeqCst));
@@ -691,9 +762,30 @@ async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adop
     assert_eq!(pending.status, SandboxStatus::Reviving);
     assert_eq!(pending.in_flight_operation(), Some(&ctx.lease));
     assert!(pending.runtime.is_none());
-    assert_eq!(pending.lifecycle.home, original_home);
-    assert_eq!(pending.retained_runtime_binding(), Some(&original));
+    assert_eq!(pending.lifecycle.home, *original_home);
+    assert_eq!(pending.retained_runtime_binding(), Some(original));
+}
 
+async fn retire_after_lost_resume(fixture: &LostResume<'_>) {
+    use crate::outbox::home::tests::settle_claimed_home;
+    use crate::sandbox::native_retire::{
+        original_native_runtime_id, RetireRequest, RetireTarget, RetirementOutcome,
+        RetirementPublication,
+    };
+    use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
+    use layer2_core::OutboxStatus;
+
+    let LostResume {
+        store,
+        ctx,
+        paused,
+        provider,
+        original,
+        original_home,
+        attachment,
+        shard,
+        ..
+    } = *fixture;
     let now = store
         .sandbox_phases("reviving")
         .server_time_ms()
@@ -716,7 +808,7 @@ async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adop
     let retiring = store.get_sandbox(&paused.id).await.unwrap().unwrap();
     assert_eq!(retiring.status, SandboxStatus::Retiring);
     assert!(retiring.runtime.is_none());
-    assert_eq!(retiring.lifecycle.home, original_home);
+    assert_eq!(retiring.lifecycle.home, *original_home);
 
     let outbox = store.outbox_debts();
     let due = outbox.due_in(&[shard], now, 2).await.unwrap();
@@ -771,5 +863,4 @@ async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adop
     let retired = store.get_sandbox(&paused.id).await.unwrap().unwrap();
     assert!(retired.lifecycle.home.unwrap().released);
     assert!(retired.runtime.is_none());
-    database.drop().await.unwrap();
 }

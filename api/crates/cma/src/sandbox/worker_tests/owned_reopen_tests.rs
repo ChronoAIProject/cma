@@ -63,7 +63,8 @@ mod b3b_mongo_contracts {
         AdmittedAgentCommand, AgentCommand, AgentCommandStore, AgentCommandWorkerStore,
         AgentContent, CommandClaimRequest,
     };
-    use layer2_core::sandbox::store::AgentStore as _;
+    use layer2_core::sandbox::store::{AgentLogStore as _, AgentStore as _};
+    use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};
     use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
     use layer3_adapter::{
         ContentBlock, ConversationInput, ConversationInputSender, PromptIdentity, RuntimeStatus,
@@ -521,12 +522,51 @@ mod b3b_mongo_contracts {
         )
         .await
         .unwrap();
+        let original_log = readback.agent_log(&original.id, 0, 100).await.unwrap();
+        // The fixture seeds cursor 1, so the reopened pair lands at 2 and 3.
+        assert_eq!(original.conversation.last_seq, 1);
+        assert_eq!(
+            original_log.last().map(|entry| entry.seq),
+            Some(original.conversation.last_seq)
+        );
         assert!(matches!(
             publication(retry, &readback, &ctx, now_ms, &at)
                 .await
                 .unwrap(),
             Confirmed::Applied(())
         ));
+        // The reopened slot appends its original conversation at the
+        // successor generation, then Paused -> Ready, in one publication.
+        let applied = readback.get_agent(&original.id).await.unwrap().unwrap();
+        assert_eq!(
+            applied.conversation.last_seq,
+            original.conversation.last_seq + 2
+        );
+        let applied_log = readback.agent_log(&original.id, 0, 100).await.unwrap();
+        assert_eq!(applied_log.len(), original_log.len() + 2);
+        let (prefix, suffix) = applied_log.split_at(original_log.len());
+        assert_eq!(prefix, original_log.as_slice());
+        let reopened_suffix = [
+            AgentLogEntry {
+                agent_id: original.id.clone(),
+                seq: original.conversation.last_seq + 1,
+                appended_at: at.clone(),
+                kind: AgentLogKind::ConversationOpened {
+                    conversation_id: original.conversation.conversation_id.clone().unwrap(),
+                    runtime_generation: runtime.generation,
+                },
+            },
+            AgentLogEntry {
+                agent_id: original.id.clone(),
+                seq: original.conversation.last_seq + 2,
+                appended_at: at.clone(),
+                kind: AgentLogKind::StatusChanged {
+                    from: AgentStatus::Paused,
+                    to: AgentStatus::Ready,
+                },
+            },
+        ];
+        assert_eq!(suffix, reopened_suffix.as_slice());
         assert!(matches!(
             publication(duplicate, &store, &ctx, now_ms, &at)
                 .await
@@ -537,13 +577,14 @@ mod b3b_mongo_contracts {
         assert_eq!(parent.status, SandboxStatus::Active);
         assert_eq!(parent.runtime.unwrap().boot_id, Some(runtime.boot_id));
         let agent = store.get_agent(&original.id).await.unwrap().unwrap();
+        assert_eq!(agent, applied);
+        assert_eq!(
+            store.agent_log(&original.id, 0, 100).await.unwrap(),
+            applied_log
+        );
         assert_eq!(
             agent.conversation.conversation_id,
             original.conversation.conversation_id
-        );
-        assert_eq!(
-            agent.conversation.last_seq,
-            original.conversation.last_seq + 1
         );
         assert_eq!(
             agent.conversation.runtime_generation,

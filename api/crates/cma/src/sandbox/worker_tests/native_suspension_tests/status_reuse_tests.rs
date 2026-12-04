@@ -234,7 +234,16 @@ async fn dispatch_binds_observed_status(
         .await
         .unwrap();
     assert_eq!(runtime.batch_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(runtime.status_reads.load(Ordering::SeqCst), 1);
+    // One read bound the dispatched receiver; the receiver guard's second
+    // read observed the same boot after the batch restored its credential.
+    assert_eq!(runtime.reads_at_batch.load(Ordering::SeqCst), 1);
+    assert_eq!(runtime.status_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(runtime.post_batch_reads.load(Ordering::SeqCst), 1);
+    // The second read confirmed the same Sandbox, Home, boot and generation
+    // with the credential ready, before publication.
+    let mut ready = runtime.status.clone();
+    ready.credential_ready = true;
+    assert_eq!(*runtime.confirmed.lock().unwrap(), Some(ready));
     assert_eq!(
         store.get_sandbox(&legs.admitted.id).await.unwrap(),
         Some(legs.admitted.clone())
@@ -270,6 +279,14 @@ pub(super) struct ReviveRuntime {
     status: RuntimeStatus,
     status_reads: AtomicUsize,
     batch_calls: AtomicUsize,
+    /// Status reads completed when the batch was received.
+    reads_at_batch: AtomicUsize,
+    /// Status reads observed after the batch restored the credential.
+    post_batch_reads: AtomicUsize,
+    /// The successful batch completed credential restoration on this boot.
+    credential_restored: AtomicBool,
+    /// The status the receiver guard observed after the batch.
+    confirmed: std::sync::Mutex<Option<RuntimeStatus>>,
     expected_tombstones: Vec<layer3_adapter::wire::v4::RetainedDirectoryTombstone>,
     pub(super) lose_resume: AtomicBool,
     pub(super) resumed: AtomicBool,
@@ -291,6 +308,10 @@ impl ReviveRuntime {
             .unwrap(),
             status_reads: AtomicUsize::new(0),
             batch_calls: AtomicUsize::new(0),
+            reads_at_batch: AtomicUsize::new(0),
+            post_batch_reads: AtomicUsize::new(0),
+            credential_restored: AtomicBool::new(false),
+            confirmed: std::sync::Mutex::new(None),
             expected_tombstones: Vec::new(),
             lose_resume: AtomicBool::new(false),
             resumed: AtomicBool::new(false),
@@ -382,7 +403,14 @@ impl SandboxAdapter for ReviveRuntime {
     async fn runtime_status(&self, _: &RuntimeHandle) -> layer3_adapter::Result<RuntimeStatus> {
         assert!(self.resumed.load(Ordering::SeqCst));
         self.status_reads.fetch_add(1, Ordering::SeqCst);
-        Ok(self.status.clone())
+        let mut status = self.status.clone();
+        if self.credential_restored.load(Ordering::SeqCst) {
+            // Same boot and identity, now with its restored credential.
+            self.post_batch_reads.fetch_add(1, Ordering::SeqCst);
+            status.credential_ready = true;
+            *self.confirmed.lock().unwrap() = Some(status.clone());
+        }
+        Ok(status)
     }
 
     async fn restore_and_reopen_batch(
@@ -391,6 +419,8 @@ impl SandboxAdapter for ReviveRuntime {
         request: &RestoreAndReopenBatchRequest,
     ) -> layer3_adapter::Result<RestoreAndReopenBatchResponse> {
         assert_eq!(self.status_reads.load(Ordering::SeqCst), 1);
+        self.reads_at_batch
+            .store(self.status_reads.load(Ordering::SeqCst), Ordering::SeqCst);
         let identity = &request.provenance.as_ref().unwrap().runtime;
         assert_eq!(identity.sandbox_id, self.status.sandbox_id);
         assert_eq!(identity.boot_id, self.status.boot_id);
@@ -412,12 +442,16 @@ impl SandboxAdapter for ReviveRuntime {
                 })
             })
             .collect();
-        Ok(RestoreAndReopenBatchResponse::new(
+        let response = RestoreAndReopenBatchResponse::new(
             request.authority_fence,
             RestoreAndReopenBatchReceipt {
                 rt_op_id: request.request.rt_op_id.clone(),
                 agents,
             },
-        ))
+        );
+        // The successful batch completes credential restoration on the same
+        // boot, so later observations report the receiver credential ready.
+        self.credential_restored.store(true, Ordering::SeqCst);
+        Ok(response)
     }
 }

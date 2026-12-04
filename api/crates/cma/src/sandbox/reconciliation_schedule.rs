@@ -143,7 +143,18 @@ impl SandboxReconciler {
     #[cfg(test)]
     pub(crate) async fn run_due(&self, now: SystemTime) -> Result<bool, SandboxStoreError> {
         let (_signal, shutdown) = tokio::sync::watch::channel(false);
-        self.run_due_supervised(now, &shutdown, None).await
+        self.supervised_for_test(now, &shutdown).await
+    }
+
+    /// Build the supervised sweep in this synchronous frame and pin it on the
+    /// heap, so the test bridge keeps only a pointer while it runs.
+    #[cfg(test)]
+    fn supervised_for_test<'a>(
+        &'a self,
+        now: SystemTime,
+        shutdown: &'a tokio::sync::watch::Receiver<bool>,
+    ) -> futures_util::future::BoxFuture<'a, Result<bool, SandboxStoreError>> {
+        Box::pin(self.run_due_supervised(now, shutdown, None))
     }
 
     pub(in crate::sandbox::reconciliation) async fn run_due_supervised(

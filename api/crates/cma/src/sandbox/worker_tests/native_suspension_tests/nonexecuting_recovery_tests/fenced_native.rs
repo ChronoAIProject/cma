@@ -291,6 +291,17 @@ impl FencedNativeFixture {
         }
     }
 
+    /// Build one numbered step in this synchronous frame and pin it on the
+    /// heap, so the drive loop's frame keeps only a pointer.
+    fn boxed_step<'a>(
+        &'a self,
+        id: &'a SandboxId,
+        now: SystemTime,
+        image: &'a str,
+    ) -> futures_util::future::LocalBoxFuture<'a, ()> {
+        Box::pin(self.step(id, now, image))
+    }
+
     pub(in crate::sandbox::worker_tests) async fn drive(
         &self,
         id: &SandboxId,
@@ -320,7 +331,7 @@ impl FencedNativeFixture {
                 "{:?}",
                 current.failure
             );
-            self.step(
+            self.boxed_step(
                 id,
                 stamp_time(&current.work.ready_at).max(SystemTime::now()),
                 image,

@@ -233,6 +233,47 @@ mod k1_mongo {
 mod b5_reopen_mongo {
     use super::*;
 
+    /// Build an operand in this short-lived frame and pin it, so the scenario's
+    /// poll frame keeps only the pointer. Boxing inside an async caller would
+    /// still reserve the construction temporary on that caller's stack.
+    fn boxed<'a, F>(
+        construct: impl FnOnce() -> F,
+    ) -> futures_util::future::LocalBoxFuture<'a, F::Output>
+    where
+        F: std::future::Future + 'a,
+    {
+        Box::pin(construct())
+    }
+
+    /// Place an already pinned dispatch in the receiver scope after its
+    /// synthetic provider Resume.
+    fn dispatch_placed<'a, T: 'a>(
+        store: &'a crate::store::MongoSandboxStore,
+        claim: &'a crate::sandbox::worker::fenced_timeout::OperationContext,
+        effect: futures_util::future::LocalBoxFuture<'a, T>,
+    ) -> futures_util::future::LocalBoxFuture<'a, T> {
+        use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
+
+        Box::pin(retained_dispatch_fixture_scope(store, claim, effect))
+    }
+
+    /// Join two pinned operands in a pinned phase of their own.
+    fn joined<'a, A: 'a, B: 'a>(
+        left: futures_util::future::LocalBoxFuture<'a, A>,
+        right: futures_util::future::LocalBoxFuture<'a, B>,
+    ) -> futures_util::future::LocalBoxFuture<'a, (A, B)> {
+        Box::pin(async move { tokio::join!(left, right) })
+    }
+
+    /// Bound a pinned phase without inlining the timer into the scenario.
+    fn bounded<'a, T: 'a>(
+        limit: std::time::Duration,
+        effect: futures_util::future::LocalBoxFuture<'a, T>,
+    ) -> futures_util::future::LocalBoxFuture<'a, std::result::Result<T, tokio::time::error::Elapsed>>
+    {
+        Box::pin(tokio::time::timeout(limit, effect))
+    }
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn issue_1164_peer_reopen_stops_when_the_original_claim_expires() {
@@ -288,55 +329,41 @@ mod b5_reopen_mongo {
         };
         let sandboxes = db.collection::<Document>("sandboxes");
         let filter = doc! {"_id": reviving.id.as_str()};
-        let (dispatched, expired) = tokio::time::timeout(Duration::from_secs(10), async {
-            tokio::join!(
-                crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope(
-                    &store,
-                    &ctx,
-                    worker.dispatch_retained_reopen(
-                        &store,
-                        &ctx,
-                        &reviving,
-                        &handle,
-                        &observed,
-                        batch()
-                    ),
-                ),
-                adapter.before_releasing_reply(async {
-                    // Expire only the stored lease while the original receiver reply is in flight.
-                    let expired = sandboxes
-                        .update_one(
-                            filter.clone(),
-                            doc! {"$set": {"op_lease.lease_until_ms": now_ms - 1}},
-                        )
-                        .await
-                        .unwrap();
-                    assert_eq!(expired.modified_count, 1);
-                    sandboxes.find_one(filter.clone()).await.unwrap().unwrap()
-                })
-            )
-        })
-        .await
-        .expect("the peer must expire the lease while the admitted batch reply is held");
+        // Pin the dispatch before the receiver scope takes it, and both race
+        // operands before the bounded join, so this frame keeps only pointers.
+        let dispatch = boxed(|| {
+            worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch())
+        });
+        let dispatch = dispatch_placed(&store, &ctx, dispatch);
+        let expiry = boxed(|| {
+            adapter.before_releasing_reply(async {
+                // Expire only the stored lease while the original receiver reply is in flight.
+                let expired = sandboxes
+                    .update_one(
+                        filter.clone(),
+                        doc! {"$set": {"op_lease.lease_until_ms": now_ms - 1}},
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(expired.modified_count, 1);
+                sandboxes.find_one(filter.clone()).await.unwrap().unwrap()
+            })
+        });
+        let (dispatched, expired) = bounded(Duration::from_secs(10), joined(dispatch, expiry))
+            .await
+            .expect("the peer must expire the lease while the admitted batch reply is held");
         assert_eq!(
-            dispatched
-                .unwrap()
-                .publish(&store, &ctx, now_ms, &at)
+            boxed(|| dispatched.unwrap().publish(&store, &ctx, now_ms, &at))
                 .await
                 .unwrap(),
             Confirmed::Superseded
         );
 
         // The same operation, fence and batch payload must be refused before a second receiver call.
-        let retry = worker.dispatch_retained_reopen(
-            &readback,
-            &ctx,
-            &reviving,
-            &handle,
-            &observed,
-            batch(),
-        );
-        let retry = tokio::time::timeout(Duration::from_secs(2), retry)
+        let retry = boxed(|| {
+            worker.dispatch_retained_reopen(&readback, &ctx, &reviving, &handle, &observed, batch())
+        });
+        let retry = bounded(Duration::from_secs(2), retry)
             .await
             .expect("expired custody must be refused before contacting the held receiver");
         assert!(

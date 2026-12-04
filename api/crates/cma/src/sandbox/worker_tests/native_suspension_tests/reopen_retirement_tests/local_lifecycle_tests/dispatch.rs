@@ -1,10 +1,18 @@
 use super::*;
-use crate::sandbox::worker::fenced_timeout::Confirmed;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveBatch;
+use crate::sandbox::worker::lifecycle::reopen_owned::RetainedReopenBatch;
+use crate::sandbox::worker::SandboxWorker;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
 use crate::store::MongoSandboxStore;
+use futures_util::future::LocalBoxFuture;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{Agent, Sandbox};
 use layer3_adapter::wire::v4::RuntimeIdentity;
+use layer3_adapter::{AdapterError, RuntimeHandle, RuntimeStatus};
 use mongodb::bson::{doc, Document};
+use std::future::Future;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -60,42 +68,47 @@ async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
     let batch = SandboxWorker::retained_reopen_fixture_batch(
         &ctx.lease, runtime, &agent, tombstones, now_ms,
     );
-    let (dispatched, published_at_ms) = tokio::time::timeout(Duration::from_secs(15), async {
-        tokio::join!(
-            retained_dispatch_fixture_scope(
-                &store,
-                &ctx,
-                worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch),
-            ),
-            adapter.before_releasing_reply(async {
-                let renewed_at = phases.server_time_ms().await.unwrap();
-                let Confirmed::Applied(renewed) = phases
-                    .renew_operation_lease(&ctx, renewed_at)
-                    .await
-                    .unwrap()
-                else {
-                    panic!("the peer must renew the captured claim before it expires");
-                };
-                assert_eq!(renewed.op_fence, ctx.lease.op_fence);
-                assert_eq!(renewed.owner_member, ctx.lease.owner_member);
-                assert!(renewed.lease_until_ms > expires);
-                // Let the original expiry pass before releasing the receiver response.
-                while phases.server_time_ms().await.unwrap() <= expires {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                phases.server_time_ms().await.unwrap()
-            }),
-        )
-    })
-    .await
-    .expect("the peer renewal must complete while the original receiver is held");
+    // Both race operands are boxed in synchronous frames before the boxed
+    // timeout/join phase takes them, so this scenario keeps only pointers.
+    let dispatch = dispatch_placed(
+        &store,
+        &ctx,
+        reopen_dispatch(&worker, &store, &ctx, &reviving, &handle, &observed, batch),
+    );
+    let renewal = boxed(|| {
+        adapter.before_releasing_reply(async {
+            let renewed_at = phases.server_time_ms().await.unwrap();
+            let Confirmed::Applied(renewed) = phases
+                .renew_operation_lease(&ctx, renewed_at)
+                .await
+                .unwrap()
+            else {
+                panic!("the peer must renew the captured claim before it expires");
+            };
+            assert_eq!(renewed.op_fence, ctx.lease.op_fence);
+            assert_eq!(renewed.owner_member, ctx.lease.owner_member);
+            assert!(renewed.lease_until_ms > expires);
+            // Let the original expiry pass before releasing the receiver response.
+            while phases.server_time_ms().await.unwrap() <= expires {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            phases.server_time_ms().await.unwrap()
+        })
+    });
+    let (dispatched, published_at_ms) = held_race(Duration::from_secs(15), dispatch, renewal)
+        .await
+        .expect("the peer renewal must complete while the original receiver is held");
 
     assert!(matches!(
-        dispatched
-            .unwrap()
-            .publish(&store, &ctx, published_at_ms, &layer2_core::now_rfc3339())
-            .await
-            .unwrap(),
+        revive_publication(
+            dispatched.unwrap(),
+            &store,
+            &ctx,
+            published_at_ms,
+            &layer2_core::now_rfc3339(),
+        )
+        .await
+        .unwrap(),
         Confirmed::Applied(()) | Confirmed::Replayed(())
     ));
     assert_eq!(adapter.executions(), 1);
@@ -113,7 +126,6 @@ async fn issue_1164_peer_delete_fences_reconnect_and_settings_dispatch() {
     use crate::sandbox::worker_tests::native_suspension_tests::retirement_case6::seed_accepted_mint;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{AgentStore, SandboxStore};
-    use layer3_adapter::AdapterError;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let peer = mongodb::Client::with_uri_str(&uri).await.unwrap();
@@ -176,43 +188,23 @@ async fn issue_1164_peer_delete_fences_reconnect_and_settings_dispatch() {
             Arc::new(layer2_core::sandbox::FixedSandboxCredentialPrerequisite::Ready),
         );
         let owner = caller(reviving.owner.as_str(), [Capability::DeleteOwnSandbox]);
-        let retire = async {
+        // Retire and dispatch are boxed before either ordering builds its
+        // timeout or join; each ordering runs as its own boxed phase.
+        let retire = boxed(|| async {
             let retired = service.delete(&owner, &reviving.id).await.unwrap();
             assert_eq!(retired.status, SandboxStatus::Retiring);
             let agent = readback.get_agent(&agent.id).await.unwrap().unwrap();
             assert_eq!(agent.status, AgentStatus::Deleted);
             agent
-        };
-        let dispatch =
-            worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch);
+        });
+        let dispatch = reopen_dispatch(&worker, &store, &ctx, &reviving, &handle, &observed, batch);
         let terminal = if reply_in_flight {
-            let (result, terminal) = tokio::time::timeout(Duration::from_secs(10), async {
-                tokio::join!(
-                    retained_dispatch_fixture_scope(&store, &ctx, dispatch),
-                    adapter.before_releasing_reply(retire)
-                )
-            })
-            .await
-            .expect("retirement must complete while the receiver reply is held");
-            assert!(matches!(
-                result
-                    .unwrap()
-                    .publish(&store, &ctx, now_ms, &at)
-                    .await
-                    .unwrap(),
-                Confirmed::StaleFence | Confirmed::Superseded
-            ));
-            terminal
+            let scoped = dispatch_placed(&store, &ctx, dispatch);
+            let held = boxed(|| adapter.before_releasing_reply(retire));
+            in_flight_ordering(&store, &ctx, scoped, held, now_ms, &at).await
         } else {
-            let terminal = retire.await;
-            let result = tokio::time::timeout(Duration::from_secs(2), dispatch)
-                .await
-                .expect("retirement must refuse the dispatch before reaching the receiver");
-            assert!(matches!(
-                result,
-                Err(AdapterError::Rejected(message)) if message == "Op 7 batch lost its admitted authority"
-            ));
-            terminal
+            // The stale dispatch stays direct: no receiver scope is installed.
+            retire_first_ordering(retire, dispatch).await
         };
         assert_eq!(adapter.executions(), usize::from(reply_in_flight));
         let parent = readback.get_sandbox(&reviving.id).await.unwrap().unwrap();
@@ -235,4 +227,100 @@ async fn issue_1164_peer_delete_fences_reconnect_and_settings_dispatch() {
             .is_none());
         database.drop().await.unwrap();
     }
+}
+
+// Synchronous constructors: each builds its child future in its own frame and
+// pins it on the heap, so the awaiting scenario keeps only the pointer.
+
+/// Box an operand whose type the scenario cannot name.
+fn boxed<'a, F>(construct: impl FnOnce() -> F) -> LocalBoxFuture<'a, F::Output>
+where
+    F: Future + 'a,
+{
+    Box::pin(construct())
+}
+
+fn reopen_dispatch<'a>(
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+    sandbox: &'a Sandbox,
+    runtime: &'a RuntimeHandle,
+    observed: &'a RuntimeStatus,
+    batch: RetainedReopenBatch,
+) -> LocalBoxFuture<'a, layer3_adapter::Result<RetainedReviveBatch>> {
+    Box::pin(worker.dispatch_retained_reopen(store, ctx, sandbox, runtime, observed, batch))
+}
+
+/// Place an already boxed dispatch in the fixture receiver scope.
+fn dispatch_placed<'a, T: 'a>(
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+    effect: LocalBoxFuture<'a, T>,
+) -> LocalBoxFuture<'a, T> {
+    Box::pin(retained_dispatch_fixture_scope(store, ctx, effect))
+}
+
+fn revive_publication<'a>(
+    receipt: RetainedReviveBatch,
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+    now_ms: i64,
+    at: &'a str,
+) -> LocalBoxFuture<'a, Result<Confirmed<()>, SandboxStoreError>> {
+    Box::pin(receipt.publish(store, ctx, now_ms, at))
+}
+
+/// Join two boxed operands under one deadline as a boxed phase.
+fn held_race<'a, A: 'a, B: 'a>(
+    limit: Duration,
+    first: LocalBoxFuture<'a, A>,
+    second: LocalBoxFuture<'a, B>,
+) -> LocalBoxFuture<'a, Result<(A, B), tokio::time::error::Elapsed>> {
+    Box::pin(tokio::time::timeout(limit, async move {
+        tokio::join!(first, second)
+    }))
+}
+
+/// Retirement commits while the receiver reply is held; the late receipt is
+/// then refused at publication.
+fn in_flight_ordering<'a>(
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+    scoped: LocalBoxFuture<'a, layer3_adapter::Result<RetainedReviveBatch>>,
+    held: LocalBoxFuture<'a, Agent>,
+    now_ms: i64,
+    at: &'a str,
+) -> LocalBoxFuture<'a, Agent> {
+    Box::pin(async move {
+        let (result, terminal) = held_race(Duration::from_secs(10), scoped, held)
+            .await
+            .expect("retirement must complete while the receiver reply is held");
+        assert!(matches!(
+            revive_publication(result.unwrap(), store, ctx, now_ms, at)
+                .await
+                .unwrap(),
+            Confirmed::StaleFence | Confirmed::Superseded
+        ));
+        terminal
+    })
+}
+
+/// Retirement commits first; the direct dispatch is refused before it reaches
+/// the receiver.
+fn retire_first_ordering<'a>(
+    retire: LocalBoxFuture<'a, Agent>,
+    dispatch: LocalBoxFuture<'a, layer3_adapter::Result<RetainedReviveBatch>>,
+) -> LocalBoxFuture<'a, Agent> {
+    Box::pin(async move {
+        let terminal = retire.await;
+        let result = tokio::time::timeout(Duration::from_secs(2), dispatch)
+            .await
+            .expect("retirement must refuse the dispatch before reaching the receiver");
+        assert!(matches!(
+            result,
+            Err(AdapterError::Rejected(message)) if message == "Op 7 batch lost its admitted authority"
+        ));
+        terminal
+    })
 }

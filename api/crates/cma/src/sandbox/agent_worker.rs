@@ -370,11 +370,33 @@ impl AgentWorker {
             .scoped_operations
             .get()
             .ok_or_else(attempt::scoped_store_unavailable)?;
-        authority
-            .run(claim.execute(self, operations, &|| authority.is_current()))
+        let is_current = || authority.is_current();
+        numbered_startup_for_test(self, &claim, operations, authority, &is_current)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
     }
+}
+
+#[cfg(test)]
+type NumberedStartupRun = Result<
+    Result<super::worker::fenced_timeout::Outcome, super::worker::fenced_timeout::ExecError>,
+    layer2_core::agent_ownership::OwnershipError,
+>;
+
+/// Build the numbered startup and its authority scope in this synchronous
+/// frame and pin both on the heap, so the awaiting fixture frame keeps only a
+/// pointer. Boxing inside the async caller would still reserve their
+/// construction temporaries on its stack.
+#[cfg(test)]
+fn numbered_startup_for_test<'a>(
+    worker: &'a AgentWorker,
+    claim: &'a support::effects::AgentOperationClaim,
+    operations: &'a RegisteredAgentOperations,
+    authority: &'a Arc<layer2_core::agent_ownership::Authority>,
+    is_current: &'a (dyn Fn() -> bool + Sync),
+) -> futures_util::future::LocalBoxFuture<'a, NumberedStartupRun> {
+    let effect = Box::pin(claim.execute(worker, operations, is_current));
+    Box::pin(authority.run(effect))
 }
 
 #[cfg(test)]
