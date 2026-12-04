@@ -12,7 +12,8 @@ use layer3_adapter::wire::v4::{
     PrepareAgentResourcesResponse, RuntimeIdentity, WorkspacePlan, WorktreeTarget,
 };
 use layer3_adapter::{
-    AgentHomeRequest, AgentOpenRequest, RuntimeHandle, SandboxAdapter, WorkspaceSource,
+    AgentHomeRequest, AgentOpenRequest, AgentSlot, ConversationId, PreparedAgentStatusRequest,
+    RuntimeHandle, SandboxAdapter, WorkspaceSource,
 };
 
 use super::rejected;
@@ -315,38 +316,37 @@ pub(super) async fn verify_session(
     handle: &RuntimeHandle,
     authority: super::PreparationAuthority<'_>,
 ) -> layer3_adapter::Result<()> {
-    let agent = &record.workspaces[0].agents[0];
+    if authority.operation_id.is_empty()
+        || authority.originating_fence == 0
+        || authority.write_fence < authority.originating_fence
+    {
+        return Err(rejected(
+            "prepared session verification requires exact admitted authority",
+        ));
+    }
+    let workspace = &record.workspaces[0];
+    let agent = &workspace.agents[0];
     let conversation = agent
         .conversation_id
         .as_deref()
         .ok_or_else(|| rejected("prepared conversation missing"))?;
-    let options = super::super::runtime_mapping::profile_runtime_options(
-        &record.plan.workspaces[0].agents[0].content,
-        &record.plan.profile.content,
-        &agent.id,
-        "/home/cma/workspace/.worktrees/wt-1",
-    );
-    let operation = open_operation(
-        record.id.as_str(),
-        authority.operation_id,
-        authority.originating_fence,
-    );
-    let request = AgentOpenRequest::new(operation, options, None);
-    let (sender, mut receiver) = tokio::sync::mpsc::channel(256);
-    let mut drain = tokio::task::JoinSet::new();
-    drain.spawn(async move { while receiver.recv().await.is_some() {} });
-    let opened = adapter
-        .reconnect_agent(
-            handle,
-            authority.write_fence,
-            &request,
-            conversation,
-            sender,
-        )
-        .await;
-    drain.shutdown().await;
-    if opened?.conversation_id.as_deref() != Some(conversation) {
-        return Err(rejected("prepared conversation identity changed"));
-    }
+    let runtime = super::prepared_runtime_identity(record)?;
+    let request = PreparedAgentStatusRequest {
+        sandbox_id: runtime.sandbox_id,
+        generation: runtime.generation,
+        home_identity: runtime.home_identity,
+        boot_id: runtime.boot_id,
+        workspace_id: workspace.id.to_string(),
+        slot: AgentSlot::new(agent.id.as_str()),
+        open_rt_op_id: open_operation(
+            record.id.as_str(),
+            authority.operation_id,
+            authority.originating_fence,
+        ),
+        conversation_id: ConversationId::new(conversation),
+        authority_fence: authority.write_fence,
+    };
+    let status = adapter.prepared_agent_status(handle, &request).await?;
+    status.validate_for(&request)?;
     Ok(())
 }

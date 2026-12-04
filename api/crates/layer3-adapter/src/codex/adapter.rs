@@ -208,6 +208,13 @@ impl SandboxAdapter for CodexAdapter {
     async fn runtime_status(&self, handle: &RuntimeHandle) -> Result<crate::RuntimeStatus> {
         self.hosted.runtime_status(handle).await
     }
+    async fn prepared_agent_status(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::PreparedAgentStatusRequest,
+    ) -> Result<crate::PreparedAgentStatus> {
+        self.hosted.prepared_agent_status(handle, request).await
+    }
     async fn provision_runtime(&self, request: &RuntimeProvisionRequest) -> Result<RuntimeHandle> {
         self.hosted.provision_runtime(request).await
     }
@@ -481,15 +488,12 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<Vec<u8>> {
         self.hosted.export_agent_history(handle, agent).await
     }
-
     fn checkpoint_exclusions(&self, agents: &[AgentSlot]) -> Result<Vec<String>> {
         home::checkpoint_exclusions(agents)
     }
-
     async fn resources(&self, handle: &RuntimeHandle) -> Result<ResourceReading> {
         self.hosted.resources(handle).await
     }
-
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()> {
         self.hosted.teardown(handle).await
     }

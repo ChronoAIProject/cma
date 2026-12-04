@@ -59,6 +59,9 @@ impl InMemoryHostedBackend {
                 ..ResourceReading::default()
             })),
             RequestFrame::RuntimeStatus(request) => state::inspect(runtime, request),
+            RequestFrame::PreparedAgentStatus(request) => {
+                super::prepared_bootstrap::inspect_prepared_agent(runtime, request)
+            }
             RequestFrame::ToolProxyStatus(_) => Err(AdapterError::Unsupported(
                 "this runtime has no credential tool proxy".into(),
             )),

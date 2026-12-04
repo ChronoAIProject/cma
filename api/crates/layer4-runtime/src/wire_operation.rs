@@ -12,6 +12,7 @@ pub(crate) fn for_tag(tag: &str) -> Option<WireOperation> {
         "upload_agent_attachment" => WireOperation::UploadAgentAttachment,
         "cache_skill_archive" => WireOperation::CacheSkillArchive,
         "runtime_status" => WireOperation::RuntimeStatus,
+        "prepared_agent_status" => WireOperation::PreparedAgentStatus,
         "tool_proxy_status" => WireOperation::ToolProxyStatus,
         "resources" => WireOperation::Resources,
         _ => return None,

@@ -56,6 +56,40 @@ impl HostedAdapter {
         Ok(status)
     }
 
+    pub(in crate::hosted::adapter) async fn inspect_prepared_agent_status(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::PreparedAgentStatusRequest,
+    ) -> crate::Result<crate::PreparedAgentStatus> {
+        request.validate()?;
+        let state = self.known_state(handle).await?;
+        let home = state
+            .home_volume
+            .as_ref()
+            .ok_or_else(|| AdapterError::Unsupported("runtime has no persistent home".into()))?;
+        if request.sandbox_id != state.provision.sandbox_id
+            || request.generation != state.provision.generation
+            || request.home_identity != home.identity()?
+        {
+            return Err(AdapterError::AccessRevoked);
+        }
+        self.verify_home(home).await?;
+        self.require_adopted_state(handle, &state).await?;
+        let response = self
+            .exchange(
+                handle,
+                crate::wire::RequestFrame::PreparedAgentStatus(request.clone()),
+            )
+            .await?;
+        let crate::wire::ResponseFrame::PreparedAgentStatus(status) = response else {
+            return Err(AdapterError::unexpected_reply("prepared agent status"));
+        };
+        status.validate_for(request)?;
+        self.verify_home(home).await?;
+        self.require_adopted_state(handle, &state).await?;
+        Ok(status)
+    }
+
     pub(super) async fn require_adopted_state(
         &self,
         handle: &RuntimeHandle,

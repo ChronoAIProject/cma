@@ -72,3 +72,57 @@ fn contract_four_decoders_refuse_retired_archive_operations() {
         }
     }
 }
+
+#[test]
+fn prepared_agent_status_correlation_requires_exact_echo() {
+    let request = crate::PreparedAgentStatusRequest {
+        sandbox_id: "sbx_corr_1".into(),
+        generation: 1,
+        home_identity: "A".repeat(43),
+        boot_id: "a".repeat(32),
+        workspace_id: "ws_corr_1".into(),
+        slot: crate::AgentSlot::new("agt_corr_1"),
+        open_rt_op_id: "b".repeat(64),
+        conversation_id: crate::ConversationId::new("conv-corr-1"),
+        authority_fence: 7,
+    };
+    let status = crate::PreparedAgentStatus {
+        sandbox_id: request.sandbox_id.clone(),
+        generation: request.generation,
+        home_identity: request.home_identity.clone(),
+        boot_id: request.boot_id.clone(),
+        workspace_id: request.workspace_id.clone(),
+        slot: request.slot.clone(),
+        open_rt_op_id: request.open_rt_op_id.clone(),
+        conversation_id: request.conversation_id.clone(),
+        authority_fence: request.authority_fence,
+    };
+    let frame = RequestFrame::PreparedAgentStatus(request);
+    validate(&frame, &ResponseFrame::PreparedAgentStatus(status.clone())).unwrap();
+
+    for wrong in [
+        crate::PreparedAgentStatus {
+            boot_id: "c".repeat(32),
+            ..status.clone()
+        },
+        crate::PreparedAgentStatus {
+            slot: crate::AgentSlot::new("agt_other"),
+            ..status.clone()
+        },
+        crate::PreparedAgentStatus {
+            open_rt_op_id: "d".repeat(64),
+            ..status.clone()
+        },
+        crate::PreparedAgentStatus {
+            conversation_id: crate::ConversationId::new("conv-other"),
+            ..status.clone()
+        },
+        crate::PreparedAgentStatus {
+            authority_fence: 6,
+            ..status
+        },
+    ] {
+        assert!(validate(&frame, &ResponseFrame::PreparedAgentStatus(wrong)).is_err());
+    }
+    assert!(validate(&frame, &ResponseFrame::Resources(Default::default())).is_err());
+}

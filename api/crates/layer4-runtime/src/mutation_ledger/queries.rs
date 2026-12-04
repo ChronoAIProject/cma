@@ -254,6 +254,104 @@ impl Ledger {
         }).await
     }
 
+    /// Read-only lease authority check for one unowned prepared Agent slot.
+    /// Rejects stale fences, blocked/superseded ancestor scopes, or missing/replaced
+    /// accepted `open_agent_complete` receipts without mutating the ledger.
+    pub(crate) async fn verify_prepared_slot_authority(
+        &self,
+        workspace: String,
+        slot: String,
+        open_rt_op_id: String,
+        boot_id: String,
+        authority_fence: u64,
+    ) -> Result<()> {
+        use super::fence::{check_fence, MutationScope};
+        use crate::failure::RuntimeError;
+        use rusqlite::OptionalExtension;
+
+        if authority_fence == 0 {
+            return Err(RuntimeError::rejected(
+                "prepared_agent_stale_fence",
+                "preparation lease fence is invalid",
+            ));
+        }
+        self.verify()?;
+        let sandbox_key = MutationScope::Sandbox.key()?;
+        let workspace_key = MutationScope::Workspace {
+            workspace: workspace.clone(),
+        }
+        .key()?;
+        let slot_scope = MutationScope::AgentSlot { workspace, slot };
+        let slot_key = slot_scope.key()?;
+        let generation = self.config.generation.to_be_bytes();
+        self.storage
+            .call(move |db| {
+                let tx = db.unchecked_transaction().map_err(|_| storage_error())?;
+                for scope in [&sandbox_key, &workspace_key, &slot_key] {
+                    if check_fence(&tx, scope, authority_fence)?.is_err() {
+                        return Err(RuntimeError::rejected(
+                            "prepared_agent_stale_fence",
+                            "preparation lease fence is stale",
+                        ));
+                    }
+                }
+                let [sandbox_barrier, workspace_barrier] = slot_scope.parent_barriers(&tx)?;
+                type ReceiptRow = (i64, i64, Vec<u8>, Option<String>, i64);
+                let receipt: Option<ReceiptRow> = tx
+                    .query_row(
+                        "SELECT sandbox_barrier, workspace_barrier, generation, boot_id, state
+                         FROM mutation_receipts
+                         WHERE scope = ?1 AND operation = ?2 AND action = 'open_agent_complete'",
+                        params![&slot_key, &open_rt_op_id],
+                        |row| {
+                            Ok((
+                                row.get(0)?,
+                                row.get(1)?,
+                                row.get(2)?,
+                                row.get(3)?,
+                                row.get(4)?,
+                            ))
+                        },
+                    )
+                    .optional()
+                    .map_err(|_| storage_error())?;
+                let latest: Option<String> = tx
+                    .query_row(
+                        "SELECT operation FROM mutation_receipts
+                         WHERE scope = ?1 AND terminal_rank IS NOT NULL
+                         ORDER BY terminal_rank DESC LIMIT 1",
+                        [&slot_key],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|_| storage_error())?;
+                tx.commit().map_err(|_| storage_error())?;
+                let Some((rec_sandbox, rec_workspace, rec_gen, rec_boot, rec_state)) = receipt
+                else {
+                    return Err(RuntimeError::rejected(
+                        "prepared_agent_unavailable",
+                        "prepared open receipt is absent for this slot",
+                    ));
+                };
+                if rec_state != 2
+                    || rec_sandbox != sandbox_barrier
+                    || rec_workspace != workspace_barrier
+                    || rec_gen.as_slice() != generation.as_slice()
+                    || rec_boot.as_deref() != Some(boot_id.as_str())
+                    || latest.as_deref() != Some(open_rt_op_id.as_str())
+                {
+                    return Err(RuntimeError::rejected(
+                        "prepared_agent_unavailable",
+                        "prepared open receipt does not match this live slot",
+                    ));
+                }
+                Ok(())
+            })
+            .await?;
+        self.verify()?;
+        Ok(())
+    }
+
     pub(crate) async fn snapshot(&self) -> Result<Snapshot> {
         self.verify()?;
         let generation = self.config.generation.to_be_bytes();

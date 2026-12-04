@@ -94,7 +94,9 @@ impl Supervisor {
             RequestFrame::Resources => Ok(ResponseFrame::Resources(
                 self.resources.sample(std::time::Instant::now()).into(),
             )),
-            RequestFrame::RuntimeStatus(_) | RequestFrame::ToolProxyStatus(_) => {
+            RequestFrame::RuntimeStatus(_)
+            | RequestFrame::PreparedAgentStatus(_)
+            | RequestFrame::ToolProxyStatus(_) => {
                 unreachable!("status requests observe without mutation")
             }
         }

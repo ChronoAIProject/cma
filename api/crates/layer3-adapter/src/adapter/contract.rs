@@ -214,6 +214,13 @@ pub trait SandboxAdapter: Send + Sync {
     async fn runtime_status(&self, _handle: &RuntimeHandle) -> Result<crate::RuntimeStatus> {
         Err(unsupported("persistent runtime status is not supported"))
     }
+    async fn prepared_agent_status(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &crate::PreparedAgentStatusRequest,
+    ) -> Result<crate::PreparedAgentStatus> {
+        Err(unsupported("prepared agent status is not supported"))
+    }
     /// Provision an exact non-zero runtime generation.
     async fn provision_runtime(&self, request: &RuntimeProvisionRequest) -> Result<RuntimeHandle> {
         runtime_provision::provision(self, request).await
@@ -324,7 +331,6 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<v4::BootstrapPreparedRuntimeResponse> {
         Err(unsupported("prepared runtime bootstrap is unavailable"))
     }
-
     async fn initialize_workspace(
         &self,
         _handle: &RuntimeHandle,
@@ -332,7 +338,6 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<v4::InitializeWorkspaceResponse> {
         Err(unsupported("workspace initialization is unavailable"))
     }
-
     async fn remove_workspace(
         &self,
         _handle: &RuntimeHandle,
@@ -340,7 +345,6 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<v4::RemoveWorkspaceResponse> {
         Err(unsupported("workspace removal is unavailable"))
     }
-
     async fn read_open_agent_notice(
         &self,
         _handle: &RuntimeHandle,
@@ -348,7 +352,6 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
         Err(refusals::open_agent_notices())
     }
-
     async fn open_agent_complete(
         &self,
         _handle: &RuntimeHandle,
@@ -356,7 +359,6 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<v4::OpenAgentCompleteResponse> {
         Err(unsupported("complete agent open is unavailable"))
     }
-
     async fn purge_agent_slot(
         &self,
         _handle: &RuntimeHandle,
@@ -364,7 +366,6 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<v4::PurgeAgentSlotResponse> {
         Err(unsupported("agent slot purge is unavailable"))
     }
-
     async fn restore_and_reopen_batch(
         &self,
         _handle: &RuntimeHandle,
@@ -372,7 +373,6 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<v4::RestoreAndReopenBatchResponse> {
         Err(unsupported("retained runtime reopen is unavailable"))
     }
-
     async fn prepare_agent_resources(
         &self,
         _handle: &RuntimeHandle,

@@ -288,6 +288,68 @@ async fn hosted_capacity_recovery_maps_an_unadvertised_runtime_endpoint_to_unsup
     runtime.await.expect("runtime fixture completes");
 }
 
+#[tokio::test]
+async fn cold_provider_transport_exchanges_prepared_agent_status_without_receipts_or_owner() {
+    let request = crate::PreparedAgentStatusRequest {
+        sandbox_id: "sbx-prepared-1".into(),
+        generation: 1,
+        home_identity: "A".repeat(43),
+        boot_id: "a".repeat(32),
+        workspace_id: "ws-prepared-1".into(),
+        slot: AgentSlot::new("agt-prepared-1"),
+        open_rt_op_id: "b".repeat(64),
+        conversation_id: crate::ConversationId::new("conv-prepared-1"),
+        authority_fence: 7,
+    };
+    let status = crate::PreparedAgentStatus {
+        sandbox_id: request.sandbox_id.clone(),
+        generation: request.generation,
+        home_identity: request.home_identity.clone(),
+        boot_id: request.boot_id.clone(),
+        workspace_id: request.workspace_id.clone(),
+        slot: request.slot.clone(),
+        open_rt_op_id: request.open_rt_op_id.clone(),
+        conversation_id: request.conversation_id.clone(),
+        authority_fence: request.authority_fence,
+    };
+    let (transport, provider, runtime) = transport_fixture(json_response(
+        &ResponseFrame::PreparedAgentStatus(status.clone()),
+    ))
+    .await;
+    assert!(transport.state.lock().await.attachment_receipts.is_empty());
+
+    let reply = transport
+        .exchange(
+            &RuntimeHandle::new("sbx-handle-1"),
+            RequestFrame::PreparedAgentStatus(request.clone()),
+        )
+        .await
+        .expect("cold transport prepared agent status succeeds");
+    assert_eq!(reply, ResponseFrame::PreparedAgentStatus(status.clone()));
+    provider.await.expect("provider fixture completes");
+    let raw = String::from_utf8(runtime.await.expect("runtime fixture completes")).unwrap();
+    assert!(raw.starts_with("POST /proxy/3001/runtime/control HTTP/1.1\r\n"));
+    let lower = raw.to_ascii_lowercase();
+    assert!(!lower.contains(crate::owner_protocol::OWNER_HEADER));
+    assert!(!lower.contains(crate::owner_protocol::SANDBOX_OWNER_HEADER));
+    assert!(raw.contains("\"t\":\"prepared_agent_status\""));
+
+    let mut wrong = status;
+    wrong.conversation_id = crate::ConversationId::new("conv-different");
+    let (transport, provider, runtime) =
+        transport_fixture(json_response(&ResponseFrame::PreparedAgentStatus(wrong))).await;
+    let error = transport
+        .exchange(
+            &RuntimeHandle::new("sbx-handle-1"),
+            RequestFrame::PreparedAgentStatus(request),
+        )
+        .await
+        .expect_err("uncorrelated prepared agent status must be rejected");
+    assert!(matches!(error, AdapterError::Rejected(_)));
+    provider.await.expect("provider fixture completes");
+    runtime.await.expect("runtime fixture completes");
+}
+
 async fn receive_websocket_json(
     socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
 ) -> serde_json::Value {

@@ -340,6 +340,10 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
         (RequestFrame::RuntimeStatus(request), ResponseFrame::RuntimeStatus(receipt)) => {
             receipt.validate_for(request).is_ok()
         }
+        (
+            RequestFrame::PreparedAgentStatus(request),
+            ResponseFrame::PreparedAgentStatus(receipt),
+        ) => receipt.validate_for(request).is_ok(),
         (RequestFrame::Resources, ResponseFrame::Resources(reading)) => reading
             .stall_permille
             .is_none_or(|permille| permille <= 1_000),

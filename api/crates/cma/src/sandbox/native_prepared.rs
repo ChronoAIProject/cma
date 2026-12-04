@@ -32,7 +32,24 @@ pub(crate) async fn prepare_step(
     record: &WarmSandbox,
     home_policy: &HomeVolumePolicy,
 ) -> layer3_adapter::Result<WarmSandbox> {
-    prepare_step_with_proof(adapter, deployment_id, record, home_policy, None)
+    prepare_step_at_fence(adapter, deployment_id, record, home_policy, 1).await
+}
+
+#[cfg(test)]
+pub(crate) async fn prepare_step_at_fence(
+    adapter: &dyn SandboxAdapter,
+    deployment_id: &str,
+    record: &WarmSandbox,
+    home_policy: &HomeVolumePolicy,
+    write_fence: u64,
+) -> layer3_adapter::Result<WarmSandbox> {
+    let op = format!("native-preparation:{}", record.id);
+    let authority = PreparationAuthority {
+        operation_id: &op,
+        originating_fence: 1,
+        write_fence,
+    };
+    prepare_claim(adapter, deployment_id, record, home_policy, authority, None)
         .await
         .map(|(next, _)| next)
 }
@@ -45,16 +62,18 @@ pub(crate) async fn prepare_step_with_proof(
     home_policy: &HomeVolumePolicy,
     workspace_proof: Option<NativePreparedWorkspaceProof>,
 ) -> layer3_adapter::Result<(WarmSandbox, Option<NativePreparedWorkspaceProof>)> {
+    let op = format!("native-preparation:{}", record.id);
+    let authority = PreparationAuthority {
+        operation_id: &op,
+        originating_fence: 1,
+        write_fence: 1,
+    };
     prepare_claim(
         adapter,
         deployment_id,
         record,
         home_policy,
-        PreparationAuthority {
-            operation_id: &format!("native-preparation:{}", record.id),
-            originating_fence: 1,
-            write_fence: 1,
-        },
+        authority,
         workspace_proof,
     )
     .await

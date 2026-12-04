@@ -5,15 +5,22 @@ impl AgentSandboxBackend {
     pub(super) async fn exchange_bound_status(
         &self,
         handle: &RuntimeHandle,
-        request: RuntimeStatusRequest,
+        sandbox_id: &str,
+        generation: u64,
+        home_identity: &str,
+        frame: RequestFrame,
     ) -> Result<ResponseFrame> {
         let assigned = self.assignments.lock().unwrap().get(handle).cloned();
         if let Some(assigned) = &assigned {
             let identity = crate::hosted::provider_request_identity(&assigned.request)?;
-            if request.sandbox_id != identity.sandbox_id
-                || request.generation != identity.generation
-                || assigned.request.metadata.get("cma/home-identity")
-                    != Some(&request.home_identity)
+            if sandbox_id != identity.sandbox_id
+                || generation != identity.generation
+                || assigned
+                    .request
+                    .metadata
+                    .get("cma/home-identity")
+                    .map(String::as_str)
+                    != Some(home_identity)
             {
                 return Err(AdapterError::Rejected(
                     "status request differs from its acknowledged assignment".into(),
@@ -36,10 +43,7 @@ impl AgentSandboxBackend {
                 ));
             }
         }
-        let generation = request.generation;
-        let exchange = self
-            .transport
-            .exchange(handle, RequestFrame::RuntimeStatus(request));
+        let exchange = self.transport.exchange(handle, frame);
         let response = match &assigned {
             Some(assigned) => {
                 crate::agent_sandbox::relay_readiness_retry::bind(
@@ -88,10 +92,39 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> Result<ResponseFrame> {
-        if let RequestFrame::RuntimeStatus(status) = request {
-            return self.exchange_bound_status(handle, status).await;
+        match request {
+            RequestFrame::RuntimeStatus(status) => {
+                let (sandbox_id, generation, home_identity) = (
+                    status.sandbox_id.clone(),
+                    status.generation,
+                    status.home_identity.clone(),
+                );
+                self.exchange_bound_status(
+                    handle,
+                    &sandbox_id,
+                    generation,
+                    &home_identity,
+                    RequestFrame::RuntimeStatus(status),
+                )
+                .await
+            }
+            RequestFrame::PreparedAgentStatus(status) => {
+                let (sandbox_id, generation, home_identity) = (
+                    status.sandbox_id.clone(),
+                    status.generation,
+                    status.home_identity.clone(),
+                );
+                self.exchange_bound_status(
+                    handle,
+                    &sandbox_id,
+                    generation,
+                    &home_identity,
+                    RequestFrame::PreparedAgentStatus(status),
+                )
+                .await
+            }
+            other => self.transport.exchange(handle, other).await,
         }
-        self.transport.exchange(handle, request).await
     }
 
     pub(super) fn exchange_admitted_frame<'a>(
@@ -106,7 +139,10 @@ impl AgentSandboxBackend {
             }
             .into());
         }
-        if matches!(&*request, RequestFrame::RuntimeStatus(_)) {
+        if matches!(
+            &*request,
+            RequestFrame::RuntimeStatus(_) | RequestFrame::PreparedAgentStatus(_)
+        ) {
             // Status must retain exchange_bound_status's assignment and Pod
             // checks. Its native reads do not yet have admitted ports.
             return Err(AdmittedError::Unsupported(

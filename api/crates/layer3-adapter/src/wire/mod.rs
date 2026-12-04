@@ -105,6 +105,7 @@ pub enum WireOperation {
     RenameAgentFile,
     CacheSkillArchive,
     RuntimeStatus,
+    PreparedAgentStatus,
     ToolProxyStatus,
     Resources,
 }
@@ -133,6 +134,7 @@ pub enum RequestFrame {
     RenameAgentFile(crate::AgentFileRenameRequest),
     CacheSkillArchive(crate::SkillArchive),
     RuntimeStatus(crate::RuntimeStatusRequest),
+    PreparedAgentStatus(crate::PreparedAgentStatusRequest),
     ToolProxyStatus(crate::ToolProxyRequest),
     Resources,
 }
@@ -150,6 +152,7 @@ impl RequestFrame {
             Self::RenameAgentFile(_) => WireOperation::RenameAgentFile,
             Self::CacheSkillArchive(_) => WireOperation::CacheSkillArchive,
             Self::RuntimeStatus(_) => WireOperation::RuntimeStatus,
+            Self::PreparedAgentStatus(_) => WireOperation::PreparedAgentStatus,
             Self::ToolProxyStatus(_) => WireOperation::ToolProxyStatus,
             Self::Resources => WireOperation::Resources,
         }
@@ -170,6 +173,7 @@ pub enum ResponseFrame {
     RenameAgentFile(crate::AgentFileRenameReceipt),
     CacheSkillArchive { sha256: String },
     RuntimeStatus(crate::RuntimeStatus),
+    PreparedAgentStatus(crate::PreparedAgentStatus),
     ToolProxyStatus(crate::ToolProxyStatus),
     Resources(ResourceReading),
     Failure(WireFailure),

@@ -59,6 +59,7 @@ mod inventory_cursor;
 pub use inventory_cursor::InventoryCursor;
 mod github_repository_scope;
 pub mod ingress_budget;
+mod prepared_agent_status;
 mod prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
@@ -166,6 +167,7 @@ pub use home_volume::{
     HomeVolumeScope, HomeVolumeStore, NativeHomeFinality,
 };
 pub use home_volume_router::RoutedHomeVolumes;
+pub use prepared_agent_status::{PreparedAgentStatus, PreparedAgentStatusRequest};
 pub use prompt_identity::PromptIdentity;
 pub use provider_finality::{
     provider_request_digest, RuntimeFinalityReceipt, RuntimeProviderIncarnation,

@@ -89,6 +89,8 @@ impl ProviderHostedControlTransport {
             runtime_capacity,
             bounded_permission_state: false,
             bounded_update_relay: false,
+            #[cfg(any(test, feature = "test-support"))]
+            attachment_identity_lookups: Arc::default(),
         })
     }
 

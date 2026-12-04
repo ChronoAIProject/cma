@@ -223,6 +223,7 @@ impl ProviderHostedControlTransport {
             RequestFrame::BrowserControl(request) => Some(&request.agent_id),
             RequestFrame::UploadAgentAttachment(upload) => Some(&upload.request.agent_id),
             RequestFrame::RuntimeStatus(_)
+            | RequestFrame::PreparedAgentStatus(_)
             | RequestFrame::Resources
             | RequestFrame::ToolProxyStatus(_)
             | RequestFrame::CacheSkillArchive(_)

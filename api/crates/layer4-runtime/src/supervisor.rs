@@ -41,6 +41,9 @@ pub(crate) use execute::MutationObservation;
 #[path = "supervisor_guards.rs"]
 mod guards;
 pub(crate) use guards::{mutation_fingerprint, MutationChecks, MutationExecutor};
+#[cfg(test)]
+#[path = "supervisor_prepared_status_tests.rs"]
+mod prepared_status_tests;
 #[path = "supervisor_recovery.rs"]
 mod recovery;
 #[path = "supervisor_startup.rs"]
@@ -63,6 +66,31 @@ struct AgentProcess {
     launch: AgentLaunch,
     bridge: Arc<Bridge>,
     slot: Option<Arc<agent::slot_v4::SlotProcess>>,
+    prepared_probe_fence: std::sync::atomic::AtomicU64,
+}
+
+impl AgentProcess {
+    pub(super) fn observe_prepared_probe_fence(&self, fence: u64) -> bool {
+        use std::sync::atomic::Ordering;
+        let mut current = self.prepared_probe_fence.load(Ordering::Acquire);
+        loop {
+            if fence < current {
+                return false;
+            }
+            if fence == current {
+                return true;
+            }
+            match self.prepared_probe_fence.compare_exchange_weak(
+                current,
+                fence,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(observed) => current = observed,
+            }
+        }
+    }
 }
 
 pub(crate) struct Supervisor {
@@ -275,6 +303,12 @@ impl Supervisor {
                 Err(error) => error.response(operation),
             };
         }
+        if let RequestFrame::PreparedAgentStatus(request) = request {
+            return match self.prepared_agent_status(request).await {
+                Ok(status) => ResponseFrame::PreparedAgentStatus(status),
+                Err(error) => error.response(operation),
+            };
+        }
         let _operation = self.operation_gate.lock().await;
         if let Err(error) = self.mutations.require_serving().await {
             return error.response(operation);
@@ -361,6 +395,7 @@ impl Supervisor {
                 launch,
                 bridge: Arc::clone(&bridge),
                 slot: None,
+                prepared_probe_fence: std::sync::atomic::AtomicU64::new(0),
             },
         );
         Ok(bridge)

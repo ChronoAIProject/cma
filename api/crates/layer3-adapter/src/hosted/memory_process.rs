@@ -182,6 +182,7 @@ fn publish_process(
             rt_op_id: rt_op_id.to_owned(),
             boot_id: runtime.boot_id.clone(),
             accepted_fence: fence,
+            prepared_probe_fence: 0,
             launch: launch.clone(),
             output_stream_id,
             running: true,

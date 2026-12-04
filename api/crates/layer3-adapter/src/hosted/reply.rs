@@ -21,6 +21,7 @@ pub(super) fn response_operation(response: &ResponseFrame) -> impl PartialEq<Wir
         ResponseFrame::RenameAgentFile(_) => WireOperation::RenameAgentFile,
         ResponseFrame::CacheSkillArchive { .. } => WireOperation::CacheSkillArchive,
         ResponseFrame::RuntimeStatus(_) => WireOperation::RuntimeStatus,
+        ResponseFrame::PreparedAgentStatus(_) => WireOperation::PreparedAgentStatus,
         ResponseFrame::ToolProxyStatus(_) => WireOperation::ToolProxyStatus,
         ResponseFrame::Resources(_) => WireOperation::Resources,
         ResponseFrame::Failure(failure) => failure.operation,
@@ -115,6 +116,7 @@ pub(super) const fn operation_name(operation: WireOperation) -> &'static str {
         WireOperation::RenameAgentFile => "rename agent file",
         WireOperation::CacheSkillArchive => "cache skill archive",
         WireOperation::RuntimeStatus => "runtime status",
+        WireOperation::PreparedAgentStatus => "prepared agent status",
         WireOperation::ToolProxyStatus => "runtime tool endpoint status",
         WireOperation::Resources => "resources",
         #[allow(unreachable_patterns)]
