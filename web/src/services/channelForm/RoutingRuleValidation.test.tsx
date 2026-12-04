@@ -86,6 +86,29 @@ function mockSaveFetcher(channel: Channel) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Routing rule editor validation', () => {
+  it('keeps keyboard focus with the same routing rule across consecutive moves', async () => {
+    const channel = channelFixture({
+      rules: ['a', 'b', 'c'].map((id) => ({ id, when: {}, targets: ['default'] })),
+    });
+    render(<ChannelEditor channel={channel} onDone={vi.fn()} denied={vi.fn()} />);
+    const user = userEvent.setup();
+    const order = () =>
+      screen
+        .getAllByRole<HTMLInputElement>('textbox', { name: /^Rule \d+ ID$/ })
+        .map((input) => input.value);
+
+    screen.getByRole('button', { name: 'Move rule 3 up' }).focus();
+    await user.keyboard('{Enter}');
+    expect(order()).toEqual(['a', 'c', 'b']);
+    expect(screen.getByRole('button', { name: 'Move rule 2 up' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(order()).toEqual(['c', 'a', 'b']);
+    expect(screen.getByRole('button', { name: 'Move rule 1 up' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Rule 1 ID' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Add Rule 1 Source IDs' })).toHaveFocus();
+  });
+
   it('generates a valid <=32-char Rule ID, enforces RuleId grammar and uniqueness, and blocks invalid saves', async () => {
     const channel = channelFixture();
     const fetcher = mockSaveFetcher(channel);
