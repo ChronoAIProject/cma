@@ -1,16 +1,39 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { AGENT_DETAIL } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
 import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
 import type { ComponentProps } from 'react';
 
-vi.mock('../character/CharacterAvatar', () => ({
-  CharacterAvatar: ({ pose }: { pose: string }) => (
-    <span className="character-avatar" data-pose={pose} />
-  ),
-}));
 const preparing = { ...AGENT_DETAIL, status: 'starting' as const, readyAt: undefined };
+
+it.each([
+  [false, false, 'preparing', 96],
+  [true, false, 'idea', 48],
+  [false, true, 'failed', 48],
+  [true, true, 'failed', 48],
+] as const)(
+  'uses a still pixel poster with uncertain=%s and failed=%s',
+  (stale, failed, action, size) => {
+    const { container } = render(
+      <Panel
+        detail={{
+          ...preparing,
+          failure: failed ? { class: 'setup', detail: 'Failed' } : undefined,
+        }}
+        observation={{ sandbox: sandboxFixture(), stale }}
+      />,
+    );
+    const poster = container.querySelector('.agent-mascot__poster');
+    expect(poster).toHaveAttribute('src', expect.stringContaining(`/${action}/poster-`));
+    expect(poster).toHaveAttribute('width', String(size));
+    expect(container.querySelector('.agent-mascot__artwork')).toHaveAttribute(
+      'aria-hidden',
+      'true',
+    );
+    expect(container.querySelector('.agent-mascot__sprite')).toBeNull();
+  },
+);
 
 it('shows preparing until a real ready snapshot arrives, with recorded details collapsed', () => {
   const props = {

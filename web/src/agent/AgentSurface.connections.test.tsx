@@ -40,6 +40,7 @@ beforeEach(() => {
   vi.spyOn(window, 'open').mockReturnValue(null);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();
 });
@@ -285,16 +286,18 @@ it('checks each send in the background, holds duplicate submissions, and sends t
 
 it('opens connection recovery only for a missing connection and sends once after server verification', async () => {
   const test = await setup();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
   vi.mocked(connectionClient.check).mockResolvedValue(missing);
-  submit();
-  expect(await screen.findByRole('dialog', { name: 'Connect your accounts' })).toBeInTheDocument();
-  await screen.findByText('Connection needed');
+  await act(async () => submit());
+  expect(screen.getByRole('dialog', { name: 'Connect your accounts' })).toBeInTheDocument();
+  expect(screen.getByText('Connection needed')).toBeInTheDocument();
   expect(test.send).not.toHaveBeenCalled();
   expect(test.field).toHaveValue('');
   expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(window.open).not.toHaveBeenCalled();
   vi.mocked(connectionClient.check).mockResolvedValue(connected);
-  await waitFor(() => expect(test.send).toHaveBeenCalledOnce(), { timeout: 3000 });
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(test.send).toHaveBeenCalledOnce();
   expect(test.send).toHaveBeenCalledWith(
     'Keep this message',
     expect.any(Function),

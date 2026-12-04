@@ -100,12 +100,13 @@ function PreparationHost(
     !started &&
     (intent !== undefined || detail.status === 'starting' || first?.purpose === 'task');
   const [wasPreparing, setWasPreparing] = useState(false);
+  const loading = controller.state.status === 'loading' || controller.state.status === 'idle';
   const checkingPreparation =
-    wasPreparing &&
-    (props.accessUncertain ||
-      controller.state.status === 'loading' ||
-      controller.state.status === 'idle');
-  if (!checkingPreparation && wasPreparing !== preparing) setWasPreparing(preparing);
+    !started &&
+    (wasPreparing || hasRequest || detail?.status === 'starting') &&
+    (loading || (!authorized && detail !== undefined));
+  const holdPreparation = preparing || checkingPreparation;
+  if (wasPreparing !== holdPreparation) setWasPreparing(holdPreparation);
   const preparationRef = usePreparationTimestampFocus(preparing, checkingPreparation);
   const preparationTitle = detail === undefined ? undefined : agentDisplayTitle(detail);
   useDocumentTitle(preparing ? preparationTitle : undefined, preparing ? 'task' : 'inherit');

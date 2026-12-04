@@ -2,7 +2,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { useFocusOnMount } from '../ui/focus/useFocusOnMount';
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
-import { CharacterAvatar } from '../character/CharacterAvatar';
+import { AgentMascot } from '../brand/AgentMascot';
 import { SidebarContext } from '../shell/sidebarContext';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -55,7 +55,7 @@ export function RetainedAgentHost({
             onClick={sidebar.toggle}
           />
         ) : null}
-        <CharacterAvatar pose="paused" still size={32} />
+        <AgentMascot visual={{ action: 'rest', label: 'Retired' }} size={32} decorative />
         <PageHeader title={title} headingRef={heading} wrapIdentity />
       </div>
       <div className="retained-agent__notice">

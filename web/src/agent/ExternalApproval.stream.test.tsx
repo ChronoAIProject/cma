@@ -60,7 +60,7 @@ it.each(['turn_failed', 'turn_completed', 'turn_interrupted'] as const)(
     expect(screen.getByText('Partial answer')).toBeVisible();
     expect(screen.queryByRole('link', { name: 'Review and approve' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Waiting for your approval' })).toBeNull();
-    expect(view.container.querySelector('.approval .character-avatar')).toBeNull();
+    expect(view.container.querySelector('.approval .agent-mascot')).toBeNull();
     expect(view.container.querySelector('.thinking')).toBeNull();
   },
 );
