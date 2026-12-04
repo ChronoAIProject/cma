@@ -1,9 +1,11 @@
 import manifest from 'virtual:cma-web-build-evidence';
 import { Table } from '../ui/Table';
-import type { BuildIdentity } from '../../build/identity';
 
 export interface WebBuildManifest {
-  readonly identity: BuildIdentity;
+  readonly identity: {
+    readonly version: string;
+    readonly revision: string;
+  };
   readonly registryVersion: number;
   readonly promotionEligible: boolean;
   readonly settings: readonly {
