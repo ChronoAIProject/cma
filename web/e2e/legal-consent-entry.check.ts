@@ -127,9 +127,9 @@ async function verifyConsentEntries(
     return route.fulfill({ json: acceptance });
   });
 
-  const terms = page.getByRole('main').getByRole('link', { name: 'Terms of Service', exact: true });
-  const privacy = page.getByRole('main').getByRole('link', { name: 'Privacy Notice', exact: true });
-  const readEntry = async (start: Locator) => {
+  const readEntry = async (start: Locator, content: Locator) => {
+    const terms = content.getByRole('link', { name: 'Terms of Service', exact: true });
+    const privacy = content.getByRole('link', { name: 'Privacy Notice', exact: true });
     await expect(terms).toHaveAttribute('href', previous.terms_url);
     await expect(privacy).toHaveAttribute('href', previous.privacy_url);
     await start.focus();
@@ -141,15 +141,17 @@ async function verifyConsentEntries(
   await test.step('Read both documents from home and registration with the keyboard', async () => {
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Get Started' })).toBeVisible();
-    await readEntry(page.getByRole('link', { name: 'See how it works' }));
+    await readEntry(page.getByRole('link', { name: 'See how it works' }), page.getByRole('main'));
     await page.goto('/t/public_contract');
     const register = page.getByRole('button', { name: 'Create account', exact: true });
     await expect(register).toBeVisible();
-    await readEntry(register);
+    await readEntry(register, page.locator('body'));
     expect(submitted).toEqual([]);
   });
 
   const review = page.getByRole('dialog', { name: 'Review the terms' });
+  const terms = review.getByRole('link', { name: 'Terms of Service', exact: true });
+  const privacy = review.getByRole('link', { name: 'Privacy Notice', exact: true });
   const usage = page.getByRole('dialog', { name: 'Your usage' });
   const accept = review.getByRole('button', { name: 'Accept and continue' });
   await test.step('Recover a failed acceptance and explicitly confirm the current version', async () => {
@@ -254,7 +256,12 @@ async function verifyConsentEntries(
     await page.keyboard.press('Tab');
     await expect(page.getByRole('button', { name: 'Back to CMA' })).toBeFocused();
     await page.keyboard.press('Tab');
-    await readDocument(page, privacy, current.privacy_url, 'Privacy Notice');
+    await readDocument(
+      page,
+      page.getByRole('link', { name: 'Privacy Notice', exact: true }),
+      current.privacy_url,
+      'Privacy Notice',
+    );
     await page.keyboard.press('Shift+Tab');
     await expect(page.getByRole('button', { name: 'Back to CMA' })).toBeFocused();
     await page.keyboard.press('Enter');
