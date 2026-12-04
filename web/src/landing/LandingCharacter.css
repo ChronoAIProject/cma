@@ -36,6 +36,7 @@
 }
 .landing__character-canvas,
 .landing__character-fallback {
+  image-rendering: pixelated;
   position: absolute;
   inset: 0;
   display: block;

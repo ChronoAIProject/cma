@@ -1,5 +1,24 @@
 import type { LegalTerms } from './types';
 
+export function LegalDocumentLink({
+  kind,
+  terms,
+}: {
+  readonly kind: 'terms' | 'privacy';
+  readonly terms: LegalTerms;
+}) {
+  const agreement = kind === 'terms';
+  return (
+    <a
+      href={agreement ? terms.termsUrl : terms.privacyUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {agreement ? 'Terms of Service' : 'Privacy Notice'}
+    </a>
+  );
+}
+
 /** The sentence that accompanies every way into an account when terms are published. */
 export function LegalNotice({
   terms,
@@ -10,15 +29,8 @@ export function LegalNotice({
 }) {
   return (
     <p className={className}>
-      By continuing, you agree to the{' '}
-      <a href={terms.termsUrl} target="_blank" rel="noopener noreferrer">
-        Terms of Service
-      </a>{' '}
-      and acknowledge the{' '}
-      <a href={terms.privacyUrl} target="_blank" rel="noopener noreferrer">
-        Privacy Notice
-      </a>
-      .
+      By continuing, you agree to the <LegalDocumentLink kind="terms" terms={terms} /> and
+      acknowledge the <LegalDocumentLink kind="privacy" terms={terms} />.
     </p>
   );
 }

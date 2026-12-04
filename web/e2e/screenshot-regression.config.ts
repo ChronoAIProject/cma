@@ -34,6 +34,7 @@ export default defineConfig({
   use: {
     baseURL: origin,
     browserName: 'chromium',
+    headless: true,
     launchOptions: { executablePath: process.env.CMA_E2E_BROWSER_PATH },
     deviceScaleFactor: 1,
     locale: 'en-US',

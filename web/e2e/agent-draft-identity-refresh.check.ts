@@ -112,7 +112,7 @@ for (const [name, response] of Object.entries(faults)) {
       );
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       if (name === 'unauthorized') {
-        await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
         await expect(composer(page)).toHaveCount(0);
       } else {
         const detail =
@@ -202,7 +202,7 @@ for (const exit of ['explicit sign-out', 'session expiry'] as const) {
         signedOut = true;
         await page.evaluate(() => window.dispatchEvent(new Event('online')));
       }
-      await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
       expect(signedOut).toBe(true);
       await expect(composer(page)).toHaveCount(0);
       expect(await savedDraft(page)).toBe(exit === 'explicit sign-out' ? null : stored);
@@ -326,7 +326,9 @@ for (const theme of ['light', 'dark']) {
           });
           await signOut();
           await expect(page).toHaveURL(new URL('/', baseURL!).href);
-          await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+          await expect(
+            page.getByRole('button', { name: 'Get Started', exact: true }),
+          ).toBeVisible();
           expect(await savedDraft(page)).toBeNull();
           signedOut = false;
           await page.goto(agentPath);

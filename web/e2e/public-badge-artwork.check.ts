@@ -1,12 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
-const mark = readFileSync(
-  new URL('../src/assets/brand/pixel/mark-light.svg', import.meta.url),
-  'utf8',
-);
-const silhouette = mark.match(/<path[^>]+d="([^"]+)"/)?.[1];
-if (!silhouette) throw new Error('The refreshed brand asset has no silhouette.');
+// Pin the public badge silhouette independently of the bundled Web artwork.
+const silhouette = 'M9 4h14v3h4v4h3v14h-3v3h-6v-3h-2v3h-6v-3h-2v3H5v-3H2V11h3V7h4z';
 
 const badges = [
   { name: 'CMA', width: '76', fixture: (theme: string) => `cma-${theme}-generic.svg` },

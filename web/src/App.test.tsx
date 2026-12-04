@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { AuthContextProvider } from './auth/context';
@@ -81,19 +81,10 @@ describe('the retained application shell', () => {
       </AuthContextProvider>,
     );
     expect(await screen.findByRole('button', { name: 'Get Started' })).toBeEnabled();
-    expect(screen.getByRole('heading', { name: 'ChronoAI Managed Agent' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Show navigation' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('separator', { name: 'Resize navigation' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Cloud Agents' })).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Application navigation' })).toBeNull();
     expect(screen.getByRole('link', { name: 'CMA home' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^Service: / }));
-    const services = screen.getByRole('menu', { name: 'CMA services' });
-    for (const name of ['Agent Manager', 'Event Gateway']) {
-      expect(within(services).getByRole('menuitemradio', { name })).toHaveAttribute('href');
-    }
-    expect(
-      within(services).queryByRole('menuitemradio', { name: /^Image Manager/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Skip to main content' })).toBeInTheDocument();
   });
 
   it('continues a shared Agent link after sign-in without sending its bearer fragment to OAuth', async () => {
@@ -108,7 +99,7 @@ describe('the retained application shell', () => {
         <App />
       </AuthContextProvider>,
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Get Started' }));
     await waitFor(() =>
       expect(signIn).toHaveBeenCalledWith('/agent-manager/share/share-one', undefined),
     );
@@ -140,7 +131,7 @@ describe('the retained application shell', () => {
     ).toBeInTheDocument();
     current.mockResolvedValue({ status: 'anonymous' });
     fireEvent.click(screen.getByRole('button', { name: 'Retry now' }));
-    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Get Started' })).toBeInTheDocument();
     expect(current).toHaveBeenCalledTimes(2);
   });
 });

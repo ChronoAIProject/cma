@@ -14,7 +14,6 @@ export function PortalFrame({
   navigation,
   createAction,
   children,
-  landing = false,
   fullWidth = false,
   sidebarCollapsed,
   onSidebarCollapsedChange,
@@ -24,20 +23,19 @@ export function PortalFrame({
   readonly navigation?: ReactNode;
   readonly createAction?: SidebarNewAgent;
   readonly children: ReactNode;
-  readonly landing?: boolean;
   readonly fullWidth?: boolean;
   readonly sidebarCollapsed: boolean;
   readonly onSidebarCollapsedChange: (collapsed: boolean) => void;
 }) {
   const { state, signOut, signIn } = useAuth();
-  const navigationLocked = landing || route.kind === 'home';
+  const navigationLocked = route.kind === 'home';
   const gateway = serviceFor(route) === 'event_gateway';
   const mainId = useId();
   const Content = gateway ? 'main' : 'div';
   return (
     <AppFrame
       phoneTitle={
-        landing || route.kind === 'home'
+        route.kind === 'home'
           ? 'ChronoAI Managed Agent'
           : gateway
             ? 'Event Gateway'
@@ -88,7 +86,7 @@ export function PortalFrame({
         <Content
           id={gateway ? mainId : undefined}
           tabIndex={gateway ? -1 : undefined}
-          className={landing || route.kind === 'home' ? 'portal-home' : 'service-page'}
+          className={route.kind === 'home' ? 'portal-home' : 'service-page'}
           data-layout={fullWidth ? 'workspace' : undefined}
         >
           <RouteBoundary route={route}>{children}</RouteBoundary>

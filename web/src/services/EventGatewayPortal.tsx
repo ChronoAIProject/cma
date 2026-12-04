@@ -6,6 +6,7 @@ import { useAuth } from '../auth/context';
 import { IdentityError } from '../auth/IdentityNotice';
 import { ShellLoading } from '../ui/Skeleton';
 import { SignInLanding } from '../landing/SignInLanding';
+import { RouteBoundary } from '../routing/RouteBoundary';
 import { ReferenceProvider } from '../profiles/ReferenceLink';
 import { isBotRoute, routePath, type AppRoute, type BotRoute } from '../routing/routes';
 import { PortalFrame } from '../shell/PortalFrame';
@@ -92,20 +93,20 @@ export function EventGatewayPortal({
       {content}
     </PortalFrame>
   );
-  if (explicitlySignedOut) {
+  if (explicitlySignedOut || state.status === 'anonymous') {
     return (
       <ServiceBody visible={visible}>
-        {frame(
-          state.status === 'error' ? (
+        <RouteBoundary route={route} observeArrival={visible}>
+          {state.status === 'error' ? (
             <IdentityError state={state} />
           ) : (
             <SignInLanding
-              as="div"
+              destination={consumers ? 'Consumers' : 'Event Gateway'}
               legalTerms={state.status === 'anonymous' ? state.legalTerms : undefined}
-              onSignIn={(returnTo) => signIn(returnTo ?? routePath(route))}
+              onSignIn={() => signIn(routePath(route))}
             />
-          ),
-        )}
+          )}
+        </RouteBoundary>
       </ServiceBody>
     );
   }
@@ -115,13 +116,7 @@ export function EventGatewayPortal({
         <ServiceBody visible={visible && !consumers}>
           <ServicePage
             service="event-gateway"
-            viewer={
-              state.status === 'authenticated'
-                ? `user:${state.user.id}`
-                : state.status === 'anonymous'
-                  ? 'anonymous'
-                  : undefined
-            }
+            viewer={state.status === 'authenticated' ? `user:${state.user.id}` : undefined}
             authority={
               state.status === 'authenticated'
                 ? JSON.stringify([...state.user.capabilities].sort())
@@ -191,17 +186,10 @@ function Consumers({
   readonly route: BotRoute;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const { state, signIn } = useAuth();
+  const { state } = useAuth();
   if (state.status === 'checking') return <ShellLoading label="Signing you in" />;
   if (state.status === 'error') return <p role="alert">{state.message}</p>;
-  if (state.status === 'anonymous')
-    return (
-      <SignInLanding
-        as="div"
-        legalTerms={state.legalTerms}
-        onSignIn={(returnTo) => signIn(returnTo ?? routePath(route))}
-      />
-    );
+  if (state.status === 'anonymous') return null;
   return (
     <ReferenceProvider key={state.user.id} onNavigate={onNavigate}>
       <BotManagement user={state.user} route={route} onNavigate={onNavigate} />

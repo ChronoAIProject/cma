@@ -88,7 +88,13 @@ export function Sidebar({
             else onNavigate?.({ kind: 'home' });
           }}
         >
-          <img className="sidebar__mark" src={mark} alt="" width={32} height={32} />
+          <img
+            className="sidebar__mark"
+            src={mark}
+            alt=""
+            width={pixelBrand.mark.width}
+            height={pixelBrand.mark.height}
+          />
         </a>
         <ServiceMenu route={route} collapsed={collapsed} onNavigate={onNavigate ?? (() => {})} />
         {onToggleCollapsed === undefined ? null : (

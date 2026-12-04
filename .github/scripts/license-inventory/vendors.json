@@ -126,6 +126,18 @@
     ]
   },
   {
+    "name": "Jersey25-font",
+    "version": "4",
+    "origin": "https://fonts.gstatic.com/s/jersey25/v4/ll8-K2eeXj2tAs6F9BX4IIoNvAwShQ.woff2",
+    "license": "OFL-1.1",
+    "files": [
+      "web/src/assets/fonts/Jersey25-Regular.woff2"
+    ],
+    "evidence": [
+      "web/src/assets/fonts/OFL-Jersey25.txt"
+    ]
+  },
+  {
     "name": "JetBrainsMono-font",
     "version": "UNRESOLVED",
     "license": "OFL-1.1",

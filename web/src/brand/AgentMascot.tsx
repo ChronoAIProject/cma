@@ -4,7 +4,19 @@ import type { AgentVisual } from './agentVisual';
 import { useMascotFrame, type MascotPlayback } from './useMascotFrame';
 import './agent-mascot.css';
 
-export type AgentMascotSize = 16 | 32 | 48 | 96;
+export type AgentMascotSize = 16 | 32 | 48 | 96 | 128 | 192;
+
+interface MascotArtwork {
+  readonly frameDurationsMs: readonly number[];
+  readonly phaseMs: number;
+  readonly light: MascotImages;
+  readonly dark: MascotImages;
+}
+
+interface MascotImages {
+  readonly sprite: string;
+  readonly poster: string;
+}
 
 interface AgentMascotProps {
   readonly visual: Pick<AgentVisual, 'action' | 'label'>;
@@ -12,6 +24,7 @@ interface AgentMascotProps {
   readonly ref?: Ref<HTMLSpanElement>;
   readonly playback?: MascotPlayback;
   readonly decorative?: boolean;
+  readonly artwork?: MascotArtwork;
 }
 
 function resolvedTheme() {
@@ -75,14 +88,30 @@ function Sprite({
   );
 }
 
-export function AgentMascot({ visual, size, ref, playback, decorative }: AgentMascotProps) {
+export function AgentMascot({
+  visual,
+  size,
+  ref,
+  playback,
+  decorative,
+  artwork,
+}: AgentMascotProps) {
   const theme = useBrandTheme();
   const slot = useRef<HTMLSpanElement>(null);
   useImperativeHandle(ref, () => slot.current!, []);
   const motion = agentMascotAssets[visual.action];
-  const { posters, sprite } = motion[theme];
-  const frame = useMascotFrame(slot, visual.action, motion.frameDurationsMs, playback);
-  const poster = posters[size === 96 ? 48 : size];
+  const images = artwork?.[theme] ?? {
+    sprite: motion[theme].sprite,
+    poster: motion[theme].posters[size === 16 || size === 32 ? size : 48],
+  };
+  const frameDurations = artwork?.frameDurationsMs ?? motion.frameDurationsMs;
+  const frame = useMascotFrame(
+    slot,
+    artwork ? 'decorative' : visual.action,
+    frameDurations,
+    playback,
+    artwork?.phaseMs,
+  );
   const slotSize = size === 16 ? 24 : size;
 
   return (
@@ -94,15 +123,15 @@ export function AgentMascot({ visual, size, ref, playback, decorative }: AgentMa
         aria-hidden="true"
       >
         {frame === undefined ? (
-          <Poster key={poster} src={poster} size={size} />
+          <Poster key={images.poster} src={images.poster} size={size} />
         ) : (
           <Sprite
-            key={sprite}
-            src={sprite}
-            poster={poster}
+            key={images.sprite}
+            src={images.sprite}
+            poster={images.poster}
             size={size}
             frame={frame}
-            frames={motion.frameDurationsMs.length}
+            frames={frameDurations.length}
           />
         )}
       </span>

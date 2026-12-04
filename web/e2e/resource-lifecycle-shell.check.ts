@@ -19,7 +19,7 @@ for (const width of [1440, 390]) {
       return route.fulfill({ contentType: 'text/html', body: '<h1>Identity sign-in</h1>' });
     });
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'ChronoAI Managed Agent' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Cloud Agents' })).toBeVisible();
     const cta = page.getByRole('main').getByRole('button', { name: 'Get Started', exact: true });
     await expect(cta).toBeEnabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -54,10 +54,10 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('heading', { name: 'Identity sign-in' })).toBeVisible();
     expect(targets).toEqual(['/agent-manager', '/agent-manager', '/agent-manager']);
 
-    await page.goto('/');
-    const service = page.getByRole('button', { name: 'Open Event Gateway', exact: true });
-    await service.focus();
-    await page.keyboard.press('Enter');
+    await page.goto('/event-gateway');
+    const service = page.getByRole('button', { name: 'Get Started', exact: true });
+    await expect(service).toBeVisible();
+    await service.press('Enter');
     await expect(page.getByRole('heading', { name: 'Identity sign-in' })).toBeVisible();
     expect(targets).toEqual([
       '/agent-manager',

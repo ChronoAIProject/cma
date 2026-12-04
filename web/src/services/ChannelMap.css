@@ -121,6 +121,7 @@
 }
 .channel-map__icon svg,
 .channel-map__icon img {
+  image-rendering: pixelated;
   width: 20px;
   height: 20px;
 }

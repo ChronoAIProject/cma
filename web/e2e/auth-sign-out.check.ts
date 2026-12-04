@@ -181,18 +181,18 @@ test('LOCAL sign-out hides protected views in sibling tabs and fences late ident
     await expect(protectedViews[3]!).toHaveCount(0);
     finishIdentity();
     await lateIdentity;
-    await expect(agent.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(agent.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
     await expect(composer).toHaveCount(0);
     await expect(history).toHaveCount(0);
     await expect(agent.getByRole('button', { name: 'Send message', exact: true })).toHaveCount(0);
 
     await usage.reload();
-    await expect(usage.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(usage.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
     await agent.goto('/agent-manager');
     await agent.goBack();
-    await expect(agent.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(agent.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
     await agent.goForward();
-    await expect(agent.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(agent.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
     await expect(composer).toHaveCount(0);
     const marker = await agent.evaluate(() => localStorage.getItem('cma.auth.sign-out'));
     expect(marker).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);

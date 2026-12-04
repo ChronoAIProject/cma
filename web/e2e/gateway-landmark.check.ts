@@ -192,7 +192,7 @@ test('LOCAL signed-out Consumer landing uses a single main landmark', async ({ p
   );
   await page.goto('/bots');
   const main = page.getByRole('main');
-  await expect(main.getByRole('heading', { name: 'ChronoAI Managed Agent' })).toBeVisible();
+  await expect(main.getByRole('heading', { name: 'Cloud Agents' })).toBeVisible();
   await expect(main).toHaveCount(1);
 });
 

@@ -29,6 +29,7 @@ const TOKEN_SHEETS = [
   'tokens.css',
   'design-platform.css',
   'effects-typography.css',
+  'landing-palette.css',
   'scrollbar.css',
   'shiki.css',
 ].map((name) => join(SRC, 'styles', name));

@@ -1,0 +1,43 @@
+body {
+  --ds-landing-bg: #f8f9f4;
+  --ds-landing-panel: #ffffff;
+  --ds-landing-quiet: #eef3ea;
+  --ds-landing-line: #d8e1d4;
+  --ds-landing-ink: #172318;
+  --ds-landing-muted: #536054;
+  --ds-landing-dot: #cbd9c6;
+  --ds-landing-hero: #086343;
+  --ds-landing-hero-edge: #0a2419;
+  --ds-landing-shade: #064d34;
+  --ds-landing-edge: #172318;
+  --ds-landing-drop: #172318;
+  --ds-landing-pip-edge: #b9c8b4;
+  --ds-landing-hero-ink: #ffffff;
+  --ds-landing-checker: rgb(255 255 255 / 7%);
+  --ds-landing-corner: rgb(255 255 255 / 28%);
+  --ds-landing-hero-outline: rgb(255 255 255 / 55%);
+  --ds-landing-hero-muted: rgb(255 255 255 / 92%);
+  --ds-landing-lime: #c8f34c;
+  --ds-landing-lime-ink: #142912;
+  --ds-landing-title-shadow: #05301f;
+  --ds-landing-hero-shadow: 6px 6px 0 var(--ds-landing-drop);
+  --ds-landing-card-shadow: 4px 4px 0 var(--ds-landing-drop);
+  --ds-landing-start-shadow: 0 6px 0 var(--ds-landing-lime-ink);
+  --ds-landing-start-hover-shadow: 0 4px 0 var(--ds-landing-lime-ink);
+}
+
+body[data-ds-dark-theme] {
+  --ds-landing-bg: #111612;
+  --ds-landing-panel: #172019;
+  --ds-landing-quiet: #1d2820;
+  --ds-landing-line: #344339;
+  --ds-landing-ink: #f0f4eb;
+  --ds-landing-muted: #b3c1b2;
+  --ds-landing-dot: #2f3d33;
+  --ds-landing-hero: #104a34;
+  --ds-landing-hero-edge: #2f6a50;
+  --ds-landing-shade: #0a3525;
+  --ds-landing-edge: #4c5f52;
+  --ds-landing-drop: #26352b;
+  --ds-landing-pip-edge: var(--ds-landing-edge);
+}
