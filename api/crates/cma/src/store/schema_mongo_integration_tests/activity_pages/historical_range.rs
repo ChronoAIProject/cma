@@ -145,9 +145,7 @@ type Commands = Arc<Mutex<Vec<Document>>>;
 async fn monitored_client() -> (Client, Commands) {
     let commands = Arc::new(Mutex::new(Vec::new()));
     let seen = commands.clone();
-    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
-        .await
-        .unwrap();
+    let mut options = ClientOptions::parse(test_mongo_uri()).await.unwrap();
     options.command_event_handler = Some(EventHandler::callback(move |event| {
         if let CommandEvent::Started(event) = event {
             if event.command_name == "find" && event.command.get_str("find").ok() == Some(ACTIVITY)
