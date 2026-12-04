@@ -37,6 +37,10 @@ export function PrivacyExportDialog({
   const downloading = download.isPending;
   const loading = inventory.loading;
   const { items, next } = inventory;
+  const titleCounts = new Map<string, number>();
+  for (const { title } of items) {
+    if (title !== null) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+  }
   const error =
     inventory.error === null
       ? downloadFailure
@@ -92,11 +96,16 @@ export function PrivacyExportDialog({
               ref={agentSelect}
               value={selected}
               disabled={downloading}
-              onChange={(event) => setPicked(event.target.value)}
+              onChange={(event) => {
+                setPicked(event.target.value);
+                setDownloadFailure(undefined);
+              }}
             >
               {items.map(({ id, title }) => (
                 <option key={id} value={id}>
-                  {title ?? id}
+                  {title !== null && (titleCounts.get(title) ?? 0) > 1
+                    ? `${title} (${id})`
+                    : (title ?? id)}
                 </option>
               ))}
             </select>
