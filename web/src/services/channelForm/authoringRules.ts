@@ -127,7 +127,7 @@ export function customGroupingApplies(discovery: RelayDiscovery, sources: unknow
   return hasCustom(types) && hasChat(types) && extendedWrites(discovery);
 }
 
-/** Choose a valid grouping for a new channel after its producers change. */
+/** Choose an enabled, valid grouping after producers or the main grouping change. */
 export function fitPartition(discovery: RelayDiscovery, draft: Fields): Fields {
   const partition = object(draft.partition);
   const available = (candidate: Fields) =>
