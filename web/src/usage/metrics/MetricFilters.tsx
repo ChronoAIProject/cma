@@ -1,3 +1,4 @@
+import { Form } from '../../ui/Form';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useId, type ReactNode } from 'react';
 import type { UsageMetricReport } from '@cma/client';
@@ -28,12 +29,23 @@ export function MetricFilters({
   readonly sandboxReport?: UsageMetricReport;
   readonly selectionUnavailable?: boolean;
 }) {
-  const { draft, error, errorId, fromInput, toInput, changed, update, resolveDraft, validate } =
-    useMetricFilterDraft(selection, admin);
+  const {
+    draft,
+    invalidSubmit,
+    error,
+    errorId,
+    fromInput,
+    toInput,
+    changed,
+    update,
+    resolveDraft,
+    validate,
+  } = useMetricFilterDraft(selection, admin);
   const searchId = useId();
   const searchHintId = `${searchId}-hint`;
   return (
-    <form
+    <Form
+      invalidSubmit={invalidSubmit}
       className="usage-metric-filters"
       data-range={draft.range}
       data-admin={admin}
@@ -159,10 +171,10 @@ export function MetricFilters({
         </AsyncStatus>
       )}
       {error && (
-        <p className="usage-filter-range-error" id={errorId} role="alert">
+        <AsyncStatus as="p" live="assertive" className="usage-filter-range-error" id={errorId}>
           {error}
-        </p>
+        </AsyncStatus>
       )}
-    </form>
+    </Form>
   );
 }

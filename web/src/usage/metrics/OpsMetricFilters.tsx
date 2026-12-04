@@ -1,3 +1,4 @@
+import { Form } from '../../ui/Form';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useMetricFilterDraft } from './useMetricFilterDraft';
 import { CustomRangeFields } from './CustomRangeFields';
@@ -25,6 +26,7 @@ export function OpsMetricFilters({
 }) {
   const {
     draft,
+    invalidSubmit,
     error,
     errorId,
     fromInput,
@@ -37,7 +39,8 @@ export function OpsMetricFilters({
   } = useMetricFilterDraft(selection, true);
   const update = (next: Partial<Selection>) => updateDraft((current) => ({ ...current, ...next }));
   return (
-    <form
+    <Form
+      invalidSubmit={invalidSubmit}
       className="usage-metric-filters"
       data-range={draft.range}
       data-admin="true"
@@ -138,10 +141,10 @@ export function OpsMetricFilters({
         </AsyncStatus>
       )}
       {error && (
-        <p className="usage-filter-range-error" id={errorId} role="alert">
+        <AsyncStatus as="p" live="assertive" className="usage-filter-range-error" id={errorId}>
           {error}
-        </p>
+        </AsyncStatus>
       )}
-    </form>
+    </Form>
   );
 }

@@ -1,5 +1,4 @@
-import { focusTarget } from '../../ui/focus';
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { metricQuery, type Selection } from './model';
 import { invalidLocalBoundary, syncedRangeValue } from './CustomRangeFields';
 
@@ -57,10 +56,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
   const fromInput = useRef<HTMLInputElement>(null);
   const toInput = useRef<HTMLInputElement>(null);
   const errorId = useId();
-  useLayoutEffect(() => {
-    // Attach the description before moving focus so assistive technology can read it.
-    if (error) focusTarget(error.field === 'to' ? toInput.current : fromInput.current);
-  }, [error]);
+  const [invalidSubmit, setInvalidSubmit] = useState(0);
 
   const changed = selectionFields.some((field) => draft[field] !== selection[field]);
 
@@ -125,6 +121,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
           error: field ? { field } : message ? { message } : undefined,
         };
       });
+      if (field || message) setInvalidSubmit((attempt) => attempt + 1);
       return !field && !message;
     },
     [admin, selection],
@@ -136,6 +133,7 @@ export function useMetricFilterDraft(selection: Selection, admin: boolean) {
 
   return {
     draft,
+    invalidSubmit,
     error: error?.message,
     errorId: error?.message ? errorId : undefined,
     fromInput,

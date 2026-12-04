@@ -404,12 +404,5 @@
     "anchor": "focusTarget ( event . currentTarget . querySelector ( 'button' ) , { preventScroll : true } )",
     "owner": "caller",
     "reason": "The selector returns focus to its own button after changing the report selection."
-  },
-  {
-    "path": "usage/metrics/useMetricFilterDraft.ts",
-    "metric": "focus",
-    "anchor": "focusTarget ( fromInput . current )",
-    "owner": "caller",
-    "reason": "Filter validation selects the start date input on error."
   }
 ]

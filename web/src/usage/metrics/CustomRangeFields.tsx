@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, type RefObject } from 'react';
+import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Input } from '../../ui/Input';
 import type { Selection } from './model';
 import type { DraftUpdater } from './useMetricFilterDraft';
@@ -139,9 +140,14 @@ export function CustomRangeFields({
           }}
         />
         {fromError && (
-          <span className="usage-filter-range-error" role="alert" id={fromError}>
+          <AsyncStatus
+            as="span"
+            live="assertive"
+            className="usage-filter-range-error"
+            id={fromError}
+          >
             {boundaryError}
-          </span>
+          </AsyncStatus>
         )}
       </label>
       <label className="usage-filter-field">
@@ -163,9 +169,9 @@ export function CustomRangeFields({
           }}
         />
         {toError && (
-          <span className="usage-filter-range-error" role="alert" id={toError}>
+          <AsyncStatus as="span" live="assertive" className="usage-filter-range-error" id={toError}>
             {boundaryError}
-          </span>
+          </AsyncStatus>
         )}
       </label>
     </>
