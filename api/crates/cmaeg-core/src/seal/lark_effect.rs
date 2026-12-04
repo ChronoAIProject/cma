@@ -4,11 +4,11 @@ use crate::{
     ValidationError,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 pub const LARK_EFFECT_TTL: i64 = 86_400;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LarkEffectAuthority {
     pub platform: Platform,

@@ -3,7 +3,6 @@
 use std::{fmt, str::FromStr};
 
 use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
-use utoipa::ToSchema;
 
 use crate::{
     channel::{validate_https_url, Platform, Secret},
@@ -13,7 +12,8 @@ use crate::{
     ValidationError,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EventRefPayload {
     /// Authenticated native Telegram admission evidence; absent before the reader rollout.
@@ -39,7 +39,8 @@ pub struct EventRefPayload {
     pub lineage: Option<Lineage>,
 }
 
-#[derive(Clone, PartialEq, Eq, ToSchema)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum ReplyAddress {
     NativeLark(crate::channel::NativeLarkReply),
     WhatsappGroup(crate::channel::whatsapp::WhatsappGroupReply),
@@ -154,8 +155,9 @@ impl fmt::Debug for ReplyAddress {
 
 mod wire;
 
-#[derive(Clone, PartialEq, Eq, ToSchema)]
-#[schema(value_type = String)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", schema(value_type = String))]
 pub struct EventRef(String);
 
 impl fmt::Debug for EventRef {

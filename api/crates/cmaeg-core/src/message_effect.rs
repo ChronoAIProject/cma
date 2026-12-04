@@ -2,20 +2,21 @@
 //! Lark/Feishu use the emoji field for their platform emoji_type names.
 use crate::ValidationError;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TelegramReaction {
     Emoji { emoji: String },
     CustomEmoji { custom_emoji_id: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MessageReactionRequest {
     /// Empty clears the bot's reaction; the gateway supports at most one.
-    #[schema(max_items = 1)]
+    #[cfg_attr(feature = "openapi", schema(max_items = 1))]
     pub reaction: Vec<TelegramReaction>,
     /// Telegram-only presentation hint; Discord and Lark/Feishu refuse true.
     #[serde(default)]

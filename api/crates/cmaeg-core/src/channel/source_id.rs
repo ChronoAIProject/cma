@@ -1,6 +1,5 @@
 //! Stable, derived names for a channel's source slots.
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use super::{Platform, Source};
 use crate::{activity::SourceKind, ValidationError};
@@ -28,9 +27,10 @@ const PLATFORMS: [Platform; 6] = [
 /// An id names a slot rather than a source instance. A channel holds at most
 /// one source per variant and relay platform, so the id is unique within it,
 /// and a relay that is detached and later re-attached gets the same id back.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(try_from = "String", into = "String")]
-#[schema(value_type = String)]
+#[cfg_attr(feature = "openapi", schema(value_type = String))]
 pub struct SourceId(String);
 
 impl SourceId {
