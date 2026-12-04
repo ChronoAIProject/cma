@@ -49,6 +49,9 @@
   padding: 0;
   margin: 0;
 }
+.agent-files__row-menu {
+  width: 100%;
+}
 .agent-files__row {
   display: flex;
   align-items: center;

@@ -69,6 +69,21 @@ it.each([true, false])(
   },
 );
 
+it('uses neutral status copy for a shared Agent with a future status', async () => {
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      if (new URL(String(input)).pathname !== '/api/v1/agents/provenance')
+        return Response.json({ code: 'temporarily_unavailable' }, { status: 503 });
+      return Response.json({ items: [{ ...task, status: 'future_agent_state' }] });
+    },
+  });
+  render(<SharedAgentNavigation client={client} onNavigate={vi.fn()} />);
+  const row = await screen.findByRole('treeitem', { name: /^Shared research/ });
+  expect(within(row).getByText('Status unavailable')).toBeVisible();
+  expect(row).not.toHaveAccessibleName(/future_agent_state/);
+});
+
 it('retains shared tasks on a transient refresh failure, disables stale navigation, and recovers on retry', async () => {
   let failing = false;
   const client = createClient({

@@ -73,6 +73,7 @@ export function statusTone(status: keyof typeof resourceStatusWords): StatusTone
 }
 
 export const statusLabel = resourceStatuses.label;
+export const statusLabelFromWire = resourceStatuses.fromWire;
 
 const events: Readonly<Record<string, string>> = {
   created: 'Sandbox created',

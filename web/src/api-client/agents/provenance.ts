@@ -1,6 +1,6 @@
 import { resourceActor } from '../resource-access.js';
 import { channelUsageSummary } from './channel-usage.js';
-import { agentStatus, agentTaskStatus } from '../instances/types.js';
+import { agentInventoryStatus, agentTaskStatus } from '../instances/types.js';
 import { enumeration, integer, nullable, object, optional, text, type Output } from '../schema.js';
 
 /** Immutable creation category; later Trigger or channel use does not relabel it. */
@@ -36,7 +36,7 @@ export const agentProvenanceInventoryItem = object({
   task_status: optional(agentTaskStatus),
   agent_id: text,
   title: optional(text),
-  status: agentStatus,
+  status: agentInventoryStatus,
   created_at: text,
   updated_at: text,
   creation_origin: agentCreationCategory,

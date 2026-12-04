@@ -135,3 +135,46 @@
     border-bottom: 1px solid var(--dsw-alias-border-l1);
   }
 }
+
+@media print {
+  html:has(.gateway-docs),
+  body:has(.gateway-docs),
+  #root:has(.gateway-docs),
+  .service-shell:has(.gateway-docs),
+  .service-shell__body:has(.gateway-docs) {
+    height: auto;
+    overflow: visible;
+  }
+  .gateway-docs {
+    padding: 0;
+    max-width: none;
+  }
+  .gateway-docs__layout {
+    display: block;
+  }
+  .gateway-docs nav {
+    display: none;
+  }
+  .gateway-docs article h2,
+  .gateway-docs article h3,
+  .gateway-docs article h4 {
+    break-after: avoid;
+  }
+  .gateway-docs__diagram {
+    padding: 0;
+    break-inside: avoid;
+  }
+  .gateway-docs__diagram img {
+    width: 100%;
+    height: auto;
+    max-height: 240mm;
+    object-fit: contain;
+  }
+  .gateway-docs__table,
+  .gateway-docs article pre {
+    overflow: visible;
+  }
+  .gateway-docs article pre {
+    white-space: pre-wrap;
+  }
+}

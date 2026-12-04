@@ -1,15 +1,180 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { render, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { fireEvent, render, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventGatewayDocs, GATEWAY_DOCUMENTS, gatewayDocLink } from './EventGatewayDocs';
 import { GATEWAY_DIAGRAM_SIZES } from './gatewayDiagramSizes';
 
 afterEach(() => vi.restoreAllMocks());
 
+describe('fragment navigation', () => {
+  const scrollIntoView = vi.fn();
+  const originalScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+  const originalUrl = window.location.href;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    scrollIntoView.mockReset();
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    window.history.replaceState(null, '', '/docs/event-gateway');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    window.history.replaceState(null, '', originalUrl);
+    if (originalScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', originalScroll);
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+
+  function navigate(hash: string, events: ('popstate' | 'hashchange')[]) {
+    window.history.replaceState(null, '', `/docs/event-gateway${hash}`);
+    for (const event of events) {
+      window.dispatchEvent(
+        event === 'popstate' ? new PopStateEvent(event) : new HashChangeEvent(event),
+      );
+    }
+  }
+
+  function expectScrollTo(id: string) {
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start' });
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(document.getElementById(id));
+  }
+
+  it.each(['#architecture', '#%61rchitecture'])('scrolls on mount with %s', (hash) => {
+    window.history.replaceState(null, '', `/docs/event-gateway${hash}`);
+    render(<EventGatewayDocs />);
+    expectScrollTo('architecture');
+  });
+
+  it.each([false, true])(
+    'restores Architecture on Forward (paired hashchange: %s)',
+    (pairedHashchange) => {
+      render(<EventGatewayDocs />);
+      const paged = 'integration-paged-activity-history';
+      for (const id of [paged, 'architecture']) {
+        navigate(`#${id}`, ['hashchange']);
+        vi.runAllTimers();
+        expectScrollTo(id);
+      }
+
+      navigate(`#${paged}`, ['popstate', 'hashchange']);
+      vi.runAllTimers();
+      expectScrollTo(paged);
+      scrollIntoView.mockClear();
+
+      navigate('#architecture', pairedHashchange ? ['popstate', 'hashchange'] : ['popstate']);
+      vi.runAllTimers();
+      expectScrollTo('architecture');
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('scrolls after history restores its saved position following popstate', () => {
+    render(<EventGatewayDocs />);
+    let visibleSection = 'integration-paged-activity-history';
+    scrollIntoView.mockImplementation(function (this: Element) {
+      visibleSection = this.id;
+    });
+    navigate('#architecture', ['popstate']);
+    // History traversal restores persisted scroll after dispatching popstate.
+    visibleSection = 'integration-paged-activity-history';
+    vi.runAllTimers();
+    expect(visibleSection).toBe('architecture');
+
+    visibleSection = 'manually-scrolled';
+    window.dispatchEvent(new Event('scroll'));
+    vi.runAllTimers();
+    expect(visibleSection).toBe('manually-scrolled');
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['', '#missing-section', '#%E0%A4%A'])('ignores an invalid target %j', (hash) => {
+    window.history.replaceState(null, '', `/docs/event-gateway${hash}`);
+    expect(() => render(<EventGatewayDocs />)).not.toThrow();
+    expect(() => {
+      navigate(hash, ['popstate', 'hashchange']);
+      vi.runAllTimers();
+    }).not.toThrow();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    navigate('#architecture', ['hashchange']);
+    vi.runAllTimers();
+    expectScrollTo('architecture');
+  });
+
+  it('never scrolls a matching ID outside the article', () => {
+    const outside = document.createElement('section');
+    outside.id = 'outside-docs';
+    document.body.append(outside);
+    try {
+      window.history.replaceState(null, '', '/docs/event-gateway#outside-docs');
+      render(<EventGatewayDocs />);
+      navigate('#outside-docs', ['popstate', 'hashchange']);
+      vi.runAllTimers();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('uses the latest fragment when navigation changes before the pending scroll', () => {
+    render(<EventGatewayDocs />);
+    navigate('#integration-paged-activity-history', ['popstate']);
+    navigate('#architecture', ['popstate', 'hashchange']);
+    vi.runAllTimers();
+    expectScrollTo('architecture');
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves bare-URL restoration alone and permits revisiting the same fragment', () => {
+    render(<EventGatewayDocs />);
+    navigate('#architecture', ['hashchange']);
+    navigate('', ['popstate', 'hashchange']);
+    vi.runAllTimers();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    for (let visit = 0; visit < 2; visit++) {
+      navigate('#architecture', ['hashchange']);
+      vi.runAllTimers();
+      expectScrollTo('architecture');
+    }
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows native anchor navigation when the current fragment is clicked again', () => {
+    window.history.replaceState(null, '', '/docs/event-gateway#architecture');
+    const { container } = render(<EventGatewayDocs />);
+    const link = container.querySelector('nav a[href="#architecture"]')!;
+    expect(fireEvent.click(link)).toBe(true);
+    expect(() => vi.runAllTimers()).not.toThrow();
+    expect(window.location.hash).toBe('#architecture');
+  });
+
+  it('removes both listeners and cancels pending scrolling on unmount', () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    const { unmount } = render(<EventGatewayDocs />);
+    const listeners = add.mock.calls.filter(([type]) => ['popstate', 'hashchange'].includes(type));
+    expect(listeners.map(([type]) => type).sort()).toEqual(['hashchange', 'popstate']);
+
+    navigate('#architecture', ['popstate']);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    for (const [type, listener] of listeners) {
+      expect(remove).toHaveBeenCalledWith(type, listener);
+    }
+    navigate('#integration-paged-activity-history', ['popstate', 'hashchange']);
+    vi.runAllTimers();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+});
+
 it('renders all three canonical documents with complete navigation and all reviewed diagrams', () => {
   const { container } = render(<EventGatewayDocs />);
+  expect(container.querySelector('.gateway-docs')).toHaveAttribute('data-print-document');
   const download = container.querySelector<HTMLAnchorElement>(
     'a[download="agent-event-gateway.md"]',
   )!;

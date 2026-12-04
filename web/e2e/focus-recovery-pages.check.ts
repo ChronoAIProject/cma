@@ -84,6 +84,43 @@ test('LOCAL Environments clear restores the status filter keyboard position', as
   );
 });
 
+test('LOCAL Agents inventory keeps valid rows alongside unfamiliar statuses', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalStartup();
+  await fixture.route(page, baseURL!);
+  const known = {
+    agent_id: 'agt_a',
+    title: 'Ready Agent',
+    status: 'ready',
+    created_at: localTime,
+    updated_at: localTime,
+    creation_origin: 'manual',
+  };
+  await page.route('**/api/v1/agents/provenance**', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          known,
+          { ...known, agent_id: 'agt_b', title: 'Other Agent', status: 'future_agent_state' },
+        ],
+      },
+    }),
+  );
+  await page.goto('/agents');
+  const inventory = page.getByRole('region', { name: 'Agents', exact: true });
+  const row = (name: string) =>
+    inventory.getByRole('listitem').filter({
+      has: page.getByRole('link', { name, exact: true }),
+    });
+  await expect(row('Ready Agent').getByText('Ready', { exact: true })).toBeVisible();
+  await expect(row('Other Agent').getByText('Unknown status')).toBeVisible();
+  await expect(inventory.getByRole('alert')).toHaveCount(0);
+  await expect(inventory).not.toContainText('future_agent_state');
+  expect(await inventory.ariaSnapshot()).not.toContain('future_agent_state');
+});
+
 test('LOCAL Agents inventory retry recovers to Refresh while reading', async ({
   page,
   baseURL,

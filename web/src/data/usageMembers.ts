@@ -1,4 +1,10 @@
-import { ProtocolError, type UsageMetricSort, type UsageReceiptQuery } from '@cma/client';
+import {
+  ProtocolError,
+  type UsageMetricReport,
+  type UsageMetricSeries,
+  type UsageMetricSort,
+  type UsageReceiptQuery,
+} from '@cma/client';
 import type { UsageClient } from '../usage/client';
 import type { Group, Metric, MetricsClient } from '../usage/metrics/model';
 import { useUsageRead } from './usage';
@@ -41,21 +47,24 @@ export function useUsageFilterOptions(
 
 export function useUsageCharts(
   api: MetricsClient,
-  reportId: string,
+  report: UsageMetricReport,
   group: Group,
   metric: Metric | undefined,
   active: boolean,
+  initialCharts?: readonly UsageMetricSeries[],
 ) {
-  return useUsageRead(
-    ['chart', reportId, group, metric],
+  return useUsageRead<readonly UsageMetricSeries[]>(
+    ['chart', JSON.stringify([report.scope, report.query]), group, metric, report.report_id],
     (signal) =>
       Promise.all(
         (metric ? [metric] : metrics).map((value) =>
-          api.series(reportId, { signal, metric: value, group_by: group, top: 10 }),
+          api.series(report.report_id, { signal, metric: value, group_by: group, top: 10 }),
         ),
       ),
     active,
     api,
+    'report-refresh',
+    initialCharts,
   );
 }
 

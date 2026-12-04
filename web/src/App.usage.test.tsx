@@ -63,7 +63,12 @@ it.each([false, true])(
     await waitFor(() =>
       expect(settings).toHaveAccessibleDescription(expect.stringContaining('120 input')),
     );
-    expect(settings).toHaveAttribute('title', expect.stringContaining('Context: 400 / 1,000'));
+    expect(settings).toHaveAccessibleDescription(expect.stringContaining('Context: 400 / 1,000'));
+    expect(settings).not.toHaveAttribute('title');
+    expect(settings).toHaveAttribute('aria-disabled', 'true');
+    act(() => settings.focus());
+    await actor.keyboard('{Enter}');
+    expect(settings).toHaveFocus();
     expect(screen.queryByRole('button', { name: 'Context usage' })).not.toBeInTheDocument();
     fireEvent.change(editor, { target: { value: 'Preserve this unsent draft' } });
     const trigger = screen.getByRole('button', { name: /Account menu for/ });

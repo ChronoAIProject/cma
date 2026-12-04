@@ -3,8 +3,80 @@ import { acceptedAt, preparationFixture } from './preparation-simplification.fix
 
 const at = (seconds: number) => new Date(Date.parse(acceptedAt) + seconds * 1000).toISOString();
 
+function secondsOfElapsed(text: string | null) {
+  const match = text?.match(/(?:(\d+)m )?(\d+)s$/);
+  return match ? Number(match[1] ?? 0) * 60 + Number(match[2]) : NaN;
+}
+
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1600] as const) {
+    test(`LOCAL setup elapsed survives status interruption and Agent retry at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await page.clock.install({ time: at(7) });
+      const local = await preparationFixture(page, baseURL!, at(7), async () =>
+        new Date(await page.evaluate(() => Date.now())).toUTCString(),
+      );
+      const agentPath = `/agents/${local.boundary.agent.id}`;
+      let unavailable = false;
+      await page.route(`**/api/v1${agentPath}`, (route) =>
+        unavailable
+          ? route.fulfill({ status: 404, json: { code: 'resource_not_found' } })
+          : route.fallback(),
+      );
+
+      await page.goto('/agent-manager');
+      await page.getByLabel('Your task', { exact: true }).fill('Synthetic setup recovery');
+      await page.getByRole('button', { name: 'Start task', exact: true }).press('Enter');
+      const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+      const elapsed = preparation.getByText(/^Setup elapsed:/);
+      await expect(elapsed).toBeVisible();
+      local.bind();
+      await expect(page).toHaveURL(agentPath);
+      await expect(
+        preparation.getByText('Synthetic setup recovery', { exact: true }),
+      ).toBeVisible();
+      await page.clock.fastForward(209_000);
+      await expect
+        .poll(async () => secondsOfElapsed(await elapsed.textContent()))
+        .toBeGreaterThanOrEqual(216);
+      const before = secondsOfElapsed(await elapsed.textContent());
+
+      local.readError(true);
+      await page.clock.runFor(2_000);
+      const frozen = preparation.getByText(/^Setup elapsed at interruption:/);
+      await expect(frozen).toBeVisible();
+      const atInterruption = secondsOfElapsed(await frozen.textContent());
+      expect(atInterruption).toBeGreaterThanOrEqual(before);
+      await page.clock.runFor(4_000);
+      expect(secondsOfElapsed(await frozen.textContent())).toBe(atInterruption);
+
+      unavailable = true;
+      await page.reload();
+      await expect(page.getByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
+      await expect(preparation.getByText(/^Setup elapsed/)).toHaveCount(0);
+      local.readError(false);
+      unavailable = false;
+      await page.getByRole('button', { name: 'Try again', exact: true }).press('Enter');
+      await expect(page).toHaveURL(agentPath);
+      await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
+      await expect
+        .poll(async () => secondsOfElapsed(await elapsed.textContent()))
+        .toBeGreaterThanOrEqual(atInterruption);
+      const restored = secondsOfElapsed(await elapsed.textContent());
+      await page.clock.runFor(2_000);
+      await expect
+        .poll(async () => secondsOfElapsed(await elapsed.textContent()))
+        .toBeGreaterThan(restored);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      expect(local.creates).toHaveLength(1);
+      expect(local.boundary.writes).toEqual([]);
+    });
+
     for (const desktop of [false, true]) {
       test(`LOCAL preparation timeline for ${desktop ? 'Shared desktop' : 'Cloud computer'} at ${width}px in ${theme}`, async ({
         page,

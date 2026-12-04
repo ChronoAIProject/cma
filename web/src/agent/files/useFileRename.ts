@@ -1,8 +1,10 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { focusTarget } from '../../ui/focus';
 import type { AgentFileEntry, AgentFilesClient } from '../../api/agentFiles';
+import type { FileCreateForm } from './FileCreateForm';
+import type { FilePreview } from './FilePreview';
 
-export const FILE_RENAMED_NOTICE = 'File renamed.';
+const FILE_RENAMED_NOTICE = 'File renamed.';
 
 export function useFileRename({
   renameFile,
@@ -11,21 +13,52 @@ export function useFileRename({
   load,
   openFile,
   setNotice,
+  notice,
+  renameRefreshPath,
   busy,
-  selectedPath,
+  selected,
+  canWrite,
+  dirty,
+  clearCreation,
 }: {
   readonly renameFile: AgentFilesClient['rename'];
   readonly agentId: string;
   readonly run: (action: (signal: AbortSignal) => Promise<void>) => Promise<void>;
-  readonly load: (path: string, signal: AbortSignal, reason: 'rename') => Promise<boolean>;
+  readonly load: (path: string, signal: AbortSignal, reason?: 'rename') => Promise<boolean>;
   readonly openFile: (file: AgentFileEntry) => Promise<void>;
-  readonly setNotice: (notice: string) => void;
+  readonly setNotice: (notice: string | undefined) => void;
+  readonly notice?: string;
+  readonly renameRefreshPath?: string;
   readonly busy: boolean;
-  readonly selectedPath?: string;
+  readonly selected?: AgentFileEntry;
+  readonly canWrite: boolean;
+  readonly dirty: boolean;
+  readonly clearCreation: () => void;
 }) {
+  const [editing, setEditing] = useState<{
+    file: AgentFileEntry;
+    name: string;
+    opener: HTMLButtonElement;
+  }>();
+  const cancelledFocus = useRef<HTMLButtonElement | undefined>(undefined);
   const pendingFocus = useRef<string | undefined>(undefined);
   const selectedRowRef = useRef<HTMLButtonElement>(null);
   const selectedNameRef = useRef<HTMLElement>(null);
+  const selectedPath = selected?.path;
+
+  if (editing && (!renameFile || editing.file.path !== selectedPath)) setEditing(undefined);
+
+  useEffect(() => {
+    if (!notice || (notice === FILE_RENAMED_NOTICE && renameRefreshPath !== undefined)) return;
+    const timer = setTimeout(() => setNotice(undefined), 4000);
+    return () => clearTimeout(timer);
+  }, [notice, renameRefreshPath, setNotice]);
+
+  useLayoutEffect(() => {
+    if (editing || !cancelledFocus.current) return;
+    focusTarget(cancelledFocus.current);
+    cancelledFocus.current = undefined;
+  }, [editing]);
 
   useLayoutEffect(() => {
     if (busy || pendingFocus.current === undefined) return;
@@ -52,5 +85,50 @@ export function useFileRename({
     });
   };
 
-  return { rename: renameFile ? rename : undefined, selectedRowRef, selectedNameRef };
+  const requestRename = (file: AgentFileEntry, opener: HTMLButtonElement) => {
+    if (!canWrite || !renameFile || busy || dirty || file.kind !== 'file') return;
+    clearCreation();
+    if (selectedPath !== file.path) void openFile(file);
+    setEditing({ file, name: file.name, opener });
+  };
+  const form: ComponentProps<typeof FileCreateForm> | undefined =
+    editing && renameFile && editing.file.path === selectedPath
+      ? {
+          kind: 'file',
+          renameFrom: editing.file.name,
+          name: editing.name,
+          busy,
+          onName: (name) => setEditing({ ...editing, name }),
+          onCancel: () => {
+            cancelledFocus.current = editing.opener;
+            setEditing(undefined);
+          },
+          onCreate: () => rename(editing.file, editing.name),
+        }
+      : undefined;
+
+  const previewProps: Pick<
+    ComponentProps<typeof FilePreview>,
+    'onRename' | 'renameForm' | 'selectedNameRef'
+  > = {
+    onRename: renameFile
+      ? (event) => selected && requestRename(selected, event.currentTarget)
+      : undefined,
+    renameForm: form,
+    selectedNameRef: renameFile ? selectedNameRef : undefined,
+  };
+
+  return {
+    railProps: {
+      selected: selectedPath,
+      selectedRowRef,
+      onRename: renameFile ? requestRename : undefined,
+      renameDisabledReason: dirty ? 'Save or reload your changes before renaming' : undefined,
+    },
+    previewProps,
+    refresh: (directory: string, signal?: AbortSignal) => {
+      const path = renameRefreshPath ?? directory;
+      if (signal) void load(path, signal, path === renameRefreshPath ? 'rename' : undefined);
+    },
+  };
 }

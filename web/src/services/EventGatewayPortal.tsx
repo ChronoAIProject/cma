@@ -102,7 +102,7 @@ export function EventGatewayPortal({
             <SignInLanding
               as="div"
               legalTerms={state.status === 'anonymous' ? state.legalTerms : undefined}
-              onSignIn={() => signIn(routePath(route))}
+              onSignIn={(returnTo) => signIn(returnTo ?? routePath(route))}
             />
           ),
         )}
@@ -199,7 +199,7 @@ function Consumers({
       <SignInLanding
         as="div"
         legalTerms={state.legalTerms}
-        onSignIn={() => signIn(routePath(route))}
+        onSignIn={(returnTo) => signIn(returnTo ?? routePath(route))}
       />
     );
   return (

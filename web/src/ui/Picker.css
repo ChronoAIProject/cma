@@ -97,6 +97,11 @@
   white-space: nowrap;
 }
 
+.picker__list[data-wrap-labels] .picker__option-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .picker__check {
   flex: none;
 }
