@@ -122,8 +122,9 @@ async fn public_case(bytes: bool, refused: bool) {
         .await
         .unwrap();
     let prepared = Arc::new(prepared);
-    let recorder = DurableAgentUpdateRecorder::new(prepared.clone());
-    recorder
+    // A previously unpublished prefix leaves the full normal log available
+    // for testing the distinct terminal capacity policy.
+    DurableAgentUpdateRecorder::for_legacy_message_tests(prepared.clone())
         .record_update(
             &agent.id,
             1,
@@ -137,6 +138,7 @@ async fn public_case(bytes: bool, refused: bool) {
         )
         .await
         .unwrap();
+    let recorder = DurableAgentUpdateRecorder::new(prepared.clone());
     let terminal = ConversationUpdate::TurnEndedForPrompt {
         prompt_id: PromptIdentity::new(
             full.conversation.conversation_id.as_deref().unwrap(),
