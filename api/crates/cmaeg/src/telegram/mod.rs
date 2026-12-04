@@ -2,7 +2,6 @@
 mod effects;
 mod files;
 mod management;
-pub use management::WebhookError;
 mod media;
 pub(crate) mod media_card_edit;
 pub(crate) mod media_edit;
@@ -41,19 +40,8 @@ pub struct TelegramClient {
     origin: Url,
     timeout: Duration,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Error {
-    Rejected,
-    RateLimited(u64),
-    Unconfirmed,
-}
-#[derive(Debug, Clone)]
-pub struct BotIdentity {
-    pub id: String,
-    pub username: Option<String>,
-    pub first_name: String,
-    pub can_manage_bots: bool,
-}
+use cmaeg_telegram::{positive_id as positive, valid_token};
+pub use cmaeg_telegram::{route, route_chat, BotIdentity, Error, WebhookError};
 impl TelegramClient {
     pub fn new(origin: &str, timeout: Duration) -> Result<Self, crate::ConfigError> {
         let origin = crate::config::validate_origin("telegram_api_origin", origin)?;
@@ -237,40 +225,10 @@ impl TelegramClient {
         Ok(())
     }
 }
-/// `<positive bot ID>:<key>` with a key of URL-safe characters, so a token
-/// can never change the path it is embedded in.
-fn valid_token(value: &str) -> bool {
-    value.split_once(':').is_some_and(|(id, key)| {
-        id.parse::<i64>().is_ok_and(|id| id > 0)
-            && !key.is_empty()
-            && key.len() <= 256
-            && key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-    })
-}
-fn positive(value: &Value) -> Result<String, Error> {
-    value
-        .as_i64()
-        .filter(|id| *id > 0)
-        .map(|id| id.to_string())
-        .ok_or(Error::Unconfirmed)
-}
 fn config_error() -> crate::ConfigError {
     crate::ConfigError::InvalidManagement {
         detail: "cannot configure Telegram transport".into(),
     }
-}
-pub fn route(bot_id: &str, chat_id: &str) -> String {
-    format!("telegram:{bot_id}:{chat_id}")
-}
-pub fn route_chat<'a>(route: &'a str, bot_id: &str) -> Option<&'a str> {
-    let (bot, chat) = route.strip_prefix("telegram:")?.split_once(':')?;
-    (bot == bot_id
-        && chat
-            .parse::<i64>()
-            .is_ok_and(|id| id != 0 && id.to_string() == chat))
-    .then_some(chat)
 }
 
 /// Separate source opt-ins never change retained ordinary messaging custody.
