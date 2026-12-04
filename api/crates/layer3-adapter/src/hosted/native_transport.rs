@@ -9,6 +9,9 @@ use crate::owner_protocol::ReceiverSettlementFailure as SettlementFailure;
 
 use super::native_pool::{AbortOnDrop, NativeConnection, NativeLease};
 
+#[path = "native_transport/caller_witness.rs"]
+pub(super) mod caller_witness;
+
 // Observations stay with the waiting caller even when a body read is cancelled.
 // Other native HTTP users retain the same request and error contract.
 #[derive(Default)]
@@ -348,6 +351,9 @@ impl ProviderHostedControlTransport {
             AdapterError::Rejected("runtime token is not a valid header".into())
         })?;
         token.set_sensitive(true);
+        let capacity = body.capacity();
+        let body = Bytes::from(body);
+        let witness = caller_witness::capture(&method, url.path(), capacity, &body);
         let mut request = http::Request::builder()
             .method(method)
             .uri(&url[url::Position::BeforePath..])
@@ -379,7 +385,7 @@ impl ProviderHostedControlTransport {
         } else if let Some(owner) = crate::owner_protocol::current_header()? {
             request = request.header(crate::owner_protocol::OWNER_HEADER, owner);
         }
-        let request = request.body(Full::new(Bytes::from(body))).map_err(|_| {
+        let request = request.body(Full::new(body)).map_err(|_| {
             NativeHttpObservation::record_origin(SettlementFailure::Invalid);
             AdapterError::Rejected("runtime HTTP request is invalid".into())
         })?;
@@ -397,8 +403,12 @@ impl ProviderHostedControlTransport {
             .send_request(request)
             .await
             .map_err(|error| {
+                let lost_at = witness.as_ref().map(|_| time::OffsetDateTime::now_utc());
                 NativeHttpObservation::record_http_failure(&error);
                 crate::workspace_prepare_observation::native_transport();
+                if let Some((witness, lost_at)) = witness.zip(lost_at) {
+                    witness.enqueue(endpoint, error, lost_at);
+                }
                 unavailable("runtime HTTP exchange over Kubernetes failed")
             })?;
         let status = response.status();

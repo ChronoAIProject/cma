@@ -16,6 +16,8 @@ use crate::{AgentSlot, ResourceReading};
 mod agent_sandbox;
 #[path = "provider_transport_history_tests.rs"]
 mod history;
+#[path = "provider_transport_observability_tests.rs"]
+mod observability;
 #[path = "provider_ownership_tests.rs"]
 mod ownership;
 #[path = "provider_ownership_renewal_tests.rs"]

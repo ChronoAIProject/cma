@@ -1,0 +1,263 @@
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use layer2_core::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::store::{
+    InMemorySandboxStore, SandboxStore as _, WorkspaceAdmissionStore as _, WorkspaceStore as _,
+};
+use layer2_core::sandbox::{
+    Sandbox, SandboxHome, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource,
+    WorkspaceStatus, WorkspaceWorkState,
+};
+use layer2_core::{rfc3339_at, SandboxId, SubjectId, WorkspaceId, WorkspaceProfileId};
+use layer3_adapter::wire::v4::{
+    InitializeWorkspaceRequest, InitializeWorkspaceResponse, RemoveWorkspaceRequest,
+    RemoveWorkspaceResponse,
+};
+use layer3_adapter::{
+    AdapterCapabilities, AgentOpenRequest, ConversationChannel, ConversationUpdate,
+    HomeVolumePolicy, HomeVolumeReceipt, InspectionAdmission, ResourceReading,
+    RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection, RuntimeObservation, SandboxAdapter,
+    SandboxSpec,
+};
+use tracing::instrument::WithSubscriber as _;
+use tracing_subscriber::EnvFilter;
+
+use crate::runtime_request_audit::tests::{classify_attempt_body, LogCapture};
+use crate::runtime_request_audit::{emit_started, serving_subscriber};
+use crate::sandbox::workspace_worker::{
+    WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
+};
+
+struct NoRuntimeAdapter;
+
+#[async_trait::async_trait]
+impl SandboxAdapter for NoRuntimeAdapter {
+    fn capabilities(&self) -> AdapterCapabilities {
+        AdapterCapabilities::default()
+    }
+
+    async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
+        panic!("Paused Delete must not provision a runtime")
+    }
+
+    async fn runtime_inventory(&self) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
+        panic!("Paused Delete must not inspect runtime inventory")
+    }
+
+    async fn inspect_runtime_after(
+        &self,
+        _: &RuntimeAdoptionRequest,
+        _: &InspectionAdmission,
+    ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
+        panic!("Paused Delete must not inspect a runtime")
+    }
+
+    async fn initialize_workspace(
+        &self,
+        _: &RuntimeHandle,
+        _: &InitializeWorkspaceRequest,
+    ) -> layer3_adapter::Result<InitializeWorkspaceResponse> {
+        panic!("Paused Delete must not initialize a Workspace")
+    }
+
+    async fn remove_workspace(
+        &self,
+        _: &RuntimeHandle,
+        _: &RemoveWorkspaceRequest,
+    ) -> layer3_adapter::Result<RemoveWorkspaceResponse> {
+        panic!("Paused Delete must not call remove_workspace on the runtime")
+    }
+
+    async fn reconnect_agent(
+        &self,
+        _: &RuntimeHandle,
+        _: u64,
+        _: &AgentOpenRequest,
+        _: &str,
+        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        panic!("Paused Delete must not reconnect an Agent")
+    }
+
+    async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
+        panic!("Paused Delete must not sample runtime resources")
+    }
+
+    async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        panic!("Paused Delete must not tear down a runtime")
+    }
+}
+
+fn attach_retained_home(parent: &mut Sandbox) {
+    let mut home = SandboxHome::reserve(
+        &parent.id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 64,
+            template_name: "fixture".into(),
+            template_generation: "fixture-generation".into(),
+        },
+    )
+    .unwrap();
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-storage-reference".into(),
+        storage_generation: "fixture-storage-generation".into(),
+    })
+    .unwrap();
+    parent.lifecycle.runtime_generation_high_water = 1;
+    parent.lifecycle.home = Some(Box::new(home));
+}
+
+fn make_workspace(parent: &Sandbox, id: &str, name: &str, stamp: &str) -> Workspace {
+    Workspace {
+        id: WorkspaceId(id.into()),
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: WorkspaceProfileId::generate(),
+            revision: 1,
+            digest: "c".repeat(64),
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory { name: name.into() },
+                name: name.into(),
+                setup_commands: Vec::new(),
+                agent_profiles: Vec::new(),
+            },
+        },
+        name: name.into(),
+        path: format!("/home/cma/{name}"),
+        source: WorkspaceSource::Empty,
+        resolved_commit: Some("a".repeat(40)),
+        status: WorkspaceStatus::Ready,
+        work: WorkspaceWorkState::new(stamp.into()),
+        next_worktree_number: 1,
+        created_at: stamp.into(),
+        ready_at: Some(stamp.into()),
+        failed: None,
+        removed_at: None,
+        revision: 1,
+    }
+}
+
+fn mark_paused(parent: &mut Sandbox, now_ms: i64) {
+    parent.status = SandboxStatus::Paused;
+    parent.runtime = None;
+    let lease = ActiveOpLease::successor(
+        None,
+        "op-pause-f07".into(),
+        MajorOpKind::PauseSandbox,
+        "f07-audit-member".into(),
+        now_ms,
+    )
+    .unwrap();
+    parent.hydrate_operation_lease(Some(lease));
+}
+
+#[tokio::test]
+async fn store_only_paused_delete_emits_zero_runtime_removal_attempts() {
+    let store = Arc::new(InMemorySandboxStore::default());
+    let now = SystemTime::now();
+    let now_ms = i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let stamp = rfc3339_at(now);
+
+    // Path 1: Ordinary Paused Delete settles directly in the store.
+    let mut paused_parent = crate::sandbox::title_worker::tests::fixtures::sandbox();
+    paused_parent.id = SandboxId("sbx_paused_f07".into());
+    paused_parent.owner = SubjectId::new("owner-f07");
+    paused_parent.name = "paused-direct-sandbox".into();
+    attach_retained_home(&mut paused_parent);
+    mark_paused(&mut paused_parent, now_ms);
+    store.create_sandbox(paused_parent.clone()).await.unwrap();
+    let direct_ws = make_workspace(&paused_parent, "wks_paused_f07", "paused-direct", &stamp);
+    store.create_workspace(direct_ws.clone()).await.unwrap();
+
+    // Path 2: Removing Workspace whose parent pauses before worker dispatch settles offline.
+    let mut transitioning = crate::sandbox::title_worker::tests::fixtures::sandbox();
+    transitioning.id = SandboxId("sbx_paused_worker_f07".into());
+    transitioning.owner = SubjectId::new("owner-f07");
+    transitioning.name = "paused-worker-sandbox".into();
+    attach_retained_home(&mut transitioning);
+    store.create_sandbox(transitioning.clone()).await.unwrap();
+    let worker_ws = make_workspace(
+        &transitioning,
+        "wks_paused_worker_f07",
+        "paused-worker",
+        &stamp,
+    );
+    store.create_workspace(worker_ws.clone()).await.unwrap();
+    let removing = store
+        .begin_workspace_removal(&worker_ws.id, &worker_ws.owner, stamp.clone())
+        .await
+        .unwrap();
+    assert_eq!(removing.status, WorkspaceStatus::Removing);
+    let mut paused_after = store.get_sandbox(&transitioning.id).await.unwrap().unwrap();
+    let expected_revision = paused_after.revision;
+    paused_after.revision += 1;
+    mark_paused(&mut paused_after, now_ms);
+    store
+        .save_sandbox(expected_revision, paused_after)
+        .await
+        .unwrap();
+
+    let removals = Arc::new(Mutex::new(Vec::new()));
+    let worker = WorkspaceWorker::new_recording_removals(
+        WorkspaceWorkerDependencies {
+            store: store.clone(),
+            adapter: Arc::new(NoRuntimeAdapter),
+        },
+        WorkspaceWorkerConfig::new("f07-audit-worker", "f07-audit-deployment"),
+        removals.clone(),
+    );
+
+    let capture = LogCapture::default();
+    let sub = serving_subscriber(EnvFilter::new("info"), capture.clone());
+    let (direct_settled, worker_ran) = async {
+        emit_started();
+        let direct_settled = store
+            .begin_workspace_removal(&direct_ws.id, &direct_ws.owner, stamp.clone())
+            .await
+            .unwrap();
+        let worker_ran = worker.run_one(&worker_ws.id, now).await.unwrap();
+        (direct_settled, worker_ran)
+    }
+    .with_subscriber(sub)
+    .await;
+
+    assert_eq!(direct_settled.status, WorkspaceStatus::Removed);
+    assert!(direct_settled.work_is_settled());
+    assert!(worker_ran);
+    let worker_settled = store.get_workspace(&worker_ws.id).await.unwrap().unwrap();
+    assert_eq!(worker_settled.status, WorkspaceStatus::Removed);
+    assert!(worker_settled.work_is_settled());
+    assert!(removals.lock().unwrap().is_empty());
+
+    let rendered = capture.text();
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(
+        lines.first().copied(),
+        Some("runtime_request_audit_started")
+    );
+    for (sb, ws) in [
+        (paused_parent.id.as_str(), direct_ws.id.as_str()),
+        (transitioning.id.as_str(), worker_ws.id.as_str()),
+    ] {
+        assert!(
+            lines
+                .iter()
+                .all(|line| classify_attempt_body(line, sb, ws) == "unrelated"),
+            "unexpected runtime removal attempt in:\n{rendered}"
+        );
+    }
+}

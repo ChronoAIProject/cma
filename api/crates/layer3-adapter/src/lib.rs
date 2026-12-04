@@ -53,6 +53,7 @@ mod home_snapshot_view;
 mod home_volume;
 mod home_volume_router;
 mod inspection_admission;
+pub mod runtime_request_audit;
 mod runtime_startup;
 pub use inspection_admission::{InspectionAdmission, InspectionRelease};
 mod inventory_cursor;

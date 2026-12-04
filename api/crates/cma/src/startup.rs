@@ -63,6 +63,7 @@ async fn serve_inner(
     if std::env::args().nth(1).as_deref() == Some("--agent-manager-drain") {
         return agent_manager::relay::prestop(&config).await;
     }
+    crate::runtime_request_audit::emit_started();
     if config.terminal_observation {
         layer3_adapter::terminal_observation::enable(
             option_env!("CHRONO_BUILD_SHA").unwrap_or("development"),

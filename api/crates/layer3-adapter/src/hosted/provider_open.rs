@@ -133,6 +133,7 @@ impl ProviderHostedControlTransport {
                 authority.as_ref().and(slot),
                 || {
                     dispatch_started.store(true, Ordering::Relaxed);
+                    crate::runtime_request_audit::record_mutation_attempt(mutation, provenance);
                     self.mutation_http(&endpoint, url, body, Some(mutation))
                 },
             )
@@ -150,10 +151,7 @@ impl ProviderHostedControlTransport {
         use super::super::provider_http::{
             bounded_body, CONTROL_RESPONSE_BYTES, MUTATION_REFUSAL_BYTES,
         };
-        let response_limit = match mutation {
-            Some(_) => CONTROL_RESPONSE_BYTES,
-            None => 32 * 1024,
-        };
+        let response_limit = mutation.map_or(32 * 1024, |_| CONTROL_RESPONSE_BYTES);
         let (lane, class) = match mutation {
             Some(HostedMutation::Stop(_) | HostedMutation::PurgeSlot(_))
                 if self.native_close_agent_lane
