@@ -13,10 +13,29 @@ impl MongoSandboxStore {
         target: &crate::sandbox::native_retire::RetireTarget<'_>,
         now: Option<&str>,
     ) -> Result<bool, SandboxStoreError> {
+        use crate::sandbox::native_retire::RetireTarget;
+
+        // Own the identity, as `publish_retirement` does, so the future is
+        // Send for every session borrow and can run on a measured worker.
+        let store = self.clone();
+        let sandbox_id = target.sandbox_id.clone();
+        let owner = target.owner.clone();
+        let op_id = target.op_id.to_owned();
+        let fence = target.write_fence;
+        let now = now.map(str::to_owned);
         self.retirement_transaction(
-            async |tx| {
+            async move |tx| {
+                let target = RetireTarget {
+                    sandbox_id: &sandbox_id,
+                    owner: &owner,
+                    op_id: &op_id,
+                    write_fence: fence,
+                };
                 crate::store::sandbox_transactions::atomic_retire::retirement_allows_removal(
-                    self, tx, target, now,
+                    &store,
+                    tx,
+                    &target,
+                    now.as_deref(),
                 )
                 .await
             },
