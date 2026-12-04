@@ -248,8 +248,6 @@ fn config(media: MediaConfig) -> Config {
         native_whatsapp_interactions_enabled: false,
         native_whatsapp_reactions_enabled: false,
         native_telegram_received_reactions_enabled: false,
-        thread_contract_writes_enabled: false,
-        relay_raw_verification_writes_enabled: false,
         native_telegram_message_events_writes_enabled: false,
         native_telegram_member_joins_enabled: false,
         relay_telegram_member_joins_enabled: false,

@@ -444,9 +444,7 @@ before. The graduated gates are:
 - `CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED`
 - `CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED`
 - `CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED`
-- `CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED`
 - `CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED`
-- `CMAEG_THREAD_CONTRACT_WRITES_ENABLED`
 
 These gates still default to `false`, because each needs a per-environment
 companion setting, an operator-run migration or an explicit operator
@@ -1344,9 +1342,8 @@ uses `bot_username` and only Lark/Feishu use `bot_id` as addressing evidence;
 elsewhere they are retained descriptions. `trust_normalized` defaults to false
 and is omitted from stored definitions while false. Slack still requires `trust_normalized:true`. Discord and WhatsApp may instead
 select `verify_raw_event:true`; the two options are mutually exclusive. Raw
-verification is a new stored shape gated independently by
-`CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED`; it does not require or enable
-dynamic source topology.
+verification is an independent per-source opt-in. Source topology follows the
+channel authoring rules above.
 Other platforms refuse both explicit trust and this new verifier option. Creating or updating a Discord or WhatsApp source without either verification mode, or a Slack source without `trust_normalized:true`, fails fast with 400 `invalid_request` at `/sources/<n>/trust_normalized`,
 so no channel is stored that would refuse every message; a creator that
 receives this refusal should keep the bot on another delivery path. Unknown
@@ -4427,25 +4424,19 @@ admission does not depend on the separate thread-follow contract.
 
 ## Opt-in verified native threads (contract 1)
 
-Channel management responses advertise `thread_contract_versions: [1]` when
-`CMAEG_THREAD_CONTRACT_WRITES_ENABLED=true` and the channel has one verified
-NyxID relay Lark or Feishu source with a pinned `bot_id`. The flag is a
-[graduated gate](#graduated-rollout-gates) and defaults to true; the field is omitted while writes are disabled or the source is unsupported. A client must discover support before
+Channel management responses advertise `thread_contract_versions: [1]` for a
+channel with one verified NyxID relay Lark or Feishu source and a pinned
+`bot_id`. Unsupported sources omit the field. A client must discover support before
 sending `reply.thread_contract = {"version":1,"follow_chat_ids":["oc_chat"]}`
 and must verify the accepted definition in the update response. This opts in to
 metadata and explicit native targeting; it does not change default reply routing.
 `follow_chat_ids` holds at most 256 unique identifiers (1–512 bytes, no control
 characters). `trust_normalized` sources and other platforms cannot opt in.
 
-Deploy the NyxID consumer to all replicas first, and upgrade all gateway
-replicas before storing opted-in channel definitions: older readers reject
-unknown policy fields. Keep NyxID's Lark/Feishu gateway platform flags off during
-this first mixed-version deployment; enable routing/negotiation after both
-rollouts complete. Then enable `CMAEG_THREAD_CONTRACT_WRITES_ENABLED` before
-negotiating new channel opt-ins. Unchanged existing contracts and their removal
-remain writable with the flag off; execution of retained contracts remains
-supported. Clients must preserve the legacy path when support is absent. No existing field, admission default, or platform capability
-changes for channels without this opt-in.
+Gateways and NyxID consumers that process opted-in channels must support this
+contract. Older gateway readers reject unknown policy fields. Keep compatible
+readers available for rollback while opted-in definitions remain stored.
+Clients use the legacy reply path when the channel does not advertise support.
 
 For an opted-in Lark/Feishu group message, `event_context.activity.thread` contains:
 
@@ -4863,16 +4854,12 @@ before new direct Discord authoring. Exact saved sources remain editable without
 being rewritten. Older gateways may omit this additive field; the server's
 admission checks remain authoritative.
 
-`relay_raw_verification_writes_enabled` is independent of
-`dynamic_sources_writes_enabled`, `multi_consumer_writes_enabled`,
-`native_bot_mentions_writes_enabled`, and `thread_contract_writes_enabled`.
-The dedicated `CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED` flag, a [graduated gate](#graduated-rollout-gates)
-that defaults to true, admits raw-event verification after every active reader and rollback target can
-read it. Dynamic source, routing and native bot mention authoring are available independently.
-When disabled, existing exact sources, partition and credentials can be retained
-through unrelated writes; new or changed raw sources receive
-`relay_raw_verification_writes_disabled`. The server remains authoritative if flags
-change after discovery.
+The `relay_raw_verification_writes_enabled` capability reports support for
+authoring raw verification on Discord and WhatsApp. The
+`thread_contract_writes_enabled` capability reports authoring support for
+verified native thread contracts. Check `thread_contract_versions` on the
+individual channel before opting in. Source verification still follows the
+platform and credential rules.
 
 Older gateways may omit `relay_authoring` or return 404 for discovery. Clients
 must retain saved/draft settings, refuse new unconfirmed raw opt-ins, and never

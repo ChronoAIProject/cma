@@ -44,7 +44,6 @@ pub struct ManagementState {
     /// Allows new native bot mention opt-ins once every reader and consumer
     /// supports the policy. Does not disable execution of retained opt-ins.
     /// Allows new thread contracts only after every reader supports them.
-    pub thread_contract_writes_enabled: bool,
     /// Inbound media switch. Off, a custom source's attachments setting is
     /// refused, so it is stored only once every replica can parse it.
     pub media_enabled: bool,
@@ -54,7 +53,6 @@ pub struct ManagementState {
     /// Providers whose existing-Agent original-media continuation path is ready.
     pub custom_existing_agent_media_providers: BTreeSet<String>,
     pub profile_revisions_enabled: bool,
-    pub relay_raw_verification_writes_enabled: bool,
     pub native_whatsapp_forms_enabled: bool,
     pub whatsapp_flows_ready: bool,
     pub native_whatsapp_admission_enabled: bool,
@@ -135,8 +133,6 @@ impl ManagementState {
         super::write_gate::WriteFlags {
             durable_custom_execution: self.custom_durable_execution_enabled,
             native_whatsapp_forms: self.whatsapp_forms_available(),
-            thread_contract: self.thread_contract_writes_enabled,
-            relay_raw_verification: self.relay_raw_verification_writes_enabled,
             native_discord: self.native_discord_writes_enabled,
             telegram_message_events: self.native_telegram_message_events_writes_enabled,
             telegram_member_joins: self.telegram_member_join_authoring(),
@@ -224,13 +220,11 @@ impl ManagementState {
             cma_service_token: config.cma_service_token,
             telegram: None,
             managed_telegram_setup_enabled: false,
-            thread_contract_writes_enabled: false,
             media_enabled: false,
             custom_durable_execution_enabled: false,
             routed_custom_sync_enabled: false,
             custom_existing_agent_media_providers: BTreeSet::new(),
             profile_revisions_enabled: false,
-            relay_raw_verification_writes_enabled: false,
             native_lark_admission_enabled: false,
             native_lark: None,
             native_whatsapp_forms_enabled: false,

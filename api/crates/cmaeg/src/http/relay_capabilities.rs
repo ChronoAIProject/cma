@@ -116,10 +116,9 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
         id: id.into(),
         label: label.into(),
         verification_modes: match id {
-            "discord" | "whatsapp" => vec![
-                mode("raw_event", state.relay_raw_verification_writes_enabled),
-                mode("trusted_normalized", true),
-            ],
+            "discord" | "whatsapp" => {
+                vec![mode("raw_event", true), mode("trusted_normalized", true)]
+            }
             "slack" => vec![mode("trusted_normalized", true)],
             _ => vec![mode("native_event", true)],
         },
@@ -184,12 +183,12 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
                 .as_ref()
                 .is_some_and(|relay| relay.native_media_enabled()),
         ),
-        relay_raw_verification_writes_enabled: state.relay_raw_verification_writes_enabled,
+        relay_raw_verification_writes_enabled: true,
         lark_resource_writes_enabled: Some(true),
         lark_message_effects_writes_enabled: Some(true),
         multi_consumer_writes_enabled: true,
         native_bot_mentions_writes_enabled: true,
-        thread_contract_writes_enabled: state.thread_contract_writes_enabled,
+        thread_contract_writes_enabled: true,
         platforms,
     }
 }
