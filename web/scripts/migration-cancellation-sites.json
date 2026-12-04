@@ -57,7 +57,7 @@
     "tests": ["auth/context.test.tsx"]
   },
   {
-    "path": "connections/ConnectionWizard.tsx",
+    "path": "connections/ConnectionWizardSequence.tsx",
     "metric": "abortController",
     "anchor": "createRequestCancellation ( )",
     "owner": "caller",

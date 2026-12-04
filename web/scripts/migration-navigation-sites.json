@@ -50,7 +50,7 @@
     "lint": true
   },
   {
-    "path": "connections/ConnectionWizard.tsx",
+    "path": "connections/ConnectionWizardSequence.tsx",
     "metric": "focus",
     "anchor": "focusPopup ( popup . current )",
     "owner": "navigation",
