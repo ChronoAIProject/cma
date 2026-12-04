@@ -10,8 +10,8 @@ use layer2_core::sandbox::agent_io::{
 use mongodb::bson::doc;
 
 use super::sandbox_mongo::{
-    abort_with_acknowledgment, commit_transaction, is_confirmed_body_retry, start_transaction,
-    CommitOutcome, MongoSandboxStore,
+    abort_with_acknowledgment, commit_transaction, is_confirmed_body_retry, is_duplicate_key,
+    start_transaction, CommitOutcome, MongoSandboxStore,
 };
 
 pub(super) mod audit;
@@ -83,6 +83,24 @@ impl MongoSandboxStore {
         if let Some(wake) = &self.agent_command_admitted {
             wake.notify_one();
         }
+    }
+
+    async fn response_identity_conflicts(
+        &self,
+        request: &CommandReservation,
+    ) -> Result<bool, CommandLedgerError> {
+        let Some(id) = request.response_id.as_ref() else {
+            return Ok(false);
+        };
+        if self.get_response_command(id).await?.is_none() {
+            return Ok(false);
+        }
+        // A concurrent reservation of the same key should enter the normal
+        // replay path, which checks the retained authority and fingerprint.
+        Ok(self
+            .get_admitted_command(&request.scope(), &request.key_sha256)
+            .await?
+            .is_none())
     }
 }
 
@@ -336,6 +354,14 @@ impl AgentCommandStore for MongoSandboxStore {
                     Err(ApplyError::Driver(error)) => {
                         let _ = session.abort_guarded().await;
                         if is_confirmed_body_retry(&error) {
+                            if is_duplicate_key(&error)
+                                && self.response_identity_conflicts(&request).await?
+                            {
+                                tracing::info!(agent_hash = %request.admission_agent_hash(),
+                                    condition = "response_id_exists",
+                                    "Command admission identity refused");
+                                return Err(CommandLedgerError::Conflict);
+                            }
                             transient_abort = true;
                             tracing::info!(agent_hash = %request.admission_agent_hash(),
                                 driver_code = super::member_write_diagnostics::driver_code(&error),

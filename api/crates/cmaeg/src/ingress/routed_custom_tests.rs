@@ -71,9 +71,7 @@ async fn self_service_custom_selects_without_operator_record_allowlist_and_repla
     assert!(setup.state.routed.as_ref().unwrap().records.is_empty());
     let first = admitted(setup.launch(request, b"immutable Custom body", true).await);
     let writes = setup.server.memory.writes.load(Ordering::SeqCst);
-    Arc::get_mut(setup.state.routed.as_mut().unwrap())
-        .unwrap()
-        .admission_enabled = false;
+    drop(setup._scheduler.take());
     let replay = admitted(
         setup
             .launch(custom_request(true), b"immutable Custom body", true)
@@ -135,11 +133,7 @@ async fn opted_custom_never_falls_back_when_store_replay_routing_or_admission_ar
                 .replay_providers
                 .clear(),
             "routing" => {}
-            "paused" => {
-                Arc::get_mut(setup.state.routed.as_mut().unwrap())
-                    .unwrap()
-                    .admission_enabled = false
-            }
+            "paused" => drop(setup._scheduler.take()),
             _ => unreachable!(),
         }
         let mut request = request;
@@ -272,7 +266,7 @@ async fn fresh_existing_agent_media_requires_continuation_but_accepted_replay_su
     let writes = setup.server.memory.writes.load(Ordering::SeqCst);
     let routing = Arc::get_mut(setup.state.routed.as_mut().unwrap()).unwrap();
     routing.custom_media_providers.clear();
-    routing.admission_enabled = false;
+    drop(setup._scheduler.take());
     let replay = admitted(
         setup
             .launch(existing_agent_media_request(), b"media body", true)

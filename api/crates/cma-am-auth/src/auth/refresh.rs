@@ -49,7 +49,13 @@ pub async fn refresh_if_needed(
         }
         lease::Acquisition::Owned(claim, observed) => (claim, observed),
     };
-    let result = exchange(auth, &observed).await;
+    let result = tokio::time::timeout(super::identity_retry::DEADLINE, exchange(auth, &observed))
+        .await
+        .unwrap_or_else(|_| {
+            Err(StoreError::Unavailable(
+                "provider token refresh deadline elapsed".into(),
+            ))
+        });
     match result {
         Ok(tokens) => {
             if let Some(current) = claim.finish(auth, tokens).await? {

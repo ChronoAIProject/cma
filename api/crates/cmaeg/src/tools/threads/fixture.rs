@@ -8,7 +8,7 @@ use crate::{
     },
     providers::{ProviderClient, ProviderRegistry},
     records::RecordClient,
-    tools::fake_cma,
+    tools::{fake_cma, ToolsRouterState},
 };
 use axum::{
     body::{to_bytes, Body},
@@ -55,18 +55,31 @@ async fn platform(State(memory): State<Arc<Mutex<Memory>>>, request: Request<Bod
         serde_json::from_slice(&bytes).unwrap()
     };
     let method = parts.method.as_str();
-    let (response, delay) = {
+    let (response, delay, gate) = {
         let mut memory = memory.lock().unwrap();
         let delay = memory
             .delay
             .as_ref()
             .filter(|(verb, path, _)| verb == method && path == parts.uri.path())
             .map(|(_, _, delay)| *delay);
+        let gate = if memory
+            .gate
+            .as_ref()
+            .is_some_and(|(verb, path, _)| verb == method && path == parts.uri.path())
+        {
+            memory.gate.take().map(|(_, _, gate)| gate)
+        } else {
+            None
+        };
         (
             platform_response(&mut memory, method, &parts.uri, body),
             delay,
+            gate,
         )
     };
+    if let Some(gate) = gate {
+        gate.pause().await;
+    }
     if let Some(delay) = delay {
         tokio::time::sleep(delay).await;
     }
@@ -247,11 +260,17 @@ impl App {
             hook: None,
             hook_path: String::new(),
             hook_method: String::new(),
+            gate: None,
         }));
         let (platform_base, server) =
             serve(Router::new().fallback(platform).with_state(memory.clone())).await;
         let registry = ProviderRegistry::parse("[]").unwrap();
         let (sender, _) = mpsc::channel(1);
+        let sender_stop = Arc::new(crate::tools::SenderStopCoordinator::new(
+            records.clone(),
+            keys.clone(),
+            "https://issuer.example",
+        ));
         let state = ToolsState {
             native_whatsapp_forms: None,
             native_typing: None,
@@ -284,7 +303,6 @@ impl App {
             native_whatsapp_media_controls_enabled: false,
             consumer_interactions_enabled: false,
             native_media_enabled: false,
-            native_lark_outbound_media_enabled: false,
             native_lark_sticker_replies_enabled: false,
             native_lark_media_controls_enabled: false,
             native_lark_multi_image_controls_enabled: false,
@@ -294,7 +312,7 @@ impl App {
             native_telegram_structured_replies_enabled: false,
             native_whatsapp_structured_replies_enabled: false,
             native_telegram_albums_enabled: false,
-            native_lark_thread_start_enabled: false,
+            native_lark_thread_start_ready: false,
             native_whatsapp_outbound_media_enabled: false,
             native_whatsapp_templates_enabled: false,
             native_whatsapp_groups_enabled: false,
@@ -328,6 +346,7 @@ impl App {
             platform_base,
             memory,
             state,
+            sender_stop,
             definition,
             event,
             activity,
@@ -405,10 +424,10 @@ impl App {
         self.event = plan.targets[0].event.clone();
     }
     pub async fn mount(&mut self) {
-        let (base, server) = serve(
-            crate::http::tools::router(self.state.clone())
-                .merge(crate::mcp::router(self.state.clone())),
-        )
+        let (base, server) = serve(crate::http::tools::gateway_router(
+            ToolsRouterState::with_sender_stop(self.state.clone(), self.sender_stop.clone()),
+            None,
+        ))
         .await;
         self.base = base;
         self.servers.push(server);
@@ -461,24 +480,5 @@ impl App {
             .filter(|(method, _, _)| method != "GET")
             .cloned()
             .collect()
-    }
-    pub fn change_on_read(&self, path: &str, change: impl FnOnce(&mut ChannelDefinition)) {
-        let mut definition = self.definition.clone();
-        change(&mut definition);
-        let backend = self.backend.clone();
-        let keys = self.state.keys.clone();
-        let mut memory = self.memory.lock().unwrap();
-        memory.hook_path = path.into();
-        memory.hook = Some(Box::new(move || {
-            backend.seed(
-                definition.record_id.as_str(),
-                &definition.owner.subject,
-                seal_blob(
-                    &keys,
-                    &serde_json::to_vec(&definition.to_blob_json()).unwrap(),
-                )
-                .unwrap(),
-            );
-        }));
     }
 }

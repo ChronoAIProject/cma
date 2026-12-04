@@ -145,7 +145,14 @@ export function useAuthorizedQuery<Value>(
   }, [check, enabled]);
 
   useEffect(() => {
-    const expire = lease && setTimeout(check, Math.max(0, lease.deadline - Date.now()));
+    let expire: ReturnType<typeof setTimeout> | undefined;
+    const checkExpiry = () => {
+      if (!lease) return;
+      const remaining = lease.deadline - Date.now();
+      if (remaining > 0) expire = setTimeout(checkExpiry, remaining);
+      else check();
+    };
+    if (lease) expire = setTimeout(checkExpiry, Math.max(0, lease.deadline - Date.now()));
     const refresh =
       observation?.kind === 'authorized' && observation.refreshAt !== undefined
         ? setTimeout(check, Math.max(250, observation.refreshAt - Date.now()))

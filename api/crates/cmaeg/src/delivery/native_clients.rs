@@ -45,8 +45,8 @@ impl RelayClient {
         self
     }
 
-    pub fn with_native_lark_thread_start(mut self, enabled: bool) -> Self {
-        self.native_lark_thread_start = enabled;
+    pub fn with_native_lark_thread_start_readiness(mut self, ready: bool) -> Self {
+        self.native_lark_thread_start_ready = ready;
         self
     }
     pub fn with_native_lark_multi_image_controls(mut self, enabled: bool) -> Self {
@@ -72,14 +72,6 @@ impl RelayClient {
         self.native_lark_effects = enabled;
         self
     }
-    pub fn with_native_lark_outbound_media(mut self, enabled: bool) -> Self {
-        self.native_lark_outbound_media = enabled;
-        self
-    }
-    pub(super) fn native_lark_outbound_media_enabled(&self) -> bool {
-        self.native_lark_outbound_media
-    }
-
     pub fn with_native_lark(
         mut self,
         client: crate::native_lark::Client,

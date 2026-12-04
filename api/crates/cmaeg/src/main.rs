@@ -74,7 +74,8 @@ fn main() {
         [command, ..]
             if matches!(
                 *command,
-                "--replica-list-unresolved"
+                "--replica-drain"
+                    | "--replica-list-unresolved"
                     | "--replica-abandon-unknown"
                     | "--replica-abandonment-audit"
             ) =>

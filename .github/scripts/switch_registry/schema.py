@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 
 CATALOG = Path("config/switch-registry")
 SHARD = re.compile(r"[a-z][a-z0-9-]{0,63}\.json")
@@ -52,7 +52,8 @@ def read_json(file):
 
 def validate_schema(schema, keyword, instance):
     validator = Draft202012Validator(
-        {"$defs": schema["$defs"], "$ref": f"#/$defs/{keyword}"}
+        {"$defs": schema["$defs"], "$ref": f"#/$defs/{keyword}"},
+        format_checker=FormatChecker(formats=["date"]),
     )
     errors = sorted(
         validator.iter_errors(instance), key=lambda error: tuple(map(str, error.path))
@@ -67,16 +68,13 @@ def check_site(root, site):
     relative = Path(path)
     if (
         not SOURCE_PATH.fullmatch(path)
+        or relative.as_posix() != path
         or ".." in relative.parts
         or any(part.startswith(".") and part != ".github" for part in relative.parts)
     ):
         raise InvalidRegistry("invalid source path")
     file = root / relative
-    if (
-        file.is_symlink()
-        or not file.is_file()
-        or not file.resolve().is_relative_to(root)
-    ):
+    if file.is_symlink() or not file.is_file() or file.resolve() != file:
         raise InvalidRegistry("catalog points outside checked source")
 
 

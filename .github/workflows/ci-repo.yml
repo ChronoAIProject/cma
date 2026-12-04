@@ -29,6 +29,16 @@ jobs:
           python3 -B .github/scripts/effective_config_reads_tests.py
           python3 -B .github/scripts/effective_config_reads.py
       -
+        name: "Fetch the switch registry base"
+        env:
+          SWITCH_REGISTRY_BASE: "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
+        run: |
+          # The event base can predate the base parent of the checked-out merge.
+          if [[ "$SWITCH_REGISTRY_BASE" =~ ^[a-f0-9]{40}$ ]] &&
+            ! git cat-file -e "${SWITCH_REGISTRY_BASE}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$SWITCH_REGISTRY_BASE"
+          fi
+      -
         name: "Validate the switch registry"
         env:
           SWITCH_REGISTRY_BASE: "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
@@ -153,6 +163,11 @@ jobs:
             | grep -qE 'path[[:space:]]*=|^(tokio|mongodb|reqwest)[[:space:]]*=' \
             && { echo "::error::the resource execution wire contract must be independent of services and transport"; fail=1; }
           exit $fail
+      -
+        name: "CMAEG internal crate DAG rule"
+        run: |
+          python3 -B .github/scripts/check_cmaeg_dag_tests.py
+          python3 -B .github/scripts/check_cmaeg_dag.py
       -
         name: "Layer 2 is protocol- and kernel-agnostic"
         run: |

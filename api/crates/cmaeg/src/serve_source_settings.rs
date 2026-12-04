@@ -6,14 +6,11 @@ use crate::{
 };
 use std::sync::Arc;
 
-pub(super) fn lark_issuance(config: &Config, state: &ManagementState) -> (bool, bool) {
+pub(super) fn lark_issuance(state: &ManagementState) -> (bool, bool) {
     let admitted = state.native_lark_admission_enabled;
     (
         effect(&registry::LARK_CONTROLS, admitted),
-        effect(
-            &registry::LARK_THREAD_START,
-            admitted && config.native_lark_thread_start_enabled,
-        ),
+        effect(&registry::LARK_THREAD_START, admitted),
     )
 }
 
@@ -57,17 +54,9 @@ pub(super) async fn configure(
     state: &mut ManagementState,
 ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
     state.thread_contract_writes_enabled = config.thread_contract_writes_enabled;
-    state.custom_durable_execution_enabled = effect(
-        &registry::CUSTOM_DURABLE_EXECUTION,
-        config.routing.custom_durable_execution_enabled
-            && config.routing.recovery_enabled
-            && config.routing.admission_enabled,
-    );
     state.relay_raw_verification_writes_enabled = config.relay_raw_verification_writes_enabled;
     state.managed_telegram_setup_enabled = config.managed_telegram_setup_enabled;
-    state.native_lark_writes_enabled = config.native_lark_writes_enabled;
-    state.native_lark_admission_enabled =
-        config.routing.admission_enabled && config.routing.recovery_enabled;
+    state.native_lark_admission_enabled = true;
     state.native_lark = Some(std::sync::Arc::new(
         crate::native_lark::Client::production()?
     ));
@@ -79,15 +68,13 @@ pub(super) async fn configure(
     state.native_whatsapp_message_events_enabled = config.native_whatsapp_message_events_enabled;
     state.native_whatsapp_writes_enabled = config.native_whatsapp_writes_enabled;
     state.native_whatsapp_groups_writes_enabled = config.native_whatsapp_groups_writes_enabled;
-    state.native_whatsapp_admission_enabled =
-        config.routing.admission_enabled && config.routing.recovery_enabled;
+    state.native_whatsapp_admission_enabled = true;
     state.native_discord_writes_enabled = true;
     state.native_telegram_member_joins_enabled = config.native_telegram_member_joins_enabled;
     state.relay_telegram_member_joins_enabled = config.relay_telegram_member_joins_enabled;
     state.native_telegram_message_events_writes_enabled =
         config.native_telegram_message_events_writes_enabled;
-    state.native_telegram_durable_admission_enabled =
-        config.routing.recovery_enabled && config.routing.admission_enabled;
+    state.native_telegram_durable_admission_enabled = true;
     state.native_discord_thread_history_enabled = true;
     state.native_telegram_topic_lifecycle_enabled = effect(
         &registry::TELEGRAM_TOPIC_LIFECYCLE,
@@ -115,7 +102,7 @@ pub(super) async fn configure(
     state.native_discord_rich_content_enabled = config.native_discord.rich_content_enabled;
     state.native_discord_forwards_enabled = config.native_discord.forwards_enabled;
     state.native_discord = crate::discord::selection::Selection::new(&config.native_discord);
-    state.native_discord_admission_enabled = config.routing.admission_enabled;
+    state.native_discord_admission_enabled = true;
     Ok(whatsapp_forms_ready)
 }
 
@@ -134,20 +121,14 @@ impl crate::delivery::relay_client::RelayClient {
             )
     }
 
-    pub(super) fn with_native_lark_config(
-        self,
-        config: &Config,
-        controls: bool,
-        thread_start: bool,
-    ) -> Self {
-        self.with_native_lark_outbound_media(config.native_lark_outbound_media_enabled)
-            .with_native_lark_sticker_replies(true)
+    pub(super) fn with_native_lark_config(self, controls: bool, thread_start: bool) -> Self {
+        self.with_native_lark_sticker_replies(true)
             .with_native_lark_effects(true)
             .with_native_lark_controls(controls, true)
             .with_native_lark_media_controls(true)
             .with_native_lark_multi_image_controls(true)
             .with_native_lark_media_card_replacements(true)
-            .with_native_lark_thread_start(thread_start)
+            .with_native_lark_thread_start_readiness(thread_start)
     }
 
     pub(super) fn with_native_whatsapp_config(self, config: &Config) -> Self {
@@ -189,8 +170,7 @@ pub(super) fn native_typing(
         state.native_whatsapp_admission_enabled && state.native_whatsapp_writes_enabled,
         state.native_discord_admission_enabled
             && state.native_discord_writes_enabled
-            && config.native_discord.enabled
-            && config.routing.recovery_enabled,
+            && config.native_discord.enabled,
     ))))
 }
 

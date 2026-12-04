@@ -109,10 +109,9 @@ fn main() {
         }
         return;
     }
-    run();
+    startup::runtime().block_on(run());
 }
 
-#[tokio::main]
 async fn run() {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     if store::native_cold_pool_retirements::rollback::command(&arguments).await {

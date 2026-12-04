@@ -129,10 +129,10 @@ it('does not report connection failure while focus verifies the session', async 
 
 it('does not fail a skill catalog read while focus verifies the session', async () => {
   const auth = authFixture();
+  const page = { items: [{ id: 'skill', name: 'Skill', versions: ['1'] }] };
+  const pending = deferred<typeof page>();
   const source = {
-    searchSkills: vi
-      .fn()
-      .mockResolvedValue({ items: [{ id: 'skill', name: 'Skill', versions: ['1'] }] }),
+    searchSkills: vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(page),
   };
   const view = renderHook(
     () => {
@@ -141,15 +141,19 @@ it('does not fail a skill catalog read while focus verifies the session', async 
     },
     { wrapper: auth.Wrapper },
   );
-  await waitFor(() => expect(view.result.current.phase).toBe('ready'));
+  await waitFor(() => expect(source.searchSkills).toHaveBeenCalledTimes(1));
   await act(async () => fireEvent.focus(window));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-  expect(view.result.current.phase).toBe('ready');
+  expect(view.result.current.phase).toBe('loading');
+  expect(source.searchSkills.mock.calls[0]?.[1]?.signal.aborted).toBe(true);
+  await act(async () => pending.resolve({ items: [] }));
+  expect(view.result.current.entries).toEqual([]);
   expect(view.result.current.failure).toBeUndefined();
   expect(source.searchSkills).toHaveBeenCalledTimes(1);
   await act(async () => auth.pending.resolve(signedIn));
-  await waitFor(() => expect(source.searchSkills).toHaveBeenCalledTimes(2));
-  expect(view.result.current.phase).toBe('ready');
+  await waitFor(() => expect(view.result.current.phase).toBe('ready'));
+  expect(source.searchSkills).toHaveBeenCalledTimes(2);
+  expect(view.result.current.entries).toEqual(page.items);
 });
 
 it.each([false, true])(

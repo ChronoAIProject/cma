@@ -1,3 +1,4 @@
+import { capabilityBoundary } from './capability-boundary.mjs';
 import {
   applies,
   binding,
@@ -78,16 +79,27 @@ export default {
     const allowances = exceptions.flatMap(({ entry, sites }) =>
       sites.map((site) => ({ entry, ...site, used: 0 })),
     );
+    const boundary = capabilityBoundary(context, 'focus');
+    function inScope(node) {
+      return applies(
+        context,
+        node,
+        entries.map((entry) => entry ?? undefined),
+      );
+    }
+    function checkReference(node) {
+      if (inScope(node) && boundary.violation(node)) context.report({ node, messageId: 'focus' });
+    }
     return {
+      Identifier: checkReference,
+      MemberExpression: checkReference,
+      ImportExpression: checkReference,
       CallExpression(node) {
-        if (
-          !applies(
-            context,
-            node,
-            entries.map((entry) => entry ?? undefined),
-          )
-        )
+        if (!inScope(node)) return;
+        if (boundary.violation(node)) {
+          context.report({ node, messageId: 'focus' });
           return;
+        }
         const callee = method(context, node);
         const name = member(callee);
         const receiver = callee?.object;
