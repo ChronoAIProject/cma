@@ -35,7 +35,7 @@ for (const [width, height] of [
         await page.reload();
         await expect(page).toHaveURL(url);
         await expect(heading).toBeInViewport({ ratio: 1 });
-        await expect(heading).not.toBeFocused();
+        await expect(heading).toBeFocused();
       }
 
       await page.goBack();
@@ -55,9 +55,27 @@ for (const [width, height] of [
       const direct = await page.context().newPage();
       await fixture.route(direct, baseURL!);
       await direct.goto(sectionURLs[0]!);
-      await expect(direct.getByRole('heading', { name: /^11\. S3 latency/ })).toBeInViewport({
-        ratio: 1,
+      const directArticle = direct.getByRole('article');
+      const latencyHeading = directArticle.getByRole('heading', {
+        name: '11. S3 latency and Server-Timing',
+        exact: true,
       });
+      await expect(latencyHeading).toBeInViewport({ ratio: 1 });
+      await expect(latencyHeading).toBeFocused();
+      await direct.goto(sectionURLs[1]!);
+      const flowHeading = directArticle.getByRole('heading', {
+        name: 'Flow E — Use the agent tools',
+        exact: true,
+      });
+      await expect(flowHeading).toBeInViewport({ ratio: 1 });
+      await expect(flowHeading).toBeFocused();
+      await direct.keyboard.press('Tab');
+      await expect(
+        directArticle.getByRole('link', {
+          name: 'Open full-size Flow E — Use the agent tools — service flow diagram',
+          exact: true,
+        }),
+      ).toBeFocused();
       await direct.goto('/docs/event-gateway#%E0%A4%A');
       await direct.reload();
       await expect(
