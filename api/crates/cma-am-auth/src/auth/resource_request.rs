@@ -86,7 +86,13 @@ pub(super) async fn attach(auth: &AuthState, request: Request, next: Next) -> Re
             ))
         }
     }
-    let verified = match verification::verify(auth, &proof, &descriptor).await {
+    let verification = tokio::time::timeout(
+        super::identity_retry::DEADLINE,
+        verification::verify(auth, &proof, &descriptor),
+    )
+    .await
+    .unwrap_or(Err(verification::Error::Unavailable));
+    let verified = match verification {
         Ok(value) => value,
         Err(verification::Error::Rejected) => {
             return observation.rejected(refusal(
@@ -205,3 +211,7 @@ fn refusal(status: StatusCode, code: &'static str) -> Response {
     )
         .into_response()
 }
+
+#[cfg(test)]
+#[path = "nyxid_timeout_tests.rs"]
+mod timeout_tests;

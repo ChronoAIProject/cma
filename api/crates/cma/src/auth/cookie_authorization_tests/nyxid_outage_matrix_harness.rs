@@ -12,12 +12,12 @@ use tower::ServiceExt;
 use crate::auth::nyxid_proxy::{jwt::Signer, HEADER as PROXY_HEADER};
 
 #[derive(Default)]
-struct Boundary {
+pub(super) struct Boundary {
     entered: AtomicUsize,
     writes: AtomicUsize,
 }
 
-fn application(auth: Arc<AuthState>, boundary: Arc<Boundary>) -> Router {
+pub(super) fn application(auth: Arc<AuthState>, boundary: Arc<Boundary>) -> Router {
     async fn admitted(AuthenticatedCaller(caller): AuthenticatedCaller) -> StatusCode {
         assert_eq!(caller.subject, SubjectId::new("owner"));
         assert!(caller.authorization.allows(Capability::UseOwnSandboxes));
@@ -51,11 +51,11 @@ fn application(auth: Arc<AuthState>, boundary: Arc<Boundary>) -> Router {
         ))
 }
 
-struct Observed {
+pub(super) struct Observed {
     status: StatusCode,
     headers: HeaderMap,
     body: Value,
-    elapsed: Duration,
+    pub(super) elapsed: Duration,
 }
 
 impl Observed {
@@ -175,7 +175,7 @@ fn claims() -> Value {
     })
 }
 
-async fn setup(entry: Entry, evidence: bool) -> (Fixture, HeaderMap) {
+pub(super) async fn setup(entry: Entry, evidence: bool) -> (Fixture, HeaderMap) {
     let mut fixture = Fixture::new().await;
     let AuthMode::Provider { base_url, .. } = fixture.auth.fixture_mode() else {
         unreachable!()
@@ -258,7 +258,7 @@ async fn setup(entry: Entry, evidence: bool) -> (Fixture, HeaderMap) {
     (fixture, headers)
 }
 
-async fn expire_owner(fixture: &Fixture) {
+pub(super) async fn expire_owner(fixture: &Fixture) {
     let previous = fixture
         .store
         .subject(&SubjectId::new("owner"))
@@ -276,7 +276,7 @@ async fn expire_owner(fixture: &Fixture) {
 }
 
 // Advance only idle cache clocks. HTTP and all reported request durations use
-// real time, including the default 15s refresh/proof and 3s JWKS client limits.
+// real time, including the auth operation and JWKS client deadlines.
 async fn advance_idle(duration: Duration) {
     tokio::time::pause();
     tokio::time::advance(duration).await;
@@ -310,7 +310,7 @@ async fn install_fault(endpoint: &RwLock<Reply>, fault: Fault) -> Option<Arc<Gat
     None
 }
 
-async fn assert_boundary(
+pub(super) async fn assert_boundary(
     app: &Router,
     headers: &HeaderMap,
     boundary: &Boundary,
@@ -355,6 +355,11 @@ pub(super) async fn run(entry: Entry, fault: Fault, kind: Kind, evidence: bool) 
         "fault",
         usize::from(expected == OK && kind != Kind::Read),
     );
+    assert!(
+        response.elapsed < Duration::from_secs(3),
+        "{entry:?}/{fault:?}/{kind:?} exceeded the auth response budget: {:?}",
+        response.elapsed,
+    );
     let attempted = fixture.control.requests.load(Ordering::SeqCst) - before;
     let bypasses_provider = entry == Entry::ProxyNoOwner || expected == PROOF_UNSUPPORTED;
     if bypasses_provider {
@@ -371,12 +376,6 @@ pub(super) async fn run(entry: Entry, fault: Fault, kind: Kind, evidence: bool) 
         }
         if fault == Fault::Delayed {
             assert!(response.elapsed >= DELAY);
-        }
-        if fault == Fault::Hung && (entry.refreshes() || entry == Entry::ReadProof) {
-            assert!(
-                response.elapsed >= Duration::from_secs(14),
-                "retain the real 15s timeout finding"
-            );
         }
     }
     if fault == Fault::RateLimited && expected == IDENTITY_UNAVAILABLE {
