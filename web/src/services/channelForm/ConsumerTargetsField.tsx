@@ -79,6 +79,7 @@ export function ConsumerTargetsField({
               label={`${label} ${targetIndex + 1}`}
               value={item}
               options={options}
+              wrapOptionLabels
               validationMessage={validation.itemErrors[targetIndex]}
               groupErrorId={showSectionError ? errorId : undefined}
               onChange={(next) =>
