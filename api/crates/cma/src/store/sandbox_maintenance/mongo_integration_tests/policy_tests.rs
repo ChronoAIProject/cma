@@ -521,144 +521,146 @@ fn audit_record<'a>(records: &'a [ActivityRecord], status: &str) -> &'a Activity
         .unwrap()
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn operator_pause_idle_now_requires_complete_pinned_roster() {
-    use super::platform_stop_integration_tests::{majority_rows, pinned_roster};
-    use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests;
-    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-    use layer2_core::sandbox::store::InactivityPauseCause;
-    use layer2_core::sandbox::{InactivityPauseRefusal, SandboxAutoPauseService};
-    use layer2_core::{
-        ActivityOutcome, ActivityService, ActivityTarget, Authorization, Caller, Capability,
-        PlatformSettingsService,
-    };
-    for complete in [false, true] {
-        let (client, name, store) = database().await;
-        let (parent, agents) = pinned_roster(&store, "sbx_op_roster", complete).await;
-        let (settings, mut policy) = enable(&client, &name).await;
-        // Enablement grace is active for the whole batch.
-        policy.settings.inactivity.grace_started_at = Some(layer2_core::now_rfc3339());
-        let policy = settings
-            .replace(policy.revision, &policy.settings)
-            .await
-            .unwrap();
-        let ordinary = SandboxInactivityPauseRequest {
-            sandbox_id: parent.id.clone(),
-            requested_at: layer2_core::now_rfc3339(),
-            pause_after_seconds: policy.settings.inactivity.pause_after_seconds,
-            auto_pause_enabled: true,
-            expected_policy_revision: Some(policy.revision),
-            cause: InactivityPauseCause::Inactivity,
+fn operator_pause_idle_now_requires_complete_pinned_roster() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        use super::platform_stop_integration_tests::{majority_rows, pinned_roster};
+        use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests;
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        use layer2_core::sandbox::store::InactivityPauseCause;
+        use layer2_core::sandbox::{InactivityPauseRefusal, SandboxAutoPauseService};
+        use layer2_core::{
+            ActivityOutcome, ActivityService, ActivityTarget, Authorization, Caller, Capability,
+            PlatformSettingsService,
         };
-        let ordinary = store
-            .preview_inactivity_pause_with_reason(ordinary)
-            .await
-            .unwrap();
-        assert_eq!(ordinary.outcome, SandboxMaintenanceOutcome::NotEligible);
-        assert_eq!(ordinary.refusal, Some(InactivityPauseRefusal::PolicyGrace));
-        let durable = Arc::new(
-            crate::store::activity::MongoActivityStore::open(
-                &client,
-                &name,
-                std::time::Duration::from_secs(86400),
-            )
-            .await
-            .unwrap(),
-        );
-        let probe = Arc::new(IntentProbe {
-            durable: durable.clone(),
-            store: store.clone(),
-            sandbox_id: parent.id.clone(),
-            observed: Default::default(),
-        });
-        let activity = ActivityService::new(probe.clone());
-        let service = SandboxAutoPauseService::new(
-            Arc::new(PlatformSettingsService::new(
-                Arc::new(settings),
-                activity.clone(),
-            )),
-            Arc::new(store.clone()),
-            activity,
-        );
-        let caller = Caller {
-            subject: SubjectId::new("operator-roster"),
-            authorization: Authorization::new([Capability::ConfigurePlatform]),
-        };
-        let current = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-        assert_eq!(current.status, SandboxStatus::Active);
-        let before = majority_rows(&store).await;
-        let batch = service
-            .batch(&caller, PageRequest::new(1, None).unwrap(), true)
-            .await
-            .unwrap();
-        let rows = majority_rows(&store).await;
-        assert!(batch.enabled);
-        assert_eq!(batch.policy_revision, policy.revision);
-        assert!(batch.refusals.is_empty());
-        // Both arms durably record actor intent before any Pause admission.
-        assert_eq!(
-            *probe.observed.lock().unwrap(),
-            [(SandboxStatus::Active, false, 0_usize)]
-        );
-        let records = durable.list(&ActivityQuery::default()).await.unwrap().items;
-        assert_eq!(records.len(), 2);
-        let (status, expected) = if complete {
-            ("scheduled", ActivityOutcome::Succeeded)
-        } else {
-            let unknown = "auto_pause_outcome_unknown".to_owned();
-            ("uncertain", ActivityOutcome::Failed(unknown))
-        };
-        let intent = audit_record(&records, "requested");
-        let outcome = audit_record(&records, status);
-        let target = Some(ActivityTarget::Resource(format!("sandbox:{}", parent.id)));
-        assert_eq!(intent.actor.as_ref(), Some(&caller.subject));
-        assert_eq!(intent.target, target);
-        assert_eq!(
-            intent.detail.get(DetailKey::Revision),
-            Some(policy.revision.to_string().as_str())
-        );
-        assert_eq!(outcome.actor.as_ref(), Some(&caller.subject));
-        assert_eq!(outcome.target, target);
-        assert_eq!(outcome.outcome, expected);
-        assert_eq!(
-            outcome.detail.get(DetailKey::CorrelationId),
-            Some(intent.id.0.as_str())
-        );
-        let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
-        let after = reopened.get_sandbox(&parent.id).await.unwrap().unwrap();
-        let events = reopened.sandbox_events(&parent.id, 0, 100).await.unwrap();
-        if complete {
-            // Grace refused the ordinary request; the operator request paused.
-            assert_eq!((batch.scheduled, batch.failed, batch.skipped), (1, 0, 0));
-            assert_eq!(batch.next, None);
-            assert_eq!(after.status, SandboxStatus::Pausing);
-            let seconds = policy.settings.inactivity.pause_after_seconds;
-            assert_eq!(
-                after.lifecycle.paused_notice,
-                Some(inactivity_pause_notice(seconds))
+        for complete in [false, true] {
+            let (client, name, store) = database().await;
+            let (parent, agents) = pinned_roster(&store, "sbx_op_roster", complete).await;
+            let (settings, mut policy) = enable(&client, &name).await;
+            // Enablement grace is active for the whole batch.
+            policy.settings.inactivity.grace_started_at = Some(layer2_core::now_rfc3339());
+            let policy = settings
+                .replace(policy.revision, &policy.settings)
+                .await
+                .unwrap();
+            let ordinary = SandboxInactivityPauseRequest {
+                sandbox_id: parent.id.clone(),
+                requested_at: layer2_core::now_rfc3339(),
+                pause_after_seconds: policy.settings.inactivity.pause_after_seconds,
+                auto_pause_enabled: true,
+                expected_policy_revision: Some(policy.revision),
+                cause: InactivityPauseCause::Inactivity,
+            };
+            let ordinary = store
+                .preview_inactivity_pause_with_reason(ordinary)
+                .await
+                .unwrap();
+            assert_eq!(ordinary.outcome, SandboxMaintenanceOutcome::NotEligible);
+            assert_eq!(ordinary.refusal, Some(InactivityPauseRefusal::PolicyGrace));
+            let durable = Arc::new(
+                crate::store::activity::MongoActivityStore::open(
+                    &client,
+                    &name,
+                    std::time::Duration::from_secs(86400),
+                )
+                .await
+                .unwrap(),
             );
-            let lease = after.in_flight_operation().unwrap();
-            assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
-            assert_eq!(lease.phase, OpExecPhase::Executing);
-            assert_eq!(events.len(), 1);
-            assert_eq!(
-                events[0].kind,
-                SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Active,
-                    to: SandboxStatus::Pausing,
-                }
+            let probe = Arc::new(IntentProbe {
+                durable: durable.clone(),
+                store: store.clone(),
+                sandbox_id: parent.id.clone(),
+                observed: Default::default(),
+            });
+            let activity = ActivityService::new(probe.clone());
+            let service = SandboxAutoPauseService::new(
+                Arc::new(PlatformSettingsService::new(
+                    Arc::new(settings),
+                    activity.clone(),
+                )),
+                Arc::new(store.clone()),
+                activity,
             );
-            assert_eq!(events[0].appended_at, intent.at);
-            sandbox_lifecycle_tests::assert_parked_cohort(&reopened, &agents, lease).await;
-        } else {
-            assert_eq!((batch.scheduled, batch.failed, batch.skipped), (0, 1, 0));
-            assert_eq!(batch.next.as_deref(), Some(""));
-            assert_eq!(rows, before);
-            assert_eq!(after, current);
-            assert!(after.in_flight_operation().is_none());
-            assert!(events.is_empty());
+            let caller = Caller {
+                subject: SubjectId::new("operator-roster"),
+                authorization: Authorization::new([Capability::ConfigurePlatform]),
+            };
+            let current = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+            assert_eq!(current.status, SandboxStatus::Active);
+            let before = majority_rows(&store).await;
+            let batch = service
+                .batch(&caller, PageRequest::new(1, None).unwrap(), true)
+                .await
+                .unwrap();
+            let rows = majority_rows(&store).await;
+            assert!(batch.enabled);
+            assert_eq!(batch.policy_revision, policy.revision);
+            assert!(batch.refusals.is_empty());
+            // Both arms durably record actor intent before any Pause admission.
+            assert_eq!(
+                *probe.observed.lock().unwrap(),
+                [(SandboxStatus::Active, false, 0_usize)]
+            );
+            let records = durable.list(&ActivityQuery::default()).await.unwrap().items;
+            assert_eq!(records.len(), 2);
+            let (status, expected) = if complete {
+                ("scheduled", ActivityOutcome::Succeeded)
+            } else {
+                let unknown = "auto_pause_outcome_unknown".to_owned();
+                ("uncertain", ActivityOutcome::Failed(unknown))
+            };
+            let intent = audit_record(&records, "requested");
+            let outcome = audit_record(&records, status);
+            let target = Some(ActivityTarget::Resource(format!("sandbox:{}", parent.id)));
+            assert_eq!(intent.actor.as_ref(), Some(&caller.subject));
+            assert_eq!(intent.target, target);
+            assert_eq!(
+                intent.detail.get(DetailKey::Revision),
+                Some(policy.revision.to_string().as_str())
+            );
+            assert_eq!(outcome.actor.as_ref(), Some(&caller.subject));
+            assert_eq!(outcome.target, target);
+            assert_eq!(outcome.outcome, expected);
+            assert_eq!(
+                outcome.detail.get(DetailKey::CorrelationId),
+                Some(intent.id.0.as_str())
+            );
+            let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+            let after = reopened.get_sandbox(&parent.id).await.unwrap().unwrap();
+            let events = reopened.sandbox_events(&parent.id, 0, 100).await.unwrap();
+            if complete {
+                // Grace refused the ordinary request; the operator request paused.
+                assert_eq!((batch.scheduled, batch.failed, batch.skipped), (1, 0, 0));
+                assert_eq!(batch.next, None);
+                assert_eq!(after.status, SandboxStatus::Pausing);
+                let seconds = policy.settings.inactivity.pause_after_seconds;
+                assert_eq!(
+                    after.lifecycle.paused_notice,
+                    Some(inactivity_pause_notice(seconds))
+                );
+                let lease = after.in_flight_operation().unwrap();
+                assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+                assert_eq!(lease.phase, OpExecPhase::Executing);
+                assert_eq!(events.len(), 1);
+                assert_eq!(
+                    events[0].kind,
+                    SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Active,
+                        to: SandboxStatus::Pausing,
+                    }
+                );
+                assert_eq!(events[0].appended_at, intent.at);
+                sandbox_lifecycle_tests::assert_parked_cohort(&reopened, &agents, lease).await;
+            } else {
+                assert_eq!((batch.scheduled, batch.failed, batch.skipped), (0, 1, 0));
+                assert_eq!(batch.next.as_deref(), Some(""));
+                assert_eq!(rows, before);
+                assert_eq!(after, current);
+                assert!(after.in_flight_operation().is_none());
+                assert!(events.is_empty());
+            }
+            client.database(&name).drop().await.unwrap();
         }
-        client.database(&name).drop().await.unwrap();
-    }
+    });
 }

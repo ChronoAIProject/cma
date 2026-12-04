@@ -2,13 +2,17 @@
 //! GET that offers Pause is also the first moment Pause can be admitted.
 use super::super::native_pool_tests::NATIVE_POOL_FIXTURE_IMAGE;
 use super::super::native_suspension_tests::FencedNativeFixture;
+use super::phase_c_log::Attempt;
 use super::phase_c_probe::PhaseCProbe;
 use super::public_pause::{assert_public_pause_refused, AutomaticPauseOff};
 use super::roster_fixtures::{
-    assert_complete_roster, assert_failed_create, assert_nothing_published, break_second_revision,
-    conflict_slot, lift_conflict, observe_withheld, run_until_failed, slot_key, two_slot_create,
+    assert_complete_roster, assert_failed_create, assert_nothing_published, assert_rollback_fenced,
+    break_second_revision, conflict_slot, drive_rollback_commit, journal_original_allocation,
+    lift_conflict, observe_withheld, run_until_failed, run_until_rollback_fenced, slot_key,
+    two_slot_create,
 };
 use super::*;
+use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::sandbox::{LiveAgentRegistry, SandboxReconciler};
 use crate::store::MongoProfileStore;
 use layer2_core::sandbox::store::{
@@ -300,12 +304,14 @@ async fn reconciliation_completes_a_published_roster_while_automatic_pause_is_of
 async fn cold_create_roster_refusal_never_publishes_pause_eligible() {
     for refusal_attempt in [1, 3] {
         let (fixture, probe) = PhaseCProbe::fixture().await;
+        // The final arm's provider journals the original allocation.
+        journal_original_allocation(&fixture, refusal_attempt == 3);
         let create = two_slot_create(&fixture).await;
         conflict_slot(&fixture, &create, 1).await;
         probe.confirmed_refusal_control(&fixture, &create).await;
-        let database = fixture.database();
+        let name = fixture.database().name().to_owned();
         probe
-            .inject_write_conflicts_before(refusal_attempt, database.name())
+            .inject_write_conflicts_before(refusal_attempt, &name)
             .await;
         let id = &create.sandbox.id;
         let mark = probe.mark();
@@ -328,7 +334,9 @@ async fn cold_create_roster_refusal_never_publishes_pause_eligible() {
         assert!(last.slot_zero_staged(&create), "{last:?}");
         assert!(last.refused_slot_one(&create), "{last:?}");
         assert!(last.abort_confirmed() && !last.commit_sent(), "{last:?}");
-        assert!(last.started_at_ms() < create.operation.deadline_at_ms);
+        let refused = last.refused_at_ms(&create).unwrap(); // its own refusal
+        assert!(refused < create.operation.deadline_at_ms);
+        eprintln!("same-call attempts {count}, refusal at {refused}");
         observe_withheld(&fixture, &create).await;
         assert_nothing_published(&fixture, &create, Some(1)).await;
         assert_public_pause_refused(&fixture, id).await;
@@ -336,12 +344,19 @@ async fn cold_create_roster_refusal_never_publishes_pause_eligible() {
             lift_conflict(&fixture, &create, 1).await;
             assert_complete_roster(&fixture, &create).await;
         } else {
+            // Later runs refuse again until the original deadline fences the
+            // rollback; no refusal or commit falls after that deadline.
             let worker = &probe.worker(&fixture);
-            let bound = Duration::from_secs(240);
-            let (_, refused) = run_until_failed(&fixture, &create, worker, bound).await;
-            let refused = refused.unwrap_or(last.started_at_ms());
-            assert!(refused < create.operation.deadline_at_ms);
-            assert_failed_create(&fixture, &create).await;
+            run_until_rollback_fenced(&fixture, &create, worker, Duration::from_secs(240)).await;
+            for attempt in probe.attempts_since(mark) {
+                let at = attempt.refused_at_ms(&create);
+                assert!(at.is_none_or(|at| at < create.operation.deadline_at_ms));
+                assert!(!attempt.commit_sent(), "{attempt:?}");
+            }
+            assert_rollback_fenced(&fixture, &create, worker).await;
+            assert_nothing_published(&fixture, &create, Some(1)).await;
+            drive_rollback_commit(&fixture, &create, worker).await;
+            assert_failed_create(&fixture, &create, RollbackCause::Deadline).await;
             assert_nothing_published(&fixture, &create, Some(1)).await;
         }
         fixture.finish().await;
@@ -362,7 +377,7 @@ async fn cold_create_roster_refusal_requires_confirmed_abort_before_retry() {
     conflict_slot(&fixture, &create, 1).await;
     // The ordinary refusal confirms its abort and recovers without a hold.
     probe.confirmed_refusal_control(&fixture, &create).await;
-    probe.reject_aborts().await;
+    probe.drop_abort_replies().await;
     let id = &create.sandbox.id;
     let mark = probe.mark();
     let unconfirmed = probe.worker(&fixture).run_one(id, SystemTime::now()).await;
@@ -371,13 +386,14 @@ async fn cold_create_roster_refusal_requires_confirmed_abort_before_retry() {
             if message.contains("abort is unconfirmed")),
         "{unconfirmed:?}"
     );
+    // The same call made exactly one attempt: no retry after the abort.
     let attempts = probe.attempts_since(mark);
     let [original] = attempts.as_slice() else {
-        panic!("one Phase C transaction: {attempts:?}");
+        panic!("one Phase C transaction in the same call: {attempts:?}");
     };
     assert!(original.slot_zero_staged(&create), "{original:?}");
     assert!(original.refused_slot_one(&create), "{original:?}");
-    assert!(original.aborts_rejected() && !original.commit_sent());
+    assert!(original.aborts_unacknowledged() && !original.commit_sent());
     probe.assert_transaction_outstanding(original).await;
     // Later aborts are acknowledged; the unacknowledged one stays open.
     probe.release_fail_point().await;
@@ -387,14 +403,23 @@ async fn cold_create_roster_refusal_requires_confirmed_abort_before_retry() {
     assert_nothing_published(&fixture, &create, Some(1)).await;
     // Clear the refusal while the original transaction is still open.
     lift_conflict(&fixture, &create, 1).await;
-    for _ in 0..2 {
+    // Later eligible sweeps, recorded apart from the same call: each
+    // discovers and then separately claims while the original stays open.
+    for sweep in 0..2 {
         let swept = probe.run_eligible_scoped_sweep(&fixture, &create).await;
+        assert_ne!(swept.discovery.0, swept.claim.0, "{swept:?}");
+        // A fresh Phase C attempt may start; each stops at its first write.
+        assert!(
+            swept.attempts.iter().all(Attempt::stopped_at_parent),
+            "{swept:?}"
+        );
         probe.assert_transaction_outstanding(original).await;
         probe.assert_no_create_commit();
         observe_withheld(&fixture, &create).await;
         assert_nothing_published(&fixture, &create, None).await;
         assert_public_pause_refused(&fixture, id).await;
-        eprintln!("eligible sweep while the refusal is open: {swept}");
+        let outcome = &swept.outcome;
+        eprintln!("later eligible sweep {sweep} ({outcome}) while the refusal is open: {swept:?}");
     }
     probe.kill_exact_session(original).await;
     let commit = probe.run_recovery_sweeps(&fixture, &create).await;
@@ -442,7 +467,7 @@ async fn cold_create_unresolved_pinned_revision_never_publishes_pause_eligible()
             .bootstrap_requests()
             .is_empty());
         assert_nothing_published(&fixture, &create, None).await;
-        assert_failed_create(&fixture, &create).await;
+        assert_failed_create(&fixture, &create, RollbackCause::EffectRefused).await;
         fixture.finish().await;
     }
     let fixture = FencedNativeFixture::new_managed(Vec::new()).await;

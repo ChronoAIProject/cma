@@ -264,13 +264,15 @@ async fn continuous_reconciliation_uses_live_inactivity_policy() {
     Box::pin(inventory::exercise_live_inactivity_policy()).await;
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn continuous_reconciliation_respects_pinned_roster_for_inactivity_pause() {
-    // Independent fixtures: the missing slot first, then the complete roster.
-    for complete in [false, true] {
-        pinned_inactivity::exercise_pinned_roster_inactivity(complete).await;
-    }
+fn continuous_reconciliation_respects_pinned_roster_for_inactivity_pause() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        // Independent fixtures: the missing slot first, then the complete roster.
+        for complete in [false, true] {
+            pinned_inactivity::exercise_pinned_roster_inactivity(complete).await;
+        }
+    });
 }
 
 #[tokio::test]

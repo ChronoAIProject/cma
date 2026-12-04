@@ -1,8 +1,9 @@
 //! Real cold Creates whose Workspace pins two exact Agent Profile revisions,
 //! with faults applied between admission and Phase B or Phase C.
+mod rollback;
 use super::super::native_pool_tests::NATIVE_POOL_FIXTURE_IMAGE;
 use super::super::native_suspension_tests::FencedNativeFixture;
-use super::public_pause::{assert_public_pause_admitted, assert_public_pause_refused};
+use super::public_pause::assert_public_pause_admitted;
 use super::*;
 use layer2_core::profiles::{AgentProfileRef, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -13,6 +14,10 @@ use layer2_core::sandbox::{AgentOrigin, SandboxEventKind, WorkspaceStatus};
 use layer2_core::DEFAULT_AGENT_PROFILE_ID;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReadConcern;
+pub(super) use rollback::{
+    assert_failed_create, assert_rollback_fenced, drive_rollback_commit,
+    journal_original_allocation, run_until_rollback_fenced,
+};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The second pinned Agent Profile: an exact copy of the default revision.
@@ -365,33 +370,4 @@ pub(super) async fn assert_complete_roster(fixture: &FencedNativeFixture, create
         .count();
     assert_eq!(completions, 1);
     assert_public_pause_admitted(fixture, &active.id).await;
-}
-
-/// The Create failed closed: its rollback recorded exactly one Failed event
-/// carrying the stored failure, never an Active publication, and the public
-/// boundary refuses Pause.
-pub(super) async fn assert_failed_create(fixture: &FencedNativeFixture, create: &PinnedCreate) {
-    let failed = fixture.stored(&create.sandbox.id).await;
-    assert_eq!(failed.status, SandboxStatus::Failed, "{failed:?}");
-    assert!(failed.failure.is_some(), "{failed:?}");
-    assert!(failed.in_flight_operation().is_none(), "{failed:?}");
-    let events = fixture
-        .store
-        .sandbox_events(&failed.id, 0, 200)
-        .await
-        .unwrap();
-    let recorded = events.iter().filter(|event| {
-        matches!(&event.kind, SandboxEventKind::Failed { failure } if Some(failure) == failed.failure.as_ref())
-    });
-    let published = events.iter().filter(|event| {
-        matches!(
-            event.kind,
-            SandboxEventKind::StatusChanged {
-                to: SandboxStatus::Active,
-                ..
-            }
-        )
-    });
-    assert_eq!((recorded.count(), published.count()), (1, 0), "{events:?}");
-    assert_public_pause_refused(fixture, &failed.id).await;
 }

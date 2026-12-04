@@ -154,57 +154,61 @@ async fn install_spend_stop(fixture: &FencedNativeFixture) {
     fixture.store.evaluate_period(now).await.unwrap();
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn platform_spend_stop_admits_the_published_roster() {
-    let fixture = FencedNativeFixture::new_managed(Vec::new()).await;
-    let (active, started) = ready_roster(&fixture).await;
-    install_spend_stop(&fixture).await;
-    let outcome = fixture
-        .store
-        .schedule_inactivity_pause(SandboxInactivityPauseRequest {
-            sandbox_id: active.id.clone(),
-            requested_at: quiet_after(120),
-            pause_after_seconds: 0,
-            auto_pause_enabled: true,
-            expected_policy_revision: None,
-            cause: InactivityPauseCause::PlatformSpendStop,
-        })
-        .await
-        .unwrap();
-    assert_eq!(outcome, SandboxMaintenanceOutcome::Scheduled);
-    assert_pausing(&fixture, &active, started).await;
-    fixture.finish().await;
+fn platform_spend_stop_admits_the_published_roster() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        let fixture = FencedNativeFixture::new_managed(Vec::new()).await;
+        let (active, started) = ready_roster(&fixture).await;
+        install_spend_stop(&fixture).await;
+        let outcome = fixture
+            .store
+            .schedule_inactivity_pause(SandboxInactivityPauseRequest {
+                sandbox_id: active.id.clone(),
+                requested_at: quiet_after(120),
+                pause_after_seconds: 0,
+                auto_pause_enabled: true,
+                expected_policy_revision: None,
+                cause: InactivityPauseCause::PlatformSpendStop,
+            })
+            .await
+            .unwrap();
+        assert_eq!(outcome, SandboxMaintenanceOutcome::Scheduled);
+        assert_pausing(&fixture, &active, started).await;
+        fixture.finish().await;
+    });
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn operator_pause_idle_now_admits_the_published_roster() {
-    let fixture = FencedNativeFixture::new_managed(Vec::new()).await;
-    let (active, started) = ready_roster(&fixture).await;
-    let settings = settings(&fixture).await;
-    let current = settings.read().await.unwrap();
-    let mut enabled = current.settings;
-    enabled.inactivity.auto_pause_enabled = true;
-    enabled.inactivity.grace_started_at = Some(layer2_core::now_rfc3339());
-    let stored = settings.replace(current.revision, &enabled).await.unwrap();
-    let threshold = stored.settings.inactivity.pause_after_seconds;
-    // The operator request skips the enablement grace, never the threshold.
-    let outcome = fixture
-        .store
-        .schedule_inactivity_pause(SandboxInactivityPauseRequest {
-            sandbox_id: active.id.clone(),
-            requested_at: quiet_after(threshold + 120),
-            pause_after_seconds: threshold,
-            auto_pause_enabled: true,
-            expected_policy_revision: Some(stored.revision),
-            cause: InactivityPauseCause::OperatorInactivity,
-        })
-        .await
-        .unwrap();
-    assert_eq!(outcome, SandboxMaintenanceOutcome::Scheduled);
-    assert_pausing(&fixture, &active, started).await;
-    fixture.finish().await;
+fn operator_pause_idle_now_admits_the_published_roster() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        let fixture = FencedNativeFixture::new_managed(Vec::new()).await;
+        let (active, started) = ready_roster(&fixture).await;
+        let settings = settings(&fixture).await;
+        let current = settings.read().await.unwrap();
+        let mut enabled = current.settings;
+        enabled.inactivity.auto_pause_enabled = true;
+        enabled.inactivity.grace_started_at = Some(layer2_core::now_rfc3339());
+        let stored = settings.replace(current.revision, &enabled).await.unwrap();
+        let threshold = stored.settings.inactivity.pause_after_seconds;
+        // The operator request skips the enablement grace, never the threshold.
+        let outcome = fixture
+            .store
+            .schedule_inactivity_pause(SandboxInactivityPauseRequest {
+                sandbox_id: active.id.clone(),
+                requested_at: quiet_after(threshold + 120),
+                pause_after_seconds: threshold,
+                auto_pause_enabled: true,
+                expected_policy_revision: Some(stored.revision),
+                cause: InactivityPauseCause::OperatorInactivity,
+            })
+            .await
+            .unwrap();
+        assert_eq!(outcome, SandboxMaintenanceOutcome::Scheduled);
+        assert_pausing(&fixture, &active, started).await;
+        fixture.finish().await;
+    });
 }
 
 #[tokio::test]

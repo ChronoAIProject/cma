@@ -2,6 +2,25 @@ use super::*;
 
 #[async_trait::async_trait]
 impl HostedBackend for NativeBackend {
+    async fn supports_journaled_create(
+        &self,
+        _: &ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<bool> {
+        Ok(self.journaled_create.load(Ordering::SeqCst))
+    }
+    async fn finalize_create_allocation(
+        &self,
+        rollback: &layer3_adapter::create_allocation::CreateAllocationRollback,
+        _: &dyn layer3_adapter::create_allocation::AllocationRollbackJournal,
+    ) -> layer3_adapter::Result<Option<layer3_adapter::create_allocation::CreateAllocationFinality>>
+    {
+        let released = self.create_finality.load(Ordering::SeqCst);
+        Ok(released.then(|| {
+            layer3_adapter::create_allocation::CreateAllocationFinality::fixture_absent(
+                rollback.clone(),
+            )
+        }))
+    }
     async fn prepare_runtime_transition(
         &self,
         handle: &RuntimeHandle,
@@ -174,8 +193,13 @@ impl HostedBackend for NativeBackend {
 
     async fn provision(
         &self,
-        request: ProviderSandboxRequest,
+        mut request: ProviderSandboxRequest,
     ) -> layer3_adapter::Result<RuntimeHandle> {
+        // Like the native provider, admission and adoption see one keyless
+        // request; a journaled allocation's key never reaches the runtime.
+        request
+            .metadata
+            .remove(ProviderSandboxRequest::NATIVE_ALLOCATION_KEY);
         let mut rows = self.row.lock().await;
         if let Some(row) = rows.as_ref() {
             assert_eq!(row.request, request);

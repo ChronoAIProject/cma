@@ -350,69 +350,71 @@ async fn stale_stop_pause_request_cannot_pause_without_current_authority() {
     client.database(&name).drop().await.unwrap();
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn platform_spend_stop_pause_requires_complete_pinned_roster() {
-    use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests;
-    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-    for complete in [false, true] {
-        let (client, name, store) = database().await;
-        install_stop(&store).await;
-        let (parent, agents) = pinned_roster(&store, "sbx_stop_roster", complete).await;
-        let current = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-        let always_on = store
-            .set_sandbox_always_on(current.id.clone(), current.revision, true)
-            .await
-            .unwrap();
-        let id = always_on.id.clone();
-        // Keep-alive refuses ordinary inactivity, so only the stop branch remains.
-        let mut inactivity = pause(&id);
-        inactivity.auto_pause_enabled = true;
-        assert_eq!(
-            store.schedule_inactivity_pause(inactivity).await.unwrap(),
-            SandboxMaintenanceOutcome::NotEligible
-        );
-        let before = majority_rows(&store).await;
-        let result = store.schedule_inactivity_pause(platform_stop(&id)).await;
-        let rows = majority_rows(&store).await;
-        let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
-        let after = reopened.get_sandbox(&id).await.unwrap().unwrap();
-        let events = reopened.sandbox_events(&id, 0, 100).await.unwrap();
-        if complete {
-            assert_eq!(result, Ok(SandboxMaintenanceOutcome::Scheduled));
-            assert_eq!(after.status, SandboxStatus::Pausing);
+fn platform_spend_stop_pause_requires_complete_pinned_roster() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests;
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        for complete in [false, true] {
+            let (client, name, store) = database().await;
+            install_stop(&store).await;
+            let (parent, agents) = pinned_roster(&store, "sbx_stop_roster", complete).await;
+            let current = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+            let always_on = store
+                .set_sandbox_always_on(current.id.clone(), current.revision, true)
+                .await
+                .unwrap();
+            let id = always_on.id.clone();
+            // Keep-alive refuses ordinary inactivity, so only the stop branch remains.
+            let mut inactivity = pause(&id);
+            inactivity.auto_pause_enabled = true;
             assert_eq!(
-                after.lifecycle.paused_notice.as_deref(),
-                Some(PLATFORM_SPEND_PAUSE_NOTICE)
+                store.schedule_inactivity_pause(inactivity).await.unwrap(),
+                SandboxMaintenanceOutcome::NotEligible
             );
-            assert_eq!(
-                after.profile, always_on.profile,
-                "the preference is unchanged"
-            );
-            assert_eq!(after.profile.always_on, Some(true));
-            let lease = after.in_flight_operation().unwrap();
-            assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
-            assert_eq!(lease.phase, OpExecPhase::Executing);
-            assert!(lease.op_fence > 0);
-            assert_eq!(events.len(), 1);
-            assert_eq!(
-                events[0].kind,
-                SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Active,
-                    to: SandboxStatus::Pausing,
-                }
-            );
-            assert_eq!(events[0].appended_at, LATER);
-            sandbox_lifecycle_tests::assert_parked_cohort(&reopened, &agents, lease).await;
-        } else {
-            // The roster refusal rolls back the whole Pause publication.
-            assert_eq!(result, Err(SandboxStoreError::Conflict));
-            assert_eq!(rows, before);
-            assert_eq!(after, always_on);
-            assert_eq!(after.status, SandboxStatus::Active);
-            assert!(after.in_flight_operation().is_none());
-            assert!(events.is_empty());
+            let before = majority_rows(&store).await;
+            let result = store.schedule_inactivity_pause(platform_stop(&id)).await;
+            let rows = majority_rows(&store).await;
+            let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+            let after = reopened.get_sandbox(&id).await.unwrap().unwrap();
+            let events = reopened.sandbox_events(&id, 0, 100).await.unwrap();
+            if complete {
+                assert_eq!(result, Ok(SandboxMaintenanceOutcome::Scheduled));
+                assert_eq!(after.status, SandboxStatus::Pausing);
+                assert_eq!(
+                    after.lifecycle.paused_notice.as_deref(),
+                    Some(PLATFORM_SPEND_PAUSE_NOTICE)
+                );
+                assert_eq!(
+                    after.profile, always_on.profile,
+                    "the preference is unchanged"
+                );
+                assert_eq!(after.profile.always_on, Some(true));
+                let lease = after.in_flight_operation().unwrap();
+                assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+                assert_eq!(lease.phase, OpExecPhase::Executing);
+                assert!(lease.op_fence > 0);
+                assert_eq!(events.len(), 1);
+                assert_eq!(
+                    events[0].kind,
+                    SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Active,
+                        to: SandboxStatus::Pausing,
+                    }
+                );
+                assert_eq!(events[0].appended_at, LATER);
+                sandbox_lifecycle_tests::assert_parked_cohort(&reopened, &agents, lease).await;
+            } else {
+                // The roster refusal rolls back the whole Pause publication.
+                assert_eq!(result, Err(SandboxStoreError::Conflict));
+                assert_eq!(rows, before);
+                assert_eq!(after, always_on);
+                assert_eq!(after.status, SandboxStatus::Active);
+                assert!(after.in_flight_operation().is_none());
+                assert!(events.is_empty());
+            }
+            client.database(&name).drop().await.unwrap();
         }
-        client.database(&name).drop().await.unwrap();
-    }
+    });
 }

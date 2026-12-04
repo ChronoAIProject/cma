@@ -1,3 +1,5 @@
+use super::native_pool_tests::NATIVE_POOL_FIXTURE_IMAGE;
+use super::native_suspension_tests::FencedNativeFixture;
 use super::*;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer3_adapter::RuntimeProvisionRequest;
@@ -84,21 +86,43 @@ impl ColdAllocationFault {
     }
 }
 
+/// A numbered cold Create mints credential generation 1, installs the Sandbox
+/// software in its one Bootstrap carrying that credential, then publishes its
+/// Workspace Profiles in index order before the Sandbox becomes Active.
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn create_installs_before_credential_then_builds_workspaces_in_order() {
-    let harness = Harness::new(
-        vec!["apt-get update".into(), "apt-get install -y git".into()],
-        2,
-        Duration::from_secs(60),
+    use crate::sandbox::credential::SandboxCredentialCustody as _;
+    use layer2_core::sandbox::store::{SandboxEventStore as _, WorkspaceStore as _};
+
+    let commands = vec!["apt-get update".into(), "apt-get install -y git".into()];
+    let fixture = FencedNativeFixture::new_managed(commands).await;
+    let provider = fixture.runtime_observations();
+    provider.record_credential_requests();
+    // The original two-Workspace-Profile request.
+    let mut request = fixture.harness().create().await;
+    let profiles = crate::store::MongoProfileStore::open(
+        fixture.database().client(),
+        fixture.database().name(),
     )
-    .await;
-    harness.backend.record_credential_requests();
-    let created = harness.create().await;
+    .await
+    .unwrap();
+    request.profile.content.workspace_profiles = vec![
+        super::profile_fixtures::seed_empty_workspace_profile(&profiles, 0).await,
+        super::profile_fixtures::seed_empty_workspace_profile(&profiles, 1).await,
+    ];
+    request.profile.digest =
+        layer2_core::profiles::content_digest(&request.profile.content).unwrap();
+    let created = fixture.admit_create(request).await;
     assert_eq!(created.status, SandboxStatus::Provisioning);
     let admitted = created.operation_lease().unwrap();
     assert_eq!(admitted.op_kind, MajorOpKind::ProvisionSandbox);
-    let active = harness
-        .drive_active(&created.id, start_time(&created))
+    let active = fixture
+        .drive(
+            &created.id,
+            SandboxStatus::Active,
+            NATIVE_POOL_FIXTURE_IMAGE,
+        )
         .await;
 
     assert_eq!(active.status, SandboxStatus::Active);
@@ -110,42 +134,35 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     assert_eq!(active.credential.key_generation, 1);
     assert!(active.credential.current.is_some());
     assert!(active.credential.pending.is_none());
-    assert!(harness
-        .credentials
-        .material(&created.id, 1)
+    let material = fixture
+        .credential_custody()
+        .get(&created.id, 1)
         .await
         .unwrap()
-        .is_some());
-    let bootstraps = harness.backend.bootstrap_requests();
+        .expect("custody holds the Create's credential generation");
+    let binding = active.runtime.as_ref().unwrap();
+    let process = fixture
+        .backend()
+        .pod(&RuntimeHandle(binding.runtime_id.clone()))
+        .await
+        .unwrap();
+    let bootstraps = provider.bootstrap_requests();
     let [(handle, bootstrap)] = bootstraps.as_slice() else {
         panic!("expected one bootstrap for the created runtime");
     };
-    assert_eq!(handle.as_str(), active.runtime.as_ref().unwrap().runtime_id);
+    assert_eq!(handle, &process);
     assert_eq!(
         bootstrap.request.install.commands,
         ["apt-get update", "apt-get install -y git"]
     );
     assert_eq!(
         bootstrap.request.credential.value.expose(),
-        "one-time-secret-1"
+        material.value.expose()
     );
     assert_eq!(bootstrap.request.credential.custody_generation, Some(1));
     // Layer 4's proxy_is_absent_during_install_and_binds_after_credential
     // observes the ordering inside the actual v4 receiver.
-    assert_eq!(
-        harness.actions.snapshot(),
-        [
-            "mint:1",
-            "workspace:0:wkp_worker_0",
-            "workspace:1:wkp_worker_1",
-        ]
-    );
-    let binding = active.runtime.as_ref().unwrap();
-    let runtime = harness
-        .backend
-        .snapshot(&RuntimeHandle(binding.runtime_id.clone()))
-        .await
-        .unwrap();
+    let runtime = provider.snapshot(&process).await.unwrap();
     assert_eq!(runtime.request.env["PROJECT_MODE"], "integration");
     assert_eq!(
         runtime.request.env["NYXID_ACCESS_TOKEN"],
@@ -153,16 +170,48 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     );
     assert!(runtime.credential_delivered);
 
-    let events = harness
+    let events = fixture
         .store
         .sandbox_events(&created.id, 0, 20)
         .await
         .unwrap();
     assert_eq!(events[0].kind, SandboxEventKind::Created);
-    assert_cold_workspace_publication_order(
-        &events,
-        &bootstrap.request.default_workspace.workspace_id,
-    );
+    let default_workspace = &bootstrap.request.default_workspace.workspace_id;
+    assert_cold_workspace_publication_order(&events, default_workspace);
+    // Generation 1 is minted before the Bootstrap that builds Workspace 0
+    // carries it; Workspace 1 is published after Workspace 0, before Active.
+    let created_workspaces = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            SandboxEventKind::WorkspaceCreated { workspace_id } => {
+                Some((event.seq, workspace_id.clone()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(first_seq, first), (second_seq, second)] = created_workspaces.as_slice() else {
+        panic!("both Workspace Profiles are published: {created_workspaces:?}");
+    };
+    assert_eq!(first.as_str(), default_workspace.as_str());
+    assert!(first_seq < second_seq);
+    let activated = events
+        .iter()
+        .find(|event| {
+            event.kind
+                == SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Provisioning,
+                    to: SandboxStatus::Active,
+                }
+        })
+        .unwrap();
+    assert!(*second_seq < activated.seq);
+    let mut published = Vec::new();
+    for id in [first, second] {
+        let workspace = fixture.store.get_workspace(id).await.unwrap().unwrap();
+        published.push(workspace.profile.id.0);
+    }
+    assert_eq!(published, ["wkp_worker_0", "wkp_worker_1"]);
+    fixture.finish().await;
 }
 
 pub(super) fn assert_cold_workspace_publication_order(
@@ -205,10 +254,12 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     retained::worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint().await;
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn worker_updates_a_retained_image_without_installing_again() {
-    retained::worker_updates_a_retained_image_without_installing_again().await;
+fn worker_updates_a_retained_image_without_installing_again() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        retained::worker_updates_a_retained_image_without_installing_again().await;
+    });
 }
 
 #[tokio::test]
@@ -239,11 +290,18 @@ async fn worker_rejects_unpinned_rotation_target_before_bootstrap_restore() {
     database.drop().await.unwrap();
 }
 
+/// A Bootstrap refused before it reaches the runtime leaves the allocated
+/// runtime bound. A fresh worker under a later claim fence reattaches that
+/// runtime and installs once, keyed by the Create's originating fence.
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn restarted_worker_reattaches_before_install_with_a_fence_independent_identity() {
-    let harness = Harness::new(vec!["touch installed".into()], 0, Duration::from_secs(60)).await;
-    harness.backend.record_credential_requests();
-    let created = harness.create().await;
+    use std::sync::atomic::Ordering;
+
+    let fixture = FencedNativeFixture::new_with_commands(vec!["touch installed".into()]).await;
+    let provider = fixture.runtime_observations();
+    provider.record_credential_requests();
+    let created = fixture.create_without_bootstrap_agents().await;
     let admitted = created.operation_lease().unwrap();
     let bootstrap_key = layer2_core::DeterministicKeyTree::new(
         created.id.as_str(),
@@ -251,57 +309,75 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
         admitted.originating_fence(),
     )
     .supervisor_operation_key("bootstrap");
-    let now = start_time(&created);
-    harness.run(&created.id, now).await;
-    let mut installing = harness.stored(&created.id).await;
-    let revision = installing.revision;
-    installing.runtime.as_mut().unwrap().runtime_version =
-        CodexSandboxSpec::default().deployment.image.uri;
-    installing.revision += 1;
-    harness
+    let image = NATIVE_POOL_FIXTURE_IMAGE;
+    let unavailable = &fixture.backend().fail_credential_transiently;
+    unavailable.store(true, Ordering::SeqCst);
+    let attempts = &fixture.backend().credential_delivery_attempts;
+    let original = fixture.worker(image);
+    for _ in 0..10 {
+        if attempts.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        fixture
+            .step_with_worker(&created.id, SystemTime::now(), &original)
+            .await;
+    }
+    drop(original);
+    let installing = fixture.stored(&created.id).await;
+    assert_eq!(installing.status, SandboxStatus::Provisioning);
+    let bound = installing
+        .runtime
+        .clone()
+        .expect("the allocated runtime stays bound before install");
+    assert!(provider.bootstrap_requests().is_empty());
+    assert!(attempts.load(Ordering::SeqCst) >= 1);
+    unavailable.store(false, Ordering::SeqCst);
+    // The original worker is gone: its lease expires and a replacement claim
+    // takes the Create under a later fence.
+    let now = fixture
         .store
-        .save_sandbox(revision, installing.clone())
+        .sandbox_phases("provisioning")
+        .server_time_ms()
         .await
         .unwrap();
-    let expected_runtime = installing.runtime.as_ref().unwrap().runtime_id.clone();
+    let rows = fixture
+        .database()
+        .collection::<mongodb::bson::Document>("sandboxes");
+    let expired = rows
+        .update_one(
+            mongodb::bson::doc! {"_id": created.id.as_str()},
+            mongodb::bson::doc! {"$set": {"op_lease.lease_until_ms": now - 1}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(expired.matched_count, 1);
 
-    let restarted: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::with_backend(
-        harness.backend.clone(),
-        CodexSandboxSpec::default(),
-    ));
-    crate::sandbox::reconciliation::SandboxReconciler::new(
-        harness.store.clone(),
-        restarted.clone(),
-        Arc::new(harness.policy.clone()),
-        "test".into(),
-    )
-    .initialize(now)
-    .await
-    .unwrap();
-    let worker = harness.worker_with_adapter("restarted-worker", restarted);
-    assert!(worker.run_one(&created.id, now).await.unwrap());
-
-    let installed = harness.stored(&created.id).await;
-    assert_eq!(installed.status, SandboxStatus::Active);
+    // Every later step builds a fresh worker and adapter, as after a restart.
+    let installed = fixture
+        .drive(&created.id, SandboxStatus::Active, image)
+        .await;
     assert_eq!(installed.credential.key_generation, 1);
     assert!(installed.credential.delivered);
-    assert_eq!(
-        installed.runtime.as_ref().unwrap().runtime_id,
-        expected_runtime
-    );
-    let bootstraps = harness.backend.bootstrap_requests();
+    let runtime = installed.runtime.as_ref().unwrap();
+    assert_eq!(runtime.runtime_id, bound.runtime_id);
+    assert_eq!(runtime.boot_id, bound.boot_id);
+    let process = fixture
+        .backend()
+        .pod(&RuntimeHandle(runtime.runtime_id.clone()))
+        .await
+        .unwrap();
+    let bootstraps = provider.bootstrap_requests();
     let [(handle, bootstrap)] = bootstraps.as_slice() else {
         panic!("expected one bootstrap after reattachment");
     };
-    assert_eq!(handle.as_str(), expected_runtime);
+    assert_eq!(handle, &process);
     assert_eq!(bootstrap.request.rt_op_id, bootstrap_key.as_str());
+    assert!(bootstrap.authority_fence > admitted.originating_fence());
     assert_eq!(bootstrap.request.install.commands, ["touch installed"]);
     let provenance = bootstrap.provenance.as_ref().unwrap();
     assert_eq!(provenance.originating_fence, admitted.originating_fence());
     assert_eq!(provenance.runtime.sandbox_id, created.id.as_str());
     assert_eq!(provenance.runtime.generation, 1);
-    assert_eq!(
-        provenance.runtime.boot_id,
-        installing.runtime.unwrap().boot_id.unwrap()
-    );
+    assert_eq!(provenance.runtime.boot_id, bound.boot_id.unwrap());
+    fixture.finish().await;
 }

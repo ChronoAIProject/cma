@@ -67,6 +67,10 @@ pub(in crate::sandbox::worker_tests) struct NativeBackend {
     pub deny_inventory: Arc<AtomicBool>,
     pub deny_teardown: Arc<AtomicBool>,
     pub hold_finality: Arc<AtomicBool>,
+    /// Dispatch cold Creates through the journaled allocation path.
+    pub journaled_create: Arc<AtomicBool>,
+    /// Report Create allocation finality once the test releases it.
+    pub create_finality: Arc<AtomicBool>,
     pub retirement_home: Arc<Mutex<Option<Arc<dyn layer3_adapter::HomeVolumeStore>>>>,
     pub retirement_client:
         Arc<Mutex<Option<Arc<layer3_adapter::agent_sandbox::AgentSandboxClient>>>>,

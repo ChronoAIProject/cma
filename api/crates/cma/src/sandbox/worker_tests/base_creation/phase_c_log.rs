@@ -9,7 +9,6 @@ use std::sync::Mutex;
 /// The parent field only a Create Phase C publication stages.
 pub(super) const PUBLICATION_FIELD: &str = "op_create_publication_at";
 pub(super) const WRITE_CONFLICT: i32 = 112;
-pub(super) const REJECTED_ABORT: i32 = 8;
 pub(super) const WRITES: [&str; 3] = ["insert", "update", "findAndModify"];
 
 /// One command a client sent, with its reply or failure code.
@@ -35,9 +34,18 @@ impl Sent {
         matches!(self.reply, Some(Err(Some(failed))) if failed == code)
     }
 
+    /// The connection closed before any server reply.
+    pub(super) fn lost_reply(&self) -> bool {
+        matches!(self.reply, Some(Err(None)))
+    }
+
+    pub(super) fn is_write(&self) -> bool {
+        WRITES.contains(&self.name.as_str())
+    }
+
     fn writes(&self, collection: &str, text: Option<&str>) -> bool {
         self.target() == Some(collection)
-            && WRITES.contains(&self.name.as_str())
+            && self.is_write()
             && self.succeeded()
             && text.is_none_or(|text| mentions(&Bson::Document(self.body.clone()), text))
     }
@@ -72,6 +80,15 @@ pub(super) fn sets_key(value: &Bson) -> bool {
         Bson::Array(values) => values.iter().any(sets_key),
         _ => false,
     }
+}
+
+/// The first string value of `name` anywhere in `row`.
+fn field(row: &Document, name: &str) -> Option<String> {
+    row.iter().find_map(|(key, value)| match value {
+        Bson::String(text) if key == name => Some(text.clone()),
+        Bson::Document(inner) => field(inner, name),
+        _ => None,
+    })
 }
 
 fn code(error: &Error) -> Option<i32> {
@@ -113,10 +130,6 @@ pub(super) struct Attempt {
 }
 
 impl Attempt {
-    pub(super) fn started_at_ms(&self) -> i64 {
-        self.sent[0].at_ms
-    }
-
     pub(super) fn injected_conflict(&self) -> bool {
         self.sent
             .iter()
@@ -124,8 +137,9 @@ impl Attempt {
     }
 
     /// Slot 0's reuse-binding read in this transaction found no other
-    /// admission, then its Worktree and Agent staged, all before slot 1's
-    /// refusing read. A pinned slot records no binding of its own.
+    /// admission, then its Agent and the exact Worktree that Agent occupies,
+    /// in the Create's Workspace, staged, all before slot 1's refusing read.
+    /// A pinned slot records no binding of its own.
     pub(super) fn slot_zero_staged(&self, create: &PinnedCreate) -> bool {
         let binding = binding_id(create.sandbox.owner.as_str(), &slot_key(create, 0));
         let key = slot_key(create, 0);
@@ -141,9 +155,33 @@ impl Attempt {
                     .and_then(|cursor| cursor.get_array("firstBatch"))
                     .is_ok_and(|batch| batch.is_empty()))
         };
-        staged().any(clear)
-            && staged().any(|sent| sent.writes("worktrees", None))
-            && staged().any(|sent| sent.writes("agents", Some(&key)))
+        let agent = staged()
+            .filter(|sent| sent.writes("agents", Some(&key)))
+            .flat_map(|sent| sent.body.get_array("documents").into_iter().flatten())
+            .filter_map(Bson::as_document)
+            .find(|row| row.get_str("creation_key").ok() == Some(key.as_str()))
+            .and_then(|row| field(row, "worktree_id"));
+        let Some(worktree) = agent else {
+            return false;
+        };
+        let exact = |sent: &&Sent| {
+            sent.writes("worktrees", Some(&worktree))
+                && mentions(&Bson::Document(sent.body.clone()), &create.workspace)
+                && mentions(
+                    &Bson::Document(sent.body.clone()),
+                    create.sandbox.id.as_str(),
+                )
+        };
+        let worktrees = staged()
+            .filter(|sent| sent.writes("worktrees", None))
+            .collect::<Vec<_>>();
+        staged().any(clear) && !worktrees.is_empty() && worktrees.iter().all(exact)
+    }
+
+    /// When slot 1's refusing read was sent: the exact refusal of this
+    /// transaction, never another attempt's start.
+    pub(super) fn refused_at_ms(&self, create: &PinnedCreate) -> Option<i64> {
+        self.slot_one_refusal(create).map(|sent| sent.at_ms)
     }
 
     /// This transaction read slot 1's binding held by another admission.
@@ -174,10 +212,30 @@ impl Attempt {
         self.aborts().first().is_some_and(|abort| abort.succeeded())
     }
 
-    /// Every abort this transaction sent was rejected before execution.
-    pub(super) fn aborts_rejected(&self) -> bool {
+    /// Every abort this transaction sent lost its connection without a
+    /// reply: the server never acknowledged the abort.
+    pub(super) fn aborts_unacknowledged(&self) -> bool {
         let aborts = self.aborts();
-        !aborts.is_empty() && aborts.iter().all(|abort| abort.failed_with(REJECTED_ABORT))
+        !aborts.is_empty() && aborts.iter().all(|abort| abort.lost_reply())
+    }
+
+    /// A fresh attempt the still-open original transaction stopped at its
+    /// first write: the parent publication hit write conflict 112, nothing
+    /// else was written, no roster binding was read and no commit was sent.
+    pub(super) fn stopped_at_parent(&self) -> bool {
+        let writes = self.sent.iter().filter(|sent| sent.is_write());
+        let roster = self.sent.iter().any(|sent| {
+            matches!(
+                sent.target(),
+                Some("agent_reuse_bindings" | "agents" | "worktrees")
+            )
+        });
+        matches!(writes.collect::<Vec<_>>().as_slice(), [first]
+            if first.target() == Some("sandboxes")
+                && sets_key(&Bson::Document(first.body.clone()))
+                && first.failed_with(WRITE_CONFLICT))
+            && !roster
+            && !self.commit_sent()
     }
 
     pub(super) fn commit_sent(&self) -> bool {

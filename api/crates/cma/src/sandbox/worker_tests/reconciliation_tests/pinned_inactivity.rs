@@ -90,12 +90,39 @@ async fn remove_published_slot(
     assert!(sandbox_agents(fixture, sandbox).await.is_empty());
 }
 
+/// The Sandbox's raw Worktree rows and its Agents' log history, in key order.
+async fn history_rows(
+    fixture: &FencedNativeFixture,
+    sandbox: &Sandbox,
+) -> (Vec<Document>, Vec<Document>) {
+    use futures_util::TryStreamExt as _;
+
+    let agents = sandbox_agents(fixture, sandbox).await;
+    let ids: Vec<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
+    let database = fixture.database();
+    let mut rows = Vec::new();
+    for (collection, filter) in [
+        ("worktrees", doc! {"sandbox_id": sandbox.id.as_str()}),
+        ("agent_log", doc! {"agent_id": {"$in": ids}}),
+    ] {
+        let found = database
+            .collection::<Document>(collection)
+            .find(filter)
+            .sort(doc! {"_id": 1})
+            .await
+            .unwrap();
+        rows.push(found.try_collect::<Vec<_>>().await.unwrap());
+    }
+    let log = rows.pop().unwrap();
+    (rows.pop().unwrap(), log)
+}
+
 /// One arm: the same quiet manual Agent, recorded activity, live threshold
 /// change and sweeps as row 60. Only the pinned slot differs.
 pub(super) async fn exercise_pinned_roster_inactivity(complete: bool) {
     use crate::sandbox::worker_tests::native_suspension_tests::runtime_image;
     use layer2_core::sandbox::store::{
-        AgentLogStore, AgentStore, SandboxEventStore, WorkspaceStore,
+        AgentLogStore, AgentStore, SandboxEventStore, WorkspaceStore, WorktreeStore,
     };
     use layer2_core::sandbox::AgentLogKind;
     use layer2_core::{ActivityService, PlatformSettingsService, PlatformSettingsStore};
@@ -132,6 +159,23 @@ pub(super) async fn exercise_pinned_roster_inactivity(complete: bool) {
     let mut agent = lifecycle_queue_tests::ready_agent(&active, now);
     agent.conversation.runtime_generation = active.runtime.as_ref().unwrap().provision_generation;
     fixture.store.create_agent(agent.clone()).await.unwrap();
+    fixture
+        .store
+        .create_worktree(layer2_core::sandbox::Worktree {
+            id: agent.worktree_id.clone(),
+            workspace_id: agent.workspace_id.clone(),
+            sandbox_id: active.id.clone(),
+            owner: active.owner.clone(),
+            name: "manual".into(),
+            path: "/home/cma/manual/.worktrees/manual".into(),
+            branch: format!("cma/{}", agent.id),
+            base_commit: "a".repeat(40),
+            status: layer2_core::sandbox::WorktreeStatus::Ready,
+            agent_id: Some(agent.id.clone()),
+            revision: 1,
+        })
+        .await
+        .unwrap();
     fixture
         .store
         .append_agent_log(
@@ -258,6 +302,9 @@ pub(super) async fn exercise_pinned_roster_inactivity(complete: bool) {
             .sandbox_events(&active.id, 0, 200)
             .await
             .unwrap();
+        let (worktrees, log) = history_rows(&fixture, &active).await;
+        assert_eq!(worktrees.len(), children.len());
+        assert!(!log.is_empty());
         // The admitted attempt reaches the roster check and is refused.
         assert_eq!(
             reconciler.run_due(swept_at).await,
@@ -284,6 +331,7 @@ pub(super) async fn exercise_pinned_roster_inactivity(complete: bool) {
                 .unwrap(),
             events
         );
+        assert_eq!(history_rows(&fixture, &active).await, (worktrees, log));
     }
     fixture.finish().await;
 }

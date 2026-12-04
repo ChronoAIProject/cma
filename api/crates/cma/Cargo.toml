@@ -71,6 +71,7 @@ http-body-util = { workspace = true }
 cmaeg-core = { path = "../cmaeg-core" }
 cmaeg = { path = "../cmaeg" }
 layer2-core = { workspace = true, features = ["test-support"] }
+layer3-adapter = { workspace = true, features = ["test-support"] }
 # Holds PTY receipt, output, and disconnect boundaries so socket races are
 # proved without sleeps or scheduler assumptions.
 layer1-public = { workspace = true, features = ["test-support"] }

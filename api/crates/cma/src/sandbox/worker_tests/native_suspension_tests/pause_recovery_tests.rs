@@ -10,17 +10,21 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::SandboxEventKind;
 use mongodb::bson::{self, doc, Document};
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn unpublished_recovery_reopens_then_resumes_owner_pause_exactly_once() {
-    exercise_owner_pause(false, Some("Paused by you.".into())).await;
-    exercise_owner_pause(false, None).await;
+fn unpublished_recovery_reopens_then_resumes_owner_pause_exactly_once() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        exercise_owner_pause(false, Some("Paused by you.".into())).await;
+        exercise_owner_pause(false, None).await;
+    });
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn unpublished_recovery_anchor_reopens_then_resumes_owner_pause() {
-    exercise_owner_pause(true, Some("Paused by you.".into())).await;
+fn unpublished_recovery_anchor_reopens_then_resumes_owner_pause() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        exercise_owner_pause(true, Some("Paused by you.".into())).await;
+    });
 }
 
 async fn exercise_owner_pause(rollback: bool, notice: Option<String>) {
@@ -235,11 +239,13 @@ async fn assert_replay(f: &FencedNativeFixture, ctx: &OperationContext, receipt_
     }
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn unpublished_recovery_resumes_owner_pause_only_with_complete_pinned_roster() {
-    exercise_pinned_resume(false).await;
-    exercise_pinned_resume(true).await;
+fn unpublished_recovery_resumes_owner_pause_only_with_complete_pinned_roster() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        exercise_pinned_resume(false).await;
+        exercise_pinned_resume(true).await;
+    });
 }
 
 /// A Ready Workspace whose synthetic pin appears after the original owner
@@ -293,13 +299,40 @@ async fn pin_after_pause(f: &FencedNativeFixture, sandbox: &Sandbox, slot: bool)
     workspace
 }
 
+/// The companion rows and complete histories a refused publication must not
+/// change: Agents, Worktrees, Workspaces, Agent logs and Sandbox events.
+async fn companions(f: &FencedNativeFixture, id: &layer2_core::SandboxId) -> Vec<Vec<Document>> {
+    use futures_util::TryStreamExt as _;
+    let database = f.database();
+    let read = |collection: &'static str, filter: Document| {
+        let rows = database.collection::<Document>(collection);
+        async move {
+            let found = rows.find(filter).sort(doc! {"_id": 1}).await.unwrap();
+            found.try_collect::<Vec<_>>().await.unwrap()
+        }
+    };
+    let child = doc! {"sandbox_id": id.as_str()};
+    let agents = read("agents", child.clone()).await;
+    let ids = agents.iter().map(|row| row.get("_id").unwrap().clone());
+    let logs = doc! {"agent_id": {"$in": ids.collect::<Vec<_>>()}};
+    vec![
+        agents,
+        read("worktrees", child.clone()).await,
+        read("workspaces", child.clone()).await,
+        read("agent_log", logs).await,
+        read("sandbox_events", child).await,
+    ]
+}
+
 /// Step the Update until its publication is refused; it never resumes Pause.
+/// The refusing step leaves every companion row and history as it found them.
 async fn refused_publication(
     f: &FencedNativeFixture,
     id: &layer2_core::SandboxId,
 ) -> SandboxStoreError {
     let worker = f.worker(TARGET);
     for _ in 0..20 {
+        let before = companions(f, id).await;
         let current = f.stored(id).await;
         assert_ne!(
             current.status,
@@ -311,6 +344,7 @@ async fn refused_publication(
             .unwrap_or(std::time::UNIX_EPOCH)
             .max(SystemTime::now());
         if let Err(error) = worker.run_one(id, ready).await {
+            assert_eq!(companions(f, id).await, before);
             return error;
         }
     }

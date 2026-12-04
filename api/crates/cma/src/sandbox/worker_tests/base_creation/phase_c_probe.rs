@@ -4,9 +4,7 @@
 //! only around one observed invocation.
 use super::super::native_pool_tests::NATIVE_POOL_FIXTURE_IMAGE;
 use super::super::native_suspension_tests::FencedNativeFixture;
-use super::phase_c_log::{
-    mentions, record, sets_key, Attempt, Sent, REJECTED_ABORT, WRITES, WRITE_CONFLICT,
-};
+use super::phase_c_log::{mentions, record, sets_key, Attempt, Sent, WRITES, WRITE_CONFLICT};
 use super::roster_fixtures::{observe_withheld, PinnedCreate};
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
@@ -123,12 +121,14 @@ impl PhaseCProbe {
             .await;
     }
 
-    /// Reject every abort the client sends until released, so the observed
-    /// invocation's refused transaction stays open on the server.
-    pub(super) async fn reject_aborts(&self) {
+    /// Close the connection under every abort the client sends until
+    /// released. No abort is acknowledged, and the driver discards each
+    /// session that lost its connection, so no later command reuses the
+    /// refused transaction's session and the server keeps it open.
+    pub(super) async fn drop_abort_replies(&self) {
         let data = doc! {
             "failCommands": ["abortTransaction"],
-            "errorCode": REJECTED_ABORT,
+            "closeConnection": true,
             "appName": &self.app,
         };
         self.fail_point("alwaysOn".into(), Some(data)).await;
@@ -230,12 +230,13 @@ impl PhaseCProbe {
 
     /// One scoped sweep on a fresh worker once the Create's retry is
     /// due under the server clock, inside the original deadline. It must
-    /// discover this Sandbox and attempt its claim; returns its disposition.
+    /// discover this Sandbox with a read and then, in a distinct later
+    /// command, attempt to claim it with a parent write.
     pub(super) async fn run_eligible_scoped_sweep(
         &self,
         fixture: &FencedNativeFixture,
         create: &PinnedCreate,
-    ) -> String {
+    ) -> Sweep {
         let id = create.sandbox.id.as_str();
         let rows = fixture.database().collection::<Document>("sandboxes");
         let phases = fixture.store.sandbox_phases("provisioning");
@@ -257,17 +258,27 @@ impl PhaseCProbe {
             let sweep = worker.run_due_in(SystemTime::now(), &routing);
             let outcome = tokio::time::timeout(Duration::from_secs(8), sweep).await;
             let sent = self.sent().split_off(before);
-            let on_parent = |sent: &&Sent| sent.target() == Some("sandboxes");
-            let discovered = sent.iter().filter(on_parent).any(|sent| {
-                matches!(&sent.reply, Some(Ok(reply))
-                    if mentions(&Bson::Document(reply.clone()), id))
+            let discovery = sent.iter().find(|sent| {
+                !sent.is_write()
+                    && matches!(&sent.reply, Some(Ok(reply))
+                        if mentions(&Bson::Document(reply.clone()), id))
             });
-            let claimed = sent.iter().filter(on_parent).any(|sent| {
-                WRITES.contains(&sent.name.as_str())
-                    && mentions(&Bson::Document(sent.body.clone()), id)
+            let claim = discovery.and_then(|discovery| {
+                sent.iter().find(|sent| {
+                    sent.request != discovery.request
+                        && sent.at_ms >= discovery.at_ms
+                        && sent.is_write()
+                        && sent.target() == Some("sandboxes")
+                        && mentions(&Bson::Document(sent.body.clone()), id)
+                })
             });
-            if discovered && claimed {
-                return format!("{outcome:?}");
+            if let (Some(discovery), Some(claim)) = (discovery, claim) {
+                return Sweep {
+                    outcome: format!("{outcome:?}"),
+                    discovery: (discovery.request, discovery.name.clone()),
+                    claim: (claim.request, claim.name.clone(), claim.reply.is_some()),
+                    attempts: self.attempts_since(before),
+                };
             }
             assert!(SystemTime::now() < bound, "no claim attempt: {sent:?}");
             tokio::time::sleep(Duration::from_millis(250)).await;
@@ -292,7 +303,8 @@ impl PhaseCProbe {
         while fixture.stored(&create.sandbox.id).await.status != SandboxStatus::Active {
             observe_withheld(fixture, create).await;
             assert!(SystemTime::now() < bound, "the Create never recovered");
-            let _ = self.run_eligible_scoped_sweep(fixture, create).await;
+            let swept = self.run_eligible_scoped_sweep(fixture, create).await;
+            eprintln!("recovery sweep: {swept:?}");
         }
         let committed = self
             .attempts()
@@ -304,4 +316,15 @@ impl PhaseCProbe {
         };
         commit.clone()
     }
+}
+
+/// One eligible scoped sweep: its outcome, its distinct discovery read and
+/// claim write, and the Phase C transactions it ran itself.
+#[derive(Debug)]
+pub(super) struct Sweep {
+    pub(super) outcome: String,
+    pub(super) discovery: (i32, String),
+    /// The claim's request id, command name and whether any reply arrived.
+    pub(super) claim: (i32, String, bool),
+    pub(super) attempts: Vec<Attempt>,
 }

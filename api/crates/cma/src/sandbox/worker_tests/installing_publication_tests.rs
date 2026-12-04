@@ -1,3 +1,4 @@
+use super::native_pool_tests::NATIVE_POOL_FIXTURE_IMAGE;
 use super::*;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
@@ -45,9 +46,15 @@ impl HomeVolumeStore for PublicationHome {
     }
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
-async fn installing_publication_recovers_under_both_worker_modes() {
+fn installing_publication_recovers_under_both_worker_modes() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        recover_installing_publication().await;
+    });
+}
+
+async fn recover_installing_publication() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();
     for replicas in [false, true] {
@@ -181,7 +188,7 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                     SandboxWorkerConfig::new(
                         holder,
                         "test",
-                        runtime_image(),
+                        NATIVE_POOL_FIXTURE_IMAGE,
                         harness.policy.clone(),
                     )
                     .with_replicas(replicas),
@@ -366,6 +373,22 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                 "{case}, replicas={replicas}",
             );
         }
+        // Real admission upserts the owner's admission row; the prepared
+        // fixture claims its parent directly. The rollback terminal fences
+        // that row, so seed it as admission would have.
+        client
+            .database(&format!("{database}_prepared_true"))
+            .collection::<Document>("sandbox_admissions")
+            .update_one(
+                doc! {"_id": "owner"},
+                doc! {
+                    "$inc": {"fence": 1_i64},
+                    "$setOnInsert": {"document_schema_version": 1_i64},
+                },
+            )
+            .upsert(true)
+            .await
+            .unwrap();
         super::native_pool_tests::assert_prepared_terminal_transactions(&client, &database).await;
         db.drop().await.unwrap();
     }

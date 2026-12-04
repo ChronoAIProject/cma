@@ -97,6 +97,24 @@ pub struct CreateAllocationFinality {
     pub(crate) pod_list_version: String,
 }
 
+#[cfg(feature = "test-support")]
+impl CreateAllocationFinality {
+    /// A deterministic fixture provider's observation that nothing of this
+    /// exact allocation survives: no controller, Claim or Pod remains.
+    pub fn fixture_absent(rollback: CreateAllocationRollback) -> Self {
+        Self {
+            rollback,
+            controller: None,
+            claim: None,
+            claim_list_version: None,
+            claim_compute_inventory: None,
+            claim_cleanup: None,
+            controller_list_version: "fixture".into(),
+            pod_list_version: "fixture".into(),
+        }
+    }
+}
+
 impl CreateAllocationFinality {
     pub fn matches(&self, rollback: &CreateAllocationRollback) -> bool {
         self.rollback == *rollback
