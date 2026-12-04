@@ -6,7 +6,7 @@ import { Picker } from '../../ui/Picker';
 import { AllocationChart } from './AllocationChart';
 import { UsageInventoryRow } from './UsageInventoryRow';
 import { Table, type TableColumn } from '../../ui/Table';
-import { useUsageSandboxPage } from '../../data/usageMembers';
+import { useUsageSandboxPagination } from '../../data/usageSandboxPagination';
 import type { Metric, MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
 import { MetricsNotice } from './MetricsNotice';
@@ -76,34 +76,32 @@ export function MetricTable({
     observer.observe(header);
     return () => observer.disconnect();
   }, [sortPickerId]);
-  const pageKey = `${sort}:${order}`;
-  const [paging, setPaging] = useState<{ key: string; cursors: readonly (string | undefined)[] }>({
-    key: pageKey,
-    cursors: [undefined],
+  const [visibility, setVisibility] = useState({
+    reportId,
+    active,
+    seenActive: active,
+    reopened: false,
   });
-  if (paging.key !== pageKey) setPaging({ key: pageKey, cursors: [undefined] });
-  const cursors = paging.key === pageKey ? paging.cursors : [undefined];
-  const setCursors = (
-    update: (previous: readonly (string | undefined)[]) => readonly (string | undefined)[],
-  ) => setPaging({ key: pageKey, cursors: update(cursors) });
-  const cursor = cursors[cursors.length - 1];
-  const [visibility, setVisibility] = useState({ active, seenActive: active, reopened: false });
   const reopened =
-    visibility.active === active
-      ? visibility.reopened
-      : visibility.reopened || (active && visibility.seenActive);
-  if (visibility.active !== active) {
-    setVisibility({ active, seenActive: visibility.seenActive || active, reopened });
+    visibility.reportId === reportId &&
+    (visibility.reopened || (visibility.active !== active && active && visibility.seenActive));
+  if (visibility.reportId !== reportId || visibility.active !== active) {
+    setVisibility({
+      reportId,
+      active,
+      seenActive: (visibility.reportId === reportId && visibility.seenActive) || active,
+      reopened,
+    });
   }
-  const useInitialPage = cursor === undefined && initialPage !== undefined && !reopened;
-  const records = useUsageSandboxPage(
+  const records = useUsageSandboxPagination(
     api,
     reportId,
-    { cursor, sort, order },
-    active && !useInitialPage,
+    { sort, order },
+    active,
+    reopened ? undefined : initialPage,
   );
-  const page = useInitialPage ? initialPage : records.data;
-  const loading = records.loading && !page;
+  const page = records.data;
+  const loading = records.loading;
   useLayoutEffect(() => {
     const picker = restoredSortPicker.current;
     if (!picker) return;
@@ -220,25 +218,12 @@ export function MetricTable({
       </Table>
       <div className="usage-metric-actions">
         <span>
-          {page ? `${sandboxCount(page.total_count)} · ` : ''}50 per page · page {cursors.length}
+          {page ? `${sandboxCount(page.total_count)} · ` : ''}50 per page · page {records.page}
         </span>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={records.loading || cursors.length === 1}
-          onClick={() => setCursors((previous) => previous.slice(0, -1))}
-        >
+        <Button size="sm" variant="outline" disabled={!records.previous} onClick={records.previous}>
           Previous usage page
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={records.loading || !page?.next}
-          onClick={() => {
-            const next = page?.next;
-            if (next && !cursors.includes(next)) setCursors((previous) => [...previous, next]);
-          }}
-        >
+        <Button size="sm" variant="outline" disabled={!records.next} onClick={records.next}>
           Next usage page
         </Button>
       </div>
