@@ -110,6 +110,14 @@ export function metricQuery(
     selection.range === 'custom'
       ? Math.floor(Date.parse(selection.from) / 1000)
       : to - durations[selection.range];
+  if (selection.range === 'custom' && from < 0) {
+    const earliest = new Intl.DateTimeFormat('en-SG', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      hourCycle: 'h23',
+    }).format(0);
+    throw new Error(`From must be on or after ${earliest} (local time).`);
+  }
   if (
     !Number.isFinite(from) ||
     !Number.isFinite(to) ||
