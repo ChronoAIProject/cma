@@ -3,6 +3,7 @@ use std::os::unix::ffi::OsStringExt;
 
 use super::configured;
 use crate::config::feature_switches::with_bundle;
+use crate::config::test_fixture::configured_with_removed_key;
 
 const RETIRED: &str = "CHRONO_SERVICE_AUTHORIZATION_ENABLED";
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
@@ -19,11 +20,6 @@ fn retired_service_authorization_values_do_not_change_provider_configuration() {
         ("CHRONO_NYXID_CLIENT_SECRET", "fixture"),
         ("CHRONO_NYXID_PUBLIC_URL", "https://login.example"),
     ];
-    assert!(configured(&provider)
-        .unwrap()
-        .service_authorization
-        .is_none());
-
     let mut complete = provider.to_vec();
     complete.extend([
         (
@@ -59,12 +55,52 @@ fn retired_service_authorization_values_do_not_change_provider_configuration() {
             assert_eq!(parsed.api_origin, expected.api_origin);
         }
     }
-    let trusted = configured(&[
-        ("CHRONO_SERVICE_AUTHORIZATION_ISSUER", "invalid"),
-        ("CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN", "invalid"),
-    ])
-    .unwrap();
-    assert!(trusted.service_authorization.is_none());
+}
+
+#[test]
+fn execution_startup_requires_valid_pins_before_authentication_parsing() {
+    for mode in ["provider", "trusted", "invalid"] {
+        for key in [
+            "CHRONO_SERVICE_AUTHORIZATION_ISSUER",
+            "CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN",
+        ] {
+            for retired in ["true", "false", "invalid"] {
+                let overrides = [("CHRONO_AUTH_MODE", mode), (RETIRED, retired)];
+                let error = configured_with_removed_key(&overrides, Some(key)).unwrap_err();
+                assert_eq!(
+                    error,
+                    format!("{key} is required when service authorization is enabled")
+                );
+
+                let error = configured(&[
+                    ("CHRONO_AUTH_MODE", mode),
+                    (RETIRED, retired),
+                    (key, "invalid"),
+                ])
+                .unwrap_err();
+                assert_eq!(error, format!("{key} must be an HTTPS origin"));
+            }
+        }
+    }
+    let error = configured_with_removed_key(
+        &[("CHRONO_SERVICE_AUTHORIZATION_ISSUER", "invalid")],
+        Some("CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN"),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        "CHRONO_SERVICE_AUTHORIZATION_ISSUER must be an HTTPS origin"
+    );
+}
+
+#[test]
+fn trusted_execution_startup_retains_valid_pins() {
+    let pins = configured(&[("CHRONO_AUTH_MODE", "trusted")])
+        .unwrap()
+        .service_authorization
+        .unwrap();
+    assert_eq!(pins.issuer.as_str(), "https://issuer.example/");
+    assert_eq!(pins.api_origin.as_str(), "https://api.example/");
 }
 
 #[test]

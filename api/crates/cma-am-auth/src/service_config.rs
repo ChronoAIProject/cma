@@ -1,4 +1,4 @@
-//! Optional provider identity pins for service authorization.
+//! Required provider identity pins for execution service authorization.
 use url::Url;
 
 #[derive(Clone, Debug)]
@@ -14,16 +14,18 @@ impl ServiceAuthorizationConfig {
         const ISSUER: &str = "CHRONO_SERVICE_AUTHORIZATION_ISSUER";
         const API_ORIGIN: &str = "CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN";
 
-        // A deployment without both pins can serve without recovery. Only
-        // complete pins can participate in verifying a grant.
-        let (Some(issuer), Some(api_origin)) = (lookup(ISSUER)?, lookup(API_ORIGIN)?) else {
-            return Ok(None);
-        };
+        let issuer = lookup(ISSUER)?.ok_or_else(|| required_pin(ISSUER))?;
+        let issuer = origin(ISSUER, &issuer)?;
+        let api_origin = lookup(API_ORIGIN)?.ok_or_else(|| required_pin(API_ORIGIN))?;
         Ok(Some(Self {
-            issuer: origin(ISSUER, &issuer)?,
+            issuer,
             api_origin: origin(API_ORIGIN, &api_origin)?,
         }))
     }
+}
+
+fn required_pin(key: &str) -> String {
+    format!("{key} is required when service authorization is enabled")
 }
 
 fn origin(key: &str, value: &str) -> Result<Url, String> {
@@ -45,23 +47,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn absent_or_partial_pins_leave_service_authorization_unsupported() {
-        for (issuer, api_origin) in [
-            (None, None),
-            (Some("https://issuer.example"), None),
-            (None, Some("https://api.example")),
+    fn absent_or_partial_pins_reject_service_authorization_configuration() {
+        for (issuer, api_origin, missing_pin) in [
+            (None, None, "ISSUER"),
+            (Some("https://issuer.example"), None, "API_ORIGIN"),
+            (None, Some("https://api.example"), "ISSUER"),
         ] {
-            assert!(ServiceAuthorizationConfig::from_lookup(&mut |key| Ok(
-                if key.ends_with("ISSUER") {
+            let error = ServiceAuthorizationConfig::from_lookup(&mut |key| {
+                Ok(if key.ends_with("ISSUER") {
                     issuer
                 } else {
                     api_origin
                 }
-                .map(str::to_owned)
-            ))
-            .unwrap()
-            .is_none());
+                .map(str::to_owned))
+            })
+            .unwrap_err();
+            assert_eq!(
+                error,
+                format!("CHRONO_SERVICE_AUTHORIZATION_{missing_pin} is required when service authorization is enabled")
+            );
         }
+    }
+
+    #[test]
+    fn issuer_validation_precedes_api_origin_lookup() {
+        for (issuer, expected) in [
+            (Ok(None), "CHRONO_SERVICE_AUTHORIZATION_ISSUER is required when service authorization is enabled"),
+            (Ok(Some("invalid".into())), "CHRONO_SERVICE_AUTHORIZATION_ISSUER must be an HTTPS origin"),
+            (Err("issuer lookup failed".to_owned()), "issuer lookup failed"),
+        ] {
+            let error = ServiceAuthorizationConfig::from_lookup(&mut |key| {
+                assert_eq!(key, "CHRONO_SERVICE_AUTHORIZATION_ISSUER");
+                issuer.clone()
+            })
+            .unwrap_err();
+            assert_eq!(error, expected);
+        }
+
+        let error = ServiceAuthorizationConfig::from_lookup(&mut |key| {
+            if key.ends_with("ISSUER") {
+                Ok(Some("https://issuer.example".into()))
+            } else {
+                Err("API origin lookup failed".into())
+            }
+        })
+        .unwrap_err();
+        assert_eq!(error, "API origin lookup failed");
     }
 
     #[test]

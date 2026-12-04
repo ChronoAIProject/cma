@@ -42,6 +42,8 @@ mod tests {
                 let value = match key {
                     KEY => value.map(str::to_owned),
                     "CHRONO_AUTH_MODE" => Some("trusted".into()),
+                    "CHRONO_SERVICE_AUTHORIZATION_ISSUER" => Some("https://issuer.example".into()),
+                    "CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN" => Some("https://api.example".into()),
                     "CHRONO_MONGODB_URI" => Some("mongodb://localhost/fixture".into()),
                     "CHRONO_AUTH_ENCRYPTION_KEY" => {
                         Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into())

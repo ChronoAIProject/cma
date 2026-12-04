@@ -288,6 +288,7 @@ impl Config {
             return Err("CHRONO_HOME_BACKUP_EXPIRY_ENABLED requires a qualified deletion provider; retention preparation cannot be enabled".into());
         }
         let home_backup = HomeBackupConfig::from_lookup(&mut lookup, features.home_backup_enabled)?;
+        let service_authorization = ServiceAuthorizationConfig::from_lookup(&mut lookup)?;
         let account_deletion_enabled = account_deletion::enabled(&mut lookup)?;
         let legal_terms = legal_terms::from_lookup(&mut lookup)?;
         let creation_outcomes = CreationOutcomesConfig::from_lookup(&mut lookup)?;
@@ -334,10 +335,6 @@ impl Config {
             auth_mode,
             nyxid_public_url,
         } = shell_settings::authentication(&mut lookup, &public_url)?;
-        let service_authorization = match &auth_mode {
-            AuthMode::Provider { .. } => ServiceAuthorizationConfig::from_lookup(&mut lookup)?,
-            AuthMode::Trusted { .. } => None,
-        };
         let document_storage = DocumentStorageConfig::from_lookup(&mut lookup)?;
         if agent_access_transport_migration.is_some() && document_storage.is_none() {
             return Err(
