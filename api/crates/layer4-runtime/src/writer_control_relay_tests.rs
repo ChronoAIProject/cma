@@ -199,7 +199,9 @@ fn native_relay_is_exempt_without_consulting_a_translator() {
 fn a_different_interpreter_remains_a_writer() {
     let fixture = Fixture::new();
     let unexpected = Path::new("/unexpected/interpreter");
-    let native = fixture.process(unexpected, &relay(), &fixture.guest_maps());
+    let other = fixture.root.join("other-file");
+    std::fs::write(&other, b"other").unwrap();
+    let native = fixture.process(&other, &relay(), &fixture.guest_maps());
     assert_eq!(inspect(&native, &host(None)), Ok(false));
     let translated = fixture.process(
         unexpected,
@@ -209,8 +211,6 @@ fn a_different_interpreter_remains_a_writer() {
     assert_eq!(fixture.check(&translated), Ok(false));
     // The relay's executable must be the supervisor's translator file, even
     // when its mappings name a translator at the same path.
-    let other = fixture.root.join("other-file");
-    std::fs::write(&other, b"other").unwrap();
     let mut impostor = fixture.translator.clone();
     impostor.identity = FileIdentity::of(&std::fs::metadata(&other).unwrap());
     let process = fixture.translated_relay(&fixture.guest_maps_under(&impostor));
@@ -309,6 +309,7 @@ fn other_executable_images_remain_writers() {
         // the guest program, and named or file-less regions.
         format!("{}{guest}", unbacked((0x300000, 0x301000), "r-xp", "")),
         guest.clone() + &unbacked((0xa00000, 0xa21000), "rwxp", "[heap]"),
+        guest.clone() + &unbacked((0xa00000, 0xa21000), "r-xp", "[heap]"),
         format!("{guest}{}", unbacked(CACHE, "rwxp", "[stack]")),
         format!("{guest}{}", unbacked(CACHE, "rwxp", "[anon:jit]")),
         extra(0xffffb7ff2000, 24, "[vdso]"),
