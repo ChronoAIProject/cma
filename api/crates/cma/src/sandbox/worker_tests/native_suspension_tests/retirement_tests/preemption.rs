@@ -85,19 +85,23 @@ pub(super) async fn exercise_retirement_preemption(payable: bool) {
         let prior_release = (status == SandboxStatus::Failed).then(|| {
             doc! { "op_id": null, "op_fence": 1_i64 }
         });
-        if let Some(origin) = &prior_release {
-            parents
-                .update_one(
-                    doc! { "_id": parent.id.as_str() },
-                    doc! { "$set": {
-                        "owner_slot_released": true,
-                        "owner_slot_release_origin": origin,
-                        "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
-                    }},
-                )
-                .await
-                .unwrap();
+        let mut projection = doc! {
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+        };
+        if let Some(lease) = &predecessor {
+            projection.insert("op_lease", mongodb::bson::serialize_to_document(lease).unwrap());
         }
+        if let Some(origin) = &prior_release {
+            projection.insert("owner_slot_released", true);
+            projection.insert("owner_slot_release_origin", origin.clone());
+        }
+        parents
+            .update_one(
+                doc! { "_id": parent.id.as_str() },
+                doc! { "$set": projection },
+            )
+            .await
+            .unwrap();
         assert_eq!(
             store.get_sandbox(&parent.id).await.unwrap(),
             Some(parent.clone())
