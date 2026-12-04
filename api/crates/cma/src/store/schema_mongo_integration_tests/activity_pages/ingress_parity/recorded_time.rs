@@ -15,6 +15,61 @@ async fn summary_activity_page_recorded_time_contract() {
     recorded_time_contract(SUMMARY).await;
 }
 
+#[tokio::test]
+#[ignore = "requires disposable replica-set MongoDB"]
+async fn full_historical_audit_pages_preserve_bounded_filters_and_cursor() {
+    historical_audit_pages(FULL).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable replica-set MongoDB"]
+async fn summary_historical_audit_pages_preserve_bounded_filters_and_cursor() {
+    historical_audit_pages(SUMMARY).await;
+}
+
+async fn historical_audit_pages(view: &str) {
+    use super::super::historical_range;
+
+    for audit in [false, true] {
+        for count in [70, 52] {
+            let (client, name) = database().await;
+            let db = client.database(&name);
+            historical_range::seed(&db, audit, count).await;
+            let app = fixture(&client, &name, Router::new()).await;
+            let query = historical_range::query();
+            let filter = format!(
+                "{ACTIVITY_PATH}?exclude_successful_reads=true&limit=50&recorded_from={}&recorded_before={}{view}",
+                query.recorded_from.unwrap(), query.recorded_before.unwrap(),
+            );
+            let mut path = filter.clone();
+            let mut ids = Vec::new();
+            for size in [50, count - 50] {
+                let (status, _, page) = request(&app, "GET", &path, true, Value::Null).await;
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "audit={audit}, count={count}: {page}"
+                );
+                let items = page["items"].as_array().unwrap();
+                assert_eq!(items.len(), size);
+                for item in items {
+                    assert_eq!(item.get("detail").is_some(), view == FULL);
+                    ids.push(item["id"].as_str().unwrap().to_owned());
+                }
+                if size == 50 {
+                    let cursor = page["next"].as_str().unwrap();
+                    assert!(cursor.starts_with("v2:"));
+                    path = format!("{filter}&cursor={cursor}");
+                } else {
+                    assert!(page["next"].is_null());
+                }
+            }
+            assert_eq!(ids, historical_range::expected_ids(count));
+            db.drop().await.unwrap();
+        }
+    }
+}
+
 async fn recorded_time_contract(view: &str) {
     let (client, name) = database().await;
     let app = fixture(&client, &name, Router::new()).await;

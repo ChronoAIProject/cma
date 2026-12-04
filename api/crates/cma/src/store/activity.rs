@@ -97,7 +97,9 @@ impl<T> ActivityDoc<T> {
     }
 }
 
+mod bounds;
 mod page_item;
+use bounds::{recorded_range_bound, recorded_range_start};
 use page_item::ActivityPageItem;
 
 /// Durable activity adapter with bounded, cursor-based reads.
@@ -327,6 +329,12 @@ impl MongoActivityStore {
         let (from, before) = query
             .recorded_bounds_ms()
             .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        if from
+            .zip(before)
+            .is_some_and(|(from, before)| from >= before)
+        {
+            return Ok(Page::new(Vec::new(), None));
+        }
         if from.is_some() || before.is_some() {
             let mut range = Document::new();
             if let Some(from) = from {
@@ -356,6 +364,12 @@ impl MongoActivityStore {
             });
         }
         let boundary = query.cursor.as_deref().map(decode_cursor).transpose()?;
+        if boundary
+            .zip(from)
+            .is_some_and(|((at, _), from)| at.timestamp_millis() < from)
+        {
+            return Ok(Page::new(Vec::new(), None));
+        }
         if let Some((recorded_at, id)) = boundary.filter(|_| use_global_index) {
             // MongoDB's min bound is inclusive on the two-key global index.
             // Exclude only the exact cursor tuple to keep pagination exclusive.
@@ -388,20 +402,22 @@ impl MongoActivityStore {
             .sort(sort.clone())
             .limit(fetch);
         let find = if use_audit_index {
-            let find = find.hint(Hint::Name(activity_audit_index::INDEX.into()));
-            if let Some((recorded_at, id)) = boundary {
-                // The prefix identifies exactly one row. Start beyond its
-                // trailing action key to seek directly to the next page.
-                find.min(doc! {"recorded_at":recorded_at,"_id":id,"record.action":Bson::MaxKey})
-            } else {
-                find
-            }
+            find.hint(Hint::Name(activity_audit_index::INDEX.into()))
         } else if use_global_index {
-            let find = find.hint(Hint::Keys(sort));
-            if let Some((recorded_at, id)) = boundary {
-                find.min(doc! { "recorded_at": recorded_at, "_id": id })
-            } else {
-                find
+            find.hint(Hint::Keys(sort))
+        } else {
+            find
+        };
+        // MongoDB can leave a hinted partial-$or index unbounded despite the
+        // time predicates. Bound both ends explicitly, including the first page.
+        let find = if use_audit_index || use_global_index {
+            let find = match recorded_range_start(boundary, before, use_audit_index) {
+                Some(start) => find.min(start),
+                None => find,
+            };
+            match from {
+                Some(from) => find.max(recorded_range_bound(from, use_audit_index)),
+                None => find,
             }
         } else {
             find
@@ -467,31 +483,7 @@ fn decode_cursor(raw: &str) -> Result<(DateTime, &str), StoreError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use layer2_core::{ActivityOutcome, SubjectId};
-
-    use super::*;
-
-    #[test]
-    fn stored_records_and_cursors_round_trip_without_secret_inference() {
-        let record = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded)
-            .by(SubjectId::new("subject-a"));
-        let stored = ActivityDoc::from_record(&record);
-        assert_eq!(stored.document_schema_version, DOCUMENT_SCHEMA_VERSION);
-        let cursor = stored.cursor();
-        let (at, id) = decode_cursor(&cursor).unwrap();
-        assert_eq!(at, stored.recorded_at);
-        assert_eq!(id, stored.id);
-        assert_eq!(stored.record, record);
-    }
-
-    #[test]
-    fn malformed_cursors_are_rejected() {
-        for value in ["", "123", "nope:id", "123:"] {
-            assert!(decode_cursor(value).is_err(), "accepted {value:?}");
-        }
-    }
-}
+mod tests;
 
 #[cfg(test)]
 #[path = "activity_batch_tests.rs"]
