@@ -431,7 +431,7 @@ function SettingsEditor({
           ) : null}
         </div>
       ) : null}
-      <SpendStatus client={client} disabled={disabled} key={`spend-${revision}`} />
+      <SpendStatus client={client} disabled={disabled} />
       <section className="operator-settings-tools" aria-label="Idle Sandbox operations">
         <h3>Idle Sandbox operations</h3>
         <AutoPauseControls client={client} disabled={disabled} key={revision} />
