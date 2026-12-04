@@ -1,7 +1,8 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AgentMascot, useBrandTheme } from '../brand/AgentMascot';
+import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { setAppearance } from '../theme/appearance';
 import { Button } from '../ui/Button';
@@ -42,9 +43,9 @@ function LandingHeader() {
           <a href="/" aria-label="CMA home">
             <img
               className="sign-in-landing__wordmark"
-              src={pixelBrand.lockup[theme]}
-              width={pixelBrand.lockup.width}
-              height={pixelBrand.lockup.height}
+              src={pixelBrand.landingLockup[theme]}
+              width={pixelBrand.landingLockup.width}
+              height={pixelBrand.landingLockup.height}
               alt="CMA"
             />
           </a>
@@ -62,8 +63,8 @@ function LandingHeader() {
                 <path
                   d={
                     theme === 'light'
-                      ? 'M3 3h3v3H3zM4 0h1v2H4zm0 7h1v2H4zM0 4h2v1H0zm7 0h2v1H7zM1 1h1v1H1zm6 0h1v1H7zm0 6h1v1H7zM1 7h1v1H1z'
-                      : 'M3 1h3v1H4v1H3v3h1v1h3V6h1v1H7v1H3V7H2V6H1V3h1V2h1z'
+                      ? 'M3 3h3v3H3zM4 0h1v1H4zM4 8h1v1H4zM0 4h1v1H0zM8 4h1v1H8zM1 1h1v1H1zM7 1h1v1H7zM1 7h1v1H1zM7 7h1v1H7z'
+                      : 'M3 1h3v1H3zM2 2h2v1H2zM1 3h2v2H1zM1 5h3v1H1zM7 5h1v1H7zM2 6h6v1H2zM3 7h4v1H3z'
                   }
                 />
               </svg>
@@ -72,6 +73,35 @@ function LandingHeader() {
         </nav>
       </div>
     </header>
+  );
+}
+
+const compactTitleQuery = '(max-width: 640px)';
+
+function subscribeTitleSize(notify: () => void) {
+  const query = window.matchMedia?.(compactTitleQuery);
+  query?.addEventListener('change', notify);
+  return () => query?.removeEventListener('change', notify);
+}
+
+function titleSize() {
+  return window.matchMedia?.(compactTitleQuery).matches ? 128 : 192;
+}
+
+function TitleMascot() {
+  const size = useSyncExternalStore(subscribeTitleSize, titleSize);
+  return (
+    <div className="sign-in-landing__brand">
+      <span className="sign-in-landing__sprite">
+        <AgentMascot
+          visual={{ action: 'ready', label: 'Ready' }}
+          size={size}
+          artwork={landingMascotAssets.ready}
+          decorative
+          playback={LANDING_PLAYBACK}
+        />
+      </span>
+    </div>
   );
 }
 
@@ -94,6 +124,7 @@ function StageArt({
         <AgentMascot
           visual={{ action: step.action, label: step.title }}
           size={128}
+          artwork={landingMascotAssets[step.action]}
           decorative
           playback={LANDING_PLAYBACK}
         />
@@ -161,7 +192,7 @@ export function SignInLanding({
           <div className="sign-in-landing__clouds" aria-hidden="true">
             {[
               'M3 0h4v1h2v1h2v1h1v1H0V3h1V2h1V1h1z',
-              'M5 0h4v1h1v1h1v1h1v1H0V3h1V2h2V1h2z',
+              'M5 0h4v1H5zM3 1h7v1H3zM1 2h10v1H1zM0 3h12v1H0z',
               'M3 0h4v1h2v1h2v1h1v1H0V3h1V2h1V1h1z',
             ].map((path, index) => (
               <svg key={index} viewBox="0 0 12 4" fill="currentColor" shapeRendering="crispEdges">
@@ -169,16 +200,7 @@ export function SignInLanding({
               </svg>
             ))}
           </div>
-          <div className="sign-in-landing__brand">
-            <span className="sign-in-landing__sprite">
-              <AgentMascot
-                visual={{ action: 'ready', label: 'Ready' }}
-                size={192}
-                decorative
-                playback={LANDING_PLAYBACK}
-              />
-            </span>
-          </div>
+          <TitleMascot />
           <div className="sign-in-landing__copy">
             <h1 id={titleId}>Cloud Agents</h1>
             <p>An Agent with its own computer</p>

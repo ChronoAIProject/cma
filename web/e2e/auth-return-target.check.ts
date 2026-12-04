@@ -125,10 +125,10 @@ for (const width of [390, 1600]) {
     }, info) => {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-      await page.addInitScript(
-        (appearance) => localStorage.setItem('cma:appearance', appearance),
-        theme,
-      );
+      await page.addInitScript((appearance) => {
+        if (localStorage.getItem('cma:appearance') === null)
+          localStorage.setItem('cma:appearance', appearance);
+      }, theme);
       const boundary = new LocalStartup();
       await boundary.route(page, baseURL!);
       await new LocalUsageMetrics().route(page);
@@ -178,11 +178,30 @@ for (const width of [390, 1600]) {
       expect(await landing.locator('.sign-in-landing__brand img').boundingBox()).toMatchObject({
         width: width === 390 ? expect.closeTo(128, 1) : 192,
       });
+      const naturalSizes = await landing
+        .locator('.agent-mascot__poster')
+        .evaluateAll((images: HTMLImageElement[]) =>
+          images.map(({ naturalWidth, naturalHeight }) => [naturalWidth, naturalHeight]),
+        );
+      expect(naturalSizes).toEqual(Array.from({ length: 4 }, () => [64, 64]));
       for (const sprite of await landing.locator('.sign-in-landing__step-art img').all()) {
         expect(await sprite.boundingBox()).toMatchObject({ width: 128, height: 128 });
       }
-      const cells = await landing.getByRole('img', { name: 'CMA' }).evaluate((element) => {
-        const image = element as HTMLImageElement;
+      const lockup = landing.getByRole('img', { name: 'CMA' });
+      expect(await lockup.boundingBox()).toMatchObject({
+        x: width === 390 ? 16 : 184,
+        y: expect.closeTo(width === 390 ? 22.75 : 20, 0),
+        width: expect.closeTo(width === 390 ? 109.2 : 132, 1),
+        height: expect.closeTo(width === 390 ? 26.5 : 32, 1),
+      });
+      const cells = await lockup.evaluate(async (element) => {
+        const crop = new URL((element as HTMLImageElement).src);
+        if (crop.hash !== '#landing') throw new Error('Missing the landing lockup view');
+        crop.hash = '';
+        crop.searchParams.delete('view');
+        const image = new Image();
+        image.src = crop.href;
+        await image.decode();
         const samples = [];
         for (const scale of [1, 2]) {
           const canvas = document.createElement('canvas');
@@ -245,7 +264,16 @@ for (const width of [390, 1600]) {
           )
             background = getComputedStyle(parent).backgroundColor;
           const fg = luma(getComputedStyle(element).color);
-          const bg = luma(background);
+          const hero = element.closest('.sign-in-landing__hero');
+          const bareStage = hero && getComputedStyle(hero).backgroundColor === background;
+          // The lightest checker tile is the lowest-contrast part of the green stage.
+          const bg = bareStage
+            ? luma(
+                channels(background)
+                  .map((channel) => channel * 0.93 + 255 * 0.07)
+                  .join(','),
+              )
+            : luma(background);
           return {
             text: element.textContent,
             ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05),
@@ -294,6 +322,8 @@ for (const width of [390, 1600]) {
       await toggle.press('Enter');
       await expect(page.locator('html')).toHaveCSS('color-scheme', nextTheme);
       expect(await page.evaluate(() => localStorage.getItem('cma:appearance'))).toBe(nextTheme);
+      await page.reload();
+      await expect(page.locator('html')).toHaveCSS('color-scheme', nextTheme);
       // Browser zoom halves the space available for layout in CSS pixels.
       await page.setViewportSize({ width: width / 2, height: 480 });
       expect(await landing.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(

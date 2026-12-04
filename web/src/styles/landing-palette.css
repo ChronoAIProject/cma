@@ -11,7 +11,6 @@ body {
   --ds-landing-shade: #064d34;
   --ds-landing-edge: #172318;
   --ds-landing-drop: #172318;
-  --ds-landing-pip: #b9c8b4;
   --ds-landing-hero-ink: #ffffff;
   --ds-landing-checker: rgb(255 255 255 / 7%);
   --ds-landing-corner: rgb(255 255 255 / 28%);
@@ -39,5 +38,4 @@ body[data-ds-dark-theme] {
   --ds-landing-shade: #0a3525;
   --ds-landing-edge: #4c5f52;
   --ds-landing-drop: #26352b;
-  --ds-landing-pip: #4c5f52;
 }

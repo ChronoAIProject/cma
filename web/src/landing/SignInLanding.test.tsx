@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pixelBrand } from '../assets/brand/pixel/identity';
-import { agentMascotAssets } from '../brand/agentMascotAssets';
+import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
 import { LandingCharacter } from './LandingCharacter';
 import { SignInLanding } from './SignInLanding';
 
@@ -65,7 +65,7 @@ describe('the signed-out landing', () => {
     for (const [index, action] of (['idea', 'working', 'love'] as const).entries()) {
       expect(steps[index]?.querySelector('img')).toHaveAttribute(
         'src',
-        agentMascotAssets[action].light.posters[48],
+        landingMascotAssets[action].light.poster,
       );
       expect(steps[index]?.querySelector('img')).toHaveAttribute('alt', '');
     }
@@ -101,12 +101,12 @@ describe('the signed-out landing', () => {
       const { container } = render(<SignInLanding onSignIn={vi.fn()} />);
       expect(screen.getByRole('img', { name: 'CMA' })).toHaveAttribute(
         'src',
-        pixelBrand.lockup[theme],
+        pixelBrand.landingLockup[theme],
       );
       const hero = container.querySelector('.sign-in-landing__brand');
       expect(hero?.querySelector('img')).toHaveAttribute(
         'src',
-        agentMascotAssets.ready[theme].posters[48],
+        landingMascotAssets.ready[theme].poster,
       );
       expect(hero?.querySelector('canvas, button, .agent-mascot__sprite')).toBeNull();
       expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
@@ -117,7 +117,7 @@ describe('the signed-out landing', () => {
     const { container } = render(<SignInLanding onSignIn={vi.fn()} />);
     const hero = container.querySelector('.sign-in-landing__brand');
     const poster = hero?.querySelector('img');
-    expect(poster).toHaveAttribute('src', agentMascotAssets.ready.light.posters[48]);
+    expect(poster).toHaveAttribute('src', landingMascotAssets.ready.light.poster);
     if (poster) fireEvent.error(poster);
     expect(hero?.querySelector('.agent-mascot__fallback')).toBeInTheDocument();
     expect(hero?.querySelector('canvas')).toBeNull();

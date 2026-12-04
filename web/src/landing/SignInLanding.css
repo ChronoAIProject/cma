@@ -68,11 +68,12 @@
   display: block;
   width: clamp(104px, 28vw, 132px);
   height: auto;
+  aspect-ratio: 276 / 67;
   image-rendering: pixelated;
 }
 .sign-in-landing__product {
   position: relative;
-  padding-inline-start: clamp(10px, 3vw, 16px);
+  padding-inline-start: calc(1px + clamp(10px, 3vw, 16px));
   color: var(--ds-landing-muted);
   font-size: clamp(12px, 3.2vw, 14px);
   font-weight: 600;
@@ -185,8 +186,6 @@
 }
 .sign-in-landing__brand {
   position: relative;
-  width: 192px;
-  height: 192px;
   margin-bottom: -20px;
   overflow: clip;
 }
@@ -207,7 +206,7 @@
 }
 .sign-in-landing__brand > .sign-in-landing__sprite {
   position: relative;
-  display: block;
+  display: flex;
   z-index: 1;
 }
 .sign-in-landing__copy {
@@ -283,6 +282,7 @@
 }
 .sign-in-landing .sign-in-landing__start:active:not(:disabled) {
   box-shadow: none;
+  scale: none;
   translate: 0 6px;
 }
 .sign-in-landing .sign-in-landing__start:disabled {
@@ -385,7 +385,7 @@
   color: var(--ds-landing-lime-ink);
   font-size: 16px;
   line-height: 1.2;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 .sign-in-landing__pips {
@@ -398,7 +398,7 @@
   width: 12px;
   height: 12px;
   border: 2px solid var(--ds-landing-edge);
-  background: var(--ds-landing-pip);
+  background: transparent;
 }
 .sign-in-landing__pips [data-filled] {
   background: var(--ds-landing-lime);
@@ -447,14 +447,6 @@
   .sign-in-landing__nav a,
   .sign-in-landing__clouds svg:nth-of-type(3) {
     display: none;
-  }
-  .sign-in-landing__brand {
-    width: 128px;
-    height: 128px;
-  }
-  .sign-in-landing__brand > .sign-in-landing__sprite {
-    scale: calc(2 / 3);
-    transform-origin: top left;
   }
 }
 @media (max-width: 280px) {

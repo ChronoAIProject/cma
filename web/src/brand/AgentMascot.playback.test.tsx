@@ -1,5 +1,6 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
 import { AgentMascot } from './AgentMascot';
 import type { AgentVisualAction } from './agentVisual';
 import { agentMascotAssets } from './agentMascotAssets';
@@ -11,7 +12,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture(maxDurationMs?: number) {
+function fixture(maxDurationMs?: number, artwork?: 'ready' | 'idea' | 'working' | 'love') {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const media = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal('matchMedia', () => media);
@@ -31,7 +32,14 @@ function fixture(maxDurationMs?: number) {
   const element = (
     action: AgentVisualAction,
     playback = { scope, enabled: true, maxDurationMs },
-  ) => <AgentMascot visual={{ action, label: action }} size={16} playback={playback} />;
+  ) => (
+    <AgentMascot
+      visual={{ action, label: action }}
+      size={16}
+      playback={playback}
+      artwork={artwork && landingMascotAssets[artwork]}
+    />
+  );
   const view = render(element('working'));
   return {
     scope,
@@ -211,3 +219,44 @@ it('bounds decorative playback across viewport pauses and settles on a static po
   expect(player.sprite()).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('holds the landing Ready frame and plays the reference cycle within the motion cap', () => {
+  const player = fixture(4000, 'ready');
+  player.show('ready');
+  player.intersect(true);
+  advance(1299);
+  expect(player.sprite()?.style.transform).toBe('translateX(0px)');
+  for (const [step, frame] of [
+    [1, 1],
+    [156, 2],
+    [156, 3],
+    [156, 4],
+    [624, 5],
+    [208, 0],
+  ] as const) {
+    advance(step);
+    expect(player.sprite()?.style.transform).toBe(`translateX(${-16 * frame}px)`);
+  }
+  advance(1399);
+  expect(player.sprite()).not.toBeNull();
+  advance(1);
+  expect(player.sprite()).toBeNull();
+});
+
+it.each([
+  ['idea', 2],
+  ['love', 3],
+] as const)(
+  'starts decorative %s on the approved phase without needing an observed turn',
+  (action, firstFrame) => {
+    const player = fixture(4000, action);
+    player.show(action, {});
+    player.intersect(true);
+    advance(0);
+    expect(player.sprite()?.style.transform).toBe(`translateX(${-16 * firstFrame}px)`);
+    advance(180);
+    expect(player.sprite()?.style.transform).toBe(`translateX(${-16 * (firstFrame + 1)}px)`);
+    player.motion(true);
+    expect(player.sprite()).toBeNull();
+  },
+);

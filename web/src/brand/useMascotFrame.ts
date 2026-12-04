@@ -11,16 +11,17 @@ export interface MascotPlayback {
 
 export function useMascotFrame(
   slot: RefObject<HTMLSpanElement | null>,
-  action: AgentVisualAction,
+  action: AgentVisualAction | 'decorative',
   frameDurations: readonly number[],
   playback?: MascotPlayback,
+  phaseMs = 0,
 ) {
   const scope = playback?.scope;
   const enabled = playback?.enabled === true;
   const maxDurationMs = playback?.maxDurationMs;
   const run = useMemo(
-    () => ({ scope, action, enabled, maxDurationMs }),
-    [scope, action, enabled, maxDurationMs],
+    () => ({ scope, action, enabled, maxDurationMs, phaseMs }),
+    [scope, action, enabled, maxDurationMs, phaseMs],
   );
   const [sample, setSample] = useState<{ run: typeof run; frame?: number }>();
   const intersection = useRef(false);
@@ -96,7 +97,7 @@ export function useMascotFrame(
         return;
       }
       started ??= now;
-      const offset = time % cycle;
+      const offset = (time + run.phaseMs) % cycle;
       let boundary = 0;
       const frame = frameDurations.findIndex((duration) => {
         boundary += duration;
