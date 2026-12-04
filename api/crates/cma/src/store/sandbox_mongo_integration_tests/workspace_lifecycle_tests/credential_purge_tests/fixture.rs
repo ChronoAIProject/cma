@@ -79,6 +79,20 @@ impl Fixture {
             .unwrap();
     }
 
+    /// Retained unclaimed ordinary work uses the queue hint. Newly persisted
+    /// Sandboxes carry it only with an ordinary lease.
+    pub async fn queue_ordinary_work(&self) {
+        let queued = self
+            .rows("sandboxes")
+            .update_one(
+                doc! {"_id":self.parent.id.as_str(), "work_pending":false},
+                doc! {"$set":{"work_pending":true}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(queued.modified_count, 1);
+    }
+
     pub async fn purge(&self) -> Result<(), SandboxStoreError> {
         self.store
             .purge_sandbox(&self.parent.id, self.parent.revision, NOW)
