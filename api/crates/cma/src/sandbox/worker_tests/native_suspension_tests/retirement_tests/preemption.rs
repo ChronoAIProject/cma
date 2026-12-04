@@ -89,7 +89,10 @@ pub(super) async fn exercise_retirement_preemption(payable: bool) {
             "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
         };
         if let Some(lease) = &predecessor {
-            projection.insert("op_lease", mongodb::bson::serialize_to_document(lease).unwrap());
+            projection.insert(
+                "op_lease",
+                mongodb::bson::serialize_to_document(lease).unwrap(),
+            );
         }
         if let Some(origin) = &prior_release {
             projection.insert("owner_slot_released", true);
