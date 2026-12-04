@@ -37,6 +37,15 @@ use crate::{
 // Match the Gateway's longest accepted connection before draining workers.
 const HTTP_DRAIN_TIMEOUT: Duration = Duration::from_secs(660);
 
+pub(crate) fn runtime() -> tokio::runtime::Runtime {
+    // Leave headroom for deeply nested request and worker futures.
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 * 1024 * 1024)
+        .build()
+        .expect("Failed building the Runtime")
+}
+
 pub(crate) async fn serve() -> Result<(), String> {
     serve_inner(
         #[cfg(feature = "qualification-hooks")]
