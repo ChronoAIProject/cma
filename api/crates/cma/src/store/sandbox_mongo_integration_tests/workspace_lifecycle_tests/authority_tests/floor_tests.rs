@@ -47,6 +47,50 @@ pub(super) async fn read_claimed_workspace(store: &MongoSandboxStore, kind: Kind
     row
 }
 
+// The numbered Workspace lease is five seconds from Mongo's clock
+// (2b67eb9a04, d578c45416). Its ordinary projection uses whole seconds.
+pub(super) fn numbered_workspace_lease(
+    row: &Document,
+    server_before: i64,
+    server_after: i64,
+) -> ActiveOpLease {
+    assert_eq!(row.get_i64("document_schema_version").unwrap(), 3);
+    assert_eq!(
+        row["record"]["work"]["authority_protocol"].as_str(),
+        Some("renewed_v1")
+    );
+    let lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::CreateWorkspace);
+    assert!(!lease.op_id.is_empty());
+    let written_at = lease.lease_until_ms - 5_000;
+    assert!(
+        (server_before..=server_after).contains(&written_at),
+        "Workspace lease {:?} outside five seconds from Mongo interval {server_before}..={server_after}",
+        lease
+    );
+    let work = row["record"]["work"]["lease"].as_document().unwrap();
+    assert_eq!(work.get_str("holder").unwrap(), lease.owner_member);
+    let binding = row.get_document("workspace_operation_claim").unwrap();
+    let mut expected = mongodb::bson::serialize_to_document(&lease).unwrap();
+    expected.remove("lease_until_ms");
+    expected.insert("work_fence", work.get_i64("fence").unwrap());
+    expected.insert("originating_fence", lease.originating_fence() as i64);
+    assert_eq!(binding, &expected);
+    assert_eq!(
+        row.get_str("work_lease_expires_at").unwrap(),
+        work.get_str("expires_at").unwrap()
+    );
+    lease
+}
+
+pub(super) fn numbered_expiry(lease: &ActiveOpLease) -> String {
+    layer2_core::rfc3339_at(
+        mongodb::bson::DateTime::from_millis(lease.lease_until_ms).to_system_time(),
+    )
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_refuses_missing_downgraded_or_malformed_retained_floor() {
