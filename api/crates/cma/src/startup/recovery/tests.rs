@@ -69,20 +69,43 @@ pub(super) mod mongo {
         mongo_regressions::expired_mongo_membership_recovers_while_pool_work_is_held().await;
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn readyz_50k_reaches_200_while_reconciliation_is_held() {
-        if std::env::var_os("CMA_E1_PROCESS_CHILD").is_some() {
-            super::run_fixture_process().await;
-            return;
-        }
-        readyz_while_reconciliation_is_held(50_000).await;
+    fn readyz_50k_reaches_200_while_reconciliation_is_held() {
+        run_on_readiness_test_stack(|| async {
+            if std::env::var_os("CMA_E1_PROCESS_CHILD").is_some() {
+                super::run_fixture_process().await;
+                return;
+            }
+            readyz_while_reconciliation_is_held(50_000).await;
+        });
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn readyz_128_reaches_200_while_reconciliation_is_held() {
-        readyz_while_reconciliation_is_held(128).await;
+    fn readyz_128_reaches_200_while_reconciliation_is_held() {
+        run_on_readiness_test_stack(|| readyz_while_reconciliation_is_held(128));
+    }
+
+    fn run_on_readiness_test_stack<F>(body: impl FnOnce() -> F + Send + 'static)
+    where
+        F: std::future::Future<Output = ()>,
+    {
+        // Keep the in-process fixture stack local to libtest. A separately launched
+        // production executable starts with its own runtime and default stack.
+        std::thread::Builder::new()
+            .name("e1-readiness-fixture".into())
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(body());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     async fn readyz_while_reconciliation_is_held(count: u32) {
