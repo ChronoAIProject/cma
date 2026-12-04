@@ -269,7 +269,9 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
       if (value.connection?.repository_scope_repair !== undefined)
         repositoryScopeRepair(value.connection.repository_scope_repair);
       if (value.failure !== undefined) agentLifecycleFailure(value.failure);
-      return value;
+      // Use the same-origin response clock to date a read even when the event history is old.
+      const responseTime = Date.parse(response.headers.get('date') ?? '');
+      return { ...value, responseTime: Number.isFinite(responseTime) ? responseTime : undefined };
     },
     uploadAgentAttachment: (id, file, options) => sdk.agentAttachments.upload(id, file, options),
     botViews: sdk,
