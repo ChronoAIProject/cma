@@ -9,6 +9,7 @@
     "sandbox::agent_worker_tests::connection_failure_tests::capacity_cleanup_tests::direct_retry_tests::transactions::selected_retry_refuses_unknown_commit_without_normal_append_or_new_settlement": 89,
     "sandbox::agent_worker_tests::connection_failure_tests::capacity_cleanup_tests::ledger_hold_tests::ledger_hold_mongo_all_paths_preserve_pending_work_at_full_history_and_takeover": 86,
     "sandbox::worker_tests::lifecycle_queue_contention_tests::lifecycle_queue_write_conflicts_release_the_original_lease_and_settle_once": 42,
+    "store::account_erasure::executor::tests::a_running_receipt_completes_after_a_real_drain_with_one_evidence_line": 170,
     "store::agent_conversation_store::checkpoint_tests::measurement::output_frame_replay_measurement": 38,
     "store::agent_log_segments::mongo_tests::bounds::sealed_pages_and_audit_units_have_bounded_work_as_history_grows": 38,
     "store::agent_log_segments::mongo_tests::response_readers::scale::retained_response_points_stay_bounded_above_both_history_limits": 54,

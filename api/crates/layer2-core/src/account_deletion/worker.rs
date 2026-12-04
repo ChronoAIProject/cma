@@ -1,0 +1,257 @@
+//! Drive due account erasures through `ERASURE_ORDER`, one fenced step per claim.
+//!
+//! The store's lease is the only authority: a worker claims a due erasure,
+//! renews the lease while one step's effects run, and commits the step's
+//! outcome under the claimed fence and token. A replica that loses the lease
+//! abandons the step and writes nothing; its effects are idempotent and the
+//! next claim repeats them.
+use super::*;
+use std::{
+    future::Future,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+/// What one claim did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ErasureTick {
+    /// No erasure was due.
+    Idle,
+    /// One step's outcome was committed for this erasure.
+    Committed(AccountDeletionId),
+    /// The lease was lost; nothing was committed.
+    Lost(AccountDeletionId),
+}
+
+pub struct AccountErasureWorker {
+    store: Arc<dyn AccountDeletionStore>,
+    effects: Arc<dyn AccountErasureEffects>,
+    holder: String,
+    lease: Duration,
+    tombstone_retention: Duration,
+}
+
+impl AccountErasureWorker {
+    pub fn new(
+        store: Arc<dyn AccountDeletionStore>,
+        effects: Arc<dyn AccountErasureEffects>,
+        holder: impl Into<String>,
+        lease: Duration,
+        tombstone_retention: Duration,
+    ) -> Self {
+        Self {
+            store,
+            effects,
+            holder: holder.into(),
+            lease,
+            tombstone_retention,
+        }
+    }
+
+    /// Claim one due erasure and commit the outcome of its current step.
+    pub async fn tick(&self) -> Result<ErasureTick, AccountDeletionError> {
+        let now = crate::now_rfc3339();
+        let Some(mut deletion) = self.store.claim_due(&self.holder, &now, self.lease).await? else {
+            return Ok(ErasureTick::Idle);
+        };
+        let id = deletion.id.clone();
+        let lease = deletion
+            .work
+            .lease
+            .clone()
+            .ok_or(AccountDeletionError::Invalid)?;
+        let step = deletion.step;
+        let snapshot = deletion.clone();
+        let effect = self.effects.run(&snapshot, step);
+        let Some(outcome) = self.renewing(&mut deletion, &lease, effect).await? else {
+            return Ok(ErasureTick::Lost(id));
+        };
+        let expected = deletion.revision;
+        let (events, checkpoint) = match self.apply(&mut deletion, lease.fence, step, outcome) {
+            Ok(applied) => applied,
+            Err(AccountDeletionError::StaleFence) => return Ok(ErasureTick::Lost(id)),
+            Err(error) => return Err(error),
+        };
+        let intended = deletion.clone();
+        let progress = checkpoint.clone();
+        let committed = match self
+            .store
+            .commit_checkpointed(deletion, events, expected, Some(&lease.token), checkpoint)
+            .await
+        {
+            Ok(()) => true,
+            Err(AccountDeletionError::StaleFence | AccountDeletionError::Conflict) => false,
+            // An uncertain commit counts only if this exact transition and its
+            // effect progress are the durable state.
+            Err(AccountDeletionError::RecoveryRequired) => {
+                self.store.committed(&intended, progress.as_ref()).await?
+            }
+            Err(error) => return Err(error),
+        };
+        if !committed {
+            return Ok(ErasureTick::Lost(id));
+        }
+        if intended.status == AccountDeletionStatus::Completed {
+            self.effects.completed(&intended).await;
+        }
+        Ok(ErasureTick::Committed(id))
+    }
+
+    /// Run claims until `shutdown` resolves, idling `poll` between empty claims.
+    pub async fn run(&self, poll: Duration, shutdown: impl Future<Output = ()>) {
+        tokio::pin!(shutdown);
+        loop {
+            let idle = match self.tick().await {
+                Ok(ErasureTick::Idle) => true,
+                Ok(ErasureTick::Committed(_) | ErasureTick::Lost(_)) => false,
+                Err(error) => {
+                    tracing::warn!(parent: None, %error, "account erasure claim failed");
+                    true
+                }
+            };
+            let pause = if idle { poll } else { Duration::ZERO };
+            tokio::select! {
+                biased;
+                () = &mut shutdown => return,
+                () = tokio::time::sleep(pause) => {}
+            }
+        }
+    }
+
+    /// Await `effect` while renewing the claimed lease every third of its
+    /// duration. `None`: the lease was lost and the effect was abandoned.
+    async fn renewing<F>(
+        &self,
+        deletion: &mut AccountDeletion,
+        lease: &ErasureLease,
+        effect: F,
+    ) -> Result<Option<Result<StepOutcome, ErasureFailure>>, AccountDeletionError>
+    where
+        F: Future<Output = Result<StepOutcome, ErasureFailure>>,
+    {
+        tokio::pin!(effect);
+        let period = (self.lease / 3).max(Duration::from_millis(100));
+        loop {
+            tokio::select! {
+                biased;
+                outcome = &mut effect => return Ok(Some(outcome)),
+                () = tokio::time::sleep(period) => {
+                    let expected = deletion.revision;
+                    let mut renewed = deletion.clone();
+                    if renewed.renew(lease.fence, &crate::now_rfc3339(), self.lease).is_err() {
+                        return Ok(None);
+                    }
+                    match self
+                        .store
+                        .commit(renewed.clone(), Vec::new(), expected, Some(&lease.token))
+                        .await
+                    {
+                        Ok(()) => *deletion = renewed,
+                        Err(AccountDeletionError::StaleFence | AccountDeletionError::Conflict) => {
+                            return Ok(None)
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fold one step's outcome into the record and return its audit events.
+    fn apply(
+        &self,
+        deletion: &mut AccountDeletion,
+        fence: u64,
+        step: ErasureStep,
+        outcome: Result<StepOutcome, ErasureFailure>,
+    ) -> Result<(Vec<ErasureEvent>, Option<ErasureCheckpoint>), AccountDeletionError> {
+        let at = crate::now_rfc3339();
+        let event = match outcome {
+            Ok(StepOutcome::Inventoried {
+                inventory,
+                counts,
+                checkpoint,
+            }) if step != ErasureStep::VerifyNoResidue => {
+                deletion.inventory = inventory;
+                return Ok((vec![deletion.advance(fence, &at, counts)?], checkpoint));
+            }
+            Ok(StepOutcome::Progressed {
+                inventory,
+                retry_after,
+                checkpoint,
+            }) => {
+                deletion.inventory = inventory;
+                let until = crate::rfc3339_at(SystemTime::now() + retry_after);
+                deletion.defer(fence, &at, &until)?;
+                return Ok((Vec::new(), checkpoint));
+            }
+            Ok(StepOutcome::Verified {
+                residue,
+                checkpoint,
+            }) if step == ErasureStep::VerifyNoResidue => {
+                let zero = residue.is_zero();
+                let classes = residue_classes(&residue);
+                deletion.residue = Some(residue);
+                if zero {
+                    let event = deletion.complete(fence, &at, self.tombstone_retention)?;
+                    return Ok((vec![event], checkpoint));
+                }
+                deletion.block(fence, &at, ErasureBlock::ResidueFound { classes })?
+            }
+            Ok(StepOutcome::Refused {
+                inventory,
+                reason,
+                checkpoint,
+            }) => {
+                deletion.inventory = inventory;
+                let event = deletion.block(fence, &at, reason)?;
+                return Ok((vec![event], checkpoint));
+            }
+            Ok(StepOutcome::Completed { counts }) if step != ErasureStep::VerifyNoResidue => {
+                deletion.advance(fence, &at, counts)?
+            }
+            Ok(StepOutcome::Pending { retry_after }) => {
+                let until = crate::rfc3339_at(SystemTime::now() + retry_after);
+                deletion.defer(fence, &at, &until)?;
+                return Ok((Vec::new(), None));
+            }
+            Ok(_) => return Err(AccountDeletionError::Invalid),
+            Err(ErasureFailure::Transient { reason }) => deletion.retry(fence, &at, reason)?,
+            Err(ErasureFailure::Blocked { reason }) => deletion.block(fence, &at, reason)?,
+        };
+        Ok((vec![event], None))
+    }
+}
+
+/// The residue classes that keep an erasure from completing.
+fn residue_classes(residue: &ResidueReport) -> Vec<String> {
+    let mut classes: Vec<String> = residue
+        .records
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .map(|(collection, _)| collection.clone())
+        .collect();
+    for (class, present) in [
+        ("objects", residue.objects > 0),
+        ("homes", !residue.homes.is_empty()),
+        (
+            "keys",
+            residue.keys.remaining > 0
+                || residue
+                    .keys
+                    .empty_at
+                    .as_deref()
+                    .and_then(crate::seconds_from_rfc3339)
+                    .is_none(),
+        ),
+    ] {
+        if present {
+            classes.push(class.into());
+        }
+    }
+    classes
+}
+
+#[cfg(test)]
+#[path = "worker_tests.rs"]
+mod tests;

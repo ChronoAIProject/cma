@@ -6761,6 +6761,33 @@
         ],
         "type": "string"
       },
+      "OwnerCensus": {
+        "description": "How many records the owner holds in each Gateway record store.",
+        "properties": {
+          "channels": {
+            "description": "Channel records the owner holds or the owner's connections reference.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "complete": {
+            "description": "Always true: a partial read is an error, never a smaller count.",
+            "type": "boolean"
+          },
+          "connections": {
+            "description": "Connection records the owner holds, in every status and record kind.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "connections",
+          "channels",
+          "complete"
+        ],
+        "type": "object"
+      },
       "PartitionInspection": {
         "properties": {
           "assigned_profile_digest": {
@@ -11266,6 +11293,55 @@
             "creatorBearer": []
           }
         ],
+        "tags": [
+          "connections"
+        ]
+      }
+    },
+    "/channel-connection-census": {
+      "get": {
+        "operationId": "getChannelConnectionCensus",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CMAEG-Owner",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerCensus"
+                }
+              }
+            },
+            "description": ""
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "creatorBearer": []
+          }
+        ],
+        "summary": "Count every connection and channel record of the selected owner, in any\nstate, for erasure verification. A partial read is an error.",
         "tags": [
           "connections"
         ]

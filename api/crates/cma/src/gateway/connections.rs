@@ -27,8 +27,20 @@ pub(crate) struct Connection {
 
 #[derive(Clone, Copy)]
 enum Target<'a> {
-    Collection { after: Option<&'a str> },
+    Collection {
+        after: Option<&'a str>,
+    },
     Record(&'a str),
+    /// The owner's complete record census.
+    Census,
+}
+
+/// The Gateway's complete count of records the owner holds, in any state.
+#[derive(Deserialize)]
+struct Census {
+    connections: u64,
+    channels: u64,
+    complete: bool,
 }
 
 impl ChannelConnections {
@@ -66,7 +78,11 @@ impl ChannelConnections {
     ) -> Result<Response, BotError> {
         let mut url = self.base.clone();
         let mut path = url.path_segments_mut().map_err(|_| BotError::Unavailable)?;
-        path.pop_if_empty().extend(["v1", "channel-connections"]);
+        let resource = match target {
+            Target::Census => "channel-connection-census",
+            Target::Collection { .. } | Target::Record(_) => "channel-connections",
+        };
+        path.pop_if_empty().extend(["v1", resource]);
         if let Target::Record(id) = target {
             reference(id)?;
             path.push(id);
@@ -128,6 +144,24 @@ impl ChannelConnections {
         crate::auth::provider_http::read_json(response)
             .await
             .map_err(|_| BotError::Unavailable)
+    }
+
+    /// The owner's connection and channel records in any state. Only a
+    /// complete census counts; an older Gateway without it is unavailable.
+    pub(crate) async fn census(
+        &self,
+        token: &str,
+        owner: &ResourceOwner,
+    ) -> Result<(u64, u64), BotError> {
+        let census: Census = serde_json::from_value(
+            self.request(token, owner, Method::GET, Target::Census, None, None)
+                .await?,
+        )
+        .map_err(|_| BotError::Unavailable)?;
+        if !census.complete {
+            return Err(BotError::Unavailable);
+        }
+        Ok((census.connections, census.channels))
     }
 
     pub(crate) async fn list(

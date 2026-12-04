@@ -80,6 +80,9 @@ pub(super) async fn ready(
             .and_then(|value| now.timestamp_millis().checked_add(value))
             .ok_or_else(|| Error::Store("transaction drain deadline is out of range".into()))?;
         cursor.drain_until = Some(DateTime::from_millis(millis));
+        cursor.drain_started = Some(now);
+        cursor.drain_seconds = Some(seconds);
+        cursor.drain_reached = None;
     }
     let server = db.run_command(doc! {"hello":1}).await?;
     let now = server
@@ -96,6 +99,7 @@ pub(super) async fn ready(
         batch.has_more = true;
         return Ok(false);
     }
+    cursor.drain_reached = Some(*now);
     cursor.drain_complete = true;
     Ok(true)
 }

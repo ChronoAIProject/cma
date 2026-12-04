@@ -63,6 +63,10 @@ macro_rules! entry {
 pub(crate) const ERASURE: &[Entry] = &[
     entry!("account_deletions", Retained("deletion-receipt") => true),
     entry!("account_deletion_events", Retained("deletion-receipt") => true),
+    // Erasure control: receipt-bound progress and evidence, operator qualification.
+    entry!(crate::store::account_deletions::PROGRESS, Retained("deletion-receipt") => true),
+    entry!(crate::store::account_deletions::DRAIN_EVIDENCE, Retained("deletion-receipt") => true),
+    entry!(crate::store::account_erasure::qualification_record::QUALIFICATIONS, Retained("deletion-receipt") => true),
     // The migration runner owns this operational ledger. Account erasure preserves its receipts.
     entry!(cma_service_migrations::atomic_lifecycle::LEDGER, Reference(ReferenceRule::Identities) => false),
     entry!(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS, Owner(&["owner_id"]) => true),

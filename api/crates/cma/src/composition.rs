@@ -1,5 +1,6 @@
 mod access;
 mod account_deletion;
+pub(crate) mod account_erasure;
 pub(crate) mod activity;
 mod adapter;
 mod agent_manager;

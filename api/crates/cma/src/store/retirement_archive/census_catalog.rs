@@ -77,6 +77,10 @@ pub(super) static OUTSIDE_MANIFEST: LazyLock<Vec<&'static str>> = LazyLock::new(
         crate::store::migrations::measured_index::BATCHES,
         // Reconstructible proof over segmented source bytes. Segmented heads already refuse legacy archives.
         crate::store::agent_log_segments::active_proof::COLLECTION,
+        // Account erasure control is bound to receipts, never to a Sandbox.
+        crate::store::account_deletions::PROGRESS,
+        crate::store::account_deletions::DRAIN_EVIDENCE,
+        crate::store::account_erasure::qualification_record::QUALIFICATIONS,
     ]
     .into_iter()
     .chain(

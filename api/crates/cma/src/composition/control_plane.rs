@@ -167,8 +167,20 @@ impl ControlPlaneComposition {
             ),
         )?;
         let workers = crate::worker_supervision::Workers::new();
-        let outbox = outbox::effects(config, &auth, &adapter, credential_authority.as_ref())?
-            .worker(&stores, routing.clone(), &shard_membership, &workers);
+        let outbox = outbox::effects(config, &auth, &adapter, credential_authority.as_ref())?;
+        // Erasure reads the same Event Gateway authority as channel unbind.
+        let gateway = outbox.channels.as_ref().map(|(bots, _)| {
+            bots.clone() as Arc<dyn crate::store::account_erasure::executor::GatewayResidue>
+        });
+        let account_erasure = account_erasure::compose(
+            config,
+            &stores,
+            adapter.clone(),
+            credential_authority.as_ref(),
+            gateway,
+            &worker_holder,
+        )?;
+        let outbox = outbox.worker(&stores, routing.clone(), &shard_membership, &workers);
         let wake =
             shard_membership.post_commit_wake(relay.as_ref(), routing, worker_holder.clone())?;
         let admin = runtime_inventory::admin_state(
@@ -398,6 +410,7 @@ impl ControlPlaneComposition {
             activity_worker,
             workers,
             document_reclaimer,
+            account_erasure,
             worker_observations: runtime::worker_observations(config, &stores),
             router: agent_manager::internal_router(&relay, &agent_manager, router),
             agent_manager,

@@ -111,6 +111,10 @@
     "kind": "fixture",
     "reason": "Requires actual restricted credentials in the authenticated disposable replica set; selected by authenticated-mongo-contract.sh."
   },
+  "store::isolation::tests::real_erasure_lifetime_denial_blocks_instead_of_reading_as_absent": {
+    "kind": "fixture",
+    "reason": "Requires enforced Mongo authorization so a denied transactionLifetimeLimitSeconds read is a real refusal; selected by authenticated-mongo-contract.sh."
+  },
   "store::isolation::tests::real_measured_custody_role_can_be_added_and_revoked_with_capture_off": {
     "kind": "fixture",
     "reason": "Requires the authenticated disposable service Mongo fixture. The authenticated Mongo contract runner selects this test."

@@ -4021,6 +4021,7 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 | `GET /v1/channel-capabilities` | Discover platform setup methods and optional capabilities. |
 | `POST /v1/channel-connections` | Begin a durable owner-authorized gateway connection setup. |
 | `GET /v1/channel-connections` | List eligible ready connections for the selected owner. |
+| `GET /v1/channel-connection-census` | Count every connection and channel record of the selected owner, in any state. |
 | `GET /v1/channel-connections/{connection_ref}` | Read generic connection status and setup action. |
 | `DELETE /v1/channel-connections/{connection_ref}` | Cancel an unbound connection operation. |
 | `GET /v1/github/capabilities` | Report integration schema readiness and implemented native GitHub capabilities. |
@@ -4259,6 +4260,7 @@ The provider-facing connection operations are generic:
 | `POST /v1/channel-connections` | Creator bearer plus `X-CMAEG-Agent-Authorization: Bearer …`; body contains a caller-reserved UUID v4 `record_id`, original `event_ref` and optional `suggested_name`. Both the channel agent and the digest-verified private human event are checked. Connection setup is the default consumer's only: an `event_ref` issued to another consumer of a routed channel returns `403 forbidden`, detail `consumer_not_supported`. |
 | `GET /v1/channel-connections/{connection_ref}` | Owner-scoped status, label, optional public entry URL and gateway setup URL; no platform credentials. |
 | `GET /v1/channel-connections` | Owner-scoped ready connections with bounded cursor pagination. |
+| `GET /v1/channel-connection-census` | Owner-scoped census for account erasure verification: `{"connections": n, "channels": n, "complete": true}`. `connections` counts every record the owner holds in the connection record store, in every status and record kind, including pending, bound and cancelled connections that the listing omits. `channels` counts the channel records the owner holds plus any record the owner's connections still reference. Both stores are read to their end; a failed or inconsistent page returns an error, never a smaller count. Older gateways return `404`, which callers treat as unavailable. |
 | `DELETE /v1/channel-connections/{connection_ref}` | Cancel an unbound operation. A live matching channel must be deleted through channel management first. |
 
 The default error response for these operations and relay-resource connection

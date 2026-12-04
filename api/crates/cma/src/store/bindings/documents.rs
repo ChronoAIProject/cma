@@ -31,7 +31,7 @@ pub(super) fn binding_record(doc: &Document) -> Result<ProviderBinding, SandboxS
     Ok(value)
 }
 
-pub(super) fn conversation_document(
+pub(in crate::store) fn conversation_document(
     value: &BindingConversation,
 ) -> Result<Document, SandboxStoreError> {
     value.validate().map_err(SandboxStoreError::Corrupt)?;

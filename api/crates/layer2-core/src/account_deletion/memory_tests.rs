@@ -87,7 +87,9 @@ async fn revision_only_commits_preserve_contiguous_event_sequences() {
         .await
         .unwrap();
     let revision = record.revision;
-    record.defer(lease.fence, "2026-11-14T00:03:00Z").unwrap();
+    record
+        .defer(lease.fence, "2026-11-14T00:01:00Z", "2026-11-14T00:03:00Z")
+        .unwrap();
     store
         .commit(record, vec![], revision, Some(&lease.token))
         .await

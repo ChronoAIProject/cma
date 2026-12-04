@@ -79,6 +79,17 @@ pub trait SandboxAdapter: Send + Sync {
     fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::NativePoolControl> {
         None
     }
+    /// Native Claims, Sandboxes, Pods and PVCs of any generation still attributed
+    /// to these Sandboxes; unsupported without a native authority.
+    async fn native_sandbox_census(
+        &self,
+        sandbox_ids: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<String>> {
+        match self.native_pools() {
+            Some(pools) => pools.sandbox_census(sandbox_ids).await,
+            None => Err(unsupported("native Sandbox census is unavailable")),
+        }
+    }
     /// Resolve pool authority from the durable home before claim recovery or cleanup.
     fn native_pools_for_home(
         &self,

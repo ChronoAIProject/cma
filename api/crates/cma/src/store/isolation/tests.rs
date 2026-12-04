@@ -11,6 +11,12 @@ async fn real_erasure_optional_authority_preserves_disabled_deployments() {
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+async fn real_erasure_lifetime_denial_blocks_instead_of_reading_as_absent() {
+    crate::store::account_erasure::executor::tests::verify_lifetime_denial().await;
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn real_allocation_buckets_activate_only_with_confined_namespace_grants() {
     super::allocation_tests::verify_runtime().await;
 }

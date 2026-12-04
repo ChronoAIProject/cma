@@ -321,6 +321,9 @@ fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut Shutdo
     if let Some(worker) = composition.document_reclaimer {
         shutdown.push("document_reclamation", worker.spawn(shutdown.subscribe()));
     }
+    if let Some(worker) = composition.account_erasure {
+        shutdown.push("account_erasure", worker.spawn(shutdown.subscribe()));
+    }
 }
 
 type HttpServer = Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>>;

@@ -37,7 +37,7 @@ mod tools;
 pub(crate) use custody::MongoBindingCredentials;
 pub(in crate::store) use retry::BindingTransactionError;
 pub(crate) use tools::MongoProviderToolSource;
-mod documents;
+pub(in crate::store) mod documents;
 use documents::*;
 #[cfg(test)]
 mod admission_tests;

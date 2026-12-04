@@ -132,6 +132,12 @@ async fn deletion_and_admission_race_leaves_no_new_sandbox() {
     let sandboxes = crate::store::MongoSandboxStore::open(&client, db.name())
         .await
         .unwrap();
+    // Admission records its create placement in the same transaction.
+    sandboxes
+        .install_sandbox_admission_routing_fixture()
+        .unwrap();
+    // Cold Create resolves the default Workspace profile revision.
+    crate::store::sandbox_mongo_integration_tests::workspace_admission_tests::seed_fixture_default_profiles(&sandboxes).await;
     let admit = |index: usize| {
         let mut record = sandbox(
             &format!("sbx_deletion_{index}"),

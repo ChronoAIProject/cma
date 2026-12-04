@@ -31,7 +31,7 @@ pub(super) async fn admit_provisioning_sandbox(store: &MongoSandboxStore, row: S
     parent
 }
 
-pub(super) async fn seed_fixture_default_profiles(store: &MongoSandboxStore) {
+pub(in crate::store) async fn seed_fixture_default_profiles(store: &MongoSandboxStore) {
     let profiles = MongoProfileStore::open(&store.client, &store.sandboxes.namespace().db)
         .await
         .unwrap();

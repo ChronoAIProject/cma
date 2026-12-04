@@ -112,6 +112,12 @@ pub enum ErasureBlock {
     ResidueFound {
         classes: Vec<String>,
     },
+    /// The record engine needs operator intervention for the whole cohort,
+    /// such as a missing or mismatched transaction drain qualification. A
+    /// static reason name, never caller-supplied text.
+    CohortInterventionRequired {
+        reason: String,
+    },
 }
 impl ErasureBlock {
     pub(super) fn for_audit(&self) -> Self {
@@ -252,10 +258,45 @@ pub struct Receipt {
     pub completed_at: Option<String>,
     pub steps: Vec<StepProgress>,
 }
+#[derive(Debug)]
 pub enum StepOutcome {
-    Completed { counts: BTreeMap<String, u64> },
-    Pending { retry_after: Duration },
+    Completed {
+        counts: BTreeMap<String, u64>,
+    },
+    Pending {
+        retry_after: Duration,
+    },
+    /// The step finished with this durable inventory, recorded before it advances.
+    Inventoried {
+        inventory: ErasureInventory,
+        counts: BTreeMap<String, u64>,
+        checkpoint: Option<ErasureCheckpoint>,
+    },
+    /// Bounded progress: record the inventory and resume the same step later.
+    Progressed {
+        inventory: ErasureInventory,
+        retry_after: Duration,
+        checkpoint: Option<ErasureCheckpoint>,
+    },
+    /// The verification step's owner-wide residue report; zero completes.
+    Verified {
+        residue: ResidueReport,
+        checkpoint: Option<ErasureCheckpoint>,
+    },
+    /// A permanent refusal after partial progress: the progress and inventory
+    /// are kept with the block, so nothing already applied is forgotten.
+    Refused {
+        inventory: ErasureInventory,
+        reason: ErasureBlock,
+        checkpoint: Option<ErasureCheckpoint>,
+    },
 }
+/// Opaque effect progress that a store commits in the same transaction as
+/// the receipt transition it accompanies. On completion it is the committed,
+/// identity-free completion evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErasureCheckpoint(pub String);
+#[derive(Debug, PartialEq, Eq)]
 pub enum ErasureFailure {
     Transient { reason: ErasureFailureCode },
     Blocked { reason: ErasureBlock },

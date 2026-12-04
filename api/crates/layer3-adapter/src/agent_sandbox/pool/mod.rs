@@ -39,6 +39,7 @@ mod recovery;
 mod retirement;
 mod retirement_inventory;
 mod runtime;
+mod sandbox_census;
 mod spare_inventory;
 mod target_fence;
 pub use target_fence::NativePoolTarget;

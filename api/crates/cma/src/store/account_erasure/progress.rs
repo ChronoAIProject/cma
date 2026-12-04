@@ -293,7 +293,7 @@ pub(super) fn handoff(contexts: &[Context], targets: &[Target<'_>], batch: &mut 
         }
     }
 }
-#[cfg(test)]
+/// Merge a batch's discovered identities into the durable inventory.
 pub(super) fn acknowledge(inventory: &mut ErasureInventory, batch: &Batch, subject: &str) {
     if let Some(delta) = batch.discovered.get(subject) {
         macro_rules! merge { ($($field:ident),+) => { $(for id in &delta.$field { if !inventory.$field.contains(id) {inventory.$field.push(id.clone());}})+ }; }

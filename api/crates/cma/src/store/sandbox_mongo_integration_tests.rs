@@ -126,7 +126,7 @@ mod skill_material_tests;
 mod task_title_tests;
 pub(in crate::store) mod transaction_reconciliation_tests;
 mod warm_hierarchy_tests;
-mod workspace_admission_tests;
+pub(in crate::store) mod workspace_admission_tests;
 mod workspace_lifecycle_tests;
 
 // Historical payload timestamps stay fixed; acquisition needs a live deadline.

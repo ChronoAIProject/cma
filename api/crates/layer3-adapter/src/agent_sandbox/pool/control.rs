@@ -280,10 +280,27 @@ pub trait NativePoolControl: Send + Sync {
     async fn adopt_home(&self, original: &NativePoolClaim) -> Result<HomeVolumeAttachment>;
     async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup>;
     async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()>;
+    /// Every Claim, member Sandbox, Pod and PVC still attributed to these CMA
+    /// Sandboxes, from complete listings of each kind.
+    async fn sandbox_census(
+        &self,
+        _sandbox_ids: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<String>> {
+        Err(crate::AdapterError::Unsupported(
+            "native Sandbox census is unavailable".into(),
+        ))
+    }
 }
 
 #[async_trait::async_trait]
 impl NativePoolControl for AgentSandboxPools {
+    async fn sandbox_census(
+        &self,
+        sandbox_ids: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<String>> {
+        self.sandbox_census(sandbox_ids).await
+    }
+
     async fn cold_pool_discovery(
         &self,
         bindings: &[NativePoolBinding],

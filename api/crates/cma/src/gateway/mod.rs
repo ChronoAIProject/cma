@@ -122,6 +122,28 @@ async fn bounded_effect<T>(
         .await
         .map_err(|_| BotError::Unavailable)?
 }
+impl GatewayBots {
+    /// The person's connection and channel records in the Event Gateway in
+    /// any state, from its complete owner census under the owner's grant.
+    pub(crate) async fn owner_record_census(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<(u64, u64), BotError> {
+        bounded(async {
+            let token = self.auth.bot_owner_token(owner).await?;
+            self.connections
+                .census(
+                    token.expose(),
+                    &layer2_core::resource_access::ResourceOwner::Person {
+                        subject: owner.clone(),
+                    },
+                )
+                .await
+        })
+        .await
+    }
+}
+
 #[async_trait::async_trait]
 impl BotExternal for GatewayBots {
     async fn available(&self, owner: &SubjectId) -> Result<Vec<ExternalBot>, BotError> {

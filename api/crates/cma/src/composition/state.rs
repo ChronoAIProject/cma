@@ -55,6 +55,7 @@ pub(crate) struct ControlPlaneComposition {
     pub(super) provider_verification: Vec<ProviderVerification>,
     pub creation_outcomes: Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
     pub document_reclaimer: Option<crate::document_artifacts::ReclamationWorker>,
+    pub account_erasure: Option<super::account_erasure::AccountErasure>,
     pub router: Router,
     pub agent_manager: Option<Arc<crate::agent_manager::AgentManager>>,
     pub agent_relay: Option<Arc<crate::agent_manager::relay::Relay>>,

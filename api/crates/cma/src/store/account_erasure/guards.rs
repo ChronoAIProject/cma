@@ -161,7 +161,7 @@ pub(super) async fn preflight(
     Ok(())
 }
 
-async fn check_owner_settlement(
+pub(super) async fn check_owner_settlement(
     db: &Database,
     owner: &SubjectId,
     context: &Context,

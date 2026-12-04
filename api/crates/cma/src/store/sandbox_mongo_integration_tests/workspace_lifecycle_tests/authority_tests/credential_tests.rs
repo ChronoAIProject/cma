@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 mod acknowledgements;
+mod erasure_gate_tests;
 mod late_mint_cleanup;
 mod legacy_admission_tests;
 mod legacy_tests;

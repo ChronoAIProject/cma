@@ -158,16 +158,14 @@ impl AccountDeletion {
         self.work.lease.as_mut().unwrap().expires_at = expires_at;
         Ok(())
     }
-    pub fn defer(&mut self, fence: u64, until: &str) -> Result<(), AccountDeletionError> {
-        if self.status != AccountDeletionStatus::Running
-            || self
-                .work
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.fence != fence)
-        {
-            return Err(AccountDeletionError::StaleFence);
-        }
+    /// Release a live lease until `until`. An expired lease cannot defer.
+    pub fn defer(
+        &mut self,
+        fence: u64,
+        now: &str,
+        until: &str,
+    ) -> Result<(), AccountDeletionError> {
+        self.require_fence(fence, now)?;
         let ready_at = later(until, Duration::ZERO)?;
         self.revise()?;
         self.work.ready_at = ready_at;

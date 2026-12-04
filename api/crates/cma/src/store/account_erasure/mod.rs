@@ -13,6 +13,7 @@ pub(crate) mod catalog;
 mod context;
 mod drain_qualification;
 pub(in crate::store) mod erase_source_log;
+pub(crate) mod executor;
 mod guards;
 mod identity_activity;
 mod identity_refs;
@@ -21,6 +22,7 @@ mod indexes;
 mod optional;
 mod profile_refs;
 mod progress;
+pub(crate) mod qualification_record;
 mod records;
 mod references;
 mod resource_execution;
@@ -228,11 +230,46 @@ pub(crate) struct Cursor {
     execution_namespaces: BTreeSet<String>,
     drain_until: Option<mongodb::bson::DateTime>,
     drain_complete: bool,
+    /// Server time the current drain window started, and its qualified length.
+    drain_started: Option<mongodb::bson::DateTime>,
+    drain_seconds: Option<u64>,
+    /// Server time the window was observed over with no new fenced rows.
+    drain_reached: Option<mongodb::bson::DateTime>,
     #[cfg(test)]
     #[serde(skip)]
     test_drain_seconds: Option<u64>,
 }
+/// The committed transaction drain, in server milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DrainReceipt {
+    pub started_at_ms: i64,
+    pub deadline_at_ms: i64,
+    pub reached_at_ms: i64,
+    pub qualified_ms: i64,
+}
 impl Cursor {
+    /// The drain this cursor completed, once the barrier is passed.
+    pub(crate) fn drain_receipt(&self) -> Option<DrainReceipt> {
+        if !self.drain_complete {
+            return None;
+        }
+        let started = self.drain_started?.timestamp_millis();
+        let qualified = i64::try_from(self.drain_seconds?).ok()?.checked_mul(1000)?;
+        Some(DrainReceipt {
+            started_at_ms: started,
+            deadline_at_ms: started.checked_add(qualified)?,
+            reached_at_ms: self.drain_reached?.timestamp_millis(),
+            qualified_ms: qualified,
+        })
+    }
+    /// Discard the drain window so the barrier opens a new one.
+    pub(crate) fn restart_drain(&mut self) {
+        self.drain_until = None;
+        self.drain_complete = false;
+        self.drain_started = None;
+        self.drain_seconds = None;
+        self.drain_reached = None;
+    }
     fn advance(&mut self) {
         self.operation += 1;
         self.after = None;

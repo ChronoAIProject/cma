@@ -41,6 +41,31 @@ pub trait AccountDeletionStore: Send + Sync {
         expected_revision: u64,
         expected_lease_token: Option<&str>,
     ) -> Result<(), AccountDeletionError>;
+    /// `commit` with effect progress written in the same transaction, so a
+    /// checkpoint can never outlive the receipt authority that wrote it.
+    async fn commit_checkpointed(
+        &self,
+        deletion: AccountDeletion,
+        events: Vec<ErasureEvent>,
+        expected_revision: u64,
+        expected_lease_token: Option<&str>,
+        checkpoint: Option<ErasureCheckpoint>,
+    ) -> Result<(), AccountDeletionError> {
+        let _ = checkpoint;
+        self.commit(deletion, events, expected_revision, expected_lease_token)
+            .await
+    }
+    /// After an uncertain commit: whether exactly this transition is the
+    /// durable state, including its effect progress. A competing transition
+    /// from the same revision is never mistaken for it.
+    async fn committed(
+        &self,
+        intended: &AccountDeletion,
+        checkpoint: Option<&ErasureCheckpoint>,
+    ) -> Result<bool, AccountDeletionError> {
+        let _ = checkpoint;
+        Ok(self.get(&intended.id).await?.as_ref() == Some(intended))
+    }
 }
 #[async_trait]
 pub trait AccountErasureEffects: Send + Sync {
@@ -49,6 +74,9 @@ pub trait AccountErasureEffects: Send + Sync {
         deletion: &AccountDeletion,
         step: ErasureStep,
     ) -> Result<StepOutcome, ErasureFailure>;
+    /// Called once by the replica whose commit completed the erasure, after
+    /// that commit. Not called again if the process stops first.
+    async fn completed(&self, _deletion: &AccountDeletion) {}
 }
 pub struct AccountDeletionService {
     store: Arc<dyn AccountDeletionStore>,

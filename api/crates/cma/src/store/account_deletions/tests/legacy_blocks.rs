@@ -121,14 +121,16 @@ async fn persisted_block_replays_and_resumes(kind: &str) {
     assert_eq!(raw_record(&db).await, original);
     assert_eq!(raw_events(&db).await, history);
 
+    // The resumed lease is live at the store's own clock.
+    let resumed_at = layer2_core::now_rfc3339();
     let mut rearmed = loaded.clone();
-    let event = rearmed.rearm(LATER).unwrap();
+    let event = rearmed.rearm(&resumed_at).unwrap();
     store
         .commit(rearmed, vec![event], loaded.revision, None)
         .await
         .unwrap();
     let mut claimed = store
-        .claim_due("compatible-worker", LATER, Duration::from_secs(90))
+        .claim_due("compatible-worker", &resumed_at, Duration::from_secs(90))
         .await
         .unwrap()
         .unwrap();
@@ -138,7 +140,7 @@ async fn persisted_block_replays_and_resumes(kind: &str) {
     let revision = claimed.revision;
     let lease = claimed.work.lease.as_ref().unwrap().clone();
     let event = claimed
-        .advance(lease.fence, LATER, BTreeMap::new())
+        .advance(lease.fence, &resumed_at, BTreeMap::new())
         .unwrap();
     store
         .commit(claimed, vec![event], revision, Some(&lease.token))
