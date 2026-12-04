@@ -12,6 +12,7 @@ use layer3_adapter::{
 mod adopted_workspace_removal;
 
 mod adoption_tests;
+mod adoption_worker_stack_tests;
 mod agent_replay_tests;
 mod claim_race_tests;
 mod fresh_machine_origin_tests;

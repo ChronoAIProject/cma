@@ -17,6 +17,8 @@ pub(super) use b2_mongo_contracts::active_workspace_policy_fixture;
 mod create_receiver;
 #[path = "execution_tests/k1_cold.rs"]
 pub(super) mod k1_cold;
+#[path = "execution_tests/prepared_create_worker_stack_tests.rs"]
+mod prepared_create_worker_stack_tests;
 
 #[derive(Clone)]
 struct LoseMutationReply {

@@ -43,7 +43,8 @@ impl SandboxWorker {
         custody: &'a MongoSandboxCredentialStore,
         claim: &'a OperationContext,
     ) -> BoxFuture<'a, Result<PreparedCreateReceipt, PhaseBError>> {
-        // Keep the prepared Create future out of the nested receiver scope frames.
+        // Build the prepared Create future in this synchronous frame and pin it,
+        // so neither the caller nor the receiver scope reserves it by value.
         let effect = Box::pin(self.execute_prepared_create(store, credentials, custody, claim));
         Box::pin(with_create_fixture_receiver(store, claim, effect))
     }

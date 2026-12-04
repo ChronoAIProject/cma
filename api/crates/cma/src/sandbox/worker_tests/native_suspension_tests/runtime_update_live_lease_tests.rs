@@ -16,6 +16,9 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::Collection;
 use tokio::sync::oneshot;
 
+#[path = "runtime_update_live_lease_worker_stack_tests.rs"]
+mod worker_stack;
+
 /// Custody remaining at admission. Each slow effect outlasts it.
 const ADMITTED_MS: i64 = 1_500;
 /// Custody admitted for a renewal race. It covers every step before the
@@ -50,10 +53,14 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_desktop(false).await
+    }
+
+    async fn with_desktop(managed_desktop: bool) -> Self {
         let (client, db, store) = database().await;
         let store = Arc::new(store);
         let (sandbox, update) = store
-            .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
+            .seed_worker_image_update_fixture(TARGET, managed_desktop, "fixture-member")
             .await;
         let (rotating, _) = store
             .read_image_update_target(&update)
@@ -209,8 +216,14 @@ impl Fixture {
             .unwrap()
     }
 
-    /// Publish Op 8 and Pause, then admit Revive on the updated image.
-    async fn paused_revive(&self) -> OperationContext {
+    /// Publish Op 8 and Pause, then admit Revive on the updated image. The
+    /// setup is built in this synchronous frame and pinned on the heap, so
+    /// a scenario keeps only a pointer while it runs.
+    fn paused_revive(&self) -> LocalBoxFuture<'_, OperationContext> {
+        Box::pin(self.publish_update_then_pause())
+    }
+
+    async fn publish_update_then_pause(&self) -> OperationContext {
         assert_eq!(
             Box::pin(execute_fixture_update(
                 &self.worker,
@@ -232,13 +245,9 @@ impl Fixture {
             .store
             .admit_updated_sandbox_pause_fixture(&active)
             .await;
-        let reply = Box::pin(in_fixture_placement(
-            &self.store,
-            &pause,
-            self.worker.execute_retained_pause(&self.store, &pause),
-        ))
-        .await
-        .unwrap_or_else(|_| panic!("the updated runtime must accept retained Pause"));
+        let reply = placed_pause(&self.worker, &self.store, &pause)
+            .await
+            .unwrap_or_else(|_| panic!("the updated runtime must accept retained Pause"));
         assert_eq!(
             self.worker
                 .publish_admitted_pause(&self.store, &pause, reply, &layer2_core::now_rfc3339())
@@ -406,20 +415,26 @@ async fn custody_renewed_during_restore_check_scenario() {
     let (worker, credentials) =
         restore_held_worker(fixture.store.clone(), fixture.adapter.clone()).await;
     credentials.during_next_restore(fixture.outlast(&revive, true));
-    let receipt = Box::pin(retained_fixture_scope(
+    let receipt = placed_revive(
+        &worker,
+        &fixture.store,
         &fixture.store,
         &revive,
-        "2",
-        worker.execute_retained_revive(&fixture.store, &revive, None, &fixture.custody),
-    ))
+        &fixture.custody,
+    )
     .await
     .unwrap_or_else(|error| panic!("renewed custody must reopen: {error:?}"));
     let now = server_ms(&fixture.store).await;
     assert_eq!(
-        receipt
-            .publish(&fixture.store, &revive, now, &layer2_core::now_rfc3339())
-            .await
-            .unwrap(),
+        publish_revive(
+            receipt,
+            &fixture.store,
+            &revive,
+            now,
+            &layer2_core::now_rfc3339()
+        )
+        .await
+        .unwrap(),
         Confirmed::Applied(()),
     );
     let active = fixture
@@ -447,14 +462,13 @@ async fn custody_expires_during_boot_scenario() {
     fixture
         .adapter
         .during_next_boot(fixture.outlast(&revive, false));
-    let result = Box::pin(retained_fixture_scope(
+    let result = placed_revive(
+        &fixture.worker,
+        &fixture.store,
         &fixture.store,
         &revive,
-        "2",
-        fixture
-            .worker
-            .execute_retained_revive(&fixture.store, &revive, None, &fixture.custody),
-    ))
+        &fixture.custody,
+    )
     .await;
     match result {
         Err(PhaseBError::CustodyLost) => {}
@@ -538,14 +552,13 @@ async fn custody_renewed_during_held_clock_sample_scenario() {
         Renewal::Fixture,
     );
     fixture.adapter.during_next_boot(hold);
-    let receipt = Box::pin(retained_fixture_scope(
+    let receipt = placed_revive(
+        &fixture.worker,
         &fixture.store,
+        &clock_held,
         &revive,
-        "2",
-        fixture
-            .worker
-            .execute_retained_revive(&clock_held, &revive, None, &fixture.custody),
-    ))
+        &fixture.custody,
+    )
     .await
     .unwrap_or_else(|error| panic!("renewed custody must reopen: {error:?}"));
     let renewed = renewal
@@ -554,10 +567,15 @@ async fn custody_renewed_during_held_clock_sample_scenario() {
     assert!(renewed > revive.lease.lease_until_ms);
     let now = server_ms(&fixture.store).await;
     assert_eq!(
-        receipt
-            .publish(&fixture.store, &revive, now, &layer2_core::now_rfc3339())
-            .await
-            .unwrap(),
+        publish_revive(
+            receipt,
+            &fixture.store,
+            &revive,
+            now,
+            &layer2_core::now_rfc3339()
+        )
+        .await
+        .unwrap(),
         Confirmed::Applied(()),
     );
     let active = fixture

@@ -12,6 +12,7 @@ use crate::sandbox::worker::{
         Confirmed, ExecError, OperationContext, Outcome, PhaseBError, QuiescenceProof,
         RollbackCause, TimeoutPersistence,
     },
+    lifecycle::native_pause_revive::{RetainedPauseReceipt, RetainedReviveBatch},
     with_fixture_receiver_scope, SandboxReceiverCustody, SandboxWorker, SandboxWorkerConfig,
 };
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
@@ -19,6 +20,7 @@ use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixtu
 use crate::sandbox::worker_tests::Harness;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::{ImageUpdateEffect, MongoSandboxCredentialStore, MongoSandboxStore};
+use futures_util::future::LocalBoxFuture;
 use layer2_core::agent_ownership::{
     ConfirmedMembership, Member, Membership, MembershipUpdate, WorkScope, PROTOCOL_VERSION,
 };
@@ -27,7 +29,7 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentStore, SandboxEventStore, SandboxStore, SandboxStoreError, WorktreeStore,
 };
-use layer2_core::sandbox::{Agent, AgentStatus, Sandbox};
+use layer2_core::sandbox::{Agent, AgentStatus, RuntimeBinding, Sandbox};
 use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
 };
@@ -48,6 +50,8 @@ pub(super) use rollback::run_expired_anchor;
 mod followup;
 #[path = "runtime_update_live_lease_tests.rs"]
 mod live_lease;
+#[path = "revive_branch_worker_stack_tests.rs"]
+mod revive_branch_worker_stack;
 pub(super) use followup::run_paused_followup;
 
 struct UpdateEffects(NativeImageUpdate);
@@ -151,13 +155,62 @@ async fn in_fixture_placement<F: Future>(
     .expect("fixture placement remained current")
 }
 
-async fn execute_fixture_update(
-    worker: &SandboxWorker,
-    store: &MongoSandboxStore,
-    ctx: &OperationContext,
-    effects: &UpdateEffects,
-) -> Result<Outcome, ExecError> {
-    in_fixture_placement(store, ctx, worker.execute_admitted(store, ctx, effects)).await
+/// Build the admitted dispatch and its fixture placement in this synchronous
+/// frame and pin both on the heap, so the awaiting scenario keeps only a
+/// pointer. Boxing inside an async caller would still reserve their
+/// construction temporaries in its poll frame.
+fn execute_fixture_update<'a>(
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+    effects: &'a UpdateEffects,
+) -> LocalBoxFuture<'a, Result<Outcome, ExecError>> {
+    Box::pin(in_fixture_placement(
+        store,
+        ctx,
+        Box::pin(worker.execute_admitted(store, ctx, effects)),
+    ))
+}
+
+/// The placed retained Pause, built and pinned like `execute_fixture_update`.
+fn placed_pause<'a>(
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    pause: &'a OperationContext,
+) -> LocalBoxFuture<'a, Result<RetainedPauseReceipt, PhaseBError>> {
+    Box::pin(in_fixture_placement(
+        store,
+        pause,
+        Box::pin(worker.execute_retained_pause(store, pause)),
+    ))
+}
+
+/// The scoped retained Revive effect, built and pinned before the scenario
+/// polls it. `effect_store` is the store the effect itself reads through.
+fn placed_revive<'a>(
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    effect_store: &'a MongoSandboxStore,
+    revive: &'a OperationContext,
+    custody: &'a Arc<MongoSandboxCredentialStore>,
+) -> LocalBoxFuture<'a, Result<RetainedReviveBatch, PhaseBError>> {
+    Box::pin(retained_fixture_scope(
+        store,
+        revive,
+        "2",
+        Box::pin(worker.execute_retained_revive(effect_store, revive, None, custody)),
+    ))
+}
+
+/// The Revive receipt's ordinary publication, built and pinned likewise.
+fn publish_revive<'a>(
+    receipt: RetainedReviveBatch,
+    store: &'a MongoSandboxStore,
+    revive: &'a OperationContext,
+    now_ms: i64,
+    at: &'a str,
+) -> LocalBoxFuture<'a, Result<Confirmed<()>, SandboxStoreError>> {
+    Box::pin(receipt.publish(store, revive, now_ms, at))
 }
 
 #[async_trait::async_trait]
@@ -370,106 +423,20 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
             events
         );
     } else {
-        let receiver_dispatch = store
-            .read_image_update_receiver_dispatch(&retry)
-            .await
-            .unwrap()
-            .expect("the admitted target boot and launch permit survived the lost batch reply");
-        assert_eq!(receiver_dispatch.receiver.generation, target.generation);
-        assert_eq!(
-            receiver_dispatch.receiver.home_identity,
-            home_topology.home_identity
-        );
-        assert_eq!(receiver_dispatch.runtime_id, target.original.runtime_id);
-        assert_ne!(
-            Some(&receiver_dispatch.receiver.boot_id),
-            target.original.boot_id.as_ref()
-        );
-        let mut old_attempt = retry.clone();
-        old_attempt.attempt -= 1;
-        assert!(store
-            .read_image_update_receiver_dispatch(&old_attempt)
-            .await
-            .unwrap()
-            .is_none());
-        let successor = store
-            .reassign_image_update_fixture(&retry, &retry.lease.owner_member, retry.owner_epoch)
-            .await;
-        assert_eq!(successor.keys(), first.keys());
-        assert_eq!(successor.attempt, retry.attempt);
-        assert!(store
-            .read_image_update_receiver_dispatch(&retry)
-            .await
-            .unwrap()
-            .is_none());
-        assert_eq!(
-            store
-                .read_image_update_receiver_dispatch(&successor)
-                .await
-                .unwrap(),
-            Some(receiver_dispatch)
-        );
-        assert_eq!(
-            execute_fixture_update(&worker, &store, &retry, &effects)
-                .await
-                .unwrap(),
-            Outcome::StaleFence,
-        );
-        assert_eq!(
-            execute_fixture_update(&worker, &store, &successor, &effects)
-                .await
-                .unwrap(),
-            Outcome::Published
-        );
-        let active = store.get_sandbox(&original.id).await.unwrap().unwrap();
-        let prior = original.runtime.as_ref().unwrap();
-        let current = active.runtime.as_ref().unwrap();
-        assert_eq!(active.status, SandboxStatus::Active);
-        assert_eq!(active.profile, original.profile);
-        assert_eq!(
-            active.lifecycle.runtime_image_origin,
-            original.lifecycle.runtime_image_origin
-        );
-        assert_eq!(active.lifecycle.home, original.lifecycle.home);
-        assert_eq!(current.runtime_id, prior.runtime_id);
-        assert_eq!(current.runtime_version, TARGET);
-        assert_eq!(current.provision_generation, Some(target.generation));
-        assert!(current.provision_generation > prior.provision_generation);
-        assert_ne!(current.boot_id, prior.boot_id);
-        assert_eq!(
-            current.boot_id.as_deref(),
-            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-        );
-        let reopened = store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(reopened.status, AgentStatus::Ready);
-        assert_eq!(
-            reopened.conversation.conversation_id,
-            agent.conversation.conversation_id
-        );
-        assert_eq!(
-            reopened.conversation.runtime_generation,
-            Some(target.generation)
-        );
-        assert_eq!(reopened.worktree_id, agent.worktree_id);
-        assert!(active.in_flight_operation().is_none());
-        let settled = store
-            .read_settled_image_update(&active)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(settled.operation_id, first.lease.op_id);
-        assert_eq!(settled.target_image, TARGET);
-        assert_eq!(settled.generation, target.generation);
-        assert_eq!(settled.write_fence, successor.lease.op_fence);
-        assert!(!settled.rollback);
-        assert_eq!(
-            store
-                .sandbox_events(&original.id, 0, 200)
-                .await
-                .unwrap()
-                .len(),
-            events.len() + 1
-        );
+        publish_after_lost_ack(LostAck {
+            worker: &worker,
+            store: &store,
+            effects: &effects,
+            original: &original,
+            first: &first,
+            retry: &retry,
+            agent: &agent,
+            target_original: &target.original,
+            target_generation: target.generation,
+            home_identity: &home_topology.home_identity,
+            events: events.len(),
+        })
+        .await;
     }
     assert_eq!(adapter.mutations(), (1, 1, 2, 1));
     if !release_race {
@@ -482,6 +449,140 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
     );
     assert_eq!(adapter.topology(), home_topology);
     client.database(&db).drop().await.unwrap();
+}
+
+/// The lost-acknowledgement successor's inputs, borrowed from `run`.
+struct LostAck<'a> {
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    effects: &'a UpdateEffects,
+    original: &'a Sandbox,
+    first: &'a OperationContext,
+    retry: &'a OperationContext,
+    agent: &'a Agent,
+    target_original: &'a RuntimeBinding,
+    target_generation: u64,
+    home_identity: &'a str,
+    events: usize,
+}
+
+/// Start the successor's publication and readback from this synchronous
+/// frame, so `run` keeps only a pointer once its retry loop has returned.
+fn publish_after_lost_ack(lost: LostAck<'_>) -> LocalBoxFuture<'_, ()> {
+    Box::pin(lost_ack_publication(lost))
+}
+
+async fn lost_ack_publication(lost: LostAck<'_>) {
+    let LostAck {
+        worker,
+        store,
+        effects,
+        original,
+        first,
+        retry,
+        agent,
+        target_original,
+        target_generation,
+        home_identity,
+        events,
+    } = lost;
+    let receiver_dispatch = store
+        .read_image_update_receiver_dispatch(retry)
+        .await
+        .unwrap()
+        .expect("the admitted target boot and launch permit survived the lost batch reply");
+    assert_eq!(receiver_dispatch.receiver.generation, target_generation);
+    assert_eq!(receiver_dispatch.receiver.home_identity, home_identity);
+    assert_eq!(receiver_dispatch.runtime_id, target_original.runtime_id);
+    assert_ne!(
+        Some(&receiver_dispatch.receiver.boot_id),
+        target_original.boot_id.as_ref()
+    );
+    let mut old_attempt = retry.clone();
+    old_attempt.attempt -= 1;
+    assert!(store
+        .read_image_update_receiver_dispatch(&old_attempt)
+        .await
+        .unwrap()
+        .is_none());
+    let successor = store
+        .reassign_image_update_fixture(retry, &retry.lease.owner_member, retry.owner_epoch)
+        .await;
+    assert_eq!(successor.keys(), first.keys());
+    assert_eq!(successor.attempt, retry.attempt);
+    assert!(store
+        .read_image_update_receiver_dispatch(retry)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store
+            .read_image_update_receiver_dispatch(&successor)
+            .await
+            .unwrap(),
+        Some(receiver_dispatch)
+    );
+    assert_eq!(
+        execute_fixture_update(worker, store, retry, effects)
+            .await
+            .unwrap(),
+        Outcome::StaleFence,
+    );
+    assert_eq!(
+        execute_fixture_update(worker, store, &successor, effects)
+            .await
+            .unwrap(),
+        Outcome::Published
+    );
+    let active = store.get_sandbox(&original.id).await.unwrap().unwrap();
+    let prior = original.runtime.as_ref().unwrap();
+    let current = active.runtime.as_ref().unwrap();
+    assert_eq!(active.status, SandboxStatus::Active);
+    assert_eq!(active.profile, original.profile);
+    assert_eq!(
+        active.lifecycle.runtime_image_origin,
+        original.lifecycle.runtime_image_origin
+    );
+    assert_eq!(active.lifecycle.home, original.lifecycle.home);
+    assert_eq!(current.runtime_id, prior.runtime_id);
+    assert_eq!(current.runtime_version, TARGET);
+    assert_eq!(current.provision_generation, Some(target_generation));
+    assert!(current.provision_generation > prior.provision_generation);
+    assert_ne!(current.boot_id, prior.boot_id);
+    assert_eq!(
+        current.boot_id.as_deref(),
+        Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    );
+    let reopened = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(reopened.status, AgentStatus::Ready);
+    assert_eq!(
+        reopened.conversation.conversation_id,
+        agent.conversation.conversation_id
+    );
+    assert_eq!(
+        reopened.conversation.runtime_generation,
+        Some(target_generation)
+    );
+    assert_eq!(reopened.worktree_id, agent.worktree_id);
+    assert!(active.in_flight_operation().is_none());
+    let settled = store
+        .read_settled_image_update(&active)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(settled.operation_id, first.lease.op_id);
+    assert_eq!(settled.target_image, TARGET);
+    assert_eq!(settled.generation, target_generation);
+    assert_eq!(settled.write_fence, successor.lease.op_fence);
+    assert!(!settled.rollback);
+    assert_eq!(
+        store
+            .sandbox_events(&original.id, 0, 200)
+            .await
+            .unwrap()
+            .len(),
+        events + 1
+    );
 }
 
 fn assert_cursor_only(before: &Agent, after: &Agent) {
@@ -516,7 +617,21 @@ async fn wait_for_retry(
     .expect("Op 8 retry must become discoverable")
 }
 
-async fn verify_pause_and_revive_on_updated_image(
+/// Pause and Revive on the updated image from a synchronous constructor, so
+/// `run` keeps only a pointer while they execute.
+fn verify_pause_and_revive_on_updated_image<'a>(
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    custody: &'a Arc<MongoSandboxCredentialStore>,
+    active: &'a Sandbox,
+    original: &'a Agent,
+) -> LocalBoxFuture<'a, ()> {
+    Box::pin(pause_and_revive_on_updated_image(
+        worker, store, custody, active, original,
+    ))
+}
+
+async fn pause_and_revive_on_updated_image(
     worker: &SandboxWorker,
     store: &MongoSandboxStore,
     custody: &Arc<MongoSandboxCredentialStore>,
@@ -524,7 +639,7 @@ async fn verify_pause_and_revive_on_updated_image(
     original: &Agent,
 ) {
     let pause = store.admit_updated_sandbox_pause_fixture(active).await;
-    let reply = in_fixture_placement(store, &pause, worker.execute_retained_pause(store, &pause))
+    let reply = placed_pause(worker, store, &pause)
         .await
         .unwrap_or_else(|_| panic!("the updated runtime must accept retained Pause"));
     assert_eq!(
@@ -560,22 +675,16 @@ async fn verify_same_image_revive(
             previous.owner_epoch,
         )
         .await;
-    let reply = retained_fixture_scope(
-        store,
-        &revive,
-        "2",
-        worker.execute_retained_revive(store, &revive, None, custody),
-    )
-    .await
-    .unwrap_or_else(|_| panic!("the retained Home must reopen on the updated image"));
+    let reply = placed_revive(worker, store, store, &revive, custody)
+        .await
+        .unwrap_or_else(|_| panic!("the retained Home must reopen on the updated image"));
     let now = store
         .sandbox_phases("reviving")
         .server_time_ms()
         .await
         .unwrap();
     assert_eq!(
-        reply
-            .publish(store, &revive, now, &layer2_core::now_rfc3339())
+        publish_revive(reply, store, &revive, now, &layer2_core::now_rfc3339())
             .await
             .unwrap(),
         Confirmed::Applied(()),

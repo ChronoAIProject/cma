@@ -626,6 +626,7 @@ async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adop
     };
     use crate::sandbox::worker::lifecycle::support::RetainedEffectError;
     use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+    use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
     use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
     use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -669,16 +670,20 @@ async fn retirement_after_lost_resume_response_deletes_the_same_crd_without_adop
     runtime.lose_resume.store(true, Ordering::SeqCst);
     let worker = retained_worker(store.clone(), runtime.clone()).await;
     assert!(matches!(
-        worker
-            .resume_retained_sandbox(
+        retained_fixture_scope(
+            &store,
+            &ctx,
+            "1",
+            worker.resume_retained_sandbox(
                 &store,
                 &ctx,
                 &reviving,
                 &original.runtime_version,
                 ctx.runtime_generation,
                 None,
-            )
-            .await,
+            ),
+        )
+        .await,
         Err(RetainedEffectError::Adapter(AdapterError::Unavailable(_)))
     ));
     assert!(runtime.resumed.load(Ordering::SeqCst));

@@ -54,8 +54,11 @@ async fn unchanged_retained_dispatch_replays_and_only_acknowledges_its_original_
 
 mod b3b_mongo_contracts {
     use super::*;
-    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+    use crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveBatch;
+    use crate::sandbox::worker::lifecycle::reopen_owned::RetainedReopenBatch;
     use crate::store::MongoSandboxStore;
+    use futures_util::future::LocalBoxFuture;
     use layer2_core::sandbox::agent_io::{
         AdmittedAgentCommand, AgentCommand, AgentCommandStore, AgentCommandWorkerStore,
         AgentContent, CommandClaimRequest,
@@ -63,10 +66,13 @@ mod b3b_mongo_contracts {
     use layer2_core::sandbox::store::AgentStore as _;
     use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
     use layer3_adapter::{
-        ContentBlock, ConversationInput, ConversationInputSender, PromptIdentity,
+        ContentBlock, ConversationInput, ConversationInputSender, PromptIdentity, RuntimeStatus,
     };
     use mongodb::bson::{doc, Bson, Document};
     use mongodb::Client;
+
+    /// A placed batch dispatch's result, whose receipt is published later.
+    type Dispatched = layer3_adapter::Result<RetainedReviveBatch>;
 
     async fn database(case: &str) -> (Client, String) {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
@@ -81,16 +87,40 @@ mod b3b_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn b3b_batch_reopen_replays_lost_receipt_without_a_second_input() {
-        Box::pin(verify_batch_publication_in_mongo(false)).await;
+        Box::pin(verify_batch_reopen_replays_lost_receipt()).await;
     }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn b3b_batch_publication_refuses_replaced_owner_and_preserves_history() {
-        Box::pin(verify_batch_publication_in_mongo(true)).await;
+        Box::pin(verify_batch_publication_refuses_replaced_owner()).await;
     }
 
-    async fn verify_batch_publication_in_mongo(replace_owner: bool) {
+    /// The admitted Revive records shared by both batch publication scenarios.
+    struct BatchFixture {
+        peer: Client,
+        store: Arc<MongoSandboxStore>,
+        readback: Arc<MongoSandboxStore>,
+        at: String,
+        reviving: Sandbox,
+        original: Agent,
+        parked: AdmittedAgentCommand,
+        requested: Vec<RetainedDirectoryTombstone>,
+        handle: RuntimeHandle,
+        runtime: RuntimeIdentity,
+        ctx: OperationContext,
+        original_entry: Document,
+        later_entry: Document,
+        filter: Document,
+    }
+
+    /// Build the shared Mongo fixture in this synchronous frame, so each
+    /// scenario's poll frame keeps only the heap pointer.
+    fn batch_publication_fixture() -> LocalBoxFuture<'static, (Client, String, BatchFixture)> {
+        Box::pin(admit_batch_publication_fixture())
+    }
+
+    async fn admit_batch_publication_fixture() -> (Client, String, BatchFixture) {
         let (client, name) = database("batch_reopen").await;
         let peer = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
             .await
@@ -101,7 +131,6 @@ mod b3b_mongo_contracts {
         let (reviving, lease, mut original, parked, requested) =
             store.admit_reopen_fixture(&at).await;
         original.hydrate_operation_lease(Some(lease.clone()));
-        let command_id = &parked.receipt.envelope.command_id;
         let retained = reviving.retained_runtime_binding().unwrap();
         let handle = RuntimeHandle::new(retained.runtime_id.clone());
         let runtime = RuntimeIdentity {
@@ -131,16 +160,95 @@ mod b3b_mongo_contracts {
         let original_entry = mongodb::bson::serialize_to_document(tombstone).unwrap();
         let later_entry = mongodb::bson::serialize_to_document(&later).unwrap();
         let filter = doc! { "_id": reviving.id.as_str() };
+        (
+            client,
+            name,
+            BatchFixture {
+                peer,
+                store,
+                readback,
+                at,
+                reviving,
+                original,
+                parked,
+                requested,
+                handle,
+                runtime,
+                ctx,
+                original_entry,
+                later_entry,
+                filter,
+            },
+        )
+    }
 
+    /// Build the worker dependency harness outside the scenario's poll frame.
+    fn batch_harness() -> LocalBoxFuture<'static, Harness> {
+        Box::pin(Harness::new(Vec::new(), 0, Duration::from_secs(60)))
+    }
+
+    /// Build the placed batch dispatch in this synchronous frame, so the
+    /// scenario's poll frame keeps only the heap pointer.
+    fn placed_dispatch<'a>(
+        store: &'a MongoSandboxStore,
+        ctx: &'a OperationContext,
+        worker: &'a SandboxWorker,
+        sandbox: &'a Sandbox,
+        handle: &'a RuntimeHandle,
+        observed: &'a RuntimeStatus,
+        batch: RetainedReopenBatch,
+    ) -> LocalBoxFuture<'a, Dispatched> {
+        Box::pin(retained_dispatch_fixture_scope(
+            store,
+            ctx,
+            worker.dispatch_retained_reopen(store, ctx, sandbox, handle, observed, batch),
+        ))
+    }
+
+    /// Build the receipt publication in this synchronous frame, so the
+    /// caller's poll frame keeps only the heap pointer.
+    fn publication<'a>(
+        receipt: RetainedReviveBatch,
+        store: &'a MongoSandboxStore,
+        ctx: &'a OperationContext,
+        now_ms: i64,
+        at: &'a str,
+    ) -> LocalBoxFuture<'a, Result<Confirmed<()>, SandboxStoreError>> {
+        Box::pin(receipt.publish(store, ctx, now_ms, at))
+    }
+
+    /// Build the owner-replacement race in this synchronous frame. Both
+    /// operands are already heap pinned, so the race keeps only pointers.
+    fn replacement_race<'a>(
+        dispatch: LocalBoxFuture<'a, Dispatched>,
+        replacement: LocalBoxFuture<'a, ActiveOpLease>,
+    ) -> LocalBoxFuture<'a, Result<(Dispatched, ActiveOpLease), tokio::time::error::Elapsed>> {
+        Box::pin(tokio::time::timeout(Duration::from_secs(15), async move {
+            tokio::join!(dispatch, replacement)
+        }))
+    }
+
+    /// Build the single reopened delivery in this synchronous frame.
+    fn reopened_delivery<'a>(
+        store: &'a Arc<MongoSandboxStore>,
+        peer: &'a Arc<MongoSandboxStore>,
+        agent: &'a Agent,
+        command: &'a AdmittedAgentCommand,
+    ) -> LocalBoxFuture<'a, ()> {
+        Box::pin(deliver_reopened_command_once(store, peer, agent, command))
+    }
+
+    async fn verify_batch_publication_refuses_replaced_owner() {
+        let (client, name, fixture) = batch_publication_fixture().await;
         let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
-            runtime.clone(),
-            !replace_owner,
+            fixture.runtime.clone(),
+            false,
         ));
-        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        let harness = batch_harness().await;
         let registry = Arc::new(LiveAgentRegistry::default());
         let worker = SandboxWorker::new(
             SandboxWorkerDependencies {
-                store: store.clone(),
+                store: fixture.store.clone(),
                 adapter: adapter.clone(),
                 credentials: harness.credentials,
                 workspaces: Arc::new(WorkspaceRecorder {
@@ -152,44 +260,78 @@ mod b3b_mongo_contracts {
         );
         let now_ms = layer2_core::sandbox::store::runtime_migration_now_ms().unwrap();
         let observed = adapter.status().unwrap();
-        let batch = |agent: &Agent| {
+        let dispatch = placed_dispatch(
+            &fixture.store,
+            &fixture.ctx,
+            &worker,
+            &fixture.reviving,
+            &fixture.handle,
+            &observed,
             SandboxWorker::retained_reopen_fixture_batch(
-                &ctx.lease,
-                runtime.clone(),
-                agent,
-                requested.clone(),
+                &fixture.ctx.lease,
+                fixture.runtime.clone(),
+                &fixture.original,
+                fixture.requested.clone(),
                 now_ms,
-            )
-        };
-        let dispatch = retained_dispatch_fixture_scope(
-            &store,
-            &ctx,
-            worker.dispatch_retained_reopen(
-                &store,
-                &ctx,
-                &reviving,
-                &handle,
-                &observed,
-                batch(&original),
             ),
         );
-        let (first, successor) = if replace_owner {
-            let (first, successor) = tokio::time::timeout(Duration::from_secs(15), async {
-                tokio::join!(
-                    dispatch,
-                    adapter.before_releasing_reply(
-                        readback.replace_reopen_fixture_owner(&reviving, &ctx.lease),
-                    )
-                )
-            })
+        // The receiver fixture's type is private to its module, so this
+        // closure is the synchronous frame that builds and pins the held
+        // owner replacement.
+        let hold_replacement = || {
+            Box::pin(
+                adapter.before_releasing_reply(
+                    fixture
+                        .readback
+                        .replace_reopen_fixture_owner(&fixture.reviving, &fixture.ctx.lease),
+                ),
+            )
+        };
+        let (first, successor) = replacement_race(dispatch, hold_replacement())
             .await
             .expect("replace the owner while the old receipt is in flight");
-            (first, Some(successor))
-        } else {
-            (dispatch.await, None)
-        };
+        stale_receipt_refusal(fixture, &name, first, successor, now_ms).await;
+        assert_eq!(adapter.executions(), 1);
+        client.database(&name).drop().await.unwrap();
+    }
 
-        let peer_sandboxes = peer.database(&name).collection::<Document>("sandboxes");
+    /// Start the stale receipt refusal and history readback from this
+    /// synchronous frame, after the race has left the stack.
+    fn stale_receipt_refusal(
+        fixture: BatchFixture,
+        name: &str,
+        first: Dispatched,
+        successor: ActiveOpLease,
+        now_ms: i64,
+    ) -> LocalBoxFuture<'_, ()> {
+        Box::pin(verify_stale_receipt_refusal(
+            fixture, name, first, successor, now_ms,
+        ))
+    }
+
+    async fn verify_stale_receipt_refusal(
+        fixture: BatchFixture,
+        name: &str,
+        first: Dispatched,
+        successor: ActiveOpLease,
+        now_ms: i64,
+    ) {
+        let BatchFixture {
+            peer,
+            store,
+            readback,
+            at,
+            reviving,
+            original,
+            parked,
+            ctx,
+            original_entry,
+            later_entry,
+            filter,
+            ..
+        } = fixture;
+        let command_id = &parked.receipt.envelope.command_id;
+        let peer_sandboxes = peer.database(name).collection::<Document>("sandboxes");
         assert_eq!(
             peer_sandboxes
                 .update_one(
@@ -204,125 +346,226 @@ mod b3b_mongo_contracts {
             1
         );
 
-        if let Some(successor) = successor {
-            let outstanding = first.unwrap();
-            assert!(matches!(
-                outstanding
-                    .publish(&store, &ctx, now_ms, &at)
-                    .await
-                    .unwrap(),
-                Confirmed::StaleFence
-            ));
-            assert_eq!(
-                readback.get_agent(&original.id).await.unwrap(),
-                Some(original)
-            );
-            assert_eq!(
-                readback.get_command(command_id).await.unwrap(),
-                Some(parked)
-            );
-            assert_eq!(
-                readback
-                    .get_sandbox(&reviving.id)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .status,
-                SandboxStatus::Reviving
-            );
-            let row = peer_sandboxes.find_one(filter).await.unwrap().unwrap();
-            assert_eq!(row.get_i64("owner_epoch").unwrap(), 2);
-            assert_eq!(
-                row.get_document("op_lease").unwrap(),
-                &mongodb::bson::serialize_to_document(&successor).unwrap()
-            );
-            assert_eq!(
-                row.get_array("pending_dir_tombstones").unwrap(),
-                &vec![Bson::Document(original_entry), Bson::Document(later_entry)]
-            );
-        } else {
-            assert!(matches!(
-                first,
-                Err(layer3_adapter::AdapterError::Unavailable(_))
-            ));
-            assert_eq!(
-                readback.get_command(command_id).await.unwrap().as_ref(),
-                Some(&parked)
-            );
-            let original_position = readback.get_agent(&original.id).await.unwrap().unwrap();
-            assert_eq!(original_position, original);
-            let retry = retained_dispatch_fixture_scope(
-                &readback,
-                &ctx,
-                worker.dispatch_retained_reopen(
-                    &readback,
-                    &ctx,
-                    &reviving,
-                    &handle,
-                    &observed,
-                    batch(&original_position),
-                ),
-            )
-            .await
-            .unwrap();
-            let duplicate = retained_dispatch_fixture_scope(
-                &readback,
-                &ctx,
-                worker.dispatch_retained_reopen(
-                    &readback,
-                    &ctx,
-                    &reviving,
-                    &handle,
-                    &observed,
-                    batch(&original_position),
-                ),
-            )
-            .await
-            .unwrap();
-            assert!(matches!(
-                retry.publish(&readback, &ctx, now_ms, &at).await.unwrap(),
-                Confirmed::Applied(())
-            ));
-            assert!(matches!(
-                duplicate.publish(&store, &ctx, now_ms, &at).await.unwrap(),
-                Confirmed::Replayed(())
-            ));
-            let parent = store.get_sandbox(&reviving.id).await.unwrap().unwrap();
-            assert_eq!(parent.status, SandboxStatus::Active);
-            assert_eq!(parent.runtime.unwrap().boot_id, Some(runtime.boot_id));
-            let agent = store.get_agent(&original.id).await.unwrap().unwrap();
-            assert_eq!(
-                agent.conversation.conversation_id,
-                original.conversation.conversation_id
-            );
-            assert_eq!(
-                agent.conversation.last_seq,
-                original.conversation.last_seq + 1
-            );
-            assert_eq!(
-                agent.conversation.runtime_generation,
-                Some(runtime.generation)
-            );
-            let events = store.sandbox_events(&reviving.id, 0, 25).await.unwrap();
-            assert_eq!(
-                events
-                    .iter()
-                    .filter(|event| matches!(event.kind, SandboxEventKind::Revived))
-                    .count(),
-                1
-            );
-            let runnable = store.get_command(command_id).await.unwrap().unwrap();
-            assert_eq!(runnable.receipt, parked.receipt);
-            assert_eq!(runnable.revision, parked.revision + 1);
-            let row = peer_sandboxes.find_one(filter).await.unwrap().unwrap();
-            assert_eq!(
-                row.get_array("pending_dir_tombstones").unwrap(),
-                &vec![Bson::Document(later_entry)]
-            );
-            deliver_reopened_command_once(&store, &readback, &agent, &runnable).await;
-        }
+        let outstanding = first.unwrap();
+        assert!(matches!(
+            publication(outstanding, &store, &ctx, now_ms, &at)
+                .await
+                .unwrap(),
+            Confirmed::StaleFence
+        ));
+        assert_eq!(
+            readback.get_agent(&original.id).await.unwrap(),
+            Some(original)
+        );
+        assert_eq!(
+            readback.get_command(command_id).await.unwrap(),
+            Some(parked)
+        );
+        assert_eq!(
+            readback
+                .get_sandbox(&reviving.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            SandboxStatus::Reviving
+        );
+        let row = peer_sandboxes.find_one(filter).await.unwrap().unwrap();
+        assert_eq!(row.get_i64("owner_epoch").unwrap(), 2);
+        assert_eq!(
+            row.get_document("op_lease").unwrap(),
+            &mongodb::bson::serialize_to_document(&successor).unwrap()
+        );
+        assert_eq!(
+            row.get_array("pending_dir_tombstones").unwrap(),
+            &vec![Bson::Document(original_entry), Bson::Document(later_entry)]
+        );
+    }
+
+    async fn verify_batch_reopen_replays_lost_receipt() {
+        let (client, name, fixture) = batch_publication_fixture().await;
+        let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
+            fixture.runtime.clone(),
+            true,
+        ));
+        let harness = batch_harness().await;
+        let registry = Arc::new(LiveAgentRegistry::default());
+        let worker = SandboxWorker::new(
+            SandboxWorkerDependencies {
+                store: fixture.store.clone(),
+                adapter: adapter.clone(),
+                credentials: harness.credentials,
+                workspaces: Arc::new(WorkspaceRecorder {
+                    actions: harness.actions.clone(),
+                }),
+                registry: registry.clone(),
+            },
+            SandboxWorkerConfig::new("fixture-member", "test", runtime_image(), harness.policy),
+        );
+        let now_ms = layer2_core::sandbox::store::runtime_migration_now_ms().unwrap();
+        let observed = adapter.status().unwrap();
+        let first = placed_dispatch(
+            &fixture.store,
+            &fixture.ctx,
+            &worker,
+            &fixture.reviving,
+            &fixture.handle,
+            &observed,
+            SandboxWorker::retained_reopen_fixture_batch(
+                &fixture.ctx.lease,
+                fixture.runtime.clone(),
+                &fixture.original,
+                fixture.requested.clone(),
+                now_ms,
+            ),
+        )
+        .await;
+        lost_receipt_replay(fixture, &name, &worker, &observed, first, now_ms).await;
         assert_eq!(adapter.executions(), 1);
         client.database(&name).drop().await.unwrap();
+    }
+
+    /// Start the replay, duplicate receipt and delivery phase from this
+    /// synchronous frame, after the lost first dispatch has left the stack.
+    fn lost_receipt_replay<'a>(
+        fixture: BatchFixture,
+        name: &'a str,
+        worker: &'a SandboxWorker,
+        observed: &'a RuntimeStatus,
+        first: Dispatched,
+        now_ms: i64,
+    ) -> LocalBoxFuture<'a, ()> {
+        Box::pin(verify_lost_receipt_replay(
+            fixture, name, worker, observed, first, now_ms,
+        ))
+    }
+
+    async fn verify_lost_receipt_replay(
+        fixture: BatchFixture,
+        name: &str,
+        worker: &SandboxWorker,
+        observed: &RuntimeStatus,
+        first: Dispatched,
+        now_ms: i64,
+    ) {
+        let BatchFixture {
+            peer,
+            store,
+            readback,
+            at,
+            reviving,
+            original,
+            parked,
+            requested,
+            handle,
+            runtime,
+            ctx,
+            later_entry,
+            filter,
+            ..
+        } = fixture;
+        let command_id = &parked.receipt.envelope.command_id;
+        let batch = |agent: &Agent| {
+            SandboxWorker::retained_reopen_fixture_batch(
+                &ctx.lease,
+                runtime.clone(),
+                agent,
+                requested.clone(),
+                now_ms,
+            )
+        };
+        let peer_sandboxes = peer.database(name).collection::<Document>("sandboxes");
+        assert_eq!(
+            peer_sandboxes
+                .update_one(
+                    filter.clone(),
+                    doc! {
+                        "$push": { "pending_dir_tombstones": &later_entry },
+                    }
+                )
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
+
+        assert!(matches!(
+            first,
+            Err(layer3_adapter::AdapterError::Unavailable(_))
+        ));
+        assert_eq!(
+            readback.get_command(command_id).await.unwrap().as_ref(),
+            Some(&parked)
+        );
+        let original_position = readback.get_agent(&original.id).await.unwrap().unwrap();
+        assert_eq!(original_position, original);
+        let retry = placed_dispatch(
+            &readback,
+            &ctx,
+            worker,
+            &reviving,
+            &handle,
+            observed,
+            batch(&original_position),
+        )
+        .await
+        .unwrap();
+        let duplicate = placed_dispatch(
+            &readback,
+            &ctx,
+            worker,
+            &reviving,
+            &handle,
+            observed,
+            batch(&original_position),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            publication(retry, &readback, &ctx, now_ms, &at)
+                .await
+                .unwrap(),
+            Confirmed::Applied(())
+        ));
+        assert!(matches!(
+            publication(duplicate, &store, &ctx, now_ms, &at)
+                .await
+                .unwrap(),
+            Confirmed::Replayed(())
+        ));
+        let parent = store.get_sandbox(&reviving.id).await.unwrap().unwrap();
+        assert_eq!(parent.status, SandboxStatus::Active);
+        assert_eq!(parent.runtime.unwrap().boot_id, Some(runtime.boot_id));
+        let agent = store.get_agent(&original.id).await.unwrap().unwrap();
+        assert_eq!(
+            agent.conversation.conversation_id,
+            original.conversation.conversation_id
+        );
+        assert_eq!(
+            agent.conversation.last_seq,
+            original.conversation.last_seq + 1
+        );
+        assert_eq!(
+            agent.conversation.runtime_generation,
+            Some(runtime.generation)
+        );
+        let events = store.sandbox_events(&reviving.id, 0, 25).await.unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event.kind, SandboxEventKind::Revived))
+                .count(),
+            1
+        );
+        let runnable = store.get_command(command_id).await.unwrap().unwrap();
+        assert_eq!(runnable.receipt, parked.receipt);
+        assert_eq!(runnable.revision, parked.revision + 1);
+        let row = peer_sandboxes.find_one(filter).await.unwrap().unwrap();
+        assert_eq!(
+            row.get_array("pending_dir_tombstones").unwrap(),
+            &vec![Bson::Document(later_entry)]
+        );
+        reopened_delivery(&store, &readback, &agent, &runnable).await;
     }
 
     async fn deliver_reopened_command_once(

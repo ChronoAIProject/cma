@@ -1,9 +1,93 @@
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
 async fn workspace_wait_requeues_after_concurrent_initial_credential_delivery() {
-    use crate::sandbox::worker::fenced_timeout::Outcome;
+    let (fixture, waiting, authority) = credential_wait_setup().await;
+    let baseline = credential_wait_deferral(&fixture, &waiting, &authority).await;
+    credential_wait_startup(&fixture, &waiting, &authority, baseline).await;
+    fixture.cleanup().await;
+}
+
+type CredentialWaitAuthority = Arc<layer2_core::agent_ownership::Authority>;
+
+type CredentialWaitStoreClaim = Result<Option<AgentStartupClaim>, AgentWorkClaimError>;
+
+/// The admitted Agent, backend request count and Agent log observed before the
+/// deferred claims.
+type CredentialWaitBaseline = (Agent, usize, Vec<layer2_core::sandbox::AgentLogEntry>);
+
+// Each phase is allocated by a synchronous constructor. An async caller that
+// boxes a child still reserves the child's construction temporary in its own
+// debug poll frame, so the scenario holds only pointers and each phase's poll
+// frame returns before the next phase starts.
+fn credential_wait_setup(
+) -> futures_util::future::LocalBoxFuture<'static, (Fixture, Agent, CredentialWaitAuthority)> {
+    Box::pin(credential_wait_setup_phase())
+}
+
+fn credential_wait_deferral<'a>(
+    fixture: &'a Fixture,
+    waiting: &'a Agent,
+    authority: &'a CredentialWaitAuthority,
+) -> futures_util::future::LocalBoxFuture<'a, CredentialWaitBaseline> {
+    Box::pin(credential_wait_deferral_phase(fixture, waiting, authority))
+}
+
+fn credential_wait_startup<'a>(
+    fixture: &'a Fixture,
+    waiting: &'a Agent,
+    authority: &'a CredentialWaitAuthority,
+    baseline: CredentialWaitBaseline,
+) -> futures_util::future::LocalBoxFuture<'a, ()> {
+    Box::pin(credential_wait_startup_phase(
+        fixture, waiting, authority, baseline,
+    ))
+}
+
+/// The scoped startup claim, run under the Agent's ownership authority.
+fn credential_wait_claim<'a>(
+    fixture: &'a Fixture,
+    waiting: &'a Agent,
+    authority: &'a CredentialWaitAuthority,
+) -> futures_util::future::LocalBoxFuture<'a, Option<AgentStartupClaim>> {
+    Box::pin(credential_wait_claim_under(fixture, waiting, authority))
+}
+
+// The claim is allocated before the authority scope takes it by value.
+fn credential_wait_store_claim<'a>(
+    fixture: &'a Fixture,
+    waiting: &'a Agent,
+) -> futures_util::future::LocalBoxFuture<'a, CredentialWaitStoreClaim> {
+    Box::pin(fixture.claim_startup(waiting, None))
+}
+
+fn credential_wait_numbered_startup<'a>(
+    worker: &'a AgentWorker,
+    next: AgentStartupClaim,
+    authority: &'a CredentialWaitAuthority,
+) -> futures_util::future::LocalBoxFuture<
+    'a,
+    Result<
+        crate::sandbox::worker::fenced_timeout::Outcome,
+        crate::sandbox::worker::fenced_timeout::ExecError,
+    >,
+> {
+    Box::pin(worker.execute_numbered_startup_for_test(next, authority))
+}
+
+async fn credential_wait_claim_under(
+    fixture: &Fixture,
+    waiting: &Agent,
+    authority: &CredentialWaitAuthority,
+) -> Option<AgentStartupClaim> {
+    authority
+        .run(credential_wait_store_claim(fixture, waiting))
+        .await
+        .unwrap()
+        .unwrap_or_else(|error| panic!("startup claim failed: {}", error.store_error))
+}
+
+async fn credential_wait_setup_phase() -> (Fixture, Agent, CredentialWaitAuthority) {
     use layer2_core::agent_ownership::AgentPlacementTarget;
-    use layer2_core::sandbox::lifecycle::ActiveOpLease;
 
     let fixture = Fixture::with_options(false, true).await;
     crate::store::agent_log_segments::startup_failure::tests::configure_funding(
@@ -25,13 +109,17 @@ async fn workspace_wait_requeues_after_concurrent_initial_credential_delivery() 
         .await
         .unwrap()
         .unwrap();
-    let claim = || async {
-        authority
-            .run(fixture.claim_startup(&waiting, None))
-            .await
-            .unwrap()
-            .unwrap_or_else(|error| panic!("startup claim failed: {}", error.store_error))
-    };
+    (fixture, waiting, authority)
+}
+
+/// The two claims before the parent is Ready defer without effects.
+async fn credential_wait_deferral_phase(
+    fixture: &Fixture,
+    waiting: &Agent,
+    authority: &CredentialWaitAuthority,
+) -> CredentialWaitBaseline {
+    let h = &fixture.bootstrap.harness;
+    let claim = || credential_wait_claim(fixture, waiting, authority);
     let admitted = h.stored(&waiting.id).await;
     let requests_before = h.backend.requests().await.len();
     let logs_before = h.store.agent_log(&waiting.id, 0, 100).await.unwrap();
@@ -81,7 +169,21 @@ async fn workspace_wait_requeues_after_concurrent_initial_credential_delivery() 
         h.store.agent_log(&waiting.id, 0, 100).await.unwrap(),
         logs_before
     );
+    (admitted, requests_before, logs_before)
+}
 
+/// Ready parents, the expired-lease takeover and the numbered startup.
+async fn credential_wait_startup_phase(
+    fixture: &Fixture,
+    waiting: &Agent,
+    authority: &CredentialWaitAuthority,
+    (admitted, requests_before, logs_before): CredentialWaitBaseline,
+) {
+    use crate::sandbox::worker::fenced_timeout::Outcome;
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+
+    let h = &fixture.bootstrap.harness;
+    let claim = || credential_wait_claim(fixture, waiting, authority);
     fixture.bootstrap.ready().await;
     let original = claim().await.unwrap();
     assert_eq!(original.lease.op_fence, admitted.operation_fence());
@@ -135,8 +237,7 @@ async fn workspace_wait_requeues_after_concurrent_initial_credential_delivery() 
     assert!(h.backend.open_agent_complete_observations().is_empty());
     let fence = next.lease.op_fence;
     assert_eq!(
-        h.worker
-            .execute_numbered_startup_for_test(next, &authority)
+        credential_wait_numbered_startup(&h.worker, next, authority)
             .await
             .unwrap(),
         Outcome::Published
@@ -162,5 +263,4 @@ async fn workspace_wait_requeues_after_concurrent_initial_credential_delivery() 
     };
     assert_eq!(open.request.authority_fence, fence);
     assert_eq!(open.request.request.resources.base, tree.base_commit);
-    fixture.cleanup().await;
 }

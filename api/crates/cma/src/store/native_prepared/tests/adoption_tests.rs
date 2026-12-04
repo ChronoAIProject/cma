@@ -1,4 +1,5 @@
 use super::*;
+use futures_util::future::LocalBoxFuture;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
@@ -95,8 +96,57 @@ async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_pres
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exact_receipt() {
-    use base64::Engine as _;
-    use layer3_adapter::hosted::HostedAccessToolSource;
+    adoption_waits_for_parent_scenario().await;
+}
+
+/// Build the scenario in this synchronous frame and pin it on the heap, so the
+/// libtest poll keeps only a pointer. Boxing inside an async caller would still
+/// reserve the construction temporary in that caller's poll frame.
+fn adoption_waits_for_parent_scenario() -> LocalBoxFuture<'static, ()> {
+    Box::pin(adoption_waits_for_parent())
+}
+
+/// Each phase starts from its own synchronous constructor, so its poll frame
+/// has returned before the next phase runs.
+async fn adoption_waits_for_parent() {
+    let RetainedParentSetup {
+        client,
+        name,
+        store,
+        plan,
+        record,
+        operation_id,
+        parent,
+    } = retained_parent_setup().await;
+    let (input, parent) =
+        prepared_workspace_admission(&store, plan, &record, operation_id, parent).await;
+    let opened = prepared_agent_admission(&store, &record, input, parent).await;
+    access_tool_marker_checks(client, name, store, opened).await;
+}
+
+struct RetainedParentSetup {
+    client: mongodb::Client,
+    name: String,
+    store: MongoSandboxStore,
+    plan: NativePreparedPlan,
+    record: Record,
+    operation_id: String,
+    parent: Sandbox,
+}
+
+struct OpenedAgent {
+    snapshot: layer2_core::sandbox::store::AgentProvenanceSnapshot,
+    open: layer3_adapter::AgentOpenRequest,
+    runtime: layer3_adapter::RuntimeHandle,
+    encryption: crate::store::AuthEncryptionKey,
+}
+
+/// Target reconciliation, the Ready seed and the retained parent.
+fn retained_parent_setup() -> LocalBoxFuture<'static, RetainedParentSetup> {
+    Box::pin(retained_parent_setup_phase())
+}
+
+async fn retained_parent_setup_phase() -> RetainedParentSetup {
     let (client, name, store) = database().await;
     open_ready_fixture::install_admission_routing(&store);
     let plan = plan();
@@ -109,7 +159,51 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     let SandboxOrigin::Lifecycle { operation_id } = request.sandbox.origin.clone() else {
         unreachable!()
     };
-    let parent = admit_retained_prepared_parent(&store, request).await;
+    let parent = retained_parent(&store, request).await;
+    RetainedParentSetup {
+        client,
+        name,
+        store,
+        plan,
+        record,
+        operation_id,
+        parent,
+    }
+}
+
+/// The retained parent's own transaction, built and pinned before it is polled.
+fn retained_parent(
+    store: &MongoSandboxStore,
+    request: SandboxAdmission,
+) -> LocalBoxFuture<'_, Sandbox> {
+    Box::pin(admit_retained_prepared_parent(store, request))
+}
+
+/// Workspace admission, the expected initial `SandboxNotReady` Agent refusal,
+/// then the parent credential and the Workspace and parent becoming ready.
+fn prepared_workspace_admission<'a>(
+    store: &'a MongoSandboxStore,
+    plan: NativePreparedPlan,
+    record: &'a Record,
+    operation_id: String,
+    parent: Sandbox,
+) -> LocalBoxFuture<'a, (layer2_core::sandbox::store::AgentAdmission, Sandbox)> {
+    Box::pin(prepared_workspace_admission_phase(
+        store,
+        plan,
+        record,
+        operation_id,
+        parent,
+    ))
+}
+
+async fn prepared_workspace_admission_phase(
+    store: &MongoSandboxStore,
+    plan: NativePreparedPlan,
+    record: &Record,
+    operation_id: String,
+    parent: Sandbox,
+) -> (layer2_core::sandbox::store::AgentAdmission, Sandbox) {
     let (_, profile) = actual_profiles(&plan);
     let mut candidate = crate::store::agent_access_fixtures::workspace(&parent, "prepared");
     candidate.profile = profile;
@@ -164,6 +258,26 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     parent.work.settle(NOW.into());
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
+    (input, parent)
+}
+
+/// Agent admission and replay, startup custody and the open request.
+fn prepared_agent_admission<'a>(
+    store: &'a MongoSandboxStore,
+    record: &'a Record,
+    input: layer2_core::sandbox::store::AgentAdmission,
+    parent: Sandbox,
+) -> LocalBoxFuture<'a, OpenedAgent> {
+    Box::pin(prepared_agent_admission_phase(store, record, input, parent))
+}
+
+async fn prepared_agent_admission_phase(
+    store: &MongoSandboxStore,
+    record: &Record,
+    input: layer2_core::sandbox::store::AgentAdmission,
+    parent: Sandbox,
+) -> OpenedAgent {
+    use base64::Engine as _;
     let admitted = store.admit_agent(input.clone()).await.unwrap();
     let agent = admitted.creation().agent.clone();
     assert_eq!(agent.id, record.payload.workspaces[0].agents[0].id);
@@ -182,8 +296,7 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
         store.admit_agent(input).await.unwrap().creation().agent.id,
         agent.id
     );
-    let agent =
-        open_ready_fixture::seed_startup_custody(&store, &agent, "prepared-worker", 2).await;
+    let agent = open_ready_fixture::seed_startup_custody(store, &agent, "prepared-worker", 2).await;
     let snapshot = store.agent_provenance_snapshot(&agent.id).await.unwrap();
     let open = layer3_adapter::AgentOpenRequest::new(
         format!("agent:{}:open:v1", agent.id),
@@ -200,6 +313,37 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
         &base64::engine::general_purpose::STANDARD.encode([9; 32]),
     )
     .unwrap();
+    OpenedAgent {
+        snapshot,
+        open,
+        runtime,
+        encryption,
+    }
+}
+
+/// Access-tool resolution and confirmation, then the exact-receipt marker checks.
+fn access_tool_marker_checks(
+    client: mongodb::Client,
+    name: String,
+    store: MongoSandboxStore,
+    opened: OpenedAgent,
+) -> LocalBoxFuture<'static, ()> {
+    Box::pin(access_tool_marker_phase(client, name, store, opened))
+}
+
+async fn access_tool_marker_phase(
+    client: mongodb::Client,
+    name: String,
+    store: MongoSandboxStore,
+    opened: OpenedAgent,
+) {
+    use layer3_adapter::hosted::HostedAccessToolSource;
+    let OpenedAgent {
+        snapshot,
+        open,
+        runtime,
+        encryption,
+    } = opened;
     let store = std::sync::Arc::new(store);
     let source = crate::store::agent_access_tools::MongoAgentAccessToolSource::new(
         store.clone(),

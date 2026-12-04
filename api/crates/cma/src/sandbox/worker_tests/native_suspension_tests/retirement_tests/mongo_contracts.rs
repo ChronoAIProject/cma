@@ -8,6 +8,8 @@ use mongodb::bson::{doc, Document};
 
 #[path = "finality.rs"]
 mod finality;
+#[path = "finality_worker_stack_tests.rs"]
+mod finality_worker_stack;
 #[path = "preemption.rs"]
 mod preemption;
 #[path = "route.rs"]

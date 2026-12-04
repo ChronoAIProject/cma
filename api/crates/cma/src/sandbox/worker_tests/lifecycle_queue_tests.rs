@@ -26,6 +26,9 @@ pub(super) mod b3_mongo_contracts;
 #[path = "lifecycle_queue_tests/retained_provider_fixture.rs"]
 pub(super) mod retained_provider_fixture;
 
+#[path = "lifecycle_queue_tests/pause_worker_stack_tests.rs"]
+mod pause_worker_stack_tests;
+
 mod agent_fixture;
 pub(super) use agent_fixture::ready_agent;
 

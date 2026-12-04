@@ -1,6 +1,23 @@
 use super::*;
+use futures_util::future::LocalBoxFuture;
 
+/// Await the shared-Home and distinct-Home finality scenarios in turn. Each
+/// is built in a synchronous constructor and pinned on the heap, so the
+/// first scenario's poll frame has returned before the second one runs.
 pub(super) async fn exercise_removal_finality() {
+    shared_home_finality().await;
+    distinct_home_finality().await;
+}
+
+fn shared_home_finality() -> LocalBoxFuture<'static, ()> {
+    Box::pin(exercise_shared_home_removal_finality())
+}
+
+fn distinct_home_finality() -> LocalBoxFuture<'static, ()> {
+    Box::pin(super::super::super::retirement_retry_tests::exercise_distinct_home_finality())
+}
+
+async fn exercise_shared_home_removal_finality() {
     use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
     use layer2_core::sandbox::store::SandboxStoreError;
     let (database, store) = mongo().await;
@@ -216,5 +233,4 @@ pub(super) async fn exercise_removal_finality() {
     );
     assert_eq!(parents.find_one(filter).await.unwrap().unwrap(), row);
     database.drop().await.unwrap();
-    super::super::super::retirement_retry_tests::exercise_distinct_home_finality().await;
 }

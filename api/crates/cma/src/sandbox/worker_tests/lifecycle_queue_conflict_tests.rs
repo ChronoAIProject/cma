@@ -1,13 +1,16 @@
 use super::*;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
 
-use crate::sandbox::worker::fenced_timeout::Confirmed;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveBatch;
+use crate::sandbox::worker::lifecycle::reopen_owned::RetainedReopenBatch;
 use crate::store::MongoSandboxStore;
-use layer2_core::sandbox::agent_io::AgentCommandStore;
+use futures_util::future::LocalBoxFuture;
+use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, AgentCommandStore};
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxTransactionStore};
-use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
-use layer3_adapter::wire::v4::RuntimeIdentity;
-use layer3_adapter::{AvailableCommandsUpdate, ConversationUpdate, SessionUpdate};
+use layer2_core::sandbox::{Agent, AgentMessageAssembly, AgentUpdateRecorder};
+use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
+use layer3_adapter::{AvailableCommandsUpdate, ConversationUpdate, RuntimeStatus, SessionUpdate};
 
 #[derive(Clone, Copy)]
 enum PublicationConflict {
@@ -16,9 +19,68 @@ enum PublicationConflict {
     Owner,
 }
 
-async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
+/// Build the placed batch dispatch in this synchronous frame, so the
+/// scenario's poll frame keeps only the heap pointer.
+fn placed_dispatch<'a>(
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+    worker: &'a SandboxWorker,
+    sandbox: &'a Sandbox,
+    handle: &'a RuntimeHandle,
+    observed: &'a RuntimeStatus,
+    batch: RetainedReopenBatch,
+) -> LocalBoxFuture<'a, layer3_adapter::Result<RetainedReviveBatch>> {
+    Box::pin(retained_dispatch_fixture_scope(
+        store,
+        ctx,
+        worker.dispatch_retained_reopen(store, ctx, sandbox, handle, observed, batch),
+    ))
+}
+
+/// Build the receipt publication in this synchronous frame, so the caller's
+/// poll frame keeps only the heap pointer.
+fn publication<'a>(
+    receipt: RetainedReviveBatch,
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+    now_ms: i64,
+    at: &'a str,
+) -> LocalBoxFuture<'a, Result<Confirmed<()>, SandboxStoreError>> {
+    Box::pin(receipt.publish(store, ctx, now_ms, at))
+}
+
+/// Build the retained fixture worker outside the scenario's poll frame.
+fn retained_fixture_worker(
+    store: Arc<MongoSandboxStore>,
+    adapter: Arc<dyn SandboxAdapter>,
+) -> LocalBoxFuture<'static, Arc<SandboxWorker>> {
     use super::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
 
+    Box::pin(retained_worker(store, adapter))
+}
+
+/// The admitted Revive records shared by the conflict race and its outcome.
+struct ConflictFixture {
+    client: mongodb::Client,
+    database: String,
+    store: Arc<MongoSandboxStore>,
+    at: String,
+    reviving: Sandbox,
+    lease: ActiveOpLease,
+    agent: Agent,
+    command: AdmittedAgentCommand,
+    tombstones: Vec<RetainedDirectoryTombstone>,
+    context: OperationContext,
+    runtime: RuntimeIdentity,
+    handle: RuntimeHandle,
+}
+
+/// Build the admitted Revive fixture in this synchronous frame.
+fn conflict_fixture() -> LocalBoxFuture<'static, ConflictFixture> {
+    Box::pin(admit_conflict_fixture())
+}
+
+async fn admit_conflict_fixture() -> ConflictFixture {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
     let database = format!("b3_publication_conflict_{}", uuid::Uuid::new_v4().simple());
@@ -49,11 +111,42 @@ async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
             .runtime_id
             .clone(),
     );
+    ConflictFixture {
+        client,
+        database,
+        store,
+        at,
+        reviving,
+        lease,
+        agent,
+        command,
+        tombstones,
+        context,
+        runtime,
+        handle,
+    }
+}
+
+async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
+    let ConflictFixture {
+        client,
+        database,
+        store,
+        at,
+        reviving,
+        lease,
+        agent,
+        command,
+        tombstones,
+        context,
+        runtime,
+        handle,
+    } = conflict_fixture().await;
     let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
         runtime.clone(),
         false,
     ));
-    let worker = retained_worker(store.clone(), adapter.clone()).await;
+    let worker = retained_fixture_worker(store.clone(), adapter.clone()).await;
     let observed = adapter.status().unwrap();
     let phases = store.sandbox_phases("reviving");
     let now = phases.server_time_ms().await.unwrap();
@@ -64,67 +157,129 @@ async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
         tombstones.clone(),
         now,
     );
-    let (reply, ()) = tokio::time::timeout(Duration::from_secs(4), async {
-        tokio::join!(
-            retained_dispatch_fixture_scope(
-                &store,
-                &context,
-                worker.dispatch_retained_reopen(
-                    &store, &context, &reviving, &handle, &observed, batch
-                )
-            ),
-            adapter.before_releasing_reply(async {
-                match conflict {
-                    PublicationConflict::Metadata => {
-                        DurableAgentUpdateRecorder::new(store.clone())
-                            .record_update(
-                                &agent.id,
-                                agent.conversation.runtime_generation.unwrap(),
-                                &mut AgentMessageAssembly::default(),
-                                &ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
-                                    AvailableCommandsUpdate::new(Vec::new()),
-                                )),
-                                at.clone(),
-                            )
-                            .await
-                            .unwrap();
-                        let updated = store.get_agent(&agent.id).await.unwrap().unwrap();
-                        assert!(updated.revision > agent.revision);
-                        assert!(updated.conversation.last_seq > agent.conversation.last_seq);
-                    }
-                    PublicationConflict::Parent => {
-                        let changed = store
-                            .as_ref()
-                            .clone()
-                            .enable_agent_ownership("fixture-retirement".into())
-                            .await
-                            .unwrap()
-                            .admit_operator_retirement(&reviving, &at)
-                            .await
-                            .unwrap();
-                        assert_eq!(changed.status, SandboxStatus::Retiring);
-                        assert!(changed.revision > reviving.revision);
-                    }
-                    PublicationConflict::Owner => {
-                        let replacement =
-                            store.replace_reopen_fixture_owner(&reviving, &lease).await;
-                        assert!(replacement.op_fence > lease.op_fence);
-                        assert_eq!(replacement.op_id, lease.op_id);
-                        assert_eq!(replacement.deadline_at_ms, lease.deadline_at_ms);
-                    }
+    let dispatch = placed_dispatch(
+        &store, &context, &worker, &reviving, &handle, &observed, batch,
+    );
+    // The receiver fixture's type is private to its module, so this closure is
+    // the synchronous frame that builds and pins the held conflicting write.
+    let hold_conflicting_write = || {
+        Box::pin(adapter.before_releasing_reply(async {
+            match conflict {
+                PublicationConflict::Metadata => {
+                    DurableAgentUpdateRecorder::new(store.clone())
+                        .record_update(
+                            &agent.id,
+                            agent.conversation.runtime_generation.unwrap(),
+                            &mut AgentMessageAssembly::default(),
+                            &ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
+                                AvailableCommandsUpdate::new(Vec::new()),
+                            )),
+                            at.clone(),
+                        )
+                        .await
+                        .unwrap();
+                    let updated = store.get_agent(&agent.id).await.unwrap().unwrap();
+                    assert!(updated.revision > agent.revision);
+                    assert!(updated.conversation.last_seq > agent.conversation.last_seq);
                 }
-            }),
-        )
+                PublicationConflict::Parent => {
+                    let changed = store
+                        .as_ref()
+                        .clone()
+                        .enable_agent_ownership("fixture-retirement".into())
+                        .await
+                        .unwrap()
+                        .admit_operator_retirement(&reviving, &at)
+                        .await
+                        .unwrap();
+                    assert_eq!(changed.status, SandboxStatus::Retiring);
+                    assert!(changed.revision > reviving.revision);
+                }
+                PublicationConflict::Owner => {
+                    let replacement = store.replace_reopen_fixture_owner(&reviving, &lease).await;
+                    assert!(replacement.op_fence > lease.op_fence);
+                    assert_eq!(replacement.op_id, lease.op_id);
+                    assert_eq!(replacement.deadline_at_ms, lease.deadline_at_ms);
+                }
+            }
+        }))
+    };
+    let conflicting_write = hold_conflicting_write();
+    let (reply, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::join!(dispatch, conflicting_write)
     })
     .await
     .expect("the conflicting write must finish while the receiver holds its reply");
+    publication_outcome(
+        ConflictFixture {
+            client,
+            database,
+            store,
+            at,
+            reviving,
+            lease,
+            agent,
+            command,
+            tombstones,
+            context,
+            runtime,
+            handle,
+        },
+        conflict,
+        &worker,
+        &observed,
+        reply,
+        &|| adapter.executions(),
+    )
+    .await;
+}
+
+/// Start the outcome and retry readback phase from this synchronous frame,
+/// after the dispatch and conflicting write have left the stack.
+fn publication_outcome<'a>(
+    fixture: ConflictFixture,
+    conflict: PublicationConflict,
+    worker: &'a SandboxWorker,
+    observed: &'a RuntimeStatus,
+    reply: layer3_adapter::Result<RetainedReviveBatch>,
+    executions: &'a dyn Fn() -> usize,
+) -> LocalBoxFuture<'a, ()> {
+    Box::pin(verify_publication_outcome(
+        fixture, conflict, worker, observed, reply, executions,
+    ))
+}
+
+/// `executions` reads the same receiver fixture's execution counter.
+async fn verify_publication_outcome(
+    fixture: ConflictFixture,
+    conflict: PublicationConflict,
+    worker: &SandboxWorker,
+    observed: &RuntimeStatus,
+    reply: layer3_adapter::Result<RetainedReviveBatch>,
+    executions: &dyn Fn() -> usize,
+) {
+    let ConflictFixture {
+        client,
+        database,
+        store,
+        at,
+        reviving,
+        lease,
+        agent,
+        command,
+        tombstones,
+        context,
+        runtime,
+        handle,
+    } = fixture;
+    let phases = store.sandbox_phases("reviving");
     let parent = store.get_sandbox(&reviving.id).await.unwrap().unwrap();
     let current_agent = store.get_agent(&agent.id).await.unwrap().unwrap();
     let logs = store.agent_log(&agent.id, 0, 100).await.unwrap();
     let command_id = &command.receipt.envelope.command_id;
     let current_command = store.get_command(command_id).await.unwrap();
     let now = phases.server_time_ms().await.unwrap();
-    let result = reply.unwrap().publish(&store, &context, now, &at).await;
+    let result = publication(reply.unwrap(), &store, &context, now, &at).await;
     match conflict {
         PublicationConflict::Metadata => {
             assert!(matches!(result, Err(SandboxStoreError::Corrupt(_))));
@@ -146,13 +301,7 @@ async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
             );
             assert!(tokio::time::timeout(
                 Duration::from_secs(2),
-                retained_dispatch_fixture_scope(
-                    &store,
-                    &context,
-                    worker.dispatch_retained_reopen(
-                        &store, &context, &parent, &handle, &observed, changed,
-                    )
-                ),
+                placed_dispatch(&store, &context, worker, &parent, &handle, observed, changed),
             )
             .await
             .expect("changed participant must be refused before contacting the receiver")
@@ -165,7 +314,7 @@ async fn verify_revive_publication_conflict(conflict: PublicationConflict) {
             ));
         }
     }
-    assert_eq!(adapter.executions(), 1);
+    assert_eq!(executions(), 1);
     assert_eq!(store.get_sandbox(&reviving.id).await.unwrap(), Some(parent));
     assert_eq!(
         store.get_agent(&agent.id).await.unwrap(),
@@ -185,13 +334,31 @@ async fn restored_metadata_conflict_refuses_stale_batch_without_duplicate_effect
     verify_revive_publication_conflict(PublicationConflict::Metadata).await;
 }
 
-pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
-    use super::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
-    use crate::sandbox::worker::fenced_timeout::Confirmed;
-    use crate::store::MongoSandboxStore;
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
-    use layer3_adapter::wire::v4::RuntimeIdentity;
-    use mongodb::bson::{doc, Document};
+/// The admitted Revive and original command shared by the late-command race
+/// and its receipt publication.
+struct CommandFixture {
+    client: mongodb::Client,
+    database: String,
+    store: Arc<MongoSandboxStore>,
+    commands: mongodb::Collection<mongodb::bson::Document>,
+    at: String,
+    reviving: Sandbox,
+    lease: ActiveOpLease,
+    agent: Agent,
+    original: AdmittedAgentCommand,
+    tombstones: Vec<RetainedDirectoryTombstone>,
+    ctx: OperationContext,
+    handle: RuntimeHandle,
+    runtime: RuntimeIdentity,
+}
+
+/// Build the admitted Revive fixture in this synchronous frame.
+fn command_fixture() -> LocalBoxFuture<'static, CommandFixture> {
+    Box::pin(admit_command_fixture())
+}
+
+async fn admit_command_fixture() -> CommandFixture {
+    use mongodb::bson::Document;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
@@ -226,54 +393,120 @@ pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
             .clone(),
         boot_id: "b".repeat(32),
     };
+    CommandFixture {
+        client,
+        database,
+        store,
+        commands,
+        at,
+        reviving,
+        lease,
+        agent,
+        original,
+        tombstones,
+        ctx,
+        handle,
+        runtime,
+    }
+}
+
+pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
+    use mongodb::bson::doc;
+
+    let CommandFixture {
+        client,
+        database,
+        store,
+        commands,
+        at,
+        reviving,
+        lease,
+        agent,
+        original,
+        tombstones,
+        ctx,
+        handle,
+        runtime,
+    } = command_fixture().await;
     let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
         runtime.clone(),
         false,
     ));
-    let worker = retained_worker(store.clone(), adapter.clone()).await;
+    let worker = retained_fixture_worker(store.clone(), adapter.clone()).await;
     let status = adapter.status().unwrap();
     let phases = store.sandbox_phases("reviving");
     let now_ms = phases.server_time_ms().await.unwrap();
     let batch =
         SandboxWorker::retained_reopen_fixture_batch(&lease, runtime, &agent, tombstones, now_ms);
+    let dispatch = placed_dispatch(&store, &ctx, &worker, &reviving, &handle, &status, batch);
+    // The receiver fixture's type is private to its module, so this closure is
+    // the synchronous frame that builds and pins the held late admission.
+    let hold_late_admission = || {
+        Box::pin(adapter.before_releasing_reply(async {
+            let late = store
+                .reserve_retained_reopen_fixture_command(&reviving, &agent)
+                .await;
+            assert_ne!(
+                late.receipt.envelope.command_id,
+                original.receipt.envelope.command_id
+            );
+            let row = commands
+                .find_one(doc! {"_id": late.receipt.envelope.command_id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.get_str("status").unwrap(), "admitted");
+            let binding = row.get_document("revive_operation").unwrap();
+            assert_eq!(binding.get_str("op_id").unwrap(), ctx.lease.op_id);
+            assert_eq!(
+                store.get_agent(&agent.id).await.unwrap(),
+                Some(agent.clone())
+            );
+            late
+        }))
+    };
+    let late_admission = hold_late_admission();
     let (receipt, late) = tokio::time::timeout(Duration::from_secs(4), async {
-        tokio::join!(
-            retained_dispatch_fixture_scope(
-                &store,
-                &ctx,
-                worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &status, batch)
-            ),
-            adapter.before_releasing_reply(async {
-                let late = store
-                    .reserve_retained_reopen_fixture_command(&reviving, &agent)
-                    .await;
-                assert_ne!(
-                    late.receipt.envelope.command_id,
-                    original.receipt.envelope.command_id
-                );
-                let row = commands
-                    .find_one(doc! {"_id": late.receipt.envelope.command_id.as_str()})
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(row.get_str("status").unwrap(), "admitted");
-                let binding = row.get_document("revive_operation").unwrap();
-                assert_eq!(binding.get_str("op_id").unwrap(), ctx.lease.op_id);
-                assert_eq!(
-                    store.get_agent(&agent.id).await.unwrap(),
-                    Some(agent.clone())
-                );
-                late
-            })
-        )
+        tokio::join!(dispatch, late_admission)
     })
     .await
     .expect("the receiver must hold the batch reply until the second command commits");
+    concurrent_command_publication(&store, &ctx, &reviving, &at, receipt, original, late).await;
+    assert_eq!(adapter.executions(), 1);
+    client.database(&database).drop().await.unwrap();
+}
+
+/// Start the receipt publication and command readback from this synchronous
+/// frame, after the dispatch and late admission have left the stack.
+fn concurrent_command_publication<'a>(
+    store: &'a Arc<MongoSandboxStore>,
+    ctx: &'a OperationContext,
+    reviving: &'a Sandbox,
+    at: &'a str,
+    receipt: layer3_adapter::Result<RetainedReviveBatch>,
+    original: AdmittedAgentCommand,
+    late: AdmittedAgentCommand,
+) -> LocalBoxFuture<'a, ()> {
+    Box::pin(verify_concurrent_command_publication(
+        store, ctx, reviving, at, receipt, original, late,
+    ))
+}
+
+async fn verify_concurrent_command_publication(
+    store: &Arc<MongoSandboxStore>,
+    ctx: &OperationContext,
+    reviving: &Sandbox,
+    at: &str,
+    receipt: layer3_adapter::Result<RetainedReviveBatch>,
+    original: AdmittedAgentCommand,
+    late: AdmittedAgentCommand,
+) {
+    use layer2_core::sandbox::agent_io::AgentResponseStatus;
+
+    let phases = store.sandbox_phases("reviving");
     let publish_ms = phases.server_time_ms().await.unwrap();
     assert_eq!(
-        receipt
-            .unwrap()
-            .publish(&store, &ctx, publish_ms, &at)
+        publication(receipt.unwrap(), store, ctx, publish_ms, at)
             .await
             .unwrap(),
         Confirmed::Applied(())
@@ -299,14 +532,15 @@ pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
         assert_eq!(command.revision, admitted.revision + 1);
         assert_eq!(command.status, AgentResponseStatus::Queued);
     }
-    assert_eq!(adapter.executions(), 1);
-    client.database(&database).drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn revive_publication_conflict_never_reschedules_a_changed_parent() {
-    Box::pin(verify_revive_publication_conflict(PublicationConflict::Parent)).await;
+    Box::pin(verify_revive_publication_conflict(
+        PublicationConflict::Parent,
+    ))
+    .await;
 }
 
 #[tokio::test]

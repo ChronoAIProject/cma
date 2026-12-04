@@ -1,5 +1,7 @@
 pub(crate) use cma_am_auth::dependency_test_support::*;
 
+pub(crate) mod worker_stack;
+
 /// Drive a test whose fixture work exceeds the default test thread stack even
 /// with its future boxed on the heap. The boxed test future is polled on a
 /// named, joined test-owned thread with a 16 MiB stack, so the test does not

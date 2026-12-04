@@ -4,13 +4,27 @@ use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixtu
     retained_dispatch_fixture_scope, retained_fixture_scope,
 };
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use effect_boxes::{
+    admitted_effect, boxed, cancelled_pause_publication, dispatch_placed, pause_cancellation_proof,
+    pause_effect, placed, reopen_dispatch, revive_publication, revive_rollback_proof,
+    revive_rollback_publication,
+};
+use futures_util::future::LocalBoxFuture;
+use mixed_reopen_scenario::mixed_reopen;
+use wake_timeout_scenario::revive_timeout_fences_before_failing_wake_command_scenario;
 
+#[path = "b3_effect_boxes.rs"]
+mod effect_boxes;
+#[path = "b3_mixed_reopen.rs"]
+mod mixed_reopen_scenario;
 #[path = "provider_replay_tests.rs"]
 mod provider_replay_tests;
 #[path = "ready_settlement_tests.rs"]
 mod ready_settlement_tests;
 #[path = "rule_d_replay_tests.rs"]
 mod rule_d_replay_tests;
+#[path = "b3_wake_timeout.rs"]
+mod wake_timeout_scenario;
 
 pub(in crate::sandbox::worker_tests) async fn retained_worker(
     store: Arc<MongoSandboxStore>,
@@ -876,13 +890,11 @@ async fn pause_waits_for_pod_absence_and_keeps_bound_home_scenario() {
         Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await),
     )
     .await;
-    let paused = retained_fixture_scope(
+    let mut paused = placed(
         &store,
         &operation,
-        "fixture-version",
-        worker.execute_admitted(&store, &operation, &effects),
+        admitted_effect(&worker, &store, &operation, &effects),
     );
-    tokio::pin!(paused);
     tokio::select! {
         () = adapter.checking_absence.notified() => {}
         result = &mut paused => panic!("Pause returned before the exact provider observation: {:?}", result.err()),
@@ -917,7 +929,7 @@ async fn pause_waits_for_pod_absence_and_keeps_bound_home_scenario() {
     let parked = store.get_agent(&live.id).await.unwrap().unwrap();
     assert_eq!(parked.status, AgentStatus::Paused);
     assert!(matches!(
-        worker.execute_retained_pause(&store, &operation).await,
+        pause_effect(&worker, &store, &operation).await,
         Err(PhaseBError::CustodyLost)
     ));
     assert_eq!(
@@ -937,15 +949,74 @@ async fn pause_waits_for_pod_absence_and_keeps_bound_home_scenario() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
-    Box::pin(cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_scenario()).await;
+    Box::pin(cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_scenario())
+        .await;
 }
 
 async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_scenario() {
-    use crate::sandbox::worker::fenced_timeout::{
-        Confirmed, Outcome, RollbackCause, TimeoutPersistence,
-    };
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
-    use layer2_core::sandbox::store::AgentLogStore;
+    let observed = cancel_pause_observation().await;
+    let restarted = cancel_pause_restart(observed).await;
+    cancel_pause_readback(restarted).await;
+}
+
+/// The admitted Pause, its held command and R1, recorded before the restart.
+struct CancelPauseObserved {
+    uri: String,
+    client: mongodb::Client,
+    database: String,
+    store: Arc<MongoSandboxStore>,
+    active: Sandbox,
+    operation: crate::sandbox::worker::fenced_timeout::OperationContext,
+    live: Agent,
+    terminal_agents: Vec<Agent>,
+    command: layer2_core::sandbox::agent_io::AdmittedAgentCommand,
+    commands: mongodb::Collection<mongodb::bson::Document>,
+    command_filter: mongodb::bson::Document,
+    held: mongodb::bson::Document,
+    adapter: Arc<RetainedRuntimeObservation>,
+    cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
+}
+
+/// The restarted worker's replay proof after its Phase R rollback.
+struct CancelPauseRestarted {
+    client: mongodb::Client,
+    database: String,
+    store: Arc<MongoSandboxStore>,
+    active: Sandbox,
+    operation: crate::sandbox::worker::fenced_timeout::OperationContext,
+    live: Agent,
+    terminal_agents: Vec<Agent>,
+    command: layer2_core::sandbox::agent_io::AdmittedAgentCommand,
+    commands: mongodb::Collection<mongodb::bson::Document>,
+    command_filter: mongodb::bson::Document,
+    adapter: Arc<RetainedRuntimeObservation>,
+    cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
+    command_wake: Arc<tokio::sync::Notify>,
+    readback: Arc<MongoSandboxStore>,
+    parked: Agent,
+    rollback: crate::sandbox::worker::fenced_timeout::OperationContext,
+    restarted: Arc<SandboxWorker>,
+    replay_proof: crate::sandbox::worker::fenced_timeout::QuiescenceProof,
+}
+
+/// Each phase starts in its own synchronous frame, so the scenario's poll
+/// frame keeps only the heap pointer while that phase runs.
+fn cancel_pause_observation() -> LocalBoxFuture<'static, CancelPauseObserved> {
+    Box::pin(observe_cancel_pause_before_restart())
+}
+
+fn cancel_pause_restart(
+    observed: CancelPauseObserved,
+) -> LocalBoxFuture<'static, CancelPauseRestarted> {
+    Box::pin(verify_cancel_pause_proof_after_restart(observed))
+}
+
+fn cancel_pause_readback(state: CancelPauseRestarted) -> LocalBoxFuture<'static, ()> {
+    Box::pin(read_back_cancelled_pause(state))
+}
+
+async fn observe_cancel_pause_before_restart() -> CancelPauseObserved {
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
     use mongodb::bson::{doc, Document};
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
@@ -981,13 +1052,11 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_
     let adapter = Arc::new(RetainedRuntimeObservation::default());
     {
         let worker = retained_worker(store.clone(), adapter.clone()).await;
-        let pending = retained_fixture_scope(
+        let mut pending = placed(
             &store,
             &operation,
-            "fixture-version",
-            worker.execute_retained_pause(&store, &operation),
+            pause_effect(&worker, &store, &operation),
         );
-        tokio::pin!(pending);
         tokio::select! {
             () = adapter.checking_absence.notified() => {}
             result = &mut pending => panic!("Pause returned before the provider observation: {:?}", result.err()),
@@ -1002,6 +1071,44 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_
             .unwrap(),
         Confirmed::Applied(cause)
     );
+    CancelPauseObserved {
+        uri,
+        client,
+        database,
+        store,
+        active,
+        operation,
+        live,
+        terminal_agents,
+        command,
+        commands,
+        command_filter,
+        held,
+        adapter,
+        cause,
+    }
+}
+
+async fn verify_cancel_pause_proof_after_restart(
+    observed: CancelPauseObserved,
+) -> CancelPauseRestarted {
+    use crate::sandbox::worker::fenced_timeout::Outcome;
+    let CancelPauseObserved {
+        uri,
+        client,
+        database,
+        store,
+        active,
+        operation,
+        live,
+        terminal_agents,
+        command,
+        commands,
+        command_filter,
+        held,
+        adapter,
+        cause,
+    } = observed;
     let peer = mongodb::Client::with_uri_str(&uri).await.unwrap();
     let command_wake = Arc::new(tokio::sync::Notify::new());
     let mut restarted_store = MongoSandboxStore::open(&peer, &database).await.unwrap();
@@ -1020,11 +1127,10 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_
         .unwrap();
     let restarted = retained_worker(readback.clone(), adapter.clone()).await;
     *adapter.cancellation_boot.lock().unwrap() = Some("b".repeat(32));
-    assert!(retained_fixture_scope(
+    assert!(placed(
         &readback,
         &rollback,
-        "fixture-version",
-        restarted.fence_retained_pause_for_cancellation(&readback, &rollback, &current)
+        pause_cancellation_proof(&restarted, &readback, &rollback, &current)
     )
     .await
     .is_err());
@@ -1037,11 +1143,10 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_
         Some(held)
     );
     *adapter.cancellation_boot.lock().unwrap() = active.runtime.as_ref().unwrap().boot_id.clone();
-    let replay_proof = retained_fixture_scope(
+    let replay_proof = placed(
         &readback,
         &rollback,
-        "fixture-version",
-        restarted.fence_retained_pause_for_cancellation(&readback, &rollback, &current),
+        pause_cancellation_proof(&restarted, &readback, &rollback, &current),
     )
     .await
     .unwrap()
@@ -1054,16 +1159,62 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_
     )
     .await;
     assert!(matches!(
-        retained_fixture_scope(
+        placed(
             &readback,
             &rollback,
-            "fixture-version",
-            restarted.execute_admitted(&readback, &rollback, &effects)
+            admitted_effect(&restarted, &readback, &rollback, &effects)
         )
         .await
         .unwrap(),
         Outcome::RolledBack
     ));
+    CancelPauseRestarted {
+        client,
+        database,
+        store,
+        active,
+        operation,
+        live,
+        terminal_agents,
+        command,
+        commands,
+        command_filter,
+        adapter,
+        cause,
+        command_wake,
+        readback,
+        parked,
+        rollback,
+        restarted,
+        replay_proof,
+    }
+}
+
+async fn read_back_cancelled_pause(state: CancelPauseRestarted) {
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use layer2_core::sandbox::store::AgentLogStore;
+    let CancelPauseRestarted {
+        client,
+        database,
+        store,
+        active,
+        operation,
+        live,
+        terminal_agents,
+        command,
+        commands,
+        command_filter,
+        adapter,
+        cause,
+        command_wake,
+        readback,
+        parked,
+        rollback,
+        restarted,
+        replay_proof,
+    } = state;
+    let command_id = &command.receipt.envelope.command_id;
     let restored = store.get_sandbox(&active.id).await.unwrap().unwrap();
     assert_eq!(restored.status, SandboxStatus::Active);
     assert_eq!(restored.runtime, active.runtime);
@@ -1097,16 +1248,16 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_
     let log = readback.agent_log(&live.id, 0, 20).await.unwrap();
     assert_eq!(log.len() as u64, live.conversation.last_seq + 2);
     assert_eq!(
-        restarted
-            .publish_cancelled_retained_pause(
-                &readback,
-                &rollback,
-                replay_proof,
-                cause,
-                &restored.updated_at,
-            )
-            .await
-            .unwrap(),
+        cancelled_pause_publication(
+            &restarted,
+            &readback,
+            &rollback,
+            replay_proof,
+            cause,
+            &restored.updated_at,
+        )
+        .await
+        .unwrap(),
         Confirmed::Replayed(())
     );
     assert_eq!(readback.agent_log(&live.id, 0, 20).await.unwrap(), log);
@@ -1138,271 +1289,6 @@ async fn revive_timeout_fences_before_failing_wake_command() {
     Box::pin(revive_timeout_fences_before_failing_wake_command_scenario()).await;
 }
 
-async fn revive_timeout_fences_before_failing_wake_command_scenario() {
-    use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
-    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
-    use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState};
-    use layer2_core::sandbox::agent_io::{
-        AgentCommandStore, AgentResponseStatus, CommandFailureCode,
-    };
-    use mongodb::bson::{doc, Document};
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
-    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    let database = format!("b3_revive_timeout_{}", uuid::Uuid::new_v4().simple());
-    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-    let custody = MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await;
-    let peer_client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    let peer = MongoSandboxStore::open(&peer_client, &database)
-        .await
-        .unwrap();
-    let at = layer2_core::now_rfc3339();
-    let followup_image = format!("ghcr.io/fixture/runtime@sha256:{}", "c".repeat(64));
-    let (reviving, agents) = store
-        .admit_retained_reopen_slots(&at, &followup_image, Some(&at))
-        .await;
-    let agent = &agents[0];
-    let command = store
-        .reserve_retained_reopen_fixture_command(&reviving, agent)
-        .await;
-    let lease = reviving.operation_lease().unwrap();
-    let command_id = &command.receipt.envelope.command_id;
-    let phases = store.sandbox_phases("reviving");
-    let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
-    let operation = store
-        .read_admitted_sandbox_operation(&reviving.id, shard)
-        .await
-        .unwrap()
-        .unwrap();
-    let mint = CredentialIssuance {
-        operation_id: operation.keys().credential_issuance_key().to_string(),
-        sandbox_id: reviving.id.clone(),
-        owner: reviving.owner.clone(),
-        generation: reviving.credential.next_generation().unwrap(),
-        identity: IssuanceIdentity::Prepared {
-            provider_identity: "a".repeat(64),
-            request_digest: "b".repeat(64),
-        },
-        owner_authority: None,
-        original_holder: operation.lease.owner_member.clone(),
-        original_fence: operation.lease.originating_fence(),
-        created_at: at.clone(),
-        next_check_at: at.clone(),
-        state: IssuanceState::Unknown,
-    };
-    assert!(custody
-        .reserve_issued_credential(
-            &reviving,
-            CredentialIssuanceFence::Revive(&operation),
-            &mint
-        )
-        .await
-        .unwrap());
-    let debts = client
-        .database(&database)
-        .collection::<Document>("outbox_debts");
-    let debt_key = operation
-        .keys()
-        .compensation_debt_key(layer2_core::CompensationDebtKind::CredentialRevoke);
-    let debt_filter = doc! {"_id": &debt_key};
-    let adapter = Arc::new(RetainedRuntimeObservation::default());
-    let source = crate::sandbox::runtime_attachment::retained_runtime_request(
-        &reviving,
-        reviving.retained_runtime_binding().unwrap(),
-        "test",
-    )
-    .unwrap();
-    let resume_key = operation.keys().supervisor_operation_key("revive.resume");
-    let permit = adapter
-        .prepare_runtime_transition(
-            &source,
-            resume_key.as_str(),
-            layer3_adapter::RuntimeTransitionAction::Resume,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        store
-            .retained_transition_permit(&operation, &reviving, Some(&permit))
-            .await
-            .unwrap(),
-        Confirmed::Applied(Some(permit.clone()))
-    );
-
-    let now_ms = phases.server_time_ms().await.unwrap();
-    let sandboxes = client
-        .database(&database)
-        .collection::<Document>("sandboxes");
-    let deadline = sandboxes
-        .update_one(
-            doc! {"_id": reviving.id.as_str(), "op_lease.op_id": &lease.op_id},
-            doc! {"$set": {"op_lease.deadline_at_ms": now_ms - 1}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(deadline.modified_count, 1);
-    let operation = store
-        .read_admitted_sandbox_operation(&reviving.id, shard)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        phases
-            .mark_fencing_rollback(&operation, Some(RollbackCause::Deadline))
-            .await
-            .unwrap(),
-        Confirmed::Applied(RollbackCause::Deadline)
-    );
-    let rollback = peer
-        .read_admitted_sandbox_operation(&reviving.id, shard)
-        .await
-        .unwrap()
-        .unwrap();
-    let current = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
-    let (mut starting, startup) = store
-        .seed_retained_starting_agent_fixture(&current, &at)
-        .await;
-    starting.hydrate_operation_lease(Some(
-        mongodb::bson::deserialize_from_document(startup.clone()).unwrap(),
-    ));
-    let starting_rows = client.database(&database).collection::<Document>("agents");
-    let starting_filter = doc! {"_id": starting.id.as_str()};
-    starting_rows
-        .update_one(
-            starting_filter.clone(),
-            doc! {"$set": {"record.conversation.active_turn": 1_i64}},
-        )
-        .await
-        .unwrap();
-    let worker = retained_worker(store.clone(), adapter.clone()).await;
-    let publish = || async {
-        let receipt = retained_fixture_scope(
-            &store,
-            &rollback,
-            "fixture-version",
-            worker.fence_retained_revive_for_rollback(&store, &rollback, &current),
-        )
-        .await
-        .unwrap()
-        .expect("exact retained runtime has no compute");
-        receipt
-            .publish(&store, &custody, &rollback, RollbackCause::Deadline, &at)
-            .await
-    };
-    let publication = publish();
-    tokio::pin!(publication);
-    tokio::time::timeout(Duration::from_secs(4), async {
-        tokio::select! {
-            () = adapter.checking_absence.notified() => {}
-            result = &mut publication => panic!("rollback published ahead of provider proof: {result:?}"),
-        }
-        assert_eq!(*adapter.fenced_permit.lock().unwrap(), Some(permit));
-        let absence_request = adapter.absence_request.lock().unwrap().clone().unwrap();
-        assert_eq!(absence_request.handle, source.handle);
-        assert_eq!(absence_request.generation, source.generation);
-        assert_eq!(
-            absence_request.spec.home_volume.as_ref().unwrap().identity().unwrap(),
-            reviving.retained_home_recovery().unwrap().home_identity,
-        );
-        let waiting = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
-        assert_eq!(waiting.status, SandboxStatus::Reviving);
-        assert_eq!(waiting.pending_followup_update(), Some(followup_image.as_str()));
-        assert_eq!(peer.get_command(command_id).await.unwrap().as_ref(), Some(&command));
-        assert!(debts.find_one(debt_filter.clone()).await.unwrap().is_none());
-        adapter.compute_absent.notify_one();
-        assert!(matches!(publication.await, Err(SandboxStoreError::Conflict)));
-    })
-    .await
-    .expect("provider proof must arrive within the admitted lease");
-
-    assert_eq!(
-        peer.get_sandbox(&reviving.id).await.unwrap().as_ref(),
-        Some(&current)
-    );
-    assert_eq!(
-        peer.get_command(command_id).await.unwrap().as_ref(),
-        Some(&command)
-    );
-    assert!(debts.find_one(debt_filter.clone()).await.unwrap().is_none());
-    starting_rows
-        .update_one(
-            starting_filter.clone(),
-            doc! {
-                "$unset": {"record.conversation.active_turn": ""},
-                "$set": {"record.conversation.turn_timeout": {"version": 1_i64}},
-            },
-        )
-        .await
-        .unwrap();
-    adapter.compute_absent.notify_one();
-    assert!(matches!(publish().await, Err(SandboxStoreError::Conflict)));
-    assert_eq!(
-        peer.get_sandbox(&reviving.id).await.unwrap().as_ref(),
-        Some(&current)
-    );
-    assert_eq!(
-        peer.get_command(command_id).await.unwrap().as_ref(),
-        Some(&command)
-    );
-    assert!(debts.find_one(debt_filter.clone()).await.unwrap().is_none());
-
-    starting_rows
-        .update_one(
-            starting_filter.clone(),
-            doc! {
-                "$unset": {"record.conversation.turn_timeout": ""},
-            },
-        )
-        .await
-        .unwrap();
-    adapter.compute_absent.notify_one();
-    assert_eq!(publish().await.unwrap(), Confirmed::Applied(()));
-    let waiting_agent = starting_rows
-        .find_one(starting_filter)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(waiting_agent.get_document("op_lease").unwrap(), &startup);
-    assert_eq!(peer.get_agent(&starting.id).await.unwrap(), Some(starting));
-
-    let paused = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
-    assert_eq!(paused.status, SandboxStatus::Paused);
-    assert!(paused.runtime.is_none());
-    assert!(paused.pending_followup_update().is_none());
-    assert_eq!(
-        paused.retained_runtime_binding(),
-        reviving.retained_runtime_binding()
-    );
-    assert_eq!(paused.lifecycle.home, reviving.lifecycle.home);
-    assert_eq!(paused.credential.key_generation, mint.generation);
-    assert_eq!(paused.credential.current, reviving.credential.current);
-    let debt = debts.find_one(debt_filter).await.unwrap().unwrap();
-    assert_eq!(debt.get_str("status").unwrap(), "pending");
-    let targets = debt
-        .get_document("payload")
-        .unwrap()
-        .get_array("targets")
-        .unwrap();
-    let [mongodb::bson::Bson::Document(target)] = targets.as_slice() else {
-        panic!("expected the original mint as the sole compensation target");
-    };
-    assert_eq!(target.get_str("kind").unwrap(), "mint");
-    assert_eq!(target.get_str("mint_op_id").unwrap(), mint.operation_id);
-    assert_eq!(target.get_str("provider_identity").unwrap(), "a".repeat(64));
-    assert_eq!(target.get_str("request_digest").unwrap(), "b".repeat(64));
-    let persisted = peer.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(persisted.status, AgentStatus::Paused);
-    assert_eq!(persisted.conversation, agent.conversation);
-    let failed = peer.get_command(command_id).await.unwrap().unwrap();
-    assert_eq!(failed.receipt, command.receipt);
-    assert_eq!(failed.status, AgentResponseStatus::Failed);
-    assert_eq!(failed.revision, command.revision + 1);
-    assert_eq!(
-        failed.work.failure.unwrap().code,
-        CommandFailureCode::SandboxReviveTimeout
-    );
-    client.database(&database).drop().await.unwrap();
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn b3_late_batch_c_loses_to_same_fence_rollback() {
@@ -1410,10 +1296,43 @@ async fn b3_late_batch_c_loses_to_same_fence_rollback() {
 }
 
 async fn b3_late_batch_c_loses_to_same_fence_rollback_scenario() {
+    let fenced = late_batch_race().await;
+    late_batch_rollback(fenced).await;
+}
+
+/// The superseded late batch and its same-fence R1, before the rollback.
+struct LateBatchFenced {
+    client: mongodb::Client,
+    database: String,
+    store: Arc<MongoSandboxStore>,
+    custody: MongoSandboxCredentialStore,
+    peer: MongoSandboxStore,
+    at: String,
+    reviving: Sandbox,
+    agent: Agent,
+    command: layer2_core::sandbox::agent_io::AdmittedAgentCommand,
+    ctx: crate::sandbox::worker::fenced_timeout::OperationContext,
+    fenced: crate::sandbox::worker::fenced_timeout::OperationContext,
+    provider: Arc<RetainedRuntimeObservation>,
+    resume: layer3_adapter::RuntimeTransitionPermit,
+    sandboxes: mongodb::Collection<mongodb::bson::Document>,
+    filter: mongodb::bson::Document,
+    entry: mongodb::bson::Document,
+}
+
+/// Split at the late receipt: the race and its readback return before the
+/// explicit rollback proof and publication run.
+fn late_batch_race() -> LocalBoxFuture<'static, LateBatchFenced> {
+    Box::pin(race_late_batch_against_same_fence_r1())
+}
+
+fn late_batch_rollback(state: LateBatchFenced) -> LocalBoxFuture<'static, ()> {
+    Box::pin(roll_back_after_late_batch(state))
+}
+
+async fn race_late_batch_against_same_fence_r1() -> LateBatchFenced {
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
-    use layer2_core::sandbox::agent_io::{
-        AgentCommandStore, AgentResponseStatus, CommandFailureCode,
-    };
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer3_adapter::wire::v4::RuntimeIdentity;
     use mongodb::bson::{doc, Bson, Document};
@@ -1488,18 +1407,18 @@ async fn b3_late_batch_c_loses_to_same_fence_rollback_scenario() {
     let observed = adapter.status().unwrap();
     let batch =
         SandboxWorker::retained_reopen_fixture_batch(&lease, runtime, &agent, tombstones, now_ms);
-    let (result, rollback) = tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::join!(
-            retained_dispatch_fixture_scope(
-                &store,
-                &ctx,
-                worker
-                    .dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch,)
-            ),
-            adapter.before_releasing_reply(
-                phases.mark_fencing_rollback(&ctx, Some(RollbackCause::EffectRefused)),
-            )
+    let dispatch = dispatch_placed(
+        &store,
+        &ctx,
+        reopen_dispatch(&worker, &store, &ctx, &reviving, &handle, &observed, batch),
+    );
+    let release = boxed(|| {
+        adapter.before_releasing_reply(
+            phases.mark_fencing_rollback(&ctx, Some(RollbackCause::EffectRefused)),
         )
+    });
+    let (result, rollback) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(dispatch, release)
     })
     .await
     .expect("the receiver must hold the successful batch until R1 commits");
@@ -1508,9 +1427,7 @@ async fn b3_late_batch_c_loses_to_same_fence_rollback_scenario() {
         Confirmed::Applied(RollbackCause::EffectRefused)
     ));
     assert_eq!(
-        result
-            .unwrap()
-            .publish(&store, &ctx, now_ms, &at)
+        revive_publication(result.unwrap(), &store, &ctx, now_ms, &at)
             .await
             .unwrap(),
         Confirmed::Superseded
@@ -1539,16 +1456,59 @@ async fn b3_late_batch_c_loses_to_same_fence_rollback_scenario() {
         row.get_array("pending_dir_tombstones").unwrap(),
         &[Bson::Document(entry.clone())],
     );
+    LateBatchFenced {
+        client,
+        database,
+        store,
+        custody,
+        peer,
+        at,
+        reviving,
+        agent,
+        command,
+        ctx,
+        fenced,
+        provider,
+        resume,
+        sandboxes,
+        filter,
+        entry,
+    }
+}
 
+async fn roll_back_after_late_batch(state: LateBatchFenced) {
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause};
+    use layer2_core::sandbox::agent_io::{
+        AgentCommandStore, AgentResponseStatus, CommandFailureCode,
+    };
+    use mongodb::bson::Bson;
+    let LateBatchFenced {
+        client,
+        database,
+        store,
+        custody,
+        peer,
+        at,
+        reviving,
+        agent,
+        command,
+        ctx,
+        fenced,
+        provider,
+        resume,
+        sandboxes,
+        filter,
+        entry,
+    } = state;
+    let binding = reviving.retained_runtime_binding().unwrap();
+    let command_id = &command.receipt.envelope.command_id;
     let current = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
     let rollback_worker = retained_worker(store.clone(), provider.clone()).await;
-    let prove = retained_fixture_scope(
+    let mut prove = placed(
         &store,
         &fenced,
-        "fixture-version",
-        rollback_worker.fence_retained_revive_for_rollback(&store, &fenced, &current),
+        revive_rollback_proof(&rollback_worker, &store, &fenced, &current),
     );
-    tokio::pin!(prove);
     let receipt = tokio::time::timeout(Duration::from_secs(4), async {
         tokio::select! {
             () = provider.checking_absence.notified() => {}
@@ -1565,10 +1525,16 @@ async fn b3_late_batch_c_loses_to_same_fence_rollback_scenario() {
     .await
     .expect("the revived generation must be fenced and suspended");
     assert_eq!(
-        receipt
-            .publish(&store, &custody, &fenced, RollbackCause::EffectRefused, &at)
-            .await
-            .unwrap(),
+        revive_rollback_publication(
+            receipt,
+            &store,
+            &custody,
+            &fenced,
+            RollbackCause::EffectRefused,
+            &at,
+        )
+        .await
+        .unwrap(),
         Confirmed::Applied(())
     );
     let paused = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
@@ -1709,318 +1675,6 @@ async fn one_bad_conversation_two_ready_same_history() {
 }
 
 async fn one_bad_conversation_two_ready_same_history_scenario() {
-    verify_mixed_reopen(0).await;
-    verify_mixed_reopen(1).await;
-}
-
-async fn verify_mixed_reopen(failed_index: usize) {
-    use crate::sandbox::worker::fenced_timeout::Confirmed;
-    use crate::sandbox::worker::lifecycle::reopen_owned::{
-        ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
-    };
-    use layer2_core::sandbox::store::{AgentLogStore, AgentMessageCheckpoint};
-    use layer2_core::sandbox::{AgentLogKind, AgentUpdateOutcome};
-    use layer3_adapter::wire::v4::{
-        AgentProcessPlan, CredentialPlan, ReopenAgent, RuntimeIdentity,
-    };
-    use layer3_adapter::{
-        AgentSlot, ConversationId, RuntimeCredential, RuntimeOutputSource, RuntimeStatus,
-    };
-    use mongodb::bson::{doc, Document};
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
-    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    let database = format!("b3_reopen_slots_{}", uuid::Uuid::new_v4().simple());
-    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-    let reader = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    let peer = MongoSandboxStore::open(&reader, &database).await.unwrap();
-    let at = layer2_core::now_rfc3339();
-    let followup_image = format!("ghcr.io/fixture/runtime@sha256:{}", "c".repeat(64));
-    let (reviving, agents) = store
-        .admit_retained_reopen_slots(&at, &followup_image, None)
-        .await;
-    assert_eq!(
-        reviving.pending_followup_update(),
-        Some(followup_image.as_str())
-    );
-    let agent_rows = reader.database(&database).collection::<Document>("agents");
-    let first = &agents[0];
-    let stream_id = uuid::Uuid::new_v4().to_string();
-    let conversation_id = first.conversation.conversation_id.clone().unwrap();
-    let checkpoint = AgentMessageCheckpoint {
-        version: 1,
-        update_id: uuid::Uuid::new_v4().to_string(),
-        update_fingerprint: "a".repeat(64),
-        native_conversation_id: conversation_id.clone(),
-        runtime_generation: reviving.lifecycle.runtime_generation_high_water,
-        active_turn: first.conversation.active_turn,
-        after_seq: first.conversation.last_seq,
-        assembly: Default::default(),
-        outcome: AgentUpdateOutcome {
-            appended: Vec::new(),
-            turn_closed: false,
-        },
-        output: Some(RuntimeOutputSource {
-            stream_id: stream_id.clone(),
-            cursor: 7,
-            native_conversation_id: conversation_id,
-            payload_sha256: "a".repeat(64),
-        }),
-    };
-    checkpoint.validate().unwrap();
-    let saved = agent_rows.update_one(
-        doc! {"_id": first.id.as_str()},
-        doc! {"$set": {"agent_message_checkpoint": mongodb::bson::serialize_to_document(&checkpoint).unwrap()}},
-    ).await.unwrap();
-    assert_eq!(saved.matched_count, 1);
-    let mut child_leases = std::collections::BTreeMap::new();
-    for agent in &agents {
-        let row = agent_rows
-            .find_one(doc! {"_id": agent.id.as_str()})
-            .await
-            .unwrap()
-            .unwrap();
-        child_leases.insert(
-            agent.id.clone(),
-            row.get_document("op_lease").unwrap().clone(),
-        );
-        let prior_attachment = doc! {
-            "version": 1_i64,
-            "runtime_id": &reviving.retained_runtime_binding().unwrap().runtime_id,
-            "provision_generation": 1_i64,
-            "boot_id": "a".repeat(32),
-            "rt_op_id": "fixture-previous-reopen",
-            "authority_fence": 1_i64,
-            "conversation_id": agent.conversation.conversation_id.as_deref().unwrap(),
-            "conversation_generation": 1_i64,
-            "stream_id": mongodb::bson::Bson::Null,
-        };
-        assert_eq!(
-            agent_rows
-                .update_one(
-                    doc! {"_id": agent.id.as_str()},
-                    doc! {"$set": {"runtime_attachment": prior_attachment}},
-                )
-                .await
-                .unwrap()
-                .matched_count,
-            1
-        );
-    }
-    let bad = &agents[failed_index].id;
-    let mut original_logs = Vec::with_capacity(agents.len());
-    for agent in &agents {
-        let log = peer.agent_log(&agent.id, 0, 10).await.unwrap();
-        assert_eq!(log.len(), 2);
-        original_logs.push(log);
-    }
-    let ctx = store
-        .read_admitted_sandbox_operation(
-            &reviving.id,
-            layer2_core::sandbox_shard_id(reviving.id.as_str()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let source = reviving.retained_runtime_binding().unwrap();
-    assert_ne!(runtime_image(), source.runtime_version);
-    let runtime = RuntimeIdentity {
-        sandbox_id: reviving.id.to_string(),
-        generation: ctx.runtime_generation,
-        home_identity: reviving
-            .retained_home_recovery()
-            .unwrap()
-            .home_identity
-            .clone(),
-        boot_id: "b".repeat(32),
-    };
-    let observed: RuntimeStatus = serde_json::from_value(serde_json::json!({
-        "sandbox_id": runtime.sandbox_id,
-        "generation": runtime.generation,
-        "home_identity": runtime.home_identity,
-        "boot_id": runtime.boot_id,
-        "installation_ready": true,
-        "credential_ready": true,
-        "restore_pending": false,
-        "agent_processes": 0,
-    }))
-    .unwrap();
-    let slots = agents
-        .iter()
-        .map(|agent| {
-            (
-                agent,
-                ReopenAgent {
-                    agent_id: AgentSlot::new(agent.id.to_string()),
-                    conversation_id: ConversationId::new(
-                        agent.conversation.conversation_id.as_deref().unwrap(),
-                    ),
-                    cwd: format!("/home/test/work/{}", agent.id),
-                    home: format!("/home/test/agent/{}", agent.id),
-                    launch: AgentProcessPlan {
-                        program: "fixture-agent".into(),
-                        args: Vec::new(),
-                        env: Default::default(),
-                    },
-                },
-            )
-        })
-        .collect();
-    let now_ms = store
-        .sandbox_phases("reviving")
-        .server_time_ms()
-        .await
-        .unwrap();
-    let batch = RetainedReopenBatch::new(
-        ReopenAuthority {
-            lease: &ctx.lease,
-            originating_fence: ctx.lease.originating_fence(),
-            owner_epoch: ctx.owner_epoch,
-            runtime,
-            attempt: ReopenAttempt::Revive,
-            now_ms,
-        },
-        CredentialPlan {
-            value: RuntimeCredential::new(""),
-            custody_generation: None,
-            github_route: None,
-        },
-        Vec::new(),
-        slots,
-    )
-    .unwrap();
-    let batch_operation = batch.request().request.rt_op_id.clone();
-    let batch_authority = i64::try_from(batch.request().authority_fence).unwrap();
-    let adapter = Arc::new(RetainedRuntimeObservation {
-        failed_reopen_slot: Some(bad.clone()),
-        reopen_runtime: Some(observed.clone()),
-        expected_resume_image: Some(source.runtime_version.clone()),
-        ..Default::default()
-    });
-    let worker = retained_worker(store.clone(), adapter).await;
-    let (handle, resumed) = retained_fixture_scope(
-        &store,
-        &ctx,
-        "fixture-version",
-        worker.resume_retained_sandbox(
-            &store,
-            &ctx,
-            &reviving,
-            &source.runtime_version,
-            ctx.runtime_generation,
-            None,
-        ),
-    )
-    .await
-    .unwrap();
-    assert_eq!(resumed, observed);
-    let receipt = retained_dispatch_fixture_scope(
-        &store,
-        &ctx,
-        worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &resumed, batch),
-    )
-    .await
-    .unwrap();
-    let identity = receipt.fixture_replay_identity().unwrap();
-    let result = receipt.publish(&store, &ctx, now_ms, &at).await.unwrap();
-    assert_eq!(result, Confirmed::Applied(()));
-    let active = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
-    assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(
-        active.pending_followup_update(),
-        Some(followup_image.as_str())
-    );
-    assert!(active.runtime_update_request().is_none());
-    let runtime = active.runtime.as_ref().unwrap();
-    assert_eq!(runtime.runtime_version, source.runtime_version);
-    assert_eq!(runtime.provision_generation, Some(ctx.runtime_generation));
-    assert_eq!(active.lifecycle.home, reviving.lifecycle.home);
-    for (original, original_log) in agents.iter().zip(&original_logs) {
-        let published = peer.get_agent(&original.id).await.unwrap().unwrap();
-        let authority = agent_rows
-            .find_one(doc! {"_id": original.id.as_str()})
-            .await
-            .unwrap()
-            .unwrap();
-        let status = if &original.id == bad {
-            assert!(!authority.contains_key("runtime_attachment"));
-            assert_eq!(
-                published.failure.as_ref().unwrap().class,
-                "conversation_unavailable"
-            );
-            assert_eq!(
-                published.conversation.runtime_generation,
-                original.conversation.runtime_generation
-            );
-            AgentStatus::Failed
-        } else {
-            let generation = i64::try_from(ctx.runtime_generation).unwrap();
-            assert_eq!(
-                authority.get_document("runtime_attachment").unwrap(),
-                &doc! {
-                    "version": 1_i64,
-                    "runtime_id": &runtime.runtime_id,
-                    "provision_generation": generation,
-                    "boot_id": runtime.boot_id.as_deref().unwrap(),
-                    "rt_op_id": &batch_operation,
-                    "authority_fence": batch_authority,
-                    "conversation_id": original.conversation.conversation_id.as_deref().unwrap(),
-                    "conversation_generation": generation,
-                    "stream_id": (original.id == first.id).then_some(stream_id.as_str()),
-                }
-            );
-            assert!(published.failure.is_none());
-            assert_eq!(
-                published.conversation.runtime_generation,
-                Some(ctx.runtime_generation)
-            );
-            AgentStatus::Ready
-        };
-        ready_settlement_tests::assert_retained_child_settlement(
-            &peer,
-            &agent_rows,
-            &published,
-            &authority,
-            &child_leases[&original.id],
-        )
-        .await;
-        assert_eq!(published.status, status);
-        assert_eq!(
-            published.conversation.conversation_id,
-            original.conversation.conversation_id
-        );
-        let logs = peer.agent_log(&original.id, 0, 10).await.unwrap();
-        assert!(logs.starts_with(original_log));
-        let appended = &logs[original_log.len()..];
-        if status == AgentStatus::Ready {
-            assert_eq!(appended.len(), 2);
-            assert_eq!(appended[0].seq, original.conversation.last_seq + 1);
-            assert_eq!(
-                appended[0].kind,
-                AgentLogKind::ConversationOpened {
-                    conversation_id: original.conversation.conversation_id.clone().unwrap(),
-                    runtime_generation: ctx.runtime_generation,
-                }
-            );
-        } else {
-            assert_eq!(appended.len(), 1);
-        }
-        let status_entry = appended.last().unwrap();
-        assert_eq!(
-            status_entry.kind,
-            AgentLogKind::StatusChanged {
-                from: AgentStatus::Paused,
-                to: status
-            }
-        );
-        assert_eq!(published.conversation.last_seq, status_entry.seq);
-    }
-    rule_d_replay_tests::assert_single_retained_publication(
-        &store,
-        &reader.database(&database),
-        &ctx,
-        &first.id,
-        identity,
-    )
-    .await;
-    client.database(&database).drop().await.unwrap();
+    mixed_reopen(0).await;
+    mixed_reopen(1).await;
 }

@@ -1,17 +1,24 @@
 use super::*;
-use crate::sandbox::worker::fenced_timeout::Confirmed;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveBatch;
+use crate::sandbox::worker::lifecycle::reopen_owned::RetainedReopenBatch;
+use crate::sandbox::worker::lifecycle::support::RetainedEffectError;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::{
     retained_dispatch_fixture_scope, retained_fixture_scope,
 };
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use crate::store::MongoSandboxStore;
+use futures_util::future::LocalBoxFuture;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{Agent, RuntimeBinding, Sandbox};
 use layer3_adapter::wire::v4::{
     AgentReopenOutcome, Reopened, RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest,
-    RestoreAndReopenBatchResponse,
+    RestoreAndReopenBatchResponse, RetainedDirectoryTombstone,
 };
 use layer3_adapter::{
-    AdapterError, RuntimeAdoptionRequest, RuntimeProvisionRequest, RuntimeStatus,
+    AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus,
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
@@ -24,6 +31,49 @@ async fn native_resume_binds_the_single_fully_validated_recovery_status() {
 async fn validated_recovery_status_scenario() {
     let (client, name, store) = database().await;
     let store = Arc::new(store);
+    let AdmittedRevive {
+        admitted,
+        lease,
+        agent,
+        tombstones,
+        ctx,
+    } = admitted_revive(&store).await;
+    let source = admitted.retained_runtime_binding().unwrap();
+    let mut runtime = ReviveRuntime::new(&admitted, ctx.runtime_generation);
+    runtime.expected_tombstones = tombstones.clone();
+    let runtime = Arc::new(runtime);
+    let worker = retained_worker(store.clone(), runtime.clone()).await;
+    let legs = ReviveLegs {
+        store: &store,
+        ctx: &ctx,
+        worker: &worker,
+        runtime: &runtime,
+        admitted: &admitted,
+        source,
+        agent: &agent,
+    };
+
+    let (handle, observed) = single_resume_status(&legs).await;
+    dispatched_publication(&legs, &lease, tombstones, &handle, &observed).await;
+    client.database(&name).drop().await.unwrap();
+}
+
+/// The admitted Op 7 fixture and its claimed operation context.
+struct AdmittedRevive {
+    admitted: Sandbox,
+    lease: ActiveOpLease,
+    agent: Agent,
+    tombstones: Vec<RetainedDirectoryTombstone>,
+    ctx: OperationContext,
+}
+
+/// Admit the fixture in its own boxed poll, so the scenario's poll frame
+/// keeps only the heap pointer while Mongo stages the Revive.
+fn admitted_revive(store: &MongoSandboxStore) -> LocalBoxFuture<'_, AdmittedRevive> {
+    Box::pin(admit_revive(store))
+}
+
+async fn admit_revive(store: &MongoSandboxStore) -> AdmittedRevive {
     let at = layer2_core::now_rfc3339();
     let (admitted, lease, mut agent, _, tombstones) = store.admit_reopen_fixture(&at).await;
     agent.hydrate_operation_lease(Some(lease.clone()));
@@ -38,97 +88,182 @@ async fn validated_recovery_status_scenario() {
     assert_eq!(ctx.lease, lease);
     assert_eq!(ctx.lease.op_kind, MajorOpKind::ReviveSandbox);
     assert_eq!(ctx.lease.phase, OpExecPhase::Executing);
-    let source = admitted.retained_runtime_binding().unwrap();
-    let mut runtime = ReviveRuntime::new(&admitted, ctx.runtime_generation);
-    runtime.expected_tombstones = tombstones.clone();
-    let runtime = Arc::new(runtime);
-    let worker = retained_worker(store.clone(), runtime.clone()).await;
+    AdmittedRevive {
+        admitted,
+        lease,
+        agent,
+        tombstones,
+        ctx,
+    }
+}
 
-    let (handle, observed) = retained_fixture_scope(
-        &store,
-        &ctx,
+/// Borrowed state of the admitted Revive read by the resume, dispatch and
+/// publication legs.
+struct ReviveLegs<'a> {
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+    worker: &'a SandboxWorker,
+    runtime: &'a ReviveRuntime,
+    admitted: &'a Sandbox,
+    source: &'a RuntimeBinding,
+    agent: &'a Agent,
+}
+
+/// Build the placed retained resume in this synchronous frame, so the status
+/// phase's poll frame keeps only the heap pointer.
+fn scoped_resume<'a>(
+    legs: &'a ReviveLegs<'a>,
+) -> LocalBoxFuture<'a, std::result::Result<(RuntimeHandle, RuntimeStatus), RetainedEffectError>> {
+    Box::pin(retained_fixture_scope(
+        legs.store,
+        legs.ctx,
         "1",
-        worker.resume_retained_sandbox(
-            &store,
-            &ctx,
-            &admitted,
-            &source.runtime_version,
-            ctx.runtime_generation,
+        Box::pin(legs.worker.resume_retained_sandbox(
+            legs.store,
+            legs.ctx,
+            legs.admitted,
+            &legs.source.runtime_version,
+            legs.ctx.runtime_generation,
             None,
-        ),
-    )
-    .await
-    .unwrap();
+        )),
+    ))
+}
+
+/// Poll the resume and its pre-dispatch status assertions in a boxed phase
+/// whose frame has returned before the dispatch begins.
+fn single_resume_status<'a>(
+    legs: &'a ReviveLegs<'a>,
+) -> LocalBoxFuture<'a, (RuntimeHandle, RuntimeStatus)> {
+    Box::pin(resume_reads_one_status(legs))
+}
+
+async fn resume_reads_one_status(legs: &ReviveLegs<'_>) -> (RuntimeHandle, RuntimeStatus) {
+    let (store, runtime) = (legs.store, legs.runtime);
+    let (handle, observed) = scoped_resume(legs).await.unwrap();
     assert_eq!(runtime.status_reads.load(Ordering::SeqCst), 1);
     assert_eq!(observed, runtime.status);
-    assert_ne!(source.boot_id.as_deref(), Some(observed.boot_id.as_str()));
+    assert_ne!(
+        legs.source.boot_id.as_deref(),
+        Some(observed.boot_id.as_str())
+    );
     assert_eq!(
-        store.get_sandbox(&admitted.id).await.unwrap(),
-        Some(admitted.clone())
+        store.get_sandbox(&legs.admitted.id).await.unwrap(),
+        Some(legs.admitted.clone())
     );
     assert_eq!(runtime.batch_calls.load(Ordering::SeqCst), 0);
     assert_eq!(
-        store.get_agent(&agent.id).await.unwrap(),
-        Some(agent.clone())
+        store.get_agent(&legs.agent.id).await.unwrap(),
+        Some(legs.agent.clone())
     );
+    (handle, observed)
+}
 
+/// Build the placed batch dispatch in this synchronous frame, so the
+/// publication phase's poll frame keeps only the heap pointer.
+fn scoped_dispatch<'a>(
+    legs: &'a ReviveLegs<'a>,
+    handle: &'a RuntimeHandle,
+    observed: &'a RuntimeStatus,
+    batch: RetainedReopenBatch,
+) -> LocalBoxFuture<'a, layer3_adapter::Result<RetainedReviveBatch>> {
+    Box::pin(retained_dispatch_fixture_scope(
+        legs.store,
+        legs.ctx,
+        Box::pin(legs.worker.dispatch_retained_reopen(
+            legs.store,
+            legs.ctx,
+            legs.admitted,
+            handle,
+            observed,
+            batch,
+        )),
+    ))
+}
+
+/// Build the receipt publication in this synchronous frame, so the
+/// publication phase's poll frame keeps only the heap pointer.
+fn published_revive<'a>(
+    receipt: RetainedReviveBatch,
+    legs: &'a ReviveLegs<'a>,
+    now: i64,
+    at: &'a str,
+) -> LocalBoxFuture<'a, std::result::Result<Confirmed<()>, SandboxStoreError>> {
+    Box::pin(receipt.publish(legs.store, legs.ctx, now, at))
+}
+
+/// Dispatch the batch built from the observed status and publish its receipt
+/// in a boxed phase that starts after the status phase has returned.
+fn dispatched_publication<'a>(
+    legs: &'a ReviveLegs<'a>,
+    lease: &'a ActiveOpLease,
+    tombstones: Vec<RetainedDirectoryTombstone>,
+    handle: &'a RuntimeHandle,
+    observed: &'a RuntimeStatus,
+) -> LocalBoxFuture<'a, ()> {
+    Box::pin(dispatch_binds_observed_status(
+        legs, lease, tombstones, handle, observed,
+    ))
+}
+
+async fn dispatch_binds_observed_status(
+    legs: &ReviveLegs<'_>,
+    lease: &ActiveOpLease,
+    tombstones: Vec<RetainedDirectoryTombstone>,
+    handle: &RuntimeHandle,
+    observed: &RuntimeStatus,
+) {
+    let (store, runtime) = (legs.store, legs.runtime);
     let now = store
         .sandbox_phases("reviving")
         .server_time_ms()
         .await
         .unwrap();
     let batch = SandboxWorker::retained_reopen_fixture_batch(
-        &lease,
+        lease,
         layer3_adapter::wire::v4::RuntimeIdentity {
             sandbox_id: observed.sandbox_id.clone(),
             generation: observed.generation,
             home_identity: observed.home_identity.clone(),
             boot_id: observed.boot_id.clone(),
         },
-        &agent,
+        legs.agent,
         tombstones,
         now,
     );
-    let receipt = retained_dispatch_fixture_scope(
-        &store,
-        &ctx,
-        worker.dispatch_retained_reopen(&store, &ctx, &admitted, &handle, &observed, batch),
-    )
-    .await
-    .unwrap();
+    let receipt = scoped_dispatch(legs, handle, observed, batch)
+        .await
+        .unwrap();
     assert_eq!(runtime.batch_calls.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.status_reads.load(Ordering::SeqCst), 1);
     assert_eq!(
-        store.get_sandbox(&admitted.id).await.unwrap(),
-        Some(admitted.clone())
+        store.get_sandbox(&legs.admitted.id).await.unwrap(),
+        Some(legs.admitted.clone())
     );
     assert_eq!(
-        receipt
-            .publish(&store, &ctx, now, &layer2_core::now_rfc3339())
+        published_revive(receipt, legs, now, &layer2_core::now_rfc3339())
             .await
             .unwrap(),
         Confirmed::Applied(())
     );
-    let active = store.get_sandbox(&admitted.id).await.unwrap().unwrap();
+    let active = store.get_sandbox(&legs.admitted.id).await.unwrap().unwrap();
     assert_eq!(active.status, SandboxStatus::Active);
     let binding = active.runtime.as_ref().unwrap();
     assert_eq!(binding.boot_id.as_deref(), Some(observed.boot_id.as_str()));
     assert_eq!(binding.provision_generation, Some(observed.generation));
-    assert_eq!(binding.runtime_version, source.runtime_version);
-    assert_eq!(binding.runtime_id, source.runtime_id);
-    assert_eq!(active.lifecycle.home, admitted.lifecycle.home);
+    assert_eq!(binding.runtime_version, legs.source.runtime_version);
+    assert_eq!(binding.runtime_id, legs.source.runtime_id);
+    assert_eq!(active.lifecycle.home, legs.admitted.lifecycle.home);
     assert!(active.credential.delivered);
-    let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let ready = store.get_agent(&legs.agent.id).await.unwrap().unwrap();
     assert_eq!(ready.status, AgentStatus::Ready);
     assert_eq!(
         ready.conversation.conversation_id,
-        agent.conversation.conversation_id
+        legs.agent.conversation.conversation_id
     );
     assert_eq!(
         ready.conversation.runtime_generation,
         binding.provision_generation
     );
-    client.database(&name).drop().await.unwrap();
 }
 
 pub(super) struct ReviveRuntime {

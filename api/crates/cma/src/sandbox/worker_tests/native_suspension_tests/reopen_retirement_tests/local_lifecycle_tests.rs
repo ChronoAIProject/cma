@@ -290,13 +290,17 @@ mod b5_reopen_mongo {
         let filter = doc! {"_id": reviving.id.as_str()};
         let (dispatched, expired) = tokio::time::timeout(Duration::from_secs(10), async {
             tokio::join!(
-                worker.dispatch_retained_reopen(
+                crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope(
                     &store,
                     &ctx,
-                    &reviving,
-                    &handle,
-                    &observed,
-                    batch()
+                    worker.dispatch_retained_reopen(
+                        &store,
+                        &ctx,
+                        &reviving,
+                        &handle,
+                        &observed,
+                        batch()
+                    ),
                 ),
                 adapter.before_releasing_reply(async {
                     // Expire only the stored lease while the original receiver reply is in flight.

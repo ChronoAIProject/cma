@@ -447,6 +447,7 @@ async fn equal_generation_remains_protected_before_initial_binding_publication()
 }
 
 mod fenced;
+mod inactivity_worker_stack_tests;
 mod inventory;
 mod pinned_inactivity;
 pub(super) use inventory::InventoryProbe;

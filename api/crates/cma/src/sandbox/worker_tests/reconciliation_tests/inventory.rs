@@ -97,136 +97,16 @@ impl MongoReconciliation {
     }
 }
 
-pub(super) async fn exercise_live_inactivity_policy() {
-    use crate::sandbox::worker_tests::native_suspension_tests::{
-        runtime_image, FencedNativeFixture,
-    };
-    use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
-    use layer2_core::sandbox::AgentLogKind;
-    use layer2_core::{ActivityService, PlatformSettingsService, PlatformSettingsStore};
+#[path = "inventory/live_inactivity.rs"]
+mod live_inactivity;
 
-    let fixture = FencedNativeFixture::new().await;
+pub(super) async fn exercise_live_inactivity_policy() {
+    use crate::sandbox::worker_tests::native_suspension_tests::runtime_image;
+
+    let fixture = live_inactivity::open_fixture().await;
     let image = runtime_image();
-    let created = fixture.create_without_bootstrap_agents().await;
-    let active = fixture
-        .drive(&created.id, SandboxStatus::Active, &image)
-        .await;
-    let now = SystemTime::now();
-    assert!(active
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .native_pool
-        .as_ref()
-        .unwrap()
-        .claim
-        .is_some());
-    let mut agent = lifecycle_queue_tests::ready_agent(&active, now);
-    agent.conversation.runtime_generation = active.runtime.as_ref().unwrap().provision_generation;
-    fixture.store.create_agent(agent.clone()).await.unwrap();
-    fixture
-        .store
-        .append_agent_log(
-            &agent.id,
-            rfc3339_at(now),
-            AgentLogKind::ConversationOpened {
-                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-                runtime_generation: agent.conversation.runtime_generation.unwrap(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        fixture
-            .store
-            .get_agent(&agent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .conversation
-            .last_seq,
-        1
-    );
-    let database = fixture.database();
-    let config = crate::config::configured_fixture(&[("CHRONO_SANDBOX_IMAGE", &image)]).unwrap();
-    let stores = crate::store::MongoStores::open(
-        database.client().clone(),
-        database.name(),
-        &config.deployment_id,
-        &config.auth_encryption_key,
-        config.activity_retention,
-        Arc::new(crate::store::RetiredCheckpointStorage),
-        (&config.runtime.sandbox_image, None),
-    )
-    .await
-    .unwrap();
-    let initial = stores.settings.read().await.unwrap();
-    let mut settings = initial.settings;
-    settings.inactivity.auto_pause_enabled = true;
-    settings.inactivity.pause_after_seconds = 900;
-    settings.inactivity.grace_started_at = Some(rfc3339_at(now - Duration::from_secs(3600)));
-    let initial = stores
-        .settings
-        .replace(initial.revision, &settings)
-        .await
-        .unwrap();
-    let policy = Arc::new(crate::sandbox::LiveSandboxPolicy::new(
-        Arc::new(PlatformSettingsService::new(
-            stores.settings.clone(),
-            ActivityService::new(stores.activity.clone()),
-        )),
-        fixture.policy().baseline_services,
-    ));
-    assert_eq!(
-        policy
-            .current_sandbox_policy()
-            .await
-            .unwrap()
-            .inactivity_pause_after_seconds,
-        900
-    );
-    let reconciler = SandboxReconciler::new(
-        fixture.store.clone(),
-        fixture.adapter(&image),
-        policy.clone(),
-        "test".into(),
-    );
-    assert!(reconciler
-        .run_due(now + Duration::from_secs(800))
-        .await
-        .unwrap());
-    assert_eq!(
-        fixture.stored(&active.id).await.status,
-        SandboxStatus::Active
-    );
-    settings.inactivity.pause_after_seconds = 600;
-    let updated = stores
-        .settings
-        .replace(initial.revision, &settings)
-        .await
-        .unwrap();
-    assert_eq!(updated.revision, initial.revision + 1);
-    assert_eq!(
-        policy
-            .current_sandbox_policy()
-            .await
-            .unwrap()
-            .inactivity_pause_after_seconds,
-        600
-    );
-    assert!(reconciler
-        .run_due(now + Duration::from_secs(800))
-        .await
-        .unwrap());
-    let pausing = fixture.stored(&active.id).await;
-    assert_eq!(pausing.status, SandboxStatus::Pausing);
-    assert!(pausing
-        .lifecycle
-        .paused_notice
-        .unwrap()
-        .contains("10 minutes"));
-    fixture.finish().await;
+    let (active, now) = live_inactivity::provision_active(&fixture, &image).await;
+    live_inactivity::sweep_live_policy(&fixture, &image, &active, now).await;
 }
 
 pub(super) async fn adopted_status(

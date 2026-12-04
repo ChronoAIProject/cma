@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
 use crate::store::MongoSandboxStore;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use mongodb::bson::{doc, Document};
@@ -61,7 +62,11 @@ async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
     );
     let (dispatched, published_at_ms) = tokio::time::timeout(Duration::from_secs(15), async {
         tokio::join!(
-            worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch),
+            retained_dispatch_fixture_scope(
+                &store,
+                &ctx,
+                worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch),
+            ),
             adapter.before_releasing_reply(async {
                 let renewed_at = phases.server_time_ms().await.unwrap();
                 let Confirmed::Applied(renewed) = phases
@@ -182,7 +187,10 @@ async fn issue_1164_peer_delete_fences_reconnect_and_settings_dispatch() {
             worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch);
         let terminal = if reply_in_flight {
             let (result, terminal) = tokio::time::timeout(Duration::from_secs(10), async {
-                tokio::join!(dispatch, adapter.before_releasing_reply(retire))
+                tokio::join!(
+                    retained_dispatch_fixture_scope(&store, &ctx, dispatch),
+                    adapter.before_releasing_reply(retire)
+                )
             })
             .await
             .expect("retirement must complete while the receiver reply is held");

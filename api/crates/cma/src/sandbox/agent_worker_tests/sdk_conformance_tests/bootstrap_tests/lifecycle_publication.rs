@@ -102,13 +102,20 @@ impl Fixture {
                 let delivers_during_startup_claim = scoped_lineage
                     && event.command.get_str("aggregate").ok() == Some("agents")
                     && event.command.get_array("pipeline").is_ok_and(|pipeline| {
-                        pipeline.get(1).and_then(Bson::as_document).is_some_and(|stage| {
-                            stage.get_document("$set").is_ok_and(|fields| {
-                                fields.get_str("claim_time").ok() == Some("$$NOW")
+                        pipeline
+                            .get(1)
+                            .and_then(Bson::as_document)
+                            .is_some_and(|stage| {
+                                stage.get_document("$set").is_ok_and(|fields| {
+                                    fields.get_str("claim_time").ok() == Some("$$NOW")
+                                })
                             })
-                        })
                     })
-                    && callback.deliver_initial_credential.lock().unwrap().is_some();
+                    && callback
+                        .deliver_initial_credential
+                        .lock()
+                        .unwrap()
+                        .is_some();
                 if starts_body || delivers_during_startup_claim {
                     parent_interleaving::advance(&callback, &observer);
                 }
@@ -362,3 +369,4 @@ mod workspace_binding;
 
 #[path = "lifecycle_publication/lineage_tests.rs"]
 mod lineage;
+mod startup_worker_stack_tests;

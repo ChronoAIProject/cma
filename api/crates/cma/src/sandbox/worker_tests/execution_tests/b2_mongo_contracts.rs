@@ -6,6 +6,8 @@ pub(super) use bootstrap::{exercise_bootstrap_policy_replay, Source};
 mod cold_faults;
 #[path = "b2_mongo_contracts/phase_c_identity.rs"]
 mod phase_c_identity;
+#[path = "b2_mongo_contracts/prepared_claim_guard.rs"]
+mod prepared_claim_guard;
 #[path = "b2_mongo_contracts/prepared_publication_tests.rs"]
 mod prepared_publication_tests;
 #[path = "b2_mongo_contracts/rollback.rs"]
@@ -20,6 +22,7 @@ pub(super) use cold_faults::InstallationHome;
 use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use mongodb::bson::{doc, Document};
+use prepared_claim_guard::native_prepared_claim_guard_retains_exact_authority_and_workspace_proof_scenario;
 use rollback::{fixture_home, verify_create_rollback, HomeInterruption};
 
 pub(super) fn allocation_proof(ctx: &OperationContext, pods: usize) -> Option<QuiescenceProof> {
@@ -79,88 +82,8 @@ async fn ten_failed_creates_release_owner_slot_for_the_eleventh() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof() {
-    Box::pin(native_prepared_claim_guard_retains_exact_authority_and_workspace_proof_scenario()).await;
-}
-
-async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof_scenario() {
-    use crate::sandbox::credential::tests::RoutedCredentialProvider;
-
-    let (store, database) = create_store().await;
-    let custody = Arc::new(store.create_credential_custody_fixture().await);
-    let provider = RoutedCredentialProvider::new(custody.clone()).await;
-    let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
-    let parent = store
-        .claimed_prepared_create_fixture(harness.create().await)
+    Box::pin(native_prepared_claim_guard_retains_exact_authority_and_workspace_proof_scenario())
         .await;
-    let receipt = store
-        .read_owned_prepared_create(&parent)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(receipt.reserved.home, parent.lifecycle.home);
-    assert!(receipt.reserved.workspaces[0].is_ready());
-    let mut wrong_owner = parent.clone();
-    wrong_owner.owner = SubjectId::new("different-owner");
-    let mut wrong_origin = parent.clone();
-    wrong_origin.origin = SandboxOrigin::Lifecycle {
-        operation_id: "different-create".into(),
-    };
-    let mut wrong_profile = parent.clone();
-    wrong_profile.profile.id = SandboxProfileId::generate();
-    let ctx = store
-        .stage_prepared_create_fixture(&parent, &layer2_core::now_rfc3339(), true)
-        .await;
-    let sandboxes = database.collection::<Document>("sandboxes");
-    for mismatch in [wrong_owner, wrong_origin, wrong_profile] {
-        assert!(store
-            .read_owned_prepared_create(&mismatch)
-            .await
-            .unwrap()
-            .is_none());
-        let SandboxOrigin::Lifecycle { operation_id } = &mismatch.origin else {
-            panic!("expected a Lifecycle origin in the mismatch fixture");
-        };
-        let admission = SandboxAdmission::new(
-            mismatch.clone(),
-            SandboxAdmissionName::Allocate(mismatch.name.clone()),
-            1,
-            mismatch.created_at.clone(),
-        )
-        .unwrap();
-        assert_eq!(
-            sandboxes
-                .update_one(
-                    doc! {"_id": parent.id.as_str()},
-                    doc! {"$set": {
-                        "owner": mismatch.owner.as_str(),
-                        "origin_operation_id": operation_id,
-                        "admission_fingerprint": admission.admission_fingerprint,
-                        "record": mongodb::bson::serialize_to_document(&mismatch).unwrap(),
-                    }},
-                )
-                .await
-                .unwrap()
-                .matched_count,
-            1,
-        );
-        assert!(store.read_executing_create(&ctx).await.unwrap().is_some());
-        assert!(matches!(
-            harness
-                .worker
-                .execute_prepared_create_in_fixture_scope(
-                    &store,
-                    &provider.controller,
-                    &custody,
-                    &ctx
-                )
-                .await,
-            Err(PhaseBError::Fatal)
-        ));
-    }
-    assert!(provider.mint_requests().is_empty());
-    assert!(harness.actions.snapshot().is_empty());
-    assert!(harness.backend.requests().await.is_empty());
-    database.drop().await.unwrap();
 }
 
 #[tokio::test]
