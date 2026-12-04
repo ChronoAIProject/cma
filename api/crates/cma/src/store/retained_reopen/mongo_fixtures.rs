@@ -16,10 +16,16 @@ use mongodb::bson::{doc, Document};
 
 const NOW: &str = "2026-09-05T00:30:00Z";
 
-pub(in crate::store) async fn reopen_fixture(
-    store: &MongoSandboxStore,
-    id: &str,
-) -> RetainedReopenRequest {
+/// Pinned on the heap before the caller polls it, so test frames that await
+/// this fixture reserve no construction temporary of its state.
+pub(in crate::store) fn reopen_fixture<'a>(
+    store: &'a MongoSandboxStore,
+    id: &'a str,
+) -> impl std::future::Future<Output = RetainedReopenRequest> + 'a {
+    Box::pin(build_reopen_fixture(store, id))
+}
+
+async fn build_reopen_fixture(store: &MongoSandboxStore, id: &str) -> RetainedReopenRequest {
     let original = fixture(store, id).await;
     let mut parent = original.snapshot.sandbox;
     parent.runtime.as_mut().unwrap().runtime_version =
@@ -199,7 +205,15 @@ pub(super) fn legacy_request(
     }
 }
 
-pub(super) async fn save_failed_revival(store: &MongoSandboxStore, id: &SandboxId) {
+/// Pinned on the heap before the caller polls it, like `reopen_fixture`.
+pub(super) fn save_failed_revival<'a>(
+    store: &'a MongoSandboxStore,
+    id: &'a SandboxId,
+) -> impl std::future::Future<Output = ()> + 'a {
+    Box::pin(write_failed_revival(store, id))
+}
+
+async fn write_failed_revival(store: &MongoSandboxStore, id: &SandboxId) {
     let current = store.get_sandbox(id).await.unwrap().unwrap();
     assert_eq!(current.status, SandboxStatus::Reviving);
     let lease = current.in_flight_operation().unwrap();

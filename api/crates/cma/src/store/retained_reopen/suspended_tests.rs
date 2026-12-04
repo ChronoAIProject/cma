@@ -146,7 +146,17 @@ mod repeat;
 #[path = "suspended_worker_stack_tests.rs"]
 mod worker_stack;
 
-async fn live(store: &MongoSandboxStore, id: &str, active: bool) -> Agent {
+/// Fixtures and selector scenarios here are pinned on the heap before their
+/// caller polls them, so libtest-thread frames hold handles, not their state.
+fn live<'a>(
+    store: &'a MongoSandboxStore,
+    id: &'a str,
+    active: bool,
+) -> impl std::future::Future<Output = Agent> + 'a {
+    Box::pin(build_live(store, id, active))
+}
+
+async fn build_live(store: &MongoSandboxStore, id: &str, active: bool) -> Agent {
     let original = super::super::mongo_fixtures::reopen_fixture(store, id).await;
     let agent = original.snapshot.retained.agents[0].clone();
     let generation = original
@@ -160,7 +170,16 @@ async fn live(store: &MongoSandboxStore, id: &str, active: bool) -> Agent {
     set_live_child(store, agent, generation, active).await
 }
 
-async fn set_live_child(
+fn set_live_child(
+    store: &MongoSandboxStore,
+    agent: Agent,
+    generation: u64,
+    active: bool,
+) -> impl std::future::Future<Output = Agent> + '_ {
+    Box::pin(write_live_child(store, agent, generation, active))
+}
+
+async fn write_live_child(
     store: &MongoSandboxStore,
     mut agent: Agent,
     generation: u64,
@@ -259,6 +278,12 @@ fn proof(
     })
 }
 
+/// Builds a selector's scenario in this frame and pins it on the heap. The
+/// selector polls it to completion on its own runtime and task.
+fn pinned<F: std::future::Future>(build: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(build())
+}
+
 fn caller(owner: SubjectId) -> Caller {
     Caller::new(owner, Authorization::new([Capability::UseOwnSandboxes]))
 }
@@ -345,6 +370,10 @@ async fn suspended_admission_refuses_changed_membership_and_organization_ownersh
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn competing_consents_settle_once_and_flag_rollback_keeps_only_exact_replay() {
+    pinned(competing_consents_scenario).await
+}
+
+async fn competing_consents_scenario() {
     let (client, name, store) = database().await;
     let child = live(&store, "sbx_suspended_once", true).await;
     let id = &child.sandbox_id;
@@ -540,6 +569,10 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn suspended_reopen_stamps_revive_routing_fields_for_discovery_and_takeover() {
+    pinned(routing_fields_scenario).await
+}
+
+async fn routing_fields_scenario() {
     use crate::sandbox::worker::fenced_timeout::{Confirmed, QuiescenceTarget};
     use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 

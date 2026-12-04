@@ -454,7 +454,12 @@ fn complete_legacy_scan(capture: &Capture, label: &str) -> Vec<(String, Site)> {
 /// The durable effects of one committed suspended reopening, bound to its
 /// HTTP reply: receipt, exclusion digest, event sequence, revision,
 /// generation, Revive lease and the settled legacy child.
-async fn admitted(fixture: &Fixture, body: &Value, expected_revision: u64, events: usize) {
+async fn admitted(
+    fixture: &Fixture,
+    body: &Value,
+    expected_revision: u64,
+    before: &[SandboxEvent],
+) {
     let id = &fixture.parent.id;
     let store = &fixture.store;
     let operation = body["operation_id"].as_str().unwrap();
@@ -464,8 +469,10 @@ async fn admitted(fixture: &Fixture, body: &Value, expected_revision: u64, event
     let marker: Exclusion =
         mongodb::bson::deserialize_from_bson(persisted.get(FIELD).cloned().unwrap()).unwrap();
     assert_eq!(marker.receipt_sha256, receipt_digest(&receipt).unwrap());
+    // Exactly one new event, after the unchanged earlier history.
     let log = store.sandbox_events(id, 0, 20).await.unwrap();
-    assert_eq!(log.len(), events);
+    assert_eq!(log.len(), before.len() + 1);
+    assert_eq!(&log[..before.len()], before);
     let sandbox = store.get_sandbox(id).await.unwrap().unwrap();
     assert_eq!(sandbox.revision, expected_revision + 1);
     assert_eq!(sandbox.status, SandboxStatus::Reviving);
@@ -481,7 +488,7 @@ async fn admitted(fixture: &Fixture, body: &Value, expected_revision: u64, event
     assert!(generation > source.provision_generation.unwrap());
     // The first admission's receipt pair lives on the parent; a repeat
     // receipt lives on its own event.
-    let (accepted, event_seq) = if events == 1 {
+    let (accepted, event_seq) = if before.is_empty() {
         (receipt.accepted.clone(), receipt.event_seq)
     } else {
         let receipt = repeat_event_receipt(fixture).await;
@@ -490,7 +497,7 @@ async fn admitted(fixture: &Fixture, body: &Value, expected_revision: u64, event
     };
     assert_eq!(accepted.operation_id, operation);
     assert_eq!(accepted.revision, expected_revision + 1);
-    assert_eq!(log[events - 1].seq, event_seq);
+    assert_eq!(log[before.len()].seq, event_seq);
     eprintln!(
         "partd-witness admitted operation={operation} revision={} event_seq={event_seq} generation={generation} lease={lease:?}",
         sandbox.revision
@@ -557,7 +564,7 @@ fn first_suspended_admission_settles_a_legacy_agent_on_two_mib_workers() {
     let checked = fixture.clone();
     let first = body.clone();
     let committed = on(&setup, async move {
-        admitted(&checked, &first, revision, 1).await;
+        admitted(&checked, &first, revision, &[]).await;
         row(&checked.store, &checked.parent.id).await
     });
 
@@ -581,7 +588,7 @@ fn authorized_repeat_admission_settles_again_on_two_mib_workers() {
     record_environment("repeat");
     let setup = setup_runtime();
     // The original admission and its failed revival are fixture-only setup.
-    let (fixture, original, later, persisted) = on(&setup, async {
+    let (fixture, original, later, persisted, before) = on(&setup, async {
         let fixture = fixture("sbx_stack_repeat", true).await;
         let parent = &fixture.parent;
         let service = RetainedReopenService::new(fixture.store.clone(), verifier(1), false)
@@ -605,7 +612,12 @@ fn authorized_repeat_admission_settles_again_on_two_mib_workers() {
         set_live_child(&fixture.store, child.unwrap(), generation, true).await;
         let later = fixture.store.get_sandbox(&parent.id).await.unwrap();
         let persisted = row(&fixture.store, &parent.id).await;
-        (Arc::new(fixture), original, later.unwrap(), persisted)
+        // The failed revival appended its own event after the admission.
+        let before = fixture.store.sandbox_events(&parent.id, 0, 20).await;
+        let before = before.unwrap();
+        eprintln!("partd-witness pre-repeat events: {before:?}");
+        let fixture = Arc::new(fixture);
+        (fixture, original, later.unwrap(), persisted, before)
     });
     let capture = Capture::install();
     let workers = Workers::new(TWO_MIB);
@@ -636,7 +648,7 @@ fn authorized_repeat_admission_settles_again_on_two_mib_workers() {
     let reply = body.clone();
     let expected = original.clone();
     on(&setup, async move {
-        admitted(&checked, &reply, later.revision, 2).await;
+        admitted(&checked, &reply, later.revision, &before).await;
         // The original receipt pair on the parent is unchanged.
         let current = row(&checked.store, &checked.parent.id).await;
         for field in [FIELD, SUSPENDED_FIELD] {
@@ -718,7 +730,7 @@ fn competing_consents_settle_once_on_two_mib_workers() {
     let scans = complete_legacy_scan(&capture, label);
     let checked = fixture.clone();
     on(&setup, async move {
-        admitted(&checked, &winner, revision, 1).await;
+        admitted(&checked, &winner, revision, &[]).await;
         checked.client.database(&checked.name).drop().await.unwrap();
     });
     let entered = entries.lock().unwrap().clone();
