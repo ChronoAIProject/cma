@@ -92,12 +92,10 @@ async fn custom_sync_admission_requires_the_explicit_shared_stream_composition()
 }
 
 #[tokio::test]
-async fn pausing_admission_keeps_committed_retries_and_refuses_new_work_before_writes() {
+async fn stopping_the_scheduler_keeps_committed_retries_and_refuses_new_work_before_writes() {
     let mut setup = Setup::new(&request(), true).await;
     let first = admitted(setup.launch(request(), b"wire", true).await);
-    Arc::get_mut(setup.state.routed.as_mut().unwrap())
-        .unwrap()
-        .admission_enabled = false;
+    drop(setup._scheduler.take());
     let writes = setup.server.memory.writes.load(Ordering::SeqCst);
     assert_eq!(
         admitted(setup.launch(request(), b"wire", true).await),

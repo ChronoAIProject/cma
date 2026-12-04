@@ -165,6 +165,7 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         assert_eq!(relay["relay_raw_verification_writes_enabled"], enabled);
         assert_eq!(relay["lark_resource_writes_enabled"], true);
         assert_eq!(relay["lark_message_effects_writes_enabled"], true);
+        assert_eq!(relay["native_lark_writes_enabled"], enabled);
         assert_eq!(relay["native_lark_intake_enabled"], enabled);
         assert_eq!(relay["native_lark_controls_enabled"], enabled);
         assert_eq!(relay["native_lark_forms_enabled"], enabled);

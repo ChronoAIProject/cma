@@ -14,21 +14,14 @@ fn startup_native_home_hold_is_strict_and_default_off() {
 }
 
 #[test]
-fn binding_diagnostics_are_independent_strict_and_default_off() {
-    const KEY: &str = "CHRONO_BINDING_DIAGNOSTICS_ENABLED";
-    for (value, enabled) in [(None, false), (Some("false"), false), (Some("true"), true)] {
-        let flags = FeatureFlags::from_lookup(&mut |key| {
-            Ok((key == KEY).then(|| value.map(str::to_owned)).flatten())
-        })
-        .unwrap();
-        assert_eq!(flags.binding_diagnostics, enabled);
-        assert!(!flags.sandbox_binding_hold_metrics);
-    }
-    for value in ["", "1", "TRUE", " true "] {
-        assert!(
-            FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| value.into()))).is_err()
-        );
-    }
+fn retired_binding_diagnostics_are_never_looked_up() {
+    const RETIRED: &str = "CHRONO_BINDING_DIAGNOSTICS_ENABLED";
+    let flags = FeatureFlags::from_lookup(&mut |key| {
+        assert_ne!(key, RETIRED);
+        Ok(None)
+    })
+    .unwrap();
+    assert!(!flags.sandbox_binding_hold_metrics);
 }
 
 #[test]

@@ -33,8 +33,11 @@ def validate(ci, publish, dockerfile)
   raise "image must require promotable metadata" unless build_stage.include?("CHRONO_BUILD_ARTIFACT=promotable")
 end
 
+frontend = %w[ci-web ci-web-journeys].each_with_object({}) do |workflow, jobs|
+  jobs.merge!(WorkflowYAML.load_file(File.join(root, ".github/workflows/#{workflow}.yml")).fetch("jobs"))
+end
 ci = { "jobs" => {
-  "frontend" => WorkflowYAML.load_file(File.join(root, ".github/workflows/ci-web.yml")).fetch("jobs"),
+  "frontend" => frontend,
   "images" => YAML.load_file(File.join(root, ".github/workflows/ci-images.yml")).fetch("jobs").fetch("images")
 } }
 publish = YAML.load_file(File.join(root, ".github/workflows/publish.yml"))

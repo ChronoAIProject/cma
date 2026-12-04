@@ -12,7 +12,7 @@ fn quoted() -> Value {
 fn gate(setup: &mut Setup, enabled: bool) {
     Arc::get_mut(setup.state.routed.as_mut().unwrap())
         .unwrap()
-        .quoted_context_enabled = enabled;
+        .legacy_quote_writer = !enabled;
 }
 #[tokio::test]
 async fn whatsapp_quote_batch_preflight_uses_retained_version_after_the_gate_changes() {

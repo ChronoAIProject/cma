@@ -76,8 +76,10 @@ export function prepareAgentConnections(context: object, agentId: string, owner:
   previous?.request.cancel();
   previous?.stopWatching();
   if (previous) pendingPreparations.delete(previous);
-  const request = startConnectionRead(preparationClient, (signal) =>
-    check(context, agentId, owner, signal, true),
+  const request = startConnectionRead(
+    preparationClient,
+    (signal) => check(context, agentId, owner, signal, true),
+    { owner, epoch: preparationGeneration },
   );
   let reusable = !document.hidden;
   let expiry: ReturnType<typeof setTimeout> | undefined;

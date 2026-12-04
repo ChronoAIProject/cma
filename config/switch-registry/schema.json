@@ -157,6 +157,16 @@
         "exposure": {"enum": ["safe", "protected", "safe_projection"]},
         "read_contract": {"$ref": "#/$defs/read_contract"},
         "status": {"enum": ["active", "compat_only", "retired"]},
+        "category": {
+          "description": "New active Event Gateway booleans require a category. Only the frozen legacy keys in validate.py may remain uncategorized.",
+          "enum": ["topology", "circuit_breaker", "experiment", "rollout"]
+        },
+        "expires_at": {
+          "description": "Last permitted UTC date for a rollout or experiment; CI rejects live entries after this date.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "format": "date"
+        },
         "runtime_policy": {"$ref": "#/$defs/runtime_policy"},
         "parent_key": {
           "type": "string",
@@ -198,7 +208,11 @@
           }
         },
         "removed_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$", "maxLength": 128},
-        "removal_issue": {"type": "integer", "minimum": 1}
+        "removal_issue": {
+          "description": "Issue tracking planned retirement for a live rollout or experiment, or completed retirement for a retired entry.",
+          "type": "integer",
+          "minimum": 1
+        }
       },
       "required": [
         "id",
@@ -226,7 +240,24 @@
         {
           "if": {"properties": {"status": {"const": "retired"}}},
           "then": {"required": ["removed_revision", "removal_issue"]},
-          "else": {"not": {"anyOf": [{"required": ["removed_revision"]}, {"required": ["removal_issue"]}]}}
+          "else": {"not": {"required": ["removed_revision"]}}
+        },
+        {
+          "if": {
+            "required": ["category"],
+            "properties": {"category": {"enum": ["rollout", "experiment"]}, "status": {"not": {"const": "retired"}}}
+          },
+          "then": {"required": ["removal_issue", "expires_at"]}
+        },
+        {
+          "if": {
+            "anyOf": [{"required": ["removal_issue"]}, {"required": ["expires_at"]}],
+            "properties": {"status": {"not": {"const": "retired"}}}
+          },
+          "then": {
+            "required": ["category", "removal_issue", "expires_at"],
+            "properties": {"category": {"enum": ["rollout", "experiment"]}}
+          }
         },
         {
           "if": {"required": ["parent_key"]},
@@ -241,6 +272,8 @@
         "site": {"$ref": "#/$defs/site"},
         "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 128},
         "evidence": {"enum": ["finite_dispatch", "legacy_unproven"]},
+        "analysis_version": {"type": "integer", "const": 1},
+        "contract_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "keys": {
           "type": "array",
           "uniqueItems": true,
@@ -264,6 +297,9 @@
         "issue": {"type": "integer", "minimum": 1}
       },
       "required": ["site", "fingerprint", "keys", "evidence", "reason", "issue"],
+      "if": {"properties": {"evidence": {"const": "legacy_unproven"}}},
+      "then": {"required": ["analysis_version", "contract_digest"]},
+      "else": {"not": {"anyOf": [{"required": ["analysis_version"]}, {"required": ["contract_digest"]}]}},
       "additionalProperties": false
     },
     "other_input": {

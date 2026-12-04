@@ -11,7 +11,7 @@ async fn telegram_quote_is_sealed_after_routing_and_legacy_admissions_never_upgr
         let mut setup = Setup::new(&request, true).await;
         Arc::get_mut(setup.state.routed.as_mut().unwrap())
             .unwrap()
-            .quoted_context_enabled = enabled;
+            .legacy_quote_writer = !enabled;
         admitted(setup.launch(request.clone(), &body(), true).await);
         let original = setup
             .server
@@ -37,7 +37,7 @@ async fn telegram_quote_is_sealed_after_routing_and_legacy_admissions_never_upgr
         let bytes = serde_json::to_vec(&original).unwrap();
         Arc::get_mut(setup.state.routed.as_mut().unwrap())
             .unwrap()
-            .quoted_context_enabled = !enabled;
+            .legacy_quote_writer = enabled;
         admitted(setup.launch(request, &body(), true).await);
         assert_eq!(
             serde_json::to_vec(
@@ -58,7 +58,10 @@ async fn telegram_quote_is_sealed_after_routing_and_legacy_admissions_never_upgr
 #[tokio::test]
 async fn competing_legacy_and_quote_writers_use_the_winning_projection() {
     let request = request();
-    let setup = Setup::new(&request, true).await;
+    let mut setup = Setup::new(&request, true).await;
+    Arc::get_mut(setup.state.routed.as_mut().unwrap())
+        .unwrap()
+        .legacy_quote_writer = true;
     let legacy = setup.state.routed.as_ref().unwrap();
     let writer = RoutedIngress::new(
         setup.server.store(),
@@ -68,8 +71,7 @@ async fn competing_legacy_and_quote_writers_use_the_winning_projection() {
         legacy.non_human_providers.clone(),
         legacy.replay_providers.clone(),
     )
-    .with_clock(Arc::new(|| fixture::NOW))
-    .with_quoted_context(true);
+    .with_clock(Arc::new(|| fixture::NOW));
     let source = setup.state.capture_routed(&request, &body(), true).unwrap();
     let observer = crate::turns::observer::NoopObserver;
     let (a, b) = tokio::join!(

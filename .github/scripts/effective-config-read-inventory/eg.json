@@ -99,6 +99,7 @@
   "api/crates/cmaeg/tests/relay/runner_custom_routed.rs": [["build","build_env","1f95c57a811e996eb9bc6de314019c5440734a203f28c48e1bf1b82664bfc0cf",1]],
   "api/crates/cmaeg/tests/relay/runner_process.rs": [["build","build_env","1f95c57a811e996eb9bc6de314019c5440734a203f28c48e1bf1b82664bfc0cf",2],["runtime","env_read","e938c06ec833c2659f427386d1bbcadaf1330900514849c9fc19b642368e4989",1]],
   "api/crates/cmaeg/tests/replica_admission_mongo.rs": [["build","build_env","1f95c57a811e996eb9bc6de314019c5440734a203f28c48e1bf1b82664bfc0cf",2]],
+  "api/crates/cmaeg/tests/startup_guard.rs": [["build","build_env","1f95c57a811e996eb9bc6de314019c5440734a203f28c48e1bf1b82664bfc0cf",1]],
   "api/crates/cmaeg/tests/support/activity_history_backfill.rs": [["build","build_env","1f95c57a811e996eb9bc6de314019c5440734a203f28c48e1bf1b82664bfc0cf",1],["test","env_read","eea858afa00e6f0fa8c5f909598107f3050607b02364ab6d2cfbaeef6f664b8f",1]],
   "api/crates/cmaeg/tests/support/database.rs": [["runtime","env_read","eea858afa00e6f0fa8c5f909598107f3050607b02364ab6d2cfbaeef6f664b8f",1]],
   "api/crates/cmaeg/tests/support/media_probe.rs": [["test","macro_read","a43f99bf78855b6e499229d855cc2e1cc77c68429ddd01c7c8e018ca7503943f",1]],

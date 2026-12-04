@@ -28,6 +28,7 @@ cma_effective_config::settings! {
         pub(crate) CMAEG_NYXID_CLIENT_ID: Protected = Setting::protected("CMAEG_NYXID_CLIENT_ID", Serve, Conditional);
         pub(crate) CMAEG_NYXID_CLIENT_SECRET: Protected = Setting::protected("CMAEG_NYXID_CLIENT_SECRET", Serve, Conditional);
         pub(crate) CMAEG_REPLICAS_ENABLED: bool = Setting::boolean("CMAEG_REPLICAS_ENABLED", Serve, Startup);
+        pub(crate) KUBERNETES_SERVICE_HOST: Protected = Setting::protected("KUBERNETES_SERVICE_HOST", Serve, Startup);
         pub(crate) CMAEG_REPLICA_ADDRESS: Protected = Setting::protected("CMAEG_REPLICA_ADDRESS", Serve, Conditional).with_dependencies(&["CMAEG_LISTEN"]);
         pub(crate) CMAEG_REQUEST_AUDIT_ENABLED: bool = Setting::boolean("CMAEG_REQUEST_AUDIT_ENABLED", Serve, Startup);
         pub(crate) CMAEG_CONTEXT_DIAGNOSTICS_ENABLED: bool = Setting::boolean("CMAEG_CONTEXT_DIAGNOSTICS_ENABLED", Serve, Startup);

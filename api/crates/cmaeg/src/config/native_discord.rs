@@ -47,17 +47,20 @@ impl NativeDiscordConfig {
             ));
         }
         if (self.discovery_enabled || self.rich_content_enabled || self.forwards_enabled)
-            && (!self.enabled || !routing.recovery_enabled)
+            && !self.enabled
         {
             return Err(ConfigError::Routing(
-                "native Discord discovery, rich content and forwards require native runtime and routed recovery".into(),
+                "native Discord discovery, rich content and forwards require the native runtime"
+                    .into(),
             ));
         }
         if self.enabled
             && !self.records.is_empty()
-            && (!routing.recovery_enabled || !self.records.is_subset(&routing.execution_records))
+            && !self.records.is_subset(&routing.execution_records)
         {
-            return Err(ConfigError::Routing("native Discord records require routed recovery and explicit routed record selection".into()));
+            return Err(ConfigError::Routing(
+                "native Discord records require explicit routed record selection".into(),
+            ));
         }
         Ok(())
     }
@@ -100,49 +103,43 @@ mod tests {
         assert!(read(Err(VarError::NotUnicode("invalid".into()))).is_err());
     }
     #[test]
-    fn forward_writer_is_independent_and_requires_native_recovery() {
+    fn forward_writer_is_independent_and_requires_native_runtime() {
         let mut config = NativeDiscordConfig::default();
         assert!(!config.forwards_enabled);
         config.forwards_enabled = true;
-        let mut routing = RoutingConfig::default();
+        let routing = RoutingConfig::default();
         assert!(config.validate(&routing).is_err());
         config.enabled = true;
-        assert!(config.validate(&routing).is_err());
-        routing.recovery_enabled = true;
         config.validate(&routing).unwrap();
         assert!(!config.rich_content_enabled);
         assert!(!config.discovery_enabled);
     }
     #[test]
-    fn rich_content_writer_is_independent_and_requires_native_recovery() {
+    fn rich_content_writer_is_independent_and_requires_native_runtime() {
         let mut config = NativeDiscordConfig::default();
         assert!(!config.rich_content_enabled);
         config.rich_content_enabled = true;
-        let mut routing = RoutingConfig::default();
+        let routing = RoutingConfig::default();
         assert!(config.validate(&routing).is_err());
         config.enabled = true;
-        assert!(config.validate(&routing).is_err());
-        routing.recovery_enabled = true;
         config.validate(&routing).unwrap();
         assert!(!config.discovery_enabled);
         assert!(config.records.is_empty());
     }
     #[test]
-    fn discovery_needs_native_runtime_and_recovery_but_no_http_record_expansion() {
+    fn discovery_needs_native_runtime_but_no_http_record_expansion() {
         let mut config = NativeDiscordConfig {
             discovery_enabled: true,
             ..Default::default()
         };
-        let mut routing = RoutingConfig::default();
+        let routing = RoutingConfig::default();
         assert!(config.validate(&routing).is_err());
         config.enabled = true;
-        assert!(config.validate(&routing).is_err());
-        routing.recovery_enabled = true;
         config.validate(&routing).unwrap();
         assert!(routing.execution_records.is_empty());
     }
     #[test]
-    fn activation_is_bounded_and_requires_durable_recovery() {
+    fn activation_is_bounded_and_requires_explicit_routed_selection() {
         assert!(!NativeDiscordConfig::default().enabled);
         assert!(parse_records(None).unwrap().is_empty());
         for value in ["*", "not-a-record", "11111111-1111-1111-8111-111111111111"] {
@@ -158,8 +155,6 @@ mod tests {
             records: parse_records(Some(record)).unwrap(),
         };
         let mut routing = RoutingConfig::default();
-        assert!(config.validate(&routing).is_err());
-        routing.recovery_enabled = true;
         assert!(config.validate(&routing).is_err());
         routing.execution_records.insert(record.into());
         config.validate(&routing).unwrap();

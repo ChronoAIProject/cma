@@ -107,6 +107,12 @@ actions = Dir.glob(File.join(root, '.github/actions/**/action.{yml,yaml}')).to_h
   ["./#{File.dirname(file).delete_prefix(root + '/')}", YAML.load_file(file)]
 end
 validate(documents, actions)
+dag_step = {
+  'name' => 'CMAEG internal crate DAG rule',
+  'run' => "python3 -B .github/scripts/check_cmaeg_dag_tests.py\npython3 -B .github/scripts/check_cmaeg_dag.py\n"
+}
+require_check(documents.dig('ci-repo', 'jobs', 'structure', 'steps').select { |s| s['name'] == dag_step['name'] } == [dag_step],
+  'CMAEG DAG tests and gate must run unconditionally in Repository structure')
 check_repo_secret_gate(root)
 check_verification_archive_scan_paths(documents)
 workflows = Dir.glob(File.join(root, '.github/workflows/*.{yml,yaml}')).to_h do |file|

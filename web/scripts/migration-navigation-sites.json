@@ -1,0 +1,217 @@
+[
+  {
+    "path": "App.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( body ?. querySelector < HTMLElement > ( '#agent-manager-main' ) ?? body )",
+    "owner": "navigation",
+    "reason": "The shell selects the Agent Manager main region when switching service."
+  },
+  {
+    "path": "App.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( document . querySelector < HTMLTextAreaElement > ( '.task-home textarea' ) )",
+    "owner": "navigation",
+    "reason": "The New Task shortcut selects the task composer."
+  },
+  {
+    "path": "agent/AgentDetailFailure.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( heading . current , { preventScroll : true } )",
+    "owner": "navigation",
+    "reason": "The failure screen directs initial focus to its heading."
+  },
+  {
+    "path": "agent/Details.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( heading . current )",
+    "owner": "navigation",
+    "reason": "Opening Agent details moves to the section heading."
+  },
+  {
+    "path": "agent/environment/OperationOutput.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( block , { preventScroll : true } )",
+    "owner": "navigation",
+    "reason": "The output action selects the requested output block."
+  },
+  {
+    "path": "agent/files/FileExplorerFrame.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( heading . current , { preventScroll : true } )",
+    "owner": "navigation",
+    "reason": "The standalone file panel selects its heading on entry."
+  },
+  {
+    "path": "bots/BotCreate.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( heading . current )",
+    "owner": "navigation",
+    "reason": "The wizard selects the heading of the newly visible step.",
+    "lint": true
+  },
+  {
+    "path": "connections/ConnectionWizardSequence.tsx",
+    "metric": "focus",
+    "anchor": "focusPopup ( popup . current )",
+    "owner": "navigation",
+    "reason": "The connection action returns the user to an existing authorization popup.",
+    "lint": true
+  },
+  {
+    "path": "documents/DocumentOutline.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( heading , { preventScroll : true } )",
+    "owner": "navigation",
+    "reason": "An outline link moves focus to the matching heading in the rendered document.",
+    "lint": true
+  },
+  {
+    "path": "documents/DocumentOutline.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( node , { preventScroll : true } )",
+    "owner": "navigation",
+    "reason": "An outline action focuses the selected section node.",
+    "lint": true
+  },
+  {
+    "path": "preparation/usePreparationTimestampFocus.ts",
+    "metric": "focus",
+    "anchor": "focusElement ( time , { preventScroll : true } )",
+    "owner": "navigation",
+    "reason": "Switching from preparation to the conversation selects its first message timestamp.",
+    "lint": true
+  },
+  {
+    "path": "profile/AccountDeletionPage.tsx",
+    "metric": "focus",
+    "anchor": "focusWhenUnclaimed ( heading . current )",
+    "owner": "navigation",
+    "reason": "Entry to the account deletion page selects the page heading when focus is unclaimed.",
+    "lint": true
+  },
+  {
+    "path": "profiles/AgentProfileEditor.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( heading . current )",
+    "owner": "navigation",
+    "reason": "The loaded Agent profile editor selects its heading."
+  },
+  {
+    "path": "profiles/ProfileEditor.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( heading . current )",
+    "owner": "navigation",
+    "reason": "The loaded profile editor selects its heading."
+  },
+  {
+    "path": "profiles/ProfilesHome.tsx",
+    "metric": "focus",
+    "anchor": "focusWhenUnclaimed ( heading . current )",
+    "owner": "navigation",
+    "reason": "The profiles home chooses its heading when focus is unclaimed."
+  },
+  {
+    "path": "profiles/marketplace/Marketplace.tsx",
+    "metric": "focus",
+    "anchor": "focusWhenUnclaimed ( heading . current )",
+    "owner": "navigation",
+    "reason": "Marketplace entry selects its heading when focus is unclaimed."
+  },
+  {
+    "path": "profiles/marketplace/ProfileDetail.tsx",
+    "metric": "focus",
+    "anchor": "focusWhenUnclaimed ( heading . current )",
+    "owner": "navigation",
+    "reason": "Opening a resolved Marketplace profile selects its heading when focus is unclaimed."
+  },
+  {
+    "path": "public/Landing.tsx",
+    "metric": "focus",
+    "anchor": "focusWhenUnclaimed ( register && ! register . disabled ? register : signupMessage . current )",
+    "owner": "navigation",
+    "reason": "Public entry chooses the registration control or the sign-up message.",
+    "lint": true
+  },
+  {
+    "path": "resources/OwnerWorkspacePage.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( heading . current )",
+    "owner": "navigation",
+    "reason": "The owner's workspace view selects its heading.",
+    "lint": true
+  },
+  {
+    "path": "resources/SharedAgentDetails.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( heading . current )",
+    "owner": "navigation",
+    "reason": "Opening shared Agent details moves to its heading.",
+    "lint": true
+  },
+  {
+    "path": "services/ConfigurationSections.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( target , { preventScroll : true } )",
+    "owner": "navigation",
+    "reason": "Configuration navigation selects the requested section."
+  },
+  {
+    "path": "services/EventGateway.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( content ?. querySelector < HTMLElement > ( '.gateway-create-header h1' ) )",
+    "owner": "navigation",
+    "reason": "Entering Channel creation selects the create heading."
+  },
+  {
+    "path": "services/EventGateway.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( welcome ?? heading )",
+    "owner": "navigation",
+    "reason": "Entering the Gateway selects the welcome region or heading."
+  },
+  {
+    "path": "services/EventGateway.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( content ?. querySelector < HTMLElement > ( '.gateway-detail:not([hidden]) h1' ) )",
+    "owner": "navigation",
+    "reason": "Opening a Channel detail selects its visible heading."
+  },
+  {
+    "path": "services/TaskDocs.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( heading . current )",
+    "owner": "navigation",
+    "reason": "The standalone task guide selects its heading outside the route boundary."
+  },
+  {
+    "path": "shell/AppFrame.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( main )",
+    "owner": "navigation",
+    "reason": "The skip navigation action moves focus to the main region."
+  },
+  {
+    "path": "trigger-publisher/EmbedPanel.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( heading . current )",
+    "owner": "navigation",
+    "reason": "Opening the embed panel selects its heading.",
+    "lint": true
+  },
+  {
+    "path": "trigger-publisher/TriggerWizard.tsx",
+    "metric": "focus",
+    "anchor": "focusElement ( heading . current )",
+    "owner": "navigation",
+    "reason": "Moving to a wizard step selects its heading. Moving to a locked or pending step selects the heading.",
+    "lint": true,
+    "count": 2
+  },
+  {
+    "path": "usage/metrics/UsageReceiptPanel.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( revisionHeading . current )",
+    "owner": "navigation",
+    "reason": "Opening a receipt revision selects its revision heading."
+  }
+]

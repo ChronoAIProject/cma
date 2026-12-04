@@ -4,7 +4,7 @@ import test from "node:test";
 import { jobRunning } from "./ci-web-jobs.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const workflow = read("../workflows/ci-web.yml");
+const workflow = read("../workflows/ci-web-journeys.yml");
 const config = read("../../web/e2e/connection-journey-ui.config.ts");
 const startup = read("../../web/e2e/agent-startup.config.ts");
 const invocation =
