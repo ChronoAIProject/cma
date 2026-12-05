@@ -4,12 +4,15 @@ use sha2::{Digest, Sha256};
 
 use super::{
     ledger::{Identity, Ledger},
+    steps::Step,
     Result,
 };
-use crate::store::runtime_switches::schema;
+use crate::store::runtime_switches::{schema, schema_v2};
 
 pub(super) const ID: &str = "am-platform-runtime-switches-v1";
 pub(super) const MAX_STEPS: i64 = 4;
+pub(super) const V2_ID: &str = "am-platform-runtime-switches-v2-expand";
+pub(super) const V2_MAX_STEPS: i64 = 2;
 
 pub(super) fn checksum() -> String {
     let mut digest = Sha256::new();
@@ -19,10 +22,34 @@ pub(super) fn checksum() -> String {
     format!("{:x}", digest.finalize())
 }
 
-pub(super) async fn inspect(database: &Database) -> Result<Value> {
+pub(super) fn v2_checksum() -> String {
+    let mut digest = Sha256::new();
+    digest.update(V2_ID);
+    digest.update(include_bytes!("../runtime_switches/schema_v2.rs"));
+    digest.update(checksum());
+    format!("{:x}", digest.finalize())
+}
+
+async fn pending(step: Step, database: &Database) -> Result<usize> {
+    match step {
+        Step::PlatformRuntimeSwitches => schema::pending(database).await,
+        Step::PlatformRuntimeSwitchesV2 => schema_v2::pending(database).await,
+        _ => Err("runtime switch migration step mismatch"),
+    }
+}
+
+async fn apply_next(step: Step, database: &Database) -> Result<bool> {
+    match step {
+        Step::PlatformRuntimeSwitches => schema::apply_next(database).await,
+        Step::PlatformRuntimeSwitchesV2 => schema_v2::apply_next(database).await,
+        _ => Err("runtime switch migration step mismatch"),
+    }
+}
+
+pub(super) async fn inspect(step: Step, database: &Database) -> Result<Value> {
     Ok(json!({
-        "migration": ID, "checksum": checksum(), "phase": "expand",
-        "pending_steps": schema::pending(database).await?,
+        "migration": step.id(), "checksum": step.checksum(), "phase": "expand",
+        "pending_steps": pending(step, database).await?,
         "writes": false, "activation": false,
     }))
 }
@@ -35,30 +62,31 @@ pub(super) async fn apply(
     crate::store::sandbox_mongo::require_transaction_topology(database)
         .await
         .map_err(|_| "runtime switch migration requires transactions")?;
-    schema::pending(database).await?;
+    let step = ledger.step;
+    pending(step, database).await?;
     ledger.initialize().await?;
     if ledger.completed().await? {
-        if schema::pending(database).await? != 0 {
+        if pending(step, database).await? != 0 {
             return Err("runtime switch schema drift");
         }
-        return Ok(json!({"migration":ID,"outcome":"already_completed"}));
+        return Ok(json!({"migration":step.id(),"outcome":"already_completed"}));
     }
     let lease = ledger.claim(identity).await?;
     let outcome = async {
         let mut applied = 0;
-        for _ in 0..MAX_STEPS {
+        for _ in 0..step.max_changes() {
             ledger.renew(&lease).await?;
-            if !schema::apply_next(database).await? {
+            if !apply_next(step, database).await? {
                 break;
             }
             applied += 1;
         }
-        if schema::pending(database).await? != 0 {
+        if pending(step, database).await? != 0 {
             return Err("runtime switch schema incomplete");
         }
         Ok(applied)
     }
     .await;
     ledger.finish(&lease, outcome).await?;
-    Ok(json!({"migration":ID,"outcome":"completed","applied_schema_steps":outcome?}))
+    Ok(json!({"migration":step.id(),"outcome":"completed","applied_schema_steps":outcome?}))
 }

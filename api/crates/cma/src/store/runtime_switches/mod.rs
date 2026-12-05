@@ -30,7 +30,16 @@ use super::transaction_terminal::{kill_session, GuardedTerminal as _, KillOnDrop
 )]
 mod projection;
 mod rows;
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "V2 authority wiring is part of the adoption slice"
+    )
+)]
+mod rows_v2;
 pub(in crate::store) mod schema;
+pub(in crate::store) mod schema_v2;
 mod seed;
 // Composition of the background projector belongs to the refresh slice.
 #[cfg_attr(not(test), allow(unused_imports))]
@@ -53,9 +62,8 @@ impl MongoRuntimeSwitchStore {
         super::sandbox_mongo::require_transaction_topology(&database)
             .await
             .map_err(|_| SwitchFailure::Unavailable)?;
-        match schema::pending(&database).await {
-            Ok(0) => {}
-            Ok(_) => return Err(SwitchFailure::Malformed),
+        match schema_v2::pending(&database).await {
+            Ok(_) => {}
             Err(error) => {
                 tracing::warn!(error, "runtime switch storage failed activation checks");
                 return Err(SwitchFailure::Malformed);

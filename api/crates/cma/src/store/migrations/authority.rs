@@ -2,6 +2,7 @@ use cma_service_auth::mongodb_authority::{verify_shared_schema, MongoAuthorityMo
 use mongodb::bson::{doc, Document};
 
 use super::{ledger::COLLECTION, steps::Step, Result};
+use crate::store::runtime_switches::schema_v2;
 
 #[cfg(test)]
 pub(super) fn role(database: &str, apply: bool) -> Document {
@@ -21,6 +22,12 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
                 }
             }
             actions
+        } else if step == Step::PlatformRuntimeSwitchesV2 {
+            if apply && schema_v2::EXPANDED_COLLECTIONS.contains(collection) {
+                vec!["listIndexes", "collMod"]
+            } else {
+                vec!["listIndexes"]
+            }
         } else if !apply {
             vec!["listIndexes"]
         } else if matches!(
@@ -52,6 +59,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
             | Step::MeasuredBatches
             | Step::MeasuredIndex
             | Step::PlatformRuntimeSwitches
+            | Step::PlatformRuntimeSwitchesV2
             | Step::AgentLogActiveProofs
             | Step::LegacyAnswerProofs
     ) {

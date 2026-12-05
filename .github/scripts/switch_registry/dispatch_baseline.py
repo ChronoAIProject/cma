@@ -7,7 +7,7 @@ descriptor families checked separately against source declarations.
 
 # Review source and membership changes with the mapping's input list before
 # refreshing this digest with legacy_scope.workspace_digest.
-LEGACY_SCOPE_DIGEST = "ce8bd9a5b02bacfa91125353f70ed381bc2516c4a7dfc65216b0be0cdf9bc0ef"
+LEGACY_SCOPE_DIGEST = "207cd4670ae6db9109d7fd91ea45c285dd30b7b8dd3fd4694bffe2c0e319fc8f"
 
 ADAPTERS = {
     (
@@ -169,7 +169,7 @@ ADAPTERS = {
         "api/crates/cma/src/config_validation.rs",
         "required",
         "b5c984a537a2597ef13f2af1205998b6c8319865ce91b9e40bfb1932a4e95424",
-    ): "556bc6d3bdf8582d9e934b92691907248943f3ae752eeb07ba2cd468a415f88b",
+    ): "a7f0e8168bc8e056f6999dea4bbd7e58ebd45d99b441e46321ed264b3519555c",
     (
         "api/crates/cma/src/config_validation.rs",
         "strict_env",
@@ -189,17 +189,17 @@ ADAPTERS = {
         "api/crates/cma/src/retirement_archive/command.rs",
         "command",
         "bd9471ce5d40904f08ee5c8eb15e28ff8ba8a8612bb9824dc336ac1571cb713c",
-    ): "f1c8f2266063b19279a19868bbd1d6077a8988a35be81ad3f293a54cf0340b02",
+    ): "24069e39c9dec1688e259c6dd24dbbc01362c180c8d7c8add19f75d550656b60",
     (
         "api/crates/cma/src/sandbox/funding/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "a58bce43419d8bd409968dbc9f75d472e35dbaeddae53fdeb561530db396c4b5",
+    ): "cc05802cfd5d33ee6fad56adf72f8c58b8919fa523aed2a4b02e2cf1c59f0910",
     (
         "api/crates/cma/src/sandbox_usage_export/nyxid.rs",
         "new",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "dfd481b8f663c4068b9c00d4fd43bfb9f0ed8cb0510115a1656d2b704b0b6151",
+    ): "2e86ea38329b2011917c17925f1d98698332309c857a596321e804e4704afd4e",
     (
         "api/crates/cma/src/store/online_backfill/cli.rs",
         "cohort",
@@ -209,7 +209,7 @@ ADAPTERS = {
         "api/crates/cma/src/store/sandbox_usage_export/measured/cli.rs",
         "command",
         "b170099c7ee7e198e3076c95ada2a6943ff2144b1b3c90a1bbf24aae3625b815",
-    ): "06583f3d1c46b1f5795e8afda4d4e9dcc33347c9355f3055c94e9bfcb1bb1cba",
+    ): "0f89a8f10a9496230683bb47636fc729a6b79ef7cb2e44e259b3559f70d901bb",
     (
         "api/crates/cmaeg/src/config/console.rs",
         "from_lookup",

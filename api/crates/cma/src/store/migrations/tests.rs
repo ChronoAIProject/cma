@@ -9,6 +9,7 @@ mod key_order;
 mod measured;
 mod opening;
 mod release_identity;
+mod runtime_switches_v2;
 mod segments;
 mod segments_runtime;
 mod source_keys;
