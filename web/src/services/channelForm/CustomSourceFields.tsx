@@ -4,6 +4,22 @@ import { object, optional, strings, text, type Fields } from './model';
 import { useValidationPath } from './ValidationPath';
 import { useHmacReferenceError } from './HmacCredentialsScope';
 
+const attachmentOriginError = 'Enter an HTTPS origin without a path, such as https://example.org.';
+
+function validateAttachmentOrigin(value: string): string | undefined {
+  try {
+    const { protocol, origin, hostname } = new URL(value);
+    // The Gateway matches the stored string against the serialized attachment origin.
+    if (protocol !== 'https:' || origin !== value || hostname.length > 253) {
+      return attachmentOriginError;
+    }
+    const validHost = hostname.startsWith('[') || /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/.test(hostname);
+    return validHost ? undefined : attachmentOriginError;
+  } catch {
+    return attachmentOriginError;
+  }
+}
+
 export function CustomSourceFields({
   value,
   onChange,
@@ -90,10 +106,12 @@ export function CustomSourceFields({
               }
             />
             <StringList
+              path="attachments/origins"
               label="Allowed HTTPS origins"
               value={strings(attachments.origins)}
               onChange={(origins) => set('attachments', { ...attachments, origins })}
               max={16}
+              itemValidationMessage={validateAttachmentOrigin}
             />
           </>
         ) : null}

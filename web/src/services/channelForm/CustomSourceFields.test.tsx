@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { CustomSourceFields } from './CustomSourceFields';
 import { defaultSource } from './model';
 
@@ -34,4 +34,46 @@ it('explains a missing slash and clears the error when the attachment path is co
   expect(path).toBeInvalid();
   expect(path).toHaveAttribute('aria-invalid', 'true');
   expect(path).not.toHaveAccessibleDescription(/Start the attachment list path/);
+});
+
+function renderOrigin(origin: string) {
+  render(
+    <CustomSourceFields
+      value={{
+        auth: { type: 'hmac' },
+        attachments: { pointer: '/attachments', origins: [origin] },
+      }}
+      onChange={vi.fn()}
+    />,
+  );
+  return screen.getByRole<HTMLInputElement>('textbox', { name: 'Allowed HTTPS origins 1' });
+}
+
+it.each(['https://example.org', 'https://example.org:8443', 'https://[2001:db8::1]'])(
+  'accepts the exact HTTPS origin %j',
+  (origin) => {
+    const field = renderOrigin(origin);
+    expect(field).toHaveValue(origin);
+    expect(field).toBeValid();
+  },
+);
+
+it.each([
+  '',
+  'http://example.org',
+  'https://example.org/files',
+  'https://example.org/',
+  'https://example.org?file=1',
+  'https://example.org#file',
+  'https://example.org:443',
+  'https://Example.org',
+  'https://*.example.org',
+  'https://files..example.org',
+  `https://${Array(4).fill('a'.repeat(63)).join('.')}`,
+])('rejects an invalid attachment origin %j', (origin) => {
+  const field = renderOrigin(origin);
+  expect(field.validity.customError).toBe(true);
+  expect(field).toHaveAccessibleDescription(
+    'Enter an HTTPS origin without a path, such as https://example.org.',
+  );
 });

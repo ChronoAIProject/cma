@@ -23,6 +23,36 @@ async function completeRequiredFields(page: Page) {
   await page.getByLabel('Provider agent key', { exact: true }).fill('local-provider-fixture');
 }
 
+test('LOCAL custom attachment origins validate the edited row before submission', async ({
+  page,
+  baseURL,
+}) => {
+  const writes = await setup(page, baseURL!);
+  await page.getByRole('button', { name: 'Producer 1 connection type' }).click();
+  await page.getByRole('option', { name: 'Custom event', exact: true }).click();
+  await page.getByLabel('Accept event attachments', { exact: true }).check();
+  const add = page.getByRole('button', { name: 'Add Allowed HTTPS origins', exact: true });
+  await add.click();
+  const first = page.getByLabel('Allowed HTTPS origins 1', { exact: true });
+  await first.fill('https://example.org');
+  await add.click();
+  const second = page.getByLabel('Allowed HTTPS origins 2', { exact: true });
+  const message = 'Enter an HTTPS origin without a path, such as https://example.org.';
+
+  for (const invalid of ['https://example.org/files', 'http://example.org']) {
+    await second.fill(invalid);
+    await second.press('Tab');
+    await expectFieldError(second, message);
+    await expectFieldErrorCleared(first);
+    await expect(first).toHaveValue('https://example.org');
+    await second.fill('https://files.example.org:8443');
+    await second.press('Tab');
+    await expectFieldErrorCleared(second);
+    await expect(second).toHaveValue('https://files.example.org:8443');
+  }
+  expect(writes).toHaveLength(0);
+});
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL channel identifier corrections at ${width}px in ${theme}`, async ({
