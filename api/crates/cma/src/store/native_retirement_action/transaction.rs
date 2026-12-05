@@ -4,7 +4,7 @@ use crate::sandbox::native_retire::{
 };
 use crate::store::outbox_debts::{
     decode_migrated_credential, verify_stored_identity, CredentialTarget, DebtPayload,
-    HomeReleaseTarget, Origin, PoolClaimCleanupPayload,
+    HomeReleaseTarget, Origin, PoolClaimCleanupPayload, POOL_CLAIM_ADOPTED_EVIDENCE,
 };
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
@@ -111,13 +111,25 @@ pub(super) fn child_error(error: impl std::fmt::Display) -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
 }
 
-pub(super) async fn pool_claim_cleanup_pending(
+pub(super) enum PriorPoolClaim {
+    Pending,
+    Settled,
+    Adopted(Box<AdoptedPoolClaim>),
+}
+
+pub(super) struct AdoptedPoolClaim {
+    pub(super) op_id: String,
+    pub(super) fence: u64,
+    pub(super) payload: PoolClaimCleanupPayload,
+}
+
+pub(super) async fn prior_pool_claim(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     row: &Document,
     retire: &Origin,
     fence: u64,
-) -> Result<bool, ApplyError> {
+) -> Result<PriorPoolClaim, ApplyError> {
     let invalid = || child_error("retirement predecessor pool claim cleanup is inconsistent");
     verify_stored_identity(row).map_err(child_error)?;
     let op_id = row.get_str("op_id").map_err(child_error)?;
@@ -150,10 +162,25 @@ pub(super) async fn pool_claim_cleanup_pending(
             .await
             .map_err(super::debt_writer_error)?
         {
-            return Ok(false);
+            return Ok(
+                if row
+                    .get_document("settlement")
+                    .ok()
+                    .and_then(|settlement| settlement.get_str("evidence_id").ok())
+                    == Some(POOL_CLAIM_ADOPTED_EVIDENCE)
+                {
+                    PriorPoolClaim::Adopted(Box::new(AdoptedPoolClaim {
+                        op_id: op_id.to_owned(),
+                        fence,
+                        payload,
+                    }))
+                } else {
+                    PriorPoolClaim::Settled
+                },
+            );
         }
     } else if !row.contains_key("settlement") {
-        return Ok(true);
+        return Ok(PriorPoolClaim::Pending);
     }
     Err(invalid())
 }
@@ -436,6 +463,7 @@ impl HistoricalObligations {
     pub(super) fn unpaid_homes(
         &self,
         sandbox: &Sandbox,
+        detached: Option<&SandboxHome>,
     ) -> Result<Vec<HomeReleaseTarget>, ApplyError> {
         let invalid = || child_error("original home obligations are not fully covered");
         let lifecycle = &sandbox.lifecycle;
@@ -454,8 +482,16 @@ impl HistoricalObligations {
                     .iter()
                     .map(|entry| entry.home.as_ref()),
             )
+            .chain(detached)
             .filter(|home| !home.released)
         {
+            if detached.is_some_and(|fallback| {
+                home.receipt.is_none()
+                    && home.native_pool.is_none()
+                    && home.request == fallback.request
+            }) {
+                continue;
+            }
             home.validate(&sandbox.id).map_err(child_error)?;
             native.extend(original_native_runtime_id(home));
             let prior_home = self.covers("legacy_home", home);

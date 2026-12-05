@@ -1,5 +1,5 @@
 //! Inventory captured in the same session as the retirement seal.
-use super::transaction::child_error as invalid;
+use super::transaction::{child_error as invalid, prior_pool_claim, PriorPoolClaim};
 use super::{debt_writer_error, MongoSandboxStore};
 use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
 use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
@@ -15,6 +15,7 @@ use mongodb::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod credential_authority;
+mod detached_home;
 mod mint;
 
 use crate::store::outbox_debts::{
@@ -193,6 +194,7 @@ pub(in crate::store) async fn retirement_inventory(
     let mut historical = super::transaction::HistoricalObligations::default();
     let mut prepared_predecessor = false;
     let mut pool_claim_cleanup_pending = false;
+    let mut adopted_pool_claim = None;
     // Only a debt from the original lease-less U4 release identifies the
     // exact historical inventory. Its key IDs carry no provider identity.
     let migrated_release = (parent.get_bool("owner_slot_released").ok() == Some(true)
@@ -241,9 +243,17 @@ pub(in crate::store) async fn retirement_inventory(
             ChannelUnbind => inventory.prior_channel.push(reference),
             HomeStorageRelease => inventory.prior_home.push(reference),
             CompensationDebtKind::PoolClaimCleanup => {
-                pool_claim_cleanup_pending |=
-                    super::transaction::pool_claim_cleanup_pending(store, tx, &row, retire, fence)
-                        .await?;
+                match prior_pool_claim(store, tx, &row, retire, fence).await? {
+                    PriorPoolClaim::Pending => pool_claim_cleanup_pending = true,
+                    PriorPoolClaim::Settled => {}
+                    PriorPoolClaim::Adopted(claim) => {
+                        if adopted_pool_claim.replace(claim).is_some() {
+                            return Err(invalid(
+                                "multiple adopted pool claims for the original Home",
+                            ));
+                        }
+                    }
+                }
                 continue;
             }
         }
@@ -367,7 +377,8 @@ pub(in crate::store) async fn retirement_inventory(
         .await
         .map_err(debt_writer_error)?;
     }
-    inventory.home = historical.unpaid_homes(&sandbox)?;
+    let detached = detached_home::unpublished(parent, &sandbox, adopted_pool_claim.as_deref())?;
+    inventory.home = historical.unpaid_homes(&sandbox, detached.as_ref())?;
     Ok(inventory)
 }
 
