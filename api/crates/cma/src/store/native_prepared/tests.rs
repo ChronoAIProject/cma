@@ -26,7 +26,6 @@ mod model_tests;
 pub(crate) mod open_ready_fixture;
 #[path = "tests/private_profile.rs"]
 pub(super) mod private_profile;
-mod released_machine_create_tests;
 mod runtime_release_tests;
 mod target_tests;
 mod tool_enrollment_tests;

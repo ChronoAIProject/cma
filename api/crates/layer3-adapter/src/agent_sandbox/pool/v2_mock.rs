@@ -1,8 +1,4 @@
-//! Fault-injectable in-memory double for `NativePoolControlV2` (`WarmPoolAdapter`).
-//!
-//! This double lets downstream tests in `cma` and `layer1-public`
-//! exercise delayed convergence, `404`/`409`/`412` retries, partial apply, ABA fence rejection,
-//! Watch disconnects, and 0-LIST invariants without a live cluster.
+//! In-memory Warm Pool adapter for fault, retry, and Watch tests.
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 

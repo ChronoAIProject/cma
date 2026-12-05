@@ -65,6 +65,7 @@ pub(super) struct Adapters {
     pub(super) model_funding: Option<Arc<AgentTurnFunding>>,
     pub(super) runtime_capacity: Arc<RuntimeCapacityAuthority>,
     pub(super) owner_controls: ControlRoutes,
+    pub(super) prepared: Arc<dyn SandboxAdapter>,
     pub(super) agent_sandbox_pools: Option<(
         Arc<layer3_adapter::agent_sandbox::AgentSandboxPools>,
         layer3_adapter::agent_sandbox::PoolReflectorHandle,
@@ -216,6 +217,7 @@ pub(super) async fn compose(
             model_funding: adapters.model_funding,
             runtime_capacity: adapters.runtime_capacity,
             owner_controls: adapters.owner_controls,
+            prepared: adapters.prepared,
             agent_sandbox_pools: adapters.agent_sandbox_pools,
         },
         verification,

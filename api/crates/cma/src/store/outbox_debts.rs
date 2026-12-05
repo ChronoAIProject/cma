@@ -485,9 +485,9 @@ pub(crate) use home_state::{
 };
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
-#[cfg(test)]
-pub(crate) use pool_claim_guard::PoolClaimSettlement;
-pub(crate) use pool_claim_guard::{PoolClaimCleanupPayload, POOL_CLAIM_ADOPTED_EVIDENCE};
+pub(crate) use pool_claim_guard::{
+    PoolClaimCleanupPayload, PoolClaimSettlement, POOL_CLAIM_ADOPTED_EVIDENCE,
+};
 pub(super) use stored_identity::verify_stored_identity;
 pub(super) use worker::decode_migrated_credential;
 mod credential_authority;

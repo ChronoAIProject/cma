@@ -57,6 +57,7 @@ pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(),
 }
 
 pub(in crate::store) struct TransactionStartError {
+    pub(in crate::store) phase: &'static str,
     pub(in crate::store) error: Error,
     pub(in crate::store) confirmed_fence_abort: bool,
 }
@@ -76,6 +77,7 @@ pub(in crate::store) async fn start_transaction_with_phase(
         .write_concern(WriteConcern::majority())
         .await
         .map_err(|error| TransactionStartError {
+            phase: "transaction_start",
             error,
             confirmed_fence_abort: false,
         })?;
@@ -111,6 +113,7 @@ pub(in crate::store) async fn start_transaction_with_phase(
             );
         }
         return Err(TransactionStartError {
+            phase: "snapshot_barrier",
             error,
             confirmed_fence_abort: false,
         });
@@ -134,6 +137,7 @@ pub(in crate::store) async fn start_transaction_with_phase(
                 false
             };
         return Err(TransactionStartError {
+            phase: "work_fence",
             error,
             confirmed_fence_abort,
         });

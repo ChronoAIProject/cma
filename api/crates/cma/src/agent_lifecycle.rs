@@ -89,7 +89,8 @@ use validation::{
 
 pub(crate) use profiles::canary_sandbox_content;
 #[cfg(test)]
-pub(crate) use profiles::{prepared_default_agent_profile, prepared_default_agent_profile_for};
+pub(crate) use profiles::prepared_default_agent_profile;
+pub(crate) use profiles::prepared_default_agent_profile_for;
 
 pub(crate) struct InlineAgentLifecycle {
     sandbox: Arc<SandboxService>,

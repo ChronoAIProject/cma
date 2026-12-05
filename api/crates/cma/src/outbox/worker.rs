@@ -335,9 +335,7 @@ async fn attempt_with_outcome(
                     .then(|| remaining(finished, started)),
             );
         }
-        Ok(DispatchOutcome::Finish(result)) => {
-            result.clamp_retry_due(finished.saturating_add(1))
-        }
+        Ok(DispatchOutcome::Finish(result)) => result.clamp_retry_due(finished.saturating_add(1)),
         Err(Failure::Retry(error)) => retry_at(finished, row.attempts, error),
         Err(Failure::Permanent(error)) => AttemptResult::DeadLetter { error },
         Err(Failure::CustodyLost) => return Ok(None),
