@@ -173,8 +173,8 @@ impl MongoSandboxStore {
         }) {
             return Ok(None);
         }
-        // A Sandbox reopen uses the replacement boot's generation for the
-        // conversation. An Agent Restart increments its own conversation generation.
+        // A Sandbox reopen advances the conversation to at least the replacement
+        // boot's generation (or higher if a prior Agent Restart already exceeded it).
         let sandbox_reopen = crate::sandbox::worker::belongs_to_sandbox_reopen(
             &sandbox,
             &attachment.rt_op_id,
@@ -185,7 +185,7 @@ impl MongoSandboxStore {
                 checkpoint.matches(&agent)
                     && checkpoint.runtime_generation == attachment.conversation_generation
                     && (!sandbox_reopen
-                        || checkpoint.runtime_generation == attachment.provision_generation)
+                        || checkpoint.runtime_generation >= attachment.provision_generation)
             })
             .and_then(|checkpoint| checkpoint.output)
         {

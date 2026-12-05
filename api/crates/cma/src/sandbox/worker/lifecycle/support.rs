@@ -87,25 +87,33 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
                 .find(|agent| agent.id == position.id)
                 .filter(|agent| position.matches(agent))
                 .ok_or(SandboxStoreError::Conflict)?;
+            let previous_generation = current
+                .conversation
+                .runtime_generation
+                .filter(|previous| *previous > 0)
+                .ok_or(SandboxStoreError::Conflict)?;
             if current.status != AgentStatus::Paused
                 || current.conversation.active_turn.is_some()
                 || current.conversation.turn_timeout.is_some()
-                || current
-                    .conversation
-                    .runtime_generation
-                    .is_none_or(|previous| previous >= generation)
             {
                 return Err(SandboxStoreError::Conflict);
             }
+            // Agent restarts advance conversation.runtime_generation independently of
+            // Sandbox provision_generation, so reopen must strictly advance past the
+            // prior conversation generation while staying at least at the new boot's generation.
+            let conversation_generation = previous_generation
+                .checked_add(1)
+                .ok_or(SandboxStoreError::Conflict)?
+                .max(generation);
 
             let mut next = current.clone();
             let mut logs = Vec::with_capacity(2);
             match outcome {
                 AgentReopenOutcome::Reopened(opened) => {
-                    next.conversation.runtime_generation = Some(generation);
+                    next.conversation.runtime_generation = Some(conversation_generation);
                     logs.push(AgentLogKind::ConversationOpened {
                         conversation_id: opened.conversation_id.0.to_string(),
-                        runtime_generation: generation,
+                        runtime_generation: conversation_generation,
                     });
                     next.transition(AgentStatus::Ready, at.to_owned(), None)
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;

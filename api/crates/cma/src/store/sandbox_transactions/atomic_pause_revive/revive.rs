@@ -431,7 +431,7 @@ pub(in crate::store) fn retained_revive_fields(
     let mut fields = retained_operation_fields(row, next, owner_epoch)?;
     fields.insert(
         "op_revive_predecessor_operation",
-        super::revive_predecessor(source)?,
+        super::revive_predecessor(row, source)?,
     );
     fields.insert(
         PAUSE_PROOF,
@@ -482,6 +482,18 @@ fn revive_attachment_fields(
             .find(|change| change.agent.id == id)
             .map(|change| &change.agent)
             .ok_or_else(conflict)?;
+        let (row, previous) = rows
+            .iter()
+            .zip(current)
+            .find(|(_, previous)| previous.id == id)
+            .ok_or_else(conflict)?;
+        let conversation_generation = previous
+            .conversation
+            .runtime_generation
+            .filter(|value| *value > 0)
+            .and_then(|value| value.checked_add(1))
+            .map(|value| value.max(generation))
+            .ok_or_else(conflict)?;
         if agent.status != layer2_core::sandbox::AgentStatus::Ready
             || agent.sandbox_id != sandbox.id
             || agent.owner != sandbox.owner
@@ -492,17 +504,18 @@ fn revive_attachment_fields(
             || proof.rt_op_id.is_empty()
             || agent.conversation.conversation_id.as_deref()
                 != Some(proof.conversation_id.0.as_ref())
-            || agent.conversation.runtime_generation != Some(generation)
+            || agent.conversation.runtime_generation != Some(conversation_generation)
         {
             return Err(conflict());
         }
-        let (row, previous) = rows
-            .iter()
-            .zip(current)
-            .find(|(_, previous)| previous.id == id)
-            .ok_or_else(conflict)?;
+        let conversation_generation_bson =
+            signed(conversation_generation, "attachment conversation generation")
+                .map_err(corrupt)?;
         let stream_id = crate::store::agent_conversation_store::checkpoint::reopened_stream(
-            row, previous, agent, generation,
+            row,
+            previous,
+            agent,
+            conversation_generation,
         )
         .map_err(ApplyError::Domain)?;
         let attachment = doc! {
@@ -513,7 +526,7 @@ fn revive_attachment_fields(
             "rt_op_id": proof.rt_op_id,
             "authority_fence": signed(proof.authority_fence, "attachment fence").map_err(corrupt)?,
             "conversation_id": proof.conversation_id.0.as_ref(),
-            "conversation_generation": generation_bson,
+            "conversation_generation": conversation_generation_bson,
             "stream_id": stream_id,
         };
         if fields.insert(id, attachment).is_some() {
