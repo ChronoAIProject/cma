@@ -186,24 +186,6 @@ impl MongoAgentLifecycleStore {
         Ok(claimed)
     }
 
-    pub(crate) async fn confirm_claim(&self, lease: &LifecycleLease) -> Result<(), StoreError> {
-        if self
-            .operations
-            .find_one(lease.filter())
-            .projection(doc! { "_id": 1 })
-            .await
-            .map_err(driver)?
-            .is_some()
-        {
-            Ok(())
-        } else {
-            Err(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            })
-        }
-    }
-
     fn member_rows(&self) -> Collection<Document> {
         self.canary_database()
             .collection(crate::store::agent_ownership::MEMBERS)

@@ -26,6 +26,7 @@ use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VER
 mod admission;
 pub(crate) mod canary_admission;
 pub(crate) mod canary_key;
+mod custody;
 mod startup;
 pub(crate) use canary_admission::CanaryProfiles;
 pub(super) use custody::seal_child_admission;

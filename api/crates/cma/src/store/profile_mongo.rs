@@ -25,6 +25,7 @@ const PROFILE_COLLECTIONS: &[&str] = &[
 #[derive(Clone)]
 pub struct MongoProfileStore {
     pub(super) client: Client,
+    pub(super) lifecycle_claim: Option<ProfileLifecycleClaim>,
     pub(super) startup_document_containment: bool,
     pub(super) held_default_profiles: std::sync::Arc<std::sync::RwLock<Vec<String>>>,
     pub(super) agent_profiles: Collection<Document>,
@@ -51,6 +52,7 @@ impl MongoProfileStore {
     pub(super) fn handles(database: &mongodb::Database) -> Self {
         Self {
             client: database.client().clone(),
+            lifecycle_claim: None,
             startup_document_containment: false,
             held_default_profiles: Default::default(),
             agent_profiles: majority_collection(database, AGENT_PROFILES),
@@ -60,5 +62,80 @@ impl MongoProfileStore {
             sandbox_profiles: majority_collection(database, SANDBOX_PROFILES),
             sandbox_revisions: majority_collection(database, SANDBOX_PROFILE_REVISIONS),
         }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct ProfileLifecycleClaim {
+    owner: layer2_core::SubjectId,
+    lease: super::LifecycleLease,
+    writes: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+impl ProfileLifecycleClaim {
+    pub(super) async fn seal(
+        &self,
+        database: &mongodb::Database,
+        owner: Option<&str>,
+        session: &mut mongodb::ClientSession,
+    ) -> mongodb::error::Result<()> {
+        if owner != Some(self.owner.as_str())
+            || !super::agent_lifecycle_operations::seal_child_admission(
+                database,
+                self.owner.as_str(),
+                &self.lease.id,
+                &self.lease.token,
+                session,
+            )
+            .await?
+        {
+            return Err(mongodb::error::Error::custom(
+                "profile write lost its Agent lifecycle claim",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl MongoProfileStore {
+    /// Bind the store used for this operation's immutable drafts and revisions.
+    pub(crate) fn for_lifecycle(
+        &self,
+        owner: &layer2_core::SubjectId,
+        lease: &super::LifecycleLease,
+    ) -> Self {
+        let mut scoped = self.clone();
+        scoped.lifecycle_claim = Some(ProfileLifecycleClaim {
+            owner: owner.clone(),
+            lease: lease.clone(),
+            writes: Default::default(),
+        });
+        scoped
+    }
+
+    pub(super) async fn serialize_lifecycle_profile_write(
+        &self,
+    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        match &self.lifecycle_claim {
+            // Agent and Workspace preparation can run in parallel, but their
+            // transactions both write the same lifecycle claim row.
+            Some(claim) => Some(claim.writes.lock().await),
+            None => None,
+        }
+    }
+
+    pub(super) async fn seal_profile_lifecycle(
+        &self,
+        owner: Option<&str>,
+        session: &mut mongodb::ClientSession,
+    ) -> Result<(), super::profiles::PublishError> {
+        if let Some(claim) = &self.lifecycle_claim {
+            let database = self.client.database(&self.agent_profiles.namespace().db);
+            claim
+                .seal(&database, owner, session)
+                .await
+                .map_err(super::profiles::PublishError::Driver)?;
+        }
+        Ok(())
     }
 }

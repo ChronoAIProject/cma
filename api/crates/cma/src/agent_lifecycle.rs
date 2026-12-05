@@ -54,6 +54,8 @@ mod existing_sandbox;
 #[path = "agent_lifecycle_progress.rs"]
 mod progress;
 pub(crate) use progress::TerminalReceipt;
+#[path = "agent_lifecycle_custody.rs"]
+mod custody;
 #[path = "agent_lifecycle_tasks.rs"]
 mod tasks;
 #[path = "agent_lifecycle_worker.rs"]
@@ -266,9 +268,9 @@ impl InlineAgentLifecycle {
             repository_access_pin,
         } = input;
         let profile_started = tokio::time::Instant::now();
-        self.confirm_profile_claim(&lease).await?;
+        let profiles = self.lifecycle_profiles(&caller.subject, &lease);
         let profile_result = profiles::create_profiles(
-            self.profiles.as_ref(),
+            profiles.as_ref(),
             caller,
             &request,
             runtime_image,
