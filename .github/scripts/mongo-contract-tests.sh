@@ -126,7 +126,15 @@ if [[ $# == 1 && "$1" == '--list' ]]; then
   nextest_contracts list --message-format json
   exit
 fi
-if [[ $# == 1 && "$1" == '--scale' ]]; then
+list_mode=false
+if [[ $# == 2 && "$1" == '--list' ]]; then
+  list_mode=true
+  shift
+fi
+if [[ "$list_mode" == true && "$1" == '--ordinary' ]]; then
+  selection='ordinary'
+  partition='listing'
+elif [[ $# == 1 && "$1" == '--scale' ]]; then
   selection='scale'
 elif [[ $# == 1 && "$1" == '--owner-allocation' ]]; then
   selection='owner-allocation'
@@ -169,6 +177,7 @@ elif [[ $# == 1 && "$1" == '--observation-budget' ]]; then
 elif [[ $# == 1 && "$1" == '--prepared-startup' ]]; then
   selection='prepared-startup'
 else
+  [[ "$list_mode" == false ]] || exit 2
   [[ $# == 1 && "$1" =~ ^count:([1-9][0-9]{0,5})/([1-9][0-9]{0,5})$ ]] || exit 2
   [[ ${BASH_REMATCH[1]} -le ${BASH_REMATCH[2]} ]] || exit 2
   selection='ordinary'
@@ -182,6 +191,12 @@ if [[ "$selection" == 'prepared-startup' ]]; then
   prepared_startup_filter=$(python3 "$script_directory/multi-am-features/startup_controls.py" --filter)
   nextest_contracts list --message-format json |
     python3 "$script_directory/multi-am-features/startup_controls.py" --check-listing
+fi
+
+if [[ "$list_mode" == true ]]; then
+  cd "$repo_root/api"
+  nextest_contracts list --message-format json
+  exit
 fi
 
 # This entry point always creates its own disposable replica set. It does not
