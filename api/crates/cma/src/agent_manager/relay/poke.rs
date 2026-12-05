@@ -9,7 +9,10 @@ use axum::{
 };
 use layer2_core::{
     agent_ownership::{Member, MembershipUpdate, OwnershipToken, PROTOCOL_VERSION},
-    sandbox_shard_id, AgentId, SandboxId, SHARD_BUCKET_COUNT,
+    operation_keys::pool_shard_id,
+    sandbox_shard_id,
+    warm_pool::WarmPoolLane,
+    AgentId, SandboxId, SHARD_BUCKET_COUNT,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -33,15 +36,33 @@ const MAX_CONCURRENT: usize = 8;
 const INBOUND_LIMIT: usize = 16;
 
 impl WorkKind {
-    const ALL: [Self; 4] = [Self::Sandbox, Self::Workspace, Self::Agent, Self::Outbox];
+    const ALL: [Self; 6] = [
+        Self::Sandbox,
+        Self::Workspace,
+        Self::Agent,
+        Self::Outbox,
+        Self::WarmPool,
+        Self::PreparedBuffer,
+    ];
 }
 
 #[derive(Clone)]
 pub(crate) struct WakeAfterCommit {
     routing: DispatchRouting,
     local: String,
-    lanes: [Arc<Notify>; 4],
+    lanes: [Arc<Notify>; 6],
     peer: Option<Arc<Peer>>,
+}
+
+fn expand_lanes([sandbox, workspace, agent, outbox]: [Arc<Notify>; 4]) -> [Arc<Notify>; 6] {
+    [
+        sandbox,
+        workspace,
+        agent,
+        outbox,
+        Arc::new(Notify::new()),
+        Arc::new(Notify::new()),
+    ]
 }
 
 struct Peer {
@@ -93,6 +114,14 @@ impl WakeAfterCommit {
         local: String,
         lanes: [Arc<Notify>; 4],
     ) -> Self {
+        Self::with_lanes(routing, local, expand_lanes(lanes))
+    }
+
+    pub(crate) fn with_lanes(
+        routing: DispatchRouting,
+        local: String,
+        lanes: [Arc<Notify>; 6],
+    ) -> Self {
         Self {
             routing,
             local,
@@ -101,8 +130,28 @@ impl WakeAfterCommit {
         }
     }
 
+    pub(crate) fn lane_notify(&self, kind: WorkKind) -> Arc<Notify> {
+        Arc::clone(&self.lanes[kind as usize])
+    }
+
     pub(crate) fn committed(&self, sandbox: &SandboxId, kind: WorkKind) {
         self.committed_bucket(sandbox_shard_id(sandbox.as_str()), kind);
+    }
+
+    pub(crate) fn warm_pool_committed(&self, pool_id: &str) {
+        self.committed_bucket(pool_shard_id(pool_id), WorkKind::WarmPool);
+    }
+
+    pub(crate) fn lane_committed(&self, lane: WarmPoolLane) {
+        self.committed_bucket(lane.shard_id(), WorkKind::WarmPool);
+    }
+
+    pub(crate) fn prepared_consumed(&self, lane: WarmPoolLane) {
+        self.committed_bucket(lane.shard_id(), WorkKind::PreparedBuffer);
+    }
+
+    pub(crate) fn outbox_committed(&self, sandbox_id: &str) {
+        self.committed_bucket(sandbox_shard_id(sandbox_id), WorkKind::Outbox);
     }
 
     pub(crate) fn in_flight(&self, sandbox: &SandboxId, kind: WorkKind) {
@@ -158,8 +207,16 @@ impl Relay {
         routing: DispatchRouting,
         lanes: [Arc<Notify>; 4],
     ) -> Result<WakeAfterCommit, String> {
+        self.install_wake_after_commit_with_lanes(routing, expand_lanes(lanes))
+    }
+
+    pub(crate) fn install_wake_after_commit_with_lanes(
+        self: &Arc<Self>,
+        routing: DispatchRouting,
+        lanes: [Arc<Notify>; 6],
+    ) -> Result<WakeAfterCommit, String> {
         let mut wake =
-            WakeAfterCommit::standalone(routing, self.coordinator.instance_id.clone(), lanes);
+            WakeAfterCommit::with_lanes(routing, self.coordinator.instance_id.clone(), lanes);
         wake.peer = Some(Arc::new(Peer {
             relay: Arc::downgrade(self),
             authentication: self.authentication.isolated(),

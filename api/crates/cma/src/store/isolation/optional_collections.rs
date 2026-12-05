@@ -22,6 +22,9 @@ pub(crate) const OPTIONAL_COLLECTIONS: &[&str] = &[
     super::super::released_runtimes::TRANSITIONS_COLLECTION,
     super::super::native_cold_pool_retirements::COLLECTION,
     super::super::creation_outcomes::COLLECTION,
+    cma_service_migrations::warm_pool_v2::LANE_RELEASES,
+    cma_service_migrations::warm_pool_v2::WARM_POOL_TARGETS_V2,
+    cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES,
     // Resource execution reads its activation record on ordinary share and
     // revocation paths; credentials issued before it still start.
     "resource_execution_effects_v1",

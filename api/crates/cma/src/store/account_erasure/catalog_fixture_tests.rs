@@ -21,6 +21,7 @@ fn fixtures(subject: &str, suffix: &str) -> Vec<(&'static str, Document)> {
         "sandbox_controls",
         "sandbox_events",
         "sandbox_sessions",
+        "pool_claim_leases",
         "workspaces",
         "worktrees",
     ] {

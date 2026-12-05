@@ -51,12 +51,14 @@ pub(super) const MAX_STREAMS: usize = 384;
 pub(super) const MAX_FRAME: usize = 128 * 1024;
 pub(super) const MAX_BUFFERED_BODY_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WorkKind {
     Sandbox = 0,
     Workspace = 1,
     Agent = 2,
     Outbox = 3,
+    WarmPool = 4,
+    PreparedBuffer = 5,
 }
 
 pub(crate) struct Relay {

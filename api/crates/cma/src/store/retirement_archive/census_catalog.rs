@@ -12,7 +12,7 @@ pub(super) enum Policy {
     Empty,
 }
 use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
-use cma_service_migrations::atomic_lifecycle as migration;
+use cma_service_migrations::{atomic_lifecycle as migration, warm_pool_v2};
 use mongodb::bson::{doc, Document};
 use std::sync::LazyLock;
 use Policy::*;
@@ -62,6 +62,9 @@ pub(super) const DEPLOYMENT_ONLY: &[&str] = &[
     crate::store::released_runtimes::COLLECTION,
     crate::store::released_runtimes::TRANSITIONS_COLLECTION,
     COLD_POOL_RETIREMENTS,
+    warm_pool_v2::LANE_RELEASES,
+    warm_pool_v2::WARM_POOL_TARGETS_V2,
+    warm_pool_v2::POOL_CLAIM_LEASES,
 ];
 
 // Detached custody, report projections, and declared operational recovery
@@ -94,6 +97,9 @@ pub(super) static OUTSIDE_MANIFEST: LazyLock<Vec<&'static str>> = LazyLock::new(
 pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("account_deletions", Independent),
     ("account_deletion_events", Independent),
+    (warm_pool_v2::LANE_RELEASES, Independent),
+    (warm_pool_v2::WARM_POOL_TARGETS_V2, Independent),
+    (warm_pool_v2::POOL_CLAIM_LEASES, Independent),
     ("model_budget_reservations", Budget),
     ("sandbox_metric_bindings", Sandbox(&["sandbox_id"])),
     ("sandbox_metric_rollups", Sandbox(&["sandbox_id"])),

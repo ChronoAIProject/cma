@@ -70,6 +70,9 @@ pub(crate) const ERASURE: &[Entry] = &[
     // The migration runner owns this operational ledger. Account erasure preserves its receipts.
     entry!(cma_service_migrations::atomic_lifecycle::LEDGER, Reference(ReferenceRule::Identities) => false),
     entry!(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS, Owner(&["owner_id"]) => true),
+    entry!(cma_service_migrations::warm_pool_v2::LANE_RELEASES, Global => true),
+    entry!(cma_service_migrations::warm_pool_v2::WARM_POOL_TARGETS_V2, Global => true),
+    entry!(cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES, Linked(Sandboxes, &["sandbox_id"]) => true),
     entry!("model_budget_reservations", Owner(&["record.owner"]) => false, OwnerKey(SubjectPrefix("owner:")) => true, LinkedKey(Agents, "request-turn:") => true),
     entry!("sandbox_metric_bindings", Linked(Sandboxes, &["sandbox_id"]) => true),
     entry!("sandbox_metric_rollups", Linked(Sandboxes, &["sandbox_id"]) => true),
