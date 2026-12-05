@@ -35,8 +35,8 @@ pub use pod_policy::NativeFsGroupChangePolicy;
 mod reconciliation;
 mod recovery;
 mod runtime;
-mod sandbox_census;
 pub(crate) mod runtime_upgrade;
+mod sandbox_census;
 mod v2_claim;
 mod v2_cleanup;
 mod v2_control;
@@ -70,7 +70,7 @@ pub use static_netpol::{
 };
 pub use v2_claim::{AbortedClaimAbsence, DetachedHomeAuthority, V2ClaimFence, V2ClaimRequest};
 pub use v2_control::{
-    NativePoolControlV2, PoolFenceMetadata, PoolReconcileSpec, PoolRemovalStatus, WarmPoolAdapter,
+    NativePoolControlV2, PoolFenceMetadata, PoolReconcileSpec, PoolRemovalStatus,
 };
 pub use v2_mock::{MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault};
 pub use v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};

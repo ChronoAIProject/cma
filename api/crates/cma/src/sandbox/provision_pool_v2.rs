@@ -19,7 +19,7 @@ use crate::{
     sandbox::worker::fenced_timeout::OperationContext,
     store::warm_pools_v2::{
         adapter_contract::{
-            CachedPoolView, DetachedHomeAuthority, NativePoolControlV2Port, V2ClaimFence,
+            CachedPoolView, ClaimAuthority, DetachedHomeAuthority, NativePoolControlV2Port,
             V2ClaimRequest,
         },
         EnsureColdTargetInput, Op1BClaimGuardInput, WarmPoolV2Store, WarmPoolV2StoreError,
@@ -205,16 +205,18 @@ pub(crate) async fn select_and_adopt_v2(
         failpoints::after_txn1(&*deps.store, &guard_input, &selectors, holder).await;
 
         let claim_req = V2ClaimRequest {
-            claim_name: receipt.claim_name.clone(),
             sandbox_id: req.ctx.sandbox_id.as_str().to_owned(),
             pool_id: receipt.pool_id.clone(),
             template_name: selected.template_name.clone(),
-            fence: V2ClaimFence {
+            authority: ClaimAuthority {
                 pool_id: receipt.pool_id.clone(),
-                op_id: receipt.op_id.clone(),
-                op_fence: receipt.op_fence,
-                claim_key: receipt.claim_key.clone(),
                 sandbox_id: req.ctx.sandbox_id.as_str().to_owned(),
+                fence: layer3_adapter::agent_sandbox::V2ClaimFence {
+                    op_id: receipt.op_id.clone(),
+                    op_fence: receipt.op_fence,
+                    claim_key: receipt.claim_key.clone(),
+                    claim_name: receipt.claim_name.clone(),
+                },
             },
             home_volume_request: req.home_volume_request.clone(),
             runtime_generation: req.ctx.runtime_generation,

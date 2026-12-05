@@ -26,7 +26,7 @@ use crate::{
     },
     store::warm_pools_v2::{
         adapter_contract::{
-            DetachedHomeAuthority, NativePoolControlV2Port, V2ClaimFence, V2ClaimRequest,
+            ClaimAuthority, DetachedHomeAuthority, NativePoolControlV2Port, V2ClaimRequest,
         },
         PreparedRefillGuardInput, WarmPoolV2Store,
     },
@@ -342,16 +342,18 @@ impl NativePreparedWorkerV2 {
         };
         home_request.validate().map_err(|error| error.to_string())?;
         let claim_req = V2ClaimRequest {
-            claim_name: receipt.claim_name.clone(),
             sandbox_id: sandbox_id.as_str().to_owned(),
             pool_id: receipt.pool_id.clone(),
             template_name: template_name.to_owned(),
-            fence: V2ClaimFence {
+            authority: ClaimAuthority {
                 pool_id: receipt.pool_id.clone(),
-                op_id: receipt.op_id.clone(),
-                op_fence: receipt.op_fence,
-                claim_key: receipt.claim_key.clone(),
                 sandbox_id: sandbox_id.as_str().to_owned(),
+                fence: layer3_adapter::agent_sandbox::V2ClaimFence {
+                    op_id: receipt.op_id.clone(),
+                    op_fence: receipt.op_fence,
+                    claim_key: receipt.claim_key.clone(),
+                    claim_name: receipt.claim_name.clone(),
+                },
             },
             home_volume_request: home_request,
             runtime_generation: 1,

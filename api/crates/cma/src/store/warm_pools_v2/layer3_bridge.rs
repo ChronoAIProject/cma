@@ -16,8 +16,7 @@ use layer3_adapter::{
     agent_sandbox::{
         AbortedClaimAbsence as L3AbortedClaimAbsence, CachedPoolView as L3CachedPoolView,
         DetachedHomeAuthority as L3DetachedHomeAuthority, NativePoolBinding,
-        NativePoolClaimRequest, NativePoolControlV2, V2ClaimFence as L3V2ClaimFence,
-        V2ClaimRequest as L3V2ClaimRequest,
+        NativePoolClaimRequest, NativePoolControlV2, V2ClaimRequest as L3V2ClaimRequest,
     },
     AdapterError,
 };
@@ -81,15 +80,15 @@ impl Layer3WarmPoolBridge {
     }
 
     fn resolve_binding(&self, pool_id: &str) -> layer3_adapter::Result<NativePoolBinding> {
-        if let Some(view) = self.inner.get_cached_pool(pool_id) {
-            return Ok(view.status.binding);
-        }
-        if let Some(binding) = self.inner.select_cached(pool_id) {
-            return Ok(binding);
-        }
-        Err(AdapterError::Unavailable(format!(
-            "warm pool `{pool_id}` binding not present in reflector cache"
-        )))
+        self.inner
+            .get_cached_pool(pool_id)
+            .filter(|view| !view.deleting)
+            .map(|view| view.status.binding)
+            .ok_or_else(|| {
+                AdapterError::Unavailable(format!(
+                    "warm pool `{pool_id}` binding not present in reflector cache"
+                ))
+            })
     }
 
     fn project_cached_view(
@@ -171,7 +170,10 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
         &self,
         req: &V2ClaimRequest,
     ) -> layer3_adapter::Result<DetachedHomeAuthority> {
-        if req.fence.pool_id != req.pool_id || req.fence.sandbox_id != req.sandbox_id {
+        if req.authority.pool_id != req.pool_id
+            || req.authority.sandbox_id != req.sandbox_id
+            || req.home_volume_request.sandbox_id != req.sandbox_id
+        {
             return Err(AdapterError::Rejected(
                 "warm pool claim fence metadata does not match request identity".into(),
             ));
@@ -182,19 +184,15 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
                 "warm pool claim template does not match cached pool binding".into(),
             ));
         }
-        let k8s_claim_name = normalize_k8s_claim_name(&req.claim_name);
+        let mut fence = req.authority.fence.clone();
+        fence.claim_name = normalize_k8s_claim_name(&fence.claim_name);
         let l3_req = L3V2ClaimRequest {
             claim: NativePoolClaimRequest {
                 pool: binding,
                 home: req.home_volume_request.clone(),
                 runtime_generation: req.runtime_generation,
             },
-            fence: L3V2ClaimFence {
-                op_id: req.fence.op_id.clone(),
-                op_fence: req.fence.op_fence,
-                claim_key: req.fence.claim_key.clone(),
-                claim_name: k8s_claim_name,
-            },
+            fence,
             bind_timeout: self.bind_timeout,
         };
         let authority = self.inner.claim_and_adopt_once(&l3_req).await?;

@@ -37,7 +37,7 @@ use crate::{
     store::native_prepared::{PreparedCommit, PreparedConsumption, PreparedConsumptionSink},
     store::warm_pools_v2::{
         adapter_contract::{
-            AbortedClaimAbsence, NativePoolControlV2Port, V2ClaimFence, V2ClaimRequest,
+            AbortedClaimAbsence, ClaimAuthority, NativePoolControlV2Port, V2ClaimRequest,
         },
         layer3_bridge::{normalize_k8s_claim_name, Layer3WarmPoolBridge},
     },
@@ -244,29 +244,46 @@ async fn layer3_warm_pool_bridge_normalizes_claim_name_and_enforces_claim_key_on
     let full_claim_name = normalize_k8s_claim_name(&bare_claim_name);
     assert!(full_claim_name.starts_with("cma-claim-"));
 
-    let authority = wp2_port
-        .claim_and_adopt_once(&V2ClaimRequest {
-            claim_name: bare_claim_name.clone(),
-            sandbox_id: "sbx-bridge-1".into(),
+    let mut request = V2ClaimRequest {
+        sandbox_id: "sbx-bridge-1".into(),
+        pool_id: cfg.config_sha256.clone(),
+        template_name: binding.template_name.clone(),
+        authority: ClaimAuthority {
             pool_id: cfg.config_sha256.clone(),
-            template_name: binding.template_name.clone(),
-            fence: V2ClaimFence {
-                pool_id: cfg.config_sha256.clone(),
+            sandbox_id: "sbx-bridge-1".into(),
+            fence: layer3_adapter::agent_sandbox::V2ClaimFence {
                 op_id: "op-claim-1".into(),
                 op_fence: 1,
                 claim_key: claim_key.clone(),
-                sandbox_id: "sbx-bridge-1".into(),
+                claim_name: bare_claim_name.clone(),
             },
-            home_volume_request: HomeVolumeRequest {
-                volume_id: "home-bridge-1".into(),
-                sandbox_id: "sbx-bridge-1".into(),
-                policy: pool_spec.home.clone(),
-                scope: None,
-            },
-            runtime_generation: 1,
-        })
-        .await
-        .unwrap();
+        },
+        home_volume_request: HomeVolumeRequest {
+            volume_id: "home-bridge-1".into(),
+            sandbox_id: "sbx-bridge-1".into(),
+            policy: pool_spec.home.clone(),
+            scope: None,
+        },
+        runtime_generation: 1,
+    };
+    let mut wrong_pool = request.clone();
+    wrong_pool.authority.pool_id = "other-pool".into();
+    let mut wrong_sandbox = request.clone();
+    wrong_sandbox.authority.sandbox_id = "other-sandbox".into();
+    let mut wrong_home = request.clone();
+    wrong_home.home_volume_request.sandbox_id = "other-home-sandbox".into();
+    for wrong in [wrong_pool, wrong_sandbox, wrong_home] {
+        assert!(matches!(
+            wp2_port.claim_and_adopt_once(&wrong).await,
+            Err(AdapterError::Rejected(_))
+        ));
+    }
+    assert!(mock.claim_calls().is_empty());
+
+    let authority = wp2_port.claim_and_adopt_once(&request).await.unwrap();
+    request.authority.fence.claim_name = full_claim_name.clone();
+    let replay = wp2_port.claim_and_adopt_once(&request).await.unwrap();
+    assert_eq!(replay, authority);
     assert_eq!(authority.claim_name, full_claim_name);
     assert_eq!(authority.pool_id, cfg.config_sha256);
 
@@ -291,7 +308,8 @@ async fn layer3_warm_pool_bridge_normalizes_claim_name_and_enforces_claim_key_on
             .delete_aborted_claim_and_confirm_absent(&bare_claim_name, &claim_key, None)
             .await
             .unwrap(),
-        AbortedClaimAbsence::ConfirmedAbsent { .. }
+        AbortedClaimAbsence::ConfirmedAbsent { evidence_id }
+            if evidence_id == format!("k8s-claim-absent:{full_claim_name}")
     ));
     assert_eq!(mock.list_calls(), 0);
 }

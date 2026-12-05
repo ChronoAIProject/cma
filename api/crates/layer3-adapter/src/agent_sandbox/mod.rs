@@ -70,7 +70,7 @@ pub use pool::{
     MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault, NativePoolControlV2,
     PoolFenceMetadata, PoolProjection, PoolReconcileSpec, PoolReflectorCache, PoolReflectorHandle,
     PoolRemovalStatus, ReflectorHealth, StaticNetworkPolicyReceipt, V2ClaimFence, V2ClaimRequest,
-    WarmPoolAdapter, STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
+    STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
 };
 pub use pool::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolSpec,

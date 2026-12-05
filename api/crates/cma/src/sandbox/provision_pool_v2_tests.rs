@@ -333,7 +333,7 @@ impl NativePoolControlV2Port for FakeAdapter {
             storage_generation: "uid-pvc".into(),
         };
         Ok(DetachedHomeAuthority {
-            claim_name: req.claim_name.clone(),
+            claim_name: req.authority.fence.claim_name.clone(),
             claim_uid: "uid-claim".into(),
             sandbox_name: format!("asbx-{}", req.sandbox_id),
             sandbox_uid: "uid-asbx".into(),

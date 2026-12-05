@@ -5,28 +5,27 @@
 //! the Kubernetes operations implemented by `AgentSandboxPools`.
 
 use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode};
-use layer3_adapter::{HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest};
+use layer3_adapter::{
+    agent_sandbox::V2ClaimFence, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-/// Fencing metadata persisted on a warm pool claim request for K8s admission.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct V2ClaimFence {
+/// Provider fence bound to the identities of the durable claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClaimAuthority {
     pub pool_id: String,
-    pub op_id: String,
-    pub op_fence: u64,
-    pub claim_key: String,
     pub sandbox_id: String,
+    pub fence: V2ClaimFence,
 }
 
 /// Request to execute a single claim-and-adopt round trip against a v2 pool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct V2ClaimRequest {
-    pub claim_name: String,
     pub sandbox_id: String,
     pub pool_id: String,
     pub template_name: String,
-    pub fence: V2ClaimFence,
+    pub authority: ClaimAuthority,
     pub home_volume_request: HomeVolumeRequest,
     pub runtime_generation: u64,
 }

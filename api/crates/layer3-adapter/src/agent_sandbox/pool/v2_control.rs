@@ -1,4 +1,4 @@
-//! Warm Pool v2 Layer-3 control trait (`NativePoolControlV2` / `WarmPoolAdapter`).
+//! Warm Pool v2 Layer-3 control trait.
 //!
 //! The store and controllers use this Layer 3 port for the following provider operations.
 //! - 0-HTTP Watch-backed reads via `PoolReflectorCache`.
@@ -105,9 +105,6 @@ pub trait NativePoolControlV2: Send + Sync {
         expected_template_uid: Option<&str>,
     ) -> Result<PoolRemovalStatus>;
 }
-
-/// Short name for the pool controller's provider port.
-pub use NativePoolControlV2 as WarmPoolAdapter;
 
 #[async_trait::async_trait]
 impl NativePoolControlV2 for AgentSandboxPools {
