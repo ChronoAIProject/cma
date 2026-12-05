@@ -225,6 +225,13 @@ pub(crate) async fn select_and_adopt_v2(
         let authority = match deps.adapter.claim_and_adopt_once(&claim_req).await {
             Ok(authority) => authority,
             Err(error) => {
+                tracing::warn!(
+                    sandbox_id = req.ctx.sandbox_id.as_str(),
+                    pool_id = %receipt.pool_id,
+                    op_fence = receipt.op_fence,
+                    %error,
+                    "warm pool claim and adoption failed"
+                );
                 activate_abort_cleanup(deps, &receipt.debt_key, req.ctx.sandbox_id.as_str(), None)
                     .await;
                 record_select_outcome("adopt_aborted");
@@ -248,7 +255,19 @@ pub(crate) async fn select_and_adopt_v2(
             &authority,
             now_ms(),
         );
-        match timed_txn("commit_adopt", commit).await {
+        let committed = timed_txn("commit_adopt", commit)
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(
+                    sandbox_id = req.ctx.sandbox_id.as_str(),
+                    pool_id = %receipt.pool_id,
+                    op_fence = receipt.op_fence,
+                    claim_uid = %authority.claim_uid,
+                    %error,
+                    "warm pool adoption and detach transaction failed"
+                );
+            });
+        match committed {
             Ok(decremented_pool_id) => {
                 commit_events::adoption_detach_committed(
                     req,

@@ -396,10 +396,12 @@ impl NativePreparedWorkerV2 {
 
         let authority = match self.adapter.claim_and_adopt_once(&claim_req).await {
             Ok(authority) => authority,
-            Err(_) => {
+            Err(error) => {
                 tracing::warn!(
                     sandbox_id = sandbox_id.as_str(),
                     pool_id = %receipt.pool_id,
+                    op_fence = receipt.op_fence,
+                    %error,
                     "prepared buffer v2 claim/adopt aborted; activating PoolClaimCleanup"
                 );
                 self.activate_cleanup(&receipt, &sandbox_id, None, now_ms)

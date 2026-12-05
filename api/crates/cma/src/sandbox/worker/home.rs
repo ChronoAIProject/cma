@@ -14,6 +14,7 @@ use super::native_create::{provider_failure, retry};
 use super::support::funding_failure;
 use super::{require_sandbox_provider_placement, SandboxWorker};
 use crate::sandbox::home_native::INITIAL_CREATE_ASSIGNMENT;
+use crate::sandbox::provision_pool_v2::ProvisionPoolV2Error;
 use crate::store::MongoSandboxStore;
 
 impl SandboxWorker {
@@ -97,7 +98,7 @@ impl SandboxWorker {
         if parent.lifecycle.home.is_none() {
             let policy = self.config.home_policy.clone().ok_or(PhaseBError::Fatal)?;
             let key = ctx.keys().supervisor_operation_key("home-allocation");
-            let home = layer2_core::sandbox::SandboxHome {
+            let mut home = layer2_core::sandbox::SandboxHome {
                 request: layer3_adapter::HomeVolumeRequest {
                     volume_id: format!("home_{key}"),
                     sandbox_id: parent.id.to_string(),
@@ -144,13 +145,19 @@ impl SandboxWorker {
                 } else {
                     layer2_core::warm_pool::WarmPoolLane::Agent
                 };
+                require_sandbox_provider_placement(ctx)?;
+                home.request = adapter
+                    .reserve_home_request(&request, &home.request)
+                    .await
+                    .map_err(|error| provider_failure(ctx, error))?;
+                home.validate(&parent.id).map_err(|_| PhaseBError::Fatal)?;
                 let v2_req = crate::sandbox::provision_pool_v2::ProvisionPoolV2Request {
                     ctx: ctx.clone(),
                     owner_id: parent.owner.clone(),
                     lane,
                     image,
                     isolation_profile_sha256: v2.default_isolation_profile_sha256.clone(),
-                    home_volume_request: home.request.clone(),
+                    home_volume_request: home.request,
                     custom_pool_id: None,
                     #[cfg(feature = "qualification-hooks")]
                     sandbox_name: parent.name.clone(),
@@ -158,15 +165,18 @@ impl SandboxWorker {
                 require_sandbox_provider_placement(ctx)?;
                 let outcome = crate::sandbox::provision_pool_v2::select_and_adopt_v2(v2, &v2_req)
                     .await
-                    .map_err(|error| match error {
-                        crate::sandbox::provision_pool_v2::ProvisionPoolV2Error::CustodyLost => {
-                            PhaseBError::CustodyLost
-                        }
-                        crate::sandbox::provision_pool_v2::ProvisionPoolV2Error::Retryable(_) => {
-                            retry(ctx)
-                        }
-                        crate::sandbox::provision_pool_v2::ProvisionPoolV2Error::Fatal(_) => {
-                            PhaseBError::Fatal
+                    .map_err(|error| {
+                        tracing::warn!(
+                            sandbox_id = parent.id.as_str(),
+                            op_id = %ctx.lease.op_id,
+                            op_fence = ctx.lease.op_fence,
+                            %error,
+                            "warm pool Sandbox Create could not allocate Home"
+                        );
+                        match error {
+                            ProvisionPoolV2Error::CustodyLost => PhaseBError::CustodyLost,
+                            ProvisionPoolV2Error::Retryable(_) => retry(ctx),
+                            ProvisionPoolV2Error::Fatal(_) => PhaseBError::Fatal,
                         }
                     })?;
                 tracing::debug!(
