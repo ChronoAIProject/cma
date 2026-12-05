@@ -193,19 +193,6 @@ pub(crate) fn lifecycle_refusal(
     }
 }
 
-fn legacy(
-    outcome: Result<AdminPoolWriteOutcome, AdminWriteError>,
-) -> Result<WarmPoolView, WarmPoolError> {
-    outcome
-        .map(|outcome| outcome.pool)
-        .map_err(|error| match error {
-            AdminWriteError::Pool(error) => error,
-            AdminWriteError::IdempotencyKeyReused | AdminWriteError::Gone => {
-                WarmPoolError::Conflict
-            }
-        })
-}
-
 #[async_trait]
 impl WarmPoolAdministration for WarmPoolV2Administration {
     async fn list(&self, caller: &Caller) -> Result<WarmPoolList, WarmPoolError> {
@@ -250,33 +237,6 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
             machine_capacity_pool_id,
             runtime_versions: Vec::new(),
         })
-    }
-
-    async fn configure(
-        &self,
-        caller: &Caller,
-        key: &str,
-        body: ConfigureWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
-        legacy(self.configure_outcome(caller, key, body).await)
-    }
-
-    async fn resize(
-        &self,
-        caller: &Caller,
-        id: &str,
-        body: ResizeWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
-        legacy(self.resize_outcome(caller, None, id, body).await)
-    }
-
-    async fn reconcile(
-        &self,
-        caller: &Caller,
-        id: &str,
-        body: ReconcileWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
-        legacy(self.reconcile_outcome(caller, None, id, body).await)
     }
 
     async fn configure_outcome(

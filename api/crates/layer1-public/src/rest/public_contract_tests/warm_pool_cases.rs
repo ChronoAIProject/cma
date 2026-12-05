@@ -94,43 +94,48 @@ impl WarmPoolAdministration for Pools {
         })
     }
 
-    async fn configure(
+    async fn configure_outcome(
         &self,
         _: &Caller,
         _: &str,
         body: ConfigureWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
-        self.result(WarmPoolView {
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
+        self.result(AdminPoolWriteOutcome::accepted(WarmPoolView {
             cpu_millis: body.cpu_millis,
             memory_mib: body.memory_mib,
             target_replicas: body.target_replicas,
             ..view()
-        })
+        }))
+        .map_err(Into::into)
     }
 
-    async fn resize(
+    async fn resize_outcome(
         &self,
         _: &Caller,
+        _: Option<&str>,
         _: &str,
         body: ResizeWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
-        self.result(WarmPoolView {
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
+        self.result(AdminPoolWriteOutcome::accepted(WarmPoolView {
             revision: body.expected_revision + 1,
             target_replicas: body.target_replicas,
             ..view()
-        })
+        }))
+        .map_err(Into::into)
     }
 
-    async fn reconcile(
+    async fn reconcile_outcome(
         &self,
         _: &Caller,
+        _: Option<&str>,
         _: &str,
         body: ReconcileWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
-        self.result(WarmPoolView {
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
+        self.result(AdminPoolWriteOutcome::accepted(WarmPoolView {
             revision: body.expected_revision,
             ..view()
-        })
+        }))
+        .map_err(Into::into)
     }
 }
 

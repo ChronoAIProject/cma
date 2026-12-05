@@ -209,39 +209,13 @@ impl From<WarmPoolError> for CollectionProblem {
 #[async_trait]
 pub trait WarmPoolAdministration: Send + Sync {
     async fn list(&self, caller: &Caller) -> Result<WarmPoolList, WarmPoolError>;
-    async fn configure(
-        &self,
-        caller: &Caller,
-        key: &str,
-        body: ConfigureWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError>;
-    async fn resize(
-        &self,
-        caller: &Caller,
-        id: &str,
-        body: ResizeWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError>;
-    async fn reconcile(
-        &self,
-        caller: &Caller,
-        id: &str,
-        body: ReconcileWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
-        let _ = (caller, id, body);
-        Err(WarmPoolError::Unavailable)
-    }
-
-    /// Answer a create with its replay state. A service without an
-    /// idempotency ledger accepts every write.
+    /// Answer a create with its replay state.
     async fn configure_outcome(
         &self,
         caller: &Caller,
         key: &str,
         body: ConfigureWarmPoolBody,
-    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
-        let pool = self.configure(caller, key, body).await?;
-        Ok(AdminPoolWriteOutcome::accepted(pool))
-    }
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError>;
 
     /// Answer a resize, optionally keyed, with its replay state.
     async fn resize_outcome(
@@ -250,11 +224,7 @@ pub trait WarmPoolAdministration: Send + Sync {
         key: Option<&str>,
         id: &str,
         body: ResizeWarmPoolBody,
-    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
-        let _ = key;
-        let pool = self.resize(caller, id, body).await?;
-        Ok(AdminPoolWriteOutcome::accepted(pool))
-    }
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError>;
 
     /// Answer a reconcile request, optionally keyed, with its replay state.
     async fn reconcile_outcome(
@@ -263,11 +233,7 @@ pub trait WarmPoolAdministration: Send + Sync {
         key: Option<&str>,
         id: &str,
         body: ReconcileWarmPoolBody,
-    ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
-        let _ = key;
-        let pool = self.reconcile(caller, id, body).await?;
-        Ok(AdminPoolWriteOutcome::accepted(pool))
-    }
+    ) -> Result<AdminPoolWriteOutcome, AdminWriteError>;
 }
 
 /// An optional `Idempotency-Key`; present but malformed is invalid.

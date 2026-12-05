@@ -28,9 +28,13 @@ fn view() -> WarmPoolView {
     }
 }
 
-fn answer(key: Option<&str>) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
+fn answer(
+    key: Option<&str>,
+    matches_settled: bool,
+) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
     match key {
-        Some("settled") => Ok(AdminPoolWriteOutcome::settled(view())),
+        Some("settled") if matches_settled => Ok(AdminPoolWriteOutcome::settled(view())),
+        Some("settled") => Err(AdminWriteError::IdempotencyKeyReused),
         Some("reused") => Err(AdminWriteError::IdempotencyKeyReused),
         Some("retired") => Err(AdminWriteError::Gone),
         Some("draining") => Err(AdminWriteError::Pool(WarmPoolError::Conflict)),
@@ -43,47 +47,37 @@ impl WarmPoolAdministration for Ledger {
     async fn list(&self, _: &Caller) -> Result<WarmPoolList, WarmPoolError> {
         Err(WarmPoolError::Unavailable)
     }
-    async fn configure(
-        &self,
-        _: &Caller,
-        _: &str,
-        _: ConfigureWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
-        Err(WarmPoolError::Unavailable)
-    }
-    async fn resize(
-        &self,
-        _: &Caller,
-        _: &str,
-        _: ResizeWarmPoolBody,
-    ) -> Result<WarmPoolView, WarmPoolError> {
-        Err(WarmPoolError::Unavailable)
-    }
     async fn configure_outcome(
         &self,
         _: &Caller,
         key: &str,
-        _: ConfigureWarmPoolBody,
+        body: ConfigureWarmPoolBody,
     ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
-        answer(Some(key))
+        answer(
+            Some(key),
+            body.target_replicas == 1 && body.cpu_millis == 1000 && body.memory_mib == 1024,
+        )
     }
     async fn resize_outcome(
         &self,
         _: &Caller,
         key: Option<&str>,
         _: &str,
-        _: ResizeWarmPoolBody,
+        body: ResizeWarmPoolBody,
     ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
-        answer(key)
+        answer(
+            key,
+            body.expected_revision == 2 && body.target_replicas == 1,
+        )
     }
     async fn reconcile_outcome(
         &self,
         _: &Caller,
         key: Option<&str>,
         _: &str,
-        _: ReconcileWarmPoolBody,
+        body: ReconcileWarmPoolBody,
     ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
-        answer(key)
+        answer(key, body.expected_revision == 2)
     }
 }
 
@@ -113,6 +107,7 @@ async fn keyed_warm_pool_writes_answer_200_202_409_410_and_422_by_ledger_state()
     for (method, path, body) in writes() {
         for (key, status, code) in [
             ("fresh", StatusCode::ACCEPTED, None),
+            ("executing", StatusCode::ACCEPTED, None),
             ("settled", StatusCode::OK, None),
             (
                 "reused",
@@ -137,6 +132,41 @@ async fn keyed_warm_pool_writes_answer_200_202_409_410_and_422_by_ledger_state()
             match code {
                 Some(code) => assert_eq!(document["code"], code, "{method} {path} {key}"),
                 None => assert_eq!(document["id"], "wp_v2", "{method} {path} {key}"),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn warm_pool_apis_replay_the_same_key_only_for_the_same_payload() {
+    let fixture = fixture_with_pools(false, Some(Arc::new(Ledger)));
+    for (method, path, body) in writes() {
+        let mut changed = body.clone();
+        if changed.get("target_replicas").is_some() {
+            changed["target_replicas"] = json!(2);
+        } else {
+            changed["expected_revision"] = json!(3);
+        }
+        for (payload, expected_status) in [
+            (body, StatusCode::OK),
+            (changed, StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let mut replay = request(
+                method.clone(),
+                path,
+                Some(payload),
+                [Capability::ConfigurePlatform],
+            );
+            replay
+                .headers_mut()
+                .insert("Idempotency-Key", "settled".parse().unwrap());
+            let response = fixture.app.clone().oneshot(replay).await.unwrap();
+            assert_eq!(response.status(), expected_status, "{method} {path}");
+            let document = response_json(response).await;
+            if expected_status == StatusCode::OK {
+                assert_eq!(document, serde_json::to_value(view()).unwrap());
+            } else {
+                assert_eq!(document["code"], "idempotency_key_reused");
             }
         }
     }
