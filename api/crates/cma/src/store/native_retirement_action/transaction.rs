@@ -381,6 +381,11 @@ impl HistoricalObligations {
                 }
                 self.credential.extend(mint);
             }
+            CompensationDebtKind::PoolClaimCleanup => {
+                return Err(child_error(
+                    "pool claim cleanup debt requires warm pool v2 retirement support",
+                ));
+            }
         }
         Ok(())
     }

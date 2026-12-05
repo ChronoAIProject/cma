@@ -117,6 +117,9 @@ pub(super) fn decode_payload(
             CompensationDebtKind::HomeStorageRelease => {
                 PendingIntent::HomeStorageRelease(Box::new(decode(payload)?))
             }
+            CompensationDebtKind::PoolClaimCleanup => {
+                return Err(WriterError::Invalid("unsupported pool claim cleanup debt"));
+            }
         };
         return Ok(match intent.validated(origin)? {
             PendingIntent::CredentialRevoke(targets) => DebtPayload::Credentials(targets),
@@ -178,6 +181,9 @@ pub(super) fn decode_payload(
             Ok(DebtPayload::MigratedHome(payload.clone()))
         }
         CompensationDebtKind::ChannelUnbind => Err(WriterError::Invalid("historical channel debt")),
+        CompensationDebtKind::PoolClaimCleanup => {
+            Err(WriterError::Invalid("historical pool claim cleanup debt"))
+        }
     }
 }
 

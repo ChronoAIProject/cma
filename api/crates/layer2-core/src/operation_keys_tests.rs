@@ -216,6 +216,11 @@ fn compensation_debt_keys_match_the_migration_contract() {
             "home_storage_release",
             "349bcb0677c87a5d366cb5f4911e73bbae46c5ba0afd39ca2ccccc84b40579ff",
         ),
+        (
+            CompensationDebtKind::PoolClaimCleanup,
+            "pool_claim_cleanup",
+            "c7dc5c07898e8e41fb7e3ad7916e037b0ee64eb40c3cf7261be408a6e9c9ebb5",
+        ),
     ] {
         assert_eq!(kind.as_str(), name);
         let wire = serde_json::to_string(&kind).unwrap();
@@ -272,13 +277,78 @@ fn ingress_digest_compares_canonical_payload_bytes() {
 #[test]
 fn shard_buckets_match_ieee_crc32_of_utf8_bytes() {
     assert_eq!(SHARD_BUCKET_COUNT, 1024);
-    for (sandbox_id, bucket) in [
+    for (id, bucket) in [
         ("", 0),
         ("123456789", 294),
         ("sandbox-a", 222),
         ("sandbox-b", 356),
         ("☃", 852),
+        ("agent", 157),
+        ("machine", 900),
+        ("pool-alpha", 898),
     ] {
-        assert_eq!(sandbox_shard_id(sandbox_id), bucket, "{sandbox_id:?}");
+        assert_eq!(sandbox_shard_id(id), bucket, "{id:?}");
+        assert_eq!(pool_shard_id(id), bucket, "{id:?}");
     }
+}
+
+#[test]
+fn pool_claim_lease_and_name_are_deterministic_and_framed() {
+    let tree = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    let lease_key = tree.pool_claim_lease_key();
+    assert_eq!(
+        lease_key.as_str(),
+        "9e8aadf9aaa57d2288329b141f1581c831bc6602416a35e689cb0ae1d03f0d2d"
+    );
+    assert_eq!(
+        lease_key,
+        DeterministicKeyTree::new("sandbox-a", "operation-a", 7).pool_claim_lease_key()
+    );
+    assert_ne!(lease_key, tree.credential_issuance_key());
+    assert_ne!(
+        lease_key.as_str(),
+        tree.compensation_debt_key(CompensationDebtKind::PoolClaimCleanup)
+    );
+    for changed in [
+        DeterministicKeyTree::new("sandbox-b", "operation-a", 7),
+        DeterministicKeyTree::new("sandbox-a", "operation-b", 7),
+        DeterministicKeyTree::new("sandbox-a", "operation-a", 8),
+    ] {
+        assert_ne!(lease_key, changed.pool_claim_lease_key());
+    }
+
+    let claim_name = DeterministicKeyTree::pool_claim_name("staging", "sandbox-a", 3);
+    assert_eq!(claim_name.len(), 48);
+    assert!(claim_name
+        .bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    assert_eq!(
+        claim_name,
+        "93f2ec69ec0a81d30ba2e319c30b82f2757efe77ab29c5ea"
+    );
+    assert_eq!(
+        claim_name,
+        DeterministicKeyTree::pool_claim_name("staging", "sandbox-a", 3)
+    );
+    assert_ne!(
+        claim_name,
+        DeterministicKeyTree::pool_claim_name("prod", "sandbox-a", 3)
+    );
+    assert_ne!(
+        claim_name,
+        DeterministicKeyTree::pool_claim_name("staging", "sandbox-b", 3)
+    );
+    assert_ne!(
+        claim_name,
+        DeterministicKeyTree::pool_claim_name("staging", "sandbox-a", 4)
+    );
+    // Framed boundaries prevent concatenation ambiguity across deployment and sandbox_id.
+    assert_ne!(
+        DeterministicKeyTree::pool_claim_name("a:b", "c", 1),
+        DeterministicKeyTree::pool_claim_name("a", "b:c", 1)
+    );
+    assert_ne!(
+        DeterministicKeyTree::pool_claim_name("ab", "c", 1),
+        DeterministicKeyTree::pool_claim_name("a", "bc", 1)
+    );
 }

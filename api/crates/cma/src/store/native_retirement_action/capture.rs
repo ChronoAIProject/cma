@@ -240,6 +240,11 @@ pub(in crate::store) async fn retirement_inventory(
             CredentialRevoke => inventory.prior_credential.push(reference),
             ChannelUnbind => inventory.prior_channel.push(reference),
             HomeStorageRelease => inventory.prior_home.push(reference),
+            CompensationDebtKind::PoolClaimCleanup => {
+                return Err(invalid(
+                    "pool claim cleanup debt requires warm pool v2 retirement support",
+                ));
+            }
         }
     }
 

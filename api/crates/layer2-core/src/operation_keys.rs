@@ -12,7 +12,16 @@ pub const SHARD_BUCKET_COUNT: u16 = 1024;
 
 /// Assign a sandbox to a durable bucket using IEEE CRC-32 of its UTF-8 bytes.
 pub fn sandbox_shard_id(sandbox_id: &str) -> u16 {
-    (crc32fast::hash(sandbox_id.as_bytes()) % u32::from(SHARD_BUCKET_COUNT)) as u16
+    crc32_shard_id(sandbox_id)
+}
+
+/// Assign a warm pool or release lane to a durable bucket using IEEE CRC-32 of its UTF-8 bytes.
+pub fn pool_shard_id(pool_id: &str) -> u16 {
+    crc32_shard_id(pool_id)
+}
+
+fn crc32_shard_id(id: &str) -> u16 {
+    (crc32fast::hash(id.as_bytes()) % u32::from(SHARD_BUCKET_COUNT)) as u16
 }
 
 /// The persisted identity from which operation retries derive their keys.
@@ -117,6 +126,24 @@ impl DeterministicKeyTree {
         ])
     }
 
+    /// Bind one provisioning pool-selection attempt to its unique claim lease key.
+    pub fn pool_claim_lease_key(&self) -> DerivedOpKey {
+        self.effect_key("warm_pool", "claim_lease")
+    }
+
+    /// Derive a deterministic 48-hex pool claim identity for an allocation attempt.
+    ///
+    /// Length-framed SHA-256 preserves field boundaries across retries and replica
+    /// takeovers without random identifiers. Lower layers attach any transport prefix.
+    pub fn pool_claim_name(deployment: &str, sandbox_id: &str, generation: u64) -> String {
+        let generation = generation.to_string();
+        let digest = framed_sha256_hex(
+            b"cma:v2:pool-claim:",
+            &[deployment, sandbox_id, &generation],
+        );
+        digest[..48].to_owned()
+    }
+
     /// Deduplicate each kind of compensation for a resource generation.
     pub fn compensation_debt_key(&self, kind: CompensationDebtKind) -> String {
         sha256_hex(
@@ -202,6 +229,7 @@ pub enum CompensationDebtKind {
     CredentialRevoke,
     ChannelUnbind,
     HomeStorageRelease,
+    PoolClaimCleanup,
 }
 
 impl CompensationDebtKind {
@@ -211,6 +239,7 @@ impl CompensationDebtKind {
             Self::CredentialRevoke => "credential_revoke",
             Self::ChannelUnbind => "channel_unbind",
             Self::HomeStorageRelease => "home_storage_release",
+            Self::PoolClaimCleanup => "pool_claim_cleanup",
         }
     }
 }
