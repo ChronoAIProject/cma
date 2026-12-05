@@ -3,6 +3,7 @@ use super::*;
 use futures_util::StreamExt as _;
 
 use super::claim_metadata::{counters_exhausted, stored_attempts, ClaimMetadata};
+pub(super) use super::home_state::valid_home_group_finality;
 use super::row_state::{
     decode_payload, linked_guard_matches, source_guard, validate_reservation_finality,
 };
@@ -87,33 +88,6 @@ fn restrict_effect(filter: &mut Document, effect: &Document) {
             .iter()
             .map(|field| Bson::Document(exact_field(&format!("${field}"), effect.get(field)))),
     );
-}
-
-pub(super) fn valid_home_group_finality(
-    targets: &[HomeReleaseTarget],
-    evidence: &[HomeReleaseFinality],
-) -> bool {
-    !targets.is_empty()
-        && targets.len() == evidence.len()
-        && targets.iter().zip(evidence).all(|(target, proof)| {
-            target == &proof.target
-                && nonempty(&proof.evidence_id).is_ok()
-                && proof.evidence_id.len() <= 256
-                && match (target, &proof.observed) {
-                    (HomeReleaseTarget::Confirmed(_), None) => true,
-                    (HomeReleaseTarget::Reservation(original), Some(observed)) => {
-                        validate_reservation_finality(
-                            original,
-                            &HomeReservationFinality {
-                                evidence_id: proof.evidence_id.clone(),
-                                observed: observed.clone(),
-                            },
-                        )
-                        .is_ok()
-                    }
-                    _ => false,
-                }
-        })
 }
 
 impl OutboxDebtStore {
@@ -269,6 +243,17 @@ impl OutboxDebtStore {
         outcome: AttemptResult,
         now_ms: i64,
     ) -> Result<WriteDisposition, WriterError> {
+        self.finish_claim_in_session(None, claim, outcome, now_ms)
+            .await
+    }
+
+    pub(super) async fn finish_claim_in_session(
+        &self,
+        mut tx: Option<&mut ClientSession>,
+        claim: &ClaimToken,
+        outcome: AttemptResult,
+        now_ms: i64,
+    ) -> Result<WriteDisposition, WriterError> {
         if claim.expires_at_ms <= now_ms {
             return Ok(WriteDisposition::Superseded);
         }
@@ -295,7 +280,12 @@ impl OutboxDebtStore {
         if !matches!(outcome, AttemptResult::DeadLetter { .. })
             && claim.stored_effect.get_str("source_guard").is_ok()
         {
-            let Some(row) = self.rows.find_one(filter.clone()).await? else {
+            let row = if let Some(session) = tx.as_deref_mut() {
+                self.rows.find_one(filter.clone()).session(session).await?
+            } else {
+                self.rows.find_one(filter.clone()).await?
+            };
+            let Some(row) = row else {
                 return Ok(WriteDisposition::Superseded);
             };
             if matches!(
@@ -418,9 +408,22 @@ impl OutboxDebtStore {
             "$set": set, "$unset": unset, "$inc": {"attempts": i64::from(attempts < i64::MAX)},
         };
         if result == SETTLED && custody::credential(&claim.stored_effect) {
+            // Custody settlement opens its own transaction; it must never nest.
+            if tx.is_some() {
+                return Err(WriterError::Invalid(
+                    "credential custody settlement inside a caller transaction",
+                ));
+            }
             return self.settle_with_custody(filter, update, claim).await;
         }
-        let changed = self.rows.update_one(filter, update).await?;
+        let changed = if let Some(session) = tx {
+            self.rows
+                .update_one(filter, update)
+                .session(session)
+                .await?
+        } else {
+            self.rows.update_one(filter, update).await?
+        };
         Ok(if changed.matched_count == 1 {
             WriteDisposition::Applied(result)
         } else {
@@ -487,6 +490,7 @@ pub(super) fn kind(row: &Document) -> Result<CompensationDebtKind, WriterError> 
         "credential_revoke" => Ok(CREDENTIAL),
         "channel_unbind" => Ok(CompensationDebtKind::ChannelUnbind),
         "home_storage_release" => Ok(CompensationDebtKind::HomeStorageRelease),
+        "pool_claim_cleanup" => Ok(CompensationDebtKind::PoolClaimCleanup),
         _ => Err(WriterError::Invalid("stored debt kind")),
     }
 }

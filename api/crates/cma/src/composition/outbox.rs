@@ -61,6 +61,8 @@ pub(super) fn dependencies(
             effects.adapter,
             Arc::new(StoredHomeAuthority::new(store.outbox_debts())),
         ),
+        // Warm Pool v2 composition injects its cleanup effects when enabled.
+        pool_claim_cleanup: None,
     }
 }
 

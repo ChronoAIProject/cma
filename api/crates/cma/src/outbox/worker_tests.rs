@@ -18,7 +18,7 @@ impl OutboxDependencies {
         row: &DebtCandidate,
     ) -> Result<Option<Duration>, WriterError> {
         let current = || true;
-        attempt(
+        attempt_with_outcome(
             &self.store,
             row,
             "fixture-member",

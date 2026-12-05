@@ -1,0 +1,139 @@
+//! Outbox execution for `CompensationDebtKind::PoolClaimCleanup`.
+//!
+//! Enforces Guardrail 3:
+//! 1. Delete the aborted claim (and any bound unowned pod/sandbox) and prove
+//!    `AbortedClaimAbsence::ConfirmedAbsent { evidence_id }` BEFORE touching Mongo.
+//! 2. If `StillTerminating`, return retryable WITHOUT decrementing `active_claims`.
+//! 3. Once absence is proven, run the single-transaction atomic settlement
+//!    (`outbox_debts -> Settled` + `pool_claim_leases.find_one_and_delete` +
+//!    `warm_pool_targets_v2.$inc { active_claims: -1 }`).
+//! 4. When `active_claims` was actually decremented, notify `WakeAfterCommit::warm_pool_committed`.
+
+use std::sync::Arc;
+
+use layer3_adapter::AdapterError;
+
+use crate::{
+    agent_manager::relay::WakeAfterCommit,
+    store::{
+        outbox_debts::{
+            AttemptError, ClaimToken, OutboxDebtStore, PoolClaimCleanupPayload, WriteDisposition,
+            WriterError,
+        },
+        warm_pools_v2::adapter_contract::{AbortedClaimAbsence, NativePoolControlV2Port},
+    },
+};
+
+/// Minimal Layer-3 cleanup port for proving an aborted warm-pool claim is absent.
+#[async_trait::async_trait]
+pub(crate) trait PoolClaimCleanupPort: Send + Sync {
+    async fn delete_aborted_claim_and_confirm_absent(
+        &self,
+        claim_name: &str,
+        last_known_sandbox_name: Option<&str>,
+    ) -> layer3_adapter::Result<AbortedClaimAbsence>;
+}
+
+/// Bridges any `NativePoolControlV2Port` implementation into `PoolClaimCleanupPort`.
+pub(crate) struct NativePoolCleanupBridge {
+    adapter: Arc<dyn NativePoolControlV2Port>,
+}
+
+impl NativePoolCleanupBridge {
+    pub(crate) fn new(adapter: Arc<dyn NativePoolControlV2Port>) -> Arc<dyn PoolClaimCleanupPort> {
+        Arc::new(Self { adapter })
+    }
+}
+
+#[async_trait::async_trait]
+impl PoolClaimCleanupPort for NativePoolCleanupBridge {
+    async fn delete_aborted_claim_and_confirm_absent(
+        &self,
+        claim_name: &str,
+        last_known_sandbox_name: Option<&str>,
+    ) -> layer3_adapter::Result<AbortedClaimAbsence> {
+        self.adapter
+            .delete_aborted_claim_and_confirm_absent(claim_name, last_known_sandbox_name)
+            .await
+    }
+}
+
+/// Dependencies required by `OutboxWorker` to settle `PoolClaimCleanup` rows.
+#[derive(Clone)]
+pub(crate) struct PoolClaimCleanupEffects {
+    pub adapter: Arc<dyn PoolClaimCleanupPort>,
+    pub wake: WakeAfterCommit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PoolClaimCleanupOutcome {
+    AlreadySettledInTx(WriteDisposition),
+    Retry(AttemptError),
+    Permanent(AttemptError),
+    CustodyLost,
+}
+
+impl PoolClaimCleanupEffects {
+    pub(super) async fn execute(
+        &self,
+        store: &OutboxDebtStore,
+        payload: &PoolClaimCleanupPayload,
+        claim: &ClaimToken,
+        current: &(dyn Fn() -> bool + Send + Sync),
+        now_ms: i64,
+    ) -> PoolClaimCleanupOutcome {
+        if !current() {
+            return PoolClaimCleanupOutcome::CustodyLost;
+        }
+        let evidence_id = match self
+            .adapter
+            .delete_aborted_claim_and_confirm_absent(
+                &payload.claim_name,
+                payload.last_known_sandbox_name.as_deref(),
+            )
+            .await
+        {
+            Ok(AbortedClaimAbsence::ConfirmedAbsent { evidence_id }) => evidence_id,
+            // Guardrail 3: never decrement active_claims while termination is in progress.
+            Ok(AbortedClaimAbsence::StillTerminating) => {
+                return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);
+            }
+            Err(AdapterError::Rejected(_)) => {
+                return PoolClaimCleanupOutcome::Permanent(AttemptError::AuthorityMismatch);
+            }
+            Err(_) => {
+                return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);
+            }
+        };
+        if !current() {
+            return PoolClaimCleanupOutcome::CustodyLost;
+        }
+        match store
+            .settle_pool_claim_cleanup_tx(claim, &payload.claim_key, &evidence_id, now_ms)
+            .await
+        {
+            Ok(settlement) => {
+                if let Some(pool_id) = settlement.decremented_pool_id {
+                    self.wake.warm_pool_committed(&pool_id);
+                }
+                PoolClaimCleanupOutcome::AlreadySettledInTx(settlement.disposition)
+            }
+            Err(WriterError::Mongo(_)) => {
+                PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable)
+            }
+            Err(WriterError::Invalid(_)) => {
+                PoolClaimCleanupOutcome::Permanent(AttemptError::InvalidPayload)
+            }
+            Err(
+                WriterError::Superseded
+                | WriterError::StaleFence
+                | WriterError::Missing
+                | WriterError::DuplicateConflict,
+            ) => PoolClaimCleanupOutcome::AlreadySettledInTx(WriteDisposition::Superseded),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "pool_claim_cleanup_tests.rs"]
+mod tests;

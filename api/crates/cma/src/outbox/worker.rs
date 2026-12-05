@@ -1,5 +1,5 @@
 use futures_util::{stream, StreamExt};
-use layer2_core::{DerivedOpKey, OutboxStatus};
+use layer2_core::OutboxStatus;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{watch, Notify},
@@ -7,22 +7,23 @@ use tokio::{
     time::{self, Instant, MissedTickBehavior},
 };
 
+pub(crate) use super::channel::{
+    ChannelDebtAuthority, ChannelEffects, QualifiedChannelDebt, QualifiedChannelTarget,
+};
 use super::{
+    channel::deliver_channels,
     credential::{self, CredentialFailure, CredentialSettlement, ExactKeyRetirement},
     home::{HomeRelease, HomeReleaseFailure},
     metrics,
+    pool_claim_cleanup::{PoolClaimCleanupEffects, PoolClaimCleanupOutcome},
 };
 use crate::{
     agent_manager::shard_router::{DispatchRouting, ShardView},
-    auth::{keys::KeyIssuer, persistence::SecretValue},
-    gateway::{
-        unbind::{ConnectionCustody, QualifiedUnbind, UnbindAuthority, UnbindFailure},
-        GatewayBots,
-    },
+    auth::keys::KeyIssuer,
     sandbox::OwnerTokenSource,
     store::outbox_debts::{
         AttemptError, AttemptResult, ClaimOutcome, ClaimToken, DebtCandidate, DebtPayload,
-        OutboxDebtStore, UnbindTarget, WriteDisposition, WriterError,
+        OutboxDebtStore, WriteDisposition, WriterError,
     },
     worker_supervision::{self, Activity},
 };
@@ -33,28 +34,6 @@ const CLAIM_DURATION: Duration = Duration::from_secs(30);
 const EFFECT_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_PERIOD: Duration = Duration::from_secs(1);
 
-pub(crate) struct QualifiedChannelDebt {
-    pub owner: layer2_core::resource_access::ResourceOwner,
-    pub grant: SecretValue,
-    pub targets: Vec<QualifiedChannelTarget>,
-}
-
-pub(crate) struct QualifiedChannelTarget {
-    pub original: UnbindTarget,
-    pub connection: ConnectionCustody,
-    pub requalified: Option<UnbindTarget>,
-}
-
-#[async_trait::async_trait]
-pub(crate) trait ChannelDebtAuthority: Send + Sync {
-    async fn qualify(
-        &self,
-        debt: &DebtCandidate,
-        targets: &[UnbindTarget],
-        after_version_conflict: bool,
-    ) -> Result<QualifiedChannelDebt, UnbindFailure>;
-}
-
 pub(crate) struct OutboxDependencies {
     pub store: OutboxDebtStore,
     pub routing: DispatchRouting,
@@ -64,6 +43,7 @@ pub(crate) struct OutboxDependencies {
     pub credentials: Option<CredentialEffects>,
     pub channels: Option<ChannelEffects>,
     pub home_release: HomeRelease,
+    pub pool_claim_cleanup: Option<PoolClaimCleanupEffects>,
 }
 
 pub(crate) struct CredentialEffects {
@@ -74,11 +54,6 @@ pub(crate) struct CredentialEffects {
     /// Whether an owner's later reauthorization may revive a debt parked for
     /// it. Without it, such a debt is held for an explicit operator resume.
     pub reauthorization_recovery: bool,
-}
-
-pub(crate) struct ChannelEffects {
-    pub gateway: Arc<GatewayBots>,
-    pub authority: Arc<dyn ChannelDebtAuthority>,
 }
 
 pub(crate) struct OutboxWorker;
@@ -223,7 +198,7 @@ async fn pass(
     };
     run_batch(&deps.store, scope.buckets, now_ms(), |row| async move {
         let is_current = || bucket_is_current(row.shard_id);
-        let result = attempt(
+        let result = attempt_with_outcome(
             &deps.store,
             &row,
             scope.member_instance_id,
@@ -278,7 +253,7 @@ where
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Failure {
+pub(super) enum Failure {
     Retry(AttemptError),
     Permanent(AttemptError),
     CustodyLost,
@@ -294,12 +269,37 @@ impl From<CredentialFailure> for Failure {
     }
 }
 
+enum DispatchOutcome {
+    Finish(AttemptResult),
+    AlreadySettledInTx(WriteDisposition),
+}
+
+#[cfg(test)]
 async fn attempt(
     store: &OutboxDebtStore,
     row: &DebtCandidate,
     member: &str,
     is_current: &(dyn Fn() -> bool + Send + Sync),
     effect: impl AsyncFnOnce(&ClaimToken) -> Result<AttemptResult, Failure>,
+    clock: impl Fn() -> i64,
+) -> Result<Option<Duration>, WriterError> {
+    attempt_with_outcome(
+        store,
+        row,
+        member,
+        is_current,
+        async |claim| effect(claim).await.map(DispatchOutcome::Finish),
+        clock,
+    )
+    .await
+}
+
+async fn attempt_with_outcome(
+    store: &OutboxDebtStore,
+    row: &DebtCandidate,
+    member: &str,
+    is_current: &(dyn Fn() -> bool + Send + Sync),
+    effect: impl AsyncFnOnce(&ClaimToken) -> Result<DispatchOutcome, Failure>,
     clock: impl Fn() -> i64,
 ) -> Result<Option<Duration>, WriterError> {
     if !is_current() {
@@ -328,7 +328,16 @@ async fn attempt(
     }
     let finished = clock();
     let result = match result {
-        Ok(result) => result.clamp_retry_due(finished.saturating_add(1)),
+        Ok(DispatchOutcome::AlreadySettledInTx(committed)) => {
+            metrics::claim_completed(&claim, started, finished, &committed);
+            return Ok(
+                (committed == WriteDisposition::Applied(OutboxStatus::Settled))
+                    .then(|| remaining(finished, started)),
+            );
+        }
+        Ok(DispatchOutcome::Finish(result)) => {
+            result.clamp_retry_due(finished.saturating_add(1))
+        }
         Err(Failure::Retry(error)) => retry_at(finished, row.attempts, error),
         Err(Failure::Permanent(error)) => AttemptResult::DeadLetter { error },
         Err(Failure::CustodyLost) => return Ok(None),
@@ -346,7 +355,7 @@ async fn dispatch(
     row: &DebtCandidate,
     claim: &ClaimToken,
     current: &(dyn Fn() -> bool + Send + Sync),
-) -> Result<AttemptResult, Failure> {
+) -> Result<DispatchOutcome, Failure> {
     match &row.payload {
         DebtPayload::Credentials(targets) => credential::deliver(
             deps.credentials.as_ref(),
@@ -356,7 +365,8 @@ async fn dispatch(
             current,
         )
         .await
-        .map_err(Failure::from),
+        .map_err(Failure::from)
+        .map(DispatchOutcome::Finish),
         DebtPayload::MigratedCredential {
             mint: Some(mint),
             key_ids,
@@ -366,11 +376,16 @@ async fn dispatch(
             credential::deliver(deps.credentials.as_ref(), &deps.store, row, mint, current)
                 .await
                 .map_err(Failure::from)
+                .map(DispatchOutcome::Finish)
         }
         DebtPayload::MigratedCredential { .. } => {
             Err(Failure::Retry(AttemptError::ProofUnavailable))
         }
-        DebtPayload::Channels(targets) => deliver_channels(deps, row, targets, current).await,
+        DebtPayload::Channels(targets) => {
+            deliver_channels(deps.channels.as_ref(), row, targets, current)
+                .await
+                .map(DispatchOutcome::Finish)
+        }
         DebtPayload::Home(_)
         | DebtPayload::HomeReservation(_)
         | DebtPayload::HomeGroup(_)
@@ -378,94 +393,34 @@ async fn dispatch(
             .home_release
             .settle(row, claim, current)
             .await
+            .map(DispatchOutcome::Finish)
             .map_err(|error| match error {
                 HomeReleaseFailure::Retry(error) => Failure::Retry(error),
                 HomeReleaseFailure::Permanent(error) => Failure::Permanent(error),
                 HomeReleaseFailure::CustodyLost => Failure::CustodyLost,
             }),
+        DebtPayload::PoolClaimCleanup(payload) => {
+            let cleanup = deps
+                .pool_claim_cleanup
+                .as_ref()
+                .ok_or(Failure::Retry(AttemptError::Unavailable))?;
+            match cleanup
+                .execute(&deps.store, payload, claim, current, now_ms())
+                .await
+            {
+                PoolClaimCleanupOutcome::AlreadySettledInTx(disposition) => {
+                    Ok(DispatchOutcome::AlreadySettledInTx(disposition))
+                }
+                PoolClaimCleanupOutcome::Retry(error) => Err(Failure::Retry(error)),
+                PoolClaimCleanupOutcome::Permanent(error) => Err(Failure::Permanent(error)),
+                PoolClaimCleanupOutcome::CustodyLost => Err(Failure::CustodyLost),
+            }
+        }
         DebtPayload::Invalid(error) => Err(Failure::Permanent(*error)),
     }
 }
 
-async fn deliver_channels(
-    deps: &OutboxDependencies,
-    row: &DebtCandidate,
-    targets: &[UnbindTarget],
-    current: &(dyn Fn() -> bool + Send + Sync),
-) -> Result<AttemptResult, Failure> {
-    let key = row
-        .effect_key("unbind", &digest(targets)?)
-        .ok_or(Failure::Retry(AttemptError::ProofUnavailable))?;
-    let channels = deps
-        .channels
-        .as_ref()
-        .ok_or(Failure::Retry(AttemptError::Unavailable))?;
-    let evidence_id = match unbind(channels, row, targets, &key, current, false).await {
-        Err(UnbindFailure::VersionConflict) => {
-            unbind(channels, row, targets, &key, current, true).await
-        }
-        other => other,
-    }
-    .map_err(unbind_failure)?;
-    Ok(AttemptResult::Settled { evidence_id })
-}
-
-async fn unbind(
-    channels: &ChannelEffects,
-    debt: &DebtCandidate,
-    targets: &[UnbindTarget],
-    key: &DerivedOpKey,
-    current: &(dyn Fn() -> bool + Send + Sync),
-    after_version_conflict: bool,
-) -> Result<String, UnbindFailure> {
-    if !current() {
-        return Err(UnbindFailure::CustodyLost);
-    }
-    let qualified = channels
-        .authority
-        .qualify(debt, targets, after_version_conflict)
-        .await?;
-    let proofs: Vec<_> = qualified
-        .targets
-        .iter()
-        .map(|target| QualifiedUnbind {
-            target: &target.original,
-            connection: target.connection,
-            requalified: target
-                .requalified
-                .as_ref()
-                .filter(|_| after_version_conflict),
-        })
-        .collect();
-    if !current() {
-        return Err(UnbindFailure::CustodyLost);
-    }
-    channels
-        .gateway
-        .unbind_targets(
-            UnbindAuthority {
-                debt_owner: &debt.owner_id,
-                resource_owner: &qualified.owner,
-                grant: &qualified.grant,
-                qualified_targets: &proofs,
-            },
-            targets,
-            key,
-            current,
-        )
-        .await
-}
-
-fn unbind_failure(error: UnbindFailure) -> Failure {
-    match error {
-        UnbindFailure::Retry(error) => Failure::Retry(error),
-        UnbindFailure::Permanent(error) => Failure::Permanent(error),
-        UnbindFailure::CustodyLost => Failure::CustodyLost,
-        UnbindFailure::VersionConflict => Failure::Retry(AttemptError::ProofUnavailable),
-    }
-}
-
-fn digest<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, Failure> {
+pub(super) fn digest<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, Failure> {
     layer3_adapter::provider_request_digest(&value)
         .map_err(|_| Failure::Permanent(AttemptError::InvalidPayload))
 }

@@ -173,6 +173,7 @@ impl Fixture {
                 }),
                 channels: None,
                 home_release: HomeRelease::new(Arc::new(adapter), Arc::new(NoHomeEffects)),
+                pool_claim_cleanup: None,
             },
             signal,
         );

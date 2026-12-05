@@ -3,7 +3,10 @@
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
-use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
+use cma_service_migrations::{
+    atomic_lifecycle::OUTBOX_DEBTS,
+    warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
+};
 use layer2_core::{
     sandbox_shard_id, AgentId, CompensationDebtKind, DerivedOpKey, OutboxStatus, SandboxId,
     SubjectId, WorkspaceId,
@@ -60,15 +63,6 @@ pub(crate) struct UnbindTarget {
     pub connection_ref: String,
     pub binding_id: String,
     pub version: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct HomeTarget {
-    pub allocation_id: String,
-    pub allocation_uid: String,
-    pub home: layer3_adapter::HomeVolumeRequest,
-    pub receipt: Option<layer3_adapter::HomeVolumeReceipt>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +197,7 @@ pub(crate) enum DebtPayload {
         unobserved: bool,
     },
     MigratedHome(Document),
+    PoolClaimCleanup(Box<PoolClaimCleanupPayload>),
     Invalid(AttemptError),
 }
 
@@ -353,6 +348,8 @@ pub(crate) struct OutboxDebtStore {
     owner_admissions: Collection<Document>,
     workspaces: Collection<Document>,
     agents: Collection<Document>,
+    pool_claim_leases: Collection<Document>,
+    warm_pool_targets_v2: Collection<Document>,
 }
 
 impl MongoSandboxStore {
@@ -364,15 +361,15 @@ impl MongoSandboxStore {
 
 impl OutboxDebtStore {
     pub(crate) fn new(database: &mongodb::Database) -> Self {
+        use super::durability::majority_collection;
         Self {
-            rows: super::durability::majority_collection(database, OUTBOX_DEBTS),
-            sandboxes: super::durability::majority_collection(database, "sandboxes"),
-            owner_admissions: super::durability::majority_collection(
-                database,
-                "sandbox_admissions",
-            ),
-            workspaces: super::durability::majority_collection(database, "workspaces"),
-            agents: super::durability::majority_collection(database, "agents"),
+            rows: majority_collection(database, OUTBOX_DEBTS),
+            sandboxes: majority_collection(database, "sandboxes"),
+            owner_admissions: majority_collection(database, "sandbox_admissions"),
+            workspaces: majority_collection(database, "workspaces"),
+            agents: majority_collection(database, "agents"),
+            pool_claim_leases: majority_collection(database, POOL_CLAIM_LEASES),
+            warm_pool_targets_v2: majority_collection(database, WARM_POOL_TARGETS_V2),
         }
     }
 
@@ -467,8 +464,10 @@ pub(crate) trait DebtWriter {
 mod authority;
 mod claim_metadata;
 mod fields;
+mod home_state;
 use layer2_core::sandbox::RetirementAuthorityVersion;
 mod identity;
+mod pool_claim_guard;
 mod quota;
 mod reauthorization;
 mod row_state;
@@ -481,9 +480,14 @@ pub(crate) use authority::{ChannelRouteStore, CleanupCheckpoint, HomeAllocationF
 use fields::{
     decode, encode, integer, optional_document, optional_integer, same_identity, status, string,
 };
+pub(crate) use home_state::{
+    HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality, HomeTarget,
+};
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
-pub(crate) use row_state::{HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality};
+pub(crate) use pool_claim_guard::{
+    PoolClaimCleanupPayload, PoolClaimSettlement, POOL_CLAIM_ADOPTED_EVIDENCE,
+};
 pub(super) use stored_identity::verify_stored_identity;
 pub(super) use worker::decode_migrated_credential;
 

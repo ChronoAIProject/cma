@@ -28,6 +28,7 @@ fn d4_outbox_metrics_emit_bounded_labels_and_300_second_threshold() {
     });
     let scrape = handle.render();
     assert!(scrape.contains("cma_outbox_pending_count{kind=\"credential_revoke\"} 3"));
+    assert!(scrape.contains("cma_outbox_pending_count{kind=\"pool_claim_cleanup\"} 0"));
     assert!(scrape.contains("cma_outbox_oldest_age_seconds{kind=\"credential_revoke\"} 300"));
     assert!(scrape.contains("cma_outbox_inventory_valid_until_timestamp_seconds 315"));
     assert!(scrape.lines().any(|row| {

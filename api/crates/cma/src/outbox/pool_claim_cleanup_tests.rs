@@ -1,0 +1,422 @@
+//! Unit and live-MongoDB 8.0.13 tests for `PoolClaimCleanup` outbox execution, Guardrail 3, and D5 isolation.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use cma_service_migrations::{
+    atomic_lifecycle,
+    warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
+    Release, Runner,
+};
+use futures_util::FutureExt as _;
+use layer2_core::{
+    agent_ownership::{
+        ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
+    },
+    sandbox_shard_id,
+    warm_pool::{
+        pool_shard_id, PoolOpKind, PoolOpLease, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
+        SYSTEM_WARM_POOL_OWNER_ID,
+    },
+    OutboxStatus, SandboxId, SubjectId,
+};
+use mongodb::{
+    bson::{doc, Document},
+    Client, Database,
+};
+use tokio::{sync::Notify, time::Instant};
+
+use super::{PoolClaimCleanupEffects, PoolClaimCleanupOutcome, PoolClaimCleanupPort};
+use crate::{
+    agent_manager::{
+        relay::{WakeAfterCommit, WorkKind},
+        shard_router::{DispatchRouting, ShardRouter},
+    },
+    store::{
+        outbox_debts::{
+            AttemptError, ClaimOutcome, DebtPayload, DebtResource, DebtWriter as _, Origin,
+            OutboxDebtStore, PoolClaimCleanupPayload, WriteDisposition,
+        },
+        sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
+        warm_pools_v2::{
+            adapter_contract::AbortedClaimAbsence, documents::encode_target, MongoWarmPoolV2Store,
+            PreparedRefillGuardInput, WarmPoolTargetDoc, WarmPoolV2Store as _,
+        },
+    },
+};
+
+struct ScriptedCleanupPort {
+    responses: Mutex<Vec<layer3_adapter::Result<AbortedClaimAbsence>>>,
+    calls: Mutex<Vec<(String, Option<String>)>>,
+}
+
+impl ScriptedCleanupPort {
+    fn new(responses: Vec<layer3_adapter::Result<AbortedClaimAbsence>>) -> Self {
+        Self {
+            responses: Mutex::new(responses),
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn recorded_calls(&self) -> Vec<(String, Option<String>)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl PoolClaimCleanupPort for ScriptedCleanupPort {
+    async fn delete_aborted_claim_and_confirm_absent(
+        &self,
+        claim_name: &str,
+        last_known_sandbox_name: Option<&str>,
+    ) -> layer3_adapter::Result<AbortedClaimAbsence> {
+        self.calls.lock().unwrap().push((
+            claim_name.to_owned(),
+            last_known_sandbox_name.map(str::to_owned),
+        ));
+        let mut queue = self.responses.lock().unwrap();
+        if queue.is_empty() {
+            Ok(AbortedClaimAbsence::ConfirmedAbsent {
+                evidence_id: "ev-default".into(),
+            })
+        } else {
+            queue.remove(0)
+        }
+    }
+}
+
+fn standalone_wake(member: &str) -> (Arc<ShardRouter>, WakeAfterCommit) {
+    let (router, routing) = DispatchRouting::standalone(member.into());
+    let started = Instant::now();
+    router
+        .replace_membership(
+            &MembershipUpdate::Confirmed(ConfirmedMembership {
+                sequence: 1,
+                routing_generation: 1,
+                membership: Membership {
+                    now_ms: 0,
+                    members: vec![Member {
+                        instance_id: member.into(),
+                        protocol: PROTOCOL_VERSION,
+                        relay_address: "http://fixture.invalid".into(),
+                        expires_at_ms: 60_000,
+                        draining: false,
+                        owned_agents: 0,
+                        max_owned_agents: 1,
+                    }],
+                },
+                sample_started_at: started,
+                valid_until: started + Duration::from_secs(60),
+            }),
+            started,
+        )
+        .unwrap();
+    let wake = WakeAfterCommit::with_lanes(
+        routing,
+        member.into(),
+        std::array::from_fn(|_| Arc::new(Notify::new())),
+    );
+    (router, wake)
+}
+
+async fn open_migrated_db(prefix: &str) -> (Database, MongoWarmPoolV2Store) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+        .expect("CHRONO_TEST_MONGODB_URI pointing at a replica set is required");
+    let client = Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!("{prefix}_{}", uuid::Uuid::new_v4().simple()));
+    let release = Release {
+        source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        image: "example.invalid/cma-agent-manager@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    };
+    let runner = atomic_lifecycle::runner(&db).await.unwrap();
+    runner.activate("WP-2 outbox cleanup test").await.unwrap();
+    let conv = runner
+        .manifest(atomic_lifecycle::MIGRATION_ID)
+        .unwrap()
+        .checksum();
+    atomic_lifecycle::apply(&runner, &conv, release)
+        .await
+        .unwrap();
+    let owner_idx = runner
+        .manifest(Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID)
+        .unwrap()
+        .checksum();
+    runner
+        .apply_outbox_owner_index(&owner_idx, release)
+        .await
+        .unwrap();
+    let wp = runner
+        .manifest(Runner::WARM_POOL_V2_MIGRATION_ID)
+        .unwrap()
+        .checksum();
+    runner.apply_warm_pool_v2(&wp, release).await.unwrap();
+    let store = MongoWarmPoolV2Store::new(&db, "fixture-deploy");
+    (db, store)
+}
+
+async fn seed_active_pool(db: &Database, pool_id: &str, now_ms: i64) {
+    let row = WarmPoolTargetDoc {
+        target: WarmPoolTarget {
+            pool_id: pool_id.to_owned(),
+            shard_id: pool_shard_id(pool_id),
+            lane_machine: false,
+            mode: WarmPoolMode::LaneDefault,
+            status: WarmPoolStatus::Active,
+            isolation_profile_sha256: "a".repeat(64),
+            target_replicas: 2,
+            operator_replicas: None,
+            active_claims: 0,
+            release_seq: 1,
+            retire_eligible_after_ms: None,
+            last_detached_at_ms: now_ms,
+            idle_ttl_ms: None,
+            op_lease: Some(
+                PoolOpLease::successor(
+                    None,
+                    format!("seed:{pool_id}"),
+                    PoolOpKind::PrepareCandidate,
+                    "member-a".into(),
+                    now_ms,
+                )
+                .unwrap(),
+            ),
+        },
+        image: "example.invalid/runtime:v1".into(),
+        observed_ready_replicas: 2,
+        observed_spec_replicas: 2,
+        last_reconciled_at_ms: Some(now_ms),
+        last_error: None,
+        created_at_ms: now_ms,
+        updated_at_ms: now_ms,
+    };
+    db.collection::<Document>(WARM_POOL_TARGETS_V2)
+        .insert_one(encode_target(&row).unwrap())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_absent() {
+    let (db, store) = open_migrated_db("wp2_outbox_guardrail3").await;
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+    seed_active_pool(&db, "pool-g3", now).await;
+
+    let sandbox_id = SandboxId("prep-g3-1".into());
+    let receipt = store
+        .tx_select_pool_for_prepared_refill(&PreparedRefillGuardInput {
+            sandbox_id: sandbox_id.clone(),
+            op_id: "refill-g3-1".into(),
+            op_fence: 1,
+            generation: 1,
+            pool_id: "pool-g3".into(),
+            now_ms: now,
+        })
+        .await
+        .unwrap();
+    store
+        .tx_activate_pool_claim_cleanup_on_abort(&receipt.debt_key, Some("asbx-g3-1"), now)
+        .await
+        .unwrap();
+
+    let debts = OutboxDebtStore::new(&db);
+    let bucket = sandbox_shard_id(sandbox_id.as_str());
+    let row = debts
+        .due_in(&[bucket], now + 10_000, 32)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|candidate| candidate.debt_key == receipt.debt_key)
+        .expect("pending PoolClaimCleanup candidate");
+    let DebtPayload::PoolClaimCleanup(payload) = &row.payload else {
+        panic!("expected PoolClaimCleanup payload");
+    };
+    assert_eq!(payload.last_known_sandbox_name.as_deref(), Some("asbx-g3-1"));
+
+    let claim_now = mongodb::bson::DateTime::now().timestamp_millis();
+    let ClaimOutcome::Claimed(claim) = debts
+        .claim_in(&row, "member-a", claim_now, claim_now + 30_000)
+        .await
+        .unwrap()
+    else {
+        panic!("expected claim");
+    };
+
+    let (_router, wake) = standalone_wake("member-a");
+    let warm_pool_notify = wake.lane_notify(WorkKind::WarmPool);
+    let port = Arc::new(ScriptedCleanupPort::new(vec![
+        Ok(AbortedClaimAbsence::StillTerminating),
+        Ok(AbortedClaimAbsence::ConfirmedAbsent {
+            evidence_id: "ev-absent-g3".into(),
+        }),
+    ]));
+    let effects = PoolClaimCleanupEffects {
+        adapter: port.clone(),
+        wake,
+    };
+
+    // Attempt 1: StillTerminating -> MUST retry and MUST NOT touch active_claims or lease!
+    let outcome1 = effects
+        .execute(&debts, payload, &claim, &|| true, claim_now + 1)
+        .await;
+    assert_eq!(outcome1, PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable));
+    assert_eq!(
+        store.get_target("pool-g3").await.unwrap().unwrap().target.active_claims,
+        1
+    );
+    assert_eq!(
+        db.collection::<Document>(POOL_CLAIM_LEASES)
+            .count_documents(doc! { "_id": &receipt.claim_key })
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(warm_pool_notify.notified().now_or_never().is_none());
+
+    // Attempt 2: ConfirmedAbsent -> atomically deletes lease, decrements active_claims to 0,
+    // settles outbox debt, and pokes WorkKind::WarmPool!
+    let outcome2 = effects
+        .execute(&debts, payload, &claim, &|| true, claim_now + 2)
+        .await;
+    assert_eq!(
+        outcome2,
+        PoolClaimCleanupOutcome::AlreadySettledInTx(WriteDisposition::Applied(
+            OutboxStatus::Settled
+        ))
+    );
+    assert_eq!(
+        store.get_target("pool-g3").await.unwrap().unwrap().target.active_claims,
+        0
+    );
+    assert_eq!(
+        db.collection::<Document>(POOL_CLAIM_LEASES)
+            .count_documents(doc! { "_id": &receipt.claim_key })
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(warm_pool_notify.notified().now_or_never().is_some());
+    assert_eq!(port.recorded_calls().len(), 2);
+
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_system_owner() {
+    let (db, _store) = open_migrated_db("wp2_d5_pool_cleanup").await;
+    let debts = OutboxDebtStore::new(&db);
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+
+    let user = SubjectId::new("acct:erasure-user");
+    let sys_origin = Origin {
+        resource: DebtResource::Sandbox(SandboxId("prep-sys-1".into())),
+        sandbox_id: SandboxId("prep-sys-1".into()),
+        owner_id: SubjectId::new(SYSTEM_WARM_POOL_OWNER_ID),
+        op_id: "refill-sys-1".into(),
+        op_fence: 1,
+        write_fence: 1,
+    };
+    let user_origin = Origin {
+        resource: DebtResource::Sandbox(SandboxId("sbx-user-1".into())),
+        sandbox_id: SandboxId("sbx-user-1".into()),
+        owner_id: user.clone(),
+        op_id: "create-user-1".into(),
+        op_fence: 1,
+        write_fence: 1,
+    };
+
+    // Insert an unsettled system prepared-refill PoolClaimCleanup row.
+    let mut session = db.client().start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    debts
+        .insert_pool_claim_guard(
+            &mut session,
+            &sys_origin,
+            &PoolClaimCleanupPayload {
+                claim_key: "1".repeat(64),
+                pool_id: "pool-d5".into(),
+                claim_name: "2".repeat(48),
+                sandbox_id: "prep-sys-1".into(),
+                is_prepared_refill: true,
+                last_known_sandbox_name: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    );
+
+    // User's D5 settlement gate MUST stay closed (unblocked) by system rows.
+    let mut check_tx = db.client().start_session().await.unwrap();
+    start_transaction(&mut check_tx).await.unwrap();
+    assert!(debts
+        .settled_for_owner(&mut check_tx, &user)
+        .await
+        .unwrap()
+        .is_closed());
+    assert_eq!(
+        commit_transaction(&mut check_tx).await,
+        CommitOutcome::Committed
+    );
+
+    // Insert an unsettled user PoolClaimCleanup guard -> user's D5 settlement MUST wait!
+    let mut user_tx = db.client().start_session().await.unwrap();
+    start_transaction(&mut user_tx).await.unwrap();
+    let (user_debt_key, _) = debts
+        .insert_pool_claim_guard(
+            &mut user_tx,
+            &user_origin,
+            &PoolClaimCleanupPayload {
+                claim_key: "3".repeat(64),
+                pool_id: "pool-d5".into(),
+                claim_name: "4".repeat(48),
+                sandbox_id: "sbx-user-1".into(),
+                is_prepared_refill: false,
+                last_known_sandbox_name: None,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        commit_transaction(&mut user_tx).await,
+        CommitOutcome::Committed
+    );
+
+    let mut blocked_tx = db.client().start_session().await.unwrap();
+    start_transaction(&mut blocked_tx).await.unwrap();
+    assert!(!debts
+        .settled_for_owner(&mut blocked_tx, &user)
+        .await
+        .unwrap()
+        .is_closed());
+    assert_eq!(
+        commit_transaction(&mut blocked_tx).await,
+        CommitOutcome::Committed
+    );
+
+    // Once adopted/settled, user's D5 settlement gate closes again!
+    let mut settle_tx = db.client().start_session().await.unwrap();
+    start_transaction(&mut settle_tx).await.unwrap();
+    debts
+        .settle_pool_claim_guard_on_adopt(&mut settle_tx, &user_debt_key, now + 10)
+        .await
+        .unwrap();
+    assert!(debts
+        .settled_for_owner(&mut settle_tx, &user)
+        .await
+        .unwrap()
+        .is_closed());
+    assert_eq!(
+        commit_transaction(&mut settle_tx).await,
+        CommitOutcome::Committed
+    );
+
+    db.drop().await.unwrap();
+}

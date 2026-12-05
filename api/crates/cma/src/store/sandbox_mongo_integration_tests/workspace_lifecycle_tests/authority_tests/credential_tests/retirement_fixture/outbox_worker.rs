@@ -99,6 +99,7 @@ impl RunningOutbox {
                 credentials: Some(credentials),
                 channels: None,
                 home_release: HomeRelease::new(Arc::new(adapter), Arc::new(NoHomeEffects)),
+                pool_claim_cleanup: None,
             },
             signal,
         );

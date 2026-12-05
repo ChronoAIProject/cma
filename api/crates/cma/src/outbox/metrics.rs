@@ -6,10 +6,11 @@ use crate::store::outbox_debts::{ClaimToken, OutboxInventory, WriteDisposition};
 
 pub(super) const INVENTORY_MAX_AGE: Duration = Duration::from_secs(5);
 
-const KINDS: [CompensationDebtKind; 3] = [
+const KINDS: [CompensationDebtKind; 4] = [
     CompensationDebtKind::CredentialRevoke,
     CompensationDebtKind::ChannelUnbind,
     CompensationDebtKind::HomeStorageRelease,
+    CompensationDebtKind::PoolClaimCleanup,
 ];
 const UNSETTLED: [OutboxStatus; 3] = [
     OutboxStatus::GuardPending,

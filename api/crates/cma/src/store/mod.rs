@@ -335,6 +335,7 @@ mod native_home_claims;
 pub(crate) mod native_pool_admission;
 pub(crate) mod native_warm_pools;
 pub(crate) mod released_runtimes;
+pub(crate) mod warm_pools_v2;
 
 // Measured reporting read models (#1332); independent of lifecycle writes.
 pub(crate) mod allocation_buckets;

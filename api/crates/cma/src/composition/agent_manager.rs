@@ -418,6 +418,7 @@ mod outbox_mongo_tests {
                 Arc::new(NoProviderEffects),
                 Arc::new(NoProviderEffects),
             ),
+            pool_claim_cleanup: None,
         });
         let first_patrol = Instant::now() + Duration::from_secs(60);
         ControlPlaneComposition::register_outbox_worker(
