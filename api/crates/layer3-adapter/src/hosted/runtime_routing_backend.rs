@@ -21,6 +21,14 @@ super::super::adapter::routing_hosted_backend! {
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         self.batch_startup_binding_headroom(handles)
     }
+    async fn read_sandbox_owner_watermark(
+        &self,
+        handle: &RuntimeHandle,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+        self.for_handle(handle)?.read_sandbox_owner_watermark(handle, receiver).await
+    }
+
     async fn challenge_sandbox_owner(
         &self,
         handle: &RuntimeHandle,

@@ -19,6 +19,16 @@ impl SandboxAdapter for CodexAdapter {
     fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
         self.hosted.retained_startup_policy()
     }
+    async fn read_sandbox_owner_watermark(
+        &self,
+        handle: &RuntimeHandle,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+        self.hosted
+            .read_sandbox_owner_watermark(handle, receiver)
+            .await
+    }
+
     async fn challenge_sandbox_owner(
         &self,
         handle: &RuntimeHandle,

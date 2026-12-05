@@ -235,6 +235,16 @@ impl From<v4::ControlResponse> for HostedMutationReceipt {
 /// Runtime control-link implementation paired with the provider lifecycle.
 #[async_trait::async_trait]
 pub trait HostedControlTransport: Send + Sync {
+    async fn read_sandbox_owner_watermark(
+        &self,
+        _handle: &RuntimeHandle,
+        _receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+        Err(crate::AdapterError::Unsupported(
+            "Sandbox ownership watermark is unavailable".into(),
+        ))
+    }
+
     async fn challenge_sandbox_owner(
         &self,
         _handle: &RuntimeHandle,

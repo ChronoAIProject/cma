@@ -7,6 +7,16 @@ pub trait SandboxAdapter: Send + Sync {
     fn stale_turn_producer(&self, _: &RuntimeHandle) -> Option<&dyn StaleTurnProducer> {
         None
     }
+    async fn read_sandbox_owner_watermark(
+        &self,
+        _handle: &RuntimeHandle,
+        _receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+        Err(crate::AdapterError::Unsupported(
+            "Sandbox ownership watermark is unavailable".into(),
+        ))
+    }
+
     async fn challenge_sandbox_owner(
         &self,
         _handle: &RuntimeHandle,

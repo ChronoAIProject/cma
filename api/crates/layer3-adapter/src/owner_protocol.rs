@@ -325,6 +325,7 @@ pub struct OwnerAcknowledgement {
 pub const SANDBOX_OWNER_HEADER: &str = "x-cma-sandbox-ownership";
 pub const SANDBOX_OWNER_CHALLENGE_PATH: &str = "/runtime/manager-ownership/challenge";
 pub const SANDBOX_OWNER_CONFIRM_PATH: &str = "/runtime/manager-ownership/confirm";
+pub const SANDBOX_OWNER_WATERMARK_PATH: &str = "/runtime/manager-ownership/watermark";
 pub const SANDBOX_OWNER_REVOKE_PATH: &str = "/runtime/manager-ownership/revoke";
 pub const SANDBOX_RECEIVER_LEASE_MS: u64 = 1_000;
 
@@ -407,6 +408,49 @@ pub struct SandboxOwnerConfirmation {
 #[serde(deny_unknown_fields)]
 pub struct SandboxOwnerAcknowledgement {
     pub owner: SandboxTransportOwner,
+}
+
+/// The authenticated receiver identity and the durable owner found on its Home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxOwnerWatermark {
+    pub receiver: crate::wire::v4::RuntimeIdentity,
+    pub record: SandboxOwnerRecord,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SandboxOwnerRecord {
+    Absent,
+    Present {
+        owner: SandboxTransportOwner,
+        retired: bool,
+    },
+}
+
+impl SandboxOwnerWatermark {
+    pub fn validate_receiver(
+        &self,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<()> {
+        let invalid = || {
+            crate::AdapterError::Rejected(
+                "Sandbox ownership watermark names another receiver or Home".into(),
+            )
+        };
+        if &self.receiver != receiver {
+            return Err(invalid());
+        }
+        if let SandboxOwnerRecord::Present { owner, .. } = &self.record {
+            owner.validate()?;
+            if owner.runtime.sandbox_id != receiver.sandbox_id
+                || owner.runtime.home_identity != receiver.home_identity
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -1,11 +1,23 @@
 use super::*;
 use crate::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-    SandboxTransportOwner, SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH,
-    SANDBOX_RECEIVER_LEASE_MS,
+    SandboxOwnerWatermark, SandboxTransportOwner, SANDBOX_OWNER_CHALLENGE_PATH,
+    SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_WATERMARK_PATH, SANDBOX_RECEIVER_LEASE_MS,
 };
 
 impl ProviderHostedControlTransport {
+    pub(in crate::hosted::provider_transport) async fn request_sandbox_owner_watermark(
+        &self,
+        handle: &RuntimeHandle,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<SandboxOwnerWatermark> {
+        let reply: SandboxOwnerWatermark = self
+            .sandbox_owner_exchange(handle, SANDBOX_OWNER_WATERMARK_PATH, receiver)
+            .await?;
+        reply.validate_receiver(receiver)?;
+        Ok(reply)
+    }
+
     pub(in crate::hosted::provider_transport) async fn request_sandbox_owner_challenge(
         &self,
         handle: &RuntimeHandle,
@@ -77,9 +89,7 @@ impl ProviderHostedControlTransport {
                         ),
                     )
                     .await?;
-                if !response.status.is_success() {
-                    return Err(rejected());
-                }
+                validate_sandbox_owner_status(path, response.status)?;
                 response.recycle().await?
             } else {
                 let response = self
@@ -92,9 +102,7 @@ impl ProviderHostedControlTransport {
                     .map_err(|_| {
                         AdapterError::Unavailable("Sandbox ownership exchange failed".into())
                     })?;
-                if !response.status().is_success() {
-                    return Err(rejected());
-                }
+                validate_sandbox_owner_status(path, response.status())?;
                 super::super::super::provider_http::bounded_body(response, RESPONSE_LIMIT).await?
             };
             self.check_selected_receiver(&endpoint)
@@ -113,6 +121,18 @@ impl ProviderHostedControlTransport {
         tokio::time::timeout(Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS), exchange)
             .await
             .map_err(|_| AdapterError::Unavailable("Sandbox ownership exchange timed out".into()))?
+    }
+}
+
+fn validate_sandbox_owner_status(path: &str, status: http::StatusCode) -> crate::Result<()> {
+    if status.is_success() {
+        Ok(())
+    } else if path == SANDBOX_OWNER_WATERMARK_PATH && status == http::StatusCode::NOT_FOUND {
+        Err(AdapterError::Unsupported(
+            "Sandbox ownership watermark is unavailable".into(),
+        ))
+    } else {
+        Err(rejected())
     }
 }
 

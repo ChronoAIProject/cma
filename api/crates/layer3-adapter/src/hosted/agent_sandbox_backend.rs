@@ -49,6 +49,14 @@ super::adapter::native_hosted_backend! {
     fn startup_binding_headroom(&self, _handles: &[RuntimeHandle]) -> Option<usize> {
         Some(binding::MAX_ASSIGNMENTS.saturating_sub(self.assignments.lock().unwrap().len()))
     }
+    async fn read_sandbox_owner_watermark(
+        &self,
+        handle: &RuntimeHandle,
+        receiver: &crate::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+        self.transport.read_sandbox_owner_watermark(handle, receiver).await
+    }
+
     async fn challenge_sandbox_owner(
         &self,
         handle: &RuntimeHandle,
