@@ -35,6 +35,7 @@ moka = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 webpki-roots = { workspace = true }
+cmaeg-console = { path = "../cmaeg-console" }
 cmaeg-core = { path = "../cmaeg-core", features = ["openapi"] }
 cmaeg-delivery = { path = "../cmaeg-delivery" }
 cmaeg-discord = { path = "../cmaeg-discord" }
