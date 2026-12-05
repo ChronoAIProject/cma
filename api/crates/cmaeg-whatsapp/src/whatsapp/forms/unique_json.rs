@@ -54,7 +54,7 @@ impl<'de> Deserialize<'de> for Unique {
         d.deserialize_any(V)
     }
 }
-pub(super) fn decode(bytes: &[u8]) -> Result<Value, super::Error> {
+pub fn decode(bytes: &[u8]) -> Result<Value, super::Error> {
     serde_json::from_slice::<Unique>(bytes)
         .map(|v| v.0)
         .map_err(|_| super::Error::Invalid)

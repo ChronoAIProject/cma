@@ -2,12 +2,12 @@
 use quick_xml::{events::Event, name::ResolveResult, reader::NsReader, XmlVersion};
 use std::collections::BTreeMap;
 
-pub(super) type Attributes = BTreeMap<String, String>;
+pub type Attributes = BTreeMap<String, String>;
 fn valid_char(c: char) -> bool {
     matches!(c as u32, 9 | 10 | 13 | 0x20..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff)
 }
 
-pub(super) fn parse(
+pub fn parse(
     bytes: &[u8],
     root: &str,
     namespaces: &[&str],

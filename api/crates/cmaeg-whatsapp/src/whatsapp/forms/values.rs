@@ -8,7 +8,7 @@ use serde::{
 use serde_json::Value;
 use std::{collections::BTreeMap, fmt};
 
-pub(crate) type Submitted = BTreeMap<String, Value>;
+pub type Submitted = BTreeMap<String, Value>;
 
 struct Flat(Submitted);
 impl<'de> Deserialize<'de> for Flat {
@@ -38,7 +38,7 @@ impl<'de> Deserialize<'de> for Flat {
     }
 }
 
-pub(crate) fn decode(raw: &str) -> Result<(String, Submitted), Error> {
+pub fn decode(raw: &str) -> Result<(String, Submitted), Error> {
     if raw.len() > MAX_SUBMITTED_BYTES {
         return Err(Error::Invalid);
     }
@@ -52,7 +52,7 @@ pub(crate) fn decode(raw: &str) -> Result<(String, Submitted), Error> {
     Ok((token, fields))
 }
 
-pub(crate) fn submitted(message: &OutboundMessage, input: &Submitted) -> Result<Submitted, Error> {
+pub fn submitted(message: &OutboundMessage, input: &Submitted) -> Result<Submitted, Error> {
     let (_, _, fields) = schema(message)?;
     if input.len() > fields.len()
         || serde_json::to_vec(input).map_or(true, |v| v.len() > MAX_SUBMITTED_BYTES)

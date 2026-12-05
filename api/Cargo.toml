@@ -25,6 +25,7 @@ members = [
     "crates/cmaeg-storage",
     "crates/cmaeg-telegram",
     "crates/cmaeg-tools",
+    "crates/cmaeg-whatsapp",
     "crates/cmaeg",
     "crates/cma-service-auth",
     "crates/cma-service-migrations",
