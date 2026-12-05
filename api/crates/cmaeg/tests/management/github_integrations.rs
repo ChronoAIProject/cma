@@ -29,7 +29,7 @@ mod startup;
 #[path = "github_integrations/webhooks.rs"]
 mod webhooks;
 
-use super::binary_support::{free_address, spawn_ready, MountedSecrets};
+use super::binary_support::{EphemeralGateway, MountedSecrets};
 use super::*;
 
 struct Fixture {
@@ -38,7 +38,7 @@ struct Fixture {
     nyxid: FakeNyxid,
     files: MountedSecrets,
     database: database::DatabaseFixture,
-    children: Vec<tokio::process::Child>,
+    children: Vec<EphemeralGateway>,
     base: String,
     public_origin: String,
     client: Client,
@@ -87,33 +87,28 @@ impl Fixture {
         fixture.base = if migrated {
             fixture.replica().await
         } else {
-            fixture.spawn_replica().await.0
+            fixture.spawn_replica().await
         };
         fixture.public_origin = fixture.base.clone();
         fixture
     }
 
     async fn replica(&mut self) -> String {
-        let (base, log) = self.spawn_replica().await;
+        let base = self.spawn_replica().await;
         let child = self
             .children
             .last_mut()
             .expect("just started GitHub replica");
-        readiness::wait_for_initialization(child, &log).await;
-        self.wait_for_github(&base).await;
+        readiness::wait_for_github(&self.client, child).await;
         base
     }
 
-    async fn wait_for_github(&self, base: &str) {
-        readiness::wait_for_capabilities(&self.client, base).await;
-    }
-
-    async fn spawn_replica(&mut self) -> (String, std::path::PathBuf) {
-        let address = free_address();
+    async fn spawn_replica(&mut self) -> String {
+        let address = "127.0.0.1:0";
         let base = format!("http://{address}");
         let mut command = self
             .files
-            .command(&address, &self.cma, &self.nyxid, &self.provider);
+            .command(address, &self.cma, &self.nyxid, &self.provider);
         self.database.configure_gateway(&mut command);
         command.env(
             "CMAEG_MONGODB_AUTHORITY_MODE",
@@ -141,6 +136,7 @@ impl Fixture {
                     &self.base
                 },
             )
+            .env_remove("CMAEG_REPLICA_ADDRESS")
             .env_remove("CMAEG_GITHUB_CONFIG_FILE");
         if self.authoring {
             command.env("CMAEG_NON_HUMAN_PROVIDERS", "cma_codex")
@@ -160,10 +156,11 @@ impl Fixture {
         let log = self
             .files
             .dir
-            .join(format!("github-{}.log", self.children.len()));
-        self.children
-            .push(spawn_ready(command, &address, &log).await);
-        (base, log)
+            .join(format!("github-{}.log", uuid::Uuid::new_v4()));
+        let gateway = EphemeralGateway::start(command, &log).await;
+        let base = gateway.base.clone();
+        self.children.push(gateway);
+        base
     }
 
     async fn allow_startup_migration(&mut self) {
