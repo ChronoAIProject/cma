@@ -57,10 +57,27 @@ pub async fn effect<T>(
         .begin_effect(&context.lease, &digest, &label, &descriptor)
         .await
         .map_err(mongodb::error::Error::custom)?;
-    tokio::pin!(future);
-    let mut renewal = tokio::time::interval(Duration::from_secs(5));
-    let result = loop {
-        tokio::select! {biased; _=renewal.tick()=>context.runner.renew(&context.lease).await.map_err(mongodb::error::Error::custom)?, result=&mut future=>break result}
+    context
+        .runner
+        .renew(&context.lease)
+        .await
+        .map_err(mongodb::error::Error::custom)?;
+    let renew = async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            context
+                .runner
+                .renew(&context.lease)
+                .await
+                .map_err(mongodb::error::Error::custom)?;
+        }
+    };
+    // The command may hold a connection until its future is polled again.
+    // Poll renewal alongside it so pool pressure cannot suspend that command.
+    let result = tokio::select! {
+        biased;
+        result = renew => result,
+        result = future => result,
     };
     // A definite server refusal has no remaining dispatch continuation. The
     // generic migration can re-inspect and resume after such a reply.

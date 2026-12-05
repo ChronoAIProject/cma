@@ -85,7 +85,7 @@ async fn old_schema_waits_for_startup_authority_then_upgrades_without_a_migratio
         )
         .await
         .unwrap();
-    let outdated = fixture.spawn_replica().await.0;
+    let outdated = fixture.spawn_replica().await;
     let capabilities = fixture
         .read(&outdated, "/v1/github/capabilities", "token-alice")
         .await
@@ -146,7 +146,7 @@ async fn old_schema_waits_for_startup_authority_then_upgrades_without_a_migratio
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn registers_and_reads_a_redacted_github_app_without_startup_configuration() {
-    let fixture = Fixture::new(true).await;
+    let mut fixture = Fixture::new(true).await;
     let base = &fixture.base;
     let secret = "synthetic-github-webhook-custody-sentinel";
     let response = fixture
@@ -180,11 +180,10 @@ async fn registers_and_reads_a_redacted_github_app_without_startup_configuration
         .await;
     assert_eq!(read.status(), 200);
     assert_eq!(read.json::<serde_json::Value>().await.unwrap(), created);
-    assert!(
-        !std::fs::read_to_string(fixture.files.dir.join("github-0.log"))
-            .unwrap()
-            .contains(secret)
-    );
+    let gateway = fixture.children.pop().unwrap();
+    let log_path = gateway.log_path.clone();
+    gateway.shutdown().await;
+    assert!(!std::fs::read_to_string(log_path).unwrap().contains(secret));
 }
 
 #[tokio::test]

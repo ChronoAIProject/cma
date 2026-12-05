@@ -8,6 +8,14 @@ use cma_effective_config::Origin;
 use cma_service_auth::mongodb_authority::MongoAuthorityMode;
 use std::{env::VarError, sync::Arc};
 type Error = Box<dyn std::error::Error + Send + Sync>;
+
+pub(crate) struct Composition {
+    pub records: Arc<records::RecordClient>,
+    pub creator_auth: Arc<auth::CreatorAuthenticator>,
+    pub browser: Option<cma_service_auth::NyxIdAuth>,
+    pub mongo_options: Option<mongodb::options::ClientOptions>,
+}
+
 pub(crate) async fn sender_stop(
     config: &Config,
     records: &records::RecordClient,
@@ -49,14 +57,7 @@ fn gateway_database_configured() -> bool {
 pub(crate) async fn compose(
     config: &Config,
     service_auth: service_auth::ServiceAuth,
-) -> Result<
-    (
-        Arc<records::RecordClient>,
-        Arc<auth::CreatorAuthenticator>,
-        Option<cma_service_auth::NyxIdAuth>,
-    ),
-    Error,
-> {
+) -> Result<Composition, Error> {
     let custody = crate::channels::mutation::enabled_from_env()?;
     let cancellation = crate::config::channel_cancel_create_enabled()?;
     let writer_floor_required = crate::config::channel_create_fence_required()?;
@@ -81,7 +82,7 @@ pub(crate) async fn compose(
     {
         return Err("worker tracking, owner keys, and Channel create cancellation require Gateway-owned Mongo storage".into());
     }
-    let (records, creator_auth, browser) = if independent_store_enabled {
+    let (records, creator_auth, browser, mongo_options) = if independent_store_enabled {
         let mongo_uri = capture::protected(&registry::CMAEG_MONGODB_URI).map_err(|_| {
             format!("{CMAEG_MONGODB_URI} is required when independent Gateway storage is enabled")
         })?;
@@ -98,7 +99,8 @@ pub(crate) async fn compose(
         })?;
         let client_secret = capture::protected(&registry::CMAEG_NYXID_CLIENT_SECRET)
             .map_err(|_| format!("{CMAEG_NYXID_CLIENT_SECRET} is required when independent Gateway storage is enabled"))?;
-        let mongo = mongodb::Client::with_uri_str(mongo_uri).await?;
+        let options = mongodb::options::ClientOptions::parse(mongo_uri).await?;
+        let mongo = mongodb::Client::with_options(options.clone())?;
         let database_handle = mongo.database(&database_name);
         let authority = crate::serve_storage::mongo_authority()?;
         let database =
@@ -156,7 +158,7 @@ pub(crate) async fn compose(
             }
         }
         let creator_auth = Arc::new(creator_auth);
-        (records, creator_auth, Some(service_identity))
+        (records, creator_auth, Some(service_identity), Some(options))
     } else {
         capture::conditional(&registry::CMAEG_MONGODB_URI);
         capture::conditional(&registry::CMAEG_MONGODB_DATABASE);
@@ -175,10 +177,15 @@ pub(crate) async fn compose(
         let creator_auth = std::sync::Arc::new(auth::CreatorAuthenticator::new(
             &config.management.nyxid_base_url,
         )?);
-        (records, creator_auth, None)
+        (records, creator_auth, None, None)
     };
     capture::resolved(&registry::OWNER_KEY_AUTH, owner_key_auth, Origin::Derived);
-    Ok((records, creator_auth, browser))
+    Ok(Composition {
+        records,
+        creator_auth,
+        browser,
+        mongo_options,
+    })
 }
 
 async fn channel_create_authority(

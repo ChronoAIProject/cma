@@ -62,8 +62,12 @@ pub(crate) async fn serve(
     let request_audit = crate::request_audit::Writer::configured(&config, &service_auth)?;
     // Prove the renewable credential before advertising gateway readiness.
     service_auth.bearer().await?;
-    let (records, creator_auth, browser) =
-        crate::serve_storage::compose(&config, service_auth.clone()).await?;
+    let crate::serve_storage::Composition {
+        records,
+        creator_auth,
+        browser,
+        mongo_options,
+    } = crate::serve_storage::compose(&config, service_auth.clone()).await?;
     let sender_stop = crate::serve_storage::sender_stop(&config, &records).await?;
     let console_sessions = console::prepare_sessions(&config.console, &records).await?;
     let metrics = telemetry::install()?;
@@ -362,7 +366,7 @@ pub(crate) async fn serve(
     let _connection_worker = connections.start_completion_worker(completion_launcher);
     let (listener, ephemeral) = http_listener.bind(config.listen).await?;
     let github_initialization =
-        crate::github::Initialization::start(state.clone(), ingress.clone());
+        crate::github::Initialization::start(state.clone(), ingress.clone(), mongo_options);
     let ingress = ingress.with_receipt_observer(Arc::new(connections.clone()));
     let metrics =
         crate::serve_routed::start_metrics(config.metrics_listen, metrics, &routed).await?;

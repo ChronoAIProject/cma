@@ -160,14 +160,6 @@ struct LifecycleDelivery<'a> {
 }
 
 impl Gateway {
-    pub(crate) async fn from_records(
-        records: &crate::records::RecordClient,
-        keys: Arc<MasterKeyRing>,
-    ) -> Option<Self> {
-        let database = records.database()?;
-        startup::initialize(database, keys).await
-    }
-
     pub async fn open(database: Database, keys: Arc<MasterKeyRing>) -> Result<Self, Error> {
         Ok(Self {
             store: store::Store::open(database, keys).await?,
