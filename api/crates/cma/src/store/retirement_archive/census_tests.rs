@@ -397,3 +397,6 @@ async fn real_activity_store_keeps_prefixed_and_concrete_path_resource_history()
 
 #[path = "census_document_tests.rs"]
 mod documents;
+
+#[path = "census_funding_tests.rs"]
+mod funding;

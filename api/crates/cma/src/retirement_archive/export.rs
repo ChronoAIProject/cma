@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::retirement_archive::{capture, schema_sha256, ArchiveStore};
+use crate::store::retirement_archive::{capture, select_writer_schema, ArchiveStore};
 use layer2_core::document_artifacts::DocumentBlobStore;
 use layer3_adapter::{
     archive_source::{Kind, SnapshotTree},
@@ -62,7 +62,7 @@ pub(crate) async fn build(
         }
         tree.verify_unchanged()?;
     }
-    let (database, external) = capture(store, request, bytes, custody, blobs).await?;
+    let (mut database, external) = capture(store, request, bytes, custody, blobs).await?;
     let manifest = Manifest {
         format: 1,
         operation_id: request.operation_id.clone(),
@@ -73,7 +73,7 @@ pub(crate) async fn build(
         original_source: custody.retain(&request.operation_id, original).await?,
         exclusion: custody.retain(&request.operation_id, exclusion).await?,
         custody: policy.clone(),
-        schema_sha256: schema_sha256(),
+        schema_sha256: select_writer_schema(&mut database),
         external,
         files,
         database,

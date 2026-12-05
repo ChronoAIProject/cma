@@ -47,6 +47,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     "agent_suggestions",
     "agent_command_orders",
     "agent_commands",
+    super::sandbox_mongo::AGENT_COMMAND_FUNDING_ATTEMPTS,
     "agent_creation_provenance",
     "agent_access_tools",
     "agent_access_requests",
@@ -194,36 +195,8 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     super::released_runtimes::TRANSITIONS_COLLECTION,
 ];
 // These stores activate separately. Existing credentials still start while disabled.
-pub(crate) const OPTIONAL_COLLECTIONS: &[&str] = &[
-    super::migrations::usage_projections::COLLECTION,
-    retained_consents::COLLECTION,
-    super::migrations::measured_custody::COLLECTION,
-    super::migrations::measured_batches::COLLECTION,
-    super::migrations::measured_index::PROJECTIONS,
-    super::migrations::measured_index::MANIFESTS,
-    super::migrations::measured_index::BATCHES,
-    super::agent_log_segments::active_proof::COLLECTION,
-    super::legacy_answer::COLLECTION,
-    super::sandbox_usage_export::CAPTURES,
-    super::sandbox_usage_export::EVIDENCE,
-    super::sandbox_usage_export::OUTBOX,
-    super::sandbox_usage_export::STREAMS,
-    super::sandbox_usage_export::INVENTORY,
-    super::home_backups::SCHEDULES_COLLECTION,
-    super::home_backups::BACKUPS_COLLECTION,
-    super::allocation_buckets::COLLECTION,
-    super::agent_observation::COLLECTION,
-    super::released_runtimes::COLLECTION,
-    super::released_runtimes::TRANSITIONS_COLLECTION,
-    super::native_cold_pool_retirements::COLLECTION,
-    super::creation_outcomes::COLLECTION,
-    // Resource execution reads its activation record on ordinary share and
-    // revocation paths; credentials issued before it still start.
-    "resource_execution_effects_v1",
-    "resource_execution_grants_v1",
-    "resource_execution_records_v1",
-    "resource_revocation_operations_v1",
-];
+pub(crate) use optional::OPTIONAL_COLLECTIONS;
+mod optional;
 const USAGE_PROJECTIONS: &str = super::migrations::usage_projections::COLLECTION;
 const USAGE_PROJECTION_ACTIONS: &[&str] = &["find", "insert", "remove", "listIndexes"];
 mod measured;

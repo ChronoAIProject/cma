@@ -21,6 +21,10 @@ mod continuation;
 pub(in crate::sandbox) mod continuation_retry;
 pub use continuation_retry::{DeferredCommandAttempt, SOURCE_DEFERRED_FAILURE};
 mod event;
+mod funding_attempt;
+pub use funding_attempt::{
+    BeginFundingAdmission, FundingAdmissionAttempt, FundingAdmissionRefusal, FundingRefusalReason,
+};
 mod evidence;
 pub(in crate::sandbox) mod execution_authority;
 pub(in crate::sandbox) mod execution_dispatch;

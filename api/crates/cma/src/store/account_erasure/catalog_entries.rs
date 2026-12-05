@@ -97,6 +97,7 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("agent_artifacts", Linked(Agents, &["agent_id"]) => true, Reference(ReferenceRule::Identities) => false),
     entry!("agent_channel_usage", Linked(Agents, &["_id"]) => true, Reference(ReferenceRule::Identities) => false),
     entry!("agent_suggestions", Linked(Agents, &["agent_id"]) => false, Owner(&["owner"]) => true),
+    entry!(crate::store::sandbox_mongo::AGENT_COMMAND_FUNDING_ATTEMPTS, Linked(Agents, &["agent_id"]) => true),
     entry!("agent_command_orders", Linked(Agents, &["_id"]) => true),
     entry!("agent_commands", Linked(Agents, &["agent_id"]) => true, Reference(ReferenceRule::Identities) => false),
     entry!("agent_creation_provenance", Linked(Agents, &["_id"]) => true, Reference(ReferenceRule::Identities) => false),

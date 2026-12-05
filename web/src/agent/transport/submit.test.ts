@@ -420,3 +420,59 @@ it('allows another submission after a definitive model budget refusal without re
   );
   expect(onAccepted).toHaveBeenCalledOnce();
 });
+
+it.each([
+  [503, 'model_funding_unavailable', 'same_request'],
+  [402, 'model_funding_insufficient', 'after_funding_change'],
+] as const)(
+  'retains the exact funding refusal for an explicit retry after reload (%s)',
+  async (status, code, retry) => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            error: {
+              type: 'server_error',
+              code,
+              message: 'Funding refusal',
+              param: null,
+              admission: { version: 1, state: 'refused', attempt_revision: '1', retry },
+            },
+          },
+          { status, headers: status === 503 ? { 'Retry-After': '5' } : {} },
+        ),
+      )
+      .mockImplementation(async (url) =>
+        String(url).endsWith('/receipt') ? Response.json(null) : acceptedResponse(),
+      );
+    const sdk = createClient({ fetch });
+    const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+    journal.select(true);
+    const onAccepted = vi.fn();
+    await expect(submitAgentInput(sdk, journal, 'original', { onAccepted })).rejects.toMatchObject({
+      code,
+      fundingRetry: retry,
+    });
+    expect(journal.read()?.state).toBe('pending');
+    const reloaded = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+    if (status === 503) {
+      expect(await recoverAgentInput(sdk, reloaded, { onAccepted })).toBe(false);
+      vi.setSystemTime(Date.now() + 5000);
+    }
+    expect(await recoverAgentInput(sdk, reloaded, { onAccepted }, false)).toBe(false);
+    fetch.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    await expect(recoverAgentInput(sdk, reloaded, { onAccepted })).rejects.toThrow(
+      'operation expected a JSON response',
+    );
+    expect(await recoverAgentInput(sdk, reloaded, { onAccepted })).toBe(true);
+    const writes = fetch.mock.calls.filter(([url]) => !String(url).endsWith('/receipt'));
+    expect(writes).toHaveLength(2);
+    expect(writes[1]?.[1]?.body).toBe(writes[0]?.[1]?.body);
+    expect(new Headers(writes[1]?.[1]?.headers).get('idempotency-key')).toBe(
+      new Headers(writes[0]?.[1]?.headers).get('idempotency-key'),
+    );
+    expect(onAccepted).toHaveBeenCalledExactlyOnceWith(receipt);
+  },
+);

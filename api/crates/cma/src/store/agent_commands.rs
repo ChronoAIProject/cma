@@ -1,22 +1,19 @@
 //! Durable command/response reservation in an additive ledger. No runtime input
 //! is issued here; unknown commits are recovered by the same idempotency key.
 
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentCommandStore, CommandLedgerError, CommandReservation,
-    CommandReservationResult,
+    AdmittedAgentCommand, AgentCommandStore, BeginFundingAdmission, CommandLedgerError,
+    CommandReservation, CommandReservationResult, FundingAdmissionAttempt, FundingRefusalReason,
 };
 use mongodb::bson::doc;
 
-use super::sandbox_mongo::{
-    abort_with_acknowledgment, commit_transaction, is_confirmed_body_retry, is_duplicate_key,
-    start_transaction, CommitOutcome, MongoSandboxStore,
-};
+use super::sandbox_mongo::MongoSandboxStore;
 
 pub(super) mod audit;
 pub(super) mod binding;
 pub(super) mod command_review;
+mod funding_admission;
 mod interrupting_message;
 pub(in crate::store) mod lane_records;
 pub(in crate::store) mod queued_cancellation;
@@ -27,6 +24,7 @@ pub(super) mod reconcile_park;
 pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
+mod reserve_transaction;
 mod retry;
 mod targeted_control;
 pub(in crate::store) mod unclaimed;
@@ -293,129 +291,44 @@ impl AgentCommandStore for MongoSandboxStore {
             .transpose()
     }
 
+    async fn begin_funding_admission(
+        &self,
+        request: &CommandReservation,
+    ) -> Result<BeginFundingAdmission, CommandLedgerError> {
+        funding_admission::begin(self, request).await
+    }
+
+    async fn refuse_funding_admission(
+        &self,
+        request: &CommandReservation,
+        attempt: &FundingAdmissionAttempt,
+        reason: FundingRefusalReason,
+    ) -> Result<FundingAdmissionAttempt, CommandLedgerError> {
+        funding_admission::refuse(self, request, attempt, reason).await
+    }
+
+    async fn recover_funding_admission(
+        &self,
+        request: &CommandReservation,
+        expected: &FundingAdmissionAttempt,
+    ) -> Result<(), CommandLedgerError> {
+        funding_admission::recover(self, request, expected).await
+    }
+
+    async fn reserve_funded_command(
+        &self,
+        request: CommandReservation,
+        attempt: &FundingAdmissionAttempt,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reserve_command_with_attempt(request, Some(attempt))
+            .await
+    }
+
     async fn reserve_command(
         &self,
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
-        let mut observation = crate::telemetry::work::Admission::new("reserve_command");
-        let result = async {
-            request.require_non_channel()?;
-            request.validate()?;
-            if self
-                .fleet_log_activation
-                .selected(&request.envelope.agent_id)
-                && matches!(
-                    request.envelope.command,
-                    layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-                )
-            {
-                request.require_current_authority()?;
-                self.prepare_fleet_log(&request.envelope.agent_id).await;
-            }
-            // Local period-row writers are scheduled for the whole retry loop
-            // (concurrency rule 5); the guard drops with this block, before
-            // the admission telemetry below is recorded.
-            let _platform = match request.envelope.command {
-                layer2_core::sandbox::agent_io::AgentCommand::Message { .. } => {
-                    self.platform_write_guard().await
-                }
-                _ => None,
-            };
-            let mut retries = retry::CommandAdmissionRetries::new(request.authority_deadline);
-            let mut transient_abort = false;
-            while retries.next().await {
-                request.require_current_authority()?;
-                let mut session = self
-                    .client
-                    .start_session()
-                    .await
-                    .map_err(|_| CommandLedgerError::Unavailable)?;
-                start_transaction(&mut session)
-                    .await
-                    .map_err(|_| CommandLedgerError::Unavailable)?;
-                let result = match reserve::apply(self, &request, &mut session).await {
-                    Ok(result) => result,
-                    Err(ApplyError::Domain(error)) => {
-                        if error == CommandLedgerError::Conflict
-                            && request.binding.is_none()
-                            && request.envelope.continuation.is_none()
-                        {
-                            abort_with_acknowledgment(&mut session)
-                                .await
-                                .map_err(|_| CommandLedgerError::Unavailable)?;
-                            tracing::info!(agent_hash = %request.admission_agent_hash(),
-                                transaction_disposition = "precommit_abort_acknowledged",
-                                "Command admission transaction refused");
-                            return Err(CommandLedgerError::KnownAborted);
-                        }
-                        let _ = session.abort_guarded().await;
-                        return Err(error);
-                    }
-                    Err(ApplyError::Driver(error)) => {
-                        let _ = session.abort_guarded().await;
-                        if is_confirmed_body_retry(&error) {
-                            if is_duplicate_key(&error)
-                                && self.response_identity_conflicts(&request).await?
-                            {
-                                tracing::info!(agent_hash = %request.admission_agent_hash(),
-                                    condition = "response_id_exists",
-                                    "Command admission identity refused");
-                                return Err(CommandLedgerError::Conflict);
-                            }
-                            transient_abort = true;
-                            tracing::info!(agent_hash = %request.admission_agent_hash(),
-                                driver_code = super::member_write_diagnostics::driver_code(&error),
-                                transaction_disposition = "body_retry",
-                                "Command admission transaction refused");
-                            continue;
-                        }
-                        return Err(CommandLedgerError::Unavailable);
-                    }
-                };
-                if let Err(error) = request.require_current_authority() {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => return Ok(result),
-                    CommitOutcome::Retry(error) => {
-                        transient_abort = true;
-                        tracing::info!(agent_hash = %request.admission_agent_hash(),
-                            driver_code = super::member_write_diagnostics::driver_code(&error),
-                            transaction_disposition = "commit_retry",
-                            "Command admission transaction refused");
-                        continue;
-                    }
-                    // Nothing has executed. Never acknowledge an unconfirmed
-                    // reservation or discard its permanent idempotency identity.
-                    outcome @ (CommitOutcome::Unknown(_) | CommitOutcome::Failed(_)) => {
-                        tracing::info!(agent_hash = %request.admission_agent_hash(),
-                            transaction_disposition = if matches!(outcome, CommitOutcome::Unknown(_)) {
-                                "commit_unknown"
-                            } else {
-                                "commit_failed"
-                            },
-                            "Command admission transaction refused");
-                        return Err(CommandLedgerError::Unavailable);
-                    }
-                }
-            }
-            Err(if transient_abort
-                && request.binding.is_none()
-                && request.envelope.continuation.is_none()
-                && matches!(request.envelope.command, layer2_core::sandbox::agent_io::AgentCommand::Message { .. })
-            {
-                CommandLedgerError::Unavailable
-            } else {
-                CommandLedgerError::Conflict
-            })
-        }
-        .await;
-        observation.reservation(&result);
-        if matches!(&result, Ok(CommandReservationResult::Created(_))) {
-            self.notify_agent_command_admitted();
-        }
-        result
+        self.reserve_command_with_attempt(request, None).await
     }
 
     async fn get_command(

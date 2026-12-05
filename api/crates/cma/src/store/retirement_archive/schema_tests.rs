@@ -7,10 +7,38 @@ use layer3_adapter::permanent_custody::PermanentCustody;
 
 #[tokio::test]
 async fn frozen_census_before_legal_receipts_still_matches() {
-    assert_eq!(manifest_collections(), pre_legal_consent::COLLECTIONS);
-    assert_eq!(schema_sha256(), pre_legal_consent::SHA256);
+    let names: Vec<_> = manifest_collections()
+        .iter()
+        .copied()
+        .filter(|name| *name != FUNDING_ATTEMPTS)
+        .collect();
+    let audit: Vec<_> = AUDIT
+        .iter()
+        .copied()
+        .filter(|(name, _)| names.contains(name))
+        .collect();
+    assert_eq!(names, pre_legal_consent::COLLECTIONS);
+    assert_eq!(
+        digest(format!("archive-census-v2\n{audit:?}\n{}", names.join("\n")).as_bytes()),
+        pre_legal_consent::SHA256
+    );
     let current = manifest().await;
-    assert!(matches_current(&current, current.clone()).unwrap());
+    let mut previous = current.clone();
+    previous.schema_sha256 = select_writer_schema(&mut previous.database);
+    assert_eq!(previous.schema_sha256, pre_legal_consent::SHA256);
+    assert!(matches_current(&previous, current.clone()).unwrap());
+    let mut populated = current.clone();
+    populated
+        .database
+        .iter_mut()
+        .find(|row| row.collection == FUNDING_ATTEMPTS)
+        .unwrap()
+        .documents = 1;
+    assert_eq!(
+        select_writer_schema(&mut populated.database),
+        schema_sha256()
+    );
+    assert!(!matches_current(&previous, populated).unwrap());
     let mut missing = current;
     missing.database.pop();
     assert!(validate_manifest_census(&missing).is_err());

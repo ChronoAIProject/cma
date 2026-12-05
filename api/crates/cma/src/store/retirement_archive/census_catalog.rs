@@ -70,6 +70,10 @@ pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("agent_suggestions", Agent(&["agent_id"])),
     ("agent_command_orders", Agent(&["_id"])),
     ("agent_commands", Agent(&["agent_id"])),
+    (
+        crate::store::sandbox_mongo::AGENT_COMMAND_FUNDING_ATTEMPTS,
+        Agent(&["agent_id"]),
+    ),
     ("agent_creation_provenance", Sandbox(&["record.sandbox_id"])),
     ("agent_access_tools", Agent(&["agent_id"])),
     (

@@ -1,9 +1,13 @@
 use super::*;
+use crate::sandbox::agent_io::{
+    BeginFundingAdmission, FundingAdmissionAttempt, FundingRefusalReason,
+};
 
 enum FirstWrite {
     ConflictBeforeCommit,
     UnavailableBeforeCommit,
     LoseCommittedReply,
+    CommitThenWait(Arc<Notify>),
     Delay {
         entered: Arc<Notify>,
         proceed: Arc<Notify>,
@@ -27,34 +31,47 @@ impl AdmissionStore {
 
 #[async_trait]
 impl AgentCommandStore for AdmissionStore {
+    async fn begin_funding_admission(
+        &self,
+        request: &CommandReservation,
+    ) -> Result<BeginFundingAdmission, CommandLedgerError> {
+        self.store.begin_funding_admission(request).await
+    }
+
+    async fn refuse_funding_admission(
+        &self,
+        request: &CommandReservation,
+        expected: &FundingAdmissionAttempt,
+        reason: FundingRefusalReason,
+    ) -> Result<FundingAdmissionAttempt, CommandLedgerError> {
+        self.store
+            .refuse_funding_admission(request, expected, reason)
+            .await
+    }
+
+    async fn recover_funding_admission(
+        &self,
+        request: &CommandReservation,
+        expected: &FundingAdmissionAttempt,
+    ) -> Result<(), CommandLedgerError> {
+        self.store
+            .recover_funding_admission(request, expected)
+            .await
+    }
+
     async fn reserve_command(
         &self,
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
-        let first = self.first.lock().unwrap().take();
-        match first {
-            Some(FirstWrite::ConflictBeforeCommit) => return Err(CommandLedgerError::Conflict),
-            Some(FirstWrite::UnavailableBeforeCommit) => {
-                return Err(CommandLedgerError::Unavailable)
-            }
-            Some(FirstWrite::LoseCommittedReply) => {
-                self.store.reserve_command(request).await?;
-                return Err(CommandLedgerError::Unavailable);
-            }
-            Some(FirstWrite::Delay {
-                entered,
-                proceed,
-                definite_refusal,
-            }) => {
-                entered.notify_one();
-                proceed.notified().await;
-                if definite_refusal {
-                    return Err(CommandLedgerError::Conflict);
-                }
-            }
-            None => {}
-        }
-        self.store.reserve_command(request).await
+        self.reserve(request, None).await
+    }
+
+    async fn reserve_funded_command(
+        &self,
+        request: CommandReservation,
+        expected: &FundingAdmissionAttempt,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reserve(request, Some(expected)).await
     }
 
     async fn get_admitted_command(
@@ -244,8 +261,8 @@ async fn model_credit_exact_retry_recovers_pending_identity_after_unavailable_ad
     changed.command = AgentCommand::message("a different request");
     assert!(matches!(
         admit(changed).await,
-        Err(CommandAdmissionError::Input(
-            AgentOperationError::ModelFunding(FundingError::CheckpointChanged)
+        Err(CommandAdmissionError::Ledger(
+            CommandLedgerError::IdempotencyConflict
         ))
     ));
     gateway.credential_generation.store(2, Ordering::SeqCst);
@@ -316,8 +333,13 @@ async fn model_credit_delayed_admission_cannot_release_recovered_winners_hold() 
             .await
             .unwrap()
             .is_none());
-        let recovered = submit(retry, caller).await.unwrap();
-        assert_eq!(recovered.receipt.command_id, pending.items[0]);
+        assert!(matches!(
+            submit(retry.clone(), caller.clone()).await,
+            Err(CommandAdmissionError::Input(
+                AgentOperationError::ModelFunding(FundingError::ReconciliationRequired)
+            ))
+        ));
+        assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
         proceed.notify_one();
         let initial = first.await.unwrap();
         if definite_refusal {
@@ -326,14 +348,18 @@ async fn model_credit_delayed_admission_cannot_release_recovered_winners_hold() 
                 Err(CommandAdmissionError::Ledger(CommandLedgerError::Conflict))
             ));
         } else {
-            assert_eq!(initial.unwrap().receipt, recovered.receipt);
+            assert_eq!(initial.unwrap().receipt.command_id, pending.items[0]);
+        }
+        let recovered = submit(retry, caller).await.unwrap();
+        if !definite_refusal {
+            assert_eq!(recovered.receipt.command_id, pending.items[0]);
         }
         let work = store.command_work_page(&page).await.unwrap();
         assert_eq!(work.items.len(), 1);
         assert!(work.next.is_none());
         assert_eq!(
             funding.pending_commands(&page).await.unwrap().items,
-            pending.items
+            vec![recovered.receipt.command_id]
         );
         assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
         assert_eq!(gateway.calls.load(Ordering::SeqCst), 0);
@@ -387,8 +413,10 @@ async fn model_credit_two_definitive_refusals_return_the_balance_after_both_writ
     changed.revision += 1;
     store.save_agent(revision, changed).await.unwrap();
     assert!(matches!(
-        submit(retry).await,
-        Err(CommandAdmissionError::Ledger(CommandLedgerError::Conflict))
+        submit(retry.clone()).await,
+        Err(CommandAdmissionError::Input(
+            AgentOperationError::ModelFunding(FundingError::ReconciliationRequired)
+        ))
     ));
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
     let page = PageRequest::new(1, None).unwrap();
@@ -400,6 +428,10 @@ async fn model_credit_two_definitive_refusals_return_the_balance_after_both_writ
         Err(CommandAdmissionError::Ledger(CommandLedgerError::Conflict))
     ));
 
+    assert!(matches!(
+        submit(retry).await,
+        Err(CommandAdmissionError::Ledger(CommandLedgerError::Conflict))
+    ));
     assert!(store
         .command_work_page(&page)
         .await
@@ -415,3 +447,50 @@ async fn model_credit_two_definitive_refusals_return_the_balance_after_both_writ
     assert_eq!(*ledger.lock().unwrap().available(&payer), 5);
     assert_eq!(gateway.calls.load(Ordering::SeqCst), 0);
 }
+
+impl AdmissionStore {
+    async fn reserve(
+        &self,
+        request: CommandReservation,
+        expected: Option<&FundingAdmissionAttempt>,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        let first = self.first.lock().unwrap().take();
+        let reserve = async {
+            match expected {
+                Some(expected) => self.store.reserve_funded_command(request, expected).await,
+                None => self.store.reserve_command(request).await,
+            }
+        };
+        match first {
+            Some(FirstWrite::ConflictBeforeCommit) => return Err(CommandLedgerError::Conflict),
+            Some(FirstWrite::UnavailableBeforeCommit) => {
+                return Err(CommandLedgerError::Unavailable)
+            }
+            Some(FirstWrite::LoseCommittedReply) => {
+                reserve.await?;
+                return Err(CommandLedgerError::Unavailable);
+            }
+            Some(FirstWrite::CommitThenWait(entered)) => {
+                reserve.await?;
+                entered.notify_one();
+                return std::future::pending().await;
+            }
+            Some(FirstWrite::Delay {
+                entered,
+                proceed,
+                definite_refusal,
+            }) => {
+                entered.notify_one();
+                proceed.notified().await;
+                if definite_refusal {
+                    return Err(CommandLedgerError::Conflict);
+                }
+            }
+            None => {}
+        }
+        reserve.await
+    }
+}
+
+#[path = "command_funding_interruption_tests.rs"]
+mod interruption;

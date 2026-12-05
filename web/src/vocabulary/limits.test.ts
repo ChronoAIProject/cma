@@ -2,6 +2,18 @@ import { ApiError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { isModelBudgetRefusal, limitMessage } from './limits';
 
+it('distinguishes funding authorization outages from an insufficient balance', () => {
+  expect(limitMessage(new ApiError(503, 'upstream detail', 'model_funding_unavailable'))).toMatch(
+    /authorization is temporarily unavailable.*original request/i,
+  );
+  expect(limitMessage(new ApiError(402, 'upstream detail', 'model_funding_insufficient'))).toMatch(
+    /not enough model credits.*person who manages model funding/i,
+  );
+  expect(
+    limitMessage(new ApiError(402, 'upstream detail', 'model_funding_unavailable')),
+  ).toBeUndefined();
+});
+
 afterEach(() => vi.useRealTimers());
 
 it('uses the supplied retry deadline for a request throttle, not for a full allowance', () => {

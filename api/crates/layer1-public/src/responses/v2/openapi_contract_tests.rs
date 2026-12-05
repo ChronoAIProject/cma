@@ -14,6 +14,37 @@ const RETRIEVE: &str = "/api/v2/responses/{response_id}";
 pub(super) const REPLAY: &str = "/api/v2/responses/{response_id}/events";
 const ITEMS: &str = "/api/v2/conversations/{conversation_id}/items";
 
+#[test]
+fn funding_refusal_is_published_for_both_response_creation_routes() {
+    let full = serde_json::to_value(openapi::document()).unwrap();
+    let scoped = openapi::agent_manager_document();
+    for (document, route) in [
+        (&full, CREATE),
+        (&full, CREATE_ALIAS),
+        (&scoped, CREATE_ALIAS),
+    ] {
+        let responses = &document["paths"][route]["post"]["responses"];
+        let schemas = &document["components"]["schemas"];
+        let error = &schemas["ResponsesV2Error"];
+        let evidence = &schemas["FundingRefusalEvidence"];
+        assert!(responses["402"]["content"]["application/json"]["schema"].is_object());
+        assert!(responses["503"]["headers"]["Retry-After"].is_object());
+        assert!(error["properties"]["admission"].is_object());
+        assert!(!error["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field == "admission"));
+        check_shape(
+            document,
+            evidence,
+            &json!({
+                "version": 1, "state": "refused", "attempt_revision": "1", "retry": "same_request"
+            }),
+        );
+    }
+}
+
 #[tokio::test]
 async fn missing_response_observation_has_a_published_error_schema() {
     let fixture = fixture().await;

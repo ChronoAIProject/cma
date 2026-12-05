@@ -52,8 +52,11 @@ pub(super) struct CreateV2ResponseRequest {
     responses(
         (status = 200, body = String, content_type = "text/event-stream"),
         (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 402, description = "Insufficient model credits (model_funding_insufficient)", body = error::ResponsesV2ErrorEnvelope),
         (status = 409, description = "Command conflict, including reuse of an idempotency key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope),
-        (status = 422, description = "Invalid response request fields", body = error::ResponsesV2ErrorEnvelope)
+        (status = 422, description = "Invalid response request fields", body = error::ResponsesV2ErrorEnvelope),
+        (status = 503, description = "Admission unavailable. A verified temporary funding refusal includes admission evidence and Retry-After.", body = error::ResponsesV2ErrorEnvelope,
+            headers(("Retry-After" = String, description = "Earliest retry time for the original request when same-request refusal evidence is present")))
     )
 )]
 pub(super) async fn create(
@@ -71,8 +74,11 @@ pub(super) async fn create(
     responses(
         (status = 200, body = String, content_type = "text/event-stream"),
         (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 402, description = "Insufficient model credits (model_funding_insufficient)", body = error::ResponsesV2ErrorEnvelope),
         (status = 409, description = "Command conflict, including reuse of an idempotency key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope),
-        (status = 422, description = "Invalid response request fields", body = error::ResponsesV2ErrorEnvelope)
+        (status = 422, description = "Invalid response request fields", body = error::ResponsesV2ErrorEnvelope),
+        (status = 503, description = "Admission unavailable. A verified temporary funding refusal includes admission evidence and Retry-After.", body = error::ResponsesV2ErrorEnvelope,
+            headers(("Retry-After" = String, description = "Earliest retry time for the original request when same-request refusal evidence is present")))
     )
 )]
 pub(super) async fn create_alias(

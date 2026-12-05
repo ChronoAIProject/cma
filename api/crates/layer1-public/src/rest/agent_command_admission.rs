@@ -220,6 +220,9 @@ fn admission_problem(error: CommandAdmissionError) -> Response {
             crate::model_budget_problem::owner_exhausted(reset_at)
         }
         CommandAdmissionError::Access(error) => ResourceProblem(error).into_response(),
+        CommandAdmissionError::FundingRefused(refusal) => {
+            crate::model_funding_problem::rest_refusal(refusal)
+        }
         CommandAdmissionError::Input(error) => InstanceProblem::from(error).into_response(),
         CommandAdmissionError::Authority(CommandAuthorizationError::Revoked) => {
             InstanceProblem::Forbidden.into_response()
@@ -293,4 +296,10 @@ mod session_capacity_tests {
             assert_eq!(body.as_object().unwrap().len(), 5);
         }
     }
+}
+
+#[tokio::test]
+async fn funding_refusal_contract() {
+    crate::model_funding_problem_tests::assert_funding_refusal_contract(admission_problem, false)
+        .await;
 }

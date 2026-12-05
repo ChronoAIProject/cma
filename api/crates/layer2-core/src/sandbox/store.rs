@@ -429,6 +429,7 @@ struct State {
         HashMap<crate::ids::AgentCommandId, super::agent_io::QueuedCancellationBinding>,
     command_authorization_audits:
         std::collections::BTreeMap<String, super::agent_io::CommandAuthorizationAudit>,
+    funding_admission_attempts: HashMap<String, crate::sandbox::agent_io::FundingAdmissionAttempt>,
     agent_command_keys: HashMap<(String, String), crate::ids::AgentCommandId>,
     agent_command_orders: HashMap<AgentId, super::agent_io::CommandLane>,
     #[cfg(test)]

@@ -37,6 +37,7 @@ mod recovery;
 #[path = "admission_refresh.rs"]
 mod refresh;
 
+pub(super) use authority::{bounded, command_capability};
 use refresh::RevisionRefresh;
 
 /// Selected by a trusted interface adapter, separately from client intent.
@@ -67,6 +68,8 @@ pub enum CommandAdmissionError {
     Input(#[from] AgentOperationError),
     #[error("the requested model does not match the current Agent settings")]
     ModelMismatch,
+    #[error("model funding refused command admission")]
+    FundingRefused(FundingAdmissionRefusal),
 }
 
 #[derive(Clone)]
@@ -193,7 +196,6 @@ impl AgentCommandService {
         let target = ResourceTarget::Agent {
             agent_id: request.envelope.agent_id.clone(),
         };
-        let capability = command_capability(&request.envelope.command);
         let requires_funding = self
             .require_model_credit(&request.envelope.command)
             .is_err();
@@ -201,36 +203,39 @@ impl AgentCommandService {
             && !self.task_experience.allows(&context.caller.subject,
                 crate::sandbox::task_experience::TaskExperienceCapability::SuggestedFollowupAdmission))
             || !permits_admission(&self.task_experience, context, &request.envelope);
-        if requires_funding || policy_refused {
-            let existing = self
-                .with_authority_bound(
-                    &authorized,
-                    capability,
-                    self.store
-                        .get_admitted_command(&request.scope(), &request.key_sha256),
-                )
-                .await;
-            self.fence(&authorized, &target, capability).await?;
-            if let Some(record) = existing?? {
-                let CommandReservationResult::Existing(record) = request.replay(record)? else {
-                    return Err(CommandLedgerError::Corrupt.into());
-                };
-                return Ok(CommandStatusView::from_record(&record));
-            }
-            if policy_refused {
-                return Err(ResourceAccessError::Access(AccessError::Forbidden).into());
-            }
-        }
-        let expected = request.clone();
-        let refresh =
-            RevisionRefresh::capture(&authorized, &submission, &request, binding_policy.is_none());
         let retry_deadline = request
             .authority_deadline
             .map_or(tokio::time::Instant::now() + IO_BOUND, |deadline| {
                 deadline.min(tokio::time::Instant::now() + IO_BOUND)
             });
-        let mut deferred_refusal = self.model_credit_refusal();
-        let result = async {
+        let admit = async {
+            if requires_funding || policy_refused {
+                if let Some(receipt) = self
+                    .exact_funding_replay(&authorized, &target, &request)
+                    .await?
+                {
+                    return Ok(receipt);
+                }
+                if policy_refused {
+                    return Err(ResourceAccessError::Access(AccessError::Forbidden).into());
+                }
+            }
+            let funding_attempt = match self
+                .funding_admission(&authorized, &target, &request, requires_funding)
+                .await?
+            {
+                model_credit::FundingAdmission::Proceed(attempt) => attempt,
+                model_credit::FundingAdmission::Admitted(receipt) => return Ok(*receipt),
+            };
+            let expected = request.clone();
+            let refresh = RevisionRefresh::capture(
+                &authorized,
+                &submission,
+                &request,
+                binding_policy.is_none(),
+            );
+            let mut deferred_refusal = self.model_credit_refusal();
+            let result = async {
             let mut setup_retried = false;
             for attempt in 0..ADMISSION_ATTEMPTS {
                 let may_refresh = !setup_retried && refresh.enabled() && attempt + 1 < ADMISSION_ATTEMPTS;
@@ -239,7 +244,7 @@ impl AgentCommandService {
                         &authorized,
                         &target,
                         request,
-                        requires_funding,
+                        funding_attempt.as_deref(),
                         may_refresh,
                         &mut deferred_refusal,
                     )
@@ -317,8 +322,17 @@ impl AgentCommandService {
             Err(CommandLedgerError::Conflict.into())
         }
         .await;
-        deferred_refusal.settle().await?;
-        result
+            deferred_refusal.settle().await?;
+            self.complete_funding_attempt(&authorized, &target, &expected, funding_attempt, result)
+                .await
+        };
+        if requires_funding {
+            tokio::time::timeout_at(retry_deadline, Box::pin(admit))
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?
+        } else {
+            Box::pin(admit).await
+        }
     }
 
     pub(super) async fn prepare(
@@ -475,21 +489,5 @@ impl AgentCommandService {
             )?),
         };
         Ok((authorized, request))
-    }
-}
-
-pub(super) async fn bounded<T>(
-    work: impl std::future::Future<Output = T>,
-) -> Result<T, CommandAdmissionError> {
-    tokio::time::timeout(IO_BOUND, work)
-        .await
-        .map_err(|_| CommandLedgerError::Unavailable.into())
-}
-
-pub(super) fn command_capability(command: &AgentCommand) -> ResourceCapability {
-    match command {
-        AgentCommand::Message { .. } => ResourceCapability::Interact,
-        AgentCommand::Steer { .. } | AgentCommand::Interrupt => ResourceCapability::OperateAgent,
-        AgentCommand::AnswerApproval { .. } => ResourceCapability::ResolveApproval,
     }
 }

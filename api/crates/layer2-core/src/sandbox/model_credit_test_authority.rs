@@ -25,6 +25,7 @@ pub(in crate::sandbox) struct LedgerState {
     pub(in crate::sandbox) begin_barrier: Option<std::sync::Arc<tokio::sync::Barrier>>,
     pub(in crate::sandbox) settle_barrier: Option<std::sync::Arc<tokio::sync::Barrier>>,
     pub(in crate::sandbox) read_unavailable: bool,
+    pub(in crate::sandbox) lose_reserve_reply: bool,
 }
 
 pub(in crate::sandbox) type Ledger = Mutex<LedgerState>;
@@ -142,6 +143,9 @@ impl ReservationAuthority for Ledger {
             .entry(request.id.clone())
             .or_default()
             .insert(participant);
+        if std::mem::take(&mut state.lose_reserve_reply) {
+            return Err(FundingError::Unavailable);
+        }
         Ok(AdmissionHold {
             checkpoint,
             participant,

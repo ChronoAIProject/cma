@@ -2,6 +2,7 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::work_claim_authority::without_ledger_maintenance;
 use layer2_core::sandbox::agent_io::{
     validate_command_reservation, CommandLedgerError, CommandReservation, CommandReservationResult,
+    FundingAdmissionAttempt,
 };
 use mongodb::bson::doc;
 use mongodb::ClientSession;
@@ -34,6 +35,32 @@ pub(in crate::store) async fn apply_with_cause(
     store: &MongoSandboxStore,
     request: &CommandReservation,
     cause: layer2_core::admission::AdmissionCause,
+    session: &mut ClientSession,
+) -> Result<CommandReservationResult, ApplyError> {
+    apply_inner(store, request, cause, None, session).await
+}
+
+pub(super) async fn apply_with_funding(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+    attempt: Option<&FundingAdmissionAttempt>,
+    session: &mut ClientSession,
+) -> Result<CommandReservationResult, ApplyError> {
+    apply_inner(
+        store,
+        request,
+        layer2_core::admission::AdmissionCause::Fresh,
+        attempt,
+        session,
+    )
+    .await
+}
+
+async fn apply_inner(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+    cause: layer2_core::admission::AdmissionCause,
+    attempt: Option<&FundingAdmissionAttempt>,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
     store
@@ -73,6 +100,9 @@ pub(in crate::store) async fn apply_with_cause(
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
+    if attempt.is_some() || agent_row.contains_key(super::funding_admission::AGENT_MARKER) {
+        super::funding_admission::fence_writer(store, request, attempt, session).await?;
+    }
     // Already accepted scope/key replay returned above. Controls for accepted
     // turns keep their existing validation; only new messages are closed.
     if matches!(

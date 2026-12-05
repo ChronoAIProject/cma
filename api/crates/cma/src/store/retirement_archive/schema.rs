@@ -3,7 +3,7 @@ use super::{
     census_catalog::{AUDIT, DEPLOYMENT_ONLY, OUTSIDE_MANIFEST},
     *,
 };
-use crate::retirement_archive::Manifest;
+use crate::retirement_archive::{DatabaseRecord, Manifest};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 #[path = "legacy_census.rs"]
@@ -21,7 +21,6 @@ mod pre_capture_backups;
 #[path = "pre_resource_execution_census.rs"]
 mod pre_execution;
 #[path = "pre_legal_consent_census.rs"]
-#[cfg(test)]
 mod pre_legal_consent;
 #[cfg(test)]
 pub(super) const PRE_LEGAL_CONSENT_SHA256: &str = pre_legal_consent::SHA256;
@@ -47,6 +46,7 @@ pub(super) const LEGACY_COLLECTIONS: &[&str] = legacy::COLLECTIONS;
 pub(super) const LEGACY_SHA256: &str = legacy::SHA256;
 
 // Creation evidence follows its owner across Sandbox retirement.
+const FUNDING_ATTEMPTS: &str = super::super::sandbox_mongo::AGENT_COMMAND_FUNDING_ATTEMPTS;
 const CREATION_PROOFS: &str = super::super::creation_outcomes::COLLECTION;
 
 pub(crate) fn manifest_collections() -> &'static [&'static str] {
@@ -82,6 +82,8 @@ pub(crate) fn schema_sha256() -> String {
 fn collections(schema: &str) -> Result<&'static [&'static str]> {
     if schema == schema_sha256() {
         Ok(manifest_collections())
+    } else if schema == pre_legal_consent::SHA256 {
+        Ok(pre_legal_consent::COLLECTIONS)
     } else if schema == pre_execution::SHA256 {
         Ok(pre_execution::COLLECTIONS)
     } else if schema == pre_capture::SHA256 {
@@ -117,24 +119,58 @@ pub(crate) fn validate_manifest_census(manifest: &Manifest) -> Result<()> {
     Ok(())
 }
 
+fn canonically_empty(record: &DatabaseRecord) -> bool {
+    record.documents == 0
+        && record.bytes == 0
+        && record.sha256 == digest(&[])
+        && record.objects.is_empty()
+}
+
+/// Keep the predecessor's exact archive format when this optional ownership
+/// closure is empty. A populated funding ledger requires the new census.
+pub(crate) fn select_writer_schema(database: &mut Vec<DatabaseRecord>) -> String {
+    if let Some(index) = database
+        .iter()
+        .position(|row| row.collection == FUNDING_ATTEMPTS && canonically_empty(row))
+    {
+        database.remove(index);
+        pre_legal_consent::SHA256.into()
+    } else {
+        schema_sha256()
+    }
+}
+
 /// Reconcile a pending old archive with a fresh CURRENT census. A new namespace
 /// may be removed from this comparison only when its complete owned inventory is
-/// canonically empty. New captures always publish the current schema and census.
+/// canonically empty. Current captures may use the exact predecessor census for an empty funding ledger.
 pub(crate) fn matches_current(manifest: &Manifest, mut current: Manifest) -> Result<bool> {
     validate_manifest_census(manifest)?;
     validate_manifest_census(&current)?;
-    if current.schema_sha256 != schema_sha256() {
+    if current.schema_sha256 == pre_legal_consent::SHA256 {
+        // The current writer has enumerated the optional collection and emitted
+        // the predecessor census only after proving its owned inventory empty.
+        let index = manifest_collections()
+            .iter()
+            .position(|name| *name == FUNDING_ATTEMPTS)
+            .ok_or(REFUSED)?;
+        current.database.insert(
+            index,
+            DatabaseRecord {
+                collection: FUNDING_ATTEMPTS.into(),
+                documents: 0,
+                bytes: 0,
+                sha256: digest(&[]),
+                objects: Vec::new(),
+            },
+        );
+        current.schema_sha256 = schema_sha256();
+    } else if current.schema_sha256 != schema_sha256() {
         return Err(REFUSED);
     }
     if manifest.schema_sha256 != current.schema_sha256 {
         let previous = collections(&manifest.schema_sha256)?;
         for record in &current.database {
-            if !previous.contains(&record.collection.as_str())
-                && (record.documents != 0
-                    || record.bytes != 0
-                    || record.sha256 != digest(&[])
-                    || !record.objects.is_empty())
-            {
+            if !previous.contains(&record.collection.as_str()) && !canonically_empty(record) {
                 return Ok(false);
             }
         }
