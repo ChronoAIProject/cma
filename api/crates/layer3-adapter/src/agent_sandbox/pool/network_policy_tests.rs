@@ -295,3 +295,23 @@ async fn changed_template_refuses_adoption_assignment_and_resume_before_any_writ
         assert!(state.assignments.is_empty(), "{phase}");
     }
 }
+
+#[test]
+fn cold_template_accepts_crd_default_managed_while_v2_unmanaged_rejects_managed() {
+    let config = super::super::tests::config();
+    let spec = tests::spec();
+    let desired_cold = model::template(&config, &spec).unwrap();
+    let mut actual_crd_default = desired_cold.clone();
+    actual_crd_default.data["spec"]["networkPolicyManagement"] = json!("Managed");
+    model::verify_spec(&actual_crd_default, &desired_cold).unwrap();
+
+    let mut actual_unexpected_unmanaged = desired_cold.clone();
+    actual_unexpected_unmanaged.data["spec"]["networkPolicyManagement"] = json!("Unmanaged");
+    assert!(model::verify_spec(&actual_unexpected_unmanaged, &desired_cold).is_err());
+
+    let desired_v2 = model::template_v2(&config, &spec).unwrap();
+    let mut drifted_v2 = desired_v2.clone();
+    drifted_v2.data["spec"]["networkPolicyManagement"] = json!("Managed");
+    assert!(model::verify_spec(&drifted_v2, &desired_v2).is_err());
+    model::verify_spec(&desired_v2, &desired_v2).unwrap();
+}
