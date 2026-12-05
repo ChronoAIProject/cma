@@ -122,6 +122,7 @@ impl PoolStore for WarmPoolV2StoreBridge {
             }
             Err(
                 WarmPoolV2StoreError::Conflict("lane_release_seq_moved")
+                | WarmPoolV2StoreError::NotWritable { .. }
                 | WarmPoolV2StoreError::StaleFence
                 | WarmPoolV2StoreError::Superseded,
             ) => Ok(false),

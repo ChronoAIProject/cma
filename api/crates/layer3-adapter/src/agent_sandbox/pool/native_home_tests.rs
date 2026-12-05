@@ -32,7 +32,7 @@ mod retirement_finality_tests;
 mod metrics_identity;
 
 fn spec() -> NativePoolSpec {
-    let mut spec = super::tests::spec();
+        let mut spec = super::tests::spec();
     spec.home.mode = HomeVolumeMode::NativeVctEmptyV1;
     spec.home.template_name.clear();
     spec.home.template_generation.clear();

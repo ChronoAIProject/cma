@@ -8,6 +8,7 @@ pub(in super::super) fn receipt(home: &HomeVolumeRequest) -> HomeVolumeReceipt {
                 pool: NativePoolBinding {
                     spec: NativePoolSpec {
                         cold_canary: false,
+                        generation: 0,
                         image: RuntimeImage {
                             uri: super::super::desktop::image(),
                             labels: std::collections::BTreeMap::from([

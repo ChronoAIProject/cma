@@ -18,7 +18,7 @@ use super::{
 use crate::{AdapterError, HomeVolumeMode};
 
 fn v2_spec() -> NativePoolSpec {
-    let mut s = spec();
+        let mut s = spec();
     s.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
     s.home.template_name.clear();
     s.home.template_generation.clear();
@@ -769,6 +769,130 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
         }
     );
     assert!(fixture.state.lock().unwrap().list_queries.is_empty());
+}
+
+#[tokio::test]
+async fn cleanup_checkpoints_warm_member_before_assignment_and_deletes_unowned_pvc_by_uid() {
+    let fixture = Fixture::new().await;
+    let ns = fixture.client.config.namespace.clone();
+    let deployment = fixture.client.config.deployment.clone();
+    let claim_name = "cma-claim-0123456789abcdef0123456789abcdef0123456789abcdef";
+    let claim_key = "e".repeat(64);
+    let claim_path = format!("{}/sandboxclaims/{claim_name}", prefix());
+    let warm_member_path =
+        format!("/apis/agents.x-k8s.io/v1beta1/namespaces/{ns}/sandboxes/warm-pool-99");
+    let warm_pvc_path =
+        format!("/api/v1/namespaces/{ns}/persistentvolumeclaims/home-warm-pool-99");
+    {
+        let mut state = fixture.state.lock().unwrap();
+        // SandboxClaim has NO status.sandbox.name published yet, while warm-pool-99 is already owned by claim-uid-99!
+        state.rows.insert(
+            claim_path.clone(),
+            json!({
+                "apiVersion": super::API_VERSION,
+                "kind": "SandboxClaim",
+                "metadata": {
+                    "name": claim_name,
+                    "namespace": ns,
+                    "uid": "claim-uid-99",
+                    "resourceVersion": "10",
+                    "labels": { super::OWNER_LABEL: deployment },
+                    "annotations": { model::CLAIM_KEY_ANNOTATION: claim_key },
+                },
+                "spec": { "sandboxTemplateRef": { "name": "cma-template-test" } },
+            }),
+        );
+        state.rows.insert(
+            warm_member_path.clone(),
+            json!({
+                "apiVersion": "agents.x-k8s.io/v1beta1",
+                "kind": "Sandbox",
+                "metadata": {
+                    "name": "warm-pool-99",
+                    "namespace": ns,
+                    "uid": "member-uid-99",
+                    "resourceVersion": "11",
+                    "ownerReferences": [{
+                        "apiVersion": super::API_VERSION,
+                        "kind": "SandboxClaim",
+                        "name": claim_name,
+                        "uid": "claim-uid-99",
+                    }],
+                },
+            }),
+        );
+        state.rows.insert(
+            warm_pvc_path.clone(),
+            json!({
+                "apiVersion": "v1",
+                "kind": "PersistentVolumeClaim",
+                "metadata": {
+                    "name": "home-warm-pool-99",
+                    "namespace": ns,
+                    "uid": "pvc-uid-99",
+                    "resourceVersion": "12",
+                    "ownerReferences": [{
+                        "apiVersion": "agents.x-k8s.io/v1beta1",
+                        "kind": "Sandbox",
+                        "name": "warm-pool-99",
+                        "uid": "member-uid-99",
+                    }],
+                },
+            }),
+        );
+    }
+    let cp = match fixture
+        .client
+        .delete_aborted_claim_and_confirm_absent(
+            claim_name,
+            &claim_key,
+            &AbortedClaimCheckpoint::default(),
+        )
+        .await
+        .unwrap()
+    {
+        AbortedClaimAbsence::NeedsCheckpoint(cp) => cp,
+        other => panic!("expected NeedsCheckpoint discovering warm-pool-99 before DELETE, got {other:?}"),
+    };
+    assert_eq!(cp.claim_uid.as_deref(), Some("claim-uid-99"));
+    assert_eq!(cp.sandbox_name.as_deref(), Some("warm-pool-99"));
+    assert_eq!(cp.sandbox_uid.as_deref(), Some("member-uid-99"));
+    assert_eq!(cp.pvc_uid.as_deref(), Some("pvc-uid-99"));
+
+    // Simulate Claim + Member gone, AND ownerReferences stripped from the original PVC!
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state.rows.remove(&claim_path);
+        state.rows.remove(&warm_member_path);
+        state
+            .rows
+            .get_mut(&warm_pvc_path)
+            .unwrap()["metadata"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ownerReferences");
+    }
+    // Must STILL detect & delete the original PVC by checkpointed UID (never return ConfirmedAbsent while PVC survives!).
+    assert_eq!(
+        fixture
+            .client
+            .delete_aborted_claim_and_confirm_absent(claim_name, &claim_key, &cp)
+            .await
+            .unwrap(),
+        AbortedClaimAbsence::StillTerminating
+    );
+    assert!(!fixture.state.lock().unwrap().rows.contains_key(&warm_pvc_path));
+    // Once the PVC is actually absent, confirm absent with the exact Claim UID!
+    assert_eq!(
+        fixture
+            .client
+            .delete_aborted_claim_and_confirm_absent(claim_name, &claim_key, &cp)
+            .await
+            .unwrap(),
+        AbortedClaimAbsence::ConfirmedAbsent {
+            observed_claim_uid: Some("claim-uid-99".into()),
+        }
+    );
 }
 
 #[tokio::test]

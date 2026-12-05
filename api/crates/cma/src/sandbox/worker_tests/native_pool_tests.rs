@@ -80,6 +80,7 @@ impl Pools {
         NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
+                generation: 0,
                 image: layer3_adapter::RuntimeImage {
                     uri: NATIVE_POOL_FIXTURE_IMAGE.into(),
                     labels: BTreeMap::from([

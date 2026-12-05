@@ -17,7 +17,7 @@ use super::{
 use crate::HomeVolumeMode;
 
 fn v2_spec(tag: char) -> NativePoolSpec {
-    let mut s = spec();
+        let mut s = spec();
     s.image.uri = format!(
         "registry.example/runtime@sha256:{}",
         tag.to_string().repeat(64)

@@ -117,6 +117,7 @@ impl Release {
         }
         NativePoolSpec {
             cold_canary: true,
+            generation: 0,
             image: self.image.clone(),
             cpu_millis: self.capacity.cpu_millis,
             memory_mib: self.capacity.memory_mib,

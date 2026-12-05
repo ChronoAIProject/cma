@@ -165,6 +165,7 @@ impl Provider {
             .configure(
                 &NativePoolSpec {
                     cold_canary: false,
+                    generation: 0,
                     image: layer3_adapter::RuntimeImage {
                         uri: self.image.clone(),
                         labels: [

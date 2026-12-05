@@ -380,7 +380,7 @@ async fn resolve_or_ensure_pool(
     record_select_outcome("cold_miss");
     if let Some(cold) = &deps.cold_pools {
         let spec = NativePoolSpec {
-            cold_canary: false,
+            cold_canary: false, generation: 0,
             image: layer3_adapter::released_image(req.image.clone()),
             cpu_millis: deps.default_capacity.cpu_millis,
             memory_mib: deps.default_capacity.memory_mib,

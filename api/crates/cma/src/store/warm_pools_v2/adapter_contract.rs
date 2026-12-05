@@ -78,6 +78,15 @@ pub(crate) trait NativePoolControlV2Port: Send + Sync {
     /// Zero-HTTP cache lookup by exact `pool_id`.
     fn get_cached(&self, pool_id: &str) -> Option<CachedPoolView>;
 
+    /// Zero-HTTP cache lookup matching exact logical shape and pod policy across generations.
+    fn select_cached_matching(
+        &self,
+        _spec: &layer3_adapter::agent_sandbox::NativePoolSpec,
+        _pod_policy: &layer3_adapter::agent_sandbox::NativePoolPodPolicy,
+    ) -> Option<CachedPoolView> {
+        None
+    }
+
     /// Monotonic generation watch notified whenever the pool cache observes an update.
     fn watch_changed(&self) -> watch::Receiver<u64>;
 

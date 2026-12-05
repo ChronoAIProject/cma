@@ -9,16 +9,22 @@ use mongodb::{
 
 use super::{
     commit_transaction, decode, encode, nonempty, signed, start_transaction, status, string,
-    ClaimToken, CommitOutcome, CompensationDebtKind, FenceCheck, OutboxDebtStore, OutboxStatus,
+    ClaimToken, CommitOutcome, CompensationDebtKind, OutboxDebtStore, OutboxStatus,
     PoolClaimCleanupPayload, WriterError, GUARD, PENDING, POOL_CLAIM_ADOPTED_EVIDENCE, SETTLED,
 };
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::{
     transaction_terminal::GuardedTerminal as _,
-    warm_pools_v2::detached_home::{V2ClaimGuardRecord, DETACHED_AUTHORITY, V2_CLAIM_GUARD},
+    warm_pools_v2::{
+        detached_home::{V2ClaimGuardRecord, DETACHED_AUTHORITY, V2_CLAIM_GUARD},
+        layer3_bridge::normalize_k8s_claim_name,
+    },
     work_schema::sandbox_phase_filter,
 };
-use cma_am_mongo_primitives::guarded::check_fence;
+use cma_am_mongo_primitives::guarded::{
+    transition_with_fence_where, TransitionOutcome,
+};
+use mongodb::ClientSession;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RollbackClaimGuardState {
@@ -85,30 +91,32 @@ impl OutboxDebtStore {
         let mut session = self.rows.client().start_session().await?;
         start_transaction(&mut session).await?;
         let tx_result = async {
-            if check_fence(
+            // Take a fenced parent write on `sandboxes` in the SAME transaction as
+            // debt activation so a concurrent lease takeover conflicts via MongoDB
+            // write-write serialization instead of surviving a snapshot read.
+            let predicate = doc! { "$and": [
+                phase,
+                doc! {
+                    DETACHED_AUTHORITY: { "$exists": false },
+                    "$expr": {
+                        "$or": [
+                            { "$eq": [{ "$type": format!("${V2_CLAIM_GUARD}") }, "missing"] },
+                            { "$eq": [format!("${V2_CLAIM_GUARD}"), { "$literal": &guard_doc }] },
+                        ]
+                    },
+                },
+            ] };
+            let write = transition_with_fence_where(
                 &self.sandboxes,
                 &mut session,
                 ctx.sandbox_id.as_str(),
                 ctx.lease.op_fence,
+                "provisioning",
+                predicate,
+                doc! { "$set": { "warm_pool_v2_claim_guard_fenced_at_ms": now_ms } },
             )
-            .await?
-                != FenceCheck::Current
-            {
-                return Ok(RollbackClaimGuardState::NotCurrent);
-            }
-            let parent_match = self
-                .sandboxes
-                .find_one(doc! { "$and": [
-                    phase,
-                    doc! {
-                        V2_CLAIM_GUARD: &guard_doc,
-                        DETACHED_AUTHORITY: { "$exists": false },
-                    },
-                ] })
-                .projection(doc! { "_id": 1 })
-                .session(&mut session)
-                .await?;
-            if parent_match.is_none() {
+            .await?;
+            if write != TransitionOutcome::Applied {
                 return Ok(RollbackClaimGuardState::NotCurrent);
             }
             let Some(row) = self.read(&mut session, &guard.debt_key).await? else {
@@ -171,5 +179,140 @@ impl OutboxDebtStore {
                 Err(error)
             }
         }
+    }
+
+    /// Verify inside the settlement transaction that `evidence_id` proves either
+    /// observed Claim UID absence matching every durable UID record OR durable
+    /// send finality proving the original Claim POST can no longer land.
+    pub(super) async fn verify_pool_claim_settlement_finality(
+        &self,
+        session: &mut ClientSession,
+        claim: &ClaimToken,
+        claim_key: &str,
+        evidence_id: &str,
+        now_ms: i64,
+    ) -> Result<bool, WriterError> {
+        let Some(row) = self.read(session, &claim.debt_key).await? else {
+            return Err(WriterError::Superseded);
+        };
+        if super::super::worker::kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
+            return Err(WriterError::Invalid("expected pool claim cleanup debt"));
+        }
+        let payload: PoolClaimCleanupPayload = decode(
+            row.get_document("payload")
+                .map_err(|_| WriterError::Invalid("pool claim cleanup payload missing"))?,
+        )?;
+        if payload.claim_key != claim_key {
+            return Err(WriterError::Invalid("pool claim cleanup key mismatch"));
+        }
+        let k8s_claim = normalize_k8s_claim_name(&payload.claim_name);
+        let uid_prefix = format!("k8s-claim-absent:{k8s_claim}:uid:");
+        let observed_uid = evidence_id
+            .strip_prefix(&uid_prefix)
+            .filter(|uid| !uid.is_empty());
+        if let Some(expected_uid) = payload.claim_uid.as_deref() {
+            if observed_uid != Some(expected_uid) {
+                return Err(WriterError::Invalid(
+                    "pool claim cleanup evidence does not match checkpointed Claim UID",
+                ));
+            }
+        }
+        if payload.is_prepared_refill {
+            return Ok(true);
+        }
+        let Some(parent) = self
+            .sandboxes
+            .find_one(doc! { "_id": &payload.sandbox_id })
+            .projection(doc! {
+                "status": 1,
+                "op_lease": 1,
+                "op_create_allocation_dispatch": 1,
+                "op_create_provider_posts.claim": 1,
+                V2_CLAIM_GUARD: 1,
+            })
+            .session(&mut *session)
+            .await?
+        else {
+            return Ok(true);
+        };
+        let claim_post = parent
+            .get_document("op_create_provider_posts")
+            .ok()
+            .and_then(|posts| posts.get_document("claim").ok());
+        let recorded_uid = claim_post
+            .and_then(|cp| cp.get_document("object").ok())
+            .and_then(|obj| obj.get_str("uid").ok())
+            .filter(|uid| !uid.is_empty());
+        if let Some(expected_uid) = recorded_uid {
+            return match observed_uid {
+                Some(uid) if uid == expected_uid => Ok(true),
+                None => Ok(false),
+                Some(_) => Err(WriterError::Invalid(
+                    "pool claim cleanup UID disagrees with recorded Claim POST UID",
+                )),
+            };
+        }
+        if observed_uid.is_some() {
+            return Ok(true);
+        }
+        // Bare 404 (no Claim UID observed): settle ONLY if durable send finality
+        // proves the original Claim POST cannot land.
+        let origin_op_id = row
+            .get_document("origin")
+            .ok()
+            .and_then(|o| o.get_str("op_id").ok());
+        let origin_fence = row
+            .get_document("origin")
+            .ok()
+            .and_then(|o| o.get_i64("op_fence").ok());
+        let still_executing = parent.get_str("status").ok() == Some("provisioning")
+            && parent.get_document("op_lease").ok().is_some_and(|lease| {
+                lease.get_str("phase").ok() == Some("executing")
+                    && origin_op_id.is_none_or(|id| lease.get_str("op_id").ok() == Some(id))
+                    && origin_fence.is_none_or(|f| {
+                        lease.get_i64("origin_fence").ok() == Some(f)
+                            || lease.get_i64("op_fence").ok() == Some(f)
+                    })
+            });
+        if still_executing {
+            return Ok(false);
+        }
+        if claim_post.and_then(|cp| cp.get_bool("refused").ok()) == Some(true) {
+            return Ok(true);
+        }
+        let journaled_unsent = claim_post.is_none()
+            && parent
+                .get_document("op_create_allocation_dispatch")
+                .ok()
+                .is_some_and(|d| {
+                    d.get_i32("provider_post_version").ok() == Some(1)
+                        && origin_op_id.is_some_and(|id| d.get_str("op_id").ok() == Some(id))
+                        && origin_fence.is_some_and(|f| d.get_i64("origin_fence").ok() == Some(f))
+                })
+            && parent
+                .get_document(V2_CLAIM_GUARD)
+                .ok()
+                .and_then(|g| g.get_str("debt_key").ok())
+                == Some(claim.debt_key.as_str());
+        if !journaled_unsent {
+            return Ok(false);
+        }
+        // Serialize against any concurrent `recorded_post` write on the parent Sandbox.
+        let fenced = self
+            .sandboxes
+            .update_one(
+                doc! {
+                    "_id": &payload.sandbox_id,
+                    "op_create_provider_posts.claim": { "$exists": false },
+                    "$or": [
+                        { "status": { "$ne": "provisioning" } },
+                        { "op_lease.phase": { "$ne": "executing" } },
+                    ],
+                },
+                doc! { "$set": { "warm_pool_v2_claim_unsent_settled_at_ms": now_ms } },
+            )
+            .session(&mut *session)
+            .await?;
+        Ok(fenced.matched_count == 1)
     }
 }

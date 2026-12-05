@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use layer2_core::warm_pool::{
-    LaneCandidateRelease, LaneRelease, WarmPoolHolder, WarmPoolLane, WarmPoolPoint, WarmPoolStatus,
-    DEFAULT_SUPERSEDED_COOLDOWN_MS,
+    LaneCandidateRelease, LaneRelease, WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolPoint,
+    WarmPoolStatus, DEFAULT_SUPERSEDED_COOLDOWN_MS,
 };
 use tokio::sync::{watch, Notify};
 
@@ -162,8 +162,20 @@ impl LaneReleaseController {
         let Some(desired) = desired else {
             return Ok(LaneStep::Unconfigured);
         };
-        if lane.active_default_pool_id.as_deref() == Some(desired.pool_id.as_str()) {
-            return self.keep_current(lane, &desired, now_ms).await;
+        if let Some(active_id) = lane.active_default_pool_id.as_deref() {
+            if active_id == desired.pool_id {
+                return self.keep_current(lane, active_id, &desired, now_ms).await;
+            }
+            if self
+                .store
+                .pool_target(active_id)
+                .await?
+                .is_some_and(|record| {
+                    record.target.status.accepts_claims() && desired.matches_target(&record)
+                })
+            {
+                return self.keep_current(lane, active_id, &desired, now_ms).await;
+            }
         }
         self.stage(lane, &desired, member, now_ms).await
     }
@@ -180,12 +192,17 @@ impl LaneReleaseController {
                 .abort(lane, candidate, AbortReason::Expired, now_ms)
                 .await;
         }
-        if desired.is_some_and(|desired| desired.pool_id != candidate.pool_id) {
+        let target_record = self.store.pool_target(&candidate.pool_id).await?;
+        let superseded = desired.is_some_and(|desired| match target_record.as_ref() {
+            Some(record) => !desired.matches_target(record),
+            None => desired.pool_id != candidate.pool_id,
+        });
+        if superseded {
             return self
                 .abort(lane, candidate, AbortReason::Superseded, now_ms)
                 .await;
         }
-        let target = match self.store.pool_target(&candidate.pool_id).await? {
+        let target = match target_record {
             Some(record) => record.target.target_replicas,
             None => {
                 return Ok(LaneStep::Waiting {
@@ -275,11 +292,12 @@ impl LaneReleaseController {
     async fn keep_current(
         &self,
         lane: &LaneRelease,
+        active_pool_id: &str,
         desired: &DesiredLaneRelease,
         now_ms: i64,
     ) -> Result<LaneStep, WarmPoolV2Error> {
         let replicas = desired.effective_replicas(lane);
-        let Some(record) = self.store.pool_target(&desired.pool_id).await? else {
+        let Some(record) = self.store.pool_target(active_pool_id).await? else {
             return Ok(LaneStep::Current);
         };
         if record.target.target_replicas == replicas || !record.target.status.accepts_claims() {
@@ -287,14 +305,14 @@ impl LaneReleaseController {
         }
         let retargeted = self
             .store
-            .retarget_lane_default(lane.lane, &desired.pool_id, replicas, now_ms)
+            .retarget_lane_default(lane.lane, active_pool_id, replicas, now_ms)
             .await?;
         if !retargeted {
             return Ok(LaneStep::Lost);
         }
-        self.wake.pool_committed(&desired.pool_id);
+        self.wake.pool_committed(active_pool_id);
         Ok(LaneStep::Retargeted {
-            pool_id: desired.pool_id.clone(),
+            pool_id: active_pool_id.to_owned(),
             target_replicas: replicas,
         })
     }
@@ -306,24 +324,64 @@ impl LaneReleaseController {
         member: &str,
         now_ms: i64,
     ) -> Result<LaneStep, WarmPoolV2Error> {
-        let retiring = self
-            .store
-            .pool_target(&desired.pool_id)
-            .await?
-            .is_some_and(|record| {
-                matches!(
-                    record.target.status,
-                    WarmPoolStatus::Draining | WarmPoolStatus::Removing
-                )
-            });
-        if retiring {
-            return Ok(LaneStep::Retiring {
-                pool_id: desired.pool_id.clone(),
-            });
+        const MAX_RELEASE_GENERATIONS: u64 = 1024;
+        let mut selected = desired.clone();
+        for generation in 0..MAX_RELEASE_GENERATIONS {
+            if generation > 0 {
+                let Some(next) = self
+                    .source
+                    .desired_for_lane_generation(lane.lane, generation)
+                    .await?
+                else {
+                    return Ok(LaneStep::Unconfigured);
+                };
+                if !next
+                    .configuration
+                    .spec
+                    .same_logical_shape(&desired.configuration.spec)
+                {
+                    return Ok(LaneStep::Lost);
+                }
+                selected = next;
+            }
+            match self.store.pool_target(&selected.pool_id).await? {
+                None => break,
+                // WPv2 design §2 Retired row & admission.rs:148 (CreateNewGeneration):
+                // a retired tombstone is permanent and immutable; stage a fresh generation.
+                Some(record) if record.target.status == WarmPoolStatus::Retired => {
+                    if generation + 1 == MAX_RELEASE_GENERATIONS {
+                        return Err(WarmPoolV2Error::Source(format!(
+                            "exhausted pool generations for lane {}",
+                            lane.lane
+                        )));
+                    }
+                    continue;
+                }
+                Some(record)
+                    if matches!(
+                        record.target.status,
+                        WarmPoolStatus::Draining | WarmPoolStatus::Removing
+                    ) =>
+                {
+                    return Ok(LaneStep::Retiring {
+                        pool_id: selected.pool_id.clone(),
+                    });
+                }
+                Some(record) if record.target.mode != WarmPoolMode::LaneDefault => {
+                    if generation + 1 == MAX_RELEASE_GENERATIONS {
+                        return Err(WarmPoolV2Error::Source(format!(
+                            "exhausted pool generations for lane {}",
+                            lane.lane
+                        )));
+                    }
+                    continue;
+                }
+                Some(_) => break,
+            }
         }
         let candidate = LaneCandidateRelease::new(
-            desired.pool_id.clone(),
-            desired.image.clone(),
+            selected.pool_id.clone(),
+            selected.image.clone(),
             lane.next_release_seq()?,
             now_ms,
         )?;
@@ -333,9 +391,9 @@ impl LaneReleaseController {
                 lane: lane.lane,
                 expected_release_seq: lane.release_seq,
                 candidate: &candidate,
-                configuration: &desired.configuration,
-                isolation_profile_sha256: &desired.isolation_profile_sha256,
-                target_replicas: desired.effective_replicas(lane),
+                configuration: &selected.configuration,
+                isolation_profile_sha256: &selected.isolation_profile_sha256,
+                target_replicas: selected.effective_replicas(lane),
                 owner_member: member,
                 now_ms,
             })
@@ -344,9 +402,9 @@ impl LaneReleaseController {
             return Ok(LaneStep::Lost);
         }
         // The owning reconciler creates the candidate's provider resources now.
-        self.wake.pool_committed(&desired.pool_id);
+        self.wake.pool_committed(&selected.pool_id);
         Ok(LaneStep::Staged {
-            pool_id: desired.pool_id.clone(),
+            pool_id: selected.pool_id.clone(),
         })
     }
 

@@ -112,6 +112,7 @@ async fn exercise_refill(case: Case) {
     let controller = client.warm_pools().clone();
     let spec = NativePoolSpec {
         cold_canary: false,
+        generation: 0,
         image: env.deployment.image.clone(),
         cpu_millis: 1000,
         memory_mib: 2048,

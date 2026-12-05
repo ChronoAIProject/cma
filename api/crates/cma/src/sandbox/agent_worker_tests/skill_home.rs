@@ -74,6 +74,7 @@ pub(super) fn attach_native_pool(adapter: CodexAdapter, sandbox: &mut Sandbox) -
         pool: NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
+                generation: 0,
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([

@@ -17,7 +17,7 @@ fn missing() -> (u16, serde_json::Value) {
 }
 
 fn spec() -> NativePoolSpec {
-    let mut spec = tests::spec();
+        let mut spec = tests::spec();
     spec.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
     spec.home.template_name.clear();
     spec.home.template_generation.clear();

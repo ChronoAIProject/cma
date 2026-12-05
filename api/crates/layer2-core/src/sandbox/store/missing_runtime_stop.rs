@@ -118,6 +118,7 @@ mod tests {
             pool: NativePoolBinding {
                 spec: NativePoolSpec {
                     cold_canary: false,
+                    generation: 0,
                     image: RuntimeImage {
                         uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                         labels: std::collections::BTreeMap::from([

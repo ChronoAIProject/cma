@@ -215,6 +215,7 @@ impl NativeHomes {
             .warm_pools()
             .plan(&NativePoolSpec {
                 cold_canary: false,
+                generation: 0,
                 image: RuntimeImage {
                     uri: format!("fixture.invalid/runtime@sha256:{}", "a".repeat(64)),
                     labels: [

@@ -200,6 +200,26 @@ impl MongoSandboxPhases<'_> {
         {
             return Ok(Confirmed::Superseded);
         }
+        // Prove the credential issuer held the write fence within this
+        // operation's fenced ownership lineage when reserving the mint guard.
+        let Ok(issuing_member) = guard_row.get_str("mint_issuing_member") else {
+            return Ok(Confirmed::Superseded);
+        };
+        let Some(issuing_fence) = guard_row
+            .get_i64("mint_issuing_fence")
+            .ok()
+            .and_then(|value| u64::try_from(value).ok())
+        else {
+            return Ok(Confirmed::Superseded);
+        };
+        if issuing_member.is_empty()
+            || issuing_member != intent.original_holder
+            || issuing_member == ctx.lease.owner_member
+            || issuing_fence < ctx.lease.originating_fence()
+            || issuing_fence >= ctx.lease.op_fence
+        {
+            return Ok(Confirmed::Superseded);
+        }
         let creds = db.collection::<Document>(crate::store::sandbox_credentials::SANDBOX_CREDENTIALS);
         let cred_id = crate::store::sandbox_credentials::credential_id(&ctx.sandbox_id, 1);
         if creds

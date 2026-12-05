@@ -321,6 +321,12 @@ impl PoolTargetReconciler {
                     WarmPoolStatus::Retired,
                     Some((lease.op_id.as_str(), lease.op_fence)),
                 );
+                let lane = if record.target.lane_machine {
+                    layer2_core::warm_pool::WarmPoolLane::Machine
+                } else {
+                    layer2_core::warm_pool::WarmPoolLane::Agent
+                };
+                self.wake.lane_committed(lane);
                 Ok(PoolStep::Retired)
             }
             Ok(PoolRemoval::PendingPoolDeletion | PoolRemoval::PendingTemplateDeletion) => {

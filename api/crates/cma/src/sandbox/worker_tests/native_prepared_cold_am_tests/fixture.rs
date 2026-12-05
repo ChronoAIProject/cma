@@ -96,6 +96,7 @@ impl ColdAmEnv {
                 .configure(
                     &NativePoolSpec {
                         cold_canary: false,
+                        generation: 0,
                         image: deployment.image.clone(),
                         cpu_millis: 1000,
                         memory_mib: 2048,

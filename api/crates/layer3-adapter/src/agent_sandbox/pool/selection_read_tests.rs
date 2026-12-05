@@ -9,7 +9,7 @@ use serde_json::json;
 use std::{collections::BTreeMap, time::Duration};
 
 pub(super) fn spec() -> NativePoolSpec {
-    let mut spec = super::tests::spec();
+        let mut spec = super::tests::spec();
     spec.home.mode = HomeVolumeMode::NativeVctEmptyV1;
     spec.home.template_name.clear();
     spec.home.template_generation.clear();

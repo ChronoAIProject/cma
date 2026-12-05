@@ -12,7 +12,7 @@ use layer3_adapter::agent_sandbox::{NativePoolConfiguration, NativePoolSpec};
 use layer3_adapter::{HomeVolumePolicy, ReleasedRuntimeSource, SandboxCapacity};
 use tokio::sync::Notify;
 
-use super::ports::{PoolPlanner, WarmPoolV2Error};
+use super::ports::{PoolPlanner, PoolTargetRecord, WarmPoolV2Error};
 
 /// The release a lane should serve, planned into its exact pool identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,16 +34,41 @@ impl DesiredLaneRelease {
             .unwrap_or(self.target_replicas)
             .min(MAX_TARGET_REPLICAS)
     }
+
+    /// True when `record` serves this desired logical release shape regardless of pool generation.
+    pub(crate) fn matches_target(&self, record: &PoolTargetRecord) -> bool {
+        self.configuration
+            .spec
+            .same_logical_shape(&record.configuration.spec)
+            && self.configuration.pod_policy == record.configuration.pod_policy
+            && self.isolation_profile_sha256 == record.target.isolation_profile_sha256
+    }
 }
 
 #[async_trait]
 pub(crate) trait ReleaseDesiredSource: Send + Sync {
-    /// The lane's desired release, or `None` when this deployment serves no such lane.
+    /// The lane's desired release (generation 0), or `None` when this deployment serves no such lane.
     /// Never called while a storage session is open.
     async fn desired_for_lane(
         &self,
         lane: WarmPoolLane,
     ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error>;
+
+    /// The lane's desired release planned at an explicit pool `generation` (used when an earlier
+    /// generation retired and cannot be revived). Never called while a storage session is open.
+    async fn desired_for_lane_generation(
+        &self,
+        lane: WarmPoolLane,
+        generation: u64,
+    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
+        if generation == 0 {
+            self.desired_for_lane(lane).await
+        } else {
+            Err(WarmPoolV2Error::Source(
+                "release source does not support generational pool planning".into(),
+            ))
+        }
+    }
 
     /// Notified when the released runtime may have changed.
     fn changed(&self) -> Arc<Notify>;
@@ -100,6 +125,14 @@ impl ReleaseDesiredSource for ReleasedRuntimeDesiredSource {
         &self,
         lane: WarmPoolLane,
     ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
+        self.desired_for_lane_generation(lane, 0).await
+    }
+
+    async fn desired_for_lane_generation(
+        &self,
+        lane: WarmPoolLane,
+        generation: u64,
+    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
         let snapshot = self.released.snapshot();
         let image = match lane {
             WarmPoolLane::Agent => Some(snapshot.agent),
@@ -115,6 +148,7 @@ impl ReleaseDesiredSource for ReleasedRuntimeDesiredSource {
         }
         let spec = NativePoolSpec {
             cold_canary: false,
+            generation,
             image: layer3_adapter::released_image(image.clone()),
             cpu_millis: defaults.capacity.cpu_millis,
             memory_mib: defaults.capacity.memory_mib,

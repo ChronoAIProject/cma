@@ -94,6 +94,9 @@ pub(crate) struct PoolClaimSettlement {
     pub disposition: WriteDisposition,
     /// Present iff this transaction deleted a live lease and decremented `active_claims` by 1.
     pub decremented_pool_id: Option<String>,
+    /// True when bare-404 absence lacked durable send finality or matching Claim UID;
+    /// the transaction aborted without settling so the outbox worker retries later.
+    pub deferred_for_finality: bool,
 }
 
 fn core_pool_claim_matches(
@@ -294,7 +297,10 @@ impl OutboxDebtStore {
             )
             .await;
         match tx_result {
-            Ok(outcome) if outcome.disposition == WriteDisposition::Applied(SETTLED) => {
+            Ok(outcome)
+                if !outcome.deferred_for_finality
+                    && outcome.disposition == WriteDisposition::Applied(SETTLED) =>
+            {
                 match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => Ok(outcome),
                     CommitOutcome::Retry(error)
@@ -302,9 +308,9 @@ impl OutboxDebtStore {
                     | CommitOutcome::Failed(error) => Err(WriterError::Mongo(error)),
                 }
             }
-            Ok(superseded) => {
+            Ok(other) => {
                 session.abort_guarded().await?;
-                Ok(superseded)
+                Ok(other)
             }
             Err(error) => {
                 let _ = session.abort_guarded().await;
@@ -321,6 +327,16 @@ impl OutboxDebtStore {
         evidence_id: &str,
         now_ms: i64,
     ) -> Result<PoolClaimSettlement, WriterError> {
+        if !self
+            .verify_pool_claim_settlement_finality(session, claim, claim_key, evidence_id, now_ms)
+            .await?
+        {
+            return Ok(PoolClaimSettlement {
+                disposition: WriteDisposition::Superseded,
+                decremented_pool_id: None,
+                deferred_for_finality: true,
+            });
+        }
         let disposition = self
             .finish_claim_in_session(
                 Some(session),
@@ -335,6 +351,7 @@ impl OutboxDebtStore {
             return Ok(PoolClaimSettlement {
                 disposition,
                 decremented_pool_id: None,
+                deferred_for_finality: false,
             });
         }
         let deleted = self
@@ -370,6 +387,7 @@ impl OutboxDebtStore {
         Ok(PoolClaimSettlement {
             disposition,
             decremented_pool_id,
+            deferred_for_finality: false,
         })
     }
 }

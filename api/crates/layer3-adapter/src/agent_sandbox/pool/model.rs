@@ -14,6 +14,10 @@ pub(super) const CLAIM_OP_ID_ANNOTATION: &str = "cma/op-id";
 pub(super) const CLAIM_OP_FENCE_ANNOTATION: &str = "cma/op-fence";
 pub(super) const CLAIM_KEY_ANNOTATION: &str = "cma/pool-claim-key";
 
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
 /// A native pool is defined by an immutable image, resources and initialized disk.
 /// User-facing profiles and tenant runtime configuration never enter its template.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +25,10 @@ pub(super) const CLAIM_KEY_ANNOTATION: &str = "cma/pool-claim-key";
 pub struct NativePoolSpec {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cold_canary: bool,
+    /// Monotonic pool generation used when a retired configuration is intentionally recreated.
+    /// Generation 0 is omitted on serialization so historical digests stay byte-identical.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub generation: u64,
     pub image: RuntimeImage,
     pub cpu_millis: u32,
     pub memory_mib: u32,
@@ -28,6 +36,22 @@ pub struct NativePoolSpec {
 }
 
 impl NativePoolSpec {
+    /// True when two specs represent the same logical runtime shape regardless of generation.
+    pub fn same_logical_shape(&self, other: &Self) -> bool {
+        self.cold_canary == other.cold_canary
+            && self.image == other.image
+            && self.cpu_millis == other.cpu_millis
+            && self.memory_mib == other.memory_mib
+            && self.home == other.home
+    }
+
+    /// Return a copy of this spec bound to a specific pool generation.
+    pub fn with_generation(&self, generation: u64) -> Self {
+        let mut next = self.clone();
+        next.generation = generation;
+        next
+    }
+
     pub fn validate(&self) -> Result<()> {
         self.validate_with(crate::runtime_bootstrap::admit_pool_image)
     }

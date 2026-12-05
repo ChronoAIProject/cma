@@ -125,6 +125,7 @@ impl AgentSandboxPools {
             };
             let spec = NativePoolSpec {
                 cold_canary,
+                generation: 0,
                 image: image.clone(),
                 cpu_millis: quantity("cpu", "m")?,
                 memory_mib: quantity("memory", "Mi")?,

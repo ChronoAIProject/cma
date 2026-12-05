@@ -40,6 +40,7 @@ fn machine_home(id: &SandboxId, image: &str) -> SandboxHome {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
+                generation: 0,
                 image: RuntimeImage {
                     uri: image.into(),
                     labels: BTreeMap::from([

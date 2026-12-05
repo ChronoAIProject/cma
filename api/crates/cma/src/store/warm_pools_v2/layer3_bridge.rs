@@ -43,12 +43,15 @@ pub(crate) fn cached_create_pool(
     // The provider definition digest binds image, CPU, memory, and Home/Pod policy.
     let plan = pools.plan(&NativePoolSpec {
         cold_canary: false,
+        generation: 0,
         image: layer3_adapter::released_image(image.to_owned()),
         cpu_millis: capacity.cpu_millis,
         memory_mib: capacity.memory_mib,
         home: home.clone(),
     })?;
-    Ok(cache.get_cached(&plan.config_sha256))
+    Ok(cache
+        .get_cached(&plan.config_sha256)
+        .or_else(|| cache.select_cached_matching(&plan.spec, &plan.pod_policy)))
 }
 
 /// Normalizes a 48-hex `DeterministicKeyTree::pool_claim_name` (or an already
@@ -180,6 +183,37 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
         }
         let mode = infer_mode(&view);
         Some(self.project_cached_view(&view, None, mode))
+    }
+
+    fn select_cached_matching(
+        &self,
+        spec: &NativePoolSpec,
+        pod_policy: &layer3_adapter::agent_sandbox::NativePoolPodPolicy,
+    ) -> Option<CachedPoolView> {
+        let inventory = self.inner.inventory_cached()?;
+        let mut fallback = None;
+        for status in inventory {
+            if !status.binding.spec.same_logical_shape(spec)
+                || &status.binding.pod_policy != pod_policy
+            {
+                continue;
+            }
+            let Some(view) = self.inner.get_cached_pool(&status.binding.config_sha256) else {
+                continue;
+            };
+            if view.is_terminating() {
+                continue;
+            }
+            let mode = infer_mode(&view);
+            let projected = self.project_cached_view(&view, None, mode);
+            if status.has_ready_spare() {
+                return Some(projected);
+            }
+            if fallback.is_none() {
+                fallback = Some(projected);
+            }
+        }
+        fallback
     }
 
     fn watch_changed(&self) -> watch::Receiver<u64> {
@@ -351,6 +385,7 @@ mod tests {
         let plan = pools
             .plan(&NativePoolSpec {
                 cold_canary: false,
+                generation: 0,
                 image: layer3_adapter::released_image(image.clone()),
                 cpu_millis: 1000,
                 memory_mib: 3072,
@@ -392,5 +427,37 @@ mod tests {
         assert!(select(500, 3072).is_none());
         assert!(select(500, 512).is_none());
         assert!(mock.claim_calls().is_empty());
+
+        // A recreated generation (`generation: 1`) for the exact same shape must also resolve
+        // from the watch cache while keeping mismatched CPU/memory shapes rejected.
+        let plan_gen1 = pools
+            .plan(&NativePoolSpec {
+                cold_canary: false,
+                generation: 1,
+                image: layer3_adapter::released_image(image.clone()),
+                cpu_millis: 1000,
+                memory_mib: 4096,
+                home: policy.clone(),
+            })
+            .unwrap();
+        assert_ne!(plan_gen1.config_sha256, plan.config_sha256);
+        mock.reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: plan_gen1.config_sha256.clone(),
+                spec: plan_gen1.spec,
+                pod_policy: plan_gen1.pod_policy,
+                target_replicas: 1,
+                fence: PoolFenceMetadata {
+                    op_id: "prepare-fixture-gen1".into(),
+                    op_fence: 2,
+                    release_seq: 2,
+                },
+            },
+            &mut PoolReconcileTrace::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(select(1000, 4096).unwrap().pool_id, plan_gen1.config_sha256);
+        assert!(select(500, 4096).is_none());
     }
 }

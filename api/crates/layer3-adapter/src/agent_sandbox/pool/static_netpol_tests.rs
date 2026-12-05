@@ -21,7 +21,7 @@ use super::{
 use crate::{AdapterError, HomeVolumeMode};
 
 fn v2_spec() -> NativePoolSpec {
-    let mut s = spec();
+        let mut s = spec();
     s.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
     s.home.template_name.clear();
     s.home.template_generation.clear();

@@ -149,7 +149,7 @@ impl MongoWarmPoolV2Store {
                     }
                 }
 
-                // Refuse to revive a terminal tombstone; insert fresh candidate pool target.
+                // Refuse to revive a terminal tombstone or overwrite a draining/removing target.
                 if let Some(existing_raw) = self
                     .targets
                     .find_one(doc! { "_id": &input.pool_id })
@@ -158,7 +158,10 @@ impl MongoWarmPoolV2Store {
                 {
                     let existing = decode_target(&existing_raw)?;
                     if existing.target.status.is_terminal()
-                        || existing.target.status == WarmPoolStatus::Removing
+                        || matches!(
+                            existing.target.status,
+                            WarmPoolStatus::Draining | WarmPoolStatus::Removing
+                        )
                     {
                         return Err(WarmPoolV2StoreError::NotWritable {
                             status: existing.target.status,

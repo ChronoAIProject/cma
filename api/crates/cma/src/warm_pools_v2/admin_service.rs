@@ -259,12 +259,13 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
             .ok_or(WarmPoolError::Unavailable)?;
         let spec = NativePoolSpec {
             cold_canary: false,
+            generation: 0,
             image: desired.configuration.spec.image.clone(),
             cpu_millis: body.cpu_millis,
             memory_mib: body.memory_mib,
             home: desired.configuration.spec.home.clone(),
         };
-        let planned = self
+        let mut planned = self
             .planner
             .plan(&spec)
             .map_err(|_| WarmPoolError::Invalid)?;
@@ -273,6 +274,38 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
         } else {
             WarmPoolMode::OperatorCustom
         };
+        let mut pool_id = planned.configuration.config_sha256.clone();
+        if mode == WarmPoolMode::LaneDefault {
+            let lanes = self.lanes().await?;
+            if let Some(active_id) = lanes
+                .iter()
+                .find(|l| l.lane == WarmPoolLane::Agent)
+                .and_then(|l| l.active_default_pool_id.as_deref())
+            {
+                if let Ok(Some(active)) = self.store.pool_target(active_id).await {
+                    if active.target.status.accepts_claims() && desired.matches_target(&active) {
+                        pool_id = active.target.pool_id;
+                        planned.configuration = active.configuration;
+                    }
+                }
+            }
+        } else {
+            for generation in 0..1024_u64 {
+                if generation > 0 {
+                    planned = self
+                        .planner
+                        .plan(&spec.with_generation(generation))
+                        .map_err(|_| WarmPoolError::Invalid)?;
+                    pool_id = planned.configuration.config_sha256.clone();
+                }
+                match self.store.pool_target(&pool_id).await {
+                    Ok(Some(existing)) if existing.target.status == WarmPoolStatus::Retired => {
+                        continue;
+                    }
+                    _ => break,
+                }
+            }
+        }
         let payload = format!(
             "{CONFIGURE_ROUTE}\n{}\n{}\n{}",
             body.cpu_millis, body.memory_mib, body.target_replicas
@@ -282,7 +315,7 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
             route: CONFIGURE_ROUTE,
             idempotency_key: Some(key.to_owned()),
             payload_digest: ingress_payload_digest(payload.as_bytes()),
-            pool_id: planned.configuration.config_sha256.clone(),
+            pool_id,
             lane: WarmPoolLane::Agent,
             mode,
             configuration: planned.configuration,

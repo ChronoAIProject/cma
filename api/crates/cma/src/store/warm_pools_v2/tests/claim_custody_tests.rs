@@ -208,9 +208,11 @@ async fn settle_cleanup(
     else {
         panic!("expected to claim the pending PoolClaimCleanup");
     };
+    let k8s_claim = crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name(&receipt.claim_name);
+    let evidence = format!("k8s-claim-absent:{k8s_claim}:uid:claim-uid-k1");
     store
         .outbox()
-        .settle_pool_claim_cleanup_tx(&token, &receipt.claim_key, "k8s-claim-absent:k1", now + 1)
+        .settle_pool_claim_cleanup_tx(&token, &receipt.claim_key, &evidence, now + 1)
         .await
         .unwrap()
 }

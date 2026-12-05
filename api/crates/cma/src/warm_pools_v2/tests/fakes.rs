@@ -63,10 +63,17 @@ pub(super) fn spec(image: &str, cpu_millis: u32, memory_mib: u32) -> NativePoolS
 }
 
 pub(super) fn configuration(spec: NativePoolSpec) -> NativePoolConfiguration {
-    let config_sha256 = digest(&format!(
-        "{}|{}|{}",
-        spec.image.uri, spec.cpu_millis, spec.memory_mib
-    ));
+    let config_sha256 = if spec.generation == 0 {
+        digest(&format!(
+            "{}|{}|{}",
+            spec.image.uri, spec.cpu_millis, spec.memory_mib
+        ))
+    } else {
+        digest(&format!(
+            "{}|{}|{}|gen:{}",
+            spec.image.uri, spec.cpu_millis, spec.memory_mib, spec.generation
+        ))
+    };
     NativePoolConfiguration {
         spec,
         pod_policy: NativePoolPodPolicy {
@@ -405,6 +412,28 @@ impl ReleaseDesiredSource for FakeSource {
         lane: WarmPoolLane,
     ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
         Ok(self.desired.lock().unwrap().get(&lane).cloned())
+    }
+
+    async fn desired_for_lane_generation(
+        &self,
+        lane: WarmPoolLane,
+        generation: u64,
+    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
+        let Some(base) = self.desired.lock().unwrap().get(&lane).cloned() else {
+            return Ok(None);
+        };
+        if generation == 0 {
+            return Ok(Some(base));
+        }
+        let next_cfg = configuration(base.configuration.spec.with_generation(generation));
+        Ok(Some(DesiredLaneRelease {
+            lane: base.lane,
+            image: base.image,
+            target_replicas: base.target_replicas,
+            pool_id: next_cfg.config_sha256.clone(),
+            configuration: next_cfg,
+            isolation_profile_sha256: base.isolation_profile_sha256,
+        }))
     }
 
     fn changed(&self) -> Arc<Notify> {

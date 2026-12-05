@@ -15,6 +15,7 @@ impl WarmPoolV2StoreBridge {
             None => {
                 let spec = NativePoolSpec {
                     cold_canary: false,
+                    generation: 0,
                     image: layer3_adapter::released_image(doc.image.clone()),
                     cpu_millis: self.default_capacity.cpu_millis,
                     memory_mib: self.default_capacity.memory_mib,

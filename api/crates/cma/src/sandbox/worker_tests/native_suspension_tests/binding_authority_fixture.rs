@@ -128,6 +128,7 @@ async fn prepare_native_fixture(
         .configure(
             &NativePoolSpec {
                 cold_canary: false,
+                generation: 0,
                 image: deployment.image.clone(),
                 cpu_millis: spec.capacity.cpu_millis,
                 memory_mib: spec.capacity.memory_mib,

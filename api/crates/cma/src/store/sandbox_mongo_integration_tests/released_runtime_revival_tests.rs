@@ -883,6 +883,7 @@ pub(super) fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
+                generation: 0,
                 image: RuntimeImage {
                     uri: image,
                     labels: [

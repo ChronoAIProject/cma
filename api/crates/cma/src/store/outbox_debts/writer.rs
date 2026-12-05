@@ -325,8 +325,15 @@ impl DebtWriter for OutboxDebtStore {
             TransitionOutcome::StaleFence => return Err(WriterError::StaleFence),
             TransitionOutcome::Superseded => return Err(WriterError::Superseded),
         }
+        let issuing_member = parent
+            .get_document("op_lease")
+            .and_then(|lease| lease.get_str("owner_member"))
+            .map_err(|_| WriterError::Invalid("mint guard missing op_lease.owner_member"))?;
+        nonempty(issuing_member)?;
         let dispatch = vec![doc! {"$set": {
             "prepared": {"$literal": encoded},
+            "mint_issuing_member": issuing_member,
+            "mint_issuing_fence": signed(origin.write_fence)?,
             "mint_dispatched_at_ms": {"$toLong": "$$NOW"},
         }}];
         self.update_guard(tx, guard, &row, dispatch).await?;

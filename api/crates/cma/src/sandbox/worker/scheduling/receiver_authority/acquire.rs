@@ -215,17 +215,19 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 // operation expiry, placement validity, and hard deadline. Refresh
                 // whichever renewable authority limits the 1,000 ms receiver check
                 // and reread the exact committed operation before challenging.
-                let min_ms = i64::try_from(
-                    layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000,
-                )
-                .unwrap_or(2_000);
                 let lease_floor_ms =
                     i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS)
                         .unwrap_or(1_000);
-                let Some(mut view) = routing.snapshot(Instant::now()) else {
+                let min_refresh = Duration::from_millis(
+                    layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000,
+                );
+                let min_ms = i64::try_from(min_refresh.as_millis()).unwrap_or(2_000);
+                let Some(view) = routing.snapshot(Instant::now()) else {
                     return Ok(None);
                 };
-                if !view.work_scope().is_some_and(|s| s.accepts(candidate)) {
+                if !view.work_scope().is_some_and(|s| {
+                    s.placement_revision == scope.placement_revision && s.accepts(candidate)
+                }) {
                     return Ok(None);
                 }
                 let server_now_ms = phases.server_time_ms().await?;
@@ -257,22 +259,18 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 }
                 if placement_remaining_ms < min_ms {
                     let prev_until = view.valid_until();
-                    if routing.refresh_placement_view().await {
-                        for _ in 0..5 {
-                            tokio::task::yield_now().await;
-                            let Some(next_view) = routing.snapshot(Instant::now()) else {
-                                return Ok(None);
-                            };
-                            if !next_view.work_scope().is_some_and(|s| s.accepts(candidate)) {
-                                return Ok(None);
-                            }
-                            view = next_view;
-                            if view.valid_until() > prev_until {
-                                break;
-                            }
-                            tokio::time::sleep(Duration::from_millis(10)).await;
+                    if routing.refresh_placement_view(min_refresh).await {
+                        let Some(next_view) = routing.snapshot(Instant::now()) else {
+                            return Ok(None);
+                        };
+                        if !next_view.work_scope().is_some_and(|s| {
+                            s.placement_revision == scope.placement_revision && s.accepts(candidate)
+                        }) {
+                            return Ok(None);
                         }
-                        refreshed = true;
+                        if next_view.valid_until() > prev_until {
+                            refreshed = true;
+                        }
                     }
                 }
                 if refreshed {
@@ -285,11 +283,39 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                             phases.confirm_claim(&claim).await?,
                             Confirmed::Applied(()) | Confirmed::Replayed(())
                         )
-                        || !placement_accepts(routing, candidate)
                     {
                         return Ok(None);
                     }
-                } else if !placement_accepts(routing, candidate) {
+                }
+                // Recheck the committed grant across all three bounds immediately
+                // before challenging so a <= 1,000 ms grant never reaches takeover.
+                let Some(committed_view) = routing.snapshot(Instant::now()) else {
+                    return Ok(None);
+                };
+                if !committed_view.work_scope().is_some_and(|s| {
+                    s.placement_revision == scope.placement_revision && s.accepts(candidate)
+                }) {
+                    return Ok(None);
+                }
+                let check_now_ms = phases.server_time_ms().await?;
+                let committed_op_ms = claim.lease.lease_until_ms.saturating_sub(check_now_ms);
+                let committed_hard_ms = if claim.lease.phase == OpExecPhase::Executing {
+                    claim.lease.deadline_at_ms.saturating_sub(check_now_ms)
+                } else {
+                    i64::MAX
+                };
+                let committed_placement_ms = i64::try_from(
+                    committed_view
+                        .valid_until()
+                        .saturating_duration_since(Instant::now())
+                        .as_millis(),
+                )
+                .unwrap_or(i64::MAX);
+                if committed_op_ms
+                    .min(committed_hard_ms)
+                    .min(committed_placement_ms)
+                    <= lease_floor_ms
+                {
                     return Ok(None);
                 }
                 let Some(authority) = self.custody.confirm_operation(scope, &claim).await? else {

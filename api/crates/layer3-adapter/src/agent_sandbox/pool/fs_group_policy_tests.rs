@@ -11,7 +11,7 @@ use serde_json::json;
 const PRESERVE: Option<NativeFsGroupChangePolicy> = Some(NativeFsGroupChangePolicy::OnRootMismatch);
 
 fn spec(mode: HomeVolumeMode) -> NativePoolSpec {
-    let mut spec = tests::spec();
+        let mut spec = tests::spec();
     spec.home.mode = mode;
     spec.home.template_name.clear();
     spec.home.template_generation.clear();

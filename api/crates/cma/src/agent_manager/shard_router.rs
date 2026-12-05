@@ -324,9 +324,10 @@ impl DispatchRouting {
         dispatch_current(updates, now, || coordinator.is_ready(), select)
     }
 
-    pub(crate) async fn refresh_placement_view(&self) -> bool {
+    pub(crate) async fn refresh_placement_view(&self, min_remaining: std::time::Duration) -> bool {
         let DispatchMembership::Coordinator { coordinator, .. } = &self.source else { return false; };
-        coordinator.refresh_membership_view().await.is_ok()
+        let Ok(fresh) = coordinator.refresh_placement_for_grant(min_remaining).await else { return false; };
+        self.router.replace_membership(&MembershipUpdate::Confirmed(fresh), Instant::now()).is_ok()
     }
 }
 

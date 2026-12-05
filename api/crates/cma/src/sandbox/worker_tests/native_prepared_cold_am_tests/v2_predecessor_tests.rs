@@ -37,6 +37,7 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
     .clone();
     let mut spec = NativePoolSpec {
         cold_canary: false,
+        generation: 0,
         image: env.deployment.image.clone(),
         cpu_millis: 1000,
         memory_mib: 2048,

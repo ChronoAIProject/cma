@@ -182,6 +182,9 @@ impl PoolClaimCleanupEffects {
             .settle_pool_claim_cleanup_tx(claim, &payload.claim_key, &evidence_id, now_ms)
             .await
         {
+            Ok(settlement) if settlement.deferred_for_finality => {
+                PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable)
+            }
             Ok(settlement) => {
                 crate::warm_pools_v2::commit_events::pool_claim_cleanup_settled(
                     payload,

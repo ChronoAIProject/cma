@@ -353,6 +353,7 @@ async fn native_claim_waits_for_exact_runtime_proof_before_reclamation() {
             pool: NativePoolBinding {
                 spec: NativePoolSpec {
                     cold_canary: false,
+                    generation: 0,
                     image: layer3_adapter::RuntimeImage {
                         uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                         labels: Default::default(),

@@ -34,7 +34,7 @@ fn active_pool_validation_obeys_every_declared_runtime_version() {
 }
 
 fn full_home_spec() -> NativePoolSpec {
-    let mut spec = spec();
+        let mut spec = spec();
     spec.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
     spec.image.labels.insert(
         crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),

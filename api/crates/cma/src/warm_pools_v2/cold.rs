@@ -50,7 +50,24 @@ impl ColdPools {
         member: &str,
         now_ms: i64,
     ) -> Result<PoolTargetRecord, WarmPoolV2Error> {
-        let planned = self.planner.plan(spec)?;
+        const MAX_COLD_GENERATIONS: u64 = 1024;
+        let mut planned = self.planner.plan(spec)?;
+        for generation in 0..MAX_COLD_GENERATIONS {
+            if generation > 0 {
+                planned = self.planner.plan(&spec.with_generation(generation))?;
+            }
+            match self.store.pool_target(&planned.configuration.config_sha256).await? {
+                Some(existing) if existing.target.status == WarmPoolStatus::Retired => {
+                    if generation + 1 == MAX_COLD_GENERATIONS {
+                        return Err(WarmPoolV2Error::Source(
+                            "exhausted cold pool generations".into(),
+                        ));
+                    }
+                    continue;
+                }
+                _ => break,
+            }
+        }
         let record = self
             .store
             .ensure_cold_target(&ColdTargetRequest {

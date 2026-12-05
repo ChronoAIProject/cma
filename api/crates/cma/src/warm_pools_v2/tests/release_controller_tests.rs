@@ -301,3 +301,130 @@ async fn only_the_lane_shard_owner_acts_and_missing_lane_records_are_reseeded() 
     )));
     assert!(steps.contains(&(WarmPoolLane::Machine, LaneStep::Unconfigured)));
 }
+
+#[tokio::test]
+async fn switching_back_after_retirement_stages_new_generation_without_reviving_tombstone() {
+    let harness = Harness::new();
+    let lane = WarmPoolLane::Agent;
+    let pool_a_gen0 = serving(&harness, lane, 1, 2).await;
+    let controller = harness.lanes();
+
+    // 1. Cut over A (gen 0) -> B (gen 0).
+    let desired_b = harness.source.release(lane, 2, 2);
+    let step = controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW)
+        .await
+        .unwrap();
+    assert_eq!(
+        step,
+        LaneStep::Staged {
+            pool_id: desired_b.pool_id.clone()
+        }
+    );
+    harness.control.provide(&desired_b.pool_id, 2, 2);
+    let promoted_b = controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW + 1_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        promoted_b,
+        LaneStep::Promoted {
+            pool_id: desired_b.pool_id.clone(),
+            superseded_pool_id: Some(pool_a_gen0.clone()),
+        }
+    );
+    assert_eq!(harness.store.lane(lane).release_seq, 2);
+
+    // 2. While A (gen 0) is still Draining, switching back to A returns Retiring (does not bypass cooldown).
+    harness.source.release(lane, 1, 2);
+    let retiring = controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW + 2_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        retiring,
+        LaneStep::Retiring {
+            pool_id: pool_a_gen0.clone()
+        }
+    );
+
+    // 3. Once A (gen 0) reaches Retired tombstone, switching back to A must stage a NEW generation
+    //    at release_seq 3 while leaving the original A (gen 0) tombstone byte-identical.
+    {
+        let mut guard = harness.store.state();
+        let rec = guard.targets.get_mut(&pool_a_gen0).unwrap();
+        rec.target.status = WarmPoolStatus::Retired;
+        rec.target.op_lease = None;
+    }
+    let tombstone_before = harness.store.target(&pool_a_gen0);
+
+    let staged_a1 = controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW + 3_000)
+        .await
+        .unwrap();
+    let pool_a_gen1 = match staged_a1 {
+        LaneStep::Staged { pool_id } => pool_id,
+        other => panic!("expected Staged for new A generation, got {other:?}"),
+    };
+    assert_ne!(pool_a_gen1, pool_a_gen0);
+    assert_eq!(harness.store.target(&pool_a_gen0), tombstone_before);
+    let cand = harness.store.lane(lane).candidate.unwrap();
+    assert_eq!(cand.pool_id, pool_a_gen1);
+    assert_eq!(cand.release_seq, 3);
+    assert_eq!(harness.store.target(&pool_a_gen1).configuration.spec.generation, 1);
+
+    // 4. Waiting pass does NOT treat gen 1 as superseded by base desired gen 0!
+    harness.control.provide(&pool_a_gen1, 2, 1);
+    let waiting = controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW + 4_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        waiting,
+        LaneStep::Waiting {
+            pool_id: pool_a_gen1.clone(),
+            ready: 1,
+            target: 2,
+        }
+    );
+
+    // 5. Promote A (gen 1) at release_seq 3 -> subsequent pass is Current, and operator override retargets gen 1!
+    harness.control.set_ready(&pool_a_gen1, 2);
+    let promoted_a1 = controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW + 5_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        promoted_a1,
+        LaneStep::Promoted {
+            pool_id: pool_a_gen1.clone(),
+            superseded_pool_id: Some(desired_b.pool_id.clone()),
+        }
+    );
+    assert_eq!(harness.store.lane(lane).release_seq, 3);
+    assert_eq!(
+        harness.store.lane(lane).active_default_pool_id.as_deref(),
+        Some(pool_a_gen1.as_str())
+    );
+    assert_eq!(harness.store.target(&pool_a_gen0), tombstone_before);
+    assert_eq!(
+        controller
+            .evaluate(&harness.store.lane(lane), MEMBER, NOW + 6_000)
+            .await
+            .unwrap(),
+        LaneStep::Current
+    );
+    let mut lane_doc = harness.store.lane(lane);
+    lane_doc.active_operator_replicas = Some(4);
+    harness.store.set_lane(lane_doc);
+    assert_eq!(
+        controller
+            .evaluate(&harness.store.lane(lane), MEMBER, NOW + 7_000)
+            .await
+            .unwrap(),
+        LaneStep::Retargeted {
+            pool_id: pool_a_gen1.clone(),
+            target_replicas: 4,
+        }
+    );
+}
