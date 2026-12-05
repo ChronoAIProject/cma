@@ -96,6 +96,20 @@ fn member_write_admission_is_strict_and_default_off() {
 }
 
 #[test]
+fn member_write_deadline_ordering_is_strict_and_default_off() {
+    const KEY: &str = "CHRONO_AM_MEMBER_WRITE_DEADLINE_ORDERING_ENABLED";
+    for (value, enabled) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok((key == KEY).then(|| value.map(str::to_owned)).flatten())
+        })
+        .unwrap();
+        assert_eq!(flags.am_member_write_deadline_ordering, enabled);
+        assert!(!flags.am_member_write_admission);
+    }
+    assert!(FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| "1".into()))).is_err());
+}
+
+#[test]
 fn ownership_cleanup_pacing_is_independent_strict_and_default_on() {
     const KEY: &str = "CHRONO_OWNERSHIP_CLEANUP_PACING_ENABLED";
     for (value, expected) in [(None, true), (Some("false"), false), (Some("true"), true)] {

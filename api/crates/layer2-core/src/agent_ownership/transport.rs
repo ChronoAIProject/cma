@@ -129,55 +129,16 @@ impl TransportAuthority for Authority {
     }
 
     async fn renew_for_challenge(&self) -> layer3_adapter::Result<()> {
-        if !self.is_current() {
-            return Err(stale());
-        }
-        let store = self.store.as_ref().ok_or_else(stale)?;
-        let started = tokio::time::Instant::now();
-        let mut lease_returned = false;
-        let result = async {
-            let membership = bounded(store.membership()).await.inspect_err(|error| {
-                self.receiver_error("receiver_membership", error);
-            })?;
-            let lease = async {
-                if self.policy == super::MaintenancePolicy::ContainFailures {
-                    self.renew_store_owned().await
-                } else {
-                    bounded(store.renew(&self.token)).await
-                }
-            }
+        self.renew_received_challenge(None).await
+    }
+
+    async fn renew_for_challenge_before(
+        &self,
+        received_at: tokio::time::Instant,
+        deadline: tokio::time::Instant,
+    ) -> layer3_adapter::Result<()> {
+        self.renew_received_challenge(Some((received_at, deadline)))
             .await
-            .inspect_err(|error| {
-                self.receiver_error("receiver_store_renew", error);
-            })?;
-            lease_returned = true;
-            if lease.token != self.token {
-                self.receiver_error("receiver_same_token", &OwnershipError::Stale);
-                return Err(OwnershipError::Stale);
-            }
-            let remaining = lease
-                .expires_at_ms
-                .checked_sub(membership.now_ms)
-                .filter(|remaining| *remaining > 0)
-                .ok_or_else(|| {
-                    self.receiver_error("receiver_store_deadline", &OwnershipError::Stale);
-                    OwnershipError::Stale
-                })?;
-            self.renew_until(started + Duration::from_millis(remaining as u64))
-                .inspect_err(|error| self.receiver_error("receiver_local_renew", error))
-        }
-        .await;
-        if lease_returned && store.receiver_diagnostics_enabled() {
-            super::receiver_diagnostics::challenge_lease_applied(&self.token, result.is_ok());
-        }
-        if let Err(error) = &result {
-            self.record_failure_and_revoke(OwnershipFailure::new(
-                OwnershipPhase::Renew,
-                failure_reason(error),
-            ))
-            .await;
-        }
-        result.map_err(|_| stale())
     }
 
     fn observe_settlement_failure(
@@ -248,6 +209,92 @@ impl TransportAuthority for Authority {
 }
 
 impl Authority {
+    async fn renew_received_challenge(
+        &self,
+        challenge: Option<(tokio::time::Instant, tokio::time::Instant)>,
+    ) -> layer3_adapter::Result<()> {
+        if !self.is_current() {
+            return Err(stale());
+        }
+        let store = self.store.as_ref().ok_or_else(stale)?;
+        let challenge = challenge.filter(|_| store.coalesces_challenge_renewals(&self.token));
+        let started = tokio::time::Instant::now();
+        let mut lease_returned = false;
+        let result = async {
+            let membership = bounded(store.membership()).await.inspect_err(|error| {
+                self.receiver_error("receiver_membership", error);
+            })?;
+            let now = tokio::time::Instant::now();
+            let cutoff = now + std::time::Duration::from_millis(super::STORE_DEADLINE_MS);
+            let owner_cutoff = self.established_deadline().unwrap_or(now);
+            let member_cutoff = membership
+                .members
+                .iter()
+                .find(|member| member.instance_id == self.token.instance_id)
+                .and_then(|member| member.expires_at_ms.checked_sub(membership.now_ms))
+                .and_then(|remaining| u64::try_from(remaining).ok())
+                .and_then(|remaining| {
+                    started.checked_add(std::time::Duration::from_millis(remaining))
+                })
+                .unwrap_or(now);
+            let cutoff = cutoff.min(owner_cutoff).min(member_cutoff);
+            let cutoff = challenge.map_or(cutoff, |(_, deadline)| cutoff.min(deadline));
+            let lease = async {
+                match (
+                    challenge,
+                    self.policy == super::MaintenancePolicy::ContainFailures,
+                ) {
+                    (Some((received_at, _)), true) => {
+                        self.renew_store_owned_for_challenge(received_at, cutoff)
+                            .await
+                    }
+                    (Some((received_at, _)), false) => {
+                        store
+                            .renew_challenge_until(&self.token, received_at, cutoff)
+                            .await
+                    }
+                    (None, true) => self.renew_store_owned(cutoff).await,
+                    (None, false) => bounded(store.renew_until(&self.token, cutoff)).await,
+                }
+            }
+            .await
+            .inspect_err(|error| {
+                self.receiver_error("receiver_store_renew", error);
+            })?;
+            lease_returned = true;
+            if challenge.is_some() && tokio::time::Instant::now() >= cutoff {
+                self.receiver_error("receiver_store_deadline", &OwnershipError::Stale);
+                return Err(OwnershipError::Stale);
+            }
+            if lease.token != self.token {
+                self.receiver_error("receiver_same_token", &OwnershipError::Stale);
+                return Err(OwnershipError::Stale);
+            }
+            let remaining = lease
+                .expires_at_ms
+                .checked_sub(membership.now_ms)
+                .filter(|remaining| *remaining > 0)
+                .ok_or_else(|| {
+                    self.receiver_error("receiver_store_deadline", &OwnershipError::Stale);
+                    OwnershipError::Stale
+                })?;
+            self.renew_until(started + Duration::from_millis(remaining as u64))
+                .inspect_err(|error| self.receiver_error("receiver_local_renew", error))
+        }
+        .await;
+        if lease_returned && store.receiver_diagnostics_enabled() {
+            super::receiver_diagnostics::challenge_lease_applied(&self.token, result.is_ok());
+        }
+        if let Err(error) = &result {
+            self.record_failure_and_revoke(OwnershipFailure::new(
+                OwnershipPhase::Renew,
+                failure_reason(error),
+            ))
+            .await;
+        }
+        result.map_err(|_| stale())
+    }
+
     pub(super) fn receiver_settlement_failure(
         &self,
     ) -> Option<(String, ReceiverSettlementFailure)> {

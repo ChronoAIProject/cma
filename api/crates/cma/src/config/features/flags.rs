@@ -46,6 +46,7 @@ pub(crate) struct FeatureFlags {
     pub ownership_cleanup_pacing: bool,
     pub batch_ownership_renewal: bool,
     pub am_member_write_admission: bool,
+    pub am_member_write_deadline_ordering: bool,
     pub am_failure_containment_enabled: bool,
     pub receiver_housekeeping_containment: bool,
     pub coordinated_ingress: bool,

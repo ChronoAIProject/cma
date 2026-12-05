@@ -121,6 +121,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
                 .enable_agent_ownership_with_admission(
                     uuid::Uuid::new_v4().to_string(),
                     config.features.am_member_write_admission,
+                    config.features.am_member_write_deadline_ordering,
                 )
                 .await
                 .map_err(|_| "Agent Manager ownership store is unavailable")?,

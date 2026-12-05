@@ -51,13 +51,18 @@ impl OwnershipCoordinator {
         else {
             return Ok(());
         };
+        let renewal_cutoff = previous_deadline
+            .min(*self.member_deadline.lock().unwrap())
+            .min(Instant::now() + Duration::from_millis(STORE_DEADLINE_MS));
         let renewal = tokio::time::timeout(Duration::from_millis(STORE_DEADLINE_MS), async {
             #[cfg(feature = "qualification-hooks")]
             if let Some(hook) = self.qualification_renewal.get() {
                 let window = super::qualification::RenewalWindow { started, now_ms };
                 if self.contains_failures() {
                     return authority
-                        .renew_store_qualified(window, || hook.take_renewal(authority, window))
+                        .renew_store_qualified(window, renewal_cutoff, || {
+                            hook.take_renewal(authority, window)
+                        })
                         .await;
                 }
                 if let Some(attempt) = hook.take_renewal(authority, window) {
@@ -69,9 +74,11 @@ impl OwnershipCoordinator {
                 }
             }
             if self.contains_failures() {
-                authority.renew_store_owned().await
+                authority.renew_store_owned(renewal_cutoff).await
             } else {
-                self.store.renew(&authority.token).await
+                self.store
+                    .renew_until(&authority.token, renewal_cutoff)
+                    .await
             }
         });
         tokio::pin!(renewal);

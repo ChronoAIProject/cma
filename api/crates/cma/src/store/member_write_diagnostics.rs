@@ -17,7 +17,7 @@ fn enabled() -> bool {
     tracing::enabled!(target: TARGET, tracing::Level::DEBUG)
 }
 
-fn hash(bytes: impl AsRef<[u8]>) -> String {
+pub(super) fn hash(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
@@ -170,7 +170,7 @@ pub(super) fn next_id() -> u64 {
     SEQUENCE.fetch_add(1, Ordering::Relaxed)
 }
 
-fn micros(duration: Duration) -> u64 {
+pub(super) fn micros(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
@@ -202,6 +202,19 @@ impl AdmissionTiming {
 
     pub(super) fn acquired(&mut self, now: Instant) {
         self.acquired = Some(now);
+    }
+
+    pub(super) fn grant(&self, now: Instant, deadline: Instant, maintenance: bool) {
+        tracing::debug!(target: TARGET, parent: None,
+            operation = self.operation,
+            class = if maintenance { "maintenance" } else { "publication" },
+            grant_id = next_id(),
+            permit_id = self.id,
+            member_sha256 = self.member,
+            queue_wait_us = micros(now - self.enqueued),
+            cutoff_remaining_us = micros(deadline.saturating_duration_since(now)),
+            "Manager member admission granted"
+        );
     }
 }
 

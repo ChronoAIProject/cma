@@ -179,6 +179,26 @@ pub trait OwnershipStore: Send + Sync {
         ))
     }
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError>;
+    async fn renew_until(
+        &self,
+        token: &OwnershipToken,
+        _until: tokio::time::Instant,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        self.renew(token).await
+    }
+    fn coalesces_challenge_renewals(&self, _token: &OwnershipToken) -> bool {
+        false
+    }
+    /// The challenge has already been received. The result must be an exact
+    /// durable renewal made after receipt and usable within the caller cutoff.
+    async fn renew_challenge_until(
+        &self,
+        token: &OwnershipToken,
+        _received_at: tokio::time::Instant,
+        until: tokio::time::Instant,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        self.renew_until(token, until).await
+    }
     fn supports_batch_renewal(&self) -> bool {
         false
     }
@@ -189,6 +209,13 @@ pub trait OwnershipStore: Send + Sync {
         Err(OwnershipError::Invalid(
             "batch renewal is unsupported".into(),
         ))
+    }
+    async fn renew_batch_until(
+        &self,
+        tokens: &[OwnershipToken],
+        _until: tokio::time::Instant,
+    ) -> Result<RenewalBatch, OwnershipError> {
+        self.renew_batch(tokens).await
     }
     /// Call only after revoking local and receiving-runtime authority.
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError>;

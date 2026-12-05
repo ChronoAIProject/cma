@@ -90,6 +90,13 @@ pub trait TransportAuthority: Send + Sync {
     /// Must renew the exact durable owner only after receiving a fresh runtime
     /// challenge. Never confirm a challenge when this call fails or is cancelled.
     async fn renew_for_challenge(&self) -> crate::Result<()>;
+    async fn renew_for_challenge_before(
+        &self,
+        _received_at: tokio::time::Instant,
+        _deadline: tokio::time::Instant,
+    ) -> crate::Result<()> {
+        self.renew_for_challenge().await
+    }
     /// Retain the first safe cause before signalling cancellation of the caller.
     async fn record_failure(&self, failure: OwnershipFailure);
     fn observe_settlement_failure(

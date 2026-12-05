@@ -109,6 +109,10 @@ impl FeatureFlags {
             ownership_cleanup_pacing: flag(lookup, "CHRONO_OWNERSHIP_CLEANUP_PACING_ENABLED")?,
             batch_ownership_renewal: flag(lookup, "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL")?,
             am_member_write_admission: flag(lookup, "CHRONO_AM_MEMBER_WRITE_ADMISSION_ENABLED")?,
+            am_member_write_deadline_ordering: flag(
+                lookup,
+                "CHRONO_AM_MEMBER_WRITE_DEADLINE_ORDERING_ENABLED",
+            )?,
             am_failure_containment_enabled: flag(
                 lookup,
                 "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",

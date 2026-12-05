@@ -5,10 +5,11 @@ use super::super::*;
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 use std::time::Duration;
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 pub(super) struct Receiver {
     pub(super) acknowledges: AtomicBool,
@@ -60,12 +61,31 @@ pub(super) struct Store {
     pub(super) cancelled_owner_renewals: AtomicUsize,
     pub(super) hide_renewal_until_publish: AtomicBool,
     pub(super) unpublished_renewal: AtomicBool,
+    pub(super) coalesce_challenges: AtomicBool,
+    pub(super) challenge_windows: Mutex<Vec<(Instant, Instant)>>,
 }
 
 #[async_trait::async_trait]
 impl OwnershipStore for Store {
     fn receiver_diagnostics_enabled(&self) -> bool {
         self.inner.receiver_diagnostics_enabled()
+    }
+
+    fn coalesces_challenge_renewals(&self, _token: &OwnershipToken) -> bool {
+        self.coalesce_challenges.load(Ordering::SeqCst)
+    }
+
+    async fn renew_challenge_until(
+        &self,
+        token: &OwnershipToken,
+        received_at: Instant,
+        cutoff: Instant,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        self.challenge_windows
+            .lock()
+            .unwrap()
+            .push((received_at, cutoff));
+        self.renew(token).await
     }
 
     async fn register(&self, member: Member) -> Result<Membership, OwnershipError> {
@@ -193,6 +213,8 @@ impl Fixture {
             cancelled_owner_renewals: AtomicUsize::new(0),
             hide_renewal_until_publish: AtomicBool::new(false),
             unpublished_renewal: AtomicBool::new(false),
+            coalesce_challenges: AtomicBool::new(false),
+            challenge_windows: Mutex::new(Vec::new()),
         });
         let manager = start(store.clone(), "manager-a", policy).await;
         let cancelled = manager

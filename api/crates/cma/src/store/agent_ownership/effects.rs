@@ -59,7 +59,7 @@ impl MongoSandboxStore {
         self,
         instance: String,
     ) -> Result<Self, OwnershipError> {
-        self.enable_agent_ownership_with_admission(instance, false)
+        self.enable_agent_ownership_with_admission(instance, false, false)
             .await
     }
 
@@ -67,13 +67,17 @@ impl MongoSandboxStore {
         mut self,
         instance: String,
         member_write_admission: bool,
+        deadline_ordering: bool,
     ) -> Result<Self, OwnershipError> {
         let mut ownership =
             MongoAgentOwnership::open(&self.client, &self.agents.namespace().db).await?;
         ownership.startup_document_containment = self.startup_document_containment;
         if member_write_admission {
             ownership.admission = Some(std::sync::Arc::new(
-                super::admission::MemberAdmission::new(instance.clone()),
+                super::admission::MemberAdmission::with_deadline_ordering(
+                    instance.clone(),
+                    deadline_ordering,
+                ),
             ));
         }
         self.agent_ownership = Some(std::sync::Arc::new(ownership));

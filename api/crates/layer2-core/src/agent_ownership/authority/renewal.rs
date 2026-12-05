@@ -10,8 +10,9 @@ use tokio::time::Instant;
 impl Authority {
     pub(in crate::agent_ownership) async fn renew_store_owned(
         &self,
+        cutoff: Instant,
     ) -> Result<OwnershipLease, OwnershipError> {
-        let operation = self.admit_renewal(|| self.start_store_renewal())?;
+        let (operation, _) = self.admit_renewal(|| self.start_store_renewal(cutoff))?;
         self.await_renewal(
             operation,
             Instant::now() + Duration::from_millis(STORE_DEADLINE_MS),
@@ -19,19 +20,48 @@ impl Authority {
         .await
     }
 
+    pub(in crate::agent_ownership) async fn renew_store_owned_for_challenge(
+        &self,
+        received_at: Instant,
+        cutoff: Instant,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        let store = self.store.as_ref().expect("store-backed authority");
+        loop {
+            if Instant::now() >= cutoff {
+                return Err(crate::agent_ownership::lease_operation::unresolved());
+            }
+            let (operation, started) = self.admit_renewal(|| {
+                let store = store.clone();
+                let token = self.token.clone();
+                LeaseWrite::renewal_with(async move {
+                    store
+                        .renew_challenge_until(&token, received_at, cutoff)
+                        .await
+                })
+            })?;
+            let lease = self.await_renewal(operation, cutoff).await?;
+            if started {
+                return Ok(lease);
+            }
+            // A pre-existing operation may predate this challenge. Wait for
+            // it to settle, then enqueue a fresh renewal for this challenge.
+        }
+    }
+
     #[cfg(feature = "qualification-hooks")]
     pub(in crate::agent_ownership) async fn renew_store_qualified(
         &self,
         window: crate::agent_ownership::RenewalWindow,
+        cutoff: Instant,
         select: impl FnOnce() -> Option<crate::qualification::RenewalAttempt>,
     ) -> Result<OwnershipLease, OwnershipError> {
         let mut waiter = None;
-        let operation = self.admit_renewal(|| match select() {
+        let (operation, _) = self.admit_renewal(|| match select() {
             Some(attempt) => {
                 waiter = Some(attempt.waiter);
                 LeaseWrite::renewal_with(attempt.write)
             }
-            None => self.start_store_renewal(),
+            None => self.start_store_renewal(cutoff),
         })?;
         let Some(waiter) = waiter else {
             return self
@@ -51,7 +81,7 @@ impl Authority {
     fn admit_renewal(
         &self,
         start: impl FnOnce() -> Arc<LeaseWrite>,
-    ) -> Result<Arc<LeaseWrite>, OwnershipError> {
+    ) -> Result<(Arc<LeaseWrite>, bool), OwnershipError> {
         let mut retained = self.renewal.lock().unwrap();
         if !self.is_current() {
             return Err(OwnershipError::Stale);
@@ -59,13 +89,15 @@ impl Authority {
         if retained.as_ref().is_some_and(|operation| matches!(operation.completed(), Some(WriteOutcome::Renewed(ref lease)) if self.validate_renewal(lease).is_ok())) {
             retained.take();
         }
-        Ok(retained.get_or_insert_with(start).clone())
+        let started = retained.is_none();
+        Ok((retained.get_or_insert_with(start).clone(), started))
     }
 
-    fn start_store_renewal(&self) -> Arc<LeaseWrite> {
+    fn start_store_renewal(&self, cutoff: Instant) -> Arc<LeaseWrite> {
         LeaseWrite::renewal(
             self.store.as_ref().expect("store-backed authority").clone(),
             self.token.clone(),
+            cutoff,
         )
     }
 

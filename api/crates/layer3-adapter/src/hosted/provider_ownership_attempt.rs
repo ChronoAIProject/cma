@@ -52,6 +52,7 @@ impl ProviderHostedControlTransport {
             let (challenge, challenge_status): (OwnerChallenge, _) = self
                 .owner_exchange(endpoint, &owner, Phase::Challenge, &owner, &status)
                 .await?;
+            let received_at = tokio::time::Instant::now();
             authority.receiver_observed(identity);
             challenge_valid.store(
                 uuid::Uuid::parse_str(&challenge.nonce).is_ok(),
@@ -79,9 +80,12 @@ impl ProviderHostedControlTransport {
             // Causal ordering is essential. Never confirm with a cached renewal.
             *phase.lock().unwrap() = Phase::Renew;
             status.clear();
-            authority.renew_for_challenge().await.map_err(|error| {
-                OwnershipFailure::new(Phase::Renew, Reason::AuthorityLost).with_error(error)
-            })?;
+            authority
+                .renew_for_challenge_before(received_at, deadline)
+                .await
+                .map_err(|error| {
+                    OwnershipFailure::new(Phase::Renew, Reason::AuthorityLost).with_error(error)
+                })?;
             let request = OwnerConfirmation {
                 owner: owner.clone(),
                 nonce: challenge.nonce,

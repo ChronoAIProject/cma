@@ -17,6 +17,7 @@ use super::sandbox_mongo::{
 mod acquisition;
 pub(super) mod admission;
 mod binding_diagnostics;
+mod coalescing;
 mod effects;
 mod failure;
 mod membership;
@@ -318,7 +319,36 @@ impl OwnershipStore for MongoAgentOwnership {
     }
 
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
-        self.renew_owner(token).await
+        self.renew_owner(token, None).await
+    }
+
+    async fn renew_until(
+        &self,
+        token: &OwnershipToken,
+        until: tokio::time::Instant,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        let cutoff = self
+            .orders_member_writes_by_deadline(&token.instance_id)
+            .then_some(until);
+        self.renew_owner(token, cutoff).await
+    }
+
+    fn coalesces_challenge_renewals(&self, token: &OwnershipToken) -> bool {
+        self.orders_member_writes_by_deadline(&token.instance_id)
+    }
+
+    async fn renew_challenge_until(
+        &self,
+        token: &OwnershipToken,
+        received_at: tokio::time::Instant,
+        until: tokio::time::Instant,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        if self.coalesces_challenge_renewals(token) {
+            self.renew_owner_for_challenge(token, received_at, until)
+                .await
+        } else {
+            self.renew_until(token, until).await
+        }
     }
 
     fn supports_batch_renewal(&self) -> bool {
@@ -329,7 +359,19 @@ impl OwnershipStore for MongoAgentOwnership {
         &self,
         tokens: &[OwnershipToken],
     ) -> Result<layer2_core::agent_ownership::RenewalBatch, OwnershipError> {
-        self.renew_owner_batch(tokens).await
+        self.renew_owner_batch(tokens, None).await
+    }
+
+    async fn renew_batch_until(
+        &self,
+        tokens: &[OwnershipToken],
+        until: tokio::time::Instant,
+    ) -> Result<layer2_core::agent_ownership::RenewalBatch, OwnershipError> {
+        let cutoff = tokens
+            .first()
+            .filter(|token| self.orders_member_writes_by_deadline(&token.instance_id))
+            .map(|_| until);
+        self.renew_owner_batch(tokens, cutoff).await
     }
 
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
