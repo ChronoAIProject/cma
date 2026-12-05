@@ -3,6 +3,10 @@ use layer2_core::released_runtime::{
     CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord,
 };
 
+#[cfg(feature = "qualification-hooks")]
+#[path = "released_runtimes/operator_promotion_tests.rs"]
+mod operator_promotion;
+
 fn image(digit: char) -> String {
     format!(
         "registry.example/runtime@sha256:{}",
