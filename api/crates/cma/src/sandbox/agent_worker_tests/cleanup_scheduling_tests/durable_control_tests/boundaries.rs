@@ -171,7 +171,7 @@ pub(super) async fn assert_paused_tombstones(
     for (incarnation, path) in [
         (
             agent.id.as_str(),
-            format!("/home/cma/.cma/agents/{}", agent.id),
+            format!("/home/cma/.cma/agents/{}/home", agent.id),
         ),
         (materialization_key, worktree.path),
     ] {

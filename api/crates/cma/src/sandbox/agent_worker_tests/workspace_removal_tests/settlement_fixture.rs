@@ -287,7 +287,7 @@ async fn workspace_paused_memory_removal_keeps_exact_incarnation_tombstones() {
         (original.id.to_string(), original.path.clone()),
         (
             agent.id.to_string(),
-            format!("/home/cma/.cma/agents/{}", agent.id),
+            format!("/home/cma/.cma/agents/{}/home", agent.id),
         ),
     ];
     expected.sort_unstable();

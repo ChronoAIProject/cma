@@ -13,6 +13,18 @@ use crate::{
 
 const CONTROL_REVISION_RETRIES: usize = 4;
 
+fn same_control_target(previous: &Agent, refreshed: &Agent) -> bool {
+    refreshed.revision > previous.revision
+        && refreshed.id == previous.id
+        && refreshed.sandbox_id == previous.sandbox_id
+        && refreshed.workspace_id == previous.workspace_id
+        && refreshed.worktree_id == previous.worktree_id
+        && refreshed.owner == previous.owner
+        && refreshed.status == previous.status
+        && refreshed.conversation.runtime_generation == previous.conversation.runtime_generation
+        && refreshed.work.operation_fence == previous.work.operation_fence
+}
+
 impl AgentService {
     pub async fn stop(
         &self,
@@ -45,7 +57,7 @@ impl AgentService {
                 Ok(result) => return Ok(result),
                 Err(AgentControlStoreError::Conflict) if attempt + 1 < CONTROL_REVISION_RETRIES => {
                     let refreshed = self.owned_agent(caller, id).await?;
-                    if refreshed.revision == agent.revision {
+                    if !same_control_target(&agent, &refreshed) {
                         return Err(AgentServiceError::ControlConflict);
                     }
                     agent = refreshed;
@@ -89,7 +101,7 @@ impl AgentService {
                 Ok(result) => return Ok(result),
                 Err(AgentControlStoreError::Conflict) if attempt + 1 < CONTROL_REVISION_RETRIES => {
                     let refreshed = self.owned_agent(caller, id).await?;
-                    if refreshed.revision == agent.revision {
+                    if !same_control_target(&agent, &refreshed) {
                         return Err(AgentServiceError::ControlConflict);
                     }
                     agent = refreshed;

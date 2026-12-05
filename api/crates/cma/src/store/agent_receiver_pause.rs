@@ -415,7 +415,7 @@ impl RevivePauseProof {
     }
 
     pub(super) fn stop_binding<'a>(&'a self, sandbox: &'a Sandbox) -> Option<&'a RuntimeBinding> {
-        self.binding.as_ref().or(sandbox.lifecycle.suspended_runtime.as_deref())
+        self.matched_binding(sandbox)
     }
 
     pub(super) fn precedes_revive(&self, operation_id: &str, fence: u64) -> bool {
@@ -428,24 +428,30 @@ impl RevivePauseProof {
             && valid_digest(&self.terminal.receipt_sha256)
     }
 
-    pub(super) fn matches_predecessor(&self, lease: &ActiveOpLease, sandbox: &Sandbox) -> bool {
-        let valid_binding = |binding: &RuntimeBinding| {
-            binding.provision_generation == Some(self.runtime.generation)
-                && binding.boot_id.as_deref() == Some(self.runtime.boot_id.as_str())
-                && pause_receipt_sha256(binding, &self.runtime.home_identity)
-                    .is_ok_and(|digest| digest == self.terminal.receipt_sha256)
+    fn matched_binding<'a>(&'a self, sandbox: &'a Sandbox) -> Option<&'a RuntimeBinding> {
+        let valid = |b: &RuntimeBinding| {
+            b.provision_generation == Some(self.runtime.generation)
+                && b.boot_id.as_deref() == Some(self.runtime.boot_id.as_str())
+                && pause_receipt_sha256(b, &self.runtime.home_identity)
+                    .is_ok_and(|d| d == self.terminal.receipt_sha256)
         };
+        let suspended = sandbox.lifecycle.suspended_runtime.as_deref()?;
+        if valid(suspended) {
+            return Some(suspended);
+        }
+        suspended
+            .provision_generation
+            .is_some_and(|g| g > self.runtime.generation)
+            .then(|| self.binding.as_ref().filter(|o| o.runtime_id == suspended.runtime_id && valid(o)))
+            .flatten()
+    }
+
+    pub(super) fn matches_predecessor(&self, lease: &ActiveOpLease, sandbox: &Sandbox) -> bool {
         self.operation_id == lease.op_id
             && self.terminal.match_pause_lease(lease).is_some()
             && valid_digest(&self.terminal.sha256)
             && self.runtime.sandbox_id == sandbox.id
-            && sandbox.lifecycle.suspended_runtime.as_deref().is_some_and(|suspended| {
-                valid_binding(suspended)
-                    || (suspended.provision_generation.is_some_and(|g| g > self.runtime.generation)
-                        && self.binding.as_ref().is_some_and(|orig| {
-                            orig.runtime_id == suspended.runtime_id && valid_binding(orig)
-                        }))
-            })
+            && self.matched_binding(sandbox).is_some()
             && sandbox
                 .retained_home_recovery()
                 .is_some_and(|home| home.home_identity == self.runtime.home_identity)

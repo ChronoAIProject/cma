@@ -22,7 +22,7 @@ pub(super) fn offline_paths(
     }
     let mut paths = vec![IncarnationPath {
         incarnation_id: slot.into(),
-        path: format!("/home/cma/.cma/agents/{slot}"),
+        path: format!("/home/cma/.cma/agents/{slot}/home"),
     }];
     if snapshot.worktree.status == WorktreeStatus::Removed {
         // A previous checkout removal still needs its original identity, but
@@ -448,7 +448,7 @@ mod tests {
         };
         let expected = vec![IncarnationPath {
             incarnation_id: agent.id.to_string(),
-            path: format!("/home/cma/.cma/agents/{}", agent.id),
+            path: format!("/home/cma/.cma/agents/{}/home", agent.id),
         }];
         assert_eq!(offline_paths(&snapshot, Some(&key)).unwrap(), expected);
 

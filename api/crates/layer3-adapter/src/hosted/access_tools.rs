@@ -423,7 +423,9 @@ pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
         return Ok(None);
     };
     binding.require_request(handle, &attachment, request.authority_fence)?;
-    if conversation.is_some_and(|conversation| !binding.retained_for(conversation)) {
+    if conversation.is_some_and(|conversation| {
+        !binding.retained_for(conversation) && !binding.reopened_for(conversation)
+    }) {
         return Err(invalid());
     }
     let mut transport = request.clone();

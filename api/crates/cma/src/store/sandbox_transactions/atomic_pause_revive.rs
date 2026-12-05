@@ -218,11 +218,10 @@ fn revive_predecessor(row: &Document, source: &Sandbox) -> Result<Option<ActiveO
             if previous.op_kind == MajorOpKind::ReviveSandbox
                 && previous.phase == OpExecPhase::FencingRollback =>
         {
-            let Some(value) = row
-                .get("op_revive_predecessor_operation")
-                .filter(|value| **value != Bson::Null)
-            else {
-                return Ok(Some(previous.clone()));
+            let value = match row.get("op_revive_predecessor_operation") {
+                Some(Bson::Null) => return Ok(None),
+                Some(value) => value,
+                None => return Err(conflict()),
             };
             let prior: ActiveOpLease = bson::deserialize_from_bson(value.clone())
                 .map_err(|error| corrupt(error.to_string()))?;

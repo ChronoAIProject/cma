@@ -116,45 +116,29 @@ impl MongoAgentAccessToolSource {
         // A deployment cannot retrofit MCP onto an unproven live conversation.
         // Enrollment survives worker takeover and permits fresh session/load on
         // a replacement runtime, but never grants an Existing bridge a receipt.
-        if numbered.is_none() && !validation::new_agent(agent) {
-            if self
-                .store
-                .agent_access_tools
-                .find_one(doc! {
-                    "agent_id": agent.id.as_str(), "record.conversation": {"$type": "string"},
-                })
-                .session(&mut *session)
+        if numbered.is_none()
+            && !validation::new_agent(agent)
+            && self
+                .prior_confirmed_enrollment(&snapshot, agent, session)
                 .await?
                 .is_none()
-            {
-                return Ok(None);
-            }
-            let previous = self
-                .store
-                .agent_access_tools
-                .find_one(doc! {
-                    "agent_id": agent.id.as_str(), "record.conversation": {"$type": "string"},
-                    "record.scope.creation": record_bson(&snapshot.creation_provenance(&agent.id)
-                        .map_err(|_| Error::Refused)?).map_err(|_| Error::Unavailable)?,
-                })
-                .session(&mut *session)
-                .await?;
-            if previous.is_none() {
-                return Ok(None);
-            }
-            self.records
-                .read(&previous.expect("existing enrollment was checked"))?;
+        {
+            return Ok(None);
         }
         let scope = validation::scope(&snapshot, runtime)?;
         let previous = self.current_record(&scope, session).await?;
+        let mut cross_boot_restart = false;
         if let (Some(_), Some(conversation)) = (numbered, request.resume_conversation.as_deref()) {
-            let Some(retained) = previous
-                .as_ref()
-                .and_then(|record| record.conversation.as_deref())
-            else {
-                return Ok(None);
+            let retained = if let Some(r) = previous.as_ref().and_then(|r| r.conversation.as_deref()) {
+                Some(r.to_owned())
+            } else {
+                let Some(prior) = self.prior_confirmed_enrollment(&snapshot, agent, session).await? else {
+                    return Ok(None);
+                };
+                cross_boot_restart = true;
+                prior.conversation
             };
-            if retained != conversation {
+            if retained.as_deref() != Some(conversation) {
                 return Err(Error::Refused);
             }
         }
@@ -224,24 +208,18 @@ impl MongoAgentAccessToolSource {
             conversation.clone(),
         )
         .map_err(|_| Error::Refused)?;
-        if numbered.is_none() && conversation.is_none() {
-            if reopened {
+        if conversation.is_none() {
+            if cross_boot_restart || (numbered.is_none() && reopened) {
                 let resumed = request.resume_conversation.as_deref().ok_or(Error::Refused)?;
-                binding = binding
-                    .with_reopened_conversation(resumed)
-                    .map_err(|_| Error::Refused)?;
-            } else if let Some(prepared) =
-                super::super::native_prepared::prepared_conversation_transaction(
-                    &self.store,
-                    &snapshot,
-                    request,
-                    session,
+                binding = binding.with_reopened_conversation(resumed).map_err(|_| Error::Refused)?;
+            } else if numbered.is_none() {
+                if let Some(prepared) = super::super::native_prepared::prepared_conversation_transaction(
+                    &self.store, &snapshot, request, session,
                 )
                 .await?
-            {
-                binding = binding
-                    .with_prepared_conversation(&prepared)
-                    .map_err(|_| Error::Refused)?;
+                {
+                    binding = binding.with_prepared_conversation(&prepared).map_err(|_| Error::Refused)?;
+                }
             }
         }
         super::super::resource_access::fence_lineage(&self.store, &snapshot.resource, session)
@@ -327,7 +305,18 @@ impl MongoAgentAccessToolSource {
             None,
         )
         .map_err(|_| Error::Refused)?;
-        if record.numbered.is_none() {
+        if record.numbered.is_some()
+            && record.request.resume_conversation.as_deref() == Some(conversation)
+        {
+            initial = initial
+                .with_reopened_conversation(conversation)
+                .map_err(|_| Error::Refused)?;
+            if record.conversation.is_none() {
+                expected = expected
+                    .with_reopened_conversation(conversation)
+                    .map_err(|_| Error::Refused)?;
+            }
+        } else if record.numbered.is_none() {
             if reopened {
                 if record.request.resume_conversation.as_deref() != Some(conversation) {
                     return Err(Error::Refused);
@@ -450,6 +439,25 @@ impl MongoAgentAccessToolSource {
             runtime: scope.runtime,
             creation: scope.creation,
         })
+    }
+
+    async fn prior_confirmed_enrollment(
+        &self,
+        snapshot: &AgentProvenanceSnapshot,
+        agent: &layer2_core::sandbox::Agent,
+        session: &mut ClientSession,
+    ) -> Result<Option<OpenRecord>> {
+        let base = doc! { "agent_id": agent.id.as_str(), "record.conversation": {"$type": "string"} };
+        if self.store.agent_access_tools.find_one(base).session(&mut *session).await?.is_none() {
+            return Ok(None);
+        }
+        let creation = record_bson(&snapshot.creation_provenance(&agent.id).map_err(|_| Error::Refused)?)
+            .map_err(|_| Error::Unavailable)?;
+        let filter = doc! { "agent_id": agent.id.as_str(), "record.conversation": {"$type": "string"}, "record.scope.creation": creation };
+        match self.store.agent_access_tools.find_one(filter).session(&mut *session).await? {
+            Some(document) => self.records.read(&document).map(Some),
+            None => Ok(None),
+        }
     }
 }
 

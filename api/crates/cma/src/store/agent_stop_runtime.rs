@@ -148,6 +148,9 @@ pub(super) fn capture_pause_proof_for_revive(
             .get(PAUSE_PROOF)
             .filter(|value| **value != bson::Bson::Null)
         else {
+            if predecessor.is_some_and(|lease| lease.op_kind == MajorOpKind::PauseSandbox) {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
             return Ok(None);
         };
         let proof: RevivePauseProof = bson::deserialize_from_bson(raw.clone())

@@ -198,7 +198,7 @@ async fn verify_materialization(phase: OpExecPhase) {
             assert!(tombstones.iter().all(|entry| {
                 entry.as_document().unwrap().get_str("path").unwrap() != removed_tree.path
             }));
-            let slot_path = format!("/home/cma/.cma/agents/{target}");
+            let slot_path = format!("/home/cma/.cma/agents/{target}/home");
             assert_eq!(
                 tombstones
                     .iter()

@@ -189,7 +189,10 @@ impl Workspace {
             if !valid_segment(slot) {
                 return Err(invalid());
             }
-            paths.push((slot.to_owned(), format!("{SANDBOX_HOME}.cma/agents/{slot}")));
+            paths.push((
+                slot.to_owned(),
+                format!("{SANDBOX_HOME}.cma/agents/{slot}/home"),
+            ));
         }
         Ok(paths)
     }

@@ -117,20 +117,28 @@ impl Bridge {
             (_, resume, _) => resume,
         };
         *phase = "open_completion";
-        let completion = if let (Greeting::Existing, Some(conversation), Some(protocol)) =
+        let reopening = matches!(greeting, Greeting::Existing)
+            && resume.as_deref().is_some_and(|conversation| {
+                settings
+                    .access_tool
+                    .as_ref()
+                    .is_some_and(|binding| binding.reopened_for(conversation))
+            });
+        let mut completion = if let (Greeting::Existing, Some(conversation), Some(protocol)) =
             (&greeting, resume.as_deref(), settings.open_completion)
         {
-            let missing_confirmation = settings
-                .channel_tool
-                .as_ref()
-                .is_some_and(|binding| !binding.retained_for(conversation))
-                || settings
-                    .provider_tool
+            let missing_confirmation = !reopening
+                && (settings
+                    .channel_tool
                     .as_ref()
                     .is_some_and(|binding| !binding.retained_for(conversation))
-                || settings.access_tool.as_ref().is_some_and(|binding| {
-                    !binding.retained_for(conversation) && !binding.rebinds(conversation)
-                });
+                    || settings
+                        .provider_tool
+                        .as_ref()
+                        .is_some_and(|binding| !binding.retained_for(conversation))
+                    || settings.access_tool.as_ref().is_some_and(|binding| {
+                        !binding.retained_for(conversation) && !binding.rebinds(conversation)
+                    }));
             if missing_confirmation {
                 let digest = super::acp_open_completion::binding_digest_with_policy(
                     &cwd,
@@ -161,9 +169,9 @@ impl Bridge {
                     if hello.pointer("/agentCapabilities/mcpCapabilities/http")
                         == Some(&serde_json::Value::Bool(true)) => {}
                 Greeting::Existing
-                    if resume
-                        .as_deref()
-                        .is_some_and(|id| binding.retained_for(id) || completed) => {}
+                    if resume.as_deref().is_some_and(|id| {
+                        binding.retained_for(id) || reopening || completed
+                    }) => {}
                 Greeting::Existing => return Err(unconfirmed_setup()),
                 _ => {
                     return Err(AdapterError::Unsupported(text(
@@ -185,9 +193,9 @@ impl Bridge {
                             == Some(&serde_json::Value::Bool(true)) => {}
                 Greeting::Existing
                     if binding.observed().is_some()
-                        && resume
-                            .as_deref()
-                            .is_some_and(|id| binding.retained_for(id) || completed) => {}
+                        && resume.as_deref().is_some_and(|id| {
+                            binding.retained_for(id) || reopening || completed
+                        }) => {}
                 Greeting::Existing => return Err(unconfirmed_setup()),
                 _ => {
                     return Err(AdapterError::Unsupported(text(
@@ -301,8 +309,9 @@ impl Bridge {
                 {
                     if settings.own_credential
                         || settings.recovered_prompt.is_some()
-                        || settings.channel_tool.is_some()
-                        || settings.provider_tool.is_some()
+                        || (!reopening
+                            && (settings.channel_tool.is_some()
+                                || settings.provider_tool.is_some()))
                     {
                         return Err(AdapterError::Rejected(text(
                             "prepared conversation has incompatible owner work",
@@ -347,6 +356,19 @@ impl Bridge {
                         .await
                         .map_err(|error| error.context("could not bind prepared conversation"))?;
                     rebinding.completed("prepared_protocol_load");
+                    if let Some(protocol) = settings.open_completion {
+                        let digest = super::acp_open_completion::binding_digest_with_policy(
+                            &cwd,
+                            &tool_servers,
+                            self.ingress.as_ref(),
+                        )?;
+                        *phase = "rebind_open_completion";
+                        completion = Some((
+                            protocol,
+                            self.read_open_completion(protocol, &conversation, &digest)
+                                .await?,
+                        ));
+                    }
                 } else {
                     timing
                         .subphase(
