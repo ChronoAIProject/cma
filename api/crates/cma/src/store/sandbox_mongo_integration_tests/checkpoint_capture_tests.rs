@@ -92,13 +92,15 @@ async fn runtime_writer_claims_require_persisted_parent_authority() {
         store
             .claim_workspace_work(&workspace.id, "writer", NOW.into(), work_lease_deadline())
             .await,
-        Err(SandboxStoreError::NotFound)
+        Ok(None)
     );
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
-    assert_eq!(
-        store.get_workspace(&workspace.id).await.unwrap(),
-        Some(workspace)
-    );
+    let deferred = store.get_workspace(&workspace.id).await.unwrap().unwrap();
+    assert_eq!(deferred.revision, workspace.revision + 1);
+    assert_eq!(deferred.status, workspace.status);
+    assert_eq!(deferred.work.step, workspace.work.step);
+    assert!(deferred.work.lease.is_none());
+    assert!(deferred.work.ready_at.as_str() > NOW);
     client.database(&name).drop().await.unwrap();
 }
 

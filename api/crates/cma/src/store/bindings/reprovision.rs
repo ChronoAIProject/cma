@@ -177,12 +177,15 @@ impl MongoBindingCredentials {
         ] {
             let changed = collection
                 .update_one(
-                    doc! {
-                        "_id":id, "revision":integer(revision).map_err(unavailable)?,
-                        "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-                        "channel_reuse_cleanup_execution":{"$exists":false},
-                        "owned_workspace_cleanup_admission_v1":{"$exists":false},
-                    },
+                    crate::store::work_schema::for_collection(
+                        collection,
+                        doc! {
+                            "_id":id, "revision":integer(revision).map_err(unavailable)?,
+                            "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+                            "channel_reuse_cleanup_execution":{"$exists":false},
+                            "owned_workspace_cleanup_admission_v1":{"$exists":false},
+                        },
+                    ),
                     doc! {"$inc":{"binding_preparation_fence":1_i64}},
                 )
                 .session(&mut *session)
