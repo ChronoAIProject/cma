@@ -478,6 +478,7 @@ async fn forward_migration_restricted_role_schema_invariants_and_idempotency() {
     lanes
         .insert_one(doc! {
             "_id": "agent",
+            "status": "active",
             "shard_id": i32::from(pool_shard_id("agent")),
             "release_seq": 1_i64,
             "active_image": "registry.example/runtime@sha256:1111",
@@ -489,6 +490,7 @@ async fn forward_migration_restricted_role_schema_invariants_and_idempotency() {
     lanes
         .insert_one(doc! {
             "_id": "machine",
+            "status": "active",
             "shard_id": i32::from(pool_shard_id("machine")),
             "release_seq": 1_i64,
             "candidate": {
@@ -502,10 +504,23 @@ async fn forward_migration_restricted_role_schema_invariants_and_idempotency() {
         .await
         .unwrap();
     let bad_lane = lanes
-        .insert_one(doc! {"_id": "invalid_lane", "shard_id": 0_i32, "release_seq": 0_i64})
+        .insert_one(doc! {
+            "_id": "invalid_lane",
+            "status": "active",
+            "shard_id": 0_i32,
+            "release_seq": 0_i64,
+        })
         .await
         .unwrap_err();
     assert_write_error_code(&bad_lane, 121);
+    let bad_lane_status = lanes
+        .update_one(
+            doc! {"_id": "agent"},
+            doc! {"$set": {"status": "retired"}},
+        )
+        .await
+        .unwrap_err();
+    assert_write_error_code(&bad_lane_status, 121);
 
     let leases = admin_db.collection::<Document>(POOL_CLAIM_LEASES);
     let lease_doc = doc! {

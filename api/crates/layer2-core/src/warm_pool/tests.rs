@@ -339,8 +339,16 @@ fn warm_pool_target_validates_invariants_and_roundtrips_json() {
 fn lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline() {
     let lane = LaneRelease::bootstrap(WarmPoolLane::Machine);
     assert!(lane.validate().is_ok());
+    assert_eq!(lane.status, LaneReleaseStatus::Active);
+    assert_eq!(lane.status.as_str(), LANE_RELEASE_ACTIVE_STATUS);
     assert_eq!(lane.release_seq, 0);
     assert_eq!(lane.shard_id, pool_shard_id("machine"));
+    let lane_json = serde_json::to_string(&lane).unwrap();
+    assert!(lane_json.contains("\"status\":\"active\""));
+    assert_eq!(
+        serde_json::from_str::<LaneRelease>(&lane_json).unwrap(),
+        lane
+    );
 
     let (staged_1, preempted_1) = lane
         .stage_candidate(

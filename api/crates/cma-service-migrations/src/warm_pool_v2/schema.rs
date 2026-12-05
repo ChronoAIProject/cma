@@ -76,9 +76,10 @@ pub(super) fn lane_releases_validator() -> Document {
     doc! {
         "$jsonSchema": {
             "bsonType": "object",
-            "required": ["_id", "shard_id", "release_seq"],
+            "required": ["_id", "status", "shard_id", "release_seq"],
             "properties": {
                 "_id": {"enum": ["agent", "machine"]},
+                "status": {"enum": ["active"]},
                 "shard_id": {"bsonType": ["int", "long"], "minimum": 0, "maximum": 1023},
                 "release_seq": {"bsonType": ["int", "long"], "minimum": 0},
                 "active_image": {"bsonType": ["string", "null"]},
@@ -101,6 +102,11 @@ pub(super) fn lane_releases_validator() -> Document {
                         "pool_id": {"bsonType": "string", "minLength": 1},
                         "target_image": {"bsonType": "string", "minLength": 1},
                         "release_seq": {"bsonType": ["int", "long"], "minimum": 1},
+                        "target_replicas": {
+                            "bsonType": ["int", "long", "null"],
+                            "minimum": 0,
+                            "maximum": 1000,
+                        },
                         "registered_at_ms": {"bsonType": ["int", "long"]},
                         "deadline_at_ms": {"bsonType": ["int", "long"]},
                     },
