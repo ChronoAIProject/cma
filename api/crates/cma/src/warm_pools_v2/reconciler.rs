@@ -6,10 +6,13 @@
 use std::sync::Arc;
 
 use layer2_core::warm_pool::{
-    validate_status_transition, LaneRelease, PoolOpKind, WarmPoolHolder, WarmPoolMode,
-    WarmPoolPoint, WarmPoolStatus,
+    validate_status_transition, LaneRelease, PoolOpKind, WarmPoolMode, WarmPoolStatus,
 };
+use layer3_adapter::agent_sandbox::PoolReconcileTrace;
+use tokio::time::Instant;
 
+use super::commit_events::{self, LeasedAttempt, ProviderAttempt, RecordAttempt};
+use super::custody::Authority;
 use super::failpoints;
 use super::metrics;
 use super::ports::{
@@ -26,7 +29,7 @@ pub(crate) enum PoolStep {
     Converged,
     /// Another member holds an unexpired operation lease.
     Busy,
-    /// The provider already carries a newer operation fence.
+    /// A newer operation fence or retirement holds the target; nothing was written.
     Superseded,
     /// The provider refused or was unreachable; the failure was recorded.
     Failed(String),
@@ -297,11 +300,16 @@ impl PoolTargetReconciler {
                         now_ms,
                     })
                     .await?;
-                Ok(if retired {
-                    PoolStep::Retired
-                } else {
-                    PoolStep::Lost
-                })
+                if !retired {
+                    return Ok(PoolStep::Lost);
+                }
+                commit_events::pool_transition_committed(
+                    &held,
+                    WarmPoolStatus::Removing,
+                    WarmPoolStatus::Retired,
+                    Some((lease.op_id.as_str(), lease.op_fence)),
+                );
+                Ok(PoolStep::Retired)
             }
             Ok(PoolRemoval::PendingPoolDeletion | PoolRemoval::PendingTemplateDeletion) => {
                 Ok(PoolStep::WaitingForProvider)
@@ -330,6 +338,8 @@ impl PoolTargetReconciler {
         member: &str,
         now_ms: i64,
     ) -> Result<Converge, WarmPoolV2Error> {
+        // The lease runs from `now_ms`; time spent from here counts against it.
+        let started = Instant::now();
         let pool_id = &record.target.pool_id;
         let Some(held) = self
             .store
@@ -354,25 +364,33 @@ impl PoolTargetReconciler {
             release_seq: held.target.release_seq,
         };
         // FP5: a qualification build may hold the leased write here.
-        let candidate = failpoints::candidate_selector(&held);
-        let selectors: Vec<&str> = [Some(pool_id.as_str()), candidate.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect();
-        failpoints::reach(
-            WarmPoolPoint::ReconcileBeforeProviderWrite,
-            &selectors,
-            WarmPoolHolder {
-                op_id: Some(lease.op_id.as_str()),
-                op_fence: Some(lease.op_fence),
-                pool_id: Some(pool_id.as_str()),
-                ..WarmPoolHolder::default()
-            },
-        )
-        .await;
-        let (binding, failure) = match self.control.reconcile(&request).await {
+        let hold_id = failpoints::before_provider_write(&held, &lease).await;
+        let attempt = LeasedAttempt {
+            pool_id,
+            op_id: &lease.op_id,
+            op_fence: lease.op_fence,
+            hold_id,
+        };
+        // Before any provider mutation, creation of an absent pool included,
+        // the durable target must still name this lease. A refusal is read-only.
+        let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let pass_now = now_ms.saturating_add(elapsed);
+        let authority = Authority::read(&*self.store, pool_id, &lease, pass_now).await;
+        let mut trace = PoolReconcileTrace::default();
+        if authority.refusal.is_some() {
+            let unattempted = ProviderAttempt::NotAttempted;
+            attempt.completed(unattempted, &trace, RecordAttempt::Unexecuted, &authority);
+            return authority.error.map_or(Ok(Converge::Superseded), Err);
+        }
+        let (binding, failure) = match self.control.reconcile(&request, &mut trace).await {
             Ok(binding) => (Some(binding), None),
-            Err(PoolControlError::Superseded) => return Ok(Converge::Superseded),
+            Err(PoolControlError::Superseded) => {
+                // Read-only: the refused attempt writes nothing durable.
+                let refused = ProviderAttempt::Superseded;
+                attempt.completed(refused, &trace, RecordAttempt::Unexecuted, &authority);
+                attempt.observe_durable_target(&*self.store).await;
+                return Ok(Converge::Superseded);
+            }
             Err(PoolControlError::Unavailable(reason)) => (None, Some(reason)),
         };
         let recorded = self
@@ -385,6 +403,17 @@ impl PoolTargetReconciler {
                 now_ms,
             )
             .await?;
+        let provider = if failure.is_some() {
+            ProviderAttempt::Unavailable
+        } else {
+            ProviderAttempt::Applied
+        };
+        let record = if recorded {
+            RecordAttempt::Recorded
+        } else {
+            RecordAttempt::StaleFence
+        };
+        attempt.completed(provider, &trace, record, &authority);
         Ok(match (recorded, failure) {
             (false, _) => Converge::Superseded,
             (true, None) => Converge::Applied,
@@ -416,6 +445,15 @@ impl PoolTargetReconciler {
         if !applied {
             return Ok(PoolStep::Lost);
         }
+        commit_events::pool_transition_committed(
+            record,
+            target.status,
+            to,
+            target
+                .op_lease
+                .as_ref()
+                .map(|lease| (lease.op_id.as_str(), lease.op_fence)),
+        );
         self.wake.pool_committed(&target.pool_id);
         Ok(step)
     }

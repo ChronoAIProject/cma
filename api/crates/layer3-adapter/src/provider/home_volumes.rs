@@ -83,7 +83,7 @@ impl PersistentHomeVolumes {
             AdapterError::Unavailable("durable home Kubernetes authority is unavailable".into())
         })?;
         let authority = config.cluster_url.to_string();
-        let client = kube::Client::try_from(config).map_err(|_| {
+        let client = crate::kube_requests::client(config).map_err(|_| {
             AdapterError::Unavailable("durable home Kubernetes authority is unavailable".into())
         })?;
         Self::namespaced(client, namespace, controller, &authority)

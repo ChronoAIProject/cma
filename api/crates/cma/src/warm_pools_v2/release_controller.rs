@@ -13,6 +13,7 @@ use layer2_core::warm_pool::{
 };
 use tokio::sync::{watch, Notify};
 
+use super::commit_events;
 use super::failpoints;
 use super::metrics;
 use super::ports::{
@@ -68,7 +69,7 @@ pub(crate) enum LaneStep {
 }
 
 impl LaneStep {
-    fn label(&self) -> &'static str {
+    pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::Current => "current",
             Self::Unconfigured => "unconfigured",
@@ -237,7 +238,7 @@ impl LaneReleaseController {
         }
         self.wake.pool_committed(&candidate.pool_id);
         // Prepared slots drain stale images and refill from the new default.
-        self.wake.prepared_consumed(lane.lane);
+        self.wake.prepared_cutover(lane.lane);
         Ok(LaneStep::Promoted {
             pool_id: candidate.pool_id.clone(),
             superseded_pool_id,
@@ -260,6 +261,7 @@ impl LaneReleaseController {
         }
         if reason == AbortReason::Expired {
             metrics::candidate_timeout(lane.lane);
+            commit_events::candidate_expired(lane, candidate);
         }
         // The withdrawn pool drains; a superseding release is staged on the next pass.
         self.wake.pool_committed(&candidate.pool_id);

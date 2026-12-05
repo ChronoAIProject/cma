@@ -14,8 +14,9 @@ use super::tests::{request, spec};
 use super::{
     isolation_profile_sha256, model, static_network_policy_name,
     unrestricted_isolation_profile_sha256, v2_claim_name, NativePoolControlV2, NativePoolPodPolicy,
-    NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec, PoolReflectorCache, PoolRemovalStatus,
-    V2ClaimFence, V2ClaimRequest, STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
+    NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec, PoolReconcileTrace, PoolReflectorCache,
+    PoolRemovalStatus, V2ClaimFence, V2ClaimRequest, STATIC_NETPOL_DIGEST_ANNOTATION,
+    STATIC_NETPOL_LABEL,
 };
 use crate::{AdapterError, HomeVolumeMode};
 
@@ -60,7 +61,7 @@ async fn ensure_static_network_policy_is_idempotent_has_no_owner_refs_and_reject
     // First ensure creates the NetworkPolicy with empty ownerReferences.
     let first = fixture
         .client
-        .ensure_static_network_policy(&p)
+        .ensure_static_network_policy(&p, &mut Vec::new())
         .await
         .unwrap();
     assert_eq!(first.name, expected_name);
@@ -83,7 +84,7 @@ async fn ensure_static_network_policy_is_idempotent_has_no_owner_refs_and_reject
     let before = fixture.state.lock().unwrap().calls.len();
     let second = fixture
         .client
-        .ensure_static_network_policy(&p)
+        .ensure_static_network_policy(&p, &mut Vec::new())
         .await
         .unwrap();
     assert_eq!(second, first);
@@ -100,7 +101,10 @@ async fn ensure_static_network_policy_is_idempotent_has_no_owner_refs_and_reject
         .get_mut(&format!("{NETPOL_PREFIX}/{expected_name}"))
         .unwrap()["spec"]["egress"] = json!([]);
     assert!(matches!(
-        fixture.client.ensure_static_network_policy(&p).await,
+        fixture
+            .client
+            .ensure_static_network_policy(&p, &mut Vec::new())
+            .await,
         Err(AdapterError::NativePoolConfigurationDrift)
     ));
 }
@@ -120,17 +124,20 @@ async fn retired_template_leaves_static_netpol_intact_and_op7_revive_succeeds_wi
     // 1. Reconcile v2 pool (creates static NetPol + template_v2 + warm pool).
     let status = fixture
         .client
-        .reconcile_pool_target_v2(&PoolReconcileSpec {
-            config_sha256: config_sha256.clone(),
-            spec: spec.clone(),
-            pod_policy: pod_policy.clone(),
-            target_replicas: 1,
-            fence: PoolFenceMetadata {
-                op_id: "op-stage-1".into(),
-                op_fence: 1,
-                release_seq: 1,
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: spec.clone(),
+                pod_policy: pod_policy.clone(),
+                target_replicas: 1,
+                fence: PoolFenceMetadata {
+                    op_id: "op-stage-1".into(),
+                    op_fence: 1,
+                    release_seq: 1,
+                },
             },
-        })
+            &mut PoolReconcileTrace::default(),
+        )
         .await
         .unwrap();
 

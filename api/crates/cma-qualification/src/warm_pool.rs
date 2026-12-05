@@ -224,14 +224,15 @@ impl WarmPoolRegistry {
     }
 
     /// Called by an operation at `point`; it returns at once unless an arm for
-    /// this point names one of `selectors` or an alias of them.
+    /// this point names one of `selectors` or an alias of them. Returns the
+    /// hold id of the arm that held it, if one did.
     pub async fn reach(
         &self,
         point: WarmPoolPoint,
         selectors: &[&str],
         holder: WarmPoolHolder<'_>,
-    ) {
-        self.reach_replayable(point, selectors, holder, None).await;
+    ) -> Option<u64> {
+        self.reach_replayable(point, selectors, holder, None).await
     }
 
     /// [`Self::reach`] for an operation that can re-drive its committed step while held.
@@ -241,10 +242,8 @@ impl WarmPoolRegistry {
         selectors: &[&str],
         holder: WarmPoolHolder<'_>,
         replay: Option<&dyn Replay>,
-    ) {
-        let Some((checkpoint, hold)) = self.take(point, selectors) else {
-            return;
-        };
+    ) -> Option<u64> {
+        let (hold_id, checkpoint, hold) = self.take(point, selectors)?;
         let Checkpoint {
             reached,
             mut release,
@@ -256,9 +255,11 @@ impl WarmPoolRegistry {
         let hold_ms = duration_ms(hold);
         let arrival = WarmPoolArrival {
             point,
+            hold_id,
             op_id: holder.op_id.map(str::to_owned),
             op_fence: holder.op_fence,
             claim_name: holder.claim_name.map(str::to_owned),
+            claim_uid: holder.claim_uid.map(str::to_owned),
             sandbox_id: holder.sandbox_id.map(str::to_owned),
             pool_id: holder.pool_id.map(str::to_owned),
             selectors: selectors
@@ -271,7 +272,7 @@ impl WarmPoolRegistry {
             release_at_ms: reached_at_ms.saturating_add(hold_ms),
         };
         if reached.send(arrival).is_err() {
-            return;
+            return None;
         }
         let deadline = arrived + hold;
         let resume = sleep_until(deadline);
@@ -313,6 +314,7 @@ impl WarmPoolRegistry {
             resumed_mono_ms: mono_ms(resumed_at),
             held_ms: duration_ms(resumed_at.saturating_duration_since(arrived)),
         });
+        Some(hold_id)
     }
 
     /// Teach the arms of `selector` that `aliases` name the same operation, as
@@ -338,7 +340,11 @@ impl WarmPoolRegistry {
         added
     }
 
-    fn take(&self, point: WarmPoolPoint, selectors: &[&str]) -> Option<(Checkpoint, Duration)> {
+    fn take(
+        &self,
+        point: WarmPoolPoint,
+        selectors: &[&str],
+    ) -> Option<(u64, Checkpoint, Duration)> {
         let now = Instant::now();
         let mut state = self.state.lock().expect(LOCK);
         state.retain_live(now);
@@ -350,7 +356,7 @@ impl WarmPoolRegistry {
         })?;
         let entry = &mut state.entries[index];
         let checkpoint = entry.checkpoint.take()?;
-        Some((checkpoint, entry.hold))
+        Some((entry.id, checkpoint, entry.hold))
     }
 
     fn remove(&self, id: u64) {

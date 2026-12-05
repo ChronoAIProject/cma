@@ -15,6 +15,11 @@ mod adoption;
 mod agent_open_ready;
 pub(in crate::store) use agent_open_ready::open_ready_proof_revision;
 mod authority;
+mod consumption;
+pub(crate) use consumption::{
+    PreparedCommit, PreparedConsumption, PreparedConsumptionSink, PreparedConsumptions,
+    PreparedWake, WakeOrigin,
+};
 mod machine_origin;
 mod model;
 pub(super) use machine_origin::verify_machine_origin;

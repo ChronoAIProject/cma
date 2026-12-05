@@ -6,9 +6,11 @@ use futures_util::future::BoxFuture;
 use std::time::Duration;
 
 use super::*;
+use crate::store::native_prepared::{PreparedCommit, PreparedConsumption};
 use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, CommitOutcome,
 };
+use layer2_core::warm_pool::WarmPoolLane;
 
 const TRANSACTION_ATTEMPTS: usize = 16;
 const PREPARED_WAIT: Duration = Duration::from_millis(2_500);
@@ -147,6 +149,7 @@ impl MongoSandboxStore {
                         started.elapsed(),
                         prepared_lease_waits,
                     );
+                    self.hand_off_prepared_hit(&receipt, PreparedCommit::Confirmed);
                     return Ok(receipt.into_result());
                 }
                 CommitOutcome::Retry(error) => {
@@ -165,11 +168,14 @@ impl MongoSandboxStore {
                     // Reconciliation can prove a different concurrent winner.
                     // Only our positively reconciled creation consumed this receipt.
                     match &result {
-                        SandboxAdmissionResult::Created(_) => self.observe_prepared_admission(
-                            &receipt,
-                            started.elapsed(),
-                            prepared_lease_waits,
-                        ),
+                        SandboxAdmissionResult::Created(_) => {
+                            self.observe_prepared_admission(
+                                &receipt,
+                                started.elapsed(),
+                                prepared_lease_waits,
+                            );
+                            self.hand_off_prepared_hit(&receipt, PreparedCommit::Reconciled);
+                        }
                         SandboxAdmissionResult::Existing(sandbox) => self
                             .observe_prepared_admission(
                                 &AdmissionReceipt::Existing(sandbox.clone()),
@@ -200,13 +206,7 @@ impl MongoSandboxStore {
             } => (sandbox, *prepared_outcome),
             AdmissionReceipt::Existing(sandbox) => (sandbox, "replay"),
         };
-        let class = if sandbox
-            .profile
-            .content
-            .environment_variables
-            .iter()
-            .any(|entry| entry.name == "CMA_MACHINE_INCLUDED" && entry.value == "1")
-        {
+        let class = if machine_included(sandbox) {
             "machine"
         } else {
             "plain"
@@ -220,11 +220,48 @@ impl MongoSandboxStore {
         metrics::histogram!("cma_native_prepared_admission_seconds", "outcome" => outcome, "class" => class, "origin" => origin).record(elapsed.as_secs_f64());
         tracing::info!(outcome, class, origin, sandbox_id = %sandbox.id, prepared_lease_waits,
             admission_elapsed_ms = elapsed.as_millis(), "native prepared admission completed");
-        if outcome == "hit" {
-            // No authority or target is carried by this refill hint.
-            self.native_prepared_changed.notify_one();
-        }
     }
+
+    /// Hand a committed prepared hit to its lane's PreparedBuffer worker. A
+    /// cold miss, replay or failed commit consumed no reservation.
+    fn hand_off_prepared_hit(&self, receipt: &AdmissionReceipt, commit: PreparedCommit) {
+        let AdmissionReceipt::Created {
+            sandbox,
+            prepared_outcome,
+            ..
+        } = receipt
+        else {
+            return;
+        };
+        let SandboxOrigin::Lifecycle { operation_id } = &sandbox.origin else {
+            return;
+        };
+        if *prepared_outcome != "hit" {
+            return;
+        }
+        let lane = if machine_included(sandbox) {
+            WarmPoolLane::Machine
+        } else {
+            WarmPoolLane::Agent
+        };
+        self.prepared_consumptions.committed(PreparedConsumption {
+            operation_id: operation_id.clone(),
+            reservation_id: sandbox.id.as_str().to_owned(),
+            sandbox_id: sandbox.id.as_str().to_owned(),
+            lane,
+            commit,
+        });
+    }
+}
+
+/// The Machine lane serves Sandboxes that include the Machine runtime.
+fn machine_included(sandbox: &Sandbox) -> bool {
+    sandbox
+        .profile
+        .content
+        .environment_variables
+        .iter()
+        .any(|entry| entry.name == "CMA_MACHINE_INCLUDED" && entry.value == "1")
 }
 
 fn apply_attempt<'a, F>(

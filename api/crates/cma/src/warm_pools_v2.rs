@@ -8,6 +8,8 @@ pub(crate) mod admin_service;
 mod admin_view;
 pub(crate) mod bridge;
 pub(crate) mod cold;
+pub(crate) mod commit_events;
+pub(crate) mod custody;
 pub(crate) mod failpoints;
 pub(crate) mod metrics;
 pub(crate) mod ports;

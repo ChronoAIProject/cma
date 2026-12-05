@@ -12,6 +12,7 @@ use kube::ResourceExt;
 use sha2::{Digest, Sha256};
 
 use super::reflector_cache::CachedStaticNetPol;
+use super::v2_trace::ProviderWrite;
 use super::{
     api_error, rejected, AgentSandboxConfig, AgentSandboxPools, NativePoolPodPolicy, Result,
     OWNER_LABEL,
@@ -203,9 +204,11 @@ impl AgentSandboxPools {
     /// Idempotently ensure the deployment-scoped static `NetworkPolicy` exists and matches
     /// the desired rules. Uses 0 HTTP calls when `PoolReflectorCache` already holds an exact
     /// non-deleting match; on `409` or transport uncertainty performs an O(1) GET + verify.
+    /// Each create it attempts is appended to `writes` before it is sent.
     pub async fn ensure_static_network_policy(
         &self,
         policy: &NativeTemplateNetworkPolicy,
+        writes: &mut Vec<ProviderWrite>,
     ) -> Result<StaticNetworkPolicyReceipt> {
         let desired = desired_static_network_policy(&self.config, policy)?;
         let sha = isolation_profile_sha256(policy)?;
@@ -231,22 +234,25 @@ impl AgentSandboxPools {
             .map_err(api_error)?
         {
             Some(existing) => existing,
-            None => match self
-                .network_policies
-                .create(&PostParams::default(), &desired)
-                .await
-            {
-                Ok(created) => created,
-                Err(error) => match self
+            None => {
+                writes.push(ProviderWrite::NetworkPolicyCreate);
+                let created = self
                     .network_policies
-                    .get_opt(&name)
-                    .await
-                    .map_err(api_error)?
-                {
-                    Some(existing) => existing,
-                    None => return Err(api_error(error)),
-                },
-            },
+                    .create(&PostParams::default(), &desired)
+                    .await;
+                match created {
+                    Ok(created) => created,
+                    Err(error) => match self
+                        .network_policies
+                        .get_opt(&name)
+                        .await
+                        .map_err(api_error)?
+                    {
+                        Some(existing) => existing,
+                        None => return Err(api_error(error)),
+                    },
+                }
+            }
         };
         verify_static_network_policy_obj(&actual, &desired)?;
         Ok(StaticNetworkPolicyReceipt {

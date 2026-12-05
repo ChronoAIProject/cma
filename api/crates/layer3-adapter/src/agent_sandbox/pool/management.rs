@@ -15,6 +15,13 @@ use super::{
 };
 
 pub(super) const INVENTORY_DISCOVERY_CONCURRENCY: usize = 16;
+/// Entries into the legacy inventory, counted before its cache or listing path.
+const LEGACY_INVENTORY_CALLS: &str = "cma_warm_pool_legacy_inventory_calls_total";
+
+/// Register the legacy inventory entry count at zero.
+pub(super) fn initialize_inventory_metric() {
+    metrics::counter!(LEGACY_INVENTORY_CALLS).increment(0);
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -206,6 +213,7 @@ impl AgentSandboxPools {
     /// Return a complete, bounded inventory. Readiness is useful only when the
     /// controller has observed the exact generation; it is not a reservation.
     pub async fn inventory(&self) -> Result<Vec<NativePoolStatus>> {
+        metrics::counter!(LEGACY_INVENTORY_CALLS).increment(1);
         if let Some(cache) = self.reflector.as_deref().filter(|c| c.is_synced()) {
             return Ok(cache.inventory_cached());
         }

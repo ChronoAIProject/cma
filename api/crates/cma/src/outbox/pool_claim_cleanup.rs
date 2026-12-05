@@ -123,6 +123,7 @@ impl PoolClaimCleanupEffects {
                 op_id: origin.map(|origin| origin.op_id.as_str()),
                 op_fence: origin.map(|origin| origin.op_fence),
                 claim_name: Some(payload.claim_name.as_str()),
+                claim_uid: None,
                 sandbox_id: Some(payload.sandbox_id.as_str()),
                 pool_id: Some(payload.pool_id.as_str()),
             },
@@ -136,6 +137,13 @@ impl PoolClaimCleanupEffects {
             .await
         {
             Ok(settlement) => {
+                crate::warm_pools_v2::commit_events::pool_claim_cleanup_settled(
+                    payload,
+                    origin,
+                    &claim.debt_key,
+                    &evidence_id,
+                    &settlement,
+                );
                 if let Some(pool_id) = settlement.decremented_pool_id {
                     self.wake.warm_pool_committed(&pool_id);
                 }

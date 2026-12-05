@@ -48,6 +48,9 @@ pub(super) struct WarmPoolV2Composition {
     reflector: PoolReflectorHandle,
     prepared_worker: NativePreparedWorkerV2,
     cleanup_effects: PoolClaimCleanupEffects,
+    /// The store `record-reconcile-stale` reads and writes through.
+    #[cfg(feature = "qualification-hooks")]
+    stale_record: crate::warm_pools_v2::qual_ctl::stale::StaleRecordStore,
 }
 
 impl WarmPoolV2Composition {
@@ -92,7 +95,8 @@ impl WarmPoolV2Composition {
         );
         // Qualification builds serve FP1–FP6 only when CHRONO_WPV2_QUAL_SOCKET is set.
         #[cfg(feature = "qualification-hooks")]
-        if let Some(control) = crate::warm_pools_v2::qual_ctl::spawn_from_env(shutdown.subscribe())
+        if let Some(control) =
+            crate::warm_pools_v2::qual_ctl::spawn_from_env(shutdown.subscribe(), self.stale_record)
         {
             shutdown.push("warm_pool_v2_qual_ctl", control);
         }
@@ -152,10 +156,14 @@ pub(super) fn attach(
         None => unrestricted_isolation_profile_sha256(),
     };
 
-    let v2_store: Arc<dyn WarmPoolV2Store> = Arc::new(MongoWarmPoolV2Store::for_sandbox_store(
+    let mongo_v2 = Arc::new(MongoWarmPoolV2Store::for_sandbox_store(
         &stores.sandbox_model,
         &config.deployment_id,
     ));
+    #[cfg(feature = "qualification-hooks")]
+    let target_bytes: Arc<dyn crate::warm_pools_v2::qual_ctl::stale::TargetBytes> =
+        mongo_v2.clone();
+    let v2_store: Arc<dyn WarmPoolV2Store> = mongo_v2;
     let l3_control: Arc<dyn NativePoolControlV2> = pools.clone();
     let planner: Arc<dyn PoolPlanner> = pools;
     let wp2_adapter = Layer3WarmPoolBridge::new(l3_control.clone()).into_port();
@@ -240,6 +248,14 @@ pub(super) fn attach(
     let buffer_port = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
         &stores.sandbox_model,
     ));
+    // Committed prepared hits reach this lane's worker with their identity.
+    if !stores
+        .sandbox_model
+        .prepared_consumptions
+        .connect(Arc::new(wake.clone()))
+    {
+        tracing::warn!("prepared consumptions already reach a PreparedBuffer worker");
+    }
     let prepared_worker = NativePreparedWorkerV2::new(
         v2_store,
         wp2_adapter.clone(),
@@ -268,6 +284,11 @@ pub(super) fn attach(
     Ok((
         admin.with_warm_pools(admin_service),
         Some(WarmPoolV2Composition {
+            #[cfg(feature = "qualification-hooks")]
+            stale_record: crate::warm_pools_v2::qual_ctl::stale::StaleRecordStore {
+                store: deps.store.clone(),
+                bytes: target_bytes,
+            },
             deps,
             reflector,
             prepared_worker,

@@ -375,4 +375,48 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
             .iter()
             .all(|lane| lane.notified().now_or_never().is_none()));
     }
+
+    #[tokio::test]
+    async fn a_committed_consumption_reaches_its_lane_owner_as_itself() {
+        use crate::store::native_prepared::{
+            PreparedCommit, PreparedConsumption, PreparedConsumptionSink,
+        };
+        use layer2_core::warm_pool::WarmPoolLane;
+
+        let (_, replicas) = cluster(2).await;
+        let (first, _) = configure(&replicas[0]).await;
+        let (second, _) = configure(&replicas[1]).await;
+        let bucket = WarmPoolLane::Agent.shard_id();
+        let view = first.fixture_view().unwrap();
+        let owner = &view.owner_of(bucket).unwrap().instance_id;
+        let (sender, receiver, sender_id) = if *owner == replicas[1].coordinator.instance_id {
+            (&first, &second, &replicas[0].coordinator.instance_id)
+        } else {
+            (&second, &first, &replicas[1].coordinator.instance_id)
+        };
+        let woken = receiver.lane_notify(WorkKind::PreparedBuffer);
+        let consumption = PreparedConsumption {
+            operation_id: "op-1".into(),
+            reservation_id: "rsv-1".into(),
+            sandbox_id: "rsv-1".into(),
+            lane: WarmPoolLane::Agent,
+            commit: PreparedCommit::Confirmed,
+        };
+        PreparedConsumptionSink::committed(sender, consumption.clone());
+        timeout(Duration::from_secs(1), woken.notified())
+            .await
+            .unwrap();
+
+        // The owner holds the receipt itself, marked as having crossed processes.
+        let pickup = receiver.prepared_pickup(&[bucket]);
+        assert_eq!(pickup.consumptions.len(), 1);
+        let receipt = &pickup.consumptions[0];
+        assert_eq!(receipt.consumption, consumption);
+        assert_eq!(
+            receipt.origin.relayed_by.as_deref(),
+            Some(sender_id.as_str())
+        );
+        assert_eq!(receipt.origin.committed_mono_ns, None);
+        assert!(!receipt.wake_id.is_empty());
+    }
 }

@@ -125,10 +125,19 @@ impl AgentSandboxPools {
         #[cfg(feature = "qualification-hooks")]
         {
             crate::warm_pool_qualification::claim_created(
-                &req.fence.claim_key,
-                &req.claim.home.sandbox_id,
-                &req.fence.op_id,
-                req.fence.op_fence,
+                crate::warm_pool_qualification::CreatedClaim {
+                    claim_key: &req.fence.claim_key,
+                    claim_name: &req.fence.claim_name,
+                    claim_uid: created_or_existing
+                        .metadata
+                        .uid
+                        .as_deref()
+                        .unwrap_or_default(),
+                    sandbox_id: &req.claim.home.sandbox_id,
+                    pool_id: &req.claim.pool.config_sha256,
+                    op_id: &req.fence.op_id,
+                    op_fence: req.fence.op_fence,
+                },
             )
             .await;
         }

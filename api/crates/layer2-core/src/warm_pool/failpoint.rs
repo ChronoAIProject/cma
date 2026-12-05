@@ -59,6 +59,8 @@ pub struct WarmPoolHolder<'a> {
     pub op_fence: Option<u64>,
     /// The provider Claim name its claim lease records.
     pub claim_name: Option<&'a str>,
+    /// The verified provider Claim's UID, once the Claim exists.
+    pub claim_uid: Option<&'a str>,
     pub sandbox_id: Option<&'a str>,
     pub pool_id: Option<&'a str>,
 }

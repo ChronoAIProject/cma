@@ -13,6 +13,8 @@ pub(crate) mod documents;
 pub(crate) mod layer3_bridge;
 mod lease_ops;
 pub(crate) mod prepared_buffer;
+#[cfg(feature = "qualification-hooks")]
+mod qualification;
 mod reconcile_txns;
 mod release_queries;
 mod release_txns;
@@ -39,6 +41,7 @@ use crate::{
         },
         transaction_terminal::GuardedTerminal as _,
     },
+    telemetry::evidence::{Stamp, TxnWindow},
 };
 
 pub(crate) use documents::{LaneReleaseDoc, WarmPoolTargetDoc};
@@ -96,8 +99,24 @@ impl MongoWarmPoolV2Store {
     /// locals for the whole transaction.
     pub(super) async fn run_snapshot_tx<'env, T, F>(
         &'env self,
-        mut body: F,
+        body: F,
     ) -> Result<T, WarmPoolV2StoreError>
+    where
+        F: for<'a> FnMut(
+            &'a mut ClientSession,
+            &'a &'env (),
+        ) -> Pin<
+            Box<dyn Future<Output = Result<T, WarmPoolV2StoreError>> + Send + 'a>,
+        >,
+    {
+        Ok(self.run_snapshot_tx_window(body).await?.0)
+    }
+
+    /// [`Self::run_snapshot_tx`], also returning the winning attempt's window.
+    pub(super) async fn run_snapshot_tx_window<'env, T, F>(
+        &'env self,
+        mut body: F,
+    ) -> Result<(T, TxnWindow), WarmPoolV2StoreError>
     where
         F: for<'a> FnMut(
             &'a mut ClientSession,
@@ -109,9 +128,13 @@ impl MongoWarmPoolV2Store {
         for attempt in 1..=TRANSACTION_ATTEMPTS {
             let mut session = self.client.start_session().await?;
             start_transaction(&mut session).await?;
+            let started = Stamp::now();
             match body(&mut session, &&()).await {
                 Ok(value) => match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => return Ok(value),
+                    CommitOutcome::Committed => {
+                        let committed = Stamp::now();
+                        return Ok((value, TxnWindow { started, committed }));
+                    }
                     CommitOutcome::Retry(error) if attempt < TRANSACTION_ATTEMPTS => {
                         let _ = session.abort_guarded().await;
                         tokio::time::sleep(transient_retry_delay(attempt)).await;

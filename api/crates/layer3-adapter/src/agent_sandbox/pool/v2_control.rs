@@ -18,9 +18,10 @@ use tokio::sync::Notify;
 use super::reflector_cache::{CachedPoolView, PoolReflectorCache};
 use super::v2_claim::{AbortedClaimAbsence, DetachedHomeAuthority, V2ClaimRequest};
 use super::v2_cleanup::foreground_delete_params;
+use super::v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 use super::{
     api_error, management, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools,
-    NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result, OWNER_LABEL,
+    NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result,
 };
 use crate::AdapterError;
 
@@ -76,7 +77,14 @@ pub trait NativePoolControlV2: Send + Sync {
     fn watch_changed(&self) -> Option<Arc<Notify>>;
 
     // --- PoolOp 1 / 3 / 4: Idempotent Static NetPol + Template + Pool Reconcile ---
-    async fn reconcile_pool_target_v2(&self, req: &PoolReconcileSpec) -> Result<NativePoolStatus>;
+    /// Reconcile the static policy, template and pool to `req`. Every
+    /// implementation records into `trace` each provider mutation it attempts,
+    /// before dispatching it, and the decision it reached for the pool.
+    async fn reconcile_pool_target_v2(
+        &self,
+        req: &PoolReconcileSpec,
+        trace: &mut PoolReconcileTrace,
+    ) -> Result<NativePoolStatus>;
 
     // --- PoolOp 2 / 6: Single-Pass Claim + Adopt + Detach ---
     async fn claim_and_adopt_once(&self, req: &V2ClaimRequest) -> Result<DetachedHomeAuthority>;
@@ -130,7 +138,11 @@ impl NativePoolControlV2 for AgentSandboxPools {
         self.reflector.as_deref().map(PoolReflectorCache::changed)
     }
 
-    async fn reconcile_pool_target_v2(&self, req: &PoolReconcileSpec) -> Result<NativePoolStatus> {
+    async fn reconcile_pool_target_v2(
+        &self,
+        req: &PoolReconcileSpec,
+        trace: &mut PoolReconcileTrace,
+    ) -> Result<NativePoolStatus> {
         if req.target_replicas > 1000 {
             return Err(rejected("native warm pool target exceeds its bound"));
         }
@@ -158,7 +170,8 @@ impl NativePoolControlV2 for AgentSandboxPools {
             self.verify_seed(&req.spec.home).await?;
         }
         if let Some(policy) = &req.pod_policy.template_network_policy {
-            self.ensure_static_network_policy(policy).await?;
+            self.ensure_static_network_policy(policy, &mut trace.writes_attempted)
+                .await?;
         }
 
         let desired_template = model::template_v2(&target_config, &req.spec)?;
@@ -173,28 +186,31 @@ impl NativePoolControlV2 for AgentSandboxPools {
                 model::verify(&existing, &desired_template)?;
                 existing
             }
-            None => match self
-                .templates
-                .create(&PostParams::default(), &desired_template)
-                .await
-            {
-                Ok(created) => {
-                    model::verify(&created, &desired_template)?;
-                    created
-                }
-                Err(error) => match self
+            None => {
+                trace.writes_attempted.push(ProviderWrite::TemplateCreate);
+                let created = self
                     .templates
-                    .get_opt(&template_name)
-                    .await
-                    .map_err(api_error)?
-                {
-                    Some(existing) => {
-                        model::verify(&existing, &desired_template)?;
-                        existing
+                    .create(&PostParams::default(), &desired_template)
+                    .await;
+                match created {
+                    Ok(created) => {
+                        model::verify(&created, &desired_template)?;
+                        created
                     }
-                    None => return Err(api_error(error)),
-                },
-            },
+                    Err(error) => match self
+                        .templates
+                        .get_opt(&template_name)
+                        .await
+                        .map_err(api_error)?
+                    {
+                        Some(existing) => {
+                            model::verify(&existing, &desired_template)?;
+                            existing
+                        }
+                        None => return Err(api_error(error)),
+                    },
+                }
+            }
         };
 
         let desired_pool = model::pool_with_fence(
@@ -206,29 +222,36 @@ impl NativePoolControlV2 for AgentSandboxPools {
         )?;
         let pool_name = desired_pool.name_any();
         let pool = match self.pools.get_opt(&pool_name).await.map_err(api_error)? {
-            None => match self
-                .pools
-                .create(&PostParams::default(), &desired_pool)
-                .await
-            {
-                Ok(created) => {
-                    model::verify(&created, &desired_pool)?;
-                    created
-                }
-                Err(error) => match self.pools.get_opt(&pool_name).await.map_err(api_error)? {
-                    Some(existing) => {
-                        self.verify_existing_pool_or_patch(
-                            &target_config,
-                            req,
-                            &template,
-                            existing,
-                            &desired_pool,
-                        )
-                        .await?
+            None => {
+                trace.writes_attempted.push(ProviderWrite::PoolCreate);
+                let created = self
+                    .pools
+                    .create(&PostParams::default(), &desired_pool)
+                    .await;
+                match created {
+                    Ok(created) => {
+                        model::verify(&created, &desired_pool)?;
+                        trace.pool = Some(PoolWriteDecision::Written {
+                            pool_uid: created.uid(),
+                        });
+                        created
                     }
-                    None => return Err(api_error(error)),
-                },
-            },
+                    Err(error) => match self.pools.get_opt(&pool_name).await.map_err(api_error)? {
+                        Some(existing) => {
+                            self.verify_existing_pool_or_patch(
+                                &target_config,
+                                req,
+                                &template,
+                                existing,
+                                &desired_pool,
+                                trace,
+                            )
+                            .await?
+                        }
+                        None => return Err(api_error(error)),
+                    },
+                }
+            }
             Some(existing) => {
                 self.verify_existing_pool_or_patch(
                     &target_config,
@@ -236,6 +259,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     &template,
                     existing,
                     &desired_pool,
+                    trace,
                 )
                 .await?
             }
@@ -376,10 +400,14 @@ impl AgentSandboxPools {
         template: &kube::api::DynamicObject,
         actual: kube::api::DynamicObject,
         desired_pool: &kube::api::DynamicObject,
+        trace: &mut PoolReconcileTrace,
     ) -> Result<kube::api::DynamicObject> {
         let op_fence = req.fence.op_fence;
         let target_replicas = req.target_replicas;
         if actual.metadata.deletion_timestamp.is_some() {
+            trace.pool = Some(PoolWriteDecision::RefusedDeleting {
+                pool_uid: actual.uid(),
+            });
             return Err(AdapterError::NativePoolTargetSuperseded);
         }
         let existing_fence = actual
@@ -391,7 +419,12 @@ impl AgentSandboxPools {
             })
             .transpose()?;
         // Monotonic ABA fence defense (Design Spec Ch. 6 L5): strictly 0 K8s writes on stale fence.
-        if existing_fence.is_some_and(|current| current > op_fence) {
+        if let Some(observed_fence) = existing_fence.filter(|current| *current > op_fence) {
+            trace.pool = Some(PoolWriteDecision::RefusedStaleFence {
+                pool_uid: actual.uid(),
+                held_fence: op_fence,
+                observed_fence,
+            });
             return Err(AdapterError::NativePoolTargetSuperseded);
         }
         let existing_replicas = management::target(&actual)?;
@@ -399,6 +432,9 @@ impl AgentSandboxPools {
         model::verify(&actual, &baseline)?;
 
         if existing_fence == Some(op_fence) && existing_replicas == target_replicas {
+            trace.pool = Some(PoolWriteDecision::Unchanged {
+                pool_uid: actual.uid(),
+            });
             return Ok(actual);
         }
 
@@ -414,6 +450,7 @@ impl AgentSandboxPools {
                 "replicas": target_replicas,
             }
         });
+        trace.writes_attempted.push(ProviderWrite::PoolPatch);
         let updated = match self
             .pools
             .patch(
@@ -435,26 +472,9 @@ impl AgentSandboxPools {
             return Err(AdapterError::NativePoolBindingUidMismatch);
         }
         model::verify(&updated, desired_pool)?;
+        trace.pool = Some(PoolWriteDecision::Written {
+            pool_uid: updated.uid(),
+        });
         Ok(updated)
-    }
-
-    fn verify_retirement_ownership(
-        &self,
-        obj: &kube::api::DynamicObject,
-        expected_uid: Option<&str>,
-    ) -> Result<()> {
-        if obj.namespace().as_deref() != Some(&self.config.namespace)
-            || obj.labels().get(OWNER_LABEL) != Some(&self.config.deployment)
-        {
-            return Err(rejected(
-                "warm pool retirement refused: object not owned by this deployment",
-            ));
-        }
-        if let Some(uid) = expected_uid {
-            if obj.uid().as_deref() != Some(uid) {
-                return Err(AdapterError::NativePoolBindingUidMismatch);
-            }
-        }
-        Ok(())
     }
 }

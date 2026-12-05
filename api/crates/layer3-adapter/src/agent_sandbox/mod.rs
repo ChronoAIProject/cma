@@ -63,6 +63,7 @@ pub use connection::{
 pub(crate) use model::{handle, parse_handle, ready};
 pub use model::{AgentSandboxConfig, PodBinding};
 pub use network_policy::NativeTemplateNetworkPolicy;
+pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{
     isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
     v2_claim_name, AbortedClaimAbsence, CachedPoolView, CachedStaticNetPol, DetachedHomeAuthority,
@@ -75,13 +76,13 @@ pub use pool::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolSpec,
     NativePoolStatus,
 };
-pub use pool::{NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };
 pub use pool::{NativeHomeVolumes, NativePoolHomeOrigin};
 pub use pool::{NativePoolCleanup, NativePoolMember};
 pub use pool::{NativePoolConfiguration, NativePoolControl};
+pub use pool::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 pub(crate) use pool::{NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL};
 pub use relay_readiness_retry::with_initial_relay_readiness_retry;
 pub use runtime_stream::RuntimeStream;

@@ -289,3 +289,70 @@ async fn a_disable_is_reported_disabled_in_its_accepted_response_before_the_prov
     assert_eq!(control.reconciles, 0);
     assert_eq!(control.pools[&pool_id].desired, 2);
 }
+
+#[tokio::test]
+async fn a_resize_successor_supersedes_its_predecessors_failure_until_its_own_fence_fails() {
+    let harness = Harness::new();
+    harness.store.seed_lane_releases(NOW).await.unwrap();
+    let mut record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::OperatorCustom,
+        WarmPoolStatus::Active,
+        1,
+        2,
+    );
+    record.last_reconciliation_failure = Some("quota".into());
+    let pool_id = record.target.pool_id.clone();
+    harness.control.provide(&pool_id, 2, 2);
+    harness.store.insert(record);
+    let admin = harness.admin();
+    let before = harness.store.target(&pool_id).revision;
+
+    let disable = admin
+        .resize_outcome(
+            &operator(),
+            Some("disable-1"),
+            &pool_id,
+            ResizeWarmPoolBody {
+                expected_revision: before,
+                target_replicas: 0,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(disable.status, AdminWriteStatus::Accepted202);
+    assert_eq!(disable.pool.status, "disabled");
+    assert_eq!(disable.pool.target_replicas, 0);
+    assert_eq!(disable.pool.revision, before + 1);
+    assert_eq!(disable.pool.error, None);
+
+    let enable = admin
+        .resize_outcome(
+            &operator(),
+            Some("enable-1"),
+            &pool_id,
+            ResizeWarmPoolBody {
+                expected_revision: disable.pool.revision,
+                target_replicas: 4,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(enable.status, AdminWriteStatus::Accepted202);
+    assert_eq!(enable.pool.status, "pending");
+    assert_eq!(enable.pool.target_replicas, 4);
+    assert_eq!(enable.pool.revision, disable.pool.revision + 1);
+    assert_eq!(enable.pool.config_sha256, disable.pool.config_sha256);
+
+    // A failure recorded under the successor's own fence is reported again.
+    let lease = harness.store.target(&pool_id).target.op_lease.unwrap();
+    assert!(harness
+        .store
+        .record_reconcile(&pool_id, &lease, None, Some("quota"), NOW)
+        .await
+        .unwrap());
+    let list = admin.list(&operator()).await.unwrap();
+    let item = list.items.iter().find(|item| item.id == pool_id).unwrap();
+    assert_eq!(item.status, "unavailable");
+    assert_eq!(item.error.as_deref(), Some("quota"));
+}

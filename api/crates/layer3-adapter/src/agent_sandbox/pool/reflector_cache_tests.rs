@@ -11,8 +11,8 @@ use super::network_policy_tests::policy;
 use super::tests::spec;
 use super::{
     isolation_profile_sha256, model, AgentSandboxPools, NativePoolBinding, NativePoolControlV2,
-    NativePoolPodPolicy, NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec, PoolReflectorCache,
-    PoolRemovalStatus,
+    NativePoolPodPolicy, NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec, PoolReconcileTrace,
+    PoolReflectorCache, PoolRemovalStatus,
 };
 use crate::HomeVolumeMode;
 
@@ -43,17 +43,20 @@ async fn steady_state_select_inventory_and_static_netpol_execute_zero_http_and_z
 
     let created = fixture
         .client
-        .reconcile_pool_target_v2(&PoolReconcileSpec {
-            config_sha256: config_sha256.clone(),
-            spec: s.clone(),
-            pod_policy: pod_policy.clone(),
-            target_replicas: 2,
-            fence: PoolFenceMetadata {
-                op_id: "op-init".into(),
-                op_fence: 3,
-                release_seq: 1,
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s.clone(),
+                pod_policy: pod_policy.clone(),
+                target_replicas: 2,
+                fence: PoolFenceMetadata {
+                    op_id: "op-init".into(),
+                    op_fence: 3,
+                    release_seq: 1,
+                },
             },
-        })
+            &mut PoolReconcileTrace::default(),
+        )
         .await
         .unwrap();
     // Mark pool observed + 2 ready spares in mock K8s state.
@@ -129,17 +132,20 @@ async fn reflector_handles_bookmark_410_gone_and_live_delta_events_without_dropp
     let config_sha256 = model::digest(&fixture.client.config, &s).unwrap();
     let created = fixture
         .client
-        .reconcile_pool_target_v2(&PoolReconcileSpec {
-            config_sha256: config_sha256.clone(),
-            spec: s,
-            pod_policy,
-            target_replicas: 1,
-            fence: PoolFenceMetadata {
-                op_id: "op-b".into(),
-                op_fence: 1,
-                release_seq: 1,
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s,
+                pod_policy,
+                target_replicas: 1,
+                fence: PoolFenceMetadata {
+                    op_id: "op-b".into(),
+                    op_fence: 1,
+                    release_seq: 1,
+                },
             },
-        })
+            &mut PoolReconcileTrace::default(),
+        )
         .await
         .unwrap();
 
@@ -255,17 +261,20 @@ async fn reconciled_pool(fixture: &Fixture, tag: char) -> (String, NativePoolBin
     let config_sha256 = model::digest(&fixture.client.config, &s).unwrap();
     let status = fixture
         .client
-        .reconcile_pool_target_v2(&PoolReconcileSpec {
-            config_sha256: config_sha256.clone(),
-            spec: s,
-            pod_policy,
-            target_replicas: 1,
-            fence: PoolFenceMetadata {
-                op_id: format!("op-{tag}"),
-                op_fence: 1,
-                release_seq: 1,
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s,
+                pod_policy,
+                target_replicas: 1,
+                fence: PoolFenceMetadata {
+                    op_id: format!("op-{tag}"),
+                    op_fence: 1,
+                    release_seq: 1,
+                },
             },
-        })
+            &mut PoolReconcileTrace::default(),
+        )
         .await
         .unwrap();
     (config_sha256, status.binding)

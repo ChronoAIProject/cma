@@ -20,7 +20,7 @@ pub(crate) use live::admitted_observation;
 mod maintenance;
 mod observation;
 mod poke;
-pub(crate) use poke::WakeAfterCommit;
+pub(crate) use poke::{PreparedPickup, WakeAfterCommit};
 pub(crate) mod public_access;
 pub(crate) use public_access::PublicAccess;
 mod queued_cancellation;
@@ -315,6 +315,10 @@ impl Relay {
             .merge(
                 axum::Router::new()
                     .route(poke::PATH, axum::routing::post(poke::serve))
+                    .route(
+                        poke::PREPARED_PATH,
+                        axum::routing::post(poke::serve_prepared),
+                    )
                     .with_state(self.clone()),
             )
     }

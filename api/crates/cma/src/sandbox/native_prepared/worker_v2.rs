@@ -21,7 +21,7 @@ use tokio::{
 
 use crate::{
     agent_manager::{
-        relay::{WakeAfterCommit, WorkKind},
+        relay::{PreparedPickup, WakeAfterCommit, WorkKind},
         shard_router::DispatchRouting,
     },
     store::warm_pools_v2::{
@@ -30,6 +30,8 @@ use crate::{
         },
         PreparedRefillGuardInput, WarmPoolV2Store,
     },
+    telemetry::evidence::Stamp,
+    warm_pools_v2::metrics::{prepared_pass, prepared_read, PreparedPassCause},
 };
 
 #[path = "worker.rs"]
@@ -93,6 +95,15 @@ pub(crate) struct PreparedReconcileSummary {
     pub skipped_no_pool: usize,
 }
 
+/// What woke the worker for its next pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trigger {
+    /// The PreparedBuffer hand-off: receipts, a cutover or a relayed Poke.
+    Handoff,
+    /// Any other cause, named as it is.
+    Pass(PreparedPassCause),
+}
+
 /// Event-driven `PoolOp 6` prepared-buffer worker.
 pub(crate) struct NativePreparedWorkerV2 {
     store: Arc<dyn WarmPoolV2Store>,
@@ -135,6 +146,7 @@ impl NativePreparedWorkerV2 {
             let mut watch_rx = worker.adapter.watch_changed();
             let mut safety_tick = tokio::time::interval(SAFETY_TICK_INTERVAL);
             safety_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            let mut trigger = Trigger::Pass(PreparedPassCause::Startup);
 
             loop {
                 if *shutdown.borrow() {
@@ -142,7 +154,9 @@ impl NativePreparedWorkerV2 {
                 }
                 if let Some(view) = worker.routing.snapshot(Instant::now()) {
                     if let Some(scope) = view.work_scope() {
-                        match worker.reconcile_once(scope.buckets, now_ms()).await {
+                        // Receipts are credited only against the lanes this pass owns.
+                        let cause = worker.pick_up(trigger, scope.buckets);
+                        match worker.reconcile_once(cause, scope.buckets, now_ms()).await {
                             Ok(summary)
                                 if summary.drained_for_cutover > 0
                                     || summary.refilled > 0
@@ -164,28 +178,51 @@ impl NativePreparedWorkerV2 {
                         }
                     }
                 }
-                tokio::select! {
+                trigger = tokio::select! {
                     biased;
                     _ = shutdown.changed() => break,
-                    _ = prepared_wake.notified() => {}
+                    _ = prepared_wake.notified() => Trigger::Handoff,
                     changed = watch_rx.changed() => {
                         if changed.is_err() {
                             // Reflector closed; fall back to safety tick until shutdown.
                             safety_tick.tick().await;
+                            Trigger::Pass(PreparedPassCause::SafetyTick)
+                        } else {
+                            Trigger::Pass(PreparedPassCause::Reflector)
                         }
                     }
-                    _ = safety_tick.tick() => {}
-                }
+                    _ = safety_tick.tick() => Trigger::Pass(PreparedPassCause::SafetyTick),
+                };
             }
         })
+    }
+
+    /// Take the receipts for the lanes this pass owns. Each consumption is
+    /// picked up individually, however many wakes coalesced; receipts for
+    /// other lanes go on to their owners. A hand-off wake names its pass by
+    /// what it carried.
+    fn pick_up(&self, trigger: Trigger, owned: &[u16]) -> PreparedPassCause {
+        let pickup: PreparedPickup = self.wake.prepared_pickup(owned);
+        let at = Stamp::now();
+        for consumption in &pickup.consumptions {
+            consumption.log_pickup(at);
+        }
+        match trigger {
+            Trigger::Pass(cause) => cause,
+            Trigger::Handoff if !pickup.consumptions.is_empty() => PreparedPassCause::Consumption,
+            Trigger::Handoff if pickup.cutover => PreparedPassCause::Cutover,
+            Trigger::Handoff => PreparedPassCause::Relay,
+        }
     }
 
     /// Execute one idempotent reconciliation pass over the caller's owned shard buckets.
     pub(crate) async fn reconcile_once(
         &self,
+        cause: PreparedPassCause,
         owned_shards: &[u16],
         now_ms: i64,
     ) -> Result<PreparedReconcileSummary, String> {
+        prepared_pass(cause);
         let lanes = self
             .store
             .list_owned_lane_releases(owned_shards)
@@ -199,6 +236,8 @@ impl NativePreparedWorkerV2 {
             let Some(active_image) = lane_doc.release.active_image.as_deref() else {
                 continue;
             };
+            // Only the reservation query counts; the lane-release read does not.
+            prepared_read(cause);
             let slots = self.buffer.list_lane_slots(lane).await?;
 
             // Immediate cutover drain: retire only slots whose image differs from active_image.

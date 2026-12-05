@@ -357,3 +357,141 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
 
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_same_cas() {
+    let (_db, store) = open_migrated_test_db("wp2_admin_resize_successor").await;
+    let now = now_ms();
+    store
+        .bootstrap_seed_lane_releases(Some("example.invalid/agent:v1"), None, now)
+        .await
+        .unwrap();
+    let write = |key: &str,
+                 op_id: &str,
+                 kind: AdminPoolWriteKind,
+                 expected_revision: Option<u64>| AdminPoolWriteRequest {
+        subject: "admin:alice".into(),
+        route: "PUT /admin/warm-pools/custom-resize".into(),
+        idempotency_key: Some(key.into()),
+        payload_digest_override: None,
+        pool_id: "custom-resize".into(),
+        op_id: op_id.into(),
+        owner_member: "member-a".into(),
+        kind,
+        expected_revision,
+        configuration: None,
+        mode_override: None,
+        now_ms: now,
+    };
+    let failed = |at: i64| ReconcileObservation {
+        observed_ready_replicas: 0,
+        observed_spec_replicas: 0,
+        binding: None,
+        last_error: Some("quota".into()),
+        clear_op_lease_on_success: true,
+        settle_admin_op: None,
+        now_ms: at,
+    };
+    let accepted = |outcome: AdminAdmitOutcome| match outcome {
+        AdminAdmitOutcome::Accepted { target, .. } => target,
+        other => panic!("expected Accepted, got {other:?}"),
+    };
+
+    let created = accepted(
+        store
+            .tx_admin_admit_pool_op(&write(
+                "resize-create",
+                "admin-resize-1",
+                AdminPoolWriteKind::CreateOrUpdate {
+                    image: "example.invalid/custom:v1".into(),
+                    lane: WarmPoolLane::Agent,
+                    target_replicas: 4,
+                    isolation_profile_sha256: profile_sha256(),
+                },
+                None,
+            ))
+            .await
+            .unwrap(),
+    );
+    let predecessor = created.target.op_lease.unwrap().op_fence;
+    assert_eq!(
+        store
+            .tx_record_reconcile_observation(
+                "custom-resize",
+                predecessor,
+                WarmPoolStatus::Preparing,
+                &failed(now + 100),
+            )
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    let failing = store.get_target("custom-resize").await.unwrap().unwrap();
+    assert_eq!(failing.last_error.as_deref(), Some("quota"));
+
+    // Disable: the successor's own CAS clears the superseded failure.
+    let disabled = accepted(
+        store
+            .tx_admin_admit_pool_op(&write(
+                "resize-disable",
+                "admin-resize-2",
+                AdminPoolWriteKind::Resize { target_replicas: 0 },
+                Some(failing.revision),
+            ))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(disabled.last_error, None);
+    assert_eq!(disabled.target.target_replicas, 0);
+    assert_eq!(disabled.revision, failing.revision + 1);
+    assert_eq!(disabled.configuration, failing.configuration);
+    let successor = disabled.target.op_lease.as_ref().unwrap().op_fence;
+    assert!(successor > predecessor);
+
+    // A late failure from the superseded fence cannot restore it.
+    assert_ne!(
+        store
+            .tx_record_reconcile_observation(
+                "custom-resize",
+                predecessor,
+                WarmPoolStatus::Preparing,
+                &failed(now + 200),
+            )
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    let after_stale = store.get_target("custom-resize").await.unwrap().unwrap();
+    assert_eq!(after_stale.last_error, None);
+
+    // Enable keeps the failure cleared until its own fence records one.
+    let enabled = accepted(
+        store
+            .tx_admin_admit_pool_op(&write(
+                "resize-enable",
+                "admin-resize-3",
+                AdminPoolWriteKind::Resize { target_replicas: 3 },
+                Some(after_stale.revision),
+            ))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(enabled.last_error, None);
+    assert_eq!(enabled.target.target_replicas, 3);
+    let current = enabled.target.op_lease.unwrap().op_fence;
+    assert_eq!(
+        store
+            .tx_record_reconcile_observation(
+                "custom-resize",
+                current,
+                WarmPoolStatus::Preparing,
+                &failed(now + 300),
+            )
+            .await
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    let unavailable = store.get_target("custom-resize").await.unwrap().unwrap();
+    assert_eq!(unavailable.last_error.as_deref(), Some("quota"));
+}

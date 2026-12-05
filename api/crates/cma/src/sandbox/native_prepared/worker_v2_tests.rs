@@ -18,6 +18,7 @@ use layer2_core::{
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
 };
+use metrics_exporter_prometheus::PrometheusBuilder;
 use tokio::{
     sync::{watch, Notify},
     time::Instant,
@@ -46,6 +47,7 @@ use crate::{
             WarmPoolTargetDoc, WarmPoolV2Store, WarmPoolV2StoreError,
         },
     },
+    warm_pools_v2::metrics::PreparedPassCause,
 };
 
 struct MockStore {
@@ -328,6 +330,7 @@ impl NativePoolControlV2Port for MockAdapter {
 struct MockBuffer {
     slots: Mutex<Vec<PreparedSlotSummary>>,
     retired: Mutex<Vec<(SandboxId, String)>>,
+    reservation_queries: Mutex<usize>,
 }
 
 impl MockBuffer {
@@ -335,6 +338,7 @@ impl MockBuffer {
         Self {
             slots: Mutex::new(slots),
             retired: Mutex::new(Vec::new()),
+            reservation_queries: Mutex::new(0),
         }
     }
 }
@@ -342,6 +346,7 @@ impl MockBuffer {
 #[async_trait::async_trait]
 impl PreparedBufferPort for MockBuffer {
     async fn list_lane_slots(&self, _: WarmPoolLane) -> Result<Vec<PreparedSlotSummary>, String> {
+        *self.reservation_queries.lock().unwrap() += 1;
         Ok(self.slots.lock().unwrap().clone())
     }
     async fn mark_slot_retiring(&self, sandbox_id: &SandboxId, reason: &str) -> Result<(), String> {
@@ -480,7 +485,10 @@ async fn idle_steady_state_produces_zero_churn_and_never_self_destructs_by_age()
 
     let shard = WarmPoolLane::Agent.shard_id();
     // Even hours later, zero retirements and zero claim calls happen when image matches.
-    let summary = worker.reconcile_once(&[shard], 10_000_000).await.unwrap();
+    let summary = worker
+        .reconcile_once(PreparedPassCause::SafetyTick, &[shard], 10_000_000)
+        .await
+        .unwrap();
     assert_eq!(summary.drained_for_cutover, 0);
     assert_eq!(summary.refilled, 0);
     assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);
@@ -519,7 +527,11 @@ async fn cutover_drains_old_image_immediately_and_refills_deficit_on_new_image()
     );
 
     let summary = worker
-        .reconcile_once(&[WarmPoolLane::Agent.shard_id()], 2_000)
+        .reconcile_once(
+            PreparedPassCause::Cutover,
+            &[WarmPoolLane::Agent.shard_id()],
+            2_000,
+        )
         .await
         .unwrap();
     assert_eq!(summary.drained_for_cutover, 1);
@@ -559,7 +571,11 @@ async fn aborted_refill_activates_cleanup_and_pokes_outbox_without_adopting() {
     );
 
     let summary = worker
-        .reconcile_once(&[WarmPoolLane::Agent.shard_id()], 3_000)
+        .reconcile_once(
+            PreparedPassCause::Consumption,
+            &[WarmPoolLane::Agent.shard_id()],
+            3_000,
+        )
         .await
         .unwrap();
     assert_eq!(summary.refilled, 0);
@@ -567,4 +583,70 @@ async fn aborted_refill_activates_cleanup_and_pokes_outbox_without_adopting() {
     assert_eq!(*store.adopt_calls.lock().unwrap(), 0);
     assert_eq!(*store.abort_calls.lock().unwrap(), 1);
     assert!(outbox_notify.notified().now_or_never().is_some());
+}
+
+#[tokio::test]
+async fn reservation_reads_count_only_the_reservation_queries_a_pass_issues() {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let _local = ::metrics::set_default_local_recorder(&recorder);
+    crate::warm_pools_v2::metrics::initialize();
+    let shard = WarmPoolLane::Agent.shard_id();
+    let targets = PreparedBufferTargets {
+        agent: 1,
+        machine: 0,
+    };
+
+    // A lane with no active image is read, but its reservations are not.
+    let mut lane_only = lane_doc("example.invalid/agent:v1", "pool-agent-v1");
+    lane_only.release.active_image = None;
+    let (_router, routing, wake) = test_routing("member-a");
+    let idle = Arc::new(MockBuffer::new(Vec::new()));
+    NativePreparedWorkerV2::new(
+        Arc::new(MockStore::new(vec![lane_only])),
+        Arc::new(MockAdapter::new(None)),
+        idle.clone(),
+        routing,
+        wake,
+        test_policy(),
+        targets,
+    )
+    .reconcile_once(PreparedPassCause::SafetyTick, &[shard], 1_000)
+    .await
+    .unwrap();
+    assert_eq!(*idle.reservation_queries.lock().unwrap(), 0);
+
+    // A satisfied lane issues exactly one reservation query.
+    let (_router, routing, wake) = test_routing("member-a");
+    let satisfied = Arc::new(MockBuffer::new(vec![PreparedSlotSummary {
+        sandbox_id: SandboxId("prep-ready-1".into()),
+        state: WarmSandboxState::Ready,
+        image: "example.invalid/agent:v1".into(),
+    }]));
+    NativePreparedWorkerV2::new(
+        Arc::new(MockStore::new(vec![lane_doc(
+            "example.invalid/agent:v1",
+            "pool-agent-v1",
+        )])),
+        Arc::new(MockAdapter::new(None)),
+        satisfied.clone(),
+        routing,
+        wake,
+        test_policy(),
+        targets,
+    )
+    .reconcile_once(PreparedPassCause::Consumption, &[shard], 2_000)
+    .await
+    .unwrap();
+    assert_eq!(*satisfied.reservation_queries.lock().unwrap(), 1);
+
+    let scrape = handle.render();
+    for row in [
+        "cma_warm_pool_controller_steps_total{controller=\"prepared_buffer\",step=\"safety_tick\"} 1",
+        "cma_warm_pool_prepared_buffer_reads_total{cause=\"safety_tick\"} 0",
+        "cma_warm_pool_controller_steps_total{controller=\"prepared_buffer\",step=\"consumption\"} 1",
+        "cma_warm_pool_prepared_buffer_reads_total{cause=\"consumption\"} 1",
+    ] {
+        assert!(scrape.contains(row), "{row}\n{scrape}");
+    }
 }

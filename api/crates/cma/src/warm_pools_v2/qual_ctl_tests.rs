@@ -12,6 +12,10 @@ use super::*;
 
 const POD_UID: &str = "00000000-0000-4000-8000-0000000000a0";
 
+fn incarnation() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
 fn leaked() -> &'static WarmPoolRegistry {
     Box::leak(Box::new(WarmPoolRegistry::default()))
 }
@@ -30,7 +34,7 @@ impl Replay for Counter {
 #[tokio::test]
 async fn arms_hold_replay_and_release_through_the_suite_protocol() {
     let registry = leaked();
-    let control = Control::new(registry, "am-0".into(), Some(POD_UID.into()));
+    let control = Control::new(registry, "am-0".into(), Some(POD_UID.into()), incarnation());
     let member = control.member();
     assert_eq!(member["pod"], "am-0");
     assert_eq!(member["pod_uid"], POD_UID);
@@ -103,6 +107,7 @@ async fn arms_hold_replay_and_release_through_the_suite_protocol() {
                         op_id: Some("op-1"),
                         op_fence: Some(5),
                         claim_name: Some("asbx-claim-1"),
+                        claim_uid: None,
                         sandbox_id: Some("sbx_1"),
                         pool_id: Some("pool-a"),
                     },
@@ -193,7 +198,7 @@ async fn the_socket_answers_one_json_line_and_refuses_paths_it_does_not_own() {
     let (stop, stopped) = watch::channel(false);
     let server = tokio::spawn(serve(
         listener,
-        Arc::new(Control::new(leaked(), "am-0".into(), None)),
+        Arc::new(Control::new(leaked(), "am-0".into(), None, incarnation())),
         stopped,
     ));
     // The in-pod relay is a blocking client; the server answers on this runtime.
@@ -226,8 +231,8 @@ async fn the_socket_answers_one_json_line_and_refuses_paths_it_does_not_own() {
 #[tokio::test(start_paused = true)]
 async fn an_expired_hold_or_another_members_disarm_is_never_a_release() {
     let registry = leaked();
-    let holder = Control::new(registry, "am-0".into(), Some(POD_UID.into()));
-    let other = Control::new(leaked(), "am-1".into(), None);
+    let holder = Control::new(registry, "am-0".into(), Some(POD_UID.into()), incarnation());
+    let other = Control::new(leaked(), "am-1".into(), None, incarnation());
     for control in [&holder, &other] {
         assert_eq!(
             control
@@ -250,7 +255,7 @@ async fn an_expired_hold_or_another_members_disarm_is_never_a_release() {
                     ..WarmPoolHolder::default()
                 },
             )
-            .await;
+            .await
     });
     let reached = holder.handle("wait fp5 5").await;
     assert_eq!(reached["reached"], true);
@@ -258,12 +263,16 @@ async fn an_expired_hold_or_another_members_disarm_is_never_a_release() {
     assert_eq!(reached["op_fence"], 9);
     assert_eq!(reached["pool_id"], "pool-a");
     assert_eq!(reached["claim_name"], Value::Null);
+    assert_eq!(reached["claim_uid"], Value::Null);
     assert_eq!(reached["hold_ms"], 10_000);
 
     // The hold ends before the client releases: the holder resumed on expiry.
     tokio::time::sleep(Duration::from_secs(11)).await;
-    work.await.unwrap();
+    // The holder's own record and both replies name the same hold.
+    let hold_id = work.await.unwrap().unwrap();
+    assert_eq!(reached["hold_id"], hold_id);
     let expired = holder.handle("release fp5").await;
+    assert_eq!(expired["hold_id"], hold_id);
     assert_eq!(expired["released"], false);
     assert_eq!(expired["release_cause"], "hold_expired");
     assert_eq!(expired["reached"], true);
@@ -297,7 +306,7 @@ async fn a_release_counts_only_if_issued_before_the_deadline_however_late_it_is_
     // holder is not polled between, so its timer and the release are both ready.
     for (issued_s, observed_s, credited) in [(4, 12, true), (10, 10, false), (11, 12, false)] {
         let registry = leaked();
-        let control = Control::new(registry, "am-0".into(), Some(POD_UID.into()));
+        let control = Control::new(registry, "am-0".into(), Some(POD_UID.into()), incarnation());
         assert_eq!(
             control
                 .handle("arm wp.cleanup.before_settle claim-4 --hold-ms 10000 --arm-id fp4")
@@ -311,6 +320,7 @@ async fn a_release_counts_only_if_issued_before_the_deadline_however_late_it_is_
                 op_id: Some("op-4"),
                 op_fence: Some(4),
                 claim_name: Some("asbx-claim-4"),
+                claim_uid: None,
                 sandbox_id: Some("sbx_4"),
                 pool_id: Some("pool-a"),
             },

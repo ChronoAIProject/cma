@@ -191,7 +191,8 @@ pub struct MongoSandboxStore {
     pub(super) released_lanes: Option<super::released_runtimes::MongoReleasedRuntimes>,
     #[cfg(test)]
     pub(super) warm_home_policy: Option<layer3_adapter::HomeVolumePolicy>,
-    pub(crate) native_prepared_changed: std::sync::Arc<tokio::sync::Notify>,
+    /// Committed prepared consumptions for the lane's PreparedBuffer worker.
+    pub(crate) prepared_consumptions: std::sync::Arc<super::native_prepared::PreparedConsumptions>,
     // Coalesced process-local hints; durable discovery owns recovery and authority.
     pub(crate) sandbox_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) access_admitted: std::sync::Arc<tokio::sync::Notify>,

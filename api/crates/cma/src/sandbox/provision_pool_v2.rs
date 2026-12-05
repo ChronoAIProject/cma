@@ -24,7 +24,7 @@ use crate::{
         },
         EnsureColdTargetInput, Op1BClaimGuardInput, WarmPoolV2Store, WarmPoolV2StoreError,
     },
-    warm_pools_v2::{cold::ColdPools, failpoints, metrics::timed_txn},
+    warm_pools_v2::{cold::ColdPools, commit_events, failpoints, metrics::timed_txn},
 };
 
 const DEFAULT_COLD_WAIT_BUDGET: Duration = Duration::from_secs(15);
@@ -180,12 +180,7 @@ pub(crate) async fn select_and_adopt_v2(
             }
         };
 
-        tracing::debug!(
-            pool_id = %receipt.pool_id,
-            replayed = receipt.replayed,
-            promoted_from_preparing = receipt.promoted_from_preparing,
-            "warm pool v2 claim guard committed"
-        );
+        commit_events::claim_guard_committed(req, &receipt, outcome_label, attempt);
         if receipt.promoted_from_preparing {
             deps.wake.lane_committed(req.lane);
             deps.wake.warm_pool_committed(&receipt.pool_id);
@@ -203,6 +198,7 @@ pub(crate) async fn select_and_adopt_v2(
             op_id: Some(receipt.op_id.as_str()),
             op_fence: Some(receipt.op_fence),
             claim_name: Some(receipt.claim_name.as_str()),
+            claim_uid: None,
             sandbox_id: Some(req.ctx.sandbox_id.as_str()),
             pool_id: Some(receipt.pool_id.as_str()),
         };
@@ -237,7 +233,12 @@ pub(crate) async fn select_and_adopt_v2(
             }
         };
 
-        failpoints::reach(WarmPoolPoint::AdoptBeforeTxn2, &selectors, holder).await;
+        // FP3 holds the adopted Claim, so its verified UID joins the hold.
+        let adopted = WarmPoolHolder {
+            claim_uid: Some(authority.claim_uid.as_str()),
+            ..holder
+        };
+        failpoints::reach(WarmPoolPoint::AdoptBeforeTxn2, &selectors, adopted).await;
         let commit = deps.store.tx_commit_adoption_and_detach(
             &receipt.claim_key,
             &receipt.debt_key,
@@ -247,6 +248,13 @@ pub(crate) async fn select_and_adopt_v2(
         );
         match timed_txn("commit_adopt", commit).await {
             Ok(decremented_pool_id) => {
+                commit_events::adoption_detach_committed(
+                    req,
+                    &receipt,
+                    &authority,
+                    outcome_label,
+                    decremented_pool_id.as_deref(),
+                );
                 if let Some(pool_id) = decremented_pool_id {
                     deps.wake.warm_pool_committed(&pool_id);
                 }
@@ -332,14 +340,14 @@ async fn resolve_or_ensure_pool(
                 record.target.pool_id
             )));
         }
-        let view = wait_for_cached_pool(deps, &record.target.pool_id).await?;
+        let view = wait_for_cached_pool(deps, req, &record.target.pool_id).await?;
         trace_cached_view(&view);
         return Ok((view, "cold_pool_created"));
     }
     let cold_pool_id = ensure_cold_target(deps, req).await?;
     deps.wake.warm_pool_committed(&cold_pool_id);
 
-    let view = wait_for_cached_pool(deps, &cold_pool_id).await?;
+    let view = wait_for_cached_pool(deps, req, &cold_pool_id).await?;
     trace_cached_view(&view);
     Ok((view, "cold_pool_created"))
 }
@@ -386,14 +394,17 @@ async fn ensure_cold_target(
     ))
 }
 
+/// Wait for this Create's cold pool definition; its first observation is its ready edge.
 async fn wait_for_cached_pool(
     deps: &ProvisionPoolV2Deps,
+    req: &ProvisionPoolV2Request,
     pool_id: &str,
 ) -> Result<CachedPoolView, ProvisionPoolV2Error> {
     let mut watch_rx = deps.adapter.watch_changed();
     let deadline = Instant::now() + deps.cold_ready_wait_budget;
     loop {
         if let Some(view) = deps.adapter.get_cached(pool_id) {
+            commit_events::cold_definition_ready(req, pool_id, &view);
             return Ok(view);
         }
         let now = Instant::now();

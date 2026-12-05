@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolStatus};
-use layer3_adapter::agent_sandbox::NativePoolBinding;
+use layer3_adapter::agent_sandbox::{NativePoolBinding, PoolReconcileTrace};
 use layer3_adapter::{
     PinnedReleasedRuntime, ReleasedRuntime, ReleasedRuntimeSource, SandboxCapacity,
     StaleReleasedRuntime,
@@ -96,8 +96,9 @@ impl PoolControl for ChangesDuringPass {
     async fn reconcile(
         &self,
         request: &PoolReconcile,
+        trace: &mut PoolReconcileTrace,
     ) -> Result<NativePoolBinding, PoolControlError> {
-        self.inner.reconcile(request).await
+        self.inner.reconcile(request, trace).await
     }
 
     async fn retire(

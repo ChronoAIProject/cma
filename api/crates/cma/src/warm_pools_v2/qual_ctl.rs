@@ -9,18 +9,21 @@
 //! - `replay <arm_id> <count>` → `{"replayed":n}` (FP1 re-drives Txn-1)
 //! - `release <arm_id>` → `{"released":bool,"release_cause","reached","arm_id","member",HOLDER...,RESUME...}`
 //! - `alias <selector> <alias>...` → `{"aliased":n}`
+//! - `record-reconcile-stale <arm_id>` → `{"recorded",...}` once per released FP5 arm ([`stale`])
 //!
 //! `member` names the answering Agent Manager process: `pod`, `pod_uid` (from
-//! `CHRONO_AM_POD_UID`) and a per-process `incarnation`. Arms are per process,
+//! `CHRONO_AM_POD_UID`) and a per-process `incarnation`, the same identity its
+//! committed-edge evidence events carry. Arms are per process,
 //! so a held operation's holder is always the answering member, and a release
 //! reply always carries the member's `pod`, `pod_uid` and `incarnation` at top
 //! level. HOLDER fields are `pod`, `pod_uid`, `incarnation`, `point`,
-//! `selector`, `selectors`, `op_id`, `op_fence`, `claim_name`, `sandbox_id`,
-//! `pool_id`, `hold_ms`, `reached_at_ms`, `reached_mono_ms` and the scheduled
+//! `selector`, `selectors`, `op_id`, `op_fence`, `claim_name`, `claim_uid`,
+//! `sandbox_id`, `pool_id`, `hold_ms`, `reached_at_ms`, `reached_mono_ms` and the scheduled
 //! `release_at_ms`; an unreached wait reports `pod` and `op_fence` as null.
 //! `op_id` and `op_fence` are the operation and fence its claim lease and debt
-//! record, and `claim_name` is the lease's provider Claim name, at FP1, FP3 and
-//! FP4 alike. Identities a boundary does not have are null. RESUME fields are
+//! record, and `claim_name` is the lease's provider Claim name, at FP1, FP2,
+//! FP3 and FP4 alike. `claim_uid` is the verified Claim's UID at FP2 and FP3.
+//! Identities a boundary does not have are null. RESUME fields are
 //! what the holder measured when it resumed: `resumed_at_ms`,
 //! `resumed_mono_ms`, `held_ms`, and `released_at_ms` and `released_mono_ms`
 //! only when this release resumed it. `released` is true only then: the arm
@@ -52,7 +55,6 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{timeout, Instant};
-use uuid::Uuid;
 
 pub(crate) const SOCKET_ENV: &str = "CHRONO_WPV2_QUAL_SOCKET";
 pub(crate) const RELAY_COMMAND: &str = "--wpv2-qual-ctl";
@@ -71,16 +73,21 @@ struct ClaimCreatedFailpoint;
 
 #[async_trait::async_trait]
 impl layer3_adapter::warm_pool_qualification::ClaimCreatedHook for ClaimCreatedFailpoint {
-    async fn claim_created(&self, claim_key: &str, sandbox_id: &str, op_id: &str, op_fence: u64) {
+    async fn claim_created(
+        &self,
+        claim: layer3_adapter::warm_pool_qualification::CreatedClaim<'_>,
+    ) {
         global()
             .reach(
                 WarmPoolPoint::ClaimAfterClaimCreate,
-                &[claim_key, sandbox_id],
+                &[claim.claim_key, claim.sandbox_id],
                 WarmPoolHolder {
-                    op_id: Some(op_id),
-                    op_fence: Some(op_fence),
-                    sandbox_id: Some(sandbox_id),
-                    ..WarmPoolHolder::default()
+                    op_id: Some(claim.op_id),
+                    op_fence: Some(claim.op_fence),
+                    claim_name: Some(claim.claim_name),
+                    claim_uid: Some(claim.claim_uid),
+                    sandbox_id: Some(claim.sandbox_id),
+                    pool_id: Some(claim.pool_id),
                 },
             )
             .await;
@@ -89,7 +96,10 @@ impl layer3_adapter::warm_pool_qualification::ClaimCreatedHook for ClaimCreatedF
 
 /// Serve the control socket and install the FP2 observer when
 /// `CHRONO_WPV2_QUAL_SOCKET` is set; otherwise do nothing.
-pub(crate) fn spawn_from_env(stop: watch::Receiver<bool>) -> Option<JoinHandle<()>> {
+pub(crate) fn spawn_from_env(
+    stop: watch::Receiver<bool>,
+    store: stale::StaleRecordStore,
+) -> Option<JoinHandle<()>> {
     let path = PathBuf::from(std::env::var_os(SOCKET_ENV)?);
     let listener = match bind(&path) {
         Ok(listener) => listener,
@@ -103,14 +113,19 @@ pub(crate) fn spawn_from_env(stop: watch::Receiver<bool>) -> Option<JoinHandle<(
     )) {
         tracing::warn!("the warm pool FP2 observer was already installed");
     }
-    let pod = std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".to_owned());
-    let pod_uid = std::env::var("CHRONO_AM_POD_UID")
-        .ok()
-        .filter(|uid| Uuid::parse_str(uid).is_ok());
+    let identity = crate::telemetry::evidence::process();
     tracing::warn!(path = %path.display(), "warm pool qualification failpoints are live");
     Some(tokio::spawn(serve(
         listener,
-        Arc::new(Control::new(global(), pod, pod_uid)),
+        Arc::new(
+            Control::new(
+                global(),
+                identity.pod.clone(),
+                identity.pod_uid.clone(),
+                identity.incarnation.clone(),
+            )
+            .with_stale_store(store),
+        ),
         stop,
     )))
 }
@@ -214,6 +229,9 @@ pub(crate) struct Control {
     /// Distinguishes this process from an earlier one in the same Pod.
     incarnation: String,
     arms: Mutex<HashMap<String, Arc<ArmedWarmPool>>>,
+    /// Released FP5 arms, each awaiting one `record-reconcile-stale`.
+    released: Mutex<Vec<stale::Released>>,
+    stale: Option<stale::StaleRecordStore>,
     next: AtomicU64,
 }
 
@@ -222,15 +240,24 @@ impl Control {
         registry: &'static WarmPoolRegistry,
         pod: String,
         pod_uid: Option<String>,
+        incarnation: String,
     ) -> Self {
         Self {
             registry,
             pod,
             pod_uid,
-            incarnation: Uuid::new_v4().to_string(),
+            incarnation,
             arms: Mutex::new(HashMap::new()),
+            released: Mutex::new(Vec::new()),
+            stale: None,
             next: AtomicU64::new(0),
         }
+    }
+
+    /// Serve `record-reconcile-stale` through `store`.
+    pub(crate) fn with_stale_store(mut self, store: stale::StaleRecordStore) -> Self {
+        self.stale = Some(store);
+        self
     }
 
     pub(crate) async fn handle(&self, line: &str) -> Value {
@@ -245,6 +272,7 @@ impl Control {
             ["wait", arm_id, seconds] => self.wait(arm_id, seconds).await,
             ["replay", arm_id, count] => self.replay(arm_id, count).await,
             ["release", arm_id] => self.release(arm_id).await,
+            ["record-reconcile-stale", arm_id] => self.record_reconcile_stale(arm_id).await,
             ["alias", selector, aliases @ ..] if !aliases.is_empty() => {
                 json!({ "aliased": self.registry.alias(selector, aliases) })
             }
@@ -291,7 +319,7 @@ impl Control {
             "member": self.member(),
         });
         match arrival {
-            Some(arrival) => merged(view, self.holder(&arm, &arrival)),
+            Some(arrival) => merged(view, self.holder(arm.selector(), &arrival)),
             None => merged(view, json!({ "pod": Value::Null, "op_fence": Value::Null })),
         }
     }
@@ -306,17 +334,19 @@ impl Control {
     }
 
     /// The held operation's identity and its measured arrival.
-    fn holder(&self, arm: &ArmedWarmPool, arrival: &WarmPoolArrival) -> Value {
+    fn holder(&self, selector: &str, arrival: &WarmPoolArrival) -> Value {
         json!({
             "pod": self.pod,
             "pod_uid": self.pod_uid,
             "incarnation": self.incarnation,
             "point": arrival.point.as_str(),
-            "selector": arm.selector(),
+            "hold_id": arrival.hold_id,
+            "selector": selector,
             "selectors": arrival.selectors,
             "op_id": arrival.op_id,
             "op_fence": arrival.op_fence,
             "claim_name": arrival.claim_name,
+            "claim_uid": arrival.claim_uid,
             "sandbox_id": arrival.sandbox_id,
             "pool_id": arrival.pool_id,
             "hold_ms": arrival.hold_ms,
@@ -379,7 +409,10 @@ impl Control {
         // A release always names the answering member; it is the holder when
         // anything was held, since arms are per process.
         let view = match &arrival {
-            Some(arrival) => merged(view, self.holder(&arm, arrival)),
+            Some(arrival) => {
+                self.keep_released(arm_id, arm.selector(), arrival);
+                merged(view, self.holder(arm.selector(), arrival))
+            }
             None => merged(view, self.member()),
         };
         match resume {
@@ -457,6 +490,8 @@ fn merged(mut view: Value, extra: Value) -> Value {
 fn refusal(reason: &str) -> Value {
     json!({ "error": reason })
 }
+
+pub(crate) mod stale;
 
 #[cfg(test)]
 #[path = "qual_ctl_tests.rs"]

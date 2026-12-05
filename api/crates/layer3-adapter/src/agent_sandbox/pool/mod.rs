@@ -41,6 +41,7 @@ mod v2_claim;
 mod v2_cleanup;
 mod v2_control;
 mod v2_mock;
+mod v2_trace;
 
 use kube::{
     api::{DynamicObject, PostParams},
@@ -72,6 +73,7 @@ pub use v2_control::{
     NativePoolControlV2, PoolFenceMetadata, PoolReconcileSpec, PoolRemovalStatus, WarmPoolAdapter,
 };
 pub use v2_mock::{MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault};
+pub use v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 pub(crate) const NATIVE_HOME_ANNOTATION: &str = "cma/native-home-origin";
 pub(crate) const NATIVE_HOME_REQUEST_LABEL: &str = "cma/home-request";
 pub(super) use model::contains as contains_spec;
@@ -83,6 +85,12 @@ const POOL_RESOURCE: &str = "sandboxwarmpools";
 const TEMPLATE_RESOURCE: &str = "sandboxtemplates";
 const DIGEST_ANNOTATION: &str = "cma/native-pool-config";
 const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
+
+/// Register the pool reflector restart and legacy inventory series at zero.
+pub fn initialize_metrics() {
+    reflector_cache::initialize_restart_metrics();
+    management::initialize_inventory_metric();
+}
 
 #[derive(Clone)]
 pub struct AgentSandboxPools {

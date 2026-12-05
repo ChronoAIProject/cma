@@ -12,7 +12,10 @@ use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolConfiguration};
 use serde::{Deserialize, Serialize};
 
 use super::documents::{AdminSettledOutcome, LaneReleaseDoc, WarmPoolTargetDoc};
-use crate::{sandbox::worker::fenced_timeout::OperationContext, store::outbox_debts::WriterError};
+use crate::{
+    sandbox::worker::fenced_timeout::OperationContext, store::outbox_debts::WriterError,
+    telemetry::evidence::TxnWindow,
+};
 
 /// Errors produced by Warm Pool v2 durable store operations.
 #[derive(Debug, thiserror::Error)]
@@ -226,6 +229,13 @@ pub(crate) struct LanePromotionOutcome {
     pub lane: LaneReleaseDoc,
     pub promoted_pool_id: String,
     pub superseded_pool_id: Option<String>,
+    /// The lane's release sequence before this promotion.
+    pub release_seq_before: u64,
+    /// The lane operation that held the lease when the promotion committed.
+    pub op_id: Option<String>,
+    pub op_fence: Option<u64>,
+    /// The winning attempt's successful start and confirmed commit.
+    pub txn: TxnWindow,
 }
 
 /// Outcome of attempting to acquire or take over a pool's `op_lease`.

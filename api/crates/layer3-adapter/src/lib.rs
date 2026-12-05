@@ -60,6 +60,7 @@ mod inventory_cursor;
 pub use inventory_cursor::InventoryCursor;
 mod github_repository_scope;
 pub mod ingress_budget;
+pub mod kube_requests;
 mod prepared_agent_status;
 mod prompt_identity;
 mod provider_finality;

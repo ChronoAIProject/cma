@@ -72,8 +72,28 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
     if mode == MongoAuthorityMode::Isolated {
         verify_lifecycle_role_scope(&status, &permitted)?;
     }
+    let connection_authority =
+        if std::env::var("CHRONO_MIGRATION_CONNECTION_EVIDENCE").as_deref() == Ok("1") {
+            let set_name = database
+                .run_command(doc! {"hello": 1})
+                .await
+                .ok()
+                .and_then(|hello| hello.get_str("setName").ok().map(str::to_owned));
+            status.get_document("authInfo").ok().map(|auth| {
+                json!({
+                    "database": database.name(),
+                    "set_name": set_name,
+                    "authInfo": {
+                        "authenticatedUsers": auth.get_array("authenticatedUsers").ok(),
+                        "authenticatedUserRoles": auth.get_array("authenticatedUserRoles").ok(),
+                    },
+                })
+            })
+        } else {
+            None
+        };
     let runner = startup_schema::lifecycle_runner(&database).await?;
-    match command {
+    let mut reply = match command {
         Command::Plan => warm_pool_v2::plan(&runner).await,
         Command::Status => lifecycle_history::status(&runner, &database, ID).await,
         Command::Apply(checksum, image) => {
@@ -88,7 +108,11 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
             Ok(json!({"migration": ID, "outcome": "reconciled"}))
         }
         Command::PrintRole => unreachable!("role commands return before connecting"),
+    }?;
+    if let (Some(authority), Some(object)) = (connection_authority, reply.as_object_mut()) {
+        object.insert("connection_authority".into(), authority);
     }
+    Ok(reply)
 }
 
 #[cfg(test)]

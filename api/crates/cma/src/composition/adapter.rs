@@ -315,7 +315,7 @@ pub(super) async fn production_adapter(
             .await
             .map_err(|_| "durable home Kubernetes authority is unavailable")?;
         let authority = connection.cluster_url.to_string();
-        let client = kube::Client::try_from(connection)
+        let client = layer3_adapter::kube_requests::client(connection)
             .map_err(|_| "durable home Kubernetes authority is unavailable")?;
         let verified = Arc::new(OnceLock::new());
         let build_homes = |client| {

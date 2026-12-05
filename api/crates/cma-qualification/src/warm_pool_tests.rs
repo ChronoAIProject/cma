@@ -8,6 +8,7 @@ const NONE: WarmPoolHolder<'static> = WarmPoolHolder {
     op_id: None,
     op_fence: None,
     claim_name: None,
+    claim_uid: None,
     sandbox_id: None,
     pool_id: None,
 };
@@ -15,11 +16,15 @@ const CLAIM: WarmPoolHolder<'static> = WarmPoolHolder {
     op_id: Some("op-3"),
     op_fence: Some(3),
     claim_name: Some("claim-name"),
+    claim_uid: Some("claim-uid"),
     sandbox_id: Some("sbx_1"),
     pool_id: Some("pool-a"),
 };
 
-fn hold(registry: &WarmPoolRegistry, selector: &'static str) -> tokio::task::JoinHandle<()> {
+fn hold(
+    registry: &WarmPoolRegistry,
+    selector: &'static str,
+) -> tokio::task::JoinHandle<Option<u64>> {
     let registry = registry.clone();
     tokio::spawn(async move {
         registry
@@ -92,8 +97,10 @@ async fn the_default_or_explicit_hold_ends_the_wait_and_a_dropped_arm_resumes_at
     let started = Instant::now();
     let default = registry.arm(FP5, "pool-a", WINDOW, None).unwrap();
     let work = hold(&registry, "pool-a");
-    assert!(default.reached(started + WINDOW).await.is_some());
-    work.await.unwrap();
+    let arrival = default.reached(started + WINDOW).await.unwrap();
+    assert_eq!(arrival.hold_id, default.id());
+    // The holder names the arm that held it.
+    assert_eq!(work.await.unwrap(), Some(default.id()));
     assert_eq!(Instant::now(), started + DEFAULT_HOLD);
 
     // PE decision D3: an explicit hold of up to 180 s outlasts the default.
@@ -207,6 +214,7 @@ async fn a_held_operation_replays_on_request_and_its_aliases_match_its_later_bou
     for arrival in [&at_fp1, &at_fp3] {
         assert_eq!(arrival.op_fence, Some(3));
         assert_eq!(arrival.claim_name.as_deref(), Some("claim-name"));
+        assert_eq!(arrival.claim_uid.as_deref(), Some("claim-uid"));
         assert_eq!(arrival.sandbox_id.as_deref(), Some("sbx_1"));
         assert_eq!(arrival.pool_id.as_deref(), Some("pool-a"));
     }

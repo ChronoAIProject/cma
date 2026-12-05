@@ -410,9 +410,24 @@ async fn k1_rollback_after_adoption_keeps_settled_custody_without_readmitting_th
     assert!(replay.replayed);
     assert_eq!(replay.claim_key, receipt.claim_key);
     assert_eq!(replay.debt_key, receipt.debt_key);
+    // The replayed receipt names the original operation, Claim and pool.
+    assert_eq!(replay.op_id, receipt.op_id);
+    assert_eq!(replay.op_fence, receipt.op_fence);
+    assert_eq!(replay.claim_name, receipt.claim_name);
+    assert_eq!(replay.pool_id, receipt.pool_id);
     assert_eq!(adopt(&store, &ctx, &receipt).await.unwrap(), None);
     assert_eq!(active_claims(&store).await, 0);
     assert_eq!(leases(&db).await, 0);
+    // The original adoption remains the recorded settlement of that claim.
+    assert_eq!(
+        debt(&db, &receipt)
+            .await
+            .get_document("settlement")
+            .unwrap()
+            .get_str("evidence_id")
+            .unwrap(),
+        POOL_CLAIM_ADOPTED_EVIDENCE
+    );
 
     // K1's journaled rollback fences the Create. The abort path cannot reopen
     // the settled guard, and the origin admits and adopts nothing new.

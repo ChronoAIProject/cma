@@ -1,18 +1,17 @@
 //! Post-commit scheduler hints for the current shard owner.
-use super::{authentication::Authentication, peer_client, Relay, WorkKind, PROOF};
+use super::{authentication::Authentication, peer_client, Relay, WorkKind};
 use crate::agent_lifecycle::LifecycleDrain;
 use crate::agent_manager::shard_router::DispatchRouting;
 use axum::{
-    body::to_bytes,
     extract::{Request, State},
     http::{HeaderMap, Method, StatusCode, Uri},
 };
 use layer2_core::{
-    agent_ownership::{Member, MembershipUpdate, OwnershipToken, PROTOCOL_VERSION},
+    agent_ownership::{Member, OwnershipToken},
     operation_keys::pool_shard_id,
     sandbox_shard_id,
     warm_pool::WarmPoolLane,
-    AgentId, SandboxId, SHARD_BUCKET_COUNT,
+    AgentId, SandboxId,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,8 +20,16 @@ use std::{
 };
 use tokio::{
     sync::{Notify, Semaphore},
-    time::{timeout, Instant},
+    time::Instant,
 };
+
+mod inbound;
+mod prepared_relay;
+mod prepared_wake;
+#[cfg(test)]
+pub(super) use prepared_relay::MAX_RELAY_ATTEMPTS;
+pub(super) use prepared_relay::{serve_prepared, PREPARED_PATH};
+pub(crate) use prepared_wake::PreparedPickup;
 
 pub(super) const PATH: &str = "/internal/relay/v1/poke";
 const PURPOSE: &str = "relay-poke-v1";
@@ -52,6 +59,7 @@ pub(crate) struct WakeAfterCommit {
     local: String,
     lanes: [Arc<Notify>; 6],
     peer: Option<Arc<Peer>>,
+    prepared: Arc<prepared_wake::PreparedHandoff>,
 }
 
 #[cfg(test)]
@@ -109,6 +117,31 @@ pub(super) struct Hint {
     pub(super) shard_id: u16,
 }
 
+/// Where a committed wake goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Routed {
+    NoCurrentView,
+    NoOwner,
+    /// This member owns the bucket.
+    Local,
+    /// The named peer owns the bucket.
+    Peer(String),
+    /// Another member owns the bucket and no peer transport is installed.
+    Unrouted,
+}
+
+impl Routed {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::NoCurrentView => "no_current_view",
+            Self::NoOwner => "no_owner",
+            Self::Local => "local",
+            Self::Peer(_) => "peer",
+            Self::Unrouted => "unrouted",
+        }
+    }
+}
+
 impl WakeAfterCommit {
     pub(crate) fn with_lanes(
         routing: DispatchRouting,
@@ -120,6 +153,7 @@ impl WakeAfterCommit {
             local,
             lanes,
             peer: None,
+            prepared: Arc::default(),
         }
     }
 
@@ -137,10 +171,6 @@ impl WakeAfterCommit {
 
     pub(crate) fn lane_committed(&self, lane: WarmPoolLane) {
         self.committed_bucket(lane.shard_id(), WorkKind::WarmPool);
-    }
-
-    pub(crate) fn prepared_consumed(&self, lane: WarmPoolLane) {
-        self.committed_bucket(lane.shard_id(), WorkKind::PreparedBuffer);
     }
 
     pub(crate) fn outbox_committed(&self, sandbox_id: &str) {
@@ -165,19 +195,43 @@ impl WakeAfterCommit {
     }
 
     pub(crate) fn committed_bucket(&self, bucket: u16, kind: WorkKind) {
+        self.route(bucket, kind, || {});
+    }
+
+    /// Wake `kind` on the owner of `bucket`. When this member owns it,
+    /// `local` runs before the lane is notified.
+    fn route(&self, bucket: u16, kind: WorkKind, local: impl FnOnce()) {
+        match self.resolve(bucket) {
+            Routed::Local => {
+                local();
+                self.lanes[kind as usize].notify_one();
+                record("local");
+            }
+            Routed::Peer(target) => {
+                if let Some(peer) = &self.peer {
+                    peer.enqueue(self.clone(), target, bucket);
+                }
+            }
+            Routed::NoCurrentView => record("no_current_view"),
+            Routed::NoOwner => record("no_owner"),
+            Routed::Unrouted => {}
+        }
+    }
+
+    /// The current owner of `bucket`, as this member's routing names it.
+    fn resolve(&self, bucket: u16) -> Routed {
         let Some(view) = self.routing.snapshot(Instant::now()) else {
-            record("no_current_view");
-            return;
+            return Routed::NoCurrentView;
         };
         let Some(owner) = view.owner_of(bucket) else {
-            record("no_owner");
-            return;
+            return Routed::NoOwner;
         };
         if owner.instance_id == self.local {
-            self.lanes[kind as usize].notify_one();
-            record("local");
-        } else if let Some(peer) = &self.peer {
-            peer.enqueue(self.clone(), owner.instance_id.clone(), bucket);
+            Routed::Local
+        } else if self.peer.is_some() {
+            Routed::Peer(owner.instance_id.clone())
+        } else {
+            Routed::Unrouted
         }
     }
 
@@ -337,89 +391,18 @@ impl Peer {
 }
 
 pub(super) async fn serve(State(relay): State<Arc<Relay>>, request: Request) -> StatusCode {
-    let Some(wake) = relay.poke_wake.get() else {
-        return StatusCode::SERVICE_UNAVAILABLE;
+    let inbound = match inbound::admit(&relay, request, PATH, MAX_BODY).await {
+        Ok(inbound) => inbound,
+        Err(status) => return status,
     };
-    let Some(peer) = &wake.peer else {
-        return StatusCode::SERVICE_UNAVAILABLE;
-    };
-    if !relay.coordinator.is_ready() || peer.inbound.is_closed() {
-        return StatusCode::SERVICE_UNAVAILABLE;
-    }
-
-    let Ok(_permit) = peer.inbound.try_acquire() else {
-        record("receiver_full");
-        return StatusCode::TOO_MANY_REQUESTS;
-    };
-    let (parts, body) = request.into_parts();
-    if parts
-        .uri
-        .path_and_query()
-        .is_none_or(|uri| uri.as_str() != PATH)
-        || parts.headers.get_all(PROOF).iter().count() != 1
-    {
-        return StatusCode::FORBIDDEN;
-    }
-    let Some(proof) = parts
-        .headers
-        .get(PROOF)
-        .and_then(|value| value.to_str().ok())
-    else {
-        return StatusCode::FORBIDDEN;
-    };
-    let Ok(Ok(body)) = timeout(NETWORK_BUDGET, to_bytes(body, MAX_BODY)).await else {
-        return StatusCode::PAYLOAD_TOO_LARGE;
-    };
-    let Ok(proof) =
-        peer.authentication
-            .verify(proof, &parts.method, &parts.uri, &parts.headers, &body)
-    else {
-        return StatusCode::FORBIDDEN;
-    };
-    let Ok(Hint { shard_id }) = serde_json::from_slice(&body) else {
+    let Ok(Hint { shard_id }) = serde_json::from_slice(&inbound.body) else {
         return StatusCode::BAD_REQUEST;
     };
-    if shard_id >= SHARD_BUCKET_COUNT {
-        return StatusCode::BAD_REQUEST;
-    }
-
-    let now = Instant::now();
-    let membership = relay.coordinator.subscribe_membership();
-    let sender_is_live = match &*membership.borrow() {
-        MembershipUpdate::Confirmed(view) if now < view.valid_until => {
-            let elapsed = i64::try_from(
-                now.saturating_duration_since(view.sample_started_at)
-                    .as_millis(),
-            )
-            .unwrap_or(i64::MAX);
-            let membership_now = view.membership.now_ms.saturating_add(elapsed);
-            view.membership.members.iter().any(|member| {
-                member.instance_id == proof.sender
-                    && member.instance_id != wake.local
-                    && !member.draining
-                    && member.protocol == PROTOCOL_VERSION
-                    && member.is_live(membership_now)
-            })
-        }
-        _ => false,
-    };
-    if !sender_is_live {
-        return StatusCode::FORBIDDEN;
-    }
-    let Some(view) = wake.routing.snapshot(now) else {
-        return StatusCode::SERVICE_UNAVAILABLE;
-    };
-    let Some(owner) = view
-        .owner_of(shard_id)
-        .filter(|owner| owner.instance_id == wake.local)
-    else {
-        return StatusCode::CONFLICT;
-    };
-    if proof.owner != recipient(owner) {
-        return StatusCode::FORBIDDEN;
+    if let Err(status) = inbound.owns(&relay, shard_id) {
+        return status;
     }
     for kind in WorkKind::ALL {
-        wake.lanes[kind as usize].notify_one();
+        inbound.wake.lanes[kind as usize].notify_one();
     }
     record("accepted");
     StatusCode::NO_CONTENT

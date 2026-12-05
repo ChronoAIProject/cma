@@ -364,9 +364,13 @@ impl MongoWarmPoolV2Store {
             req.now_ms,
         )
         .ok_or(WarmPoolV2StoreError::Invalid("admin_resize_lease"))?;
+        // The successor's fence supersedes the predecessor's reconcile, so its
+        // failure no longer describes this target; only a failure recorded
+        // under the new fence makes the pool unavailable again.
         let mut extra_set = doc! {
             "target_replicas": i64::from(target_replicas),
             "operator_replicas": i64::from(target_replicas),
+            "last_error": Bson::Null,
             "updated_at_ms": req.now_ms,
         };
         if let Some(pending) = pending {

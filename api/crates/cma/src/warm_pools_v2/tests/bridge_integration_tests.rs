@@ -16,6 +16,7 @@ use layer2_core::{
 use layer3_adapter::{
     agent_sandbox::{
         MockNativePoolControlV2, NativePoolConfiguration, NativePoolPodPolicy, NativePoolSpec,
+        PoolReconcileTrace,
     },
     AdapterError, HomeVolumeRequest,
 };
@@ -29,10 +30,11 @@ use super::fakes::{image, isolation, spec, FakeWake, MEMBER};
 use super::NOW;
 use crate::{
     agent_manager::{
-        relay::{WakeAfterCommit, WorkKind},
+        relay::{PreparedPickup, WakeAfterCommit, WorkKind},
         shard_router::DispatchRouting,
     },
     outbox::pool_claim_cleanup::{NativePoolCleanupBridge, PoolClaimCleanupPort},
+    store::native_prepared::{PreparedCommit, PreparedConsumption, PreparedConsumptionSink},
     store::warm_pools_v2::{
         adapter_contract::{
             AbortedClaimAbsence, NativePoolControlV2Port, V2ClaimFence, V2ClaimRequest,
@@ -137,14 +139,17 @@ async fn layer3_pool_control_bridge_reconciles_defends_aba_fence_and_retires_in_
     assert_eq!(control.observe(&pool_id).unwrap().op_fence, Some(2));
 
     let stale = control
-        .reconcile(&PoolReconcile {
-            pool_id: pool_id.clone(),
-            configuration: cfg.clone(),
-            target_replicas: 2,
-            op_id: "stale-op".into(),
-            op_fence: 1,
-            release_seq: 1,
-        })
+        .reconcile(
+            &PoolReconcile {
+                pool_id: pool_id.clone(),
+                configuration: cfg.clone(),
+                target_replicas: 2,
+                op_id: "stale-op".into(),
+                op_fence: 1,
+                release_seq: 1,
+            },
+            &mut PoolReconcileTrace::default(),
+        )
         .await;
     assert_eq!(stale, Err(PoolControlError::Superseded));
 
@@ -209,14 +214,17 @@ async fn layer3_warm_pool_bridge_normalizes_claim_name_and_enforces_claim_key_on
     let pool_spec = real_spec(WarmPoolLane::Agent, 2);
     let cfg = real_config("cma-test", "cma-test", pool_spec.clone());
     let binding = wp3_control
-        .reconcile(&PoolReconcile {
-            pool_id: cfg.config_sha256.clone(),
-            configuration: cfg.clone(),
-            target_replicas: 2,
-            op_id: "op-init".into(),
-            op_fence: 1,
-            release_seq: 1,
-        })
+        .reconcile(
+            &PoolReconcile {
+                pool_id: cfg.config_sha256.clone(),
+                configuration: cfg.clone(),
+                target_replicas: 2,
+                op_id: "op-init".into(),
+                op_fence: 1,
+                release_seq: 1,
+            },
+            &mut PoolReconcileTrace::default(),
+        )
         .await
         .unwrap();
 
@@ -330,6 +338,46 @@ fn wake_after_commit_implements_pool_wake_for_warm_pool_and_prepared_buffer_lane
     PoolWake::lane_committed(&wake, WarmPoolLane::Machine);
     assert!(warm_pool.notified().now_or_never().is_some());
 
-    PoolWake::prepared_consumed(&wake, WarmPoolLane::Agent);
+    let agent = [WarmPoolLane::Agent.shard_id()];
+    let machine = [WarmPoolLane::Machine.shard_id()];
+    PoolWake::prepared_cutover(&wake, WarmPoolLane::Agent);
     assert!(prepared.notified().now_or_never().is_some());
+    assert!(wake.prepared_pickup(&agent).cutover);
+    assert_eq!(wake.prepared_pickup(&agent), PreparedPickup::default());
+
+    // Two committed consumptions coalesce into one wake and keep both receipts.
+    let consumption = |id: &str| PreparedConsumption {
+        operation_id: format!("op-{id}"),
+        reservation_id: id.into(),
+        sandbox_id: id.into(),
+        lane: WarmPoolLane::Agent,
+        commit: PreparedCommit::Confirmed,
+    };
+    PreparedConsumptionSink::committed(&wake, consumption("sb-1"));
+    PreparedConsumptionSink::committed(&wake, consumption("sb-2"));
+    assert!(prepared.notified().now_or_never().is_some());
+    assert!(prepared.notified().now_or_never().is_none());
+    // A pass that does not own the Agent lane is credited nothing and wakes nothing.
+    assert!(wake.prepared_pickup(&machine).consumptions.is_empty());
+    assert!(prepared.notified().now_or_never().is_none());
+    let pickup = wake.prepared_pickup(&agent);
+    assert!(!pickup.cutover);
+    let handed: Vec<_> = pickup
+        .consumptions
+        .iter()
+        .map(|receipt| receipt.consumption.clone())
+        .collect();
+    assert_eq!(handed, vec![consumption("sb-1"), consumption("sb-2")]);
+    assert_ne!(
+        pickup.consumptions[0].wake_id,
+        pickup.consumptions[1].wake_id
+    );
+    // Both receipts carry this process's commit clock: a same-process pickup.
+    let identity = crate::telemetry::evidence::process();
+    for receipt in &pickup.consumptions {
+        assert_eq!(receipt.origin.incarnation, identity.incarnation);
+        assert!(receipt.origin.committed_mono_ns.is_some());
+        assert_eq!(receipt.origin.relayed_by, None);
+    }
+    assert!(wake.prepared_pickup(&agent).consumptions.is_empty());
 }

@@ -4,12 +4,14 @@ use std::sync::Arc;
 use layer2_core::warm_pool::{
     PoolOpKind, WarmPoolLane, WarmPoolMode, WarmPoolStatus, DEFAULT_COLD_IDLE_TTL_MS,
 };
+use layer3_adapter::agent_sandbox::{PoolReconcileTrace, PoolWriteDecision};
 
 use super::super::cold::ColdPools;
 use super::super::ports::{
     PoolControl, PoolControlError, PoolReconcile, PoolStore, PoolTransition,
 };
 use super::super::reconciler::{PoolStep, PoolTargetReconciler};
+use super::fake_store::StoreState;
 use super::fakes::{image, spec, target, FakePlanner, Harness, Wake, MEMBER};
 use super::{lane_buckets, NOW};
 
@@ -272,18 +274,32 @@ async fn a_stale_fence_cannot_overwrite_a_newer_resize() {
     );
 
     // A resumes: the provider refuses its fence and storage refuses its record.
+    let mut trace = PoolReconcileTrace::default();
     let late = harness
         .control
-        .reconcile(&PoolReconcile {
-            pool_id: pool_id.clone(),
-            configuration: stalled.configuration.clone(),
-            target_replicas: 2,
-            op_id: stale.op_id.clone(),
-            op_fence: stale.op_fence,
-            release_seq: stalled.target.release_seq,
-        })
+        .reconcile(
+            &PoolReconcile {
+                pool_id: pool_id.clone(),
+                configuration: stalled.configuration.clone(),
+                target_replicas: 2,
+                op_id: stale.op_id.clone(),
+                op_fence: stale.op_fence,
+                release_seq: stalled.target.release_seq,
+            },
+            &mut trace,
+        )
         .await;
     assert_eq!(late, Err(PoolControlError::Superseded));
+    // The refusal names both fences and attempted no provider write.
+    assert!(trace.writes_attempted.is_empty());
+    assert_eq!(
+        trace.pool,
+        Some(PoolWriteDecision::RefusedStaleFence {
+            pool_uid: None,
+            held_fence: stale.op_fence,
+            observed_fence: stale.op_fence + 1,
+        })
+    );
     let recorded = harness
         .store
         .record_reconcile(&pool_id, &stale, None, None, later)
@@ -518,4 +534,83 @@ async fn creation_and_non_zero_resizes_are_never_held_by_in_flight_claims() {
         PoolStep::Converged
     );
     assert_eq!(harness.control.state().pools[&pool_id].desired, 1);
+}
+
+/// Item 17 (8.3-4): retirement commits and removes the provider objects while
+/// a leased resize waits before its provider call. The resumed attempt reads
+/// the tombstone first: Superseded, no provider call and no durable write,
+/// although its request is otherwise valid and the objects are absent.
+#[tokio::test]
+async fn a_reconcile_resumed_after_retirement_reaches_no_provider() {
+    let harness = Harness::new();
+    let record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::OperatorCustom,
+        WarmPoolStatus::Active,
+        41,
+        10,
+    );
+    let pool_id = record.target.pool_id.clone();
+    harness.store.insert(record.clone());
+    let tombstone = Arc::new(std::sync::Mutex::new(None));
+    let (retired, retiring) = (tombstone.clone(), pool_id.clone());
+    harness.store.state().after_take = Some(Box::new(move |state: &mut StoreState| {
+        let record = state.targets.get_mut(&retiring).unwrap();
+        let held = record.target.op_lease.take().unwrap();
+        record.target.status = WarmPoolStatus::Retired;
+        record.last_op_fence = held.op_fence + 2;
+        record.revision += 1;
+        *retired.lock().unwrap() = Some(record.clone());
+    }));
+
+    let step = harness
+        .reconciler()
+        .reconcile(&record, &[], MEMBER, NOW)
+        .await
+        .unwrap();
+    assert_eq!(step, PoolStep::Superseded);
+    let tombstone = tombstone.lock().unwrap().clone().unwrap();
+    assert_eq!(harness.store.target(&pool_id), tombstone);
+    assert_eq!(harness.store.state().record_reconciles, 0);
+    let provider = harness.control.state();
+    assert_eq!(provider.reconciles, 0);
+    assert!(!provider.pools.contains_key(&pool_id));
+    assert!(!provider.templates.contains(&pool_id));
+}
+
+/// The distinct control: the durable lease still holds, but the provider's
+/// existing pool carries a greater fence. The provider is called and refuses
+/// before any write, and the store is not written.
+#[tokio::test]
+async fn an_existing_pool_with_a_greater_fence_refuses_at_the_provider() {
+    let harness = Harness::new();
+    let record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::OperatorCustom,
+        WarmPoolStatus::Active,
+        43,
+        10,
+    );
+    let pool_id = record.target.pool_id.clone();
+    harness.store.insert(record.clone());
+    harness.control.provide(&pool_id, 1, 1);
+    harness
+        .control
+        .state()
+        .pools
+        .get_mut(&pool_id)
+        .unwrap()
+        .op_fence = 99;
+
+    let step = harness
+        .reconciler()
+        .reconcile(&record, &[], MEMBER, NOW)
+        .await
+        .unwrap();
+    assert_eq!(step, PoolStep::Superseded);
+    assert_eq!(harness.store.state().record_reconciles, 0);
+    let provider = harness.control.state();
+    assert_eq!(provider.reconciles, 1);
+    assert_eq!(provider.pools[&pool_id].desired, 1);
+    assert_eq!(provider.pools[&pool_id].op_fence, 99);
 }

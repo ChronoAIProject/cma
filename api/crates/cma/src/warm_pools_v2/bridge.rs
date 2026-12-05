@@ -10,7 +10,7 @@ use layer2_core::warm_pool::WarmPoolLane;
 use layer3_adapter::agent_sandbox::{
     isolation_profile_sha256, unrestricted_isolation_profile_sha256, AgentSandboxPools,
     NativePoolBinding, NativePoolControlV2, NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec,
-    PoolRemovalStatus,
+    PoolReconcileTrace, PoolRemovalStatus,
 };
 use layer3_adapter::AdapterError;
 use tokio::sync::Notify;
@@ -60,6 +60,7 @@ impl PoolControl for Layer3PoolControlBridge {
     async fn reconcile(
         &self,
         request: &PoolReconcile,
+        trace: &mut PoolReconcileTrace,
     ) -> Result<NativePoolBinding, PoolControlError> {
         let spec = PoolReconcileSpec {
             config_sha256: request.pool_id.clone(),
@@ -72,7 +73,7 @@ impl PoolControl for Layer3PoolControlBridge {
                 release_seq: request.release_seq,
             },
         };
-        match self.inner.reconcile_pool_target_v2(&spec).await {
+        match self.inner.reconcile_pool_target_v2(&spec, trace).await {
             Ok(status) => Ok(status.binding),
             Err(AdapterError::NativePoolTargetSuperseded) => Err(PoolControlError::Superseded),
             Err(error) => Err(PoolControlError::Unavailable(error.to_string())),
@@ -126,7 +127,7 @@ impl PoolWake for WakeAfterCommit {
         WakeAfterCommit::lane_committed(self, lane);
     }
 
-    fn prepared_consumed(&self, lane: WarmPoolLane) {
-        WakeAfterCommit::prepared_consumed(self, lane);
+    fn prepared_cutover(&self, lane: WarmPoolLane) {
+        WakeAfterCommit::prepared_cutover(self, lane);
     }
 }

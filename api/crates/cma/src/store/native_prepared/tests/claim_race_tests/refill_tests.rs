@@ -1,6 +1,29 @@
 use super::*;
 use crate::store::admission_wake_test_support::CommitGate;
-use futures_util::FutureExt;
+use crate::store::native_prepared::{PreparedCommit, PreparedConsumption, PreparedConsumptionSink};
+use layer2_core::warm_pool::WarmPoolLane;
+
+/// Every consumption the store hands to its PreparedBuffer sink.
+#[derive(Default)]
+struct Handoffs(std::sync::Mutex<Vec<PreparedConsumption>>);
+
+impl PreparedConsumptionSink for Handoffs {
+    fn committed(&self, consumption: PreparedConsumption) {
+        self.0.lock().unwrap().push(consumption);
+    }
+}
+
+impl Handoffs {
+    fn connect(store: &MongoSandboxStore) -> Arc<Self> {
+        let sink = Arc::new(Self::default());
+        assert!(store.prepared_consumptions.connect(sink.clone()));
+        sink
+    }
+
+    fn take(&self) -> Vec<PreparedConsumption> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
@@ -17,7 +40,7 @@ async fn native_prepared_refill_wakes_only_after_consumption_commit() {
         .unwrap();
     let ready = publish_ready(&store).await;
     let request = admission(&store, &plan, "owner", "refill").await;
-    let consumed = store.native_prepared_changed.clone();
+    let consumed = Handoffs::connect(&store);
     gate.arm();
     let writer = store.clone();
     let input = request.clone();
@@ -25,20 +48,25 @@ async fn native_prepared_refill_wakes_only_after_consumption_commit() {
     tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
         .await
         .unwrap();
-    let premature = consumed.notified().now_or_never().is_some();
+    let premature = !consumed.take().is_empty();
     let before_commit = store.get_sandbox(&ready.payload.id).await.unwrap();
     gate.release();
     let result = task.await.unwrap().unwrap();
     assert!(!premature, "uncommitted consumption must not refill");
     assert!(before_commit.is_none());
     assert_eq!(created(result).id, ready.payload.id);
-    assert!(consumed.notified().now_or_never().is_some());
-    assert!(consumed.notified().now_or_never().is_none());
+    let handed = consumed.take();
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert!(!handed[0].operation_id.is_empty());
+    assert_eq!(handed[0].reservation_id, ready.payload.id.as_str());
+    assert_eq!(handed[0].sandbox_id, ready.payload.id.as_str());
+    assert_eq!(handed[0].lane, WarmPoolLane::Agent);
+    assert_eq!(handed[0].commit, PreparedCommit::Confirmed);
     assert!(matches!(
         admit_at(&store, request, NOW).await.unwrap(),
         SandboxAdmissionResult::Existing(_)
     ));
-    assert!(consumed.notified().now_or_never().is_none());
+    assert!(consumed.take().is_empty());
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
         .await
@@ -66,6 +94,7 @@ async fn native_prepared_refill_wakes_only_after_consumption_commit() {
 async fn native_prepared_refill_ignores_misses_replays_and_failed_admission() {
     let (client, name, store) = database().await;
     open_ready_fixture::install_admission_routing(&store);
+    let consumed = Handoffs::connect(&store);
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
     let metrics = recorder.handle();
     let _recording = metrics::set_default_local_recorder(&recorder);
@@ -75,28 +104,16 @@ async fn native_prepared_refill_ignores_misses_replays_and_failed_admission() {
         admit_at(&store, request.clone(), NOW).await.unwrap(),
         SandboxAdmissionResult::Created(_)
     ));
-    assert!(store
-        .native_prepared_changed
-        .notified()
-        .now_or_never()
-        .is_none());
+    assert!(consumed.take().is_empty());
     assert!(matches!(
         admit_at(&store, request, NOW).await.unwrap(),
         SandboxAdmissionResult::Existing(_)
     ));
-    assert!(store
-        .native_prepared_changed
-        .notified()
-        .now_or_never()
-        .is_none());
+    assert!(consumed.take().is_empty());
     let mut denied = admission(&store, &plan, "owner", "denied").await;
     denied.live_limit = 0;
     assert!(admit_at(&store, denied, NOW).await.is_err());
-    assert!(store
-        .native_prepared_changed
-        .notified()
-        .now_or_never()
-        .is_none());
+    assert!(consumed.take().is_empty());
     let rendered = metrics.render();
     let counters = rendered
         .lines()
@@ -144,14 +161,19 @@ async fn native_prepared_hit_metrics_and_refill_cover_plain_and_machine() {
         } else {
             publish_ready(&store).await
         };
+        let consumed = Handoffs::connect(&store);
         let request = admission(&store, &desired, "owner", "metric-hit").await;
         let result = created(admit_at(&store, request, NOW).await.unwrap());
         assert_eq!(result.id, reservation.payload.id);
-        assert!(store
-            .native_prepared_changed
-            .notified()
-            .now_or_never()
-            .is_some());
+        let handed = consumed.take();
+        assert_eq!(handed.len(), 1, "{handed:?}");
+        assert_eq!(handed[0].sandbox_id, reservation.payload.id.as_str());
+        let lane = if machine {
+            WarmPoolLane::Machine
+        } else {
+            WarmPoolLane::Agent
+        };
+        assert_eq!(handed[0].lane, lane);
         client.database(&name).drop().await.unwrap();
     }
     let rendered = metrics.render();

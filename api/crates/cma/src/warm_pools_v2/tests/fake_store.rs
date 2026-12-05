@@ -36,6 +36,11 @@ pub(super) struct StoreState {
     pub(super) reads: usize,
     pub(super) seeds: usize,
     pub(super) seed_delay: Option<Duration>,
+    /// Calls to `record_reconcile`, whatever they decided.
+    pub(super) record_reconciles: usize,
+    /// Runs once, right after the next lease is granted: what other members
+    /// commit while that operation waits before its provider call.
+    pub(super) after_take: Option<Box<dyn FnOnce(&mut StoreState) + Send>>,
     next_op: u64,
 }
 
@@ -98,6 +103,7 @@ pub(super) fn record_for(
         binding: None,
         last_reconciliation_failure: None,
         revision: 1,
+        last_op_fence: 0,
     }
 }
 
@@ -360,9 +366,13 @@ impl PoolStore for FakeStore {
         };
         state.last_leases.insert(pool_id.into(), lease.clone());
         let record = state.targets.get_mut(pool_id).unwrap();
+        record.last_op_fence = record.last_op_fence.max(lease.op_fence);
         record.target.op_lease = Some(lease);
         let record = record.clone();
         state.write();
+        if let Some(meanwhile) = state.after_take.take() {
+            meanwhile(&mut *state);
+        }
         Ok(Some(record))
     }
 
@@ -403,6 +413,7 @@ impl PoolStore for FakeStore {
         _now_ms: i64,
     ) -> Result<bool, WarmPoolV2Error> {
         let mut state = self.state();
+        state.record_reconciles += 1;
         let record = state.targets.get_mut(pool_id).unwrap();
         // Renewal moves only the expiry; the operation and its fence identify the lease.
         let stale = record

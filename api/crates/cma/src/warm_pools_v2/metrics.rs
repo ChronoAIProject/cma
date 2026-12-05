@@ -79,17 +79,126 @@ pub(crate) fn draining_age_seconds(record: &PoolTargetRecord, now_ms: i64) -> f6
     now_ms.saturating_sub(since).max(0) as f64 / 1_000.0
 }
 
+const CANDIDATE_TIMEOUTS: &str = "cma_warm_pool_candidate_timeout_total";
+const CONTROLLER_STEPS: &str = "cma_warm_pool_controller_steps_total";
+const PREPARED_READS: &str = "cma_warm_pool_prepared_buffer_reads_total";
+const PREPARED_BUFFER: &str = "prepared_buffer";
+
+/// Every `LaneStep` label, registered at zero on startup.
+pub(crate) const LANE_RELEASE_STEPS: [&str; 9] = [
+    "current",
+    "unconfigured",
+    "staged",
+    "waiting",
+    "promoted",
+    "aborted",
+    "retargeted",
+    "retiring",
+    "lost",
+];
+
+/// Every `PoolStep` label, registered at zero on startup.
+pub(crate) const POOL_TARGET_STEPS: [&str; 14] = [
+    "steady",
+    "converged",
+    "busy",
+    "superseded",
+    "failed",
+    "activated",
+    "draining",
+    "removing",
+    "retired",
+    "waiting_cooldown",
+    "idle_ttl",
+    "waiting_claims",
+    "waiting_provider",
+    "lost",
+];
+
+/// Why one PreparedBuffer pass ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PreparedPassCause {
+    /// The worker's first pass.
+    Startup,
+    /// The low-frequency safety tick.
+    SafetyTick,
+    /// A committed prepared consumption handed to this member.
+    Consumption,
+    /// The pool reflector observed a change.
+    Reflector,
+    /// A lane release cutover on this member.
+    Cutover,
+    /// A relayed wake that carried no receipt.
+    Relay,
+}
+
+impl PreparedPassCause {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Startup,
+        Self::SafetyTick,
+        Self::Consumption,
+        Self::Reflector,
+        Self::Cutover,
+        Self::Relay,
+    ];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Startup => "startup",
+            Self::SafetyTick => "safety_tick",
+            Self::Consumption => "consumption",
+            Self::Reflector => "reflector",
+            Self::Cutover => "cutover",
+            Self::Relay => "relay",
+        }
+    }
+}
+
+/// Register every monitored controller series at zero before the first
+/// scrape, so a member without owned work still reports a measured zero.
+pub(crate) fn initialize() {
+    for lane in WarmPoolLane::ALL {
+        metrics::counter!(CANDIDATE_TIMEOUTS, "lane" => lane.as_str()).increment(0);
+    }
+    let steps = LANE_RELEASE_STEPS
+        .into_iter()
+        .map(|step| ("lane_release", step))
+        .chain(
+            POOL_TARGET_STEPS
+                .into_iter()
+                .map(|step| ("pool_target", step)),
+        )
+        .chain(
+            PreparedPassCause::ALL
+                .into_iter()
+                .map(|cause| (PREPARED_BUFFER, cause.as_str())),
+        );
+    for (controller, step) in steps {
+        metrics::counter!(CONTROLLER_STEPS, "controller" => controller, "step" => step)
+            .increment(0);
+    }
+    for cause in PreparedPassCause::ALL {
+        metrics::counter!(PREPARED_READS, "cause" => cause.as_str()).increment(0);
+    }
+}
+
+/// Count one candidate that a winning expiry abort withdrew from its lane.
 pub(crate) fn candidate_timeout(lane: WarmPoolLane) {
-    metrics::counter!("cma_warm_pool_candidate_timeout_total", "lane" => lane.as_str())
-        .increment(1);
+    metrics::counter!(CANDIDATE_TIMEOUTS, "lane" => lane.as_str()).increment(1);
 }
 
 /// Count one controller pass outcome without carrying any identity.
 pub(crate) fn controller_step(controller: &'static str, step: &'static str) {
-    metrics::counter!(
-        "cma_warm_pool_controller_steps_total",
-        "controller" => controller,
-        "step" => step
-    )
-    .increment(1);
+    metrics::counter!(CONTROLLER_STEPS, "controller" => controller, "step" => step).increment(1);
+}
+
+/// Count one PreparedBuffer pass at its entry.
+pub(crate) fn prepared_pass(cause: PreparedPassCause) {
+    controller_step(PREPARED_BUFFER, cause.as_str());
+}
+
+/// Count one PreparedBuffer reservation query, attributed to its pass. The
+/// pass's lane-release read is not a reservation read and is not counted.
+pub(crate) fn prepared_read(cause: PreparedPassCause) {
+    metrics::counter!(PREPARED_READS, "cause" => cause.as_str()).increment(1);
 }

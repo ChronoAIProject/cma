@@ -16,12 +16,17 @@ use tokio::time::Instant;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WarmPoolArrival {
     pub point: WarmPoolPoint,
+    /// The arm that held the operation. With the holding process's identity it
+    /// names this one hold, so the operation's own records can cite it.
+    pub hold_id: u64,
     /// The operation id the holder carries, when the boundary knows it.
     pub op_id: Option<String>,
     /// The operation fence the holder carries, when it holds one.
     pub op_fence: Option<u64>,
     /// The provider Claim name the held operation's claim lease records.
     pub claim_name: Option<String>,
+    /// The verified provider Claim's UID, once the Claim exists.
+    pub claim_uid: Option<String>,
     /// The Sandbox the held operation acts for, when it has one.
     pub sandbox_id: Option<String>,
     /// The warm pool the held operation acts on, when it has one.

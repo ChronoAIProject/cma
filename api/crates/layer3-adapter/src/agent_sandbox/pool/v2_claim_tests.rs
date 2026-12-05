@@ -11,7 +11,7 @@ use super::tests::{request, spec};
 use super::{
     model, v2_claim_name, AbortedClaimAbsence, MockNativePoolControlV2, MockWarmPoolFault,
     NativePoolControlV2, NativePoolPodPolicy, NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec,
-    PoolRemovalStatus, V2ClaimFence, V2ClaimRequest,
+    PoolReconcileTrace, PoolRemovalStatus, PoolWriteDecision, V2ClaimFence, V2ClaimRequest,
 };
 use crate::{AdapterError, HomeVolumeMode};
 
@@ -49,61 +49,89 @@ async fn reconcile_v2_rejects_stale_aba_fence_with_zero_patches_and_handles_412_
     // Create pool at fence 6 with 4 replicas.
     let status = fixture
         .client
-        .reconcile_pool_target_v2(&PoolReconcileSpec {
-            config_sha256: config_sha256.clone(),
-            spec: s.clone(),
-            pod_policy: pod_policy.clone(),
-            target_replicas: 4,
-            fence: PoolFenceMetadata {
-                op_id: "op-6".into(),
-                op_fence: 6,
-                release_seq: 2,
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s.clone(),
+                pod_policy: pod_policy.clone(),
+                target_replicas: 4,
+                fence: PoolFenceMetadata {
+                    op_id: "op-6".into(),
+                    op_fence: 6,
+                    release_seq: 2,
+                },
             },
-        })
+            &mut PoolReconcileTrace::default(),
+        )
         .await
         .unwrap();
     assert_eq!(status.desired_replicas, 4);
 
     // Identical replay at fence 6, replicas 4 emits 0 PATCHes!
     let before_replay = fixture.state.lock().unwrap().calls.len();
+    let mut replay_trace = PoolReconcileTrace::default();
     let replayed = fixture
         .client
-        .reconcile_pool_target_v2(&PoolReconcileSpec {
-            config_sha256: config_sha256.clone(),
-            spec: s.clone(),
-            pod_policy: pod_policy.clone(),
-            target_replicas: 4,
-            fence: PoolFenceMetadata {
-                op_id: "op-6".into(),
-                op_fence: 6,
-                release_seq: 2,
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s.clone(),
+                pod_policy: pod_policy.clone(),
+                target_replicas: 4,
+                fence: PoolFenceMetadata {
+                    op_id: "op-6".into(),
+                    op_fence: 6,
+                    release_seq: 2,
+                },
             },
-        })
+            &mut replay_trace,
+        )
         .await
         .unwrap();
     assert_eq!(replayed.desired_replicas, 4);
+    assert!(replay_trace.writes_attempted.is_empty());
+    assert_eq!(
+        replay_trace.pool,
+        Some(PoolWriteDecision::Unchanged {
+            pool_uid: Some(status.binding.uid.clone())
+        })
+    );
     assert!(!fixture.state.lock().unwrap().calls[before_replay..]
         .iter()
         .any(|(c, _)| c.starts_with("PATCH ")));
 
     // Stale ABA packet at fence 5 attempting to overwrite replicas to 2 MUST fail with 0 PATCHes!
     let before_stale = fixture.state.lock().unwrap().calls.len();
+    let mut stale_trace = PoolReconcileTrace::default();
     let err = fixture
         .client
-        .reconcile_pool_target_v2(&PoolReconcileSpec {
-            config_sha256: config_sha256.clone(),
-            spec: s.clone(),
-            pod_policy: pod_policy.clone(),
-            target_replicas: 2,
-            fence: PoolFenceMetadata {
-                op_id: "op-5-stale".into(),
-                op_fence: 5,
-                release_seq: 1,
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s.clone(),
+                pod_policy: pod_policy.clone(),
+                target_replicas: 2,
+                fence: PoolFenceMetadata {
+                    op_id: "op-5-stale".into(),
+                    op_fence: 5,
+                    release_seq: 1,
+                },
             },
-        })
+            &mut stale_trace,
+        )
         .await
         .unwrap_err();
     assert_eq!(err, AdapterError::NativePoolTargetSuperseded);
+    // The refusal names the fences it compared, and no provider write was attempted.
+    assert!(stale_trace.writes_attempted.is_empty());
+    assert_eq!(
+        stale_trace.pool,
+        Some(PoolWriteDecision::RefusedStaleFence {
+            pool_uid: Some(status.binding.uid.clone()),
+            held_fence: 5,
+            observed_fence: 6,
+        })
+    );
     assert!(!fixture.state.lock().unwrap().calls[before_stale..]
         .iter()
         .any(|(c, _)| c.starts_with("PATCH ")));
@@ -116,17 +144,20 @@ async fn reconcile_v2_rejects_stale_aba_fence_with_zero_patches_and_handles_412_
     ));
     let conflict_err = fixture
         .client
-        .reconcile_pool_target_v2(&PoolReconcileSpec {
-            config_sha256,
-            spec: s,
-            pod_policy,
-            target_replicas: 3,
-            fence: PoolFenceMetadata {
-                op_id: "op-7".into(),
-                op_fence: 7,
-                release_seq: 3,
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256,
+                spec: s,
+                pod_policy,
+                target_replicas: 3,
+                fence: PoolFenceMetadata {
+                    op_id: "op-7".into(),
+                    op_fence: 7,
+                    release_seq: 3,
+                },
             },
-        })
+            &mut PoolReconcileTrace::default(),
+        )
         .await
         .unwrap_err();
     assert!(matches!(conflict_err, AdapterError::Unavailable(_)));
@@ -140,17 +171,20 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
     let config_sha256 = model::digest(&fixture.client.config, &s).unwrap();
     let status = fixture
         .client
-        .reconcile_pool_target_v2(&PoolReconcileSpec {
-            config_sha256: config_sha256.clone(),
-            spec: s.clone(),
-            pod_policy,
-            target_replicas: 1,
-            fence: PoolFenceMetadata {
-                op_id: "op-1".into(),
-                op_fence: 1,
-                release_seq: 1,
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s.clone(),
+                pod_policy,
+                target_replicas: 1,
+                fence: PoolFenceMetadata {
+                    op_id: "op-1".into(),
+                    op_fence: 1,
+                    release_seq: 1,
+                },
             },
-        })
+            &mut PoolReconcileTrace::default(),
+        )
         .await
         .unwrap();
 
@@ -264,16 +298,21 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
         ));
     }
     let authority = fixture.client.claim_and_adopt_once(&req).await.unwrap();
-    // FP2 observed the verified Claim before adoption, with its fence.
+    // FP2 observed the verified Claim before adoption, with its fence, and
+    // named the same Claim UID the adoption then returned.
     #[cfg(feature = "qualification-hooks")]
     {
         let created = CLAIMS_CREATED.lock().unwrap();
-        let expected = (
-            claim_key.clone(),
-            req.claim.home.sandbox_id.clone(),
-            "op-claim-2".to_owned(),
-            2,
-        );
+        let expected = RecordedClaim {
+            claim_key: claim_key.clone(),
+            claim_name: claim_name.clone(),
+            claim_uid: authority.origin.claim.uid.clone(),
+            sandbox_id: req.claim.home.sandbox_id.clone(),
+            pool_id: req.claim.pool.config_sha256.clone(),
+            op_id: "op-claim-2".to_owned(),
+            op_fence: 2,
+        };
+        assert!(!expected.claim_uid.is_empty());
         assert!(created.contains(&expected), "{created:?}");
     }
     binder.await.unwrap();
@@ -393,7 +432,10 @@ async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_life
         ready_replicas: 0,
         observed: false,
     });
-    let st = mock.reconcile_pool_target_v2(&req).await.unwrap();
+    let st = mock
+        .reconcile_pool_target_v2(&req, &mut PoolReconcileTrace::default())
+        .await
+        .unwrap();
     assert!(!st.observed);
     assert!(mock.select_cached(&config_sha256).is_none());
 
@@ -403,26 +445,47 @@ async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_life
     // Fault queue: 409, 412, WatchDisconnect, PartialApply, SupersededFence.
     mock.inject_reconcile_fault(MockWarmPoolFault::Http409Conflict);
     assert!(matches!(
-        mock.reconcile_pool_target_v2(&req).await,
+        mock.reconcile_pool_target_v2(&req, &mut PoolReconcileTrace::default())
+            .await,
         Err(AdapterError::Unavailable(_))
     ));
     mock.inject_reconcile_fault(MockWarmPoolFault::Http412PreconditionFailed);
     assert!(matches!(
-        mock.reconcile_pool_target_v2(&req).await,
+        mock.reconcile_pool_target_v2(&req, &mut PoolReconcileTrace::default())
+            .await,
         Err(AdapterError::Unavailable(_))
     ));
     mock.inject_reconcile_fault(MockWarmPoolFault::WatchDisconnect);
-    assert!(mock.reconcile_pool_target_v2(&req).await.is_err());
+    assert!(mock
+        .reconcile_pool_target_v2(&req, &mut PoolReconcileTrace::default())
+        .await
+        .is_err());
     assert_eq!(mock.watch_disconnect_count(), 1);
     mock.inject_reconcile_fault(MockWarmPoolFault::PartialApply);
-    assert!(mock.reconcile_pool_target_v2(&req).await.is_err());
+    assert!(mock
+        .reconcile_pool_target_v2(&req, &mut PoolReconcileTrace::default())
+        .await
+        .is_err());
 
     // Stale fence rejected automatically by mock watermark.
     let mut stale = req.clone();
     stale.fence.op_fence = 1;
+    let mut stale_trace = PoolReconcileTrace::default();
     assert_eq!(
-        mock.reconcile_pool_target_v2(&stale).await.unwrap_err(),
+        mock.reconcile_pool_target_v2(&stale, &mut stale_trace)
+            .await
+            .unwrap_err(),
         AdapterError::NativePoolTargetSuperseded
+    );
+    // The mock reports the refusal it decided, and attempted no write.
+    assert!(stale_trace.writes_attempted.is_empty());
+    assert_eq!(
+        stale_trace.pool,
+        Some(PoolWriteDecision::RefusedStaleFence {
+            pool_uid: Some(binding.uid.clone()),
+            held_fence: 1,
+            observed_fence: 2,
+        })
     );
 
     // Claim + delayed cleanup + 3-step retirement.
@@ -494,9 +557,21 @@ async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_life
     assert_eq!(mock.list_calls(), 0);
 }
 
+/// One FP2 observation, owned so the test can compare it after adoption.
 #[cfg(feature = "qualification-hooks")]
-static CLAIMS_CREATED: std::sync::Mutex<Vec<(String, String, String, u64)>> =
-    std::sync::Mutex::new(Vec::new());
+#[derive(Debug, PartialEq, Eq)]
+struct RecordedClaim {
+    claim_key: String,
+    claim_name: String,
+    claim_uid: String,
+    sandbox_id: String,
+    pool_id: String,
+    op_id: String,
+    op_fence: u64,
+}
+
+#[cfg(feature = "qualification-hooks")]
+static CLAIMS_CREATED: std::sync::Mutex<Vec<RecordedClaim>> = std::sync::Mutex::new(Vec::new());
 
 #[cfg(feature = "qualification-hooks")]
 struct ClaimRecorder;
@@ -504,12 +579,15 @@ struct ClaimRecorder;
 #[cfg(feature = "qualification-hooks")]
 #[async_trait::async_trait]
 impl crate::warm_pool_qualification::ClaimCreatedHook for ClaimRecorder {
-    async fn claim_created(&self, claim_key: &str, sandbox_id: &str, op_id: &str, op_fence: u64) {
-        CLAIMS_CREATED.lock().unwrap().push((
-            claim_key.to_owned(),
-            sandbox_id.to_owned(),
-            op_id.to_owned(),
-            op_fence,
-        ));
+    async fn claim_created(&self, claim: crate::warm_pool_qualification::CreatedClaim<'_>) {
+        CLAIMS_CREATED.lock().unwrap().push(RecordedClaim {
+            claim_key: claim.claim_key.to_owned(),
+            claim_name: claim.claim_name.to_owned(),
+            claim_uid: claim.claim_uid.to_owned(),
+            sandbox_id: claim.sandbox_id.to_owned(),
+            pool_id: claim.pool_id.to_owned(),
+            op_id: claim.op_id.to_owned(),
+            op_fence: claim.op_fence,
+        });
     }
 }

@@ -3,6 +3,7 @@
 pub(crate) mod agent_output;
 pub(crate) mod browser;
 pub(crate) mod command_reconcile;
+pub(crate) mod evidence;
 pub(crate) mod http;
 mod process_memory;
 pub(crate) mod request;
@@ -49,6 +50,12 @@ pub(crate) fn install() -> Result<PrometheusHandle, String> {
     worker::initialize();
     command_reconcile::initialize();
     runtime::initialize();
+    evidence::initialize();
+    // Monitored Warm Pool v2 and Kubernetes client series report a measured
+    // zero from the first scrape, before any owned work or request.
+    crate::warm_pools_v2::metrics::initialize();
+    layer3_adapter::agent_sandbox::initialize_metrics();
+    layer3_adapter::kube_requests::initialize();
     metrics::describe_histogram!(
         "cma_agent_ownership_renewal_headroom_seconds",
         "Seconds left on the previous Agent ownership lease when an individual renewal returns or times out"

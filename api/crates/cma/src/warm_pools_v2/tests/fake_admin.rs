@@ -45,6 +45,8 @@ pub(super) fn admit(
         Some(mut record) => {
             record.target.target_replicas = write.target_replicas;
             record.target.op_lease = Some(lease);
+            // As the store's resize CAS: the predecessor's failure is superseded.
+            record.last_reconciliation_failure = None;
             record.revision += 1;
             record
         }

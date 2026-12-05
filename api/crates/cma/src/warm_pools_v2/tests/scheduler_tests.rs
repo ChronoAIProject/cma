@@ -7,6 +7,7 @@ use layer2_core::warm_pool::{
     pool_shard_id, PoolOpKind, WarmPoolLane, WarmPoolMode, WarmPoolStatus,
     DEFAULT_COLD_IDLE_TTL_MS, SHARD_BUCKET_COUNT,
 };
+use layer3_adapter::agent_sandbox::PoolReconcileTrace;
 use tokio::time::Instant;
 
 use super::super::ports::{OwnedShards, PoolControl, PoolControlError, PoolReconcile, PoolStore};
@@ -112,14 +113,17 @@ async fn a_surviving_member_takes_over_a_lost_members_pool_after_its_lease_expir
     let record = harness.store.target(&pool_id);
     let late = harness
         .control
-        .reconcile(&PoolReconcile {
-            pool_id: pool_id.clone(),
-            configuration: record.configuration,
-            target_replicas: 0,
-            op_id: lost.op_id,
-            op_fence: lost.op_fence,
-            release_seq: record.target.release_seq,
-        })
+        .reconcile(
+            &PoolReconcile {
+                pool_id: pool_id.clone(),
+                configuration: record.configuration,
+                target_replicas: 0,
+                op_id: lost.op_id,
+                op_fence: lost.op_fence,
+                release_seq: record.target.release_seq,
+            },
+            &mut PoolReconcileTrace::default(),
+        )
         .await;
     assert_eq!(late, Err(PoolControlError::Superseded));
     assert_eq!(harness.control.state().pools[&pool_id].desired, 1);

@@ -103,8 +103,7 @@ impl ReflectorCounters {
             WatchKind::NetworkPolicy => &self.netpol_restarts,
         };
         counter.fetch_add(1, Ordering::Relaxed);
-        metrics::counter!("cma_warm_pool_watch_restarts_total", "kind" => kind.metric_label())
-            .increment(1);
+        metrics::counter!(WATCH_RESTARTS, "kind" => kind.metric_label()).increment(1);
     }
 
     fn touch_sync(&self) {
@@ -116,6 +115,16 @@ impl ReflectorCounters {
     }
 }
 
+const WATCH_RESTARTS: &str = "cma_warm_pool_watch_restarts_total";
+
+/// Register every kind's restart series at zero. The initial listing and
+/// first synchronization are not restarts; only a failed watch counts.
+pub(super) fn initialize_restart_metrics() {
+    for kind in WatchKind::ALL {
+        metrics::counter!(WATCH_RESTARTS, "kind" => kind.metric_label()).increment(0);
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum WatchKind {
     WarmPool,
@@ -124,6 +133,8 @@ pub(super) enum WatchKind {
 }
 
 impl WatchKind {
+    const ALL: [Self; 3] = [Self::WarmPool, Self::Template, Self::NetworkPolicy];
+
     pub(super) fn metric_label(self) -> &'static str {
         match self {
             Self::WarmPool => "sandboxwarmpool",

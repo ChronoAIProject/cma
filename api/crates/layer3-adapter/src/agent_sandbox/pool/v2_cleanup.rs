@@ -4,8 +4,31 @@ use kube::ResourceExt;
 
 use super::v2_claim::AbortedClaimAbsence;
 use super::{api_error, model, rejected, unavailable, AgentSandboxPools, Result, OWNER_LABEL};
+use crate::AdapterError;
 
 impl AgentSandboxPools {
+    /// Refuse to retire an object this deployment does not own, or one whose
+    /// UID differs from the recorded binding.
+    pub(super) fn verify_retirement_ownership(
+        &self,
+        obj: &DynamicObject,
+        expected_uid: Option<&str>,
+    ) -> Result<()> {
+        if obj.namespace().as_deref() != Some(&self.config.namespace)
+            || obj.labels().get(OWNER_LABEL) != Some(&self.config.deployment)
+        {
+            return Err(rejected(
+                "warm pool retirement refused: object not owned by this deployment",
+            ));
+        }
+        if let Some(uid) = expected_uid {
+            if obj.uid().as_deref() != Some(uid) {
+                return Err(AdapterError::NativePoolBindingUidMismatch);
+            }
+        }
+        Ok(())
+    }
+
     /// Physical quiescence proof for aborted/failed Warm Pool v2 claims (0 LISTs — Guardrail 3).
     ///
     /// Issues `Foreground` DELETE with UID+RV preconditions and returns `ConfirmedAbsent` ONLY

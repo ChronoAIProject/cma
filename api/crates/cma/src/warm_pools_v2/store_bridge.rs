@@ -12,6 +12,7 @@ use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolSpec};
 use layer3_adapter::{HomeVolumePolicy, SandboxCapacity};
 
 use super::admin_service::{CONFIGURE_ROUTE, RECONCILE_ROUTE, RESIZE_ROUTE};
+use super::commit_events;
 use super::metrics::timed_txn;
 use super::ports::{
     AdminAdmission, AdminPoolWrite, CandidateStage, ColdTargetRequest, LanePromotion, PoolPlanner,
@@ -76,6 +77,7 @@ impl WarmPoolV2StoreBridge {
             binding: doc.binding,
             last_reconciliation_failure: doc.last_error,
             revision: doc.revision,
+            last_op_fence: doc.last_op_fence,
         })
     }
 }
@@ -181,16 +183,10 @@ impl PoolStore for WarmPoolV2StoreBridge {
         };
         match timed_txn("promote", self.store.tx_promote_lane_candidate(&input)).await {
             Ok(outcome) => {
+                commit_events::promotion_committed(&outcome);
                 let superseded_pool_id = outcome
                     .superseded_pool_id
                     .filter(|old| old != candidate_pool_id);
-                tracing::debug!(
-                    lane = %outcome.lane.release.lane,
-                    promoted = %outcome.promoted_pool_id,
-                    release_seq = outcome.lane.release.release_seq,
-                    superseded = ?superseded_pool_id,
-                    "warm pool v2 lane candidate promoted"
-                );
                 Ok(LanePromotion::Promoted { superseded_pool_id })
             }
             Err(

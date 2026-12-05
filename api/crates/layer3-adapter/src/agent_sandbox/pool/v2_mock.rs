@@ -11,6 +11,7 @@ use tokio::sync::Notify;
 use super::reflector_cache::{CachedPoolView, PoolReflectorCache};
 use super::v2_claim::{AbortedClaimAbsence, DetachedHomeAuthority, V2ClaimRequest};
 use super::v2_control::{NativePoolControlV2, PoolReconcileSpec, PoolRemovalStatus};
+use super::v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 use super::{
     home_origin, model, rejected, static_netpol, unavailable, NativePoolBinding, NativePoolClaim,
     NativePoolHomeOrigin, NativePoolStatus, Result,
@@ -219,7 +220,11 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
         Some(self.changed.clone())
     }
 
-    async fn reconcile_pool_target_v2(&self, req: &PoolReconcileSpec) -> Result<NativePoolStatus> {
+    async fn reconcile_pool_target_v2(
+        &self,
+        req: &PoolReconcileSpec,
+        trace: &mut PoolReconcileTrace,
+    ) -> Result<NativePoolStatus> {
         if req.target_replicas > 1000 {
             return Err(rejected("native warm pool target exceeds its bound"));
         }
@@ -237,15 +242,13 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
                 return Err(map_mock_fault(&mut state, &self.changed, f.clone()));
             }
         }
-        if let Some(existing) = state.pools.get(&req.config_sha256) {
-            if existing.view.deleting
-                || existing
-                    .view
-                    .op_fence
-                    .is_some_and(|current| current > req.fence.op_fence)
-            {
-                return Err(AdapterError::NativePoolTargetSuperseded);
-            }
+        if let Some(refused) = state.pools.get(&req.config_sha256).and_then(|existing| {
+            let view = &existing.view;
+            let uid = Some(view.status.binding.uid.clone());
+            PoolWriteDecision::refusal(uid, view.deleting, req.fence.op_fence, view.op_fence)
+        }) {
+            trace.pool = Some(refused);
+            return Err(AdapterError::NativePoolTargetSuperseded);
         }
         let isolation_profile_sha256 = req
             .pod_policy
@@ -262,6 +265,7 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
         };
         let rv = state.next_rv();
         let status = if let Some(existing) = state.pools.get_mut(&req.config_sha256) {
+            trace.writes_attempted.push(ProviderWrite::PoolPatch);
             existing.view.status.desired_replicas = req.target_replicas;
             existing.view.status.ready_replicas = ready_replicas;
             existing.view.status.observed = observed;
@@ -269,6 +273,8 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
             existing.view.pool_resource_version = rv;
             existing.view.status.clone()
         } else {
+            let creates = [ProviderWrite::TemplateCreate, ProviderWrite::PoolCreate];
+            trace.writes_attempted.extend(creates);
             let pool_uid = state.next_uid("mock-pool-uid");
             let template_uid = state.next_uid("mock-tmpl-uid");
             let template_rv = state.next_rv();
@@ -302,6 +308,8 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
             );
             status
         };
+        let pool_uid = Some(status.binding.uid.clone());
+        trace.pool = Some(PoolWriteDecision::Written { pool_uid });
         let partial = matches!(fault, Some(MockWarmPoolFault::PartialApply));
         drop(state);
         self.changed.notify_waiters();

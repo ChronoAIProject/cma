@@ -13,7 +13,9 @@ use layer2_core::warm_pool::{
     LaneCandidateRelease, LaneRelease, PoolOpKind, PoolOpLease, WarmPoolLane, WarmPoolMode,
     WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
 };
-use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolConfiguration, NativePoolSpec};
+use layer3_adapter::agent_sandbox::{
+    NativePoolBinding, NativePoolConfiguration, NativePoolSpec, PoolReconcileTrace,
+};
 use tokio::sync::Notify;
 
 /// Failures a Warm Pool v2 controller reports with its operation identity.
@@ -39,6 +41,8 @@ pub(crate) struct PoolTargetRecord {
     pub(crate) last_reconciliation_failure: Option<String>,
     /// Optimistic concurrency revision of the durable record.
     pub(crate) revision: u64,
+    /// The greatest operation fence ever granted on this target.
+    pub(crate) last_op_fence: u64,
 }
 
 /// A candidate staging request; `target_replicas` is the candidate pool's warm target.
@@ -249,9 +253,12 @@ pub(crate) trait PoolControl: Send + Sync {
     fn changed(&self) -> Option<Arc<Notify>>;
     /// Wait up to `budget` for the initial cache sync; `false` when still syncing.
     async fn wait_initial_sync(&self, budget: Duration) -> bool;
+    /// Reconcile the provider to `request`, recording in `trace` the provider
+    /// mutations attempted and the decision reached for the pool.
     async fn reconcile(
         &self,
         request: &PoolReconcile,
+        trace: &mut PoolReconcileTrace,
     ) -> Result<NativePoolBinding, PoolControlError>;
     async fn retire(
         &self,
@@ -265,7 +272,7 @@ pub(crate) trait PoolControl: Send + Sync {
 pub(crate) trait PoolWake: Send + Sync {
     fn pool_committed(&self, pool_id: &str);
     fn lane_committed(&self, lane: WarmPoolLane);
-    fn prepared_consumed(&self, lane: WarmPoolLane);
+    fn prepared_cutover(&self, lane: WarmPoolLane);
 }
 
 /// This member's current shard placement.
