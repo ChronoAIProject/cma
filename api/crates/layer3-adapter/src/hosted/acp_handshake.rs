@@ -124,7 +124,7 @@ impl Bridge {
                     .as_ref()
                     .is_some_and(|binding| binding.reopened_for(conversation))
             });
-        let mut completion = if let (Greeting::Existing, Some(conversation), Some(protocol)) =
+        let completion = if let (Greeting::Existing, Some(conversation), Some(protocol)) =
             (&greeting, resume.as_deref(), settings.open_completion)
         {
             let missing_confirmation = !reopening
@@ -356,19 +356,6 @@ impl Bridge {
                         .await
                         .map_err(|error| error.context("could not bind prepared conversation"))?;
                     rebinding.completed("prepared_protocol_load");
-                    if let Some(protocol) = settings.open_completion {
-                        let digest = super::acp_open_completion::binding_digest_with_policy(
-                            &cwd,
-                            &tool_servers,
-                            self.ingress.as_ref(),
-                        )?;
-                        *phase = "rebind_open_completion";
-                        completion = Some((
-                            protocol,
-                            self.read_open_completion(protocol, &conversation, &digest)
-                                .await?,
-                        ));
-                    }
                 } else {
                     timing
                         .subphase(
