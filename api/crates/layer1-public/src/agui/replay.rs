@@ -5,7 +5,7 @@ use std::{collections::VecDeque, time::Duration};
 
 use axum::{
     extract::{Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{sse::KeepAlive, IntoResponse, Response, Sse},
 };
 use futures_util::stream;
@@ -81,6 +81,24 @@ impl ReplayQuery {
         };
         Some((after, Some(turn)))
     }
+    fn resolve_with_headers(mut self, headers: &HeaderMap) -> Option<(Self, (u64, Option<u64>))> {
+        if headers.get_all("last-event-id").iter().count() > 1 {
+            return None;
+        }
+        let header = match headers.get("last-event-id") {
+            None => None,
+            Some(value) => Some(value.to_str().ok()?.parse::<u64>().ok()?),
+        };
+        if header
+            .zip(self.starting_after)
+            .is_some_and(|(a, b)| a != b)
+        {
+            return None;
+        }
+        self.starting_after = self.starting_after.or(header);
+        let position = self.position()?;
+        Some((self, position))
+    }
 }
 
 #[utoipa::path(get, path = "/api/v1/agui/events", tag = "ag-ui",
@@ -93,11 +111,12 @@ pub(super) async fn replay(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    headers: HeaderMap,
     query: Result<Query<ReplayQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Some((query, (after, turn))) = query
         .ok()
-        .and_then(|Query(query)| query.position().map(|position| (query, position)))
+        .and_then(|Query(query)| query.resolve_with_headers(&headers))
     else {
         return failure(
             StatusCode::BAD_REQUEST,
