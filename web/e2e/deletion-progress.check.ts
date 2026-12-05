@@ -125,8 +125,8 @@ test('LOCAL the Environments deletion notice keeps whole words and reachable act
     await assertFits();
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  const navigation = page.getByRole('button', { name: 'Show navigation', exact: true });
-  if (await navigation.isVisible()) await navigation.click();
+  await page.getByRole('button', { name: 'Show navigation', exact: true, expanded: false }).click();
+  await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toBeVisible();
   await expect(status).toBeVisible();
   await assertFits();
   expect(fixture.writes).toEqual([]);
