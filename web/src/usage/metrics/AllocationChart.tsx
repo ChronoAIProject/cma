@@ -92,6 +92,10 @@ function AllocationBarChart({
         barSize={16}
         radius={[0, 4, 4, 0]}
         isAnimationActive={false}
+        onMouseDown={(_, __, event) => {
+          // Recharts mounts bars in a focusable SVG layer. The table provides keyboard access.
+          if (event.button === 0) event.preventDefault();
+        }}
       />
     </BarChart>
   );
