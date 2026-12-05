@@ -5,7 +5,7 @@ import { SkillCatalogFixture, skill, problem } from './skill-catalog.fixture';
 import {
   appearance,
   capture,
-  clockedDesktopDiscovery,
+  clockedDesktopReads,
   liveHead,
   noClipping,
   openSkillsModal,
@@ -166,22 +166,17 @@ export function registerComputerSkillsRedesignCases() {
     }, info) => {
       const fixture = new LocalAgentV2();
       fixture.boundary.agent = { ...fixture.boundary.agent, desktop: true };
-      let sandboxReads = 0;
       try {
         await appearance(page, theme);
         await stoppedClock(page);
         await fixture.route(page, baseURL!);
         const stream = await desktopBoundary(page);
         await liveHead(page, fixture);
-        await page.route(`**/api/v1/sandboxes/${fixture.boundary.sandbox.id}`, async (route) => {
-          await route.fulfill({ json: fixture.boundary.sandbox });
-          sandboxReads++;
-        });
-        // Keep discovery responses on the browser clock. A routed response can
-        // still be in flight when virtual time reaches its 30-second timeout.
-        const discovery = await clockedDesktopDiscovery(
+        // A parent read that times out on the virtual clock suspends the desktop retry.
+        const reads = await clockedDesktopReads(
           page,
           '/api/v1/agents/agt_contract/desktop',
+          fixture.boundary.sandbox,
         );
         await page.goto('/agents/agt_contract');
         await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
@@ -190,7 +185,10 @@ export function registerComputerSkillsRedesignCases() {
         const delays = [1000, 2000, 4000, 8000, 16000, ...Array<number>(8).fill(30_000)];
         for (const [index, delay] of delays.entries()) {
           await page.clock.runFor(delay);
-          expect(await discovery.reads()).toBe(index + 2);
+          // Let the request start at this deadline before advancing the frozen clock again.
+          await expect
+            .poll(reads.discoveryReads, { message: `Discovery attempts at retry ${index + 1}` })
+            .toBe(index + 2);
           await expect(desktop.getByRole('status')).toContainText('Reconnecting');
         }
         await page.clock.fastForward(28_999);
@@ -201,19 +199,19 @@ export function registerComputerSkillsRedesignCases() {
         ).toBeVisible();
         await capture(page, info, '10-computer-view-lost', theme);
         for (let index = 0; index < 12; index++) {
-          const before = sandboxReads;
+          const before = await reads.sandboxReads();
           await page.clock.fastForward(5_000);
-          await expect.poll(() => sandboxReads).toBeGreaterThan(before);
+          await expect.poll(reads.sandboxReads).toBeGreaterThan(before);
           await expect(
             desktop.getByRole('heading', { name: 'Automatic reconnect attempts have stopped' }),
           ).toBeVisible();
-          expect(await discovery.reads()).toBe(14);
+          expect(await reads.discoveryReads()).toBe(14);
         }
-        expect(await discovery.reads()).toBe(14);
+        expect(await reads.discoveryReads()).toBe(14);
         expect(stream.connections).toHaveLength(0);
-        await discovery.makeAvailable();
+        await reads.makeAvailable();
         await desktop.getByRole('button', { name: 'Reconnect view', exact: true }).click();
-        await expect.poll(discovery.reads).toBe(15);
+        await expect.poll(reads.discoveryReads).toBe(15);
         await expect
           .poll(async () => {
             await page.clock.runFor(50);
@@ -227,7 +225,7 @@ export function registerComputerSkillsRedesignCases() {
         await page.getByRole('button', { name: 'Close computer', exact: true }).click();
         await expect(desktop).toHaveCount(0);
         await page.clock.fastForward(60_000);
-        expect(await discovery.reads()).toBe(15);
+        expect(await reads.discoveryReads()).toBe(15);
         expect(fixture.writes).toEqual([]);
         expect(fixture.boundary.writes).toEqual([]);
       } finally {
