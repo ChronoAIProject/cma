@@ -274,7 +274,7 @@ async fn apply(
     let owner_epoch = match document.get("owner_epoch") {
         Some(Bson::Int32(epoch)) if *epoch > 0 => *epoch as u64,
         Some(Bson::Int64(epoch)) if *epoch > 0 => *epoch as u64,
-        None | Some(Bson::Null) if current.operation_lease().is_none() => 1,
+        None | Some(Bson::Null) => 0,
         _ => return Err(AgentAccessError::Conflict.into()),
     };
     let operation_id = layer2_core::DeterministicKeyTree::ingress_scope_key(
@@ -360,6 +360,11 @@ async fn apply(
     let (sandbox, admitted) = match action {
         #[cfg(test)]
         Action::Pause => {
+            let owner_epoch = match owner_epoch {
+                0 if current.operation_lease().is_none() => 1,
+                0 => return Err(AgentAccessError::Conflict.into()),
+                epoch => epoch,
+            };
             store
                 .stage_retained_pause(
                     session,

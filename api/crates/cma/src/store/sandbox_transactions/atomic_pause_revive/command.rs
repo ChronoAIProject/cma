@@ -299,9 +299,13 @@ impl MongoSandboxStore {
             };
         let (session, sandbox) = if let (Some((admission, _)), Some(lease)) = (fresh, lease) {
             validate_retained_admission(&row, expected, admission)?;
-            let epoch = retained_command_epoch(&row, expected)?;
             match &command.kind {
                 SandboxLifecycleCommandKind::Pause { notice, cause } => {
+                    let epoch = match retained_command_epoch(&row)? {
+                        0 if expected.operation_lease().is_none() => 1,
+                        0 => return Err(conflict()),
+                        epoch => epoch,
+                    };
                     self.stage_pause_cohort(
                         scope,
                         expected,
@@ -333,7 +337,7 @@ impl MongoSandboxStore {
                             SameImageRevive {
                                 operation_id: &lease.op_id,
                                 owner_member: &lease.owner_member,
-                                owner_epoch: epoch,
+                                owner_epoch: retained_command_epoch(&row)?,
                                 cause: *cause,
                                 at: &command.requested_at,
                                 pending_followup_update: None,
@@ -465,18 +469,8 @@ impl LifecycleCommandReceipt {
     }
 }
 
-pub(in crate::store) fn retained_command_epoch(
-    row: &Document,
-    current: &Sandbox,
-) -> Result<u64, ApplyError> {
-    let raw = match row.get("owner_epoch") {
-        Some(Bson::Int32(epoch)) => i64::from(*epoch),
-        Some(Bson::Int64(epoch)) => *epoch,
-        None | Some(Bson::Null) if current.operation_lease().is_none() => 1,
-        _ => return Err(conflict()),
-    };
-    u64::try_from(raw)
-        .ok()
-        .filter(|epoch| *epoch > 0)
-        .ok_or_else(conflict)
+pub(in crate::store) fn retained_command_epoch(row: &Document) -> Result<u64, ApplyError> {
+    crate::store::receiver_incarnation::read_epoch(row)
+        .map(|epoch| epoch.map_or(0, |value| value as u64))
+        .map_err(ApplyError::Domain)
 }

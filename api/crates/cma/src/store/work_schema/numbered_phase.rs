@@ -1,5 +1,6 @@
 use super::{signed, OpExecPhase, OperationContext, OperationResource, SandboxStoreError};
-use mongodb::bson::{doc, Document};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use mongodb::bson::{doc, Bson, Document};
 
 pub(in crate::store) fn exact_integer(field: &str) -> Document {
     doc! { "$in": [{ "$type": field }, ["int", "long"]] }
@@ -18,6 +19,11 @@ pub(in crate::store) fn sandbox_phase_filter(
     }
     let fence = signed(ctx.lease.op_fence, "op_fence").map_err(SandboxStoreError::Corrupt)?;
     let epoch = signed(ctx.owner_epoch, "owner_epoch").map_err(SandboxStoreError::Corrupt)?;
+    let pending = epoch == 0
+        && matches!(
+            ctx.lease.op_kind,
+            MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+        );
     let generation =
         signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?;
     let attempt_types = if ctx.attempt == 0 {
@@ -37,7 +43,7 @@ pub(in crate::store) fn sandbox_phase_filter(
         "op_lease.deadline_at_ms": ctx.lease.deadline_at_ms,
         "op_lease.owner_member": &ctx.lease.owner_member,
         "op_lease.phase": mongodb::bson::serialize_to_bson(&phase).map_err(invalid)?,
-        "owner_epoch": epoch,
+        "owner_epoch": if pending { Bson::Null } else { Bson::Int64(epoch) },
         "runtime_generation": generation,
         "op_quiescence_target": mongodb::bson::serialize_to_bson(&ctx.quiescence_target).map_err(invalid)?,
         "op_attempt": if ctx.attempt == 0 {
@@ -67,11 +73,15 @@ pub(in crate::store) fn sandbox_phase_filter(
             "$op_lease.op_fence",
             "$op_lease.deadline_at_ms",
             "$op_lease.lease_until_ms",
-            "$owner_epoch",
             "$runtime_generation",
         ]
         .map(exact_integer),
     );
+    scalar_guards.push(if pending {
+        doc! { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] }
+    } else {
+        exact_integer("$owner_epoch")
+    });
     if require_lease {
         scalar_guards.push(doc! {
             "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }]

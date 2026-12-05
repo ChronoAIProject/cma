@@ -242,6 +242,7 @@ pub(crate) use sandbox_transactions::atomic_update::{
     ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdatePublication,
     ImageUpdateReopenChanges, ImageUpdateTargetFinality,
 };
+pub(crate) use sandbox_transactions::receiver_incarnation;
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;

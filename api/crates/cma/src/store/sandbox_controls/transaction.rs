@@ -395,23 +395,27 @@ pub(super) fn retained_operation_fields(
         return Err(corrupt("Sandbox shard disagrees with its identity".into()));
     }
     let epoch = signed(owner_epoch, "owner epoch").map_err(corrupt)?;
-    if epoch == 0
-        || row
-            .get("owner_epoch")
-            .filter(|value| {
-                **value != Bson::Null
-                    || row
-                        .get("op_lease")
-                        .is_some_and(|lease| lease != &Bson::Null)
-            })
-            .is_some_and(|value| !numeric_matches(value, epoch))
+    let stored = row.get("owner_epoch");
+    let pending =
+        next.status == SandboxStatus::Reviving && matches!(stored, None | Some(Bson::Null));
+    if !pending
+        && (epoch == 0
+            || stored.is_some_and(|value| {
+                let historical_absence = value == &Bson::Null
+                    && row.get("op_lease").is_none_or(|lease| lease == &Bson::Null);
+                !historical_absence && !numeric_matches(value, epoch)
+            }))
     {
         return Err(conflict());
     }
     let mut fields =
         sandboxes::sandbox_replacement_fields(next).map_err(RetainedApplyError::Domain)?;
     fields.insert("shard_id", shard_id);
-    fields.insert("owner_epoch", epoch);
+    if pending {
+        fields.insert("owner_epoch", Bson::Null);
+    } else {
+        fields.insert("owner_epoch", epoch);
+    }
     fields.insert("op_attempt", 0_i64);
     // The retained claim remains the allocation authority until the worker
     // observes the exact controller belonging to the admitted operation.

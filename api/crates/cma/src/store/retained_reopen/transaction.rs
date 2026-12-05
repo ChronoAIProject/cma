@@ -112,7 +112,7 @@ pub(super) async fn apply_scoped(
         .await?;
     }
     fence_membership(store, &current, session).await?;
-    let mut fields = admission_fields(&row, previous, &next, &lease)?;
+    let mut fields = admission_fields(&row, &next, &lease)?;
     fields.insert("op_revive_predecessor_operation", Bson::Null);
     let lease_duration_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
         .expect("fixed lease duration fits in i64");
@@ -229,7 +229,6 @@ fn operation_id(sandbox: &Sandbox, revision: u64, key_sha256: &str, fence: u64) 
 
 fn admission_fields(
     row: &Document,
-    previous: &Sandbox,
     next: &Sandbox,
     lease: &ActiveOpLease,
 ) -> Result<Document, ApplyError> {
@@ -241,12 +240,7 @@ fn admission_fields(
         Some(Bson::Int64(value)) if *value == i64::from(shard) => {}
         _ => return Err(conflict()),
     }
-    let epoch = match row.get("owner_epoch") {
-        Some(Bson::Int32(value)) if *value > 0 => i64::from(*value),
-        Some(Bson::Int64(value)) if *value > 0 => *value,
-        None | Some(Bson::Null) if previous.operation_lease().is_none() => 1,
-        _ => return Err(conflict()),
-    };
+    let epoch = crate::store::receiver_incarnation::read_epoch(row).map_err(ApplyError::Domain)?;
     let binding = next.runtime.as_ref().ok_or_else(conflict)?;
     let generation = binding
         .provision_generation

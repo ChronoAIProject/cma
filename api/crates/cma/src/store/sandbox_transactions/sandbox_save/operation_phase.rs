@@ -337,6 +337,13 @@ impl MongoSandboxPhases<'_> {
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for MongoSandboxPhases<'_> {
+    async fn refresh_incarnation(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        self.store.refresh_incarnation_context(ctx).await
+    }
+
     async fn mark_fencing_rollback(
         &self,
         ctx: &OperationContext,

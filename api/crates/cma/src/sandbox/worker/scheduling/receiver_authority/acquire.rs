@@ -26,7 +26,6 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             return Ok(None);
         };
         if expected_operation.is_some_and(|expected| incumbent.lease.op_id != expected)
-            || incumbent.owner_epoch == 0
             || incumbent.lease.op_kind == MajorOpKind::RetireSandbox
             || !self.effects.supports_operation(incumbent.lease.op_kind)
         {
@@ -86,6 +85,10 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             Confirmed::Applied(()) | Confirmed::Replayed(())
         ) || !placement_accepts(routing, candidate)
         {
+            return Ok(None);
+        }
+        claim = self.effects.qualify_observed_receiver(&claim).await?;
+        if !placement_accepts(routing, candidate) {
             return Ok(None);
         }
         let provider_replay = read_provider_replay(&self.store, &claim).await?;

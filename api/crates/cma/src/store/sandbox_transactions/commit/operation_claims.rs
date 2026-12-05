@@ -163,15 +163,14 @@ impl MongoSandboxPhases<'_> {
                 doc! { "op_retry_at_ms": { "$lte": now } },
             ],
         );
-        if collection
+        let Some(row) = collection
             .find_one(filter)
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?
-            .is_none()
-        {
+        else {
             return Ok(Confirmed::Superseded);
-        }
+        };
         let mut successor = previous.clone();
         successor.lease = if member == previous.lease.owner_member {
             previous.lease.reacquire_expired(now)
@@ -181,17 +180,32 @@ impl MongoSandboxPhases<'_> {
         .ok_or(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
             "expired operation lease cannot advance",
         )))?;
-        successor.owner_epoch = epoch;
+        successor.owner_epoch = if previous.owner_epoch == 0 {
+            // A new member does not turn missing Mongo provenance into an epoch.
+            0
+        } else if member == previous.lease.owner_member {
+            epoch
+        } else {
+            crate::store::receiver_incarnation::epoch_after_reservations(&row, epoch)
+                .map_err(ApplyError::Domain)?
+        };
         let lease = bson::serialize_to_document(&successor.lease)
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        let owner_epoch = if successor.owner_epoch == 0 {
+            bson::Bson::Null
+        } else {
+            bson::Bson::Int64(
+                signed(successor.owner_epoch, "owner_epoch")
+                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+            )
+        };
         match preempt_with_fence(
             collection,
             session,
             previous.resource_id(),
             lease,
             doc! { "$set": {
-                "owner_epoch": signed(successor.owner_epoch, "owner_epoch")
-                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+                "owner_epoch": owner_epoch,
             } },
         )
         .await

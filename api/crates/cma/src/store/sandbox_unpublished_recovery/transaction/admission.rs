@@ -94,7 +94,6 @@ pub(super) async fn commit(
         },
     });
     let mut update = crate::store::work_lease_update::replacement(fields);
-    update.push(doc! { "$set": { "owner_epoch": { "$ifNull": ["$owner_epoch", 1_i64] } } });
     update.push(
         doc! { "$unset": ["op_retry_at_ms", "op_rollback_cause", "op_committed_phase",
         "op_terminal_result", "op_image_update_rollback", "op_image_update_target_dispatch",

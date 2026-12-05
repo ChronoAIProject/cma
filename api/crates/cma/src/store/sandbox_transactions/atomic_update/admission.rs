@@ -126,7 +126,6 @@ impl MongoSandboxStore {
             || request.request_id.is_empty()
             || request.first_leg_id.is_empty()
             || request.request_id == request.first_leg_id
-            || request.owner_epoch == 0
             || !crate::agent_lifecycle::valid_immutable_image(request.target_image)
         {
             return Err(conflict());
@@ -158,6 +157,11 @@ impl MongoSandboxStore {
         let encoded =
             bson::serialize_to_document(&intent).map_err(|error| corrupt(error.to_string()))?;
         let epoch = signed(request.owner_epoch, "image update owner epoch").map_err(corrupt)?;
+        let epoch_guard = if epoch == 0 {
+            doc! { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] }
+        } else {
+            doc! { "$eq": ["$owner_epoch", epoch] }
+        };
         let exact_lease =
             bson::serialize_to_bson(&lease).map_err(|error| corrupt(error.to_string()))?;
         let predicate = doc! {
@@ -165,7 +169,7 @@ impl MongoSandboxStore {
             "revision": signed(next.revision, "image update revive revision").map_err(corrupt)?,
             "pending_followup_update": request.target_image,
             "$expr": { "$and": [
-                { "$eq": ["$owner_epoch", epoch] },
+                epoch_guard,
                 { "$eq": ["$op_lease", { "$literal": exact_lease }] },
                 { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.lease_until_ms"] },
                 { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },

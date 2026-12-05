@@ -5,6 +5,16 @@ use crate::store::ImageUpdateEffect;
 use layer2_core::sandbox::SandboxEventKind;
 
 pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
+    run_rollback_anchor(record_anchor_permit, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set and the layer4-runtime ownership test executable"]
+async fn owner_epoch_image_update_rollback() {
+    run_rollback_anchor(true, true).await;
+}
+
+async fn run_rollback_anchor(record_anchor_permit: bool, prove_replacement_authority: bool) {
     let (client, db, store) = database().await;
     let store = Arc::new(store);
     let (original, first) = store
@@ -80,6 +90,39 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
         .unwrap()
         .unwrap();
     assert_eq!(leg.target_finality.suspended_generation, target.generation);
+    if prove_replacement_authority {
+        use crate::dependency_test_support::owner_epoch_contract::{
+            assert_replacement_authorized, bind_admitted_replacement, owner, replacement,
+        };
+
+        let current = store
+            .read_admitted_sandbox_operation(&original.id, shard)
+            .await
+            .unwrap()
+            .unwrap();
+        let incumbent = owner(
+            &original,
+            &first.lease.owner_member,
+            first.owner_epoch,
+            original.runtime.as_ref().unwrap(),
+        );
+        let target_owner = replacement(&incumbent, first.owner_epoch, target.generation);
+        let mut anchor = replacement(&target_owner, current.owner_epoch, leg.generation);
+        anchor.runtime.boot_id = "c".repeat(32);
+        assert_eq!(current.lease.owner_member, first.lease.owner_member);
+        assert!(anchor.runtime.generation > target_owner.runtime.generation);
+        let anchor = bind_admitted_replacement(
+            &store,
+            &current,
+            original.runtime.as_ref().unwrap(),
+            &target_owner,
+            anchor,
+        )
+        .await;
+        client.database(&db).drop().await.unwrap();
+        assert_replacement_authorized(target_owner, anchor);
+        return;
+    }
     let target_permit = leg.target_finality.closed_launch.as_ref().unwrap();
     let Confirmed::Replayed(anchor_permit) = store
         .image_update_launch_permit_for_rollback(&fencing, ImageUpdateEffect::StartAnchor)
@@ -255,4 +298,192 @@ pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
     .await;
     assert_eq!(adapter.topology(), topology);
     client.database(&db).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB and the layer4-runtime ownership test executable"]
+async fn owner_epoch_confirmed_target_anchor_and_takeover() {
+    use crate::dependency_test_support::owner_epoch_contract::{
+        assert_receiver_sequence_authorized, owner, replacement,
+    };
+    use crate::sandbox::worker::fenced_timeout::{RollbackCause, TimeoutPersistence};
+    use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
+    use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
+    use layer3_adapter::RuntimeHandle;
+
+    for bind_anchor in [true, false] {
+        let (client, db, store) = database().await;
+        let (sandbox, first) = store
+            .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
+            .await;
+        let (rotating, target) = store
+            .read_image_update_target(&first)
+            .await
+            .unwrap()
+            .unwrap();
+        let source = sandbox.runtime.as_ref().unwrap();
+        let predecessor = owner(
+            &sandbox,
+            &first.lease.owner_member,
+            first.owner_epoch,
+            source,
+        );
+        let target_runtime =
+            replacement(&predecessor, first.owner_epoch, target.generation).runtime;
+        let target_reservation = store
+            .reserve_receiver_incarnation(
+                &first,
+                ReceiverIncarnationTarget {
+                    revision: rotating.revision,
+                    runtime_id: &source.runtime_id,
+                    generation: target.generation,
+                    home_identity: &target_runtime.home_identity,
+                },
+            )
+            .await
+            .unwrap();
+        let handle = RuntimeHandle::new(&source.runtime_id);
+        assert!(!store
+            .bound_receiver_matches(&first, &handle, &target_runtime)
+            .await
+            .unwrap());
+        let watermark = SandboxOwnerWatermark {
+            receiver: target_runtime.clone(),
+            record: SandboxOwnerRecord::Present {
+                owner: predecessor.clone(),
+                retired: false,
+            },
+        };
+        let target_owner = store
+            .bind_receiver_incarnation(
+                &first,
+                &target_reservation,
+                handle.as_str(),
+                &target_runtime,
+                Some(&watermark),
+            )
+            .await
+            .unwrap();
+        assert_eq!(target_owner.epoch, predecessor.epoch + 1);
+        assert_receiver_sequence_authorized(&[predecessor.clone(), target_owner.clone()]);
+        let executing = store
+            .refresh_incarnation_context(&first)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(executing.owner_epoch, target_owner.epoch);
+        assert!(store
+            .bound_receiver_matches(&executing, &handle, &target_runtime)
+            .await
+            .unwrap());
+
+        let phases = store.sandbox_phases("rotating");
+        assert!(matches!(
+            phases
+                .mark_fencing_rollback(&executing, Some(RollbackCause::EffectRefused))
+                .await
+                .unwrap(),
+            Confirmed::Applied(RollbackCause::EffectRefused)
+        ));
+        let mut rollback = executing.clone();
+        rollback.lease.phase = OpExecPhase::FencingRollback;
+        let mut anchor_runtime =
+            replacement(&target_owner, target_owner.epoch, target.generation + 1).runtime;
+        anchor_runtime.boot_id = "c".repeat(32);
+        let (rollback_parent, _) = store
+            .read_image_update_target(&rollback)
+            .await
+            .unwrap()
+            .unwrap();
+        let anchor = ReceiverIncarnationTarget {
+            revision: rollback_parent.revision,
+            runtime_id: handle.as_str(),
+            generation: anchor_runtime.generation,
+            home_identity: &anchor_runtime.home_identity,
+        };
+        let anchor_reservation = store
+            .reserve_receiver_incarnation(&rollback, anchor)
+            .await
+            .unwrap();
+        assert!(!store
+            .bound_receiver_matches(&rollback, &handle, &anchor_runtime)
+            .await
+            .unwrap());
+        let mut sequence = vec![predecessor, target_owner.clone()];
+        let expected_anchor_epoch = target_owner.epoch + 1;
+        if bind_anchor {
+            let watermark = SandboxOwnerWatermark {
+                receiver: anchor_runtime.clone(),
+                record: SandboxOwnerRecord::Present {
+                    owner: target_owner,
+                    retired: false,
+                },
+            };
+            let anchor_owner = store
+                .bind_receiver_incarnation(
+                    &rollback,
+                    &anchor_reservation,
+                    handle.as_str(),
+                    &anchor_runtime,
+                    Some(&watermark),
+                )
+                .await
+                .unwrap();
+            assert_eq!(anchor_owner.epoch, expected_anchor_epoch);
+            rollback = store
+                .refresh_incarnation_context(&rollback)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(rollback.owner_epoch, expected_anchor_epoch);
+            sequence.push(anchor_owner);
+        }
+
+        let successor = store.take_over_image_update_fixture(&rollback).await;
+        assert_eq!(successor.lease.op_id, first.lease.op_id);
+        assert!(successor.lease.op_fence > rollback.lease.op_fence);
+        assert_ne!(successor.lease.owner_member, rollback.lease.owner_member);
+        assert!(successor.owner_epoch > expected_anchor_epoch);
+        assert!(!store
+            .bound_receiver_matches(&successor, &handle, &anchor_runtime)
+            .await
+            .unwrap());
+        let mut successor_runtime = anchor_runtime.clone();
+        successor_runtime.boot_id = "d".repeat(32);
+        let successor_reservation = store
+            .reserve_receiver_incarnation(&successor, anchor)
+            .await
+            .unwrap();
+        let watermark = SandboxOwnerWatermark {
+            receiver: successor_runtime.clone(),
+            record: SandboxOwnerRecord::Present {
+                owner: sequence.last().unwrap().clone(),
+                retired: false,
+            },
+        };
+        let successor_owner = store
+            .bind_receiver_incarnation(
+                &successor,
+                &successor_reservation,
+                handle.as_str(),
+                &successor_runtime,
+                Some(&watermark),
+            )
+            .await
+            .unwrap();
+        assert!(successor_owner.epoch > expected_anchor_epoch);
+        let bound = store
+            .refresh_incarnation_context(&successor)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(bound.owner_epoch, successor_owner.epoch);
+        assert!(store
+            .bound_receiver_matches(&bound, &handle, &successor_runtime)
+            .await
+            .unwrap());
+        sequence.push(successor_owner);
+        assert_receiver_sequence_authorized(&sequence);
+        client.database(&db).drop().await.unwrap();
+    }
 }

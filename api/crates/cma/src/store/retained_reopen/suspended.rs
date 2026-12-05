@@ -340,7 +340,7 @@ async fn apply_transaction(
         Some(Bson::Int64(v)) if u64::try_from(*v).is_ok_and(|g| g < next_generation) => {}
         _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     }
-    let epoch = retained_command_epoch(&row, &durable).map_err(admission_error)?;
+    let epoch = retained_command_epoch(&row).map_err(admission_error)?;
     let mut next = retained_revive_fields(&row, &durable, &settlement.sandbox, &lease, epoch)
         .map_err(admission_error)?;
     next.insert(

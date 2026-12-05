@@ -268,3 +268,52 @@ async fn sandbox_ownership_nonce_expires_and_same_epoch_cannot_change_member() {
     };
     assert!(registry.challenge_sandbox(alternate).await.is_err());
 }
+
+#[tokio::test]
+#[ignore = "ownership contract subprocess driven by CMA lifecycle tests"]
+async fn sandbox_incarnation_contract() {
+    let owners: Vec<SandboxTransportOwner> =
+        serde_json::from_reader(std::io::stdin().lock()).unwrap();
+    assert!(owners.len() >= 2);
+
+    async fn bind(registry: &ManagerOwnership, owner: SandboxTransportOwner) -> Result<()> {
+        let challenge = registry.challenge_sandbox(owner.clone()).await?;
+        let acknowledgement = registry
+            .confirm_sandbox(SandboxOwnerConfirmation {
+                owner: owner.clone(),
+                nonce: challenge.nonce,
+            })
+            .await?;
+        assert_eq!(acknowledgement.owner, owner);
+        Ok(())
+    }
+
+    let fixture = Fixture::new();
+    bind(&fixture.registry(), owners[0].clone()).await.unwrap();
+    for pair in owners.windows(2) {
+        let previous = &pair[0];
+        let next = &pair[1];
+        assert_eq!(previous.runtime.sandbox_id, next.runtime.sandbox_id);
+        assert_eq!(previous.runtime.home_identity, next.runtime.home_identity);
+        assert_ne!(previous.runtime.boot_id, next.runtime.boot_id);
+        let replacement = fixture.registry();
+        let mut stale = next.clone();
+        stale.epoch = previous.epoch;
+        assert_eq!(
+            bind(&replacement, stale).await.unwrap_err().code,
+            "manager_ownership_stale"
+        );
+        bind(&replacement, next.clone())
+            .await
+            .unwrap_or_else(|error| panic!("replacement ownership rejected: {}", error.code));
+        let sandbox = &next.runtime.sandbox_id;
+        assert!(replacement
+            .sandbox_session(sandbox, Some(next.clone()))
+            .await
+            .is_ok());
+        assert_eq!(
+            bind(&replacement, previous.clone()).await.unwrap_err().code,
+            "manager_ownership_stale"
+        );
+    }
+}

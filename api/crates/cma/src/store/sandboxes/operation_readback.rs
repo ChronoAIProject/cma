@@ -96,11 +96,19 @@ impl MongoSandboxStore {
         {
             return Err(invalid());
         }
+        let owner_epoch = match lease.op_kind {
+            layer2_core::sandbox::lifecycle::MajorOpKind::ReviveSandbox
+            | layer2_core::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage => {
+                crate::store::receiver_incarnation::read_epoch(&row)?
+                    .map_or(0, |epoch| epoch as u64)
+            }
+            _ => numeric("owner_epoch")?,
+        };
         Ok(Some(OperationContext {
             sandbox_id: id.clone(),
             resource: OperationResource::Sandbox,
             lease,
-            owner_epoch: numeric("owner_epoch")?,
+            owner_epoch,
             runtime_generation: numeric("runtime_generation")?,
             attempt,
             quiescence_target: bson::deserialize_from_bson(read_value("op_quiescence_target")?)

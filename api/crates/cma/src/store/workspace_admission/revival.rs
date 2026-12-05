@@ -29,16 +29,9 @@ pub(super) async fn stage_workspace_revival(
                 "Workspace revival placement is unavailable".into(),
             ))
         })?;
-    let owner_epoch = match row.get("owner_epoch") {
-        Some(Bson::Int32(epoch)) => i64::from(*epoch),
-        Some(Bson::Int64(epoch)) => *epoch,
-        None | Some(Bson::Null) if sandbox.operation_lease().is_none() => 1,
-        _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-    };
-    let owner_epoch = u64::try_from(owner_epoch)
-        .ok()
-        .filter(|epoch| *epoch > 0)
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let owner_epoch = crate::store::receiver_incarnation::read_epoch(row)
+        .map_err(ApplyError::Domain)?
+        .map_or(0, |epoch| epoch as u64);
     let operation_id = DeterministicKeyTree::new(
         sandbox.id.as_str(),
         admission.workspace.id.as_str(),

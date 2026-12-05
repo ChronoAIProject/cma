@@ -234,7 +234,7 @@ async fn persist_sandbox(
             });
         }
         if let Some(lease) = native_revive_lease(&mutation.sandbox, request) {
-            let epoch = retained_command_epoch(row, current).map_err(admission_error)?;
+            let epoch = retained_command_epoch(row).map_err(admission_error)?;
             let mut admission = retained_revive_fields(row, current, &mutation.sandbox, lease, epoch).map_err(admission_error)?;
             admission.insert("op_lease", record_bson(lease).map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?);
             fields.extend(admission.clone());
@@ -244,7 +244,7 @@ async fn persist_sandbox(
             .in_flight_operation()
             .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
         {
-            let admission = non_native_revive_fields(row, current, &mutation.sandbox, lease)?;
+            let admission = non_native_revive_fields(row, &mutation.sandbox, lease)?;
             fields.extend(admission.clone());
             revive_admission = Some(admission);
         }
@@ -328,7 +328,6 @@ async fn persist_sandbox(
 
 fn non_native_revive_fields(
     row: &Document,
-    current: &Sandbox,
     next: &Sandbox,
     lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
 ) -> Result<Document, ApplyError> {
@@ -346,7 +345,7 @@ fn non_native_revive_fields(
             "Sandbox shard disagrees with its identity".into(),
         )));
     }
-    let epoch = retained_command_epoch(row, current).map_err(admission_error)?;
+    let epoch = retained_command_epoch(row).map_err(admission_error)?;
     let epoch = signed(epoch, "owner epoch")
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
     let generation = signed(
@@ -373,7 +372,7 @@ fn non_native_revive_fields(
         "op_lease": record_bson(lease)
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
         "shard_id": shard_id,
-        "owner_epoch": epoch,
+        "owner_epoch": if epoch == 0 { Bson::Null } else { Bson::Int64(epoch) },
         "runtime_generation": generation,
         "op_attempt": 0_i64,
         "op_quiescence_target": {

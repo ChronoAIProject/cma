@@ -178,7 +178,7 @@ impl NativeImageUpdate {
                 let permit = self
                     .reserve_permit(ctx, source, ImageUpdateEffect::StartAnchor)
                     .await?;
-                let (runtime, observed) = self
+                let (runtime, observed, context) = self
                     .boot(
                         ctx,
                         &sandbox,
@@ -189,8 +189,8 @@ impl NativeImageUpdate {
                     )
                     .await?;
                 self.reopen(
-                    ctx,
                     ImageUpdateBoot {
+                        context,
                         sandbox: sandbox.clone(),
                         runtime,
                         observed,
@@ -206,7 +206,7 @@ impl NativeImageUpdate {
             match reopened {
                 Ok(Ok(receipt)) => {
                     return Ok(Some((
-                        rollback_proof(ctx, &leg.target_finality)?,
+                        rollback_proof(&receipt.context, &leg.target_finality)?,
                         ImageUpdateRollbackReceipt::Reopened(Box::new(receipt)),
                     )));
                 }

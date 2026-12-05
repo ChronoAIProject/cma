@@ -30,6 +30,7 @@ mod revive_publication;
 mod replay_fixture;
 
 pub(in crate::sandbox) struct RetainedReviveBatch {
+    owner_epoch: u64,
     payload_sha256: String,
     credential: SandboxCredentialState,
     renewed_credential: Option<SandboxCredentialAuthority>,
@@ -229,6 +230,20 @@ impl SandboxWorker {
             .ensure_coverage(sandbox, now)
             .await
             .map_err(|_| retry())?;
+        let home = sandbox.retained_home_recovery().ok_or(PhaseBError::Fatal)?;
+        let reservation = store
+            .reserve_receiver_incarnation(
+                ctx,
+                crate::store::receiver_incarnation::ReceiverIncarnationTarget {
+                    revision: sandbox.revision,
+                    runtime_id: &source.runtime_id,
+                    generation: ctx.runtime_generation,
+                    home_identity: &home.home_identity,
+                },
+            )
+            .await
+            .map_err(super::support::retained_store_error)
+            .map_err(RetainedEffectError::phase_b)?;
         let (handle, observed) = self
             .resume_retained_sandbox(
                 store,
@@ -240,6 +255,18 @@ impl SandboxWorker {
             )
             .await
             .map_err(RetainedEffectError::phase_b)?;
+        let bound = crate::sandbox::receiver_incarnation::bind_verified_receiver(
+            store,
+            self.dependencies.adapter.as_ref(),
+            ctx,
+            &reservation,
+            &handle,
+            &observed,
+        )
+        .await
+        .map_err(super::support::retained_store_error)
+        .map_err(RetainedEffectError::phase_b)?;
+        let ctx = &bound;
         let mut slots = Vec::with_capacity(inputs.slots.len());
         for (agent, worktree) in &inputs.slots {
             let options = runtime_options(agent, sandbox, worktree);
@@ -365,6 +392,7 @@ impl SandboxWorker {
                     .send_confirmed_revive_batch(ctx, runtime, &receiver, batch, &dispatch)
                     .await?;
                 Ok(RetainedReviveBatch {
+                    owner_epoch: ctx.owner_epoch,
                     payload_sha256: dispatch.payload_sha256,
                     credential: sandbox.credential.clone(),
                     renewed_credential: None,

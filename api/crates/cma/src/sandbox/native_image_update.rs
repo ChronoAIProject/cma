@@ -38,6 +38,7 @@ pub(crate) struct NativeImageUpdate {
 }
 
 pub(in crate::sandbox) struct ImageUpdateReceipt {
+    context: OperationContext,
     dispatch: ImageUpdateBatchDispatch,
     batch: DispatchedRetainedReopen,
     credential: SandboxCredentialAuthority,
@@ -53,6 +54,7 @@ pub(in crate::sandbox) enum ImageUpdateRollbackReceipt {
 /// The adapter observation must qualify before the caller may dispatch the
 /// retained reopen batch or use the receiver in any terminal receipt.
 struct ImageUpdateBoot {
+    context: OperationContext,
     sandbox: Sandbox,
     runtime: RuntimeHandle,
     observed: RuntimeStatus,
@@ -83,7 +85,7 @@ impl NativeImageUpdate {
         ctx: &OperationContext,
     ) -> Result<ImageUpdateReceipt, PhaseBError> {
         let boot = self.boot_target(ctx).await?;
-        self.reopen(ctx, boot, ReopenAttempt::UpdateTarget).await
+        self.reopen(boot, ReopenAttempt::UpdateTarget).await
     }
 
     pub(in crate::sandbox) fn commit_target<'a>(
@@ -182,7 +184,7 @@ impl NativeImageUpdate {
                     .await?
             }
         };
-        let (runtime, observed) = self
+        let (runtime, observed, context) = self
             .boot(
                 ctx,
                 &sandbox,
@@ -200,6 +202,7 @@ impl NativeImageUpdate {
             "Image update target boot confirmed"
         );
         Ok(ImageUpdateBoot {
+            context,
             sandbox,
             runtime,
             observed,
@@ -391,7 +394,7 @@ impl NativeImageUpdate {
         permit: &ImageUpdatePermit,
         image: &str,
         generation: u64,
-    ) -> Result<(RuntimeHandle, RuntimeStatus), PhaseBError> {
+    ) -> Result<(RuntimeHandle, RuntimeStatus, OperationContext), PhaseBError> {
         let home = sandbox
             .lifecycle
             .home
@@ -426,6 +429,19 @@ impl NativeImageUpdate {
         if self.read_permit(ctx, effect).await?.as_ref() != Some(permit) {
             return Err(PhaseBError::CustodyLost);
         }
+        let reservation = self
+            .store
+            .reserve_receiver_incarnation(
+                ctx,
+                crate::store::receiver_incarnation::ReceiverIncarnationTarget {
+                    revision: sandbox.revision,
+                    runtime_id: original.handle.as_str(),
+                    generation,
+                    home_identity: &identity,
+                },
+            )
+            .await
+            .map_err(store_error)?;
         super::worker::require_sandbox_provider_placement(ctx)?;
         let runtime = self
             .adapter
@@ -469,7 +485,17 @@ impl NativeImageUpdate {
         {
             return Err(PhaseBError::Fatal);
         }
-        Ok((runtime, observed))
+        let context = super::receiver_incarnation::bind_verified_receiver(
+            &self.store,
+            self.adapter.as_ref(),
+            ctx,
+            &reservation,
+            &runtime,
+            &observed,
+        )
+        .await
+        .map_err(store_error)?;
+        Ok((runtime, observed, context))
     }
 }
 

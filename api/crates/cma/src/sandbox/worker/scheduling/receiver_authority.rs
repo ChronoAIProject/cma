@@ -110,7 +110,18 @@ impl ReceiverScope {
         handle: &RuntimeHandle,
         identity: &RuntimeIdentity,
     ) -> Result<Option<(ConfirmedSandboxReceiver, OperationContext)>, SandboxStoreError> {
-        if !self.accepts_claim(claim) {
+        let mut expected = self.claim.clone();
+        expected.lease.lease_until_ms = claim.lease.lease_until_ms;
+        expected.owner_epoch = claim.owner_epoch;
+        if expected != *claim || claim.owner_epoch < self.claim.owner_epoch {
+            return Ok(None);
+        }
+        if claim.owner_epoch != self.claim.owner_epoch
+            && !self
+                .store
+                .bound_receiver_matches(claim, handle, identity)
+                .await?
+        {
             return Ok(None);
         }
         let Some(view) = self.routing.snapshot(Instant::now()) else {
@@ -198,7 +209,7 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     };
     Ok(send_while_authorized(
         receiver.valid_until,
-        || scope.accepts_claim(&committed),
+        || scope.accepts_placement(),
         || scope.custody.dispatch_confirmed(&committed),
         with_acknowledged_sandbox_owner(handle, &receiver.acknowledgement, effect),
     )

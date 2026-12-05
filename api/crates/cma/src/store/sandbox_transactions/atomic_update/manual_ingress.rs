@@ -137,6 +137,7 @@ impl MongoSandboxStore {
         request.owner_epoch = match row.get("owner_epoch") {
             Some(Bson::Int32(epoch)) => u64::try_from(*epoch).ok().filter(|epoch| *epoch > 0),
             Some(Bson::Int64(epoch)) => u64::try_from(*epoch).ok().filter(|epoch| *epoch > 0),
+            None | Some(Bson::Null) if expected.status == SandboxStatus::Paused => Some(0),
             None => Some(1),
             _ => None,
         }

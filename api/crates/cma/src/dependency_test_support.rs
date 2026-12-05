@@ -25,3 +25,5 @@ where
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
 }
+
+pub(crate) mod owner_epoch_contract;

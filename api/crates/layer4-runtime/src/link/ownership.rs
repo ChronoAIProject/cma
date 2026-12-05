@@ -8,10 +8,11 @@ use axum::{
 };
 use layer3_adapter::owner_protocol::{
     OwnerConfirmation, SandboxOwnerAcknowledgement, SandboxOwnerChallenge,
-    SandboxOwnerConfirmation, SandboxTransportOwner, TransportOwner, SANDBOX_OWNER_CHALLENGE_PATH,
-    SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER, SANDBOX_OWNER_REVOKE_PATH,
+    SandboxOwnerConfirmation, SandboxOwnerWatermark, SandboxTransportOwner, TransportOwner,
+    SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER,
+    SANDBOX_OWNER_REVOKE_PATH, SANDBOX_OWNER_WATERMARK_PATH,
 };
-use layer3_adapter::wire::v4::MutationProvenance;
+use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use std::sync::Arc;
 
@@ -104,9 +105,25 @@ pub(super) async fn revoke(
 
 pub(super) fn sandbox_routes() -> Router<Arc<Supervisor>> {
     Router::new()
+        .route(SANDBOX_OWNER_WATERMARK_PATH, post(sandbox_watermark))
         .route(SANDBOX_OWNER_CHALLENGE_PATH, post(challenge_sandbox))
         .route(SANDBOX_OWNER_CONFIRM_PATH, post(confirm_sandbox))
         .route(SANDBOX_OWNER_REVOKE_PATH, post(revoke_sandbox))
+}
+
+async fn sandbox_watermark(
+    State(supervisor): State<Arc<Supervisor>>,
+    Json(receiver): Json<RuntimeIdentity>,
+) -> Result<Json<SandboxOwnerWatermark>, Response> {
+    supervisor
+        .verify_mutation_runtime(&receiver)
+        .map_err(super::runtime_failure)?;
+    supervisor
+        .manager_ownership
+        .sandbox_watermark(&receiver)
+        .await
+        .map(Json)
+        .map_err(super::runtime_failure)
 }
 
 async fn challenge_sandbox(

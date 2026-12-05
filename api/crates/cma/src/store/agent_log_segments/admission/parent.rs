@@ -59,7 +59,7 @@ pub(super) async fn advance_parent_for_child(
     let owner_epoch = match row.get("owner_epoch") {
         Some(Bson::Int32(epoch)) if *epoch > 0 => *epoch as u64,
         Some(Bson::Int64(epoch)) if *epoch > 0 => *epoch as u64,
-        None | Some(Bson::Null) if current.operation_lease().is_none() => 1,
+        None | Some(Bson::Null) => 0,
         _ => return Err(conflict()),
     };
     let key = format!("{}:{}", current.id, admission.creation_key);

@@ -18,6 +18,9 @@ impl RetainedReviveBatch {
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         use sha2::{Digest, Sha256};
 
+        let mut bound = ctx.clone();
+        bound.owner_epoch = self.owner_epoch;
+        let ctx = &bound;
         let encoded = serde_json::to_vec(self.dispatched.receipt())
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let result = format!("{:x}", Sha256::digest(encoded));

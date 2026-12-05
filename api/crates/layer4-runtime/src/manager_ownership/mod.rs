@@ -171,6 +171,36 @@ impl ManagerOwnership {
         })
     }
 
+    pub(crate) async fn sandbox_watermark(
+        &self,
+        receiver: &layer3_adapter::wire::v4::RuntimeIdentity,
+    ) -> Result<layer3_adapter::owner_protocol::SandboxOwnerWatermark> {
+        use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
+
+        let scope = Scope::Sandbox(&receiver.sandbox_id);
+        let gate = self.gate(scope)?;
+        let _state = gate.state.lock().await;
+        // A failed publication can leave a conservative in-memory record.
+        // Consult the persisted record while the gate serializes its writers.
+        let durable = persistence::load(&gate.path, scope)?;
+        let record = match durable.owner {
+            None => SandboxOwnerRecord::Absent,
+            Some(Owner::Sandbox(owner)) => SandboxOwnerRecord::Present {
+                owner,
+                retired: durable.retired,
+            },
+            Some(Owner::Agent(_)) => return Err(refused()),
+        };
+        let watermark = SandboxOwnerWatermark {
+            receiver: receiver.clone(),
+            record,
+        };
+        watermark
+            .validate_receiver(receiver)
+            .map_err(|_| refused())?;
+        Ok(watermark)
+    }
+
     pub(crate) async fn challenge_sandbox(
         &self,
         owner: SandboxTransportOwner,

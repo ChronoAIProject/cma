@@ -762,3 +762,29 @@ async fn explicit_update_takeover_preserves_target_and_original_home() {
         .is_none());
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set and the layer4-runtime ownership test executable"]
+async fn owner_epoch_same_am_image_update() {
+    use crate::dependency_test_support::owner_epoch_contract::{
+        assert_replacement_authorized, bind_admitted_replacement, owner, replacement,
+    };
+
+    let (client, name, store) = database().await;
+    let (original, operation) = store
+        .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
+        .await;
+    assert_eq!(operation.lease.owner_member, "fixture-member");
+    let original_binding = original.runtime.as_ref().unwrap();
+    let previous = owner(&original, "fixture-member", 1, original_binding);
+    assert!(operation.runtime_generation > previous.runtime.generation);
+    let next = replacement(
+        &previous,
+        operation.owner_epoch,
+        operation.runtime_generation,
+    );
+    let next =
+        bind_admitted_replacement(&store, &operation, original_binding, &previous, next).await;
+    client.database(&name).drop().await.unwrap();
+    assert_replacement_authorized(previous, next);
+}

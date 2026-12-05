@@ -146,6 +146,15 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
         }
     }
 
+    async fn qualify_observed_receiver(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<OperationContext, SandboxStoreError> {
+        self.worker()?
+            .qualify_retained_receiver(&self.store, ctx)
+            .await
+    }
+
     async fn create(
         &self,
         ctx: &OperationContext,

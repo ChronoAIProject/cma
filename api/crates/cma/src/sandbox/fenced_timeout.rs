@@ -305,6 +305,13 @@ pub(crate) enum ExecError {
 
 #[async_trait::async_trait]
 pub(crate) trait TimeoutPersistence: Send + Sync {
+    async fn refresh_incarnation(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        Ok(Some(ctx.clone()))
+    }
+
     /// Install R1 and keep its original cause. None requests a confirmed R1
     /// read for recovery after restart.
     async fn mark_fencing_rollback(
@@ -374,7 +381,10 @@ impl<'a> FencedTimeoutGuard<'a> {
                     Ok(Err(PhaseBError::RetryAfter(delay))) if within_budget => {
                         let delay_ms = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
                         let ready_at = now.saturating_add(delay_ms).min(deadline);
-                        let result = self.persistence.schedule_retry(ctx, ready_at).await?;
+                        let Some(current) = self.persistence.refresh_incarnation(ctx).await? else {
+                            return Ok(Outcome::Superseded);
+                        };
+                        let result = self.persistence.schedule_retry(&current, ready_at).await?;
                         return Ok(outcome(result, Outcome::RetryScheduled));
                     }
                     Ok(Err(PhaseBError::RetryNativeHomeAt { ready_at, class }))
@@ -392,7 +402,10 @@ impl<'a> FencedTimeoutGuard<'a> {
                                 observed.saturating_duration_since(ready_at),
                             ))
                             .min(deadline);
-                        let result = self.persistence.schedule_retry(ctx, ready_at).await?;
+                        let Some(current) = self.persistence.refresh_incarnation(ctx).await? else {
+                            return Ok(Outcome::Superseded);
+                        };
+                        let result = self.persistence.schedule_retry(&current, ready_at).await?;
                         if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
                             native_retry_published(class);
                         }
@@ -408,12 +421,19 @@ impl<'a> FencedTimeoutGuard<'a> {
                 }
             }
         };
-        let cause = match self.persistence.mark_fencing_rollback(ctx, cause).await? {
+        let Some(current) = self.persistence.refresh_incarnation(ctx).await? else {
+            return Ok(Outcome::Superseded);
+        };
+        let cause = match self
+            .persistence
+            .mark_fencing_rollback(&current, cause)
+            .await?
+        {
             Confirmed::Applied(cause) | Confirmed::Replayed(cause) => cause,
             Confirmed::StaleFence => return Ok(Outcome::StaleFence),
             Confirmed::Superseded => return Ok(Outcome::Superseded),
         };
-        let mut rollback = ctx.clone();
+        let mut rollback = current;
         rollback.lease.phase = OpExecPhase::FencingRollback;
         let action = rollback.quiescence_key();
         tracing::debug!(
@@ -428,7 +448,10 @@ impl<'a> FencedTimeoutGuard<'a> {
             tracing::debug!(action_key = %action.as_str(), "Rollback awaits quiescence");
             return Ok(Outcome::AwaitingQuiescence);
         };
-        if !confirmed.matches(&rollback) {
+        let Some(current) = self.persistence.refresh_incarnation(&rollback).await? else {
+            return Ok(Outcome::Superseded);
+        };
+        if !confirmed.matches(&current) {
             return Err(ExecError::MismatchedProof);
         }
         let terminal = outcome(

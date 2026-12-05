@@ -30,6 +30,7 @@ mod commit;
 mod create_allocation_dispatch;
 mod launch_repair_receipt;
 mod readback;
+pub(crate) mod receiver_incarnation;
 pub(in crate::store) mod repository_failure;
 use readback::reconcile;
 mod sandbox_save;

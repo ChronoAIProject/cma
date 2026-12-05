@@ -40,12 +40,20 @@ impl NativeImageUpdate {
         rollback: Option<(QuiescenceProof, RollbackCause)>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let ImageUpdateReceipt {
+            context,
             dispatch,
             batch,
             credential,
             image,
             attempt,
         } = receipt;
+        let mut expected = ctx.clone();
+        expected.owner_epoch = context.owner_epoch;
+        expected.lease.lease_until_ms = context.lease.lease_until_ms;
+        if expected != context {
+            return Ok(Confirmed::Superseded);
+        }
+        let ctx = &context;
         let receipt_bytes = serde_json::to_vec(batch.receipt())
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let receipt_sha256 = format!("{:x}", Sha256::digest(receipt_bytes));
@@ -156,10 +164,10 @@ impl NativeImageUpdate {
 
     pub(super) async fn reopen(
         &self,
-        ctx: &OperationContext,
         boot: ImageUpdateBoot,
         attempt: ReopenAttempt,
     ) -> Result<ImageUpdateReceipt, PhaseBError> {
+        let ctx = &boot.context;
         let sandbox = &boot.sandbox;
         let authority = sandbox
             .credential
@@ -313,6 +321,7 @@ impl NativeImageUpdate {
         .ok_or(PhaseBError::CustodyLost)?
         .map_err(adapter_error)?;
         Ok(ImageUpdateReceipt {
+            context: boot.context,
             dispatch,
             batch,
             credential: authority.clone(),

@@ -478,3 +478,6 @@ mod startup_fixture;
 pub(in crate::store) use startup_fixture::{
     c3b_idle_startup_fixture, c3b_native_startup_fixture, c3b_startup_fixture,
 };
+
+#[path = "creation_revival/owner_epoch_tests.rs"]
+mod owner_epoch_tests;

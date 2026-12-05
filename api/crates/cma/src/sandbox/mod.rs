@@ -26,6 +26,7 @@ pub(crate) mod provision_pool_v2;
 pub(crate) use provenance_backfill::AgentProvenanceBackfill;
 mod model_request_budget;
 pub(crate) mod native_retire;
+mod receiver_incarnation;
 mod reconciliation;
 pub(crate) mod retained_recovery;
 pub(crate) mod retained_runtime_service;

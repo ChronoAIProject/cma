@@ -60,6 +60,13 @@ pub(crate) trait SandboxOperationEffects: Send + Sync {
         Ok(None)
     }
 
+    async fn qualify_observed_receiver(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<OperationContext, SandboxStoreError> {
+        Ok(ctx.clone())
+    }
+
     type Receipt: Send;
     type RollbackReceipt: Send;
 

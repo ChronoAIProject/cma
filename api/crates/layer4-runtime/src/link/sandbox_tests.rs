@@ -100,3 +100,60 @@ async fn sandbox_ownership_takeover_fences_slotless_receipts_after_restart() {
     assert_eq!(replay.authority_fence, 2);
     assert_eq!(replay.receipt, original.receipt);
 }
+
+#[tokio::test]
+async fn sandbox_watermark_authenticates_and_reads_the_durable_home_across_boots() {
+    use layer3_adapter::owner_protocol::{
+        SandboxOwnerRecord, SandboxOwnerWatermark, SANDBOX_OWNER_WATERMARK_PATH,
+    };
+
+    let mut fixture = Fixture::new().await;
+    let unauthorized = reqwest::Client::new()
+        .post(format!(
+            "http://{}{SANDBOX_OWNER_WATERMARK_PATH}",
+            fixture.address
+        ))
+        .json(&fixture.runtime)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauthorized.status(), 401);
+
+    let absent = fixture
+        .post(SANDBOX_OWNER_WATERMARK_PATH, &fixture.runtime, None)
+        .await;
+    assert_eq!(absent.status(), 200);
+    assert_eq!(
+        absent.json::<SandboxOwnerWatermark>().await.unwrap(),
+        SandboxOwnerWatermark {
+            receiver: fixture.runtime.clone(),
+            record: SandboxOwnerRecord::Absent,
+        }
+    );
+    let owner = SandboxTransportOwner {
+        protocol: layer3_adapter::owner_protocol::OWNER_PROTOCOL_VERSION,
+        runtime: fixture.runtime.clone(),
+        instance_id: "fixture-member".into(),
+        epoch: 4,
+    };
+    confirm_sandbox(&fixture, &owner).await;
+    fixture.restart().await;
+    let refused = fixture
+        .post(SANDBOX_OWNER_WATERMARK_PATH, &owner.runtime, None)
+        .await;
+    assert_eq!(refused.status(), 400);
+    let present = fixture
+        .post(SANDBOX_OWNER_WATERMARK_PATH, &fixture.runtime, None)
+        .await;
+    assert_eq!(present.status(), 200);
+    assert_eq!(
+        present.json::<SandboxOwnerWatermark>().await.unwrap(),
+        SandboxOwnerWatermark {
+            receiver: fixture.runtime.clone(),
+            record: SandboxOwnerRecord::Present {
+                owner,
+                retired: false
+            },
+        }
+    );
+}

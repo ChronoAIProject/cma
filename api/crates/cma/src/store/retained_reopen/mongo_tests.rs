@@ -219,3 +219,44 @@ async fn retained_reopen_mongo_refuses_durable_changes_after_native_observation(
     }
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set and the layer4-runtime ownership test executable"]
+async fn owner_epoch_retained_recovery() {
+    use crate::dependency_test_support::owner_epoch_contract::{
+        assert_replacement_authorized, bind_admitted_replacement, owner, seed_owner_epoch,
+    };
+
+    let (client, name, store) = database().await;
+    let request = reopen_fixture(&store, "sbx_retained_owner_epoch").await;
+    let before = request.snapshot.retained.sandbox.clone();
+    seed_owner_epoch(&client, &name, &before, 7).await;
+    store.admit_retained_reopen(request).await.unwrap();
+    let admitted = store.get_sandbox(&before.id).await.unwrap().unwrap();
+    let operation = store
+        .read_admitted_sandbox_operation(
+            &before.id,
+            layer2_core::sandbox_shard_id(before.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let member = &operation.lease.owner_member;
+    let previous = owner(&before, member, 7, before.runtime.as_ref().unwrap());
+    let next = owner(
+        &admitted,
+        member,
+        operation.owner_epoch,
+        admitted.runtime.as_ref().unwrap(),
+    );
+    let next = bind_admitted_replacement(
+        &store,
+        &operation,
+        before.runtime.as_ref().unwrap(),
+        &previous,
+        next,
+    )
+    .await;
+    client.database(&name).drop().await.unwrap();
+    assert_replacement_authorized(previous, next);
+}

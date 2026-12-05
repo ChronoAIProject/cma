@@ -399,7 +399,7 @@ impl MongoSandboxStore {
                 SameImageRevive {
                     operation_id: &lease.op_id,
                     owner_member: &lease.owner_member,
-                    owner_epoch: super::retained_command_epoch(row, current)?,
+                    owner_epoch: super::retained_command_epoch(row)?,
                     cause: SandboxReviveCause::AgentMessage,
                     at: &planned.updated_at,
                     pending_followup_update: None,

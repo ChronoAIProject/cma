@@ -390,3 +390,35 @@ impl MongoSandboxStore {
         self.schedule_command_revival(proof).await.unwrap()
     }
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set and the layer4-runtime ownership test executable"]
+async fn owner_epoch_message_revive() {
+    use crate::dependency_test_support::owner_epoch_contract::{
+        admitted_revive, assert_replacement_authorized, seed_owner_epoch,
+    };
+
+    let (client, name) = database("owner_epoch_message").await;
+    let fixture = Fixture::new(&client, &name).await;
+    seed_owner_epoch(&client, &name, &fixture.parent, 7).await;
+    let mut agent = fixture.agent.clone();
+    agent.status = AgentStatus::Paused;
+    agent.revision += 1;
+    fixture
+        .store
+        .save_agent(fixture.agent.revision, agent)
+        .await
+        .unwrap();
+    let proof = fixture.proof(MAX_MEMBERSHIP_AGE).await;
+    let service = SandboxService::new(
+        fixture.store.clone(),
+        Arc::new(InMemoryProfileStore::default()),
+        SandboxPolicy::default(),
+        Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+    );
+    service.attach_platform_spend(fixture.store.clone());
+    service.revive_for_command(proof).await.unwrap();
+    let (previous, next) = admitted_revive(&fixture.store, &fixture.parent, 7).await;
+    client.database(&name).drop().await.unwrap();
+    assert_replacement_authorized(previous, next);
+}

@@ -990,3 +990,60 @@ async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_
 
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set and the layer4-runtime ownership test executable"]
+async fn owner_epoch_suspended_recovery() {
+    use crate::dependency_test_support::owner_epoch_contract::{
+        assert_replacement_authorized, bind_admitted_replacement, owner, replacement,
+        seed_owner_epoch,
+    };
+
+    let (client, name, store) = database().await;
+    let child = live(&store, "sbx_suspended_owner_epoch", false).await;
+    let snapshot = store
+        .retained_suspended_reopen_snapshot(&child.sandbox_id)
+        .await
+        .unwrap();
+    let before = snapshot.retained.sandbox.clone();
+    seed_owner_epoch(&client, &name, &before, 7).await;
+    let accepted = store
+        .admit_suspended_reopen(RetainedSuspendedReopenRequest {
+            repeat_authorized: false,
+            proof: proof(&snapshot).unwrap(),
+            snapshot,
+            key_sha256: "f".repeat(64),
+            requested_at: AT.into(),
+        })
+        .await
+        .unwrap();
+    let operation = store
+        .read_admitted_sandbox_operation(&before.id, sandbox_shard_id(before.id.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(operation.lease.op_id, accepted.operation_id);
+    let previous = owner(
+        &before,
+        &operation.lease.owner_member,
+        7,
+        before.runtime.as_ref().unwrap(),
+    );
+    assert!(operation.runtime_generation > previous.runtime.generation);
+    let mut next = replacement(
+        &previous,
+        operation.owner_epoch,
+        operation.runtime_generation,
+    );
+    next.runtime.boot_id = "c".repeat(32);
+    let next = bind_admitted_replacement(
+        &store,
+        &operation,
+        before.runtime.as_ref().unwrap(),
+        &previous,
+        next,
+    )
+    .await;
+    client.database(&name).drop().await.unwrap();
+    assert_replacement_authorized(previous, next);
+}

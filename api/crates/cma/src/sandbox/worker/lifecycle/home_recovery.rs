@@ -385,3 +385,89 @@ pub(super) fn retained_revive_successor(
         .collect();
     successor
 }
+
+impl SandboxWorker {
+    pub(in crate::sandbox) async fn qualify_retained_receiver(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::OperationContext,
+        layer2_core::sandbox::store::SandboxStoreError,
+    > {
+        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+        use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
+
+        if ctx.lease.op_kind != MajorOpKind::ReviveSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+            || !matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. })
+        {
+            return Ok(ctx.clone());
+        }
+        let Some(receipt) = store.retained_reopen_receipt(&ctx.sandbox_id).await? else {
+            return Ok(ctx.clone());
+        };
+        if receipt.accepted.operation_id != ctx.lease.op_id
+            || receipt.proof.expected_runtime.boot_id.as_deref()
+                == Some(&receipt.proof.observed_boot)
+        {
+            return Ok(ctx.clone());
+        }
+        let sandbox = store
+            .get_sandbox(&ctx.sandbox_id)
+            .await?
+            .ok_or(SandboxStoreError::Conflict)?;
+        let binding = sandbox
+            .runtime
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let expected = &receipt.proof;
+        if binding.runtime_id != expected.expected_runtime.runtime_id
+            || binding.provision_generation != Some(ctx.runtime_generation)
+            || binding.boot_id.as_deref() != Some(expected.observed_boot.as_str())
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let reservation = store
+            .reserve_receiver_incarnation(
+                ctx,
+                ReceiverIncarnationTarget {
+                    revision: sandbox.revision,
+                    runtime_id: &binding.runtime_id,
+                    generation: ctx.runtime_generation,
+                    home_identity: &expected.home_identity,
+                },
+            )
+            .await?;
+        let adapter = self.dependencies.adapter.as_ref();
+        let handle = RuntimeHandle::new(&binding.runtime_id);
+        let status = adapter
+            .runtime_status(&handle)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        status
+            .validate_for(&layer3_adapter::RuntimeStatusRequest {
+                sandbox_id: ctx.sandbox_id.to_string(),
+                generation: ctx.runtime_generation,
+                home_identity: expected.home_identity.clone(),
+            })
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if !status.installation_ready
+            || status.restore_pending
+            || status.boot_id != expected.observed_boot
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        crate::sandbox::receiver_incarnation::bind_verified_receiver(
+            store,
+            adapter,
+            ctx,
+            &reservation,
+            &handle,
+            &status,
+        )
+        .await
+    }
+}

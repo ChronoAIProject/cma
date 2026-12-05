@@ -99,6 +99,20 @@ impl MongoOperationGrant {
         ctx: &OperationContext,
     ) -> Result<Option<ReceiverTarget>, SandboxStoreError> {
         if let Some(dispatch) = self.store.read_revive_receiver_dispatch(ctx).await? {
+            let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
+            let runtime = layer3_adapter::wire::v4::RuntimeIdentity {
+                sandbox_id: ctx.sandbox_id.to_string(),
+                generation: ctx.runtime_generation,
+                boot_id: dispatch.boot_id.clone(),
+                home_identity: dispatch.home_identity.clone(),
+            };
+            if !self
+                .store
+                .bound_receiver_matches(ctx, &handle, &runtime)
+                .await?
+            {
+                return Ok(None);
+            }
             return Ok(ReceiverTarget::revive_replacement(
                 ctx,
                 dispatch.runtime_id,
@@ -123,6 +137,17 @@ impl MongoOperationGrant {
             return Ok(None);
         };
         let target = ReceiverTarget::idle_reopen(ctx, &parent, &receipt);
+        if let Some(target) = &target {
+            if receipt.proof.expected_runtime.boot_id.as_deref()
+                != Some(receipt.proof.observed_boot.as_str())
+                && !self
+                    .store
+                    .bound_receiver_matches(ctx, &target.handle, &target.runtime)
+                    .await?
+            {
+                return Ok(None);
+            }
+        }
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         if target.is_none()
             || self
@@ -149,6 +174,14 @@ impl MongoOperationGrant {
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         let dispatch = self.store.read_image_update_receiver_dispatch(ctx).await?;
         let (target, until) = if let Some(dispatch) = dispatch {
+            let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
+            if !self
+                .store
+                .bound_receiver_matches(ctx, &handle, &dispatch.receiver)
+                .await?
+            {
+                return Ok(None);
+            }
             let Some(target) = ReceiverTarget::image_update_replacement(
                 ctx,
                 &parent,
