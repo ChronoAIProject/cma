@@ -665,6 +665,7 @@ dependencies = [
  "cmaeg-engine",
  "cmaeg-execution",
  "cmaeg-http",
+ "cmaeg-telegram",
  "dashmap",
  "futures-util",
  "governor",
@@ -765,6 +766,14 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cmaeg-telegram"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "url",
 ]
 
 [[package]]

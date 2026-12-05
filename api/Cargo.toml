@@ -16,6 +16,7 @@ members = [
     "crates/cmaeg-engine",
     "crates/cmaeg-execution",
     "crates/cmaeg-http",
+    "crates/cmaeg-telegram",
     "crates/cmaeg",
     "crates/cma-service-auth",
     "crates/cma-service-migrations",
