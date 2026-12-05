@@ -103,6 +103,10 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_fleet_log_percentage(config.agent_log_fleet_percent)
             .with_segment_adoption_enabled(config.features.segment_adoption_enabled)
             .with_bounded_title_reads(config.features.bounded_title_reads)
+            .with_bounded_legacy_reader_percentages(
+                config.features.bounded_title_legacy_percent,
+                config.features.bounded_approval_legacy_percent,
+            )
             .with_access_snapshot_session(config.features.access_snapshot_session)
             .with_resource_list_batch_reads(config.features.resource_list_batch_reads)
             .with_runtime_policy(config.runtime_policy())

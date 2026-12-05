@@ -1,3 +1,5 @@
+use super::admission_log::optional_percent;
+
 #[cfg(test)]
 mod agent_event_page_tests;
 #[cfg(test)]
@@ -265,6 +267,10 @@ impl FeatureFlags {
             stale_turn_reconciliation: flag(lookup, "CHRONO_STALE_TURN_RECONCILIATION_ENABLED")?,
             stale_turn_terminal: flag(lookup, "CHRONO_STALE_TURN_TERMINAL_ENABLED")?,
             bounded_approval_reads: flag(lookup, "CHRONO_AGENT_APPROVAL_BOUNDED_READS_ENABLED")?,
+            bounded_approval_legacy_percent: optional_percent(
+                lookup,
+                "CHRONO_AGENT_APPROVAL_BOUNDED_LEGACY_READS_PERCENT",
+            )?,
             model_budget_writes_enabled: flag(lookup, "CHRONO_MODEL_BUDGET_WRITES_ENABLED")?,
             model_credit_required: flag(lookup, "CHRONO_AGENT_MODEL_CREDIT_REQUIRED")?,
             model_request_budget_writes_enabled: flag(
@@ -298,6 +304,10 @@ impl FeatureFlags {
                 "CHRONO_STRICT_INACTIVITY_SESSION_EVIDENCE_ENABLED",
             )?,
             bounded_title_reads: flag(lookup, "CHRONO_AGENT_TITLE_BOUNDED_READS_ENABLED")?,
+            bounded_title_legacy_percent: optional_percent(
+                lookup,
+                "CHRONO_AGENT_TITLE_BOUNDED_LEGACY_READS_PERCENT",
+            )?,
             bounded_response_reads: flag(lookup, "CHRONO_AGENT_RESPONSE_BOUNDED_READS_ENABLED")?,
             active_log_proofs: flag(lookup, "CHRONO_AGENT_LOG_ACTIVE_PROOFS_ENABLED")?,
             legacy_answer_proofs: flag(lookup, "CHRONO_AGENT_LEGACY_ANSWER_PROOFS_ENABLED")?,

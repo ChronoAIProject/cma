@@ -171,18 +171,23 @@ async fn fleet_selection_and_restart_keep_the_approval_switch_independent() {
     // Reopening discards process-local activation state, preserving only the
     // durable proof. Neither the fleet selector nor the title switch enables
     // approval suffix reads; selected but unprepared Agents still read fully.
-    for (percent, enabled, title, trusted, rows) in [
-        (100, false, true, true, 1_001),
-        (100, true, false, true, 201),
-        (0, true, true, true, 1_001),
-        (100, true, true, false, 1_000),
+    // The approval fixture is in bucket 84. At fleet 100%, its own cap
+    // still selects the read path independently of the title cap.
+    for (percent, enabled, title, title_cap, approval_cap, trusted, rows) in [
+        (100, false, true, None, Some(100), true, 1_001),
+        (100, true, false, None, None, true, 201),
+        (100, true, true, Some(100), Some(50), true, 1_001),
+        (100, true, true, Some(0), Some(100), true, 201),
+        (0, true, true, None, Some(100), true, 1_001),
+        (100, true, true, None, Some(100), false, 1_000),
     ] {
         f.store = MongoSandboxStore::open(&f.client, &f.name)
             .await
             .unwrap()
             .with_fleet_log_percentage(percent)
             .with_bounded_title_reads(title)
-            .with_bounded_approval_reads(enabled);
+            .with_bounded_approval_reads(enabled)
+            .with_bounded_legacy_reader_percentages(title_cap, approval_cap);
         if !trusted {
             f.change_proof(doc! { "$unset": { INTEGRITY_FIELD: "" }})
                 .await;
@@ -200,7 +205,11 @@ async fn fleet_selection_and_restart_keep_the_approval_switch_independent() {
                 f.store.pending_agent_approvals(&f.id).await.unwrap(),
                 expected
             );
-            assert_eq!(telemetry::snapshot(AGENT_LOG)[2], rows);
+            assert_eq!(
+                telemetry::snapshot(AGENT_LOG)[2],
+                rows,
+                "approval cap {approval_cap:?}"
+            );
         })
         .await;
         f.assert_snapshot_reads();

@@ -30,21 +30,63 @@ pub(super) fn fleet_percent(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     explicit: &[layer2_core::AgentId],
 ) -> Result<u8, String> {
-    let value = lookup("CHRONO_AGENT_LOG_FLEET_PERCENT")?.unwrap_or_else(|| "0".into());
-    let percent = value
-        .parse::<u8>()
-        .ok()
-        .filter(|n| *n <= 100 && n.to_string() == value)
-        .ok_or("CHRONO_AGENT_LOG_FLEET_PERCENT must be an integer from 0 to 100")?;
+    let percent = optional_percent(lookup, "CHRONO_AGENT_LOG_FLEET_PERCENT")?.unwrap_or(0);
     if percent > 0 && !explicit.is_empty() {
         return Err("fleet percentage and explicit Agent cohort are mutually exclusive".into());
     }
     Ok(percent)
 }
 
+pub(super) fn optional_percent(
+    lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
+    key: &str,
+) -> Result<Option<u8>, String> {
+    lookup(key)?
+        .map(|value| {
+            value
+                .parse::<u8>()
+                .ok()
+                .filter(|n| *n <= 100 && n.to_string() == value)
+                .ok_or_else(|| format!("{key} must be an integer from 0 to 100"))
+        })
+        .transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::features::FeatureFlags;
+
+    #[test]
+    fn legacy_reader_percentages_are_independent_of_the_default_off_switches() {
+        let flags = FeatureFlags::from_lookup(&mut |_| Ok(None)).unwrap();
+        assert!(!flags.bounded_title_reads && !flags.bounded_approval_reads);
+        assert_eq!(flags.bounded_title_legacy_percent, None);
+        assert_eq!(flags.bounded_approval_legacy_percent, None);
+
+        let title = "CHRONO_AGENT_TITLE_BOUNDED_LEGACY_READS_PERCENT";
+        let approval = "CHRONO_AGENT_APPROVAL_BOUNDED_LEGACY_READS_PERCENT";
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok(match key {
+                key if key == title => Some("10".into()),
+                key if key == approval => Some("50".into()),
+                _ => None,
+            })
+        })
+        .unwrap();
+        assert!(!flags.bounded_title_reads && !flags.bounded_approval_reads);
+        assert_eq!(flags.bounded_title_legacy_percent, Some(10));
+        assert_eq!(flags.bounded_approval_legacy_percent, Some(50));
+
+        for key in [title, approval] {
+            for value in ["", "01", "101", "-1", "10%"] {
+                let error =
+                    FeatureFlags::from_lookup(&mut |name| Ok((name == key).then(|| value.into())))
+                        .unwrap_err();
+                assert!(error.contains(key));
+            }
+        }
+    }
 
     #[test]
     fn cohort_defaults_off_and_rejects_ambiguous_input() {
