@@ -129,13 +129,17 @@ impl Pins {
             ..Self::default()
         }
     }
-    pub(in crate::store) fn defaults(defaults: &PlatformDefaults) -> Self {
-        Self::trigger(&TriggerTarget {
+    pub(in crate::store) fn defaults(defaults: &PlatformDefaults, strict: bool) -> Self {
+        let mut pins = Self::trigger(&TriggerTarget {
             agent_profile: defaults.agent_profile.clone(),
             workspace_profile: defaults.workspace_profile.clone(),
             sandbox_profile: defaults.sandbox_profile.clone(),
             inline: None,
-        })
+        });
+        if strict {
+            pins.required.clone_from(&pins.references);
+        }
+        pins
     }
     pub(in crate::store) fn strict(pin: Pin) -> Self {
         Self {

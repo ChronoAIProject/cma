@@ -1,5 +1,6 @@
 use super::*;
 
+mod default_profile_versions;
 mod schema_tests;
 
 #[tokio::test]

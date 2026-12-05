@@ -12,6 +12,7 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 
 use super::{
+    default_profiles::DefaultProfileVersion,
     durability::majority_collection,
     profile_draft_admission::{self, Error as AdmissionError, Mutation, Pins},
     schema::{self, DOCUMENT_SCHEMA_VERSION},
@@ -98,6 +99,7 @@ pub struct MongoPlatformSettingsStore {
     initial_settings: super::settings_defaults::InitialSettings,
     client: Client,
     settings: Collection<SettingsDoc>,
+    candidate_defaults_writes_enabled: bool,
 }
 
 impl MongoPlatformSettingsStore {
@@ -134,7 +136,15 @@ impl MongoPlatformSettingsStore {
             initial_settings,
             client: client.clone(),
             settings: majority_collection(&database, SETTINGS),
+            candidate_defaults_writes_enabled: false,
         })
+    }
+
+    /// Candidate activation is exercised against Mongo before rollout wiring.
+    #[cfg(test)]
+    pub(super) fn with_candidate_defaults_writes(mut self) -> Self {
+        self.candidate_defaults_writes_enabled = true;
+        self
     }
 
     async fn current_revision(&self) -> Result<u64, StoreError> {
@@ -203,7 +213,13 @@ impl MongoPlatformSettingsStore {
                 actual: 0,
             })?;
         let database = self.client.database(&self.settings.namespace().db);
-        let mut pins = Pins::defaults(&settings.defaults);
+        let selects_candidate = DefaultProfileVersion::selects_candidate(&settings.defaults)?;
+        if selects_candidate && !self.candidate_defaults_writes_enabled {
+            return Err(StoreError::ReferenceUnavailable(
+                "candidate default Profile writes are disabled".into(),
+            ));
+        }
+        let mut pins = Pins::defaults(&settings.defaults, selects_candidate);
         let result = profile_draft_admission::transact(
             &self.client,
             &database,

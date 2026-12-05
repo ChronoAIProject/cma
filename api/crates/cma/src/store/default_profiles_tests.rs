@@ -1,4 +1,5 @@
-use super::*;
+use super::{verification::default_profile_matches, *};
+use layer2_core::profiles::{AgentProfileRef, WorkspaceProfileRef};
 
 fn bounds() -> ProfileCapacityBounds {
     ProfileCapacityBounds {
@@ -17,8 +18,14 @@ async fn records_are_public_deterministic_and_reference_each_other() {
         agent_model: "model-a".into(),
         agent_effort: ThinkingEffort::High,
     };
-    let first = spec.records(bounds(), &[]).await.unwrap();
-    let second = spec.records(bounds(), &[]).await.unwrap();
+    let first = spec
+        .records(DefaultProfileVersion::V2, bounds(), &[])
+        .await
+        .unwrap();
+    let second = spec
+        .records(DefaultProfileVersion::V2, bounds(), &[])
+        .await
+        .unwrap();
     assert_eq!(first.agent, second.agent);
     assert_eq!(first.agent_revision, second.agent_revision);
     assert_eq!(first.workspace_revision, second.workspace_revision);
@@ -64,7 +71,10 @@ async fn used_default_profiles_remain_valid_without_accepting_configuration_drif
         agent_model: "model-a".into(),
         agent_effort: ThinkingEffort::High,
     };
-    let expected = spec.records(bounds(), &[]).await.unwrap();
+    let expected = spec
+        .records(DefaultProfileVersion::V2, bounds(), &[])
+        .await
+        .unwrap();
     for count in [1, 10, i64::MAX as u64] {
         let mut agent = expected.agent.clone();
         agent.uses_count = count;
@@ -113,5 +123,8 @@ async fn deployment_reservation_must_fit_publication_bounds() {
         agent_model: "model-a".into(),
         agent_effort: ThinkingEffort::High,
     };
-    assert!(spec.records(bounds(), &[]).await.is_err());
+    assert!(spec
+        .records(DefaultProfileVersion::V2, bounds(), &[])
+        .await
+        .is_err());
 }

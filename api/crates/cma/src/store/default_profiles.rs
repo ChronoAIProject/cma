@@ -1,29 +1,28 @@
-//! Deterministic deployment-owned profiles created on a fresh database.
+//! Deterministic deployment-owned Profile sets and startup verification.
 
 use layer2_core::profiles::{
-    AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileRevision, AgentProvider,
-    ModelAccess, PermissionLevel, ProfileCapacityBounds, ProfileStoreError, ProfileVisibility,
-    SandboxProfile, SandboxProfileContent, SandboxProfileRevision, ThinkingEffort,
-    WorkspaceLocation, WorkspaceProfile, WorkspaceProfileContent, WorkspaceProfileRef,
-    WorkspaceProfileRevision,
+    AgentProfile, AgentProfileContent, AgentProfileRevision, AgentProvider, ModelAccess,
+    PermissionLevel, ProfileCapacityBounds, ProfileStoreError, ProfileVisibility, SandboxProfile,
+    SandboxProfileContent, SandboxProfileRevision, ThinkingEffort, WorkspaceLocation,
+    WorkspaceProfile, WorkspaceProfileContent, WorkspaceProfileRevision,
 };
-use layer2_core::{
-    AgentProfileId, SandboxProfileId, StoreError, SubjectId, WorkspaceProfileId,
-    DEFAULT_AGENT_PROFILE_ID, DEFAULT_PROFILE_REVISION, DEFAULT_SANDBOX_PROFILE_ID,
-    DEFAULT_WORKSPACE_PROFILE_ID,
-};
-use mongodb::bson::{doc, Bson, Document};
+use layer2_core::{PlatformDefaults, StoreError, SubjectId, DEFAULT_PROFILE_REVISION};
+use mongodb::bson::{doc, Document};
 use mongodb::Collection;
-use serde::de::DeserializeOwned;
 
 use super::profile_documents::revision_document;
-use super::sandbox_mongo::{read_record, require_version, MongoProfileStore};
+use super::sandbox_mongo::MongoProfileStore;
 use super::{agent_profiles, sandbox_profiles, workspace_profiles};
 
 pub(super) const SYSTEM_OWNER: &str = "system";
 const SEEDED_AT: &str = "2026-09-05T00:00:00Z";
 const DEFAULT_MAX_WORKSPACES: u8 = 4;
 const DEFAULT_MAX_AGENTS_PER_WORKSPACE: u8 = 4;
+
+mod verification;
+mod version;
+use verification::{verify_profile, verify_revision};
+pub(super) use version::DefaultProfileVersion;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DefaultProfileSpec {
@@ -45,13 +44,19 @@ struct DefaultProfileRecords {
 impl DefaultProfileSpec {
     async fn records(
         &self,
+        version: DefaultProfileVersion,
         bounds: ProfileCapacityBounds,
         scanner: &dyn layer2_core::profiles::PublicValueScanner,
     ) -> Result<DefaultProfileRecords, StoreError> {
         let owner = SubjectId::new(SYSTEM_OWNER);
+        let defaults = version.defaults();
+        let (model, effort) = match version {
+            DefaultProfileVersion::V2 => (self.agent_model.as_str(), self.agent_effort),
+            DefaultProfileVersion::V3 => ("gpt-6.2-sol", ThinkingEffort::High),
+        };
         let agent = AgentProfile {
             internal: false,
-            id: AgentProfileId(DEFAULT_AGENT_PROFILE_ID.into()),
+            id: defaults.agent_profile.id.clone(),
             owner: owner.clone(),
             name: "Default agent".into(),
             description: "Deployment-owned default agent profile.".into(),
@@ -60,8 +65,8 @@ impl DefaultProfileSpec {
             uses_count: 0,
             draft: AgentProfileContent {
                 isolated_agent: false,
-                model: Some(self.agent_model.clone()),
-                thinking_effort: self.agent_effort,
+                model: Some(model.into()),
+                thinking_effort: effort,
                 permission_level: PermissionLevel::Autonomous,
                 skills: Vec::new(),
                 system_prompt: String::new(),
@@ -76,7 +81,7 @@ impl DefaultProfileSpec {
             .map_err(profile_invalid)?;
         let workspace = WorkspaceProfile {
             internal: false,
-            id: WorkspaceProfileId(DEFAULT_WORKSPACE_PROFILE_ID.into()),
+            id: defaults.workspace_profile.id.clone(),
             owner: owner.clone(),
             name: "Default workspace".into(),
             description: "Deployment-owned default workspace profile.".into(),
@@ -89,10 +94,7 @@ impl DefaultProfileSpec {
                 },
                 name: "workspace".into(),
                 setup_commands: Vec::new(),
-                agent_profiles: vec![AgentProfileRef::new(
-                    agent.id.clone(),
-                    DEFAULT_PROFILE_REVISION,
-                )],
+                agent_profiles: vec![defaults.agent_profile],
             },
             draft_version: 1,
             created_at: SEEDED_AT.into(),
@@ -105,7 +107,7 @@ impl DefaultProfileSpec {
         let sandbox = SandboxProfile {
             internal: false,
             availability: Default::default(),
-            id: SandboxProfileId(DEFAULT_SANDBOX_PROFILE_ID.into()),
+            id: defaults.sandbox_profile.id,
             owner,
             name: "Default sandbox".into(),
             description: "Deployment-owned default sandbox profile.".into(),
@@ -124,10 +126,7 @@ impl DefaultProfileSpec {
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: DEFAULT_MAX_WORKSPACES,
                 max_agents_per_workspace: DEFAULT_MAX_AGENTS_PER_WORKSPACE,
-                workspace_profiles: vec![WorkspaceProfileRef::new(
-                    workspace.id.clone(),
-                    DEFAULT_PROFILE_REVISION,
-                )],
+                workspace_profiles: vec![defaults.workspace_profile],
                 software_install_commands: Vec::new(),
                 environment_variables: Vec::new(),
             },
@@ -152,13 +151,46 @@ impl DefaultProfileSpec {
 }
 
 impl MongoProfileStore {
-    pub(crate) async fn seed_default_profiles(
+    pub(crate) async fn prepare_default_profiles(
+        &self,
+        defaults: &PlatformDefaults,
+        spec: &DefaultProfileSpec,
+        bounds: ProfileCapacityBounds,
+        scanner: &dyn layer2_core::profiles::PublicValueScanner,
+    ) -> Result<(), StoreError> {
+        if DefaultProfileVersion::selects_candidate(defaults)? {
+            let candidate = spec
+                .records(DefaultProfileVersion::V3, bounds, scanner)
+                .await?;
+            if !self.verify_default_profiles(&candidate).await? {
+                return Err(StoreError::Malformed(
+                    "active candidate default Profiles could not be verified".into(),
+                ));
+            }
+        } else if DefaultProfileVersion::V2.referenced_by(defaults) {
+            self.seed_default_profiles(spec, bounds, scanner).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn seed_default_profiles(
         &self,
         spec: &DefaultProfileSpec,
         bounds: ProfileCapacityBounds,
         scanner: &dyn layer2_core::profiles::PublicValueScanner,
     ) -> Result<(), StoreError> {
-        let records = spec.records(bounds, scanner).await?;
+        self.publish_default_profiles(DefaultProfileVersion::V2, spec, bounds, scanner)
+            .await
+    }
+
+    pub(super) async fn publish_default_profiles(
+        &self,
+        version: DefaultProfileVersion,
+        spec: &DefaultProfileSpec,
+        bounds: ProfileCapacityBounds,
+        scanner: &dyn layer2_core::profiles::PublicValueScanner,
+    ) -> Result<(), StoreError> {
+        let records = spec.records(version, bounds, scanner).await?;
         let documents = [
             (
                 &self.agent_profiles,
@@ -212,6 +244,10 @@ impl MongoProfileStore {
         }
         if self.verify_default_profiles(&records).await? {
             tracing::info!("deployment-owned default profiles are ready");
+        } else if matches!(version, DefaultProfileVersion::V3) {
+            return Err(StoreError::Malformed(
+                "published candidate default Profiles could not be verified".into(),
+            ));
         }
         Ok(())
     }
@@ -330,137 +366,6 @@ async fn insert_if_absent(
                 collection.name()
             ))
         })
-}
-
-async fn verify_profile<T: PartialEq + DeserializeOwned>(
-    collection: &Collection<Document>,
-    id: &str,
-    expected: &T,
-    decode: fn(&Document) -> Result<T, ProfileStoreError>,
-    usage: fn(&mut T) -> &mut u64,
-    contain_documents: bool,
-) -> Result<bool, StoreError> {
-    let document = required_document(collection, id).await?;
-    let publication_matches = document
-        .get_i64("last_revision")
-        .is_ok_and(|revision| revision == i64::from(DEFAULT_PROFILE_REVISION))
-        && document.get("latest_published_at") == Some(&Bson::String(SEEDED_AT.into()));
-    if !publication_matches {
-        if contain_documents {
-            return hold_default_metadata(collection, &document, |record| {
-                default_profile_matches(record, expected, usage)
-            });
-        }
-        return Err(StoreError::Malformed(format!(
-            "deployment default {id} disagrees with this process configuration"
-        )));
-    }
-    let Some(actual) = decode_default(collection, id, &document, decode)? else {
-        return Ok(false);
-    };
-    if default_profile_matches(actual, expected, usage) {
-        return Ok(true);
-    }
-    Err(StoreError::Malformed(format!(
-        "deployment default {id} disagrees with this process configuration"
-    )))
-}
-
-fn default_profile_matches<T: PartialEq>(
-    mut actual: T,
-    expected: &T,
-    usage: fn(&mut T) -> &mut u64,
-) -> bool {
-    // Usage is derived activity, not deployment configuration. Never write it back.
-    *usage(&mut actual) = 0;
-    &actual == expected
-}
-
-async fn verify_revision<T: PartialEq + DeserializeOwned>(
-    collection: &Collection<Document>,
-    profile_id: &str,
-    expected: &T,
-    decode: fn(&Document) -> Result<T, ProfileStoreError>,
-    contain_documents: bool,
-) -> Result<bool, StoreError> {
-    let id = format!("{profile_id}:{DEFAULT_PROFILE_REVISION:010}");
-    let document = required_document(collection, &id).await?;
-    if document.get_str("profile_id").ok() != Some(profile_id)
-        || !super::sandbox_mongo::i64_field_matches(
-            &document,
-            "revision",
-            i64::from(DEFAULT_PROFILE_REVISION),
-        )
-    {
-        if contain_documents {
-            return hold_default_metadata(collection, &document, |record: T| &record == expected);
-        }
-        return Err(StoreError::Malformed(format!(
-            "deployment default revision {id} disagrees with this process configuration"
-        )));
-    }
-    let Some(actual) = decode_default(collection, &id, &document, decode)? else {
-        return Ok(false);
-    };
-    if &actual == expected {
-        return Ok(true);
-    }
-    Err(StoreError::Malformed(format!(
-        "deployment default revision {id} disagrees with this process configuration"
-    )))
-}
-
-fn hold_default_metadata<T: DeserializeOwned>(
-    collection: &Collection<Document>,
-    document: &Document,
-    matches: impl FnOnce(T) -> bool,
-) -> Result<bool, StoreError> {
-    require_version(document).map_err(StoreError::Malformed)?;
-    if document.contains_key("account_erasure_retained")
-        || read_record::<T>(document).is_ok_and(|record| !matches(record))
-    {
-        return Err(StoreError::Malformed(
-            "deployment default payload conflicts with process configuration".into(),
-        ));
-    }
-    super::schema::log_held_document(collection.name(), document.get("_id"));
-    Ok(false)
-}
-
-fn decode_default<T: DeserializeOwned>(
-    collection: &Collection<Document>,
-    id: &str,
-    document: &Document,
-    decode: fn(&Document) -> Result<T, ProfileStoreError>,
-) -> Result<Option<T>, StoreError> {
-    require_version(document).map_err(StoreError::Malformed)?;
-    match decode(document) {
-        Ok(record) => Ok(Some(record)),
-        Err(ProfileStoreError::Corrupt(_))
-            if !document.contains_key("account_erasure_retained")
-                && read_record::<T>(document).is_err() =>
-        {
-            tracing::error!(
-                collection = collection.name(),
-                document_id = id,
-                failure = "malformed_profile_payload",
-                "Deployment default Profile quarantined in place"
-            );
-            Ok(None)
-        }
-        Err(error) => Err(profile_store_error(error)),
-    }
-}
-
-async fn required_document(
-    collection: &Collection<Document>,
-    id: &str,
-) -> Result<Document, StoreError> {
-    collection
-        .find_one(doc! { "_id": id })
-        .await
-        .map_err(|error| StoreError::Unavailable(error.to_string()))?
-        .ok_or_else(|| StoreError::Malformed(format!("default profile document {id} is missing")))
 }
 
 #[cfg(test)]
