@@ -21,6 +21,7 @@ pub(in crate::store) mod home_backup_catalog;
 pub(in crate::store) mod index_inventory;
 mod index_plan;
 mod index_toolkit;
+mod lifecycle_history;
 pub(in crate::store) mod measured_batches;
 pub(in crate::store) mod measured_custody;
 pub(in crate::store) mod measured_index;
@@ -144,6 +145,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             startup_schema::ID
                 | atomic_lifecycle::MIGRATION_ID
                 | atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID
+                | lifecycle_history::WAVE_ONE_ID
                 | outbox_owner_index::ID
                 | warm_pool_v2::ID
         )
@@ -274,6 +276,7 @@ impl<'a> LifecycleCommand<'a> {
             ["--migration-status", id @ (MIGRATION_ID | REVIVE_DRAIN_BOOTSTRAP_ID)] => {
                 Ok(Self::Status(id))
             }
+            ["--migration-status", id @ lifecycle_history::WAVE_ONE_ID] => Ok(Self::Status(id)),
             ["--migration-apply", MIGRATION_ID, checksum, image] => {
                 Ok(Self::Apply(checksum, image))
             }
@@ -334,7 +337,7 @@ async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
     let manifest = runner.manifest(atomic_lifecycle::MIGRATION_ID)?;
     match command {
         Plan => atomic_lifecycle::plan(&runner).await,
-        Status(id) => runner.status(runner.manifest(id)?).await,
+        Status(id) => lifecycle_history::status(&runner, &database, id).await,
         Apply(checksum, image) => {
             atomic_lifecycle::apply(
                 &runner,

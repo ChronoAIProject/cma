@@ -48,6 +48,21 @@ impl WarmPoolPoint {
     }
 }
 
+/// The operation held at a boundary, as its arrival reports it so a
+/// qualification client can join the hold to its durable claim, lease and debt.
+/// Each field is the operation's own record; `None` where the boundary has none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WarmPoolHolder<'a> {
+    /// The operation that admitted the work, unchanged across takeovers.
+    pub op_id: Option<&'a str>,
+    /// The fence that admitted it, as its claim lease and debt record it.
+    pub op_fence: Option<u64>,
+    /// The provider Claim name its claim lease records.
+    pub claim_name: Option<&'a str>,
+    pub sandbox_id: Option<&'a str>,
+    pub pool_id: Option<&'a str>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::WarmPoolPoint;

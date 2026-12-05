@@ -90,15 +90,18 @@ impl MongoWarmPoolV2Store {
         &self.outbox
     }
 
-    #[cfg(test)]
-    pub(crate) fn deployment_id(&self) -> &str {
-        &self.deployment_id
-    }
-
-    pub(super) async fn run_snapshot_tx<T, F>(&self, mut body: F) -> Result<T, WarmPoolV2StoreError>
+    /// Run `body` in a snapshot transaction, retrying transient failures.
+    /// The second argument only bounds every session borrow `'a` by
+    /// `'env`, so the body's future may borrow `self` and the caller's
+    /// locals for the whole transaction.
+    pub(super) async fn run_snapshot_tx<'env, T, F>(
+        &'env self,
+        mut body: F,
+    ) -> Result<T, WarmPoolV2StoreError>
     where
         F: for<'a> FnMut(
             &'a mut ClientSession,
+            &'a &'env (),
         ) -> Pin<
             Box<dyn Future<Output = Result<T, WarmPoolV2StoreError>> + Send + 'a>,
         >,
@@ -106,7 +109,7 @@ impl MongoWarmPoolV2Store {
         for attempt in 1..=TRANSACTION_ATTEMPTS {
             let mut session = self.client.start_session().await?;
             start_transaction(&mut session).await?;
-            match body(&mut session).await {
+            match body(&mut session, &&()).await {
                 Ok(value) => match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => return Ok(value),
                     CommitOutcome::Retry(error) if attempt < TRANSACTION_ATTEMPTS => {

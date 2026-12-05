@@ -110,15 +110,6 @@ pub(super) struct Hint {
 }
 
 impl WakeAfterCommit {
-    #[cfg(test)]
-    pub(crate) fn standalone(
-        routing: DispatchRouting,
-        local: String,
-        lanes: [Arc<Notify>; 4],
-    ) -> Self {
-        Self::with_lanes(routing, local, expand_lanes(lanes))
-    }
-
     pub(crate) fn with_lanes(
         routing: DispatchRouting,
         local: String,

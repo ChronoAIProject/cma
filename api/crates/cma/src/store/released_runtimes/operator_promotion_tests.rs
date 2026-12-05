@@ -117,7 +117,10 @@ async fn an_operator_promotes_a_frozen_lane_through_one_fenced_transition() {
         lanes.load(ReleasedLane::Agent).await.unwrap(),
         Some(released.clone())
     );
-    assert_eq!(promotion_history(&lanes).await, [target.clone()]);
+    assert_eq!(
+        promotion_history(&lanes).await,
+        std::slice::from_ref(&target)
+    );
 
     // A member's next refresh publishes the release and wakes the lanes armed before it.
     assert_eq!(release.refresh().await.unwrap().agent, target);

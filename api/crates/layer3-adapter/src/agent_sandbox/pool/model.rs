@@ -5,7 +5,6 @@ use serde_json::json;
 pub(super) use super::home_origin::{digest, recorded_digest};
 pub(crate) use super::model_verify::contains;
 pub(super) use super::model_verify::{verify, verify_identity, verify_spec};
-pub(super) use super::pod_policy::policy_digest;
 pub use super::pod_policy::NativePoolPodPolicy;
 use super::{rejected, AgentSandboxConfig, Result, API_VERSION, DIGEST_ANNOTATION, OWNER_LABEL};
 use crate::{HomeVolumePolicy, HomeVolumeRequest, RuntimeImage};

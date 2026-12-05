@@ -104,7 +104,7 @@ impl MongoWarmPoolV2Store {
             return Err(WarmPoolV2StoreError::Invalid("candidate_pool_id"));
         }
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 let raw_lane = self
                     .lane_releases
@@ -224,7 +224,7 @@ impl MongoWarmPoolV2Store {
         if pool_id.is_empty() || target_replicas > MAX_TARGET_REPLICAS {
             return Err(WarmPoolV2StoreError::Invalid("retarget_lane_default_input"));
         }
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 let Some(raw_lane) = self
                     .lane_releases

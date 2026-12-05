@@ -1,13 +1,40 @@
-use std::sync::atomic::AtomicU32;
+use std::{sync::atomic::AtomicU32, task::Poll};
 
 use super::*;
 
 const WINDOW: Duration = Duration::from_secs(60);
 const FP5: WarmPoolPoint = WarmPoolPoint::ReconcileBeforeProviderWrite;
+const NONE: WarmPoolHolder<'static> = WarmPoolHolder {
+    op_id: None,
+    op_fence: None,
+    claim_name: None,
+    sandbox_id: None,
+    pool_id: None,
+};
+const CLAIM: WarmPoolHolder<'static> = WarmPoolHolder {
+    op_id: Some("op-3"),
+    op_fence: Some(3),
+    claim_name: Some("claim-name"),
+    sandbox_id: Some("sbx_1"),
+    pool_id: Some("pool-a"),
+};
 
 fn hold(registry: &WarmPoolRegistry, selector: &'static str) -> tokio::task::JoinHandle<()> {
     let registry = registry.clone();
-    tokio::spawn(async move { registry.reach(FP5, &[selector], Some(7)).await })
+    tokio::spawn(async move {
+        registry
+            .reach(
+                FP5,
+                &[selector],
+                WarmPoolHolder {
+                    op_id: Some("op-7"),
+                    op_fence: Some(7),
+                    pool_id: Some(selector),
+                    ..NONE
+                },
+            )
+            .await
+    })
 }
 
 struct Counter(AtomicU32);
@@ -32,26 +59,27 @@ async fn only_the_selected_operation_is_held_and_only_until_release() {
     // Another boundary or another operation passes straight through.
     let before = Instant::now();
     registry
-        .reach(WarmPoolPoint::LaneBeforePromote, &["pool-a"], None)
+        .reach(WarmPoolPoint::LaneBeforePromote, &["pool-a"], NONE)
         .await;
-    registry.reach(FP5, &["pool-b"], None).await;
+    registry.reach(FP5, &["pool-b"], NONE).await;
     assert_eq!(Instant::now(), before);
 
     let held = hold(&registry, "pool-a");
     let arrival = arm.reached(before + WINDOW).await.unwrap();
-    assert_eq!(
-        arrival,
-        WarmPoolArrival {
-            point: FP5,
-            op_fence: Some(7),
-            selectors: vec!["pool-a".to_owned()],
-        }
-    );
+    assert_eq!(arrival.point, FP5);
+    assert_eq!(arrival.op_id.as_deref(), Some("op-7"));
+    assert_eq!(arrival.op_fence, Some(7));
+    assert_eq!(arrival.pool_id.as_deref(), Some("pool-a"));
+    assert_eq!(arrival.claim_name, None);
+    assert_eq!(arrival.selectors, ["pool-a"]);
+    assert_eq!(arrival.hold_ms, 30_000);
+    assert!(arrival.reached_at_ms > 0);
+    assert_eq!(arrival.release_at_ms, arrival.reached_at_ms + 30_000);
     assert_eq!(arm.reached(before).await, Some(arrival));
     tokio::task::yield_now().await;
     assert!(!held.is_finished());
     // The arm holds one operation: the next one passes through.
-    registry.reach(FP5, &["pool-a"], None).await;
+    registry.reach(FP5, &["pool-a"], NONE).await;
     assert_eq!(Instant::now(), before);
     assert!(arm.release());
     assert!(!arm.release());
@@ -117,19 +145,19 @@ async fn arms_are_bounded_and_unreached_arms_disarm_when_released_dropped_or_exp
     );
     drop(arms);
     let before = Instant::now();
-    registry.reach(FP5, &["pool-0"], None).await;
+    registry.reach(FP5, &["pool-0"], NONE).await;
     assert_eq!(Instant::now(), before);
 
     let released = registry.arm(FP5, "pool-1", WINDOW, None).unwrap();
     assert!(released.release());
-    registry.reach(FP5, &["pool-1"], None).await;
+    registry.reach(FP5, &["pool-1"], NONE).await;
     assert_eq!(Instant::now(), before);
 
     let expired = registry.arm(FP5, "pool-0", WINDOW, None).unwrap();
     tokio::time::advance(WINDOW).await;
     assert!(expired.reached(Instant::now() + WINDOW).await.is_none());
     let before = Instant::now();
-    registry.reach(FP5, &["pool-0"], None).await;
+    registry.reach(FP5, &["pool-0"], NONE).await;
     assert_eq!(Instant::now(), before);
     assert!(std::ptr::eq(global(), global()));
 }
@@ -152,7 +180,7 @@ async fn a_held_operation_replays_on_request_and_its_aliases_match_its_later_bou
                 .reach_replayable(
                     WarmPoolPoint::ClaimAfterTxn1,
                     &["claim-key", "sbx_1", "idem-key"],
-                    Some(3),
+                    CLAIM,
                     Some(&*counter),
                 )
                 .await;
@@ -161,7 +189,7 @@ async fn a_held_operation_replays_on_request_and_its_aliases_match_its_later_bou
                 .reach(
                     WarmPoolPoint::AdoptBeforeTxn2,
                     &["claim-key", "sbx_1"],
-                    Some(3),
+                    CLAIM,
                 )
                 .await;
         }
@@ -174,6 +202,14 @@ async fn a_held_operation_replays_on_request_and_its_aliases_match_its_later_bou
     assert!(fp1.release());
     let at_fp3 = fp3.reached(deadline).await.unwrap();
     assert_eq!(at_fp3.point, WarmPoolPoint::AdoptBeforeTxn2);
+    assert_eq!(at_fp3.op_id.as_deref(), Some("op-3"));
+    // Both boundaries of one claim report the same typed claim identity.
+    for arrival in [&at_fp1, &at_fp3] {
+        assert_eq!(arrival.op_fence, Some(3));
+        assert_eq!(arrival.claim_name.as_deref(), Some("claim-name"));
+        assert_eq!(arrival.sandbox_id.as_deref(), Some("sbx_1"));
+        assert_eq!(arrival.pool_id.as_deref(), Some("pool-a"));
+    }
     assert!(fp3.release());
     work.await.unwrap();
 
@@ -186,4 +222,76 @@ async fn a_held_operation_replays_on_request_and_its_aliases_match_its_later_bou
     assert_eq!(idle.reached(deadline).await.unwrap().op_fence, Some(7));
     assert!(idle.release());
     work.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_holder_reports_why_and_when_it_resumed() {
+    let registry = WarmPoolRegistry::default();
+    let hold_for = Some(Duration::from_secs(10));
+    // A release resumes the holder before its hold ends.
+    let released = registry.arm(FP5, "pool-a", WINDOW, hold_for).unwrap();
+    let work = hold(&registry, "pool-a");
+    let arrival = released.reached(Instant::now() + WINDOW).await.unwrap();
+    assert_eq!(arrival.hold_ms, 10_000);
+    assert_eq!(arrival.release_at_ms, arrival.reached_at_ms + 10_000);
+    tokio::time::advance(Duration::from_secs(4)).await;
+    assert!(released.release());
+    let resume = released.resumed(Instant::now() + WINDOW).await.unwrap();
+    work.await.unwrap();
+    assert_eq!(resume.cause, WarmPoolResumeCause::Released);
+    assert_eq!(resume.cause.as_str(), "released");
+    assert_eq!(resume.held_ms, 4_000);
+    assert!(resume.resumed_at_ms >= arrival.reached_at_ms);
+    assert!(resume.resumed_mono_ms >= arrival.reached_mono_ms);
+    assert_eq!(released.resume(), Some(resume));
+
+    // An expired hold is reported as such, never as a release.
+    let expired = registry.arm(FP5, "pool-b", WINDOW, hold_for).unwrap();
+    let work = hold(&registry, "pool-b");
+    assert!(expired.reached(Instant::now() + WINDOW).await.is_some());
+    work.await.unwrap();
+    let resume = expired.resumed(Instant::now()).await.unwrap();
+    assert_eq!(resume.cause, WarmPoolResumeCause::HoldExpired);
+    assert_eq!(resume.cause.as_str(), "hold_expired");
+    assert_eq!(resume.held_ms, 10_000);
+
+    // A released arm that nothing reached has no holder to report.
+    let idle = registry.arm(FP5, "pool-c", WINDOW, None).unwrap();
+    assert!(idle.release());
+    assert_eq!(idle.resumed(Instant::now() + WINDOW).await, None);
+}
+
+/// Poll `holder` once without letting it run again until the caller does.
+async fn poll_once<F: Future + ?Sized>(holder: Pin<&mut F>) -> Poll<F::Output> {
+    let mut holder = Some(holder);
+    std::future::poll_fn(|cx| Poll::Ready(holder.take().unwrap().poll(cx))).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_release_counts_by_when_it_was_issued_not_when_it_was_observed() {
+    let registry = WarmPoolRegistry::default();
+    let hold_for = Some(Duration::from_secs(10));
+    for (offset_s, cause, held_ms) in [
+        // Issued before the deadline but observed only after it, when the
+        // timer is also ready: the release ended the hold.
+        (4, WarmPoolResumeCause::Released, 12_000),
+        // Issued exactly at the deadline, with both ready: the hold expired.
+        (10, WarmPoolResumeCause::HoldExpired, 10_000),
+        // Issued after the deadline, with both ready: the hold expired.
+        (11, WarmPoolResumeCause::HoldExpired, 11_000),
+    ] {
+        let arm = registry.arm(FP5, "pool-a", WINDOW, hold_for).unwrap();
+        let mut holder = std::pin::pin!(registry.reach(FP5, &["pool-a"], NONE));
+        assert!(poll_once(holder.as_mut()).await.is_pending());
+        assert!(arm.reached(Instant::now()).await.is_some());
+        // The holder is not polled again until both branches are ready.
+        tokio::time::advance(Duration::from_secs(offset_s)).await;
+        assert!(arm.release());
+        let observed_s = held_ms / 1_000;
+        tokio::time::advance(Duration::from_secs(observed_s - offset_s)).await;
+        holder.await;
+        let resume = arm.resumed(Instant::now()).await.unwrap();
+        assert_eq!(resume.cause, cause, "release issued at {offset_s}s");
+        assert_eq!(resume.held_ms, held_ms);
+    }
 }

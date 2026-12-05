@@ -265,10 +265,6 @@ mod suggestions;
 pub(crate) mod task_audit;
 mod trigger_definitions;
 mod trigger_first_messages;
-pub(crate) mod worker_observations;
-#[cfg(test)]
-pub(crate) use native_prepared::NativePreparedClaim;
-pub(crate) use native_prepared::NativePreparedPlan;
 mod work_claim_authority;
 mod work_lease_parent;
 mod work_lease_renewal;
@@ -276,6 +272,7 @@ mod work_lease_update;
 mod work_publication;
 mod work_schema;
 pub(crate) use work_schema::ActiveReceiverPurpose;
+pub(crate) mod worker_observations;
 mod workspace_admission;
 mod workspace_prepare_recovery;
 mod workspace_profiles;
@@ -353,16 +350,6 @@ pub(crate) async fn open_pointer_fixture_sandbox_store(
         .with_managed_runtime_version(pin);
     store.released_lanes = Some(released.lanes.clone());
     Ok(store.with_released_runtime(released))
-}
-
-#[cfg(test)]
-pub(crate) async fn open_pointer_fixture_lifecycle_store(
-    database: &mongodb::Database,
-    released: &released_runtimes::StoreReleasedRuntime,
-) -> Result<MongoAgentLifecycleStore, layer2_core::StoreError> {
-    let mut store = MongoAgentLifecycleStore::open(database).await?;
-    store.released_lanes = Some(released.lanes.clone());
-    Ok(store)
 }
 
 impl MongoSandboxStore {

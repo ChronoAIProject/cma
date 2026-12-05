@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use layer2_core::warm_pool::{
-    LaneCandidateRelease, LaneRelease, WarmPoolLane, WarmPoolPoint, WarmPoolStatus,
+    LaneCandidateRelease, LaneRelease, WarmPoolHolder, WarmPoolLane, WarmPoolPoint, WarmPoolStatus,
     DEFAULT_SUPERSEDED_COOLDOWN_MS,
 };
 use tokio::sync::{watch, Notify};
@@ -211,7 +211,11 @@ impl LaneReleaseController {
         failpoints::reach(
             WarmPoolPoint::LaneBeforePromote,
             &[selector.as_str()],
-            Some(fence),
+            WarmPoolHolder {
+                op_id: lane.op_lease.as_ref().map(|lease| lease.op_id.as_str()),
+                op_fence: Some(fence),
+                ..WarmPoolHolder::default()
+            },
         )
         .await;
         let promotion = self

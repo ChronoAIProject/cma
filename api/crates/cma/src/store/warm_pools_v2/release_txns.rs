@@ -37,7 +37,7 @@ impl MongoWarmPoolV2Store {
             return Err(WarmPoolV2StoreError::Invalid("stage_lane_candidate_input"));
         }
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 let raw_lane = self
                     .lane_releases
@@ -244,7 +244,7 @@ impl MongoWarmPoolV2Store {
             ));
         }
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 let raw_lane = self
                     .lane_releases

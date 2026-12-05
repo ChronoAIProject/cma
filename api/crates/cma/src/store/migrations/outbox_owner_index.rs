@@ -9,7 +9,8 @@ use mongodb::bson::doc;
 use serde_json::{json, Value};
 
 use super::{
-    migration_client, migration_database_name, startup_schema, verify_lifecycle_role_scope, Result,
+    lifecycle_history, migration_client, migration_database_name, startup_schema,
+    verify_lifecycle_role_scope, Result,
 };
 
 pub(super) const ID: &str = Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID;
@@ -70,7 +71,7 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
     let runner = startup_schema::lifecycle_runner(&database).await?;
     match command {
         Command::Plan => runner.plan_outbox_owner_index().await,
-        Command::Status => runner.status(runner.manifest(ID)?).await,
+        Command::Status => lifecycle_history::status(&runner, &database, ID).await,
         Command::Apply(checksum, image) => {
             let source = option_env!("CHRONO_BUILD_SHA").unwrap_or("development");
             runner

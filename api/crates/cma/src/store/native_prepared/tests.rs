@@ -187,10 +187,6 @@ pub(in crate::store) fn unsettled_ready_doc() -> Document {
     document(&record).unwrap()
 }
 
-pub(in crate::store) fn settled_claimed_doc() -> Document {
-    document(&settled_claimed_record(plan())).unwrap()
-}
-
 pub(in crate::store) fn settled_claimed_doc_for_sandbox(sandbox: &Sandbox) -> Document {
     let mut profile = crate::store::agent_access_fixtures::sandbox("prepared")
         .profile
@@ -297,27 +293,6 @@ fn settled_claimed_record(p: NativePreparedPlan) -> Record {
         agent: None,
     });
     record
-}
-
-pub(in crate::store) fn settled_retired_doc() -> Document {
-    let p = plan();
-    let mut record = ready(Record {
-        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
-        plan: p,
-        ownership: None,
-    });
-    record.payload.state = WarmSandboxState::Retired;
-    record.payload.revision += 1;
-    let home = record.payload.home.as_mut().unwrap();
-    home.released = true;
-    let native = home.native_pool.as_mut().unwrap();
-    native.cleanup = Some(NativePoolCleanup {
-        request: native.request.clone(),
-        claim: native.claim.clone(),
-        members: vec![],
-    });
-    native.cleaned = true;
-    document(&record).unwrap()
 }
 
 async fn database() -> (mongodb::Client, String, MongoSandboxStore) {

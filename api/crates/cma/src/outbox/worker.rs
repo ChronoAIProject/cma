@@ -405,7 +405,14 @@ async fn dispatch(
                 .as_ref()
                 .ok_or(Failure::Retry(AttemptError::Unavailable))?;
             match cleanup
-                .execute(&deps.store, payload, claim, current, now_ms())
+                .execute(
+                    &deps.store,
+                    payload,
+                    row.origin.as_ref(),
+                    claim,
+                    current,
+                    now_ms(),
+                )
                 .await
             {
                 PoolClaimCleanupOutcome::AlreadySettledInTx(disposition) => {

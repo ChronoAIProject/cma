@@ -8,6 +8,7 @@ pub(crate) fn prepared_default_agent_profile(
     prepared_default_agent_profile_for(&crate::config::FeatureFlags::default())
 }
 
+#[cfg(test)]
 pub(crate) fn prepared_default_agent_profile_for(
     flags: &crate::config::FeatureFlags,
 ) -> Result<layer2_core::profiles::AgentProfileContent, String> {

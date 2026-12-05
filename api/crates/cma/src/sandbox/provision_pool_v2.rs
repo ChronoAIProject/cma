@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 
 use layer2_core::{
     operation_keys::ingress_payload_digest,
-    warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolPoint},
+    warm_pool::{WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolPoint},
     SubjectId,
 };
 use layer3_adapter::{
@@ -198,7 +198,15 @@ pub(crate) async fn select_and_adopt_v2(
         ];
         #[cfg(not(feature = "qualification-hooks"))]
         let selectors = [receipt.claim_key.as_str(), req.ctx.sandbox_id.as_str()];
-        failpoints::after_txn1(&*deps.store, &guard_input, &selectors, receipt.op_fence).await;
+        // A held claim reports the identity its lease and debt record.
+        let holder = WarmPoolHolder {
+            op_id: Some(receipt.op_id.as_str()),
+            op_fence: Some(receipt.op_fence),
+            claim_name: Some(receipt.claim_name.as_str()),
+            sandbox_id: Some(req.ctx.sandbox_id.as_str()),
+            pool_id: Some(receipt.pool_id.as_str()),
+        };
+        failpoints::after_txn1(&*deps.store, &guard_input, &selectors, holder).await;
 
         let claim_req = V2ClaimRequest {
             claim_name: receipt.claim_name.clone(),
@@ -229,12 +237,7 @@ pub(crate) async fn select_and_adopt_v2(
             }
         };
 
-        failpoints::reach(
-            WarmPoolPoint::AdoptBeforeTxn2,
-            &selectors,
-            Some(receipt.op_fence),
-        )
-        .await;
+        failpoints::reach(WarmPoolPoint::AdoptBeforeTxn2, &selectors, holder).await;
         let commit = deps.store.tx_commit_adoption_and_detach(
             &receipt.claim_key,
             &receipt.debt_key,
@@ -289,7 +292,8 @@ async fn resolve_or_ensure_pool(
     if let Some(pool_id) = req.custom_pool_id.as_deref() {
         if let Some(view) = deps.adapter.get_cached(pool_id) {
             trace_cached_view(&view);
-            return Ok((view, classify_cached_hit(&view)));
+            let hit = classify_cached_hit(&view);
+            return Ok((view, hit));
         }
         return Err(ProvisionPoolV2Error::Retryable(format!(
             "custom warm pool `{pool_id}` not yet observed in cache"
@@ -297,7 +301,8 @@ async fn resolve_or_ensure_pool(
     }
     if let Some(view) = deps.adapter.select_cached(&req.image, Some(req.lane)) {
         trace_cached_view(&view);
-        return Ok((view, classify_cached_hit(&view)));
+        let hit = classify_cached_hit(&view);
+        return Ok((view, hit));
     }
 
     // Cache miss -> PoolOp 3 on-demand zero-replica cold pool creation.

@@ -173,12 +173,6 @@ pub struct MongoSandboxStore {
     pub(super) sandbox_admissions: Collection<Document>,
     pub(super) checkpoints: Collection<Document>,
     pub(super) sandbox_profiles: Collection<Document>,
-    #[cfg(test)]
-    pub(super) sandbox_profile_revisions: Collection<Document>,
-    #[cfg(test)]
-    pub(super) warm_workspace_revisions: Collection<Document>,
-    #[cfg(test)]
-    pub(super) warm_agent_revisions: Collection<Document>,
     pub(super) warm_sandboxes: Collection<Document>,
     pub(super) native_prepared: Collection<Document>,
     #[cfg(test)]

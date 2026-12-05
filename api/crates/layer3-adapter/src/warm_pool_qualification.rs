@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 /// Observes a created and verified Claim before its adoption starts.
 #[async_trait::async_trait]
 pub trait ClaimCreatedHook: Send + Sync {
-    async fn claim_created(&self, claim_key: &str, sandbox_id: &str, op_fence: u64);
+    async fn claim_created(&self, claim_key: &str, sandbox_id: &str, op_id: &str, op_fence: u64);
 }
 
 static HOOK: OnceLock<Arc<dyn ClaimCreatedHook>> = OnceLock::new();
@@ -17,8 +17,9 @@ pub fn install_claim_created_hook(hook: Arc<dyn ClaimCreatedHook>) -> bool {
     HOOK.set(hook).is_ok()
 }
 
-pub(crate) async fn claim_created(claim_key: &str, sandbox_id: &str, op_fence: u64) {
+pub(crate) async fn claim_created(claim_key: &str, sandbox_id: &str, op_id: &str, op_fence: u64) {
     if let Some(hook) = HOOK.get() {
-        hook.claim_created(claim_key, sandbox_id, op_fence).await;
+        hook.claim_created(claim_key, sandbox_id, op_id, op_fence)
+            .await;
     }
 }

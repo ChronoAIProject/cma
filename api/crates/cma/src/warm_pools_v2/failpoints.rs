@@ -6,22 +6,26 @@
 //! `lane:<lane>` for a promotion. FP2 sits in Layer 3 and is observed through
 //! the qualification control socket (`qual_ctl`). Only a `qualification-hooks`
 //! build consults the arm registry; default builds never hold.
-use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolPoint, WarmPoolStatus};
+use layer2_core::warm_pool::{
+    WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolPoint, WarmPoolStatus,
+};
 
 use super::ports::PoolTargetRecord;
 use crate::store::warm_pools_v2::{Op1BClaimGuardInput, WarmPoolV2Store};
 
 /// Hold at `point` while a qualification arm names one of `selectors`.
+/// `holder` identifies the held operation in its arrival report.
 #[cfg(feature = "qualification-hooks")]
-pub(crate) async fn reach(point: WarmPoolPoint, selectors: &[&str], op_fence: Option<u64>) {
+pub(crate) async fn reach(point: WarmPoolPoint, selectors: &[&str], holder: WarmPoolHolder<'_>) {
     cma_qualification::warm_pool::global()
-        .reach(point, selectors, op_fence)
+        .reach(point, selectors, holder)
         .await;
 }
 
 /// Default builds never hold.
 #[cfg(not(feature = "qualification-hooks"))]
-pub(crate) async fn reach(_point: WarmPoolPoint, _selectors: &[&str], _op_fence: Option<u64>) {}
+pub(crate) async fn reach(_point: WarmPoolPoint, _selectors: &[&str], _holder: WarmPoolHolder<'_>) {
+}
 
 /// FP1: hold after Txn-1 committed. While held, a qualification client may ask
 /// the operation to re-drive Txn-1, which must replay without a second claim.
@@ -30,14 +34,14 @@ pub(crate) async fn after_txn1(
     store: &dyn WarmPoolV2Store,
     input: &Op1BClaimGuardInput,
     selectors: &[&str],
-    op_fence: u64,
+    holder: WarmPoolHolder<'_>,
 ) {
     let replay = Txn1Replay { store, input };
     cma_qualification::warm_pool::global()
         .reach_replayable(
             WarmPoolPoint::ClaimAfterTxn1,
             selectors,
-            Some(op_fence),
+            holder,
             Some(&replay),
         )
         .await;
@@ -49,7 +53,7 @@ pub(crate) async fn after_txn1(
     _store: &dyn WarmPoolV2Store,
     _input: &Op1BClaimGuardInput,
     _selectors: &[&str],
-    _op_fence: u64,
+    _holder: WarmPoolHolder<'_>,
 ) {
 }
 

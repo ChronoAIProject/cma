@@ -1,6 +1,6 @@
 //! Event-driven `PoolOp 6` prepared-buffer worker (`NativePreparedWorkerV2`).
 //!
-//! Replaces the legacy 2-second polling ticker and 30-minute `MAX_AGE_SECONDS`
+//! Replaces the legacy 2-second polling ticker and 30-minute age-based
 //! forced self-destruct loop with pure event-driven reconciliation:
 //! - Wakes immediately on `WorkKind::PreparedBuffer` consumption/cutover pokes
 //!   and Layer-3 pool reflector `watch_changed()` notifications.

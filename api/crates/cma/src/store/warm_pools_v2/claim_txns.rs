@@ -61,7 +61,7 @@ impl MongoWarmPoolV2Store {
         let origin_ref = &origin;
         let fence_ref = &fence;
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 // The executing Create, its recorded dispatch and its server deadline still hold.
                 let sandbox_row = self
@@ -143,7 +143,7 @@ impl MongoWarmPoolV2Store {
         let claim_name_ref = claim_name.as_str();
         let origin_ref = &origin;
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 self.guard_claim_in_session(
                     tx,
@@ -352,7 +352,7 @@ impl MongoWarmPoolV2Store {
         let fence = cold_claim_fence(sandbox_ctx)?;
         let fence_ref = &fence;
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 match transition_with_fence_where(
                     &self.sandboxes,
@@ -389,7 +389,7 @@ impl MongoWarmPoolV2Store {
         if claim_key.is_empty() || debt_key.is_empty() {
             return Err(WarmPoolV2StoreError::Invalid("prepared_adopt_keys"));
         }
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 self.detach_lease_and_clear_guard_in_session(tx, claim_key, debt_key, now_ms)
                     .await
@@ -451,7 +451,7 @@ impl MongoWarmPoolV2Store {
         if debt_key.is_empty() {
             return Err(WarmPoolV2StoreError::Invalid("debt_key"));
         }
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 Ok(self
                     .outbox

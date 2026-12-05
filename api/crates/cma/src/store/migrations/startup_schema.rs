@@ -15,7 +15,10 @@ use mongodb::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{migration_client, migration_database_name, verify_lifecycle_role_scope, Result};
+use super::{
+    lifecycle_history, migration_client, migration_database_name, verify_lifecycle_role_scope,
+    Result,
+};
 use crate::store::sandbox_usage::interval_index;
 use crate::{
     config::DefaultProfileConfig,
@@ -284,7 +287,7 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
             runner.plan(manifest, ready).await
         }
         [command, _] if command == "--migration-status" => {
-            let mut status = runner.status(manifest).await?;
+            let mut status = lifecycle_history::status(&runner, &db, ID).await?;
             let idle = status["active"].is_null()
                 && status["pending_effect"].is_null()
                 && status["latest_attempt"]["outcome"] != "running";

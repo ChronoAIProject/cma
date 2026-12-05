@@ -20,10 +20,6 @@ pub(super) enum WatchScript {
         events: Vec<Value>,
         release: Arc<Notify>,
     },
-    /// Return a non-200 Kubernetes Status error before starting a stream (e.g. 410 Gone).
-    StatusError(u16, Value),
-    /// Drop the TCP connection immediately to test transport disconnect resilience.
-    Disconnect,
 }
 
 #[derive(Default)]
@@ -120,20 +116,6 @@ pub(super) async fn serve_watch(
 
     if let Some(script) = script {
         match script {
-            WatchScript::Disconnect => return,
-            WatchScript::StatusError(code, body) => {
-                let bytes = body.to_string();
-                let _ = socket
-                    .write_all(
-                        format!(
-                            "HTTP/1.1 {code} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bytes}",
-                            bytes.len()
-                        )
-                        .as_bytes(),
-                    )
-                    .await;
-                return;
-            }
             WatchScript::Events(events) => {
                 if write_chunked_header(&mut socket).await.is_err() {
                     return;

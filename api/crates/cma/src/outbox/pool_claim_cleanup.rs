@@ -11,15 +11,15 @@
 
 use std::sync::Arc;
 
-use layer2_core::warm_pool::WarmPoolPoint;
+use layer2_core::warm_pool::{WarmPoolHolder, WarmPoolPoint};
 use layer3_adapter::AdapterError;
 
 use crate::{
     agent_manager::relay::WakeAfterCommit,
     store::{
         outbox_debts::{
-            AttemptError, ClaimToken, OutboxDebtStore, PoolClaimCleanupPayload, WriteDisposition,
-            WriterError,
+            AttemptError, ClaimToken, Origin, OutboxDebtStore, PoolClaimCleanupPayload,
+            WriteDisposition, WriterError,
         },
         warm_pools_v2::adapter_contract::{AbortedClaimAbsence, NativePoolControlV2Port},
     },
@@ -42,7 +42,7 @@ pub(crate) struct NativePoolCleanupBridge {
 }
 
 impl NativePoolCleanupBridge {
-    pub(crate) fn new(adapter: Arc<dyn NativePoolControlV2Port>) -> Arc<dyn PoolClaimCleanupPort> {
+    pub(crate) fn port(adapter: Arc<dyn NativePoolControlV2Port>) -> Arc<dyn PoolClaimCleanupPort> {
         Arc::new(Self { adapter })
     }
 }
@@ -85,6 +85,7 @@ impl PoolClaimCleanupEffects {
         &self,
         store: &OutboxDebtStore,
         payload: &PoolClaimCleanupPayload,
+        origin: Option<&Origin>,
         claim: &ClaimToken,
         current: &(dyn Fn() -> bool + Send + Sync),
         now_ms: i64,
@@ -114,10 +115,17 @@ impl PoolClaimCleanupEffects {
             }
         };
         // FP4: a qualification build may hold the proven-absent claim before settling it.
+        // The debt's immutable origin is the operation and fence that guarded the claim.
         crate::warm_pools_v2::failpoints::reach(
             WarmPoolPoint::CleanupBeforeSettle,
             &[payload.claim_key.as_str(), payload.sandbox_id.as_str()],
-            None,
+            WarmPoolHolder {
+                op_id: origin.map(|origin| origin.op_id.as_str()),
+                op_fence: origin.map(|origin| origin.op_fence),
+                claim_name: Some(payload.claim_name.as_str()),
+                sandbox_id: Some(payload.sandbox_id.as_str()),
+                pool_id: Some(payload.pool_id.as_str()),
+            },
         )
         .await;
         if !current() {

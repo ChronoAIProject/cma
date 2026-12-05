@@ -47,7 +47,5 @@ use layer2_core::{
     sandbox::{AgentContextService, HierarchyReadService, SandboxService, WorkspaceService},
     ActivityService, OperationStore, PlatformSettingsService, UserDirectory,
 };
-#[cfg(test)]
-pub(crate) use runtime::RuntimeServices;
 pub(crate) use state::{ControlPlaneComposition, StartupComposition};
 use std::sync::Arc;

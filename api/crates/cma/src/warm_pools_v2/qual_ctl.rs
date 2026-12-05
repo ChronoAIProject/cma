@@ -5,10 +5,31 @@
 //!
 //! - `caps` → `{"max_hold_ms":180000,"max_arms":32}`
 //! - `arm <point> <selector> [--hold-ms N] [--arm-id ID]` → `{"arm_id":ID}`
-//! - `wait <arm_id> <timeout_s>` → `{"reached":bool,"pod":POD,"op_fence":N}`
+//! - `wait <arm_id> <timeout_s>` → `{"reached":bool,"arm_id","member",HOLDER...}`
 //! - `replay <arm_id> <count>` → `{"replayed":n}` (FP1 re-drives Txn-1)
-//! - `release <arm_id>` → `{"released":bool}`
+//! - `release <arm_id>` → `{"released":bool,"release_cause","reached","arm_id","member",HOLDER...,RESUME...}`
 //! - `alias <selector> <alias>...` → `{"aliased":n}`
+//!
+//! `member` names the answering Agent Manager process: `pod`, `pod_uid` (from
+//! `CHRONO_AM_POD_UID`) and a per-process `incarnation`. Arms are per process,
+//! so a held operation's holder is always the answering member, and a release
+//! reply always carries the member's `pod`, `pod_uid` and `incarnation` at top
+//! level. HOLDER fields are `pod`, `pod_uid`, `incarnation`, `point`,
+//! `selector`, `selectors`, `op_id`, `op_fence`, `claim_name`, `sandbox_id`,
+//! `pool_id`, `hold_ms`, `reached_at_ms`, `reached_mono_ms` and the scheduled
+//! `release_at_ms`; an unreached wait reports `pod` and `op_fence` as null.
+//! `op_id` and `op_fence` are the operation and fence its claim lease and debt
+//! record, and `claim_name` is the lease's provider Claim name, at FP1, FP3 and
+//! FP4 alike. Identities a boundary does not have are null. RESUME fields are
+//! what the holder measured when it resumed: `resumed_at_ms`,
+//! `resumed_mono_ms`, `held_ms`, and `released_at_ms` and `released_mono_ms`
+//! only when this release resumed it. `released` is true only then: the arm
+//! issued it before the hold's deadline, however late the holder observed it.
+//! `release_cause` is `released`, `hold_expired` (including a release issued at
+//! or after the deadline), `disarmed` (nothing was held), `no_resume_report` or
+//! `unknown_arm`. `_at_ms` values are
+//! wall-clock Unix milliseconds; `_mono_ms` values compare within one
+//! incarnation only.
 //!
 //! `cma --wpv2-qual-ctl <command>` relays one command from inside the pod, so a
 //! client needs only `kubectl exec` and the image's own binary.
@@ -21,21 +42,25 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cma_qualification::warm_pool::{
-    global, ArmedWarmPool, WarmPoolArrival, WarmPoolRegistry, MAX_ARMS, MAX_HOLD, MAX_REACH_WINDOW,
+    global, ArmedWarmPool, WarmPoolArrival, WarmPoolRegistry, WarmPoolResume, WarmPoolResumeCause,
+    MAX_ARMS, MAX_HOLD, MAX_REACH_WINDOW,
 };
-use layer2_core::warm_pool::WarmPoolPoint;
+use layer2_core::warm_pool::{WarmPoolHolder, WarmPoolPoint};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{timeout, Instant};
+use uuid::Uuid;
 
 pub(crate) const SOCKET_ENV: &str = "CHRONO_WPV2_QUAL_SOCKET";
 pub(crate) const RELAY_COMMAND: &str = "--wpv2-qual-ctl";
 const MAX_LINE: usize = 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const REPLAY_BUDGET: Duration = Duration::from_secs(30);
+/// A released holder that is re-driving finishes that replay before it resumes.
+const RESUME_BUDGET: Duration = REPLAY_BUDGET;
 /// A relayed `wait` may block for the whole reach window.
 const RELAY_READ_TIMEOUT: Duration = Duration::from_secs(1_000);
 const MAX_REPLAYS: u32 = 64;
@@ -46,12 +71,17 @@ struct ClaimCreatedFailpoint;
 
 #[async_trait::async_trait]
 impl layer3_adapter::warm_pool_qualification::ClaimCreatedHook for ClaimCreatedFailpoint {
-    async fn claim_created(&self, claim_key: &str, sandbox_id: &str, op_fence: u64) {
+    async fn claim_created(&self, claim_key: &str, sandbox_id: &str, op_id: &str, op_fence: u64) {
         global()
             .reach(
                 WarmPoolPoint::ClaimAfterClaimCreate,
                 &[claim_key, sandbox_id],
-                Some(op_fence),
+                WarmPoolHolder {
+                    op_id: Some(op_id),
+                    op_fence: Some(op_fence),
+                    sandbox_id: Some(sandbox_id),
+                    ..WarmPoolHolder::default()
+                },
             )
             .await;
     }
@@ -74,10 +104,13 @@ pub(crate) fn spawn_from_env(stop: watch::Receiver<bool>) -> Option<JoinHandle<(
         tracing::warn!("the warm pool FP2 observer was already installed");
     }
     let pod = std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".to_owned());
+    let pod_uid = std::env::var("CHRONO_AM_POD_UID")
+        .ok()
+        .filter(|uid| Uuid::parse_str(uid).is_ok());
     tracing::warn!(path = %path.display(), "warm pool qualification failpoints are live");
     Some(tokio::spawn(serve(
         listener,
-        Arc::new(Control::new(global(), pod)),
+        Arc::new(Control::new(global(), pod, pod_uid)),
         stop,
     )))
 }
@@ -177,15 +210,24 @@ fn exchange(path: &Path, line: &str) -> io::Result<String> {
 pub(crate) struct Control {
     registry: &'static WarmPoolRegistry,
     pod: String,
+    pod_uid: Option<String>,
+    /// Distinguishes this process from an earlier one in the same Pod.
+    incarnation: String,
     arms: Mutex<HashMap<String, Arc<ArmedWarmPool>>>,
     next: AtomicU64,
 }
 
 impl Control {
-    pub(crate) fn new(registry: &'static WarmPoolRegistry, pod: String) -> Self {
+    pub(crate) fn new(
+        registry: &'static WarmPoolRegistry,
+        pod: String,
+        pod_uid: Option<String>,
+    ) -> Self {
         Self {
             registry,
             pod,
+            pod_uid,
+            incarnation: Uuid::new_v4().to_string(),
             arms: Mutex::new(HashMap::new()),
             next: AtomicU64::new(0),
         }
@@ -202,7 +244,7 @@ impl Control {
             ["arm", point, selector, options @ ..] => self.arm(point, selector, options),
             ["wait", arm_id, seconds] => self.wait(arm_id, seconds).await,
             ["replay", arm_id, count] => self.replay(arm_id, count).await,
-            ["release", arm_id] => self.release(arm_id),
+            ["release", arm_id] => self.release(arm_id).await,
             ["alias", selector, aliases @ ..] if !aliases.is_empty() => {
                 json!({ "aliased": self.registry.alias(selector, aliases) })
             }
@@ -243,21 +285,45 @@ impl Control {
             return refusal("the wait must be seconds within the reach window");
         };
         let arrival = arm.reached(Instant::now() + wait).await;
-        self.arrival_view(&arm, arrival)
+        let view = json!({
+            "reached": arrival.is_some(),
+            "arm_id": arm_id,
+            "member": self.member(),
+        });
+        match arrival {
+            Some(arrival) => merged(view, self.holder(&arm, &arrival)),
+            None => merged(view, json!({ "pod": Value::Null, "op_fence": Value::Null })),
+        }
     }
 
-    fn arrival_view(&self, arm: &ArmedWarmPool, arrival: Option<WarmPoolArrival>) -> Value {
-        match arrival {
-            Some(arrival) => json!({
-                "reached": true,
-                "pod": self.pod,
-                "op_fence": arrival.op_fence,
-                "point": arrival.point.as_str(),
-                "selector": arm.selector(),
-                "selectors": arrival.selectors,
-            }),
-            None => json!({ "reached": false, "pod": Value::Null, "op_fence": Value::Null }),
-        }
+    /// The answering Agent Manager process.
+    fn member(&self) -> Value {
+        json!({
+            "pod": self.pod,
+            "pod_uid": self.pod_uid,
+            "incarnation": self.incarnation,
+        })
+    }
+
+    /// The held operation's identity and its measured arrival.
+    fn holder(&self, arm: &ArmedWarmPool, arrival: &WarmPoolArrival) -> Value {
+        json!({
+            "pod": self.pod,
+            "pod_uid": self.pod_uid,
+            "incarnation": self.incarnation,
+            "point": arrival.point.as_str(),
+            "selector": arm.selector(),
+            "selectors": arrival.selectors,
+            "op_id": arrival.op_id,
+            "op_fence": arrival.op_fence,
+            "claim_name": arrival.claim_name,
+            "sandbox_id": arrival.sandbox_id,
+            "pool_id": arrival.pool_id,
+            "hold_ms": arrival.hold_ms,
+            "reached_at_ms": arrival.reached_at_ms,
+            "reached_mono_ms": arrival.reached_mono_ms,
+            "release_at_ms": arrival.release_at_ms,
+        })
     }
 
     async fn replay(&self, arm_id: &str, count: &str) -> Value {
@@ -278,9 +344,48 @@ impl Control {
         json!({ "replayed": replayed })
     }
 
-    fn release(&self, arm_id: &str) -> Value {
+    /// Release the arm, then report what its holder measured when it resumed.
+    async fn release(&self, arm_id: &str) -> Value {
         let arm = self.arms.lock().expect(LOCK).remove(arm_id);
-        json!({ "released": arm.is_some_and(|arm| arm.release()) })
+        let Some(arm) = arm else {
+            let view = json!({
+                "released": false,
+                "release_cause": "unknown_arm",
+                "reached": false,
+                "arm_id": arm_id,
+                "member": self.member(),
+            });
+            return merged(view, self.member());
+        };
+        arm.release();
+        // A holder sends its arrival before it can resume, so both are known
+        // once it reports. An unreached arm has no holder and answers at once.
+        let resume = arm.resumed(Instant::now() + RESUME_BUDGET).await;
+        let arrival = arm.reached(Instant::now()).await;
+        let cause = match (&arrival, &resume) {
+            (_, Some(resume)) => resume.cause.as_str(),
+            (Some(_), None) => "no_resume_report",
+            (None, None) => "disarmed",
+        };
+        let view = json!({
+            "released": resume
+                .as_ref()
+                .is_some_and(|resume| resume.cause == WarmPoolResumeCause::Released),
+            "release_cause": cause,
+            "reached": arrival.is_some(),
+            "arm_id": arm_id,
+            "member": self.member(),
+        });
+        // A release always names the answering member; it is the holder when
+        // anything was held, since arms are per process.
+        let view = match &arrival {
+            Some(arrival) => merged(view, self.holder(&arm, arrival)),
+            None => merged(view, self.member()),
+        };
+        match resume {
+            Some(resume) => merged(view, resume_view(&resume)),
+            None => view,
+        }
     }
 
     fn armed(&self, arm_id: &str) -> Option<Arc<ArmedWarmPool>> {
@@ -327,6 +432,26 @@ fn seconds_within(text: &str, limit: Duration) -> Option<Duration> {
     (0.0..=limit.as_secs_f64())
         .contains(&seconds)
         .then(|| Duration::from_secs_f64(seconds))
+}
+
+/// What the holder measured when it resumed; release times only for a release.
+fn resume_view(resume: &WarmPoolResume) -> Value {
+    let released = resume.cause == WarmPoolResumeCause::Released;
+    json!({
+        "resumed_at_ms": resume.resumed_at_ms,
+        "resumed_mono_ms": resume.resumed_mono_ms,
+        "held_ms": resume.held_ms,
+        "released_at_ms": released.then_some(resume.resumed_at_ms),
+        "released_mono_ms": released.then_some(resume.resumed_mono_ms),
+    })
+}
+
+/// `view` with every field of the object `extra` added.
+fn merged(mut view: Value, extra: Value) -> Value {
+    if let (Value::Object(fields), Value::Object(extra)) = (&mut view, extra) {
+        fields.extend(extra);
+    }
+    view
 }
 
 fn refusal(reason: &str) -> Value {

@@ -116,12 +116,6 @@ impl MongoSandboxStore {
             sandbox_admissions: majority_collection(&database, SANDBOX_ADMISSIONS),
             checkpoints: majority_collection(&database, CHECKPOINTS),
             sandbox_profiles: majority_collection(&database, SANDBOX_PROFILES),
-            #[cfg(test)]
-            sandbox_profile_revisions: majority_collection(&database, SANDBOX_PROFILE_REVISIONS),
-            #[cfg(test)]
-            warm_workspace_revisions: majority_collection(&database, WORKSPACE_PROFILE_REVISIONS),
-            #[cfg(test)]
-            warm_agent_revisions: majority_collection(&database, AGENT_PROFILE_REVISIONS),
             warm_sandboxes: majority_collection(&database, WARM_SANDBOXES),
             native_prepared: majority_collection(&database, store::native_prepared::COLLECTION),
             #[cfg(test)]

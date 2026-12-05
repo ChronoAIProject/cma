@@ -1,15 +1,17 @@
 //! Immutable preparation inputs and the exact ownership transfer receipt.
 
 use layer2_core::profiles::{
-    content_digest, AgentProfileContent, AgentProfileRef, AgentProfileSnapshot, AgentProvider,
-    ModelAccess, SandboxProfileContent, SandboxProfileSnapshot, WorkspaceLocation,
-    WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
+    content_digest, AgentProfileContent, AgentProfileSnapshot, AgentProvider, ModelAccess,
+    SandboxProfileSnapshot, WorkspaceLocation, WorkspaceProfileRef, WorkspaceProfileSnapshot,
 };
-use layer2_core::sandbox::{
-    ProvisioningExecution, SandboxStoreError, WarmSandbox, WarmSandboxPlan, WarmSandboxState,
-    WarmWorkspacePlan,
-};
-use layer2_core::{AgentProfileId, SandboxProfileId, ServiceId, SubjectId, WorkspaceProfileId};
+#[cfg(test)]
+use layer2_core::profiles::{AgentProfileRef, SandboxProfileContent, WorkspaceProfileContent};
+#[cfg(test)]
+use layer2_core::sandbox::{ProvisioningExecution, WarmWorkspacePlan};
+use layer2_core::sandbox::{SandboxStoreError, WarmSandbox, WarmSandboxPlan, WarmSandboxState};
+#[cfg(test)]
+use layer2_core::{AgentProfileId, SandboxProfileId, WorkspaceProfileId};
+use layer2_core::{ServiceId, SubjectId};
 use layer3_adapter::HomeVolumePolicy;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +53,7 @@ pub(crate) struct NativePreparedPlan {
 }
 
 impl NativePreparedPlan {
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         mut sandbox: SandboxProfileContent,
@@ -118,6 +121,7 @@ impl NativePreparedPlan {
         Ok(plan)
     }
 
+    #[cfg(test)]
     pub(crate) fn warm_plan(&self) -> &WarmSandboxPlan {
         &self.warm
     }

@@ -204,7 +204,7 @@ async fn layer3_warm_pool_bridge_normalizes_claim_name_and_enforces_claim_key_on
     let wp3_control = Layer3PoolControlBridge::new(mock.clone());
     let wp2_port: Arc<dyn NativePoolControlV2Port> =
         Layer3WarmPoolBridge::new(mock.clone()).into_port();
-    let cleanup: Arc<dyn PoolClaimCleanupPort> = NativePoolCleanupBridge::new(wp2_port.clone());
+    let cleanup: Arc<dyn PoolClaimCleanupPort> = NativePoolCleanupBridge::port(wp2_port.clone());
 
     let pool_spec = real_spec(WarmPoolLane::Agent, 2);
     let cfg = real_config("cma-test", "cma-test", pool_spec.clone());
@@ -229,7 +229,10 @@ async fn layer3_warm_pool_bridge_normalizes_claim_name_and_enforces_claim_key_on
 
     // WP-0/WP-2 bare 48-hex claim_name is normalized to cma-claim-<48-hex> for WP-1.
     let bare_claim_name = DeterministicKeyTree::pool_claim_name("cma-test", "sbx-bridge-1", 1);
-    let claim_key = DeterministicKeyTree::pool_claim_lease_key("cma-test", "sbx-bridge-1", 1);
+    // The claim fence derives its lease key from the claiming operation (op-claim-1, fence 1).
+    let claim_key = DeterministicKeyTree::new("sbx-bridge-1", "op-claim-1", 1)
+        .pool_claim_lease_key()
+        .to_string();
     let full_claim_name = normalize_k8s_claim_name(&bare_claim_name);
     assert!(full_claim_name.starts_with("cma-claim-"));
 

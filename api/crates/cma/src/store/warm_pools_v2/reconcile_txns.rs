@@ -35,7 +35,7 @@ impl MongoWarmPoolV2Store {
             return Err(WarmPoolV2StoreError::Invalid("ensure_cold_target_input"));
         }
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 if let Some(existing_raw) = self
                     .targets
@@ -105,7 +105,7 @@ impl MongoWarmPoolV2Store {
             return Err(WarmPoolV2StoreError::Invalid("pool_id"));
         }
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 let raw = self
                     .targets
@@ -219,7 +219,7 @@ impl MongoWarmPoolV2Store {
             return Err(WarmPoolV2StoreError::Invalid("pool_id"));
         }
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 let Some(current_raw) = self
                     .targets
@@ -338,7 +338,7 @@ impl MongoWarmPoolV2Store {
             return Err(WarmPoolV2StoreError::Invalid("pool_op_takeover_input"));
         }
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 let Some(raw) = self
                     .targets

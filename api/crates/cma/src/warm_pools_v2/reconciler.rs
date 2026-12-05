@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use layer2_core::warm_pool::{
-    validate_status_transition, LaneRelease, PoolOpKind, WarmPoolMode, WarmPoolPoint,
-    WarmPoolStatus,
+    validate_status_transition, LaneRelease, PoolOpKind, WarmPoolHolder, WarmPoolMode,
+    WarmPoolPoint, WarmPoolStatus,
 };
 
 use super::failpoints;
@@ -362,7 +362,12 @@ impl PoolTargetReconciler {
         failpoints::reach(
             WarmPoolPoint::ReconcileBeforeProviderWrite,
             &selectors,
-            Some(lease.op_fence),
+            WarmPoolHolder {
+                op_id: Some(lease.op_id.as_str()),
+                op_fence: Some(lease.op_fence),
+                pool_id: Some(pool_id.as_str()),
+                ..WarmPoolHolder::default()
+            },
         )
         .await;
         let (binding, failure) = match self.control.reconcile(&request).await {

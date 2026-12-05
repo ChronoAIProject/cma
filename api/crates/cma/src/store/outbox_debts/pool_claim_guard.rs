@@ -4,9 +4,9 @@
 //! - Txn-1 inserts a `GuardPending` row alongside `pool_claim_leases` and `active_claims += 1`.
 //! - Txn-2 adoption clears the guard (`GuardPending -> Settled`) in the same tx that deletes the lease.
 //! - Abort activates cleanup (`GuardPending -> Pending`) without touching `active_claims`.
-//! - Outbox settlement runs `find_one_and_delete(pool_claim_leases)` + `$inc { active_claims: -1 }`
-//!   + `outbox_debts -> Settled` in ONE snapshot transaction so adoption vs cleanup races can never
-//!   double-decrement `active_claims`.
+//! - Outbox settlement runs `find_one_and_delete(pool_claim_leases)`, `$inc { active_claims: -1 }`
+//!   and `outbox_debts -> Settled` in ONE snapshot transaction so adoption vs cleanup races can
+//!   never double-decrement `active_claims`.
 
 use layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
 use mongodb::bson::{doc, Document};

@@ -1,6 +1,12 @@
+use super::unavailable;
 use super::{document, model::Record, read, NativePreparedPlan};
 use crate::store::contention::discover;
+use crate::store::contention::{finish_discovery, transaction_phase};
+use crate::store::sandbox_mongo::{
+    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
+};
 use crate::store::sandbox_mongo::{record_bson, MongoSandboxStore};
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::TryStreamExt;
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::{SandboxStoreError, WarmSandbox, WarmSandboxState};
@@ -8,7 +14,9 @@ use layer3_adapter::ReleasedRuntime;
 use mongodb::bson::{doc, Bson, Document};
 
 const MAX_TARGET: u8 = 2;
-pub(super) const MAX_AGE_SECONDS: u64 = 1800;
+/// The legacy planner retires a reservation this old. Admission and the
+/// Warm Pool v2 buffer never expire one by age.
+const MAX_AGE_SECONDS: u64 = 1800;
 
 fn target_document_id(machine: bool) -> &'static str {
     if machine {
@@ -40,7 +48,6 @@ fn sort_by_id(records: &mut [Document]) {
 }
 
 impl MongoSandboxStore {
-    #[cfg(test)]
     pub(crate) async fn reconcile_native_prepared_target(
         &self,
         desired: Option<&NativePreparedPlan>,
@@ -51,7 +58,6 @@ impl MongoSandboxStore {
             .await
     }
 
-    #[cfg(test)]
     pub(crate) async fn reconcile_native_prepared_class(
         &self,
         desired: Option<&NativePreparedPlan>,
@@ -64,7 +70,6 @@ impl MongoSandboxStore {
             .await
     }
 
-    #[cfg(test)]
     pub(crate) async fn reconcile_native_prepared_release(
         &self,
         desired: Option<&NativePreparedPlan>,
@@ -75,6 +80,140 @@ impl MongoSandboxStore {
     ) -> Result<(), SandboxStoreError> {
         self.reconcile_native_prepared_until(desired, target, at, machine, (release, None))
             .await
+    }
+
+    pub(crate) async fn reconcile_native_prepared_until(
+        &self,
+        desired: Option<&NativePreparedPlan>,
+        target: u8,
+        at: &str,
+        machine: bool,
+        (release, stop): (
+            &ReleasedRuntime,
+            Option<&tokio::sync::watch::Receiver<bool>>,
+        ),
+    ) -> Result<(), SandboxStoreError> {
+        if self.default_pool_holds.lane(machine) {
+            return Ok(());
+        }
+        if target > MAX_TARGET
+            || (target > 0 && desired.is_none())
+            || layer2_core::seconds_from_rfc3339(at).is_none()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if let Some(plan) = desired {
+            plan.validate()?;
+            let image = if machine {
+                release.machine.as_deref()
+            } else {
+                Some(release.agent.as_str())
+            };
+            if plan.machine() != machine
+                || (self.released_lanes.is_some()
+                    && image != Some(plan.warm.runtime_version.as_str()))
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+        }
+        let worker = "native_prepared";
+        match transaction_phase(
+            worker,
+            "precheck",
+            precheck_unchanged(self, desired, target, at, machine, (release, stop)),
+        )
+        .await
+        {
+            Ok(true) | Err(PlanError::DiscoveryStopped) => return Ok(()),
+            Ok(false) => {}
+            Err(PlanError::Domain(error)) => return Err(error),
+            Err(PlanError::Discovery(error))
+                if (is_transient(&error) || is_duplicate_key(&error))
+                    && super::super::contention::can_retry_in_sweep(&error) => {}
+            Err(PlanError::Discovery(error)) | Err(PlanError::Driver(error)) => {
+                return Err(unavailable(error));
+            }
+        }
+        for _ in 0..16 {
+            let mut session = self.client.start_session().await.map_err(unavailable)?;
+            let Some(started) = transaction_phase(
+                worker,
+                "start",
+                finish_discovery(stop, start_transaction(&mut session)),
+            )
+            .await
+            else {
+                return Ok(());
+            };
+            started.map_err(unavailable)?;
+            let planned = transaction_phase(
+                worker,
+                "body",
+                plan(
+                    self,
+                    desired,
+                    target,
+                    at,
+                    machine,
+                    (release, stop),
+                    &mut session,
+                ),
+            )
+            .await;
+            let read_only = match planned {
+                Ok(PlanOutcome::Unchanged) => true,
+                Ok(PlanOutcome::Updated) => false,
+                Err(PlanError::DiscoveryStopped) => return Ok(()),
+                Err(PlanError::Discovery(error)) => {
+                    let abort =
+                        transaction_phase(worker, "abort_discovery", session.abort_guarded());
+                    if finish_discovery(stop, abort).await.is_none() {
+                        return Ok(());
+                    }
+                    if (is_transient(&error) || is_duplicate_key(&error))
+                        && super::super::contention::can_retry_in_sweep(&error)
+                    {
+                        continue;
+                    }
+                    return Err(unavailable(error));
+                }
+                Err(PlanError::Driver(error))
+                    if (is_transient(&error) || is_duplicate_key(&error))
+                        && super::super::contention::can_retry_in_sweep(&error) =>
+                {
+                    let _ = transaction_phase(worker, "abort", session.abort_guarded()).await;
+                    tokio::task::yield_now().await;
+                    continue;
+                }
+                Err(PlanError::Domain(error)) => {
+                    let _ = transaction_phase(worker, "abort", session.abort_guarded()).await;
+                    return Err(error);
+                }
+                Err(PlanError::Driver(error)) => {
+                    let _ = transaction_phase(worker, "abort", session.abort_guarded()).await;
+                    return Err(unavailable(error));
+                }
+            };
+            let commit = transaction_phase(worker, "commit", commit_transaction(&mut session));
+            let committed = if read_only {
+                let Some(committed) = finish_discovery(stop, commit).await else {
+                    return Ok(());
+                };
+                committed
+            } else {
+                commit.await
+            };
+            match committed {
+                CommitOutcome::Committed => return Ok(()),
+                CommitOutcome::Retry(ref e) if super::super::contention::can_retry_in_sweep(e) => {
+                    continue;
+                }
+                CommitOutcome::Retry(e) | CommitOutcome::Unknown(e) | CommitOutcome::Failed(e) => {
+                    return Err(unavailable(e));
+                }
+            }
+        }
+        Err(SandboxStoreError::Conflict)
     }
 }
 
@@ -174,6 +313,60 @@ fn evaluate_plan(
         return Ok(PlanDecision::Unchanged);
     }
     Ok(PlanDecision::Update { retiring, refill })
+}
+
+/// Fail-closed majority-read fast path that skips opening a snapshot write
+/// transaction when the target document and active reservations already match.
+async fn precheck_unchanged(
+    store: &MongoSandboxStore,
+    desired: Option<&NativePreparedPlan>,
+    target: u8,
+    at: &str,
+    machine: bool,
+    (release, stop): (
+        &ReleasedRuntime,
+        Option<&tokio::sync::watch::Receiver<bool>>,
+    ),
+) -> Result<bool, PlanError> {
+    let target_filter = doc! {"_id": target_document_id(machine)};
+    let plan_value = record_bson(&desired).map_err(SandboxStoreError::Corrupt)?;
+    let previous = discover(stop, async {
+        store.native_prepared.find_one(target_filter).await
+    })
+    .await
+    .ok_or(PlanError::DiscoveryStopped)?
+    .map_err(PlanError::Discovery)?;
+    if previous.is_none()
+        && target == 0
+        && desired.is_none()
+        && machine
+        && release.machine.is_none()
+    {
+        return Ok(true);
+    }
+    let records = discover(stop, async {
+        let cursor = store
+            .native_prepared
+            .find(active_reservations_filter(machine))
+            .await?;
+        cursor.try_collect::<Vec<_>>().await
+    })
+    .await
+    .ok_or(PlanError::DiscoveryStopped)?
+    .map_err(PlanError::Discovery)?;
+    if stop.is_some_and(|stop| *stop.borrow()) {
+        return Err(PlanError::DiscoveryStopped);
+    }
+    let spec = PlanSpec {
+        desired,
+        plan_value: &plan_value,
+        target,
+        at,
+        machine,
+        release,
+    };
+    let decision = evaluate_plan(previous.as_ref(), records, &spec)?;
+    Ok(matches!(decision, PlanDecision::Unchanged))
 }
 
 async fn plan(
@@ -289,6 +482,5 @@ async fn plan(
     Ok(PlanOutcome::Updated)
 }
 
-#[cfg(test)]
 #[path = "planning_tests.rs"]
 mod planning_tests;

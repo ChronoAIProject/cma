@@ -463,13 +463,14 @@ async fn fifty_way_adopt_vs_pool_claim_cleanup_race_never_double_decrements() {
         let dk1 = receipt.debt_key.clone();
         let ck2 = receipt.claim_key.clone();
         let settle_now = claim_now + 1;
+        let evidence = format!("ev-race-{round}");
 
         let (adopt_res, clean_res) = tokio::join!(
             s_adopt.tx_commit_prepared_adoption(&ck1, &dk1, settle_now),
             s_clean.outbox().settle_pool_claim_cleanup_tx(
                 &claim_token,
                 &ck2,
-                &format!("ev-race-{round}"),
+                &evidence,
                 settle_now,
             ),
         );

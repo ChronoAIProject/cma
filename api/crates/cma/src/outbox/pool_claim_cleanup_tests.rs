@@ -35,15 +35,17 @@ use crate::{
         shard_router::{DispatchRouting, ShardRouter},
     },
     store::{
+        commit_transaction,
         outbox_debts::{
             AttemptError, ClaimOutcome, DebtPayload, DebtResource, DebtWriter as _, Origin,
             OutboxDebtStore, PoolClaimCleanupPayload, WriteDisposition,
         },
-        sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
+        start_transaction,
         warm_pools_v2::{
             adapter_contract::AbortedClaimAbsence, documents::encode_target, MongoWarmPoolV2Store,
             PreparedRefillGuardInput, WarmPoolTargetDoc, WarmPoolV2Store as _,
         },
+        CommitOutcome,
     },
 };
 
@@ -128,9 +130,11 @@ async fn open_migrated_db(prefix: &str) -> (Database, MongoWarmPoolV2Store) {
         .expect("CHRONO_TEST_MONGODB_URI pointing at a replica set is required");
     let client = Client::with_uri_str(uri).await.unwrap();
     let db = client.database(&format!("{prefix}_{}", uuid::Uuid::new_v4().simple()));
-    let release = Release {
+    let release = || {
+        Release {
         source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         image: "example.invalid/cma-agent-manager@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    }
     };
     let runner = atomic_lifecycle::runner(&db).await.unwrap();
     runner.activate("WP-2 outbox cleanup test").await.unwrap();
@@ -138,7 +142,7 @@ async fn open_migrated_db(prefix: &str) -> (Database, MongoWarmPoolV2Store) {
         .manifest(atomic_lifecycle::MIGRATION_ID)
         .unwrap()
         .checksum();
-    atomic_lifecycle::apply(&runner, &conv, release)
+    atomic_lifecycle::apply(&runner, &conv, release())
         .await
         .unwrap();
     let owner_idx = runner
@@ -146,14 +150,14 @@ async fn open_migrated_db(prefix: &str) -> (Database, MongoWarmPoolV2Store) {
         .unwrap()
         .checksum();
     runner
-        .apply_outbox_owner_index(&owner_idx, release)
+        .apply_outbox_owner_index(&owner_idx, release())
         .await
         .unwrap();
     let wp = runner
         .manifest(Runner::WARM_POOL_V2_MIGRATION_ID)
         .unwrap()
         .checksum();
-    runner.apply_warm_pool_v2(&wp, release).await.unwrap();
+    runner.apply_warm_pool_v2(&wp, release()).await.unwrap();
     let store = MongoWarmPoolV2Store::new(&db, "fixture-deploy");
     (db, store)
 }
@@ -244,6 +248,14 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
         payload.last_known_sandbox_name.as_deref(),
         Some("asbx-g3-1")
     );
+    // FP4 reports the debt's origin: the operation and fence that guarded the claim.
+    let origin = row
+        .origin
+        .as_ref()
+        .expect("a guarded claim debt records its origin");
+    assert_eq!(origin.op_id, receipt.op_id);
+    assert_eq!(origin.op_fence, receipt.op_fence);
+    assert_eq!(payload.claim_name, receipt.claim_name);
 
     let claim_now = mongodb::bson::DateTime::now().timestamp_millis();
     let ClaimOutcome::Claimed(claim) = debts
@@ -269,7 +281,14 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
 
     // Attempt 1: StillTerminating -> MUST retry and MUST NOT touch active_claims or lease!
     let outcome1 = effects
-        .execute(&debts, payload, &claim, &|| true, claim_now + 1)
+        .execute(
+            &debts,
+            payload,
+            row.origin.as_ref(),
+            &claim,
+            &|| true,
+            claim_now + 1,
+        )
         .await;
     assert_eq!(
         outcome1,
@@ -297,7 +316,14 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
     // Attempt 2: ConfirmedAbsent -> atomically deletes lease, decrements active_claims to 0,
     // settles outbox debt, and pokes WorkKind::WarmPool!
     let outcome2 = effects
-        .execute(&debts, payload, &claim, &|| true, claim_now + 2)
+        .execute(
+            &debts,
+            payload,
+            row.origin.as_ref(),
+            &claim,
+            &|| true,
+            claim_now + 2,
+        )
         .await;
     assert_eq!(
         outcome2,
@@ -375,10 +401,10 @@ async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_syste
         )
         .await
         .unwrap();
-    assert_eq!(
+    assert!(matches!(
         commit_transaction(&mut session).await,
         CommitOutcome::Committed
-    );
+    ));
 
     // User's D5 settlement gate MUST stay closed (unblocked) by system rows.
     let mut check_tx = db.client().start_session().await.unwrap();
@@ -388,10 +414,10 @@ async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_syste
         .await
         .unwrap()
         .is_closed());
-    assert_eq!(
+    assert!(matches!(
         commit_transaction(&mut check_tx).await,
         CommitOutcome::Committed
-    );
+    ));
 
     // Insert an unsettled user PoolClaimCleanup guard -> user's D5 settlement MUST wait!
     let mut user_tx = db.client().start_session().await.unwrap();
@@ -412,10 +438,10 @@ async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_syste
         )
         .await
         .unwrap();
-    assert_eq!(
+    assert!(matches!(
         commit_transaction(&mut user_tx).await,
         CommitOutcome::Committed
-    );
+    ));
 
     let mut blocked_tx = db.client().start_session().await.unwrap();
     start_transaction(&mut blocked_tx).await.unwrap();
@@ -424,10 +450,10 @@ async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_syste
         .await
         .unwrap()
         .is_closed());
-    assert_eq!(
+    assert!(matches!(
         commit_transaction(&mut blocked_tx).await,
         CommitOutcome::Committed
-    );
+    ));
 
     // Once adopted/settled, user's D5 settlement gate closes again!
     let mut settle_tx = db.client().start_session().await.unwrap();
@@ -441,10 +467,13 @@ async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_syste
         .await
         .unwrap()
         .is_closed());
-    assert_eq!(
+    assert!(matches!(
         commit_transaction(&mut settle_tx).await,
         CommitOutcome::Committed
-    );
+    ));
 
     db.drop().await.unwrap();
 }
+
+#[path = "pool_claim_erasure_tests.rs"]
+mod erasure;

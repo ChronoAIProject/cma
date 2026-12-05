@@ -1,6 +1,7 @@
 //! Unit and live-MongoDB 8.0.13 transactional test suites for `store::warm_pools_v2`.
 
 mod claim_custody_tests;
+mod claim_race_tests;
 mod claim_txn_tests;
 mod release_admin_txn_tests;
 

@@ -253,7 +253,7 @@ pub(super) fn attach(
         },
     );
     let cleanup_effects = PoolClaimCleanupEffects {
-        adapter: NativePoolCleanupBridge::new(wp2_adapter),
+        adapter: NativePoolCleanupBridge::port(wp2_adapter),
         wake: wake.clone(),
     };
     let deps = WarmPoolV2Deps {

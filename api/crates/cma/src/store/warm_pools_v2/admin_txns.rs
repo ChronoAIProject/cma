@@ -56,7 +56,7 @@ impl MongoWarmPoolV2Store {
         let digest_ref = digest_hex.as_str();
         let fp_ref = &fingerprint;
 
-        self.run_snapshot_tx(|tx| {
+        self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 // 1. Check existing idempotency ledger entry in operation_claims (if keyed).
                 if let Some(id_doc) = id_ref {
@@ -214,7 +214,7 @@ impl MongoWarmPoolV2Store {
                             )
                             .await?
                         {
-                            ExistingResizeOutcome::Updated(doc) => (doc, None),
+                            ExistingResizeOutcome::Updated(doc) => (*doc, None),
                             ExistingResizeOutcome::NotFound => {
                                 return Ok(AdminAdmitOutcome::NotFound)
                             }
@@ -417,7 +417,7 @@ impl MongoWarmPoolV2Store {
 }
 
 enum ExistingResizeOutcome {
-    Updated(WarmPoolTargetDoc),
+    Updated(Box<WarmPoolTargetDoc>),
     NotFound,
     RevisionConflict,
     NotWritable(WarmPoolStatus),
@@ -451,7 +451,7 @@ impl MongoWarmPoolV2Store {
             .apply_resize_in_session(tx, req, &current, replicas, pending)
             .await?
         {
-            Some(updated) => Ok(ExistingResizeOutcome::Updated(updated)),
+            Some(updated) => Ok(ExistingResizeOutcome::Updated(Box::new(updated))),
             None => Ok(ExistingResizeOutcome::NotWritable(current.target.status)),
         }
     }

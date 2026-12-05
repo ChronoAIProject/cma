@@ -6,6 +6,10 @@ use std::sync::{
 use std::time::Duration;
 
 const AFTER_PROBE: &str = "2026-09-05T00:00:01Z";
+/// An hour after the reservations are created at `NOW`.
+const AN_HOUR_LATER: &str = "2026-09-05T01:00:00Z";
+/// One second past the 45 s freshness of a proof taken `AN_HOUR_LATER`.
+const PROOF_STALE: &str = "2026-09-05T01:00:46Z";
 
 mod authority_tests;
 mod lease_tests;
@@ -195,8 +199,8 @@ async fn native_prepared_available_second_candidate_does_not_wait_for_health_lea
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
-async fn native_prepared_expired_stale_and_unmatched_capacity_never_waits_or_claims() {
-    for case in ["stale", "expired", "target_mismatch", "disabled"] {
+async fn native_prepared_stale_and_unmatched_capacity_never_waits_or_claims() {
+    for case in ["stale", "target_mismatch", "disabled"] {
         let (client, name, store) = database().await;
         open_ready_fixture::install_admission_routing(&store);
         let plan = plan();
@@ -204,22 +208,10 @@ async fn native_prepared_expired_stale_and_unmatched_capacity_never_waits_or_cla
             .reconcile_native_prepared_target(Some(&plan), 1, NOW)
             .await
             .unwrap();
-        let mut record = publish_ready(&store).await;
+        publish_ready(&store).await;
         let request = admission(&store, &plan, "owner", case).await;
         let observed = match case {
             "stale" => LATER,
-            "expired" => {
-                record.payload.updated_at = EXPIRED.into();
-                let mut value = document(&record).unwrap();
-                value.insert("lease_until", "2026-09-05T00:31:00Z");
-                value.insert("lease_token", "active-health-probe");
-                store
-                    .native_prepared
-                    .replace_one(doc! {"_id":record.payload.id.as_str()}, value)
-                    .await
-                    .unwrap();
-                EXPIRED
-            }
             "target_mismatch" => {
                 let mut other = plan.clone();
                 other.warm.profile.content.cpu_millis += 1;
@@ -260,7 +252,6 @@ async fn native_prepared_expired_stale_and_unmatched_capacity_never_waits_or_cla
         session.abort_transaction().await.unwrap();
         let expected = match case {
             "stale" => "miss_stale_ready_proof",
-            "expired" => "miss_expired_reservation",
             "target_mismatch" => "miss_profile_mismatch",
             _ => "miss_target_disabled",
         };
@@ -280,4 +271,75 @@ async fn native_prepared_expired_stale_and_unmatched_capacity_never_waits_or_cla
         assert!(records(&store).await.iter().all(|r| r.ownership.is_none()));
         client.database(&name).drop().await.unwrap();
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn native_prepared_ready_reservation_an_hour_old_is_claimed_while_its_proof_is_fresh() {
+    let (client, name, store) = database().await;
+    let plan = plan();
+    store
+        .reconcile_native_prepared_target(Some(&plan), 1, NOW)
+        .await
+        .unwrap();
+    let mut record = publish_ready(&store).await;
+    // The health worker re-proved readiness an hour after creation.
+    record.payload.updated_at = AN_HOUR_LATER.into();
+    let mut value = document(&record).unwrap();
+    value.insert("lease_until", NOW);
+    value.insert("lease_token", ready_receiver_token(&record));
+    value.insert("check_after", LATER);
+    store
+        .native_prepared
+        .replace_one(doc! {"_id":record.payload.id.as_str()}, value)
+        .await
+        .unwrap();
+    let created_at = layer2_core::seconds_from_rfc3339(&record.payload.created_at).unwrap();
+    let proved_at = layer2_core::seconds_from_rfc3339(AN_HOUR_LATER).unwrap();
+    assert!(
+        proved_at - created_at >= 3_600,
+        "the reservation is an hour old"
+    );
+
+    // Age never rescues a stale proof.
+    let request = admission(&store, &plan, "owner", "an-hour-old").await;
+    let mut session = store.client.start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut session)
+        .await
+        .unwrap();
+    let stale = super::super::admission::claim_ready(
+        &store,
+        &mut request.sandbox.clone(),
+        PROOF_STALE,
+        &mut session,
+    )
+    .await
+    .map_err(|_| ())
+    .unwrap();
+    session.abort_transaction().await.unwrap();
+    assert_eq!(stale, ClaimOutcome::Miss("miss_stale_ready_proof"));
+
+    // With a fresh proof and the active plan, the hour-old reservation is claimed.
+    let observations = AtomicUsize::new(0);
+    let sandbox = created(
+        store
+            .commit_sandbox_admission_observing(request, || {
+                observations.fetch_add(1, Ordering::SeqCst);
+                AN_HOUR_LATER.into()
+            })
+            .await
+            .unwrap(),
+    );
+    assert_eq!(observations.load(Ordering::SeqCst), 1);
+    assert_eq!(sandbox.id, record.payload.id);
+    assert_eq!(sandbox.runtime.as_ref().unwrap().bound_at, AN_HOUR_LATER);
+    assert_eq!(
+        records(&store)
+            .await
+            .iter()
+            .filter(|r| r.ownership.is_some())
+            .count(),
+        1
+    );
+    client.database(&name).drop().await.unwrap();
 }

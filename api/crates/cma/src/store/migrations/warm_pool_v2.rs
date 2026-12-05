@@ -7,7 +7,8 @@ use mongodb::bson::doc;
 use serde_json::{json, Value};
 
 use super::{
-    migration_client, migration_database_name, startup_schema, verify_lifecycle_role_scope, Result,
+    lifecycle_history, migration_client, migration_database_name, startup_schema,
+    verify_lifecycle_role_scope, Result,
 };
 
 pub(super) const ID: &str = warm_pool_v2::MIGRATION_ID;
@@ -74,7 +75,7 @@ pub(super) async fn execute(arguments: &[String]) -> Result<Value> {
     let runner = startup_schema::lifecycle_runner(&database).await?;
     match command {
         Command::Plan => warm_pool_v2::plan(&runner).await,
-        Command::Status => runner.status(runner.manifest(ID)?).await,
+        Command::Status => lifecycle_history::status(&runner, &database, ID).await,
         Command::Apply(checksum, image) => {
             let source = option_env!("CHRONO_BUILD_SHA").unwrap_or("development");
             warm_pool_v2::apply(&runner, checksum, Release { source, image }).await

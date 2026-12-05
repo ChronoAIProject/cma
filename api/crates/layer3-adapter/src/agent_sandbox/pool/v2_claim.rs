@@ -2,8 +2,8 @@
 //!
 //! Eliminates legacy repeated GET waves and namespace-wide LISTs:
 //! - `claim_and_adopt_once`: validates `runtime-contract == "4"` + static NetPol (0 HTTP via
-//!   cache), creates/reuses deterministic `cma-claim-<48-hex>` with `cma/op-id` + `cma/op-fence`
-//!   + `cma/pool-claim-key`, waits on a single-object field-selector Watch for
+//!   cache), creates/reuses deterministic `cma-claim-<48-hex>` with `cma/op-id`, `cma/op-fence`
+//!   and `cma/pool-claim-key`, waits on a single-object field-selector Watch for
 //!   `status.sandbox.name`, fetches Sandbox + PVC concurrently, and publishes
 //!   `NATIVE_HOME_ANNOTATION` on Claim + Sandbox concurrently with UID+RV preconditions.
 //! - `delete_aborted_claim_and_confirm_absent`: issues `Foreground` DELETE with UID+RV
@@ -127,6 +127,7 @@ impl AgentSandboxPools {
             crate::warm_pool_qualification::claim_created(
                 &req.fence.claim_key,
                 &req.claim.home.sandbox_id,
+                &req.fence.op_id,
                 req.fence.op_fence,
             )
             .await;

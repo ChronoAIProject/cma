@@ -230,7 +230,7 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
                         "status": {"conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}]}
                     });
                     locked.rows.insert(MEMBER.into(), member);
-                    locked.rows.insert(VOLUME.into(), volume);
+                    locked.rows.insert(VOLUME.into(), volume.clone());
                     locked.rows.get_mut(&claim_path_bg).unwrap()["status"] =
                         json!({"sandbox": {"name": "warm-member"}});
                     locked.watch.notify.notify_waiters();
@@ -268,7 +268,12 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
     #[cfg(feature = "qualification-hooks")]
     {
         let created = CLAIMS_CREATED.lock().unwrap();
-        let expected = (claim_key.clone(), req.claim.home.sandbox_id.clone(), 2);
+        let expected = (
+            claim_key.clone(),
+            req.claim.home.sandbox_id.clone(),
+            "op-claim-2".to_owned(),
+            2,
+        );
         assert!(created.contains(&expected), "{created:?}");
     }
     binder.await.unwrap();
@@ -490,7 +495,7 @@ async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_life
 }
 
 #[cfg(feature = "qualification-hooks")]
-static CLAIMS_CREATED: std::sync::Mutex<Vec<(String, String, u64)>> =
+static CLAIMS_CREATED: std::sync::Mutex<Vec<(String, String, String, u64)>> =
     std::sync::Mutex::new(Vec::new());
 
 #[cfg(feature = "qualification-hooks")]
@@ -499,10 +504,11 @@ struct ClaimRecorder;
 #[cfg(feature = "qualification-hooks")]
 #[async_trait::async_trait]
 impl crate::warm_pool_qualification::ClaimCreatedHook for ClaimRecorder {
-    async fn claim_created(&self, claim_key: &str, sandbox_id: &str, op_fence: u64) {
+    async fn claim_created(&self, claim_key: &str, sandbox_id: &str, op_id: &str, op_fence: u64) {
         CLAIMS_CREATED.lock().unwrap().push((
             claim_key.to_owned(),
             sandbox_id.to_owned(),
+            op_id.to_owned(),
             op_fence,
         ));
     }

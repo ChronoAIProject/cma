@@ -6,12 +6,13 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxStatus, WarmSandbox, WarmSandboxState};
 use layer3_adapter::codex::{render_agent_home, render_launch, CodexConfig};
 use layer3_adapter::wire::v4::{
-    AgentProcessPlan, AgentResourcePlan, CredentialPlan, PrepareAgentResourcesPayload,
-    PrepareAgentResourcesRequest, PrepareAgentResourcesResponse, WorktreeTarget,
+    AgentProcessPlan, AgentResourcePlan, CredentialPlan, MutationProvenance,
+    PrepareAgentResourcesPayload, PrepareAgentResourcesRequest, PrepareAgentResourcesResponse,
+    RuntimeIdentity, WorktreeTarget,
 };
 use layer3_adapter::wire::v4::{
-    CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
-    OpenAgentCompletePayload, OpenAgentCompleteRequest, RuntimeIdentity, WorkspacePlan,
+    CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, OpenAgentCompletePayload,
+    OpenAgentCompleteRequest, WorkspacePlan,
 };
 use layer3_adapter::{AgentHomeRequest, AgentOpenRequest};
 use layer3_adapter::{

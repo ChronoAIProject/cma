@@ -52,7 +52,7 @@ async fn fp5_holds_a_leased_reconcile_before_its_provider_write() {
     );
     let pool_id = record.target.pool_id.clone();
     harness.store.insert(record);
-    let mut arm = cma_qualification::warm_pool::global()
+    let arm = cma_qualification::warm_pool::global()
         .arm(
             WarmPoolPoint::ReconcileBeforeProviderWrite,
             &pool_id,
@@ -73,6 +73,8 @@ async fn fp5_holds_a_leased_reconcile_before_its_provider_write() {
         .unwrap();
     let lease = harness.store.target(&pool_id).target.op_lease.unwrap();
     assert_eq!(arrival.op_fence, Some(lease.op_fence));
+    assert_eq!(arrival.op_id.as_deref(), Some(lease.op_id.as_str()));
+    assert_eq!(arrival.pool_id.as_deref(), Some(pool_id.as_str()));
     assert_eq!(harness.control.state().reconciles, 0);
     arm.release();
     assert_eq!(work.await.unwrap().unwrap(), PoolStep::Converged);

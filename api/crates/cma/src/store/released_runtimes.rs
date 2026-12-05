@@ -425,30 +425,6 @@ impl MongoReleasedRuntimes {
             Err(SandboxStoreError::Conflict)
         }
     }
-
-    pub(crate) async fn fence_current(
-        &self,
-        record: &ReleasedLaneRecord,
-        session: &mut ClientSession,
-    ) -> Result<(), SandboxStoreError> {
-        let result = self
-            .lanes
-            .update_one(
-                doc! {
-                    "_id": self.id(record.lane), "revision": revision(record.revision)?,
-                    "document_schema_version": SCHEMA_VERSION, "record.frozen": false,
-                },
-                doc! {"$inc": {"decision_fence": 1_i64}},
-            )
-            .session(session)
-            .await
-            .map_err(unavailable)?;
-        if result.matched_count == 1 {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::Conflict)
-        }
-    }
 }
 
 impl super::sandbox_mongo::MongoSandboxStore {
