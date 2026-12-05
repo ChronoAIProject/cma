@@ -432,6 +432,14 @@ jobs:
           CMA_E2E_MEASURED_USAGE: "true"
         run: "npx playwright test --config e2e/usage.config.ts account-usage.check.ts operations-usage.check.ts"
       -
+        name: "Owner timezone catalogue in Firefox"
+        if: *web_browser_ready
+        timeout-minutes: 5
+        env: { CMA_E2E_BROWSERS: "firefox" }
+        run: |
+          npx playwright install --with-deps firefox
+          npx playwright test --config e2e/usage.config.ts spend-controls.check.ts -g 'server-advertised timezone'
+      -
         name: "Document clipboard round-trip checks"
         timeout-minutes: 5
         env:

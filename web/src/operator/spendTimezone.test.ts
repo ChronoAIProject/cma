@@ -4,6 +4,25 @@ import { testBudget } from './spendTestFixtures';
 import { validateSpendBudget } from './spendValidation';
 
 describe('owner day-boundary timezones', () => {
+  it('uses the advertised catalogue exclusively for default and override validation', () => {
+    const policy = { ...testBudget.default_policy!, day_timezone: 'sYsTeMaLiAs' };
+    const budget = {
+      ...testBudget,
+      default_policy: policy,
+      owners: [{ owner: 'fixture', policy }],
+    };
+    expect(validateSpendBudget(budget, ['UTC', 'Etc/Unknown', 'SystemAlias'])).toEqual({});
+    expect(validateSpendBudget(budget)).toHaveProperty('default_policy.day_timezone');
+
+    policy.day_timezone = 'Asia/Singapore';
+    const unavailable = validateSpendBudget(budget, ['UTC', 'Etc/Unknown', 'SystemAlias']);
+    expect(Object.keys(unavailable)).toEqual([
+      'default_policy.day_timezone',
+      'owners.0.policy.day_timezone',
+    ]);
+    expect(validateSpendBudget(budget)).toEqual({});
+  });
+
   it('pins the catalog to the backend timezone dependency versions', () => {
     const packages = readFileSync('../api/Cargo.lock', 'utf8').split('[[package]]');
     for (const [name, version] of [

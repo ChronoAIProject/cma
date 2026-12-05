@@ -6,6 +6,7 @@ import {
   type SpendBudget,
 } from './spendBudget';
 import { validDayTimezone } from './spendTimezone';
+import { ownerDayTimezoneKey } from '../api-client/admin/settings';
 
 export type SpendErrors = Record<string, string>;
 type SpendEdit = string | { list: 'owners' | 'request_models'; removedIndex: number };
@@ -16,10 +17,12 @@ export function updateSpendErrors(
   before: SpendBudget | undefined,
   after: SpendBudget,
   edit?: SpendEdit,
+  ownerDayTimezones?: readonly string[],
 ): SpendErrors {
-  const errors = validateSpendBudget(after);
+  const errors = validateSpendBudget(after, ownerDayTimezones);
   const editedField = typeof edit === 'string' ? edit : undefined;
-  const previous = before && editedField ? validateSpendBudget(before) : undefined;
+  const previous =
+    before && editedField ? validateSpendBudget(before, ownerDayTimezones) : undefined;
   return Object.fromEntries(
     Object.entries(errors).filter(([path, message]) => {
       if (typeof edit === 'object') {
@@ -51,8 +54,12 @@ function periodInstant(value: string): number | undefined {
   return canonical === value ? milliseconds : undefined;
 }
 
-export function validateSpendBudget(budget: SpendBudget): SpendErrors {
+export function validateSpendBudget(
+  budget: SpendBudget,
+  ownerDayTimezones?: readonly string[],
+): SpendErrors {
   const errors: SpendErrors = {};
+  const catalogue = ownerDayTimezones && new Set(ownerDayTimezones.map(ownerDayTimezoneKey));
   function integer(path: string, value: unknown, min = 1, max = Number.MAX_SAFE_INTEGER) {
     if (!safe(value) || value < min || value > max)
       errors[path] = `Enter a whole number from ${min} to ${max}, without decimals or exponents.`;
@@ -129,7 +136,7 @@ export function validateSpendBudget(budget: SpendBudget): SpendErrors {
       policy.max_unobserved_units >= policy.turn_limit
     )
       errors[`${path}.max_unobserved_units`] = 'Unobserved allowance must be below the turn cap.';
-    if (!validDayTimezone(policy.day_timezone))
+    if (!validDayTimezone(policy.day_timezone, catalogue))
       errors[`${path}.day_timezone`] = 'Enter a valid IANA timezone name.';
   }
   if (budget.default_policy) ownerPolicy(budget.default_policy, 'default_policy');

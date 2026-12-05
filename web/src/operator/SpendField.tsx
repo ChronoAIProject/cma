@@ -7,6 +7,7 @@ export function SpendField({
   value,
   disabled,
   error,
+  help,
   numeric = false,
   onChange,
 }: {
@@ -14,6 +15,7 @@ export function SpendField({
   readonly value: Amount;
   readonly disabled: boolean;
   readonly error?: string;
+  readonly help?: string;
   readonly numeric?: boolean;
   readonly onChange: (value: string) => void;
 }) {
@@ -34,9 +36,10 @@ export function SpendField({
         disabled={disabled}
         aria-required="true"
         aria-invalid={!!error}
-        aria-describedby={error ? id : undefined}
+        aria-describedby={error ? id : help ? `${id}-help` : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
+      {help ? <span id={`${id}-help`}>{help}</span> : null}
       {error ? (
         <span id={id} className="operator-failure">
           {error}

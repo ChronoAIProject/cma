@@ -1,7 +1,11 @@
 import { Presence } from '../ui/Presence';
 import { useContext, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
-import type { PlatformSettings as Settings, StoredPlatformSettings } from '@cma/client';
+import {
+  ProtocolError,
+  type PlatformSettings as Settings,
+  type StoredPlatformSettings,
+} from '@cma/client';
 import { platformSettings, type ReplaceSettingsRequest } from '../api-client/admin/settings';
 import { object } from '../api-client/schema';
 import { useCommand } from '../data/command';
@@ -104,6 +108,7 @@ function clearSpendSectionErrors(
   previous: SpendErrors,
   section: CancelableSpendSection,
   nextBudget: SpendBudget,
+  ownerDayTimezones?: readonly string[],
 ): SpendErrors {
   const entries = Object.entries(previous).filter(([key]) => {
     if (section === 'spend_controls') return key !== 'enabled';
@@ -113,7 +118,7 @@ function clearSpendSectionErrors(
   });
   const next = Object.fromEntries(entries);
   if (section === 'owner_overrides' && next.enabled) {
-    const enabledError = validateSpendBudget(nextBudget).enabled;
+    const enabledError = validateSpendBudget(nextBudget, ownerDayTimezones).enabled;
     if (enabledError === undefined) delete next.enabled;
     else next.enabled = enabledError;
   }
@@ -137,6 +142,7 @@ function SettingsEditor({
   const authority = useContext(QueryIdentity);
   const reads = useOperatorReadActions(client);
   const [availability, setAvailability] = useState<SpendAvailability>(initial);
+  const ownerDayTimezones = availability.owner_day_timezones;
   const form = useForm<{ settings: Settings }>({
     defaultValues: { settings: initial.settings },
     shouldFocusError: false,
@@ -185,6 +191,7 @@ function SettingsEditor({
       setReviewSnapshot(latest);
       setAvailability(latest);
     } catch (error) {
+      if (error instanceof ProtocolError) setAvailability({});
       setFailure(operatorFailure(error));
     }
   };
@@ -214,6 +221,7 @@ function SettingsEditor({
         setSaved(false);
       }
     } catch (error) {
+      if (error instanceof ProtocolError) setAvailability({});
       setFailure(operatorFailure(error));
     } finally {
       submitting.current = false;
@@ -231,7 +239,7 @@ function SettingsEditor({
     )
       return;
     const budget = spendBudget(settings.model_budget);
-    const errors = budget && writesAvailable ? validateSpendBudget(budget) : {};
+    const errors = budget && writesAvailable ? validateSpendBudget(budget, ownerDayTimezones) : {};
     setSpendErrors(errors);
     if (Object.keys(errors).length) {
       setValidationAttempt((value) => value + 1);
@@ -310,11 +318,18 @@ function SettingsEditor({
     writesAvailable,
     requestWritesAvailable: availability.model_request_budget_writes_available === true,
     platformWritesAvailable: availability.platform_spend_writes_available === true,
+    showDayTimezoneHelp: ownerDayTimezones !== undefined,
     errors: spendErrors,
     onChange: (model_budget, edit) => {
       update({ ...draft, model_budget });
       setSpendErrors((previous) =>
-        updateSpendErrors(previous, spendBudget(draft.model_budget), model_budget, edit),
+        updateSpendErrors(
+          previous,
+          spendBudget(draft.model_budget),
+          model_budget,
+          edit,
+          ownerDayTimezones,
+        ),
       );
     },
     onCancelSection: (section, model_budget) => {
@@ -324,7 +339,7 @@ function SettingsEditor({
       setSpendErrors((previous) =>
         Object.keys(previous).length === 0
           ? previous
-          : clearSpendSectionErrors(previous, section, model_budget),
+          : clearSpendSectionErrors(previous, section, model_budget, ownerDayTimezones),
       );
     },
   });

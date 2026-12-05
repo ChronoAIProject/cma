@@ -69,6 +69,7 @@ pub(crate) struct FeatureFlags {
     pub agent_skill_upgrade_enabled: bool,
     pub shared_runtime_output: bool,
     pub model_budget_writes_enabled: bool,
+    pub owner_day_timezone_catalog_enabled: bool,
     pub model_credit_required: bool,
     pub model_request_budget_writes_enabled: bool,
     pub platform_spend_writes_enabled: bool,

@@ -8,6 +8,7 @@ export function OwnerPolicyFields({
   labelPrefix = '',
   disabled,
   errors,
+  showDayTimezoneHelp,
   onChange,
 }: {
   readonly value: OwnerBudget;
@@ -15,6 +16,7 @@ export function OwnerPolicyFields({
   readonly labelPrefix?: string;
   readonly disabled: boolean;
   readonly errors: SpendErrors;
+  readonly showDayTimezoneHelp?: boolean;
   readonly onChange: (policy: OwnerBudget, field: string) => void;
 }) {
   return (
@@ -38,6 +40,11 @@ export function OwnerPolicyFields({
         value={value.day_timezone}
         disabled={disabled}
         error={errors[`${path}.day_timezone`]}
+        help={
+          showDayTimezoneHelp
+            ? 'Daily windows use this timezone. The next midnight is excluded.'
+            : undefined
+        }
         onChange={(day_timezone) => onChange({ ...value, day_timezone }, `${path}.day_timezone`)}
       />
     </div>

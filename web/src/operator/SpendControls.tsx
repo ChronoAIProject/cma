@@ -101,6 +101,7 @@ export function spendEditors({
   writesAvailable,
   requestWritesAvailable,
   platformWritesAvailable,
+  showDayTimezoneHelp,
   errors,
   onChange,
   onCancelSection,
@@ -111,6 +112,7 @@ export function spendEditors({
   readonly writesAvailable: boolean;
   readonly requestWritesAvailable: boolean;
   readonly platformWritesAvailable: boolean;
+  readonly showDayTimezoneHelp?: boolean;
   readonly errors: SpendErrors;
   readonly onChange: ChangeSpendBudget;
   readonly onCancelSection?: (section: CancelableSpendSection, budget: SpendBudget) => void;
@@ -250,6 +252,7 @@ export function spendEditors({
         <>
           <OwnerPolicyFields
             value={budget.default_policy}
+            showDayTimezoneHelp={showDayTimezoneHelp}
             path="default_policy"
             disabled={disabled}
             errors={errors}
@@ -285,6 +288,7 @@ export function spendEditors({
       editor: (
         <OwnerOverridesEditor
           budget={budget}
+          showDayTimezoneHelp={showDayTimezoneHelp}
           disabled={disabled}
           errors={errors}
           onChange={onChange}

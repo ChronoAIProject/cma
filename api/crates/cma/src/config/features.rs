@@ -266,6 +266,10 @@ impl FeatureFlags {
             stale_turn_terminal: flag(lookup, "CHRONO_STALE_TURN_TERMINAL_ENABLED")?,
             bounded_approval_reads: flag(lookup, "CHRONO_AGENT_APPROVAL_BOUNDED_READS_ENABLED")?,
             model_budget_writes_enabled: flag(lookup, "CHRONO_MODEL_BUDGET_WRITES_ENABLED")?,
+            owner_day_timezone_catalog_enabled: flag(
+                lookup,
+                "CHRONO_OWNER_DAY_TIMEZONE_CATALOG_ENABLED",
+            )?,
             model_credit_required: flag(lookup, "CHRONO_AGENT_MODEL_CREDIT_REQUIRED")?,
             model_request_budget_writes_enabled: flag(
                 lookup,

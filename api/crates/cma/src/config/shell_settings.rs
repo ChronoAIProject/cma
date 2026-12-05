@@ -168,6 +168,7 @@ pub(crate) struct BackendFreeConfig {
     pub activity_gateway_audit_subject: Option<layer2_core::SubjectId>,
     pub browser_session_join: bool,
     pub model_budget_writes: bool,
+    pub owner_day_timezone_catalog_enabled: bool,
     pub model_request_budget_writes: bool,
     pub platform_spend_writes: bool,
     pub platform_counter_shards: bool,
@@ -216,6 +217,10 @@ impl BackendFreeConfig {
             activity_gateway_audit_subject: super::activity::gateway_audit_subject(&mut lookup)?,
             browser_session_join: browser_session::from_lookup(&mut lookup)?,
             model_budget_writes: flag(&mut lookup, "CHRONO_MODEL_BUDGET_WRITES_ENABLED")?,
+            owner_day_timezone_catalog_enabled: flag(
+                &mut lookup,
+                "CHRONO_OWNER_DAY_TIMEZONE_CATALOG_ENABLED",
+            )?,
             model_request_budget_writes: flag(
                 &mut lookup,
                 "CHRONO_MODEL_REQUEST_BUDGET_WRITES_ENABLED",

@@ -55,7 +55,8 @@ export function OwnerOverridesEditor({
   disabled,
   errors,
   onChange,
-}: Omit<Props, 'requestWritesAvailable'>) {
+  showDayTimezoneHelp,
+}: Omit<Props, 'requestWritesAvailable'> & { readonly showDayTimezoneHelp?: boolean }) {
   const list = useEditableList(
     budget.owners,
     (owners, edit: Parameters<ChangeSpendBudget>[1]) => onChange({ ...budget, owners }, edit),
@@ -85,6 +86,7 @@ export function OwnerOverridesEditor({
             />
             <OwnerPolicyFields
               value={entry.policy}
+              showDayTimezoneHelp={showDayTimezoneHelp}
               path={`${path}.policy`}
               labelPrefix={`Owner override ${index + 1}: `}
               disabled={disabled}
