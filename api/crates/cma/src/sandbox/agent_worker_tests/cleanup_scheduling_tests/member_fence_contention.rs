@@ -100,7 +100,9 @@ async fn fixture() -> (ScopedDeleteFixture, Arc<Mutex<Collision>>) {
     )
 }
 
-fn with_workers(test: impl for<'a> FnOnce(&'a Workers) -> futures_util::future::LocalBoxFuture<'a, ()>) {
+fn with_workers(
+    test: impl for<'a> FnOnce(&'a Workers) -> futures_util::future::LocalBoxFuture<'a, ()>,
+) {
     let workers = Workers::new(TWO_MIB);
     worker_stack::setup_runtime().block_on(test(&workers));
 }
