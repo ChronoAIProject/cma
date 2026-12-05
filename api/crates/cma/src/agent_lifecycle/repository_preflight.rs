@@ -406,9 +406,8 @@ impl InlineAgentLifecycle {
         input: &ProvisionInput,
         content: SandboxProfileContent,
     ) -> Result<SandboxProfileRef, AgentLifecycleProvisioningError> {
-        self.confirm_profile_claim(&input.lease).await?;
-        let target = self
-            .profiles
+        let profiles = self.lifecycle_profiles(&caller.subject, &input.lease);
+        let target = profiles
             .create_sandbox_configured_for_owner(
                 &caller.subject,
                 &format!("agent-manager:{}:repository-connection", input.lease.id),

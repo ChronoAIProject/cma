@@ -128,9 +128,8 @@ impl InlineAgentLifecycle {
                 &input.request.profile.clone().unwrap_or_default(),
                 input.behavior,
             )?;
-            self.confirm_profile_claim(&input.lease).await?;
-            let revision = self
-                .profiles
+            let profiles = self.lifecycle_profiles(&caller.subject, &input.lease);
+            let revision = profiles
                 .create_agent_for_owner(
                     &caller.subject,
                     &format!("agent-manager:{}:agent", input.key),

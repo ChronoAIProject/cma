@@ -449,3 +449,6 @@ fn lifecycle_token_carries_incarnation_and_signed_fence() {
         assert_eq!(claim_identity(malformed), None);
     }
 }
+
+#[path = "agent_lifecycle_lease_tests/profile_claim.rs"]
+mod profile_claim;

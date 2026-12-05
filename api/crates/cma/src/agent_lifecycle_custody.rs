@@ -5,6 +5,7 @@ use layer2_core::StoreError;
 pub(super) struct LifecycleRouting {
     member: String,
     routing: DispatchRouting,
+    profiles: Arc<crate::store::MongoProfileStore>,
 }
 
 impl InlineAgentLifecycle {
@@ -12,11 +13,13 @@ impl InlineAgentLifecycle {
         &self,
         member: &str,
         routing: DispatchRouting,
+        profiles: Arc<crate::store::MongoProfileStore>,
     ) -> Result<Arc<tokio::sync::Notify>, String> {
         self.custody
             .set(LifecycleRouting {
                 member: member.to_owned(),
                 routing,
+                profiles,
             })
             .map_err(|_| "Agent lifecycle routing already installed".to_owned())?;
         Ok(Arc::clone(&self.takeover_wake))
@@ -30,17 +33,17 @@ impl InlineAgentLifecycle {
             .ok_or_else(|| StoreError::Unavailable("Agent lifecycle routing is unavailable".into()))
     }
 
-    pub(super) async fn confirm_profile_claim(
+    pub(super) fn lifecycle_profiles(
         &self,
+        owner: &SubjectId,
         lease: &LifecycleLease,
-    ) -> Result<(), AgentLifecycleProvisioningError> {
-        // Profiles are owner-scoped, immutable and idempotent by their
-        // original keys. Reconfirm before preparing them, then seal the
-        // claim atomically with any child admission that uses them.
-        self.operations
-            .confirm_claim(lease)
-            .await
-            .map_err(|_| AgentLifecycleProvisioningError::Unavailable)
+    ) -> Arc<PrivateProfileCreationService> {
+        match self.custody.get() {
+            Some(custody) => self
+                .profiles
+                .with_store(Arc::new(custody.profiles.for_lifecycle(owner, lease))),
+            None => Arc::clone(&self.profiles),
+        }
     }
 
     pub(super) fn child_admission_token<'a>(&self, lease: &'a LifecycleLease) -> Option<&'a str> {

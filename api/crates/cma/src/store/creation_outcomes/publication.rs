@@ -436,7 +436,6 @@ fn guarded_driver(error: GuardedWriteError) -> mongodb::error::Error {
     }
 }
 
-
 #[cfg(test)]
 pub(in crate::store) async fn routes(store: &CreationOutcomes) -> TestRoutes {
     super::routes_with_db(store, &store.database).await

@@ -38,6 +38,7 @@ impl ShardRouter {
         mut shutdown: watch::Receiver<bool>,
     ) {
         let mut updates = coordinator.subscribe_membership();
+        let mut lifecycle_generation = None;
         loop {
             if *shutdown.borrow() {
                 break;
@@ -62,19 +63,27 @@ impl ShardRouter {
                             as u64),
                         "shard placement revised",
                     );
-                    if coordinator.is_ready() {
-                        if let Some(wake) = lifecycle {
-                            wake.notify_one();
-                        }
-                        if change.wake_local_lanes {
-                            for lane in lanes {
-                                lane.notify_one();
-                            }
+                    if change.wake_local_lanes && coordinator.is_ready() {
+                        for lane in lanes {
+                            lane.notify_one();
                         }
                     }
                 }
                 Ok(_) => {}
                 Err(error) => tracing::warn!(%error, "shard membership publication refused"),
+            }
+
+            // Receiver qualification can publish this placement before the
+            // membership consumer runs. Lifecycle delivery has its own cursor.
+            if let (Some(wake), Some(view)) = (lifecycle, &current) {
+                let generation = view.routing_generation;
+                if coordinator.is_ready()
+                    && !view.my_assigned_buckets().is_empty()
+                    && lifecycle_generation.is_none_or(|delivered| delivered < generation)
+                {
+                    lifecycle_generation = Some(generation);
+                    wake.notify_one();
+                }
             }
 
             let deadline = match update {

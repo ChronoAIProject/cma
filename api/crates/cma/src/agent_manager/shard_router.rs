@@ -205,7 +205,6 @@ impl ShardRouter {
         published.draining = true;
         published.withdraw();
     }
-
 }
 
 impl DispatchRouting {
