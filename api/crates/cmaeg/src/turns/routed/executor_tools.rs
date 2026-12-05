@@ -36,7 +36,7 @@ impl RoutedTargetExecutor {
 
     pub(super) async fn deliver_with_tool_wait(
         &self,
-        work: &WorkItem,
+        context: &super::super::replay_context::ReplayContext,
         journal: &Journal,
         lease: &mut Lease,
         frame: &crate::providers::RecoveryEvent,
@@ -46,25 +46,24 @@ impl RoutedTargetExecutor {
         loop {
             let result = self
                 .delivery
-                .deliver_frame(
-                    &work.identity,
-                    &work.target_id,
-                    lease,
-                    frame,
-                    effect.clone(),
-                )
+                .deliver_captured(context, lease, frame, effect.clone())
                 .await;
             if journal.partitions.is_none() || !matches!(result, Err(ExecutionError::Busy)) {
                 return result;
             }
             let (status, _) = self
                 .delivery
-                .retained_reply_observation(&work.identity, &work.target_id)
+                .retained_reply_observation(&context.plan().identity, &context.target().id)
                 .await?;
             if status != ToolReplyStatus::Pending {
                 return result;
             }
-            if self.wait_for_tool(work, journal, lease).await? == ToolReplyStatus::Unknown
+            let work = WorkItem {
+                admitted: None,
+                identity: context.plan().identity.clone(),
+                target_id: context.target().id.clone(),
+            };
+            if self.wait_for_tool(&work, journal, lease).await? == ToolReplyStatus::Unknown
                 && !primary
             {
                 return Ok(FrameDelivery::Unknown);

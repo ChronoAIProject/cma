@@ -13059,7 +13059,7 @@
                 }
               }
             },
-            "description": "Provider accepted or acceptance budget elapsed"
+            "description": "Durable admission committed; provider execution continues asynchronously"
           },
           "default": {
             "content": {

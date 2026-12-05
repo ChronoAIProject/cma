@@ -49,18 +49,16 @@ impl Http {
         state: &ManagementState,
         control: &Control,
     ) -> Result<Option<Runtime>, Box<dyn std::error::Error + Send + Sync>> {
-        if enabled {
-            let local_address = self.0.as_ref().map(|_| config.listen);
-            Runtime::start(config, state, control.clone(), local_address)
-                .await
-                .map(Some)
-        } else {
+        if !enabled {
             crate::effective_config::conditional(
                 &crate::effective_config::registry::CMAEG_REPLICA_ADDRESS,
             );
             Runtime::verify_legacy(state, &config.management.public_url).await?;
-            Ok(None)
+            return Ok(None);
         }
+        Runtime::start(config, state, control.clone(), local_address(config.listen))
+            .await
+            .map(Some)
     }
 
     pub(super) async fn bind(self, address: SocketAddr) -> io::Result<(TcpListener, bool)> {
@@ -248,4 +246,19 @@ pub(super) async fn drive_http(
         }
     }
     Ok(())
+}
+
+fn local_address(listen: SocketAddr) -> Option<SocketAddr> {
+    listen.ip().is_loopback().then_some(listen)
+}
+
+#[test]
+fn replica_local_address_uses_fixed_and_resolved_loopback_listeners() {
+    for address in ["127.0.0.1:18999", "127.0.0.1:0", "[::1]:18999", "[::1]:0"] {
+        let listen = address.parse().unwrap();
+        assert_eq!(local_address(listen), Some(listen));
+    }
+    for address in ["0.0.0.0:18999", "[::]:18999", "192.0.2.1:18999"] {
+        assert_eq!(local_address(address.parse().unwrap()), None);
+    }
 }

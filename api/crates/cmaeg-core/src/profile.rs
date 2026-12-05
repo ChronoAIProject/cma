@@ -1,10 +1,8 @@
 //! Provider-neutral Event Worker Profiles.
 
-use std::collections::BTreeMap;
-
 use ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use url::{Host, Url};
 
 use crate::{ids::ProviderSlug, require_string, require_trimmed_string, ValidationError};
@@ -377,21 +375,9 @@ fn is_mcp_domain_label(label: &str) -> bool {
 }
 
 /// Serialize JSON with recursively sorted object keys and stable array order.
-pub fn canonical_json(value: Value) -> String {
-    fn sort(value: Value) -> Value {
-        match value {
-            Value::Object(object) => {
-                let sorted = object
-                    .into_iter()
-                    .map(|(key, value)| (key, sort(value)))
-                    .collect::<BTreeMap<_, _>>();
-                Value::Object(sorted.into_iter().collect::<Map<_, _>>())
-            }
-            Value::Array(values) => Value::Array(values.into_iter().map(sort).collect()),
-            other => other,
-        }
-    }
-    serde_json::to_string(&sort(value)).expect("JSON values serialize infallibly")
+pub fn canonical_json(mut value: Value) -> String {
+    value.sort_all_objects();
+    serde_json::to_string(&value).expect("JSON values serialize infallibly")
 }
 
 fn hex(bytes: &[u8]) -> String {

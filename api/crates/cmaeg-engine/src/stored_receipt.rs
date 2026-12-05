@@ -2,7 +2,7 @@ use crate::{DeliveryOutcome, IntentReceipt};
 use serde::{Deserialize, Serialize};
 use std::ops::Deref;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum StoredReceipt {
     Paged {
@@ -11,7 +11,7 @@ pub enum StoredReceipt {
     },
     Inline(IntentReceipt),
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PartsManifest {
     pub kind: String,

@@ -1,6 +1,6 @@
 use super::{
     event::{key, normalized_consumer, now, EventKey, EventState},
-    gate::{SendGate, Ungated},
+    gate::Ungated,
     intents::{DeliveryCommand, DeliveryOutcome, ReplySource},
     send::{unsupported, SendContext, Sender},
     step::{finish, next_timer_at, outcome_event, reply, timer_step},
@@ -195,19 +195,12 @@ async fn handle(
             outcome,
             answer_response_id,
             accepted_deadline,
-            recovery,
         } => {
             tracing::info!(outcome = outcome.kind(), "provider turn outcome");
             let Some(event) = stream_event(sender, &turn) else {
                 return;
             };
             let id = stream_key(&event);
-            if let Some(authority) = &recovery {
-                if authority.current().await.is_none() {
-                    retire_stream(events, &id, &event);
-                    return;
-                }
-            }
             let progress = match &outcome {
                 TurnOutcome::Accepted { response_id, .. } => Some(crate::activity::Change::state(
                     turn.consumer.as_ref().map_or("default", |id| id.as_str()),
@@ -267,16 +260,7 @@ async fn handle(
                 turn.activity.source,
                 cmaeg_core::activity::SourceKind::Custom
             );
-            let sync_authorized = match &recovery {
-                Some(authority)
-                    if matches!(&event.reply, cmaeg_core::seal::ReplyAddress::Sync { .. }) =>
-                {
-                    authority.permits_sync().await
-                }
-                Some(_) => false,
-                None => true,
-            };
-            if custom && sync_authorized {
+            if custom {
                 let buffered = sender.custom.stream(&event, &outcome);
                 if outcome.terminal() {
                     sender.custom.observe_local(&event, buffered).await;
@@ -299,14 +283,8 @@ async fn handle(
                 if let Some(delivered) = sender
                     .custom
                     .outcome(
-                        recovery
-                            .as_deref()
-                            .map_or(&Ungated as &dyn SendGate, |gate| gate),
-                        if recovery.is_some() {
-                            &turn.channel
-                        } else {
-                            &state.channel
-                        },
+                        &Ungated,
+                        &state.channel,
                         &state.event,
                         &outcome,
                         answer_response_id.as_deref(),

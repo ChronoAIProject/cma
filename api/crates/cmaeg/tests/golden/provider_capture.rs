@@ -1,14 +1,7 @@
-//! I5: for unrouted activities on legacy channels, provider calls are
-//! byte-identical. Each scenario creates its channels through the public
-//! management API, drives one ingress or tool path through the composed
-//! gateway, and compares every provider call it made — the binding body, the
-//! Responses body with its metadata and event context, conversation and
-//! event-context requests — with the fixture recorded before the change.
-//!
+//! Provider contracts through durable routed ingress. Binding and Responses
+//! payloads retain their reviewed bytes; execution ensures the conversation and
+//! authenticates both the response snapshot and replay with the original owner.
 //! Updating these fixtures is a reviewed contract change; see `fixture.rs`.
-//! Custom cma_codex recovery deliberately adds an authenticated retained-context
-//! GET before submission. Its golden includes those reads while retaining the
-//! exact existing binding and Responses request bodies and headers.
 use super::{
     app::{agent_key, GoldenApp, ISSUER},
     fake_provider::ReceivedRequest,

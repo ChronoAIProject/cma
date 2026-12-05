@@ -315,7 +315,7 @@ async fn assert_media_notice(uncertain: bool) {
     let replica = fixture.state.clone().with_activity_observer(Arc::new(
         cmaeg::activity::ObservedActivity::new(activity, fixture.state.activity.clone()),
     ));
-    let (base, replica_task) = serve(cmaeg::http::callbacks::router(replica)).await;
+    let (base, replica_task) = serve(admission::callbacks::router(replica)).await;
     photo.reply["jti"] = "renewed-reply-fixture".into();
     let (body, token) = photo.signed();
     let mut request = fixture.request(body, &token).build().unwrap();

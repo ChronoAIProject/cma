@@ -46,6 +46,7 @@ pub struct Memory {
     pub flow_reads: Mutex<BTreeMap<String, usize>>,
     pub writes: AtomicUsize,
     pub delay_ms: AtomicUsize,
+    pub after_write: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     write_barrier: Mutex<Option<(Arc<tokio::sync::Barrier>, usize)>>,
 }
 impl Memory {
@@ -90,6 +91,7 @@ impl Server {
             flow_reads: Mutex::new(BTreeMap::new()),
             writes: AtomicUsize::new(0),
             delay_ms: AtomicUsize::new(0),
+            after_write: Mutex::new(None),
             write_barrier: Mutex::new(None),
         });
         let app = Router::new()
@@ -243,6 +245,9 @@ async fn write(
         version
     };
     state.writes.fetch_add(1, Ordering::SeqCst);
+    if let Some(observe) = state.after_write.lock().unwrap().take() {
+        observe();
+    }
     if let Some(fault) = fault {
         if fault.lose_read {
             state.unavailable_reads.store(1, Ordering::SeqCst);

@@ -3,6 +3,7 @@ use super::{
     receiver::Receiver,
     relay_support::Fixture,
 };
+use crate::routed_harness::{compose_test_routed, RoutedHarness, RoutedTestDeps};
 use cmaeg::{
     auth::webhook,
     delivery::{
@@ -13,7 +14,7 @@ use cmaeg::{
     ingress::IngressState,
     providers::{ProviderClient, ProviderRegistry},
     tools::ToolsState,
-    turns::{TurnRunner, TurnTracker},
+    turns::TurnTracker,
     TurnConfig,
 };
 use cmaeg_core::channel::Secret;
@@ -36,6 +37,8 @@ pub struct App {
     pub waiters: Arc<SyncRegistry>,
     engine: Option<DeliveryEngine>,
     server: JoinHandle<()>,
+    pub routed: Arc<RoutedHarness>,
+    pub routed_records: crate::fake_cma::FakeCma,
 }
 impl Drop for App {
     fn drop(&mut self) {
@@ -85,21 +88,22 @@ impl App {
         let waiters = Arc::new(SyncRegistry::default());
         let tracker = TurnTracker::new(http::readiness::Readiness::initialized());
         let (delivery, commands) = mpsc::channel(256);
+        let custom = CustomDelivery {
+            public_origin: "https://gateway.example".into(),
+            waiters: waiters.clone(),
+            webhooks: WebhookClient::with_transport(receiver.transport.clone()),
+            activity: Arc::new(cmaeg::turns::observer::NoopObserver),
+        };
         let engine = DeliveryEngine::start(
             commands,
             fixture.state.master_keys.clone(),
             RelayClient::new("https://nyx.example", Duration::from_secs(5)).unwrap(),
             Default::default(),
             tracker.clone(),
-            CustomDelivery {
-                public_origin: "https://gateway.example".into(),
-                waiters: waiters.clone(),
-                webhooks: WebhookClient::with_transport(receiver.transport.clone()),
-                activity: Arc::new(cmaeg::turns::observer::NoopObserver),
-            },
+            custom.clone(),
         );
-        let provider = FakeProvider::start(provider_config).await;
-        let entry = |slug: &str| json!({"slug":slug,"base_url":provider.base_url(),"kind":"responses_http","paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"},"max_inflight":8});
+        let provider = FakeProvider::start_routed(provider_config).await;
+        let entry = |slug: &str| json!({"slug":slug,"base_url":provider.base_url(),"kind":"responses_http","paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses","recovery":{"response":"/api/v2/responses/{response_id}","events":"/api/v2/responses/{response_id}/events"}},"max_inflight":8});
         let registry =
             ProviderRegistry::parse(&json!([entry("cma_codex"), entry("nyxbot")]).to_string())
                 .unwrap();
@@ -108,19 +112,31 @@ impl App {
                 .unwrap(),
         );
         let delivery = Arc::new(cmaeg::delivery::router::ShardedScheduler::new(delivery));
-        let runner = Arc::new(TurnRunner::new(
-            providers.clone(),
-            tracker.clone(),
-            delivery.clone(),
-            turn_config,
+        let routed_records = crate::fake_cma::FakeCma::start(false).await;
+        let routed = Arc::new(compose_test_routed(
+            RoutedTestDeps {
+                records: cmaeg::records::RecordClient::new(&routed_records.base_url, "cma-service")
+                    .unwrap(),
+                keys: fixture.state.master_keys.clone(),
+                providers: providers.clone(),
+                authority: Arc::new(fixture.state.resolver.clone()),
+                delivery: delivery.clone(),
+                tracker: tracker.clone(),
+                custom: custom.clone(),
+            },
+            crate::routed_harness::RoutedTestConfig {
+                turns: turn_config,
+                ..Default::default()
+            },
         ));
         let ingress = IngressState::new(
             fixture.state.resolver.clone(),
             fixture.state.master_keys.clone(),
             Default::default(),
-            runner,
+            routed.clone(),
         )
         .unwrap()
+        .with_routed(Some(routed.ingress.clone()))
         .with_media_enabled(media_enabled);
         let tools = ToolsState {
             discord_thread_history: None,
@@ -170,7 +186,7 @@ impl App {
             keys: fixture.state.master_keys.clone(),
             providers,
             delivery,
-            routed_replies: None,
+            routed_replies: Some(routed.tool_replies.clone()),
             tracker: tracker.clone(),
             public_origin: "https://gateway.example".into(),
             public_api_url: "https://gateway.example".into(),
@@ -201,6 +217,8 @@ impl App {
             tracker,
             waiters,
             engine: Some(engine),
+            routed,
+            routed_records,
             server,
         }
     }
@@ -219,13 +237,33 @@ impl App {
         self.fixture
             .client
             .post(url)
+            .timeout(Duration::from_secs(15))
             .header("content-type", media)
             .header("webhook-id", "delivery-1")
             .header("webhook-timestamp", timestamp)
             .header("webhook-signature", signature)
             .body(body)
     }
+    pub async fn stop(&mut self) {
+        self.routed.stop();
+        self.routed.stopped().await;
+        assert!(
+            self.tracker
+                .drain(Instant::now() + Duration::from_secs(2))
+                .await
+        );
+        assert!(
+            self.engine
+                .take()
+                .unwrap()
+                .drain(Instant::now() + Duration::from_secs(5))
+                .await
+        );
+    }
     pub async fn drain(&mut self) {
+        self.routed_records
+            .routed_settled(&self.fixture.state.master_keys)
+            .await;
         assert!(
             self.tracker
                 .drain(Instant::now() + Duration::from_secs(10))

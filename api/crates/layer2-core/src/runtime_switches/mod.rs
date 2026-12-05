@@ -60,6 +60,8 @@ impl ChangeCommand {
         self.id().validate()?;
         let reset: BTreeSet<_> = self.reset_keys.iter().copied().collect();
         if (self.set.is_empty() && reset.is_empty())
+            || self.set.iter().any(|(key, _)| !key.active())
+            || reset.iter().any(|key| !key.active())
             || reset.len() != self.reset_keys.len()
             || reset.iter().any(|&key| self.set.get(key).is_some())
             || self.reason_code == ReasonCode::Initialize

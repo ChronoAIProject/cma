@@ -252,11 +252,13 @@ fn remember(
     }
     let delay = match disposition {
         Disposition::Settled => Duration::from_secs(60),
-        Disposition::Retry(delay) => {
-            delay.clamp(Duration::from_millis(250), Duration::from_secs(60))
-        }
+        Disposition::Retry(delay) => delay.max(Duration::from_millis(250)),
     };
-    values.insert(key, Instant::now() + delay);
+    let now = Instant::now();
+    let until = now
+        .checked_add(delay)
+        .unwrap_or_else(|| now + Duration::from_secs(60));
+    values.insert(key, until);
 }
 
 pub async fn stopped(stop: &mut watch::Receiver<bool>) {
@@ -264,5 +266,37 @@ pub async fn stopped(stop: &mut watch::Receiver<bool>) {
         if *stop.borrow() || stop.changed().await.is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unrepresentable_retry_delay_falls_back_to_recovery_polling() {
+        let mut cooldown = HashMap::new();
+        let key = ("admission".into(), "target".into());
+        remember(
+            &mut cooldown,
+            key.clone(),
+            Disposition::Retry(Duration::MAX),
+            1,
+        );
+        assert!(cooldown[&key] > Instant::now());
+    }
+
+    #[test]
+    fn retry_cooldown_preserves_delays_longer_than_a_minute() {
+        let mut cooldown = HashMap::new();
+        let key = ("admission".into(), "target".into());
+        let before = Instant::now();
+        remember(
+            &mut cooldown,
+            key.clone(),
+            Disposition::Retry(Duration::from_secs(180)),
+            1,
+        );
+        assert!(cooldown[&key].duration_since(before) >= Duration::from_secs(180));
     }
 }

@@ -19,6 +19,8 @@ pub struct IngressState {
     pub jwks: Arc<JwksCache>,
     pub launcher: Arc<dyn TurnLauncher>,
     pub routed: Option<Arc<super::routed::RoutedIngress>>,
+    #[cfg(test)]
+    pub(crate) test_routed_admission: bool,
     pub config: IngressConfig,
     pub interactions: Option<Arc<crate::interactions::InteractionStore>>,
     pub inflight: Arc<Semaphore>,
@@ -143,6 +145,8 @@ impl IngressState {
             native_lark_media_enabled: false,
             native_lark_stickers_enabled: false,
             routed: None,
+            #[cfg(test)]
+            test_routed_admission: false,
             profile_revisions_enabled: false,
             interactions: None,
             telegram: None,

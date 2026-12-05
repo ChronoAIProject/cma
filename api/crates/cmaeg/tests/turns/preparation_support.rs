@@ -27,7 +27,6 @@ use cmaeg::{
         visual::PlatformThumbnail,
         FetchError, MediaLimits,
     },
-    turns::TurnRunner,
     MediaConfig, MediaToolProviders, SttConfig, TurnConfig,
 };
 use cmaeg_core::{
@@ -215,14 +214,15 @@ pub struct Media {
     pub source: Arc<Source>,
     pub words: Arc<Words>,
     pub service: Arc<MediaService>,
-    pub runner: TurnRunner,
+    pub runner: Arc<crate::routed_harness::RoutedHarness>,
 }
 
 impl Media {
     /// A runner preparing with `budget`, whose `cma_codex` bindings are
     /// tool-bearing.
     pub async fn new(speech: Speech, budget: Duration) -> Self {
-        let fixture = Fixture::new(FakeProviderConfig::default(), TurnConfig::default(), 8).await;
+        let mut fixture =
+            Fixture::new(FakeProviderConfig::default(), TurnConfig::default(), 8).await;
         let source = Arc::new(Source::default());
         let words = Arc::new(Words::default());
         let stt = SttConfig::default();
@@ -275,11 +275,13 @@ impl Media {
             decode,
             inflight: InflightBytes::new(&MediaLimits::from_config(&MediaConfig::default())),
         }));
-        let runner = fixture
-            .runner
-            .clone()
-            .with_media_tool_providers(tools)
-            .with_media(Some(service.clone()), config(budget));
+        fixture.runner = fixture.with_preparation(crate::routed_harness::RoutedTestConfig {
+            media_tool_providers: tools,
+            media: Some(service.clone()),
+            prepare: config(budget),
+            ..Default::default()
+        });
+        let runner = fixture.runner.clone();
         Self {
             fixture,
             source,
@@ -298,14 +300,34 @@ impl Media {
     ) -> LaunchRequest {
         let mut request = self.fixture.request_with_kind(event, Some(message(items)));
         request.channel = rebound(&self.fixture.channel, edit);
+        *self.fixture.recovery_channel.0.lock().unwrap() = Some(request.channel.clone());
         request
     }
 
     /// Launch `request` and return the provider input it produced.
     pub async fn input(&self, request: LaunchRequest) -> String {
+        let event = request.activity.event_id.to_string();
         let outcome = self.runner.launch(request).await;
-        assert!(matches!(outcome, LaunchOutcome::Accepted { .. }));
-        last_input(&self.fixture)
+        assert!(matches!(outcome, LaunchOutcome::Admitted { .. }));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(call) = self.fixture.fake.requests().into_iter().find(|call| {
+                    call.method == "POST"
+                        && serde_json::from_str::<Value>(&call.body).unwrap()["metadata"]
+                            ["cmaeg.event"]
+                            == event
+                }) {
+                    let body: Value = serde_json::from_str(&call.body).unwrap();
+                    return body["input"][0]["content"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("durable media preparation reaches the provider")
     }
 }
 

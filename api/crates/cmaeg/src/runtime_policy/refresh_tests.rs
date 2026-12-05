@@ -16,7 +16,7 @@ async fn stale_successful_projection_cannot_renew_outbound_authority() {
     let install = |revision, source_age| {
         let version = SnapshotVersion::v1(epoch, Revision::new(revision).unwrap());
         let mut values = RegistryV1::defaults(Scope::AgentManager);
-        values.insert(RuntimeSwitchKey::GatewayContextRetry, true);
+        values.insert(RuntimeSwitchKey::GatewayContextDiagnostics, true);
         let snapshot =
             ValidatedSnapshot::from_effective(version, Scope::AgentManager, values).unwrap();
         manager
@@ -61,7 +61,7 @@ async fn stale_successful_projection_cannot_renew_outbound_authority() {
         assert!(policy.source_age().unwrap() >= Duration::from_secs(31));
         assert_eq!(policy.freshness(), Freshness::Stale);
         assert_eq!(
-            policy.enabled(RuntimeSwitchKey::GatewayContextRetry),
+            policy.enabled(RuntimeSwitchKey::GatewayContextDiagnostics),
             Some(true)
         );
         assert!(!policy.allows_new_outbound());
@@ -149,7 +149,7 @@ async fn start_origin(manager: Arc<SnapshotCell>) -> (Refresh, tokio::task::Join
     let refresh = Refresh {
         client: reqwest::Client::new(),
         endpoint: endpoint.parse().unwrap(),
-        auth: ServiceAuth::Static(cmaeg_core::channel::Secret::new("fixture-token")),
+        auth: ServiceAuth::static_token(cmaeg_core::channel::Secret::new("fixture-token")),
         policy: Arc::new(SnapshotCell::platform(Scope::EventGateway)),
     };
     (refresh, server)

@@ -6,6 +6,7 @@ use tokio::process::Command;
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn compiled_binary_readiness_recovers_after_required_record_reads_fail() {
+    use futures_util::FutureExt;
     use mongodb::bson::doc;
 
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
@@ -13,28 +14,37 @@ async fn compiled_binary_readiness_recovers_after_required_record_reads_fail() {
     let nyxid = FakeNyxid::start().await;
     let files = MountedSecrets::new();
     let mut database =
-        database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
+        database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+            .await;
     let application = uuid::Uuid::new_v4().simple().to_string();
     database.uri.push_str(&format!("&appName={application}"));
     let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
-    database.configure(&mut command);
+    database.configure_gateway(&mut command);
     let gateway = EphemeralGateway::start(command, &files.dir.join("trace.log")).await;
     let admin = database.admin.database("admin");
     admin
         .run_command(doc! {
-            "configureFailPoint": "failCommand", "mode": {"times": 2},
+            "configureFailPoint": "failCommand", "mode": "alwaysOn",
             "data": {"failCommands": ["find"], "appName": application, "errorCode": 13}
         })
         .await
         .unwrap();
     let client = reqwest::Client::new();
-    assert_readiness(
+    let unavailable = std::panic::AssertUnwindSafe(assert_readiness(
         &client,
         &gateway,
         503,
         json!(["persistent_store_unavailable"]),
-    )
+    ))
+    .catch_unwind()
     .await;
+    admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    if let Err(panic) = unavailable {
+        std::panic::resume_unwind(panic);
+    }
     assert_readiness(&client, &gateway, 200, json!([])).await;
     gateway.shutdown().await;
     provider.close().await;
@@ -56,7 +66,7 @@ async fn compiled_binary_replica_readiness_requires_channel_record_access() {
         database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
             .await;
     let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
-    database.configure(&mut command);
+    database.configure_gateway(&mut command);
     command
         .env("CMAEG_REPLICAS_ENABLED", "true")
         .env_remove("CMAEG_REPLICA_ADDRESS");
@@ -148,8 +158,9 @@ async fn binary_journey(renewable: bool) {
     let log_path = files.dir.join("trace.log");
     let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
     let database =
-        database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
-    database.configure(&mut command);
+        database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+            .await;
+    database.configure_gateway(&mut command);
     // Gateway records live in Mongo; the CMA origin now identifies the provider
     // whose management calls may receive the renewable service credential.
     command.env("CMAEG_CMA_BASE_URL", provider.base_url());
@@ -345,7 +356,6 @@ async fn compiled_binary_refuses_missing_and_invalid_mounted_secrets() {
         "CMAEG_JWKS_TTL_MS",
         "CMAEG_INGRESS_MAX_BODY",
         "CMAEG_INGRESS_INFLIGHT",
-        "CMAEG_ACCEPT_BUDGET_MS",
         "CMAEG_TURN_TIMEOUT_MS",
         "CMAEG_DRAIN_SECONDS",
         "CMAEG_BUSY_RETRY_MAX_MS",

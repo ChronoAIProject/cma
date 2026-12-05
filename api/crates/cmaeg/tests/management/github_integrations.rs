@@ -40,6 +40,7 @@ struct Fixture {
     database: database::DatabaseFixture,
     children: Vec<tokio::process::Child>,
     base: String,
+    public_origin: String,
     client: Client,
     shared_schema: bool,
     authoring: bool,
@@ -49,7 +50,8 @@ struct Fixture {
 impl Fixture {
     async fn new(migrated: bool) -> Self {
         let database =
-            database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
+            database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
+                .await;
         if migrated {
             let admin = database.admin.database(&database.name);
             cmaeg::github::migrate(&admin).await.unwrap();
@@ -76,6 +78,7 @@ impl Fixture {
             database,
             children: Vec::new(),
             base: String::new(),
+            public_origin: String::new(),
             client: Client::new(),
             shared_schema: false,
             authoring: false,
@@ -86,6 +89,7 @@ impl Fixture {
         } else {
             fixture.spawn_replica().await.0
         };
+        fixture.public_origin = fixture.base.clone();
         fixture
     }
 
@@ -110,7 +114,7 @@ impl Fixture {
         let mut command = self
             .files
             .command(&address, &self.cma, &self.nyxid, &self.provider);
-        self.database.configure(&mut command);
+        self.database.configure_gateway(&mut command);
         command.env(
             "CMAEG_MONGODB_AUTHORITY_MODE",
             if self.shared_schema {
@@ -121,6 +125,14 @@ impl Fixture {
         );
         command
             .env("CMAEG_CMA_BASE_URL", self.provider.base_url())
+            .env(
+                "CMAEG_PUBLIC_URL",
+                if self.public_origin.is_empty() {
+                    &base
+                } else {
+                    &self.public_origin
+                },
+            )
             .env(
                 "CMAEG_PUBLIC_API_URL",
                 if self.base.is_empty() {

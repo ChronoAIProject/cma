@@ -3,7 +3,6 @@
 
 use crate::{
     activity::{Change, ExecutionAttribution},
-    ingress::launch::LaunchRequest,
     providers::ResponsesEvent,
 };
 use serde::{Deserialize, Serialize};
@@ -104,9 +103,10 @@ impl ExecutionVerifiers {
     }
 }
 
+#[cfg(test)]
 pub(super) fn observe(
     verifier: Option<&dyn ExecutionReceiptVerifier>,
-    turn: &LaunchRequest,
+    turn: &crate::ingress::launch::LaunchRequest,
     provider: &str,
     admitted_response: Option<&str>,
     event: &ResponsesEvent,

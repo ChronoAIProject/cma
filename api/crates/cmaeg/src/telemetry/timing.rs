@@ -39,7 +39,7 @@ impl MediaLabel {
 }
 
 #[derive(Clone, Debug)]
-pub struct IngressTiming(Arc<Inner>);
+pub struct IngressTiming(Arc<Inner>, Option<super::provider_start::Attempt>);
 #[derive(Debug)]
 struct Inner {
     source: &'static str,
@@ -51,7 +51,6 @@ struct Inner {
     media: AtomicU8,
     restore: Mutex<Duration>,
     verify: Mutex<Duration>,
-    provider_start: Option<super::provider_start::Attempt>,
 }
 impl IngressTiming {
     pub fn new(source: &'static str) -> Self {
@@ -61,18 +60,24 @@ impl IngressTiming {
         source: &'static str,
         provider_start: Option<super::provider_start::Attempt>,
     ) -> Self {
-        Self(Arc::new(Inner {
+        Self(
+            Arc::new(Inner {
+                source,
+                request_span: tracing::Span::current(),
+                started: Instant::now(),
+                received: OnceLock::new(),
+                written: OnceLock::new(),
+                cold: AtomicBool::new(false),
+                media: AtomicU8::new(MediaLabel::None as u8),
+                restore: Mutex::new(Duration::ZERO),
+                verify: Mutex::new(Duration::ZERO),
+            }),
             provider_start,
-            source,
-            request_span: tracing::Span::current(),
-            started: Instant::now(),
-            received: OnceLock::new(),
-            written: OnceLock::new(),
-            cold: AtomicBool::new(false),
-            media: AtomicU8::new(MediaLabel::None as u8),
-            restore: Mutex::new(Duration::ZERO),
-            verify: Mutex::new(Duration::ZERO),
-        }))
+        )
+    }
+    pub(crate) fn with_attempt(mut self, attempt: Option<super::provider_start::Attempt>) -> Self {
+        self.1 = attempt;
+        self
     }
     /// The bounded ingress source this request was created for.
     pub fn source(&self) -> &'static str {
@@ -96,10 +101,10 @@ impl IngressTiming {
     }
     /// Called after a successful socket write containing this request's first byte.
     pub fn written(&self, at: Instant) {
+        if let Some(attempt) = &self.1 {
+            attempt.written(at);
+        }
         if self.0.written.set(at).is_ok() {
-            if let Some(attempt) = &self.0.provider_start {
-                attempt.written(at);
-            }
             if let Some(received) = self.0.received.get() {
                 let seconds = at.saturating_duration_since(*received).as_secs_f64();
                 let media = self.media().as_str();
@@ -169,6 +174,26 @@ fn millis(duration: Duration) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn routed_attempts_keep_independent_writes_and_one_ingress_timestamp() {
+        let measurement = crate::telemetry::provider_start::Measurement::new(1).unwrap();
+        measurement.offered("synthetic");
+        let ingress = IngressTiming::new("custom");
+        ingress.received();
+        let first = ingress
+            .clone()
+            .with_attempt(Some(measurement.attempt("synthetic", true)));
+        let retry = ingress
+            .clone()
+            .with_attempt(Some(measurement.attempt("synthetic", false)));
+        let at = Instant::now();
+        first.written(at);
+        first.written(at);
+        retry.written(at + Duration::from_millis(1));
+        retry.written(at + Duration::from_millis(2));
+        assert_eq!(ingress.0.written.get(), Some(&at));
+        assert_eq!(measurement.snapshot().samples[0].post_attempts, 2);
+    }
 
     #[test]
     fn the_media_label_only_rises() {

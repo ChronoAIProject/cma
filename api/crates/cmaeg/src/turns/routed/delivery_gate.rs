@@ -182,6 +182,23 @@ impl SendGate for DeliveryGate {
             && self.boundary.commit()
     }
     fn progress(&self) {}
+
+    fn authorize_webhook<'a>(
+        &'a self,
+        url: &'a str,
+        secret: &'a cmaeg_core::channel::Secret,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            if self.check().await.is_err() {
+                return false;
+            }
+            current_target(self.authority.as_ref(), &self.plan, &self.target)
+                .await
+                .is_ok_and(|current| {
+                    crate::delivery::local_stream::webhook_secret_authorized(&current, url, secret)
+                })
+        })
+    }
 }
 
 struct AcknowledgementAttempt {

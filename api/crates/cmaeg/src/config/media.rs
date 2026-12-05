@@ -36,8 +36,7 @@ const DEFAULT_TOOL_PROVIDER: &str = "cma_codex";
 /// More slugs than any deployment configures providers; a longer list is an
 /// operator mistake rather than a policy.
 const MAX_TOOL_PROVIDERS: usize = 8;
-/// Long enough for a one-minute voice note's transcript, short enough that a
-/// turn still starts well inside the acceptance budget's order of magnitude.
+/// Default, minimum and maximum time to prepare media before provider submission.
 const PREPARE_BUDGET_MS: (u64, u64, u64) = (15_000, 1_000, 60_000);
 
 /// Inbound media settings loaded after, and validated against, the provider

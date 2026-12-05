@@ -1,5 +1,5 @@
 //! A worker adopts only a validated, retained provider association.
-use super::{runtime, scope, Association, Context, Operation, Outcome, Stage, Writer};
+use super::{runtime, scope, Association, Operation, Outcome, Stage, Writer};
 use std::future::Future;
 use tracing::{Instrument, Span};
 
@@ -39,10 +39,6 @@ impl BoundOperation {
 
     pub(crate) async fn within<T>(&self, future: impl Future<Output = T>) -> T {
         future.instrument(self.span.clone()).await
-    }
-
-    pub(crate) fn context(&self) -> Context {
-        self.operation.context()
     }
 
     pub(crate) fn finish(self, outcome: Outcome) {

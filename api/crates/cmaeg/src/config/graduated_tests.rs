@@ -141,7 +141,6 @@ const STAGING: &[(&str, &str)] = &[
 /// The production Event Gateway's literal environment without the graduated
 /// gates. Identifiers are synthetic.
 const PRODUCTION: &[(&str, &str)] = &[
-    ("CMAEG_ACCEPT_BUDGET_MS", "20000"),
     ("CMAEG_ACK_TEXT", "Working on it…"),
     ("CMAEG_ADVERTISE_PUBLIC_API_URL", "true"),
     ("CMAEG_BINDING_PREPARATION_ENABLED", "true"),

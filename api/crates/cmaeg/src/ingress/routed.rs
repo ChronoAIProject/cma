@@ -10,6 +10,9 @@ mod launch;
 mod observe;
 #[path = "routed_problem.rs"]
 mod problem;
+#[cfg(test)]
+#[path = "routed_test_support.rs"]
+mod test_support;
 use problem::{admission_problem, routing_problem};
 #[path = "routed_native_lark.rs"]
 mod native_lark;
@@ -33,7 +36,6 @@ use crate::turns::{
 };
 use cmaeg_core::{
     activity::ActivityKind,
-    ids::RecordId,
     problem::{Problem, ProblemCode},
     seal::MasterKeyRing,
 };
@@ -56,11 +58,11 @@ mod message_event;
 pub(crate) mod telegram;
 pub struct RoutedIngress {
     plans: PlanStore,
+    tracker: Option<Arc<crate::turns::TurnTracker>>,
     profile_resolver: Option<crate::channels::resolver::ChannelResolver>,
     profile_writes_enabled: bool,
     schedule: ScheduleHandle,
     keys: Arc<MasterKeyRing>,
-    records: BTreeSet<String>,
     native_discovery: crate::discord::selection::Selection,
     non_human_providers: BTreeSet<String>,
     replay_providers: BTreeSet<String>,
@@ -72,23 +74,24 @@ pub struct RoutedIngress {
     stream_monitor: Option<crate::turns::routed::StreamMonitor>,
     custom_media_providers: BTreeSet<String>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    clock_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 impl RoutedIngress {
     pub fn new(
         plans: PlanStore,
         schedule: ScheduleHandle,
         keys: Arc<MasterKeyRing>,
-        records: BTreeSet<String>,
+        _records: BTreeSet<String>,
         non_human_providers: BTreeSet<String>,
         replay_providers: BTreeSet<String>,
     ) -> Self {
         Self {
             plans,
+            tracker: None,
             profile_resolver: None,
             profile_writes_enabled: false,
             schedule,
             keys,
-            records,
             native_discovery: Default::default(),
             non_human_providers,
             replay_providers,
@@ -100,11 +103,18 @@ impl RoutedIngress {
             stream_monitor: None,
             custom_media_providers: BTreeSet::new(),
             clock: Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
+            clock_ms: Arc::new(|| {
+                (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000)
+                    .try_into()
+                    .unwrap_or(i64::MAX)
+            }),
         }
     }
-    pub fn selected(&self, record: &RecordId) -> bool {
-        self.records.contains(record.as_str())
+    pub fn with_tracker(mut self, tracker: Arc<crate::turns::TurnTracker>) -> Self {
+        self.tracker = Some(tracker);
+        self
     }
+
     pub(crate) fn with_profile_resolver(
         mut self,
         resolver: crate::channels::resolver::ChannelResolver,
@@ -157,6 +167,8 @@ impl RoutedIngress {
     }
     #[cfg(test)]
     pub(crate) fn with_clock(mut self, clock: Arc<dyn Fn() -> i64 + Send + Sync>) -> Self {
+        let seconds = clock.clone();
+        self.clock_ms = Arc::new(move || seconds().saturating_mul(1000));
         self.clock = clock;
         self
     }
@@ -184,6 +196,105 @@ impl RoutedIngress {
         self.custom_media_providers = providers;
         self
     }
+    async fn admit_direct(
+        &self,
+        request: &LaunchRequest,
+        source: VerifiedIngress,
+        observer: &dyn ActivityObserver,
+    ) -> Result<LaunchOutcome, Problem> {
+        crate::ingress::admission_trace::attempt(
+            request,
+            self.admit_direct_observed(request, source, observer),
+        )
+        .await
+    }
+
+    async fn admit_direct_observed(
+        &self,
+        request: &LaunchRequest,
+        mut source: VerifiedIngress,
+        observer: &dyn ActivityObserver,
+    ) -> Result<LaunchOutcome, Problem> {
+        self.require_running()?;
+        if source.oversized {
+            return Err(admission_problem(AdmissionError::TooLarge));
+        }
+        source.quote = crate::ingress::quoted_context::Intake::Legacy;
+        self.observe_quote_receipt(request, &source, observer, None)
+            .await?;
+        let committed = match self
+            .plans
+            .replay_direct_activity(request, &source.body)
+            .await
+            .map_err(admission_problem)?
+        {
+            Some(plan) => plan,
+            None => {
+                validate_legacy_command(request)?;
+                self.require_admission()?;
+                self.require_sync_delivery(request)?;
+                let (assigned, assignment) = self.assign_profile(request).await?;
+                let request = &assigned;
+                // Keep the persisted direct-target kind and original sealed authority.
+                let mut candidate = Candidate::prepare_compatibility(
+                    request,
+                    &source.body,
+                    &self.keys,
+                    self.admission_time(request),
+                )
+                .map_err(admission_problem)?;
+                let preview = candidate
+                    .compatibility_delivery_plan()
+                    .map_err(admission_problem)?;
+                self.validate_admission(request, &preview)?;
+                candidate.profile_admission = assignment;
+                self.plans
+                    .remember_candidate_timing(&candidate, request.timing.as_ref());
+                self.plans
+                    .admit_direct_activity_after_miss(&candidate, request)
+                    .await
+                    .map_err(admission_problem)?
+            }
+        };
+        self.report_admitted(request, &source, observer, committed)
+            .await?
+            .ok_or_else(|| admission_problem(AdmissionError::Corrupt))
+    }
+
+    fn require_admission(&self) -> Result<(), Problem> {
+        self.require_running()?;
+        if !self.schedule.accepting() {
+            return Err(Problem::new(
+                ProblemCode::ProviderUnavailable,
+                503,
+                "routed_admission_paused",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_admission(
+        &self,
+        request: &LaunchRequest,
+        plan: &routing_plan::RoutedPlan,
+    ) -> Result<(), Problem> {
+        self.require_admission()?;
+        if plan.targets.iter().any(|target| {
+            !self
+                .replay_providers
+                .contains(target.provider.slug.as_str())
+        }) {
+            return Err(Problem::new(
+                ProblemCode::ProviderUnavailable,
+                503,
+                "routed_provider_replay_unavailable",
+            ));
+        }
+        custom::validate_media(request, plan, &self.custom_media_providers)?;
+        self.require_sync_delivery(request)?;
+        self.validate_delivery(request, plan)
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn admit_once(
         &self,
@@ -195,6 +306,7 @@ impl RoutedIngress {
         quote_projection: Option<u8>,
         github_fence: Option<&github::GithubAuthorityFence>,
     ) -> Result<Option<LaunchOutcome>, Problem> {
+        self.require_running()?;
         if source.oversized {
             return Err(admission_problem(AdmissionError::TooLarge));
         }
@@ -231,27 +343,7 @@ impl RoutedIngress {
                 let OrdinaryPlan::Routed(mut plan) = decision else {
                     return Ok(None);
                 };
-                if !self.schedule.accepting() {
-                    return Err(Problem::new(
-                        ProblemCode::ProviderUnavailable,
-                        503,
-                        "routed_admission_paused",
-                    ));
-                }
-                if plan.targets.iter().any(|target| {
-                    !self
-                        .replay_providers
-                        .contains(target.provider.slug.as_str())
-                }) {
-                    return Err(Problem::new(
-                        ProblemCode::ProviderUnavailable,
-                        503,
-                        "routed_provider_replay_unavailable",
-                    ));
-                }
-                custom::validate_media(request, &plan, &self.custom_media_providers)?;
-                self.require_sync_delivery(request)?;
-                self.validate_delivery(request, &plan)?;
+                self.validate_admission(request, &plan)?;
                 let (assigned, assignment) = if let Some(target) =
                     plan.targets.iter_mut().find(|target| {
                         target.consumer.is_default()
@@ -294,7 +386,7 @@ impl RoutedIngress {
                         &plan,
                         &source.body,
                         &self.keys,
-                        (self.clock)(),
+                        self.admission_time(request),
                         self.binding_preparation_enabled,
                     )
                 } else if native_interaction {
@@ -303,7 +395,7 @@ impl RoutedIngress {
                         &plan,
                         &source.body,
                         &self.keys,
-                        (self.clock)(),
+                        self.admission_time(request),
                         self.binding_preparation_enabled,
                     )
                 } else if self.binding_preparation_enabled {
@@ -312,7 +404,7 @@ impl RoutedIngress {
                         &plan,
                         &source.body,
                         &self.keys,
-                        (self.clock)(),
+                        self.admission_time(request),
                         quote_projection,
                         &self.binding_replacement_bindings,
                     )
@@ -322,12 +414,14 @@ impl RoutedIngress {
                         &plan,
                         &source.body,
                         &self.keys,
-                        (self.clock)(),
+                        self.admission_time(request),
                         quote_projection,
                     )
                 }
                 .map_err(admission_problem)?;
                 candidate.profile_admission = assignment;
+                self.plans
+                    .remember_candidate_timing(&candidate, request.timing.as_ref());
                 let committed = if let Some(github_fence) = github_fence {
                     let authority_guards = vec![
                         crate::records::AuthorityGuard {
@@ -357,7 +451,7 @@ impl RoutedIngress {
                 ) {
                     Err(AdmissionError::Unavailable)
                 } else {
-                    self.plans.admit(&candidate).await
+                    self.plans.admit_after_miss(&candidate).await
                 }
                 .map_err(admission_problem)?;
                 // Only a durable winning snapshot is reported or scheduled.

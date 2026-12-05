@@ -128,7 +128,7 @@ pub async fn prepare(config: Config) -> Result<Arc<Shared>, &'static str> {
         "CMAEG_NYXID_CLIENT_ID":uuid::Uuid::new_v4().to_string(),"CMAEG_NYXID_CLIENT_SECRET":random_secret()?,
         "CMAEG_WEB_ORIGIN":"https://eg-diagnostic.invalid","CMAEG_PUBLIC_URL":"http://127.0.0.1:18999",
         "CMAEG_ROUTED_CHANNEL_RECORDS":record_id,
-        "CMAEG_REPLICAS_ENABLED":config.replicas_enabled.to_string(),"CMAEG_PROVIDERS":providers.to_string(),"CMAEG_ACCEPT_BUDGET_MS":"20000","CMAEG_DRAIN_SECONDS":"15",
+        "CMAEG_REPLICAS_ENABLED":config.replicas_enabled.to_string(),"CMAEG_PROVIDERS":providers.to_string(),"CMAEG_DRAIN_SECONDS":"15",
         "RUST_LOG":"cmaeg=info,cmaeg::ingress::admission_trace=debug,cmaeg::records::mongo::replica_observation=debug"});
     private_json(
         &config.private_output.join("bootstrap.json"),

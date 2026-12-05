@@ -1,4 +1,5 @@
 use super::fake_provider::{FakeProvider, FakeProviderConfig};
+use crate::routed_harness::{compose_test_routed, RoutedHarness, RoutedTestConfig, RoutedTestDeps};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cmaeg::{
     channels::resolver::ResolvedChannel,
@@ -6,8 +7,9 @@ use cmaeg::{
     ingress::launch::LaunchRequest,
     providers::{ProviderClient, ProviderRegistry},
     turns::{
-        outcomes::{DeliveryCommand, TurnOutcome},
-        RecoveryChannelAuthority, TurnRunner, TurnTracker,
+        outcomes::DeliveryCommand,
+        routed::{Authority, ExecutionError},
+        TurnTracker,
     },
     TurnConfig,
 };
@@ -26,7 +28,7 @@ use tokio::sync::mpsc;
 
 pub struct Fixture {
     pub fake: FakeProvider,
-    pub runner: TurnRunner,
+    pub runner: Arc<RoutedHarness>,
     pub tracker: Arc<TurnTracker>,
     pub readiness: Readiness,
     pub outcomes: mpsc::Receiver<DeliveryCommand>,
@@ -37,28 +39,22 @@ pub struct Fixture {
     #[allow(dead_code)]
     pub recovery_channel: Arc<TestRecoveryChannel>,
     pub keys: Arc<MasterKeyRing>,
+    #[allow(dead_code)]
+    pub routed_deps: RoutedTestDeps,
+    #[allow(dead_code)]
+    pub cma: crate::fake_cma::FakeCma,
 }
 
 #[derive(Default)]
 pub struct TestRecoveryChannel(pub Mutex<Option<Arc<ResolvedChannel>>>);
 
-impl RecoveryChannelAuthority for TestRecoveryChannel {
-    fn current<'a>(
-        &'a self,
-        _turn: &'a LaunchRequest,
-    ) -> futures_util::future::BoxFuture<'a, Option<Arc<ResolvedChannel>>> {
-        Box::pin(async { self.0.lock().unwrap().clone() })
-    }
-}
-
 impl Fixture {
     pub async fn new(fake_config: FakeProviderConfig, config: TurnConfig, capacity: usize) -> Self {
-        let recovery = fake_config.recovery_status.is_some();
-        let fake = FakeProvider::start(fake_config).await;
+        let fake = FakeProvider::start_routed(fake_config).await;
         // Two slugs on one fake, so a channel can be rebound to `nyxbot`.
         let entry = |slug: &str| {
             let mut entry = json!({"slug":slug,"base_url":fake.base_url(),"kind":"responses_http","paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}","conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"},"max_inflight":capacity});
-            if recovery {
+            {
                 entry["paths"]["recovery"] = json!({
                     "response":"/api/v2/responses/{response_id}",
                     "events":"/api/v2/responses/{response_id}/events"
@@ -85,10 +81,6 @@ impl Fixture {
             delivery_commands.clone(),
         ));
         let recovery_channel = Arc::new(TestRecoveryChannel::default());
-        let mut runner = TurnRunner::new(client, tracker.clone(), delivery, config);
-        if recovery {
-            runner = runner.with_recovery_authority(recovery_channel.clone());
-        }
         let keys =
             Arc::new(MasterKeyRing::parse(&format!("1:{}", STANDARD.encode([1; 32]))).unwrap());
         let mut definition: ChannelDefinition = serde_json::from_str(include_str!(
@@ -96,6 +88,13 @@ impl Fixture {
         ))
         .unwrap();
         definition.profile_digest = definition.profile.digest();
+        definition.sources.push(
+            serde_json::from_value(json!({
+                "type":"nyxid_relay","issuer":"https://relay.example","jwks_url":"https://relay.example/jwks","key_id":"test-key",
+                "route_ids":["route-1"],"platform":"telegram","admission":{"type":"all"}
+            }))
+            .unwrap(),
+        );
         definition.secrets.provider_credential = Some(Secret::new("runtime-test-provider-bearer"));
         let pointer = ChannelPointer {
             v: 1,
@@ -113,9 +112,31 @@ impl Fixture {
             version: 1,
         });
         *recovery_channel.0.lock().unwrap() = Some(channel.clone());
+        let cma = crate::fake_cma::FakeCma::start(false).await;
+        let routed_deps = RoutedTestDeps {
+            records: cmaeg::records::RecordClient::new(&cma.base_url, "cma-service").unwrap(),
+            keys: keys.clone(),
+            providers: client,
+            authority: recovery_channel.clone(),
+            delivery,
+            tracker: tracker.clone(),
+            custom: cmaeg::delivery::custom::CustomDelivery::new(
+                "https://gateway.example".into(),
+                Arc::default(),
+            ),
+        };
+        let runner = Arc::new(compose_test_routed(
+            routed_deps.clone(),
+            RoutedTestConfig {
+                turns: config,
+                ..Default::default()
+            },
+        ));
         Self {
             fake,
             runner,
+            routed_deps,
+            cma,
             tracker,
             readiness,
             outcomes,
@@ -184,24 +205,67 @@ impl Fixture {
             received_at: Instant::now(),
         }
     }
-    pub async fn terminal(&mut self) -> Vec<TurnOutcome> {
-        let mut outcomes = Vec::new();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let DeliveryCommand::StreamOutcome { outcome, .. } =
-                    self.outcomes.recv().await.unwrap()
-                else {
-                    panic!("expected stream outcome");
-                };
-                let done = outcome.terminal();
-                outcomes.push(outcome);
-                if done {
-                    break;
+    pub async fn terminal(&mut self) -> Settlement {
+        let settled = self.cma.routed_settled(&self.keys);
+        tokio::pin!(settled);
+        let mut replies = Vec::new();
+        loop {
+            tokio::select! {
+                states = &mut settled => return Settlement { states, replies },
+                command = self.outcomes.recv() => {
+                    let command = command.expect("routed delivery receiver");
+                    let text = match &command {
+                        DeliveryCommand::DurableReply(reply) => reply.message.text.clone(),
+                        DeliveryCommand::Reply { message, .. } => message.text.clone(),
+                        other => panic!("unexpected routed command: {other:?}"),
+                    };
+                    if let Some(text) = text { replies.push(text); }
+                    crate::routed_harness::confirm_delivery(command).await;
                 }
             }
+        }
+    }
+    pub async fn wait_for_posts(&self, count: usize) {
+        self.fake.wait_for_posts(count).await;
+    }
+}
+
+#[derive(Debug)]
+pub struct Settlement {
+    pub states: Vec<serde_json::Value>,
+    pub replies: Vec<String>,
+}
+impl Settlement {
+    pub fn assert_completed(&self) {
+        assert!(!self.states.is_empty(), "no routed execution was observed");
+        assert!(
+            self.states
+                .iter()
+                .all(|state| state["phase"]["state"] == "completed"),
+            "{self:?}"
+        );
+    }
+}
+
+impl Authority for TestRecoveryChannel {
+    fn current<'a>(
+        &'a self,
+        identity: &'a cmaeg::ingress::routing_store::EventIdentity,
+    ) -> futures_util::future::BoxFuture<'a, Result<Arc<ResolvedChannel>, ExecutionError>> {
+        Box::pin(async move {
+            self.0
+                .lock()
+                .unwrap()
+                .clone()
+                .filter(|channel| channel.id == identity.channel_id)
+                .ok_or(ExecutionError::AuthorityChanged)
         })
-        .await
-        .unwrap();
-        outcomes
+    }
+}
+
+impl Fixture {
+    #[allow(dead_code)]
+    pub fn with_preparation(&self, config: RoutedTestConfig) -> Arc<RoutedHarness> {
+        Arc::new(compose_test_routed(self.routed_deps.clone(), config))
     }
 }

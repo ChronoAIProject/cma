@@ -13,7 +13,7 @@ use cmaeg_core::{
     channel::ChannelDefinition,
     ids::{ChannelId, ConsumerId},
     problem::{Problem, ProblemCode},
-    seal::{open_blob, ChannelPointer, MasterKeyRing, OpenError},
+    seal::{ChannelPointer, MasterKeyRing, OpenError},
 };
 use dashmap::{mapref::entry::Entry, DashMap};
 use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
@@ -28,6 +28,11 @@ use tracing::{instrument::WithSubscriber, Instrument};
 pub use crate::telemetry::names::RESTORE_DURATION as RESTORE_DURATION_METRIC;
 #[path = "resolver_current.rs"]
 mod current;
+#[path = "resolver_fetch.rs"]
+mod fetch;
+#[path = "resolver_pointer.rs"]
+mod pointer;
+pub(super) use pointer::ValidatedPointer;
 
 #[derive(Debug, Clone)]
 pub struct ResolvedChannel {
@@ -219,23 +224,7 @@ impl ChannelResolver {
                 Lookup::Stale(channel) => Some(channel),
                 Lookup::Miss => None,
             };
-            let id = ChannelId::new(raw_id).map_err(|_| ResolveError::Invalid)?;
-            let opened = id.open(&self.inner.keys).map_err(|error| match error {
-                OpenError::Format | OpenError::WrongKind => ResolveError::Invalid,
-                _ => ResolveError::Tampered,
-            })?;
-            let pointer = opened.payload;
-            self.inner
-                .records
-                .record_url(pointer.record_id.as_str())
-                .map_err(|_| ResolveError::Invalid)?;
-            if !self
-                .inner
-                .records
-                .names_record(&pointer.record_url, pointer.record_id.as_str())
-            {
-                return Err(ResolveError::Tampered);
-            }
+            let proof = self.validated_pointer(raw_id, pointer::PointerRead::Restore)?;
             let flight = {
                 let _guard = self.inner.publication.lock().unwrap();
                 // Another restore may have published after the initial cache lookup.
@@ -250,15 +239,15 @@ impl ChannelResolver {
                         if let Some(timing) = timing {
                             timing.triggered_restore();
                         }
-                        let flight = Arc::new(Flight::new(pointer.record_id.clone()));
+                        let flight = Arc::new(Flight::new(proof.pointer().record_id.clone()));
                         entry.insert(flight.clone());
                         let resolver = self.clone();
                         let pending = flight.clone();
-                        let span = tracing::info_span!("cmaeg.restore", channel = %crate::telemetry::channel_hash(raw_id), event_id = tracing::field::Empty, kid = opened.kid);
+                        let span = tracing::info_span!("cmaeg.restore", channel = %crate::telemetry::channel_hash(raw_id), event_id = tracing::field::Empty, kid = proof.kid());
                         // A caller cancellation must not strand the shared flight or its waiters.
                         tokio::spawn(
                             async move {
-                                resolver.restore(id, pointer, pending).await;
+                                resolver.restore(proof, pending).await;
                             }
                             .instrument(span)
                             .with_current_subscriber(),
@@ -279,8 +268,9 @@ impl ChannelResolver {
             }
         }
     }
-    async fn restore(&self, id: ChannelId, pointer: ChannelPointer, flight: Arc<Flight>) {
+    async fn restore(&self, proof: Arc<ValidatedPointer>, flight: Arc<Flight>) {
         let started = Instant::now();
+        let id = proof.id().clone();
         if self
             .inner
             .restores
@@ -292,13 +282,11 @@ impl ChannelResolver {
         let result = if self.inner.limiter.check_key(&id.to_string()).is_err() {
             Err(ResolveError::RateLimited)
         } else {
-            tokio::time::timeout(
-                self.inner.config.restore_timeout,
-                self.fetch(id.clone(), pointer),
-            )
-            .await
-            .unwrap_or(Err(ResolveError::Unavailable))
+            tokio::time::timeout(self.inner.config.restore_timeout, self.fetch(proof, true))
+                .await
+                .unwrap_or(Err(ResolveError::Unavailable))
         };
+        let result = result.map(Arc::new);
         tracing::info!(
             metric = RESTORE_DURATION_METRIC,
             duration_seconds = started.elapsed().as_secs_f64(),
@@ -314,8 +302,8 @@ impl ChannelResolver {
             .load(std::sync::atomic::Ordering::Acquire)
         {
             let entry = match &result {
-                Ok(channel) => Some(CacheEntry::Present(
-                    channel.clone(),
+                Ok(decoded) => Some(CacheEntry::Present(
+                    decoded.channel.clone(),
                     Instant::now() + self.inner.config.ttl,
                 )),
                 Err(ResolveError::NotFound) => Some(CacheEntry::Negative(
@@ -325,73 +313,14 @@ impl ChannelResolver {
                 _ => None,
             };
             if let Some(entry) = entry {
-                self.inner.cache.insert(id.to_string(), entry);
+                self.inner
+                    .cache
+                    .insert(id.to_string(), entry, result.as_ref().ok().cloned());
             }
         }
-        *flight.result.lock().unwrap() = Some(result);
+        *flight.result.lock().unwrap() = Some(result.map(|decoded| decoded.channel.clone()));
         self.inner.flights.remove(id.as_str());
         flight.notify.notify_waiters();
-    }
-    async fn fetch(
-        &self,
-        id: ChannelId,
-        pointer: ChannelPointer,
-    ) -> Result<Arc<ResolvedChannel>, ResolveError> {
-        let record =
-            self.inner
-                .records
-                .get(&pointer.record_url)
-                .await
-                .map_err(|error| match error {
-                    RecordError::NotFound => ResolveError::NotFound,
-                    _ => ResolveError::Unavailable,
-                })?;
-        let opened = open_blob(&self.inner.keys, &record.blob)
-            .map_err(|_| ResolveError::InvalidDefinition)?;
-        if opened.needs_rekey {
-            tracing::info!(kid = opened.kid, "restored channel blob needs rekey");
-        }
-        let mut definition: ChannelDefinition =
-            serde_json::from_slice(&opened.payload).map_err(|_| ResolveError::InvalidDefinition)?;
-        definition
-            .validate()
-            .map_err(|_| ResolveError::InvalidDefinition)?;
-        if definition.record_id != pointer.record_id
-            || definition.profile_digest != definition.profile.digest()
-        {
-            return Err(ResolveError::InvalidDefinition);
-        }
-        validate_consumers(&definition)?;
-        if definition
-            .creation
-            .as_ref()
-            .is_some_and(|value| !value.ready)
-        {
-            return Err(ResolveError::CreationPending);
-        }
-        let agent_key_hash = decode_key_hash(&definition.secrets.agent_key_hash)?;
-        let mut consumer_keys = vec![(ConsumerId::default_consumer(), agent_key_hash)];
-        for consumer in definition
-            .routing
-            .iter()
-            .flat_map(|routing| &routing.consumers)
-        {
-            consumer_keys.push((
-                consumer.id.clone(),
-                decode_key_hash(&consumer.agent_key_hash)?,
-            ));
-        }
-        definition.version = record.version;
-        self.inner.observer.observed(&pointer.record_id, &id);
-        Ok(Arc::new(ResolvedChannel {
-            id,
-            pointer,
-            definition,
-            agent_key_hash,
-            consumer_keys,
-            loaded_at: Instant::now(),
-            version: record.version,
-        }))
     }
 }
 

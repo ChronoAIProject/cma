@@ -24,9 +24,9 @@ use tokio::sync::OwnedSemaphorePermit;
 /// headers and parsed copies are dropped before the acceptance wait. Selected
 /// durable ingress retains at most 256 KiB of authenticated wire bytes until its
 /// admission commits; legacy ingress retains no raw body.
-pub(crate) struct AdmittedChat {
+pub(crate) struct AdmittedChat<Captured> {
     pub request: LaunchRequest,
-    pub routed_source: Option<crate::ingress::routed::VerifiedIngress>,
+    pub routed_source: Option<Captured>,
     pub callback: Option<Box<CallbackFacts>>,
     pub route: String,
     pub now: i64,
@@ -34,9 +34,9 @@ pub(crate) struct AdmittedChat {
 /// Dispatch an admitted chat turn. `hold` is the handler's ingress permit:
 /// every early return drops it, and the launcher decides how long a launched
 /// turn keeps it.
-pub(crate) async fn dispatch(
+pub(crate) async fn dispatch<A: super::admission::Admission>(
     state: IngressState,
-    admitted: AdmittedChat,
+    admitted: AdmittedChat<A::Captured>,
     timing: IngressTiming,
     hold: OwnedSemaphorePermit,
 ) -> Response {
@@ -157,9 +157,7 @@ pub(crate) async fn dispatch(
     request.timing = Some(timing);
     let event_id = request.activity.event_id.to_string();
     let conversation_id = request.conversation_id.to_string();
-    let (outcome, remaining_permit) = state
-        .launch_verified_with_remaining_permit(request, routed_source, hold)
-        .await;
+    let (outcome, remaining_permit) = A::launch(&state, request, routed_source, hold).await;
     match outcome {
         LaunchOutcome::Admitted {
             conversation_id, ..

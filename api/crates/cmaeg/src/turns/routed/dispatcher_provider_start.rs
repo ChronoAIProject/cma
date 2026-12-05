@@ -13,15 +13,15 @@ impl Dispatcher {
     ) -> Result<RunResult, ExecutionError> {
         match started {
             StartResult::Accepted { response_id } if valid_response(&response_id) => {
-                self.journal
-                    .transition(
-                        lease,
-                        Phase::Accepted {
-                            response_id: response_id.clone(),
-                            durable_cursor: None,
-                        },
-                    )
-                    .await?;
+                self.journal.guard(lease).await?;
+                let mut next = lease.state.clone();
+                next.phase = Phase::Accepted {
+                    response_id: response_id.clone(),
+                    durable_cursor: None,
+                };
+                next.accepted_at_ms
+                    .get_or_insert_with(|| (self.journal.clock_ms)());
+                self.journal.commit(lease, next).await?;
                 self.journal
                     .observe(
                         &plan.identity,
@@ -39,21 +39,25 @@ impl Dispatcher {
                 })
             }
             StartResult::NotAccepted => {
-                self.journal.transition(lease, Phase::Prepared).await?;
-                Ok(RunResult::Done(DispatchOutcome::Retry))
+                let Some(delay) = self.journal.defer_retry(lease, None).await? else {
+                    return Ok(RunResult::Done(DispatchOutcome::Terminal(
+                        lease.state.phase.clone(),
+                    )));
+                };
+                Ok(RunResult::Done(DispatchOutcome::Retry(delay)))
             }
-            StartResult::NotAcceptedWithCode { code } => {
+            StartResult::NotAcceptedWithCode { code, retry_after } => {
                 self.journal.record_non_admission(lease, &code).await?;
+                let Some(delay) = self.journal.defer_retry(lease, retry_after).await? else {
+                    return Ok(RunResult::Done(DispatchOutcome::Terminal(
+                        lease.state.phase.clone(),
+                    )));
+                };
                 let acknowledge = code == "conversation_not_ready"
                     && body.delivery.destination.is_origin()
                     && super::readiness_acknowledgement::allows_acknowledgement(
                         &body.delivery.policy,
                     );
-                let recoverable_ack = self.preparation_acknowledgement_enabled();
-                if acknowledge && !recoverable_ack {
-                    self.acknowledge_readiness_wait(plan, target, lease, current.clone())
-                        .await;
-                }
                 let mut change = crate::activity::Change::state(
                     target.launch.consumer.as_str(),
                     crate::activity::ConsumerState::Queued,
@@ -61,14 +65,13 @@ impl Dispatcher {
                 );
                 change.last_non_admission_code = Some(code);
                 self.journal.observe(&plan.identity, change).await;
-                self.journal.transition(lease, Phase::Prepared).await?;
-                // Publish the proved no-admission retry before a delivery
-                // interruption can leave the provider start in doubt.
-                if acknowledge && recoverable_ack {
+                // The proved non-admission and retry deadline are already durable
+                // before a progress delivery can interrupt this invocation.
+                if acknowledge {
                     self.acknowledge_readiness_wait(plan, target, lease, current)
                         .await;
                 }
-                Ok(RunResult::Done(DispatchOutcome::Retry))
+                Ok(RunResult::Done(DispatchOutcome::Retry(delay)))
             }
             StartResult::Rejected { code } if !code.is_empty() && code.len() <= 128 => {
                 let phase = Phase::Refused { code };
@@ -110,7 +113,7 @@ impl Dispatcher {
     ) {
         let (observation, result) = match result {
             Ok(RunResult::Replay { .. }) => (Observation::Accepted, AttemptResult::Recovered),
-            Ok(RunResult::Done(DispatchOutcome::Retry)) => (
+            Ok(RunResult::Done(DispatchOutcome::Retry(_))) => (
                 Observation::ProviderRetryRequired,
                 AttemptResult::RetryRequired,
             ),

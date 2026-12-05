@@ -19,7 +19,7 @@ impl ReplyStore {
         }
         result
     }
-    pub(in crate::turns::routed) async fn load(
+    pub(super) fn empty(
         &self,
         plan: &AdmittedPlan,
         target: &StoredTarget,
@@ -28,7 +28,7 @@ impl ReplyStore {
             return Err(ExecutionError::Expired);
         }
         let id = storage::identifier(&("ordinary-route-reply-guard-v1", &target.id));
-        let expected = Record {
+        Ok(Record {
             kind: "ordinary_route_reply_guard_v1".into(),
             id: id.clone(),
             target: target.id.clone(),
@@ -43,7 +43,15 @@ impl ReplyStore {
             tool: None,
             automatic: None,
             version: 0,
-        };
+        })
+    }
+    pub(in crate::turns::routed) async fn load(
+        &self,
+        plan: &AdmittedPlan,
+        target: &StoredTarget,
+    ) -> Result<Record, ExecutionError> {
+        let expected = self.empty(plan, target)?;
+        let id = expected.id.clone();
         let Some((mut record, version)) = self.0.read::<Record>(&id).await? else {
             return Ok(expected);
         };
@@ -54,7 +62,10 @@ impl ReplyStore {
             || record.owner != expected.owner
             || record.request_hash != expected.request_hash
             || record.retained_until != expected.retained_until
-            || storage::bytes(&record)?.len() > 40 * 1024
+            || serde_json::to_vec(&record)
+                .map_err(|_| ExecutionError::Invalid)?
+                .len()
+                > 40 * 1024
             || record.operation_keys.len() + usize::from(record.legacy_confirmation.is_some()) > 64
             || record
                 .legacy_confirmation

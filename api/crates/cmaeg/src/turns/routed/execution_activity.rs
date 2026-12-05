@@ -58,10 +58,29 @@ impl Journal {
         {
             return Err(ExecutionError::Corrupt);
         }
-        let provider = target.launch.provider.slug.as_str();
-        let Some(verifier) = self.execution_verifiers.verifier(provider) else {
+        let Some(attribution) = self.frame_execution_attribution(plan, target, frame, body) else {
             return Ok(());
         };
+        let mut next = lease.state.clone();
+        next.delivery
+            .as_mut()
+            .ok_or(ExecutionError::Corrupt)?
+            .execution_attribution = Some(attribution);
+        self.commit(lease, next).await
+    }
+
+    pub(super) fn frame_execution_attribution(
+        &self,
+        plan: &AdmittedPlan,
+        target: &StoredTarget,
+        frame: &RecoveryEvent,
+        body: &FrozenTurn,
+    ) -> Option<crate::activity::ExecutionAttribution> {
+        if self.activity.is_none() || !matches!(frame.event, ResponsesEvent::Completed { .. }) {
+            return None;
+        }
+        let provider = target.launch.provider.slug.as_str();
+        let verifier = self.execution_verifiers.verifier(provider)?;
         let scope = ExecutionScope {
             provider: provider.into(),
             channel_record_id: plan.identity.record_id.to_string(),
@@ -73,17 +92,8 @@ impl Journal {
                 .as_ref()
                 .map(|binding| binding.command_id.clone()),
         };
-        let Some(attribution) = verified_change(verifier, &scope, &frame.event)
+        verified_change(verifier, &scope, &frame.event)
             .and_then(|change| change.execution_attribution)
-        else {
-            return Ok(());
-        };
-        let mut next = lease.state.clone();
-        next.delivery
-            .as_mut()
-            .ok_or(ExecutionError::Corrupt)?
-            .execution_attribution = Some(attribution);
-        self.commit(lease, next).await
     }
 
     /// Retry Activity independently once the delivery cursor is acknowledged.
@@ -94,26 +104,59 @@ impl Journal {
         consumer: &str,
         lease: &Lease,
     ) -> Result<(), ExecutionError> {
+        self.project_execution_state(identity, consumer, &lease.state)
+            .await
+    }
+
+    pub(super) async fn project_execution_state(
+        &self,
+        identity: &EventIdentity,
+        consumer: &str,
+        state: &super::TargetState,
+    ) -> Result<(), ExecutionError> {
         let Some(activity) = &self.activity else {
             return Ok(());
         };
-        let Some(checkpoint) = &lease.state.delivery else {
-            return Ok(());
-        };
-        let Some(attribution) = checkpoint.execution_attribution.clone() else {
-            return Ok(());
-        };
-        let super::Phase::Accepted {
+        let (super::Phase::Accepted {
             response_id,
             durable_cursor,
-        } = &lease.state.phase
+        }
+        | super::Phase::Completed {
+            response_id,
+            durable_cursor,
+        }) = &state.phase
         else {
             return Err(ExecutionError::Corrupt);
         };
-        if response_id != &checkpoint.response_id || *durable_cursor != Some(checkpoint.cursor) {
-            return Err(ExecutionError::Corrupt);
+        let attribution = state
+            .delivery
+            .as_ref()
+            .and_then(|checkpoint| checkpoint.execution_attribution.clone());
+        let mut change = if let Some(attribution) = attribution {
+            let checkpoint = state.delivery.as_ref().ok_or(ExecutionError::Corrupt)?;
+            if response_id != &checkpoint.response_id || *durable_cursor != Some(checkpoint.cursor)
+            {
+                return Err(ExecutionError::Corrupt);
+            }
+            crate::activity::Change::execution_attribution(consumer, attribution)
+        } else {
+            let mut change = crate::activity::Change::state(
+                consumer,
+                crate::activity::ConsumerState::Accepted,
+                Some(response_id.clone()),
+            );
+            change.state = None;
+            change
+        };
+        if state.projection.is_some() {
+            change.agent_id = self
+                .load_retained_projection(state)
+                .await?
+                .and_then(|projection| projection.native_agent_id);
         }
-        let change = crate::activity::Change::execution_attribution(consumer, attribution);
+        if change.agent_id.is_none() && change.execution_attribution.is_none() {
+            return Ok(());
+        }
         tokio::time::timeout(
             Duration::from_secs(3),
             activity.change(

@@ -68,7 +68,7 @@ pub trait ExecutionPort: Send + Sync {
             self.start(body, binding, credential).await
         })
     }
-    /// Persist independent continuation scheduling after immutable body freeze.
+    /// Select without effects; Work is polled only after immutable body publication.
     /// Failure must prevent the original provider POST; a wake-up never grants
     /// permission to replay that original request.
     fn prepare_continuations<'a>(
@@ -76,9 +76,15 @@ pub trait ExecutionPort: Send + Sync {
         _plan: &'a AdmittedPlan,
         _target: &'a StoredTarget,
         _body: &'a FrozenTurn,
-    ) -> BoxFuture<'a, Result<(), ExecutionError>> {
-        Box::pin(async { Ok(()) })
+    ) -> ContinuationPreparation<'a> {
+        ContinuationPreparation::NoWork
     }
+}
+
+/// Whether this exact frozen body requires separately durable work before submission.
+pub enum ContinuationPreparation<'a> {
+    NoWork,
+    Work(BoxFuture<'a, Result<(), ExecutionError>>),
 }
 
 pub enum StartResult {
@@ -89,6 +95,7 @@ pub enum StartResult {
     NotAccepted,
     NotAcceptedWithCode {
         code: String,
+        retry_after: Option<std::time::Duration>,
     },
     /// A terminal rejection proved by the provider, never a network/5xx guess.
     Rejected {

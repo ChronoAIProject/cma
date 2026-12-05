@@ -35,7 +35,7 @@
     "cargo_root": "cmaeg",
     "broad_copy": "cargo-production",
     "component": "cmaeg",
-    "dockerfile_sha256": "b2b2b43c37ba1d70967d51f8649e8d1d952c0b5cedf2c686e00623443d699341",
+    "dockerfile_sha256": "361de49fe413f07e3b2f2b73fa33e7eb09ee7c0afd73e298a88b71ede8fd6824",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",

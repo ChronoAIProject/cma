@@ -158,3 +158,24 @@ async fn redirects_and_invalid_token_expiry_are_refused() {
         task.abort();
     }
 }
+
+#[tokio::test]
+async fn cached_static_authorization_preserves_header_bytes_and_redaction() {
+    let client = reqwest::Client::new();
+    for token in ["fixture", "quoted \" token", "tab\tvalue", "bad\r\nvalue"] {
+        let auth = ServiceAuth::static_token(Secret::new(token));
+        let actual = auth
+            .authorize(client.get("https://example.com"))
+            .await
+            .unwrap()
+            .build();
+        let expected = client.get("https://example.com").bearer_auth(token).build();
+        assert_eq!(actual.is_ok(), expected.is_ok());
+        if let (Ok(actual), Ok(expected)) = (actual, expected) {
+            let header = &actual.headers()[reqwest::header::AUTHORIZATION];
+            assert_eq!(header, &expected.headers()[reqwest::header::AUTHORIZATION]);
+            assert!(header.is_sensitive());
+        }
+        assert!(!format!("{auth:?}").contains(token));
+    }
+}

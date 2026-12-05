@@ -1,7 +1,7 @@
 //! Exercise authenticated HTTP ingress, the real runner and exact provider admission.
 use super::{fake_provider::FakeProviderConfig, support::App};
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 fn exact_provider() -> FakeProviderConfig {
     FakeProviderConfig {
@@ -32,12 +32,13 @@ async fn legacy_nyxbot_ingress_does_not_require_the_optional_context_reader() {
         .unwrap();
     assert_eq!(response.status(), 202);
     app.drain().await;
-    assert_eq!(app.provider.requests().len(), 1);
+    assert_eq!(app.provider.requests().len(), 2);
     assert!(app
         .provider
         .log()
         .iter()
-        .all(|request| request.method != "GET"));
+        .filter(|request| request.method == "GET")
+        .all(|request| request.path.starts_with("/api/v2/responses/")));
     let results = app.receiver.events();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["type"], "cmaeg.response.completed");
@@ -69,7 +70,7 @@ async fn completed_event_retries_preserve_admission_context_output_and_waiter_ow
     }
     app.drain().await;
     assert_eq!(app.provider.admitted(), original);
-    assert_eq!(app.provider.requests().len(), 1);
+    assert_eq!(app.provider.requests().len(), 2);
     assert!(app.waiters.is_empty());
     let results = app.receiver.events();
     assert_eq!(results.len(), 1);
@@ -90,7 +91,7 @@ async fn retry_after_losing_sync_response_keeps_original_turn_and_output() {
     let retry = app.request(&url, event).send().await.unwrap();
     assert_eq!(retry.status(), 202);
     app.drain().await;
-    assert_eq!(app.provider.requests().len(), 1);
+    assert_eq!(app.provider.requests().len(), 2);
     assert_eq!(app.provider.admitted().len(), 1);
     let results = app.receiver.events();
     assert_eq!(results.len(), 1);
@@ -139,35 +140,26 @@ async fn changed_event_content_is_a_conflict_without_overwriting_original_result
         assert_eq!(retry.json::<Value>().await.unwrap()["code"], "conflict");
         app.drain().await;
         assert_eq!(app.provider.admitted(), original);
-        assert_eq!(app.provider.requests().len(), 1);
+        assert_eq!(app.provider.requests().len(), 2);
         assert_eq!(app.receiver.events().len(), 1);
     }
 }
 
 #[tokio::test]
 async fn concurrent_first_requests_recover_the_winner_and_keep_only_its_stream() {
-    for (changed, retry_enabled) in [(false, false), (true, false), (false, true), (true, true)] {
+    for (changed, context_unavailable) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
         let mut config = exact_provider();
-        config.admission_barrier = Some(Arc::new(tokio::sync::Barrier::new(2)));
-        if retry_enabled {
-            // Both preflights see absence; retry only the losing POST's
-            // retained-context reconciliation, without another submission.
+        if context_unavailable {
+            // A stale legacy lookup response must not participate in local replay.
             config.context_steps = vec![
                 (Duration::ZERO, None, None),
                 (Duration::ZERO, None, None),
                 (Duration::ZERO, Some(503), None),
             ];
         }
-        let mut app = App::new(
-            |_| {},
-            config,
-            cmaeg::TurnConfig {
-                context_retry_enabled: retry_enabled,
-                ..Default::default()
-            },
-            0,
-        )
-        .await;
+        let mut app = App::new(|_| {}, config, Default::default(), 0).await;
         let event = app.event("concurrent-replay");
         let mut second = event.clone();
         if changed {
@@ -210,7 +202,7 @@ async fn concurrent_first_requests_recover_the_winner_and_keep_only_its_stream()
                 .iter()
                 .filter(|r| r.method == "GET")
                 .count(),
-            if retry_enabled { 4 } else { 3 }
+            2
         );
         assert_eq!(app.receiver.events().len(), 1);
         assert!(app.waiters.is_empty());
@@ -218,41 +210,25 @@ async fn concurrent_first_requests_recover_the_winner_and_keep_only_its_stream()
 }
 
 #[tokio::test]
-async fn authority_and_unavailable_lookup_failures_do_not_submit_or_send_failed_results() {
-    for (status, code) in [
-        (401, "not_authenticated"),
-        (403, "forbidden"),
-        (503, "provider_unavailable"),
-    ] {
-        let mut config = exact_provider();
-        config.context_status = Some(status);
-        config.context_delay = Duration::from_millis(60);
-        let mut app = App::new(
-            |_| {},
-            config,
-            cmaeg::TurnConfig {
-                accept_budget: Duration::from_millis(20),
-                ..Default::default()
-            },
-            0,
-        )
-        .await;
-        let result = app
-            .request(&app.url, app.event("lookup-refused").to_string())
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(result.status().as_u16(), status);
-        assert_eq!(result.json::<Value>().await.unwrap()["code"], code);
-        app.drain().await;
-        assert!(app.provider.requests().is_empty());
-        assert!(app.provider.admitted().is_empty());
-        assert!(app.receiver.events().is_empty());
-    }
+async fn unauthenticated_replays_do_not_submit_or_send_failed_results() {
+    let mut app = App::new(|_| {}, exact_provider(), Default::default(), 0).await;
+    let response = app
+        .fixture
+        .client
+        .post(&app.url)
+        .header("content-type", "application/cloudevents+json")
+        .json(&app.event("unauthenticated"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+    app.drain().await;
+    assert!(app.provider.log().is_empty());
+    assert!(app.receiver.events().is_empty());
 }
 
 #[tokio::test]
-async fn provider_context_from_another_channel_or_conversation_never_acknowledges_replay() {
+async fn foreign_legacy_context_cannot_replace_the_locally_retained_admission() {
     for patch in [
         json!({"channel_id":"different-channel"}),
         json!({"conversation_id":"conv_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}),
@@ -269,9 +245,9 @@ async fn provider_context_from_another_channel_or_conversation_never_acknowledge
         assert_eq!(first.status(), 200);
         first.text().await.unwrap();
         let retry = app.request(&app.url, event).send().await.unwrap();
-        assert_eq!(retry.status(), 503);
+        assert_eq!(retry.status(), 202);
         app.drain().await;
-        assert_eq!(app.provider.requests().len(), 1);
+        assert_eq!(app.provider.requests().len(), 2);
         assert_eq!(app.receiver.events().len(), 1);
     }
 }
@@ -320,37 +296,33 @@ async fn extracted_attachments_are_preserved_and_changed_attachments_conflict() 
     assert_eq!(changed.status(), 409);
     app.drain().await;
     assert_eq!(app.provider.admitted(), original);
-    assert_eq!(app.provider.requests().len(), 1);
+    assert_eq!(app.provider.requests().len(), 2);
     assert_eq!(app.receiver.events().len(), 1);
 }
 
 #[tokio::test]
-async fn concurrent_admission_beyond_acceptance_budget_does_not_open_unowned_streams() {
+async fn concurrent_durable_admission_does_not_open_unowned_streams() {
     let mut config = exact_provider();
     config.header_delay = Duration::from_millis(100);
-    config.admission_barrier = Some(Arc::new(tokio::sync::Barrier::new(2)));
-    let mut app = App::new(
-        |_| {},
-        config,
-        cmaeg::TurnConfig {
-            accept_budget: Duration::from_millis(20),
-            ..Default::default()
-        },
-        0,
-    )
-    .await;
+    let mut app = App::new(|_| {}, config, cmaeg::TurnConfig::default(), 0).await;
     let event = app.event("slow-concurrent-replay").to_string();
     let url = format!("{}?mode=stream", app.url);
     let (first, second) = tokio::join!(
         app.request(&url, event.clone()).send(),
         app.request(&url, event).send(),
     );
-    for response in [first.unwrap(), second.unwrap()] {
-        assert_eq!(response.status(), 202);
-        assert!(response.headers()["content-type"]
-            .to_str()
-            .unwrap()
-            .contains("application/json"));
+    let responses = [first.unwrap(), second.unwrap()];
+    let mut statuses: Vec<_> = responses.iter().map(|r| r.status().as_u16()).collect();
+    statuses.sort();
+    assert_eq!(statuses, [200, 202]);
+    for response in responses {
+        if response.status() == 200 {
+            assert!(response
+                .text()
+                .await
+                .unwrap()
+                .contains("event: cmaeg.completed"));
+        }
     }
     assert!(app.waiters.is_empty());
     app.drain().await;

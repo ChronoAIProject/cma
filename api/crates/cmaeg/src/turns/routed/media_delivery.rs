@@ -51,6 +51,7 @@ impl MediaDelivery {
         lease: &mut MediaLease,
     ) -> Result<(), ExecutionError> {
         self.store.0.require_reply_open(plan, target).await?;
+        self.store.0.require_turn_running(plan, target).await?;
         let kinds: Vec<_> = lease
             .state()
             .supplements

@@ -111,11 +111,11 @@ async fn managed_updates_are_not_creation_consent_and_sender_policy_still_applie
 
 #[tokio::test]
 async fn signed_telegram_relay_member_joins_require_both_gates_and_durable_runtime() {
+    use admission::callbacks;
     use axum::{
         body::{to_bytes, Body},
         extract::{Path, State},
     };
-    use cmaeg::http::callbacks;
     let fixture = Fixture::new(
         |definition| {
             let source = &mut definition["sources"][0];

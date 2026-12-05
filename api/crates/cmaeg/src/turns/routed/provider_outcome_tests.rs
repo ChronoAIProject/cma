@@ -221,6 +221,7 @@ async fn provider_non_admission_retains_retry_with_one_attempt() {
     for second in [
         StartResult::NotAccepted,
         StartResult::NotAcceptedWithCode {
+            retry_after: None,
             code: "verified_sender_context_unavailable".into(),
         },
     ] {
@@ -245,7 +246,7 @@ async fn provider_non_admission_retains_retry_with_one_attempt() {
                 .dispatch(&setup.plan.identity, target, "second")
                 .await
                 .unwrap(),
-            DispatchOutcome::Retry
+            DispatchOutcome::Retry(_)
         ));
         assert!(matches!(
             super::super::delivery_tests::stored(&setup).await.phase,

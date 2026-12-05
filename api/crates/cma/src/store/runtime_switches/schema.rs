@@ -36,6 +36,9 @@ fn validator(name: &str) -> Document {
         SETTINGS => {
             let switches = RuntimeSwitchKey::ALL
                 .into_iter()
+                .chain([RuntimeSwitchKey::RetiredContextRetry])
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
                 .map(|key| (key.spec().name.to_owned(), doc! {"bsonType":"bool"}.into()))
                 .collect::<Document>();
             fields.extend(doc! {
@@ -155,4 +158,27 @@ pub(in crate::store) async fn apply_next(database: &Database) -> Result<bool, &'
         return Err("runtime switch DDL acknowledgment uncertain");
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn retained_switch_overrides_keep_the_existing_storage_schema() {
+        let schema = super::validator(super::SETTINGS);
+        let overrides = schema
+            .get_document("$jsonSchema")
+            .unwrap()
+            .get_document("properties")
+            .unwrap()
+            .get_document("overrides")
+            .unwrap();
+        let keys = overrides.get_document("properties").unwrap();
+        assert_eq!(keys.len(), 13);
+        assert!(keys.contains_key(
+            cma_runtime_policy::RuntimeSwitchKey::RetiredContextRetry
+                .spec()
+                .name
+        ));
+        assert!(!overrides.get_bool("additionalProperties").unwrap());
+    }
 }

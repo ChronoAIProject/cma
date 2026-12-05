@@ -385,7 +385,7 @@ async fn native_update_releases_request_body_before_launch() {
         .header("x-telegram-bot-api-secret-token", "native-webhook-fixture")
         .body(body)
         .unwrap();
-    let response = cmaeg::http::telegram::callback(
+    let response = crate::support::admission::telegram::callback(
         State(app.fixture.state.clone()),
         Path(app.fixture.id.to_string()),
         request,

@@ -45,7 +45,6 @@ pub enum DeliveryCommand {
         accepted_deadline: Option<Instant>,
         /// Identity from this provider stream, independent of Activity's current response.
         answer_response_id: Option<String>,
-        recovery: Option<Arc<crate::turns::RecoveryAuthority>>,
     },
     RetireStream {
         turn: Arc<LaunchRequest>,

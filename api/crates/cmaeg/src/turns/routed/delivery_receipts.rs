@@ -274,6 +274,9 @@ impl RoutedDelivery {
         receipt: Option<&IntentReceipt>,
         dispatch: AnswerDispatch,
     ) -> Result<bool, ExecutionError> {
+        if let Some(receipt) = receipt {
+            crate::telemetry::routed_turn::delivery_outcome(&receipt.delivery);
+        }
         let result = super::live_scope::receipt(self.record_receipt(
             lease,
             scope.operation,

@@ -15,7 +15,7 @@ from .schema import load
 
 # Ratchet this ceiling down toward 12 as C1-C3 retire switches. Never raise it
 # to admit a new flag; retire an existing boolean in the same change instead.
-MAX_ACTIVE_EG_BOOLS = 66
+MAX_ACTIVE_EG_BOOLS = 65
 
 # Frozen C4 migration exceptions, independent of the current catalog. Remove
 # keys as they are categorized or retired; new keys must never join this set.
@@ -34,7 +34,6 @@ LEGACY_UNCATEGORIZED_EG_BOOLS = frozenset({
     "CMAEG_CONSOLE_SHARED_SESSIONS",
     "CMAEG_CONSUMER_INTERACTIONS_ENABLED",
     "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
-    "CMAEG_CONTEXT_RETRY_ENABLED",
     "CMAEG_EVENT_SIDE_MESSAGES_ENABLED",
     "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED",
     "CMAEG_LARK_CARDS_ENABLED",

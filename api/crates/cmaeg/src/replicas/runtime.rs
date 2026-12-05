@@ -46,11 +46,11 @@ impl Runtime {
         local_address: Option<SocketAddr>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         state.readiness.require_replica_membership();
-        let store = Store::new((*state.records).clone(), state.master_keys.clone())?;
-        let database = store
+        let database = state
             .records
             .database()
             .ok_or("replica mode requires direct Mongo")?;
+        let store = Store::new((*state.records).clone(), state.master_keys.clone())?;
         tokio::time::timeout(
             config::STORE_TIMEOUT,
             crate::records::mongo::verify_replicas(&database),

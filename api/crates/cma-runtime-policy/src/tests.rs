@@ -15,7 +15,7 @@ fn snapshot(revision: i64, overrides: &SwitchValues) -> ValidatedSnapshot {
 #[test]
 fn registry_defaults_match_current_behavior_and_resolve_each_omitted_override() {
     let defaults = RegistryV1::defaults(Scope::AgentManager);
-    assert_eq!(defaults.iter().count(), 13);
+    assert_eq!(defaults.iter().count(), 12);
     assert_eq!(
         defaults
             .iter()
@@ -27,7 +27,7 @@ fn registry_defaults_match_current_behavior_and_resolve_each_omitted_override() 
             RuntimeSwitchKey::OutboundMessages,
         ]
     );
-    assert_eq!(RegistryV1::keys(Scope::EventGateway).count(), 3);
+    assert_eq!(RegistryV1::keys(Scope::EventGateway).count(), 2);
     assert_eq!(RegistryV1::defaults_hash().len(), 64);
     for key in RuntimeSwitchKey::ALL {
         let mut overrides: SwitchValues =
@@ -122,10 +122,12 @@ fn projection_preserves_authority_age_and_validates_scope_registry_and_digest() 
         .event_gateway_projection(t + Duration::from_secs(2))
         .unwrap();
     assert!(projection.stale);
-    assert_eq!(projection.values.iter().count(), 3);
+    assert_eq!(projection.values.iter().count(), 2);
     assert_eq!(projection.source_age_ms, 27_000);
     let mut invalid = projection.clone();
-    invalid.values.remove(RuntimeSwitchKey::GatewayContextRetry);
+    invalid
+        .values
+        .remove(RuntimeSwitchKey::GatewayContextDiagnostics);
     assert_eq!(
         gateway.install_projection(invalid, t, Duration::ZERO),
         Err(ContractError::InvalidScope)

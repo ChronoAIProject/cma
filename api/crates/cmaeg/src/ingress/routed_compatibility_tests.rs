@@ -1,4 +1,4 @@
-//! Single-target compatibility keeps authenticated legacy identity and queue custody.
+//! Direct targets retain their wire kind, authenticated identity and queue custody.
 use super::*;
 use crate::ingress::{
     routing_plan::fixture,
@@ -109,13 +109,24 @@ async fn retained_compatibility_command_replays_before_current_command_policy() 
             |value| value["routing"]["addressing"]["command"] = false.into(),
             fixture::message("/to absent-fixture hello"),
         );
-        let mut setup = Setup::new(&request, false).await;
+        let mut setup = Setup::new(&request, selected).await;
         enabled(&mut setup);
-        admitted(
-            setup
-                .launch(request.clone(), b"original command bytes", true)
-                .await,
-        );
+        let candidate = Candidate::prepare_compatibility(
+            &request,
+            b"original command bytes",
+            &fixture::keys(),
+            fixture::NOW,
+        )
+        .unwrap();
+        setup
+            .state
+            .routed
+            .as_ref()
+            .unwrap()
+            .plans
+            .admit_direct_activity(&candidate, &request)
+            .await
+            .unwrap();
         let original = one(&setup).await;
         assert!(original.is_compatibility());
         Arc::make_mut(&mut request.channel)
@@ -125,12 +136,6 @@ async fn retained_compatibility_command_replays_before_current_command_policy() 
             .unwrap()
             .addressing
             .command = true;
-        if selected {
-            Arc::get_mut(setup.state.routed.as_mut().unwrap())
-                .unwrap()
-                .records
-                .insert(request.channel.pointer.record_id.to_string());
-        }
         assert_command_replay(&setup, request, original).await;
     }
 }
@@ -147,7 +152,10 @@ async fn admitted_default_alias_replays_after_alias_rename() {
                 .await,
         );
         let original = one(&setup).await;
-        assert_eq!(original.is_compatibility(), !selected);
+        assert_eq!(
+            serde_json::to_value(&original).unwrap()["kind"],
+            "ordinary_route_payload_v1"
+        );
         Arc::make_mut(&mut request.channel)
             .definition
             .routing
@@ -181,15 +189,13 @@ fn interactive() -> LaunchRequest {
 }
 
 #[tokio::test]
-async fn enabled_unselected_and_unrouted_requests_preserve_original_single_target() {
+async fn unrouted_requests_preserve_original_single_target_with_or_without_record_selection() {
     for selected in [false, true] {
         let mut request = request();
-        if selected {
-            Arc::get_mut(&mut request.channel)
-                .unwrap()
-                .definition
-                .routing = None;
-        }
+        Arc::get_mut(&mut request.channel)
+            .unwrap()
+            .definition
+            .routing = None;
         let original = request.clone();
         let mut setup = Setup::new(&request, selected).await;
         enabled(&mut setup);
@@ -264,7 +270,7 @@ async fn enabled_callback_keeps_authenticated_owner_without_fanout_or_rerouting(
 
 #[tokio::test]
 async fn compatibility_queue_failure_never_accepts_or_falls_back_and_restart_repairs_root() {
-    let request = request();
+    let request = interactive();
     let mut setup = Setup::new(&request, false).await;
     let queue = enabled(&mut setup);
     queue.0.store(true, Ordering::SeqCst);
@@ -343,8 +349,7 @@ async fn compatibility_rejects_changed_consumer_conversation_partition_or_key_on
 }
 
 #[tokio::test]
-async fn completion_adapter_admits_original_system_event_and_requires_queue() {
-    use crate::turns::observer::ActivityObserver;
+async fn completion_adapter_admits_system_events_with_or_without_a_replica_queue() {
     let mut request = fixture::request(
         |v| {
             v["routing"] = serde_json::Value::Null;
@@ -358,36 +363,93 @@ async fn completion_adapter_admits_original_system_event_and_requires_queue() {
     ce.r#type = "gateway.connection.ready".into();
     let digest = activity_digest(&request.activity);
     fixture::rewrite_ref(&mut request, |e| e.activity_sha256 = Some(digest));
-    let mut setup = Setup::new(&request, false).await;
-    let observer: Arc<dyn ActivityObserver> = setup.state.activity.clone();
-    let launcher = setup
-        .state
-        .routed
-        .as_ref()
-        .unwrap()
-        .replica_completion_launcher(observer.clone());
-    assert!(matches!(
-        launcher.launch(request.clone()).await,
-        LaunchOutcome::Refused(_)
-    ));
-    drop(launcher);
-    let queue = enabled(&mut setup);
-    let launcher = setup
-        .state
-        .routed
-        .as_ref()
-        .unwrap()
-        .replica_completion_launcher(observer);
-    queue.0.store(true, Ordering::SeqCst);
-    assert!(matches!(
-        launcher.launch(request.clone()).await,
-        LaunchOutcome::Refused(Problem { status: 503, .. })
-    ));
-    queue.0.store(false, Ordering::SeqCst);
-    let outcome = admitted(launcher.launch(request.clone()).await);
-    assert_eq!(outcome.1, request.conversation_id);
-    let plan = one(&setup).await;
-    assert_eq!(plan.activity, request.activity);
-    assert_eq!(plan.targets.len(), 1);
-    assert_eq!(admitted(launcher.launch(request).await), outcome);
+    for replicated in [false, true] {
+        let mut setup = Setup::new(&request, false).await;
+        let queue = replicated.then(|| enabled(&mut setup));
+        let launcher = setup
+            .state
+            .routed
+            .as_ref()
+            .unwrap()
+            .replica_completion_launcher(setup.state.activity.clone());
+        if let Some(queue) = &queue {
+            queue.0.store(true, Ordering::SeqCst);
+            assert!(matches!(
+                launcher.launch(request.clone()).await,
+                LaunchOutcome::Refused(Problem { status: 503, .. })
+            ));
+            queue.0.store(false, Ordering::SeqCst);
+        }
+        let outcome = admitted(launcher.launch(request.clone()).await);
+        assert_eq!(outcome.1, request.conversation_id);
+        let plan = one(&setup).await;
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["kind"],
+            "replica_compatibility_payload_v1"
+        );
+        assert_eq!(plan.activity, request.activity);
+        assert_eq!(plan.targets.len(), 1);
+        assert_eq!(admitted(launcher.launch(request.clone()).await), outcome);
+        assert!(matches!(
+            launcher.launch(self::request()).await,
+            LaunchOutcome::Refused(_)
+        ));
+        let mut spoof = request.clone();
+        spoof.activity.actor.kind = cmaeg_core::activity::ActorKind::Human;
+        let digest = activity_digest(&spoof.activity);
+        fixture::rewrite_ref(&mut spoof, |e| e.activity_sha256 = Some(digest));
+        assert!(matches!(
+            launcher.launch(spoof).await,
+            LaunchOutcome::Refused(_)
+        ));
+        assert_eq!(setup.legacy.0.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn callbacks_explicit_consumers_and_prerouted_events_keep_compatibility_wire_kind() {
+    for shape in ["callback", "consumer", "prerouted"] {
+        let mut request = if shape == "consumer" {
+            interactive()
+        } else {
+            self::request()
+        };
+        match shape {
+            "callback" => request.activity.kind = interactive().activity.kind,
+            "consumer" => {
+                request.activity.kind = fixture::message("direct message").kind;
+                request.activity.routing = None;
+            }
+            "prerouted" => request.activity.routing = fixture::routed(&request).activity.routing,
+            _ => unreachable!(),
+        }
+        let digest = activity_digest(&request.activity);
+        fixture::rewrite_ref(&mut request, |event| event.activity_sha256 = Some(digest));
+        let setup = Setup::new(&request, false).await;
+        admitted(setup.launch(request.clone(), b"direct wire", true).await);
+        let plan = one(&setup).await;
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["kind"],
+            "replica_compatibility_payload_v1",
+            "{shape}"
+        );
+        let wire = serde_json::to_value(&plan).unwrap();
+        assert_eq!(wire["kind"], "replica_compatibility_payload_v1");
+        assert_eq!(serde_json::from_value::<AdmittedPlan>(wire).unwrap(), plan);
+        assert_eq!(plan.activity, request.activity);
+        assert_eq!(plan.targets.len(), 1);
+        assert_eq!(
+            plan.targets[0].launch.event,
+            request
+                .event_ref
+                .open(&fixture::keys(), fixture::NOW)
+                .unwrap()
+                .payload
+        );
+        assert_eq!(
+            plan.targets[0].launch.idempotency_key,
+            request.idempotency_key
+        );
+        assert_eq!(setup.legacy.0.load(Ordering::SeqCst), 0);
+    }
 }

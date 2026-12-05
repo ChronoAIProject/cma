@@ -123,11 +123,11 @@ pub struct Accepted {
 pub struct TurnStream {
     pub accepted: oneshot::Receiver<Accepted>,
     pub events: TurnEvents,
+    #[cfg(test)]
     pub(crate) trace:
         Option<std::sync::Arc<std::sync::OnceLock<crate::telemetry::turn_trace::Association>>>,
     /// First successful socket write of this attempt, excluding provider processing.
     pub request_started: Instant,
-    pub(crate) recovery: Option<super::recovery::AcceptedRecovery>,
 }
 
 #[derive(Debug)]

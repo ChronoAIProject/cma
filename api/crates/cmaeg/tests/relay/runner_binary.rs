@@ -12,6 +12,7 @@ use super::{
 use serde_json::{json, Value};
 use std::{
     fs,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::process::Command;
@@ -20,7 +21,8 @@ use tokio::process::Command;
 async fn executable_delivers_ack_final_and_tool_reply_and_drains_the_relay_without_secret_logs() {
     use sha2::{Digest, Sha256};
     for use_tool in [false, true] {
-        let provider = FakeProvider::start(FakeProviderConfig {
+        let provider = FakeProvider::start_routed(FakeProviderConfig {
+            busy_once: !use_tool,
             terminal_delay: Duration::from_secs(5),
             text: "final answer".into(),
             ..Default::default()
@@ -39,9 +41,10 @@ async fn executable_delivers_ack_final_and_tool_reply_and_drains_the_relay_witho
             Default::default(),
         )
         .await;
-        let mut process = Process::with_reply(&mut fixture, &provider, 20000, &relay.base).await;
+        let mut process = Process::with_reply(&mut fixture, &provider, &relay.base).await;
         assert_eq!(fixture.send(&Envelope::new()).await.status(), 202);
         if use_tool {
+            provider.wait_for_posts(1).await;
             let request: Value = serde_json::from_str(
                 &provider
                     .requests()
@@ -68,6 +71,7 @@ async fn executable_delivers_ack_final_and_tool_reply_and_drains_the_relay_witho
         } else {
             relay.wait(1).await;
             assert_eq!(relay.texts(), ["Working on it…"]);
+            provider.wait_for_posts(2).await;
         }
         process.terminate().await;
         assert!(tokio::time::timeout(Duration::from_secs(9), process.wait())
@@ -80,6 +84,7 @@ async fn executable_delivers_ack_final_and_tool_reply_and_drains_the_relay_witho
         } else {
             assert_eq!(relay.texts(), ["Working on it…", "final answer"]);
         }
+        assert_eq!(provider.admitted().len(), 1);
         process.assert_safe_logs();
         assert!(!process.logs().contains(&agent_key));
         assert!(!process.logs().contains("final answer"));
@@ -89,6 +94,7 @@ async fn executable_delivers_ack_final_and_tool_reply_and_drains_the_relay_witho
 }
 fn credential(value: &mut Value) {
     value["secrets"]["provider_credential"] = "runtime-test-provider-bearer".into();
+    value["secrets"]["channel_key"] = "test-route-credential".into();
     value["reply"]["ack_after_ms"] = 0.into();
     value["reply"]["auto_final"] = false.into();
 }
@@ -96,7 +102,7 @@ fn credential(value: &mut Value) {
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn executable_accepts_signed_custom_events_and_curl_streams_through_completion() {
-    let provider = FakeProvider::start(FakeProviderConfig {
+    let provider = FakeProvider::start_routed(FakeProviderConfig {
         terminal_delay: Duration::from_millis(200),
         ..Default::default()
     })
@@ -108,12 +114,23 @@ async fn executable_accepts_signed_custom_events_and_curl_streams_through_comple
             value["sources"] = json!([{"type":"custom","auth":{"type":"hmac","key_id":"ingress"}}]);
             value["partition"]["key"] = "per_event".into();
             value["reply"]["sinks"] = json!([{"type":"sync"}]);
+            value["reply"]["auto_final"] = true.into();
             value["secrets"]["hmac_secrets"] = json!([["ingress", secret.as_str()]]);
         },
         Default::default(),
     )
     .await;
-    let mut process = Process::start(&mut fixture, &provider, 20000).await;
+    let mut process = Process::with_env(
+        &mut fixture,
+        &provider,
+        "https://nyx.example",
+        &[
+            ("CMAEG_REPLICAS_ENABLED", "true"),
+            ("CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED", "true"),
+            ("CMAEG_CHANNEL_MUTATION_CUSTODY_ENABLED", "true"),
+        ],
+    )
+    .await;
     let body = json!({"specversion":"1.0","id":"event-1","type":"test.event","source":"https://events.example","data":{"message":"hello"}}).to_string();
     let body_path = process.dir.join("event.json");
     fs::write(&body_path, &body).unwrap();
@@ -180,31 +197,57 @@ async fn executable_accepts_signed_custom_events_and_curl_streams_through_comple
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
-async fn real_signed_callback_accepts_at_two_seconds_and_defers_at_twenty() {
-    for (delay, budget, expected) in [(2, 20000, 2), (30, 20000, 20)] {
-        let fake = FakeProvider::start(FakeProviderConfig {
+async fn real_signed_callback_admits_before_slow_provider_replay_and_completes_once() {
+    for delay in [2, 30] {
+        let response_gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let fake = FakeProvider::start_routed(FakeProviderConfig {
             response_delay: Duration::from_secs(delay),
+            response_gate: Some(response_gate.clone()),
             ..Default::default()
         })
         .await;
-        let mut fixture = Fixture::new(credential, Default::default()).await;
-        let mut process = Process::start(&mut fixture, &fake, budget).await;
-        let start = Instant::now();
-        let response = fixture.send(&Envelope::new()).await;
+        let relay = super::fake_nyxid_reply::FakeReply::start(vec![]).await;
+        let mut fixture = Fixture::new(
+            |value| {
+                credential(value);
+                value["reply"]["auto_final"] = true.into();
+            },
+            Default::default(),
+        )
+        .await;
+        let mut process = Process::with_env(
+            &mut fixture,
+            &fake,
+            &relay.base,
+            &[("CMAEG_PROVIDER_REQUEST_TIMEOUT_MS", "45000")],
+        )
+        .await;
+        let response = tokio::time::timeout(Duration::from_secs(2), fixture.send(&Envelope::new()))
+            .await
+            .expect("durable admission must not wait for provider acceptance");
         assert_eq!(response.status(), 202);
-        assert!(start.elapsed() >= Duration::from_secs(expected));
-        assert!(start.elapsed() < Duration::from_secs(expected + 2));
         assert_eq!(
             response.json::<Value>().await.unwrap()["status"],
             "accepted"
         );
-        tokio::time::timeout(Duration::from_secs(12), async {
-            while !process.logs().contains("outcome=\"completed\"") {
+        fake.wait_for_posts(1).await;
+        assert!(relay.texts().is_empty());
+        let start = Instant::now();
+        response_gate.add_permits(1);
+        tokio::time::timeout(Duration::from_secs(delay + 5), async {
+            while relay.texts().is_empty() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await
-        .unwrap();
+        .unwrap_or_else(|error| {
+            panic!(
+                "the admitted turn must complete after the provider responds: {error}\n{}",
+                process.logs()
+            )
+        });
+        assert!(start.elapsed() >= Duration::from_secs(delay));
+        assert_eq!(relay.texts(), ["hello"]);
         assert_eq!(
             fake.requests()
                 .iter()
@@ -226,18 +269,31 @@ async fn real_signed_callback_accepts_at_two_seconds_and_defers_at_twenty() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn sigterm_keeps_process_alive_until_ten_second_turn_finishes() {
-    let fake = FakeProvider::start(FakeProviderConfig {
+    let fake = FakeProvider::start_routed(FakeProviderConfig {
         terminal_delay: Duration::from_secs(10),
         ..Default::default()
     })
     .await;
-    let mut fixture = Fixture::new(credential, Default::default()).await;
-    let mut process = Process::start(&mut fixture, &fake, 20000).await;
-    assert_eq!(fixture.send(&Envelope::new()).await.status(), 202);
-    let busy = fixture.send(&Envelope::new()).await;
-    assert_eq!(busy.status(), 503);
-    assert_eq!(busy.headers()["retry-after"], "2");
-    assert_eq!(busy.json::<Value>().await.unwrap()["code"], "provider_busy");
+    let relay = super::fake_nyxid_reply::FakeReply::start(vec![]).await;
+    let mut fixture = Fixture::new(
+        |value| {
+            credential(value);
+            value["reply"]["auto_final"] = true.into();
+        },
+        Default::default(),
+    )
+    .await;
+    let mut process = Process::with_reply(&mut fixture, &fake, &relay.base).await;
+    let envelope = Envelope::new();
+    let accepted = fixture.send(&envelope).await;
+    assert_eq!(accepted.status(), 202);
+    fake.wait_for_posts(1).await;
+    let duplicate = fixture.send(&envelope).await;
+    assert_eq!(duplicate.status(), 202);
+    assert_eq!(
+        duplicate.json::<Value>().await.unwrap(),
+        accepted.json::<Value>().await.unwrap()
+    );
     let start = Instant::now();
     process.terminate().await;
     tokio::time::timeout(Duration::from_secs(1), async {
@@ -257,9 +313,25 @@ async fn sigterm_keeps_process_alive_until_ten_second_turn_finishes() {
     })
     .await
     .unwrap();
-    let refused = fixture.send(&Envelope::new()).await;
-    assert_eq!(refused.status(), 503);
-    assert_eq!(refused.json::<Value>().await.unwrap()["code"], "draining");
+    let mut fresh = Envelope::new();
+    fresh.payload["message_id"] = "message-after-drain".into();
+    fresh.callback["message_id"] = "message-after-drain".into();
+    fresh.reply["inbound_message_id"] = "message-after-drain".into();
+    for callback in [&envelope, &Envelope::new(), &fresh] {
+        let (body, token) = callback.signed();
+        let mut request = fixture.request(body, &token).build().unwrap();
+        request.headers_mut().insert(
+            "x-nyxid-message-id",
+            callback.payload["message_id"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+        );
+        let refused = fixture.client.execute(request).await.unwrap();
+        assert_eq!(refused.status(), 503);
+        assert_eq!(refused.json::<Value>().await.unwrap()["code"], "draining");
+    }
     assert!(process.child.try_wait().unwrap().is_none());
     assert!(
         tokio::time::timeout(Duration::from_secs(12), process.wait())
@@ -269,7 +341,14 @@ async fn sigterm_keeps_process_alive_until_ten_second_turn_finishes() {
             .success()
     );
     assert!(start.elapsed() >= Duration::from_secs(9));
-    assert!(process.logs().contains("outcome=\"completed\""));
+    assert_eq!(relay.texts(), ["hello"]);
+    assert_eq!(
+        fake.requests()
+            .iter()
+            .filter(|r| r.method == "POST")
+            .count(),
+        1
+    );
     process.assert_safe_logs();
     fake.close().await;
 }
@@ -278,9 +357,9 @@ async fn sigterm_keeps_process_alive_until_ten_second_turn_finishes() {
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn nyxid_photo_callback_is_refused_not_rejected_by_the_real_binary() {
     use super::nyxid_shapes::{telegram_photo, TELEGRAM_FILE_ID};
-    let provider = FakeProvider::start(FakeProviderConfig::default()).await;
+    let provider = FakeProvider::start_routed(FakeProviderConfig::default()).await;
     let mut fixture = Fixture::new(credential, Default::default()).await;
-    let mut process = Process::start(&mut fixture, &provider, 20000).await;
+    let mut process = Process::start(&mut fixture, &provider).await;
     let response = fixture.send(&telegram_photo()).await;
     assert_eq!(response.status(), 202);
     assert_eq!(
@@ -315,19 +394,14 @@ async fn nyxid_photo_callback_is_refused_not_rejected_by_the_real_binary() {
 }
 
 #[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn relay_video_with_sender_facts_reaches_provider_when_media_enabled() {
     use super::nyxid_shapes::{attachment, file, telegram, TELEGRAM_FILE_ID};
-    let provider = FakeProvider::start(FakeProviderConfig::default()).await;
+    let provider = FakeProvider::start_routed(FakeProviderConfig::default()).await;
     let mut fixture = Fixture::new(credential, Default::default()).await;
     let enabled = [("CMAEG_MEDIA_ENABLED", "true")];
-    let mut process = Process::with_env(
-        &mut fixture,
-        &provider,
-        20000,
-        "https://nyx.example",
-        &enabled,
-    )
-    .await;
+    let mut process =
+        Process::with_env(&mut fixture, &provider, "https://nyx.example", &enabled).await;
     let name = format!("{}.mp4", "文".repeat(100));
     let video = json!({"width": 0, "height": 0, "duration": 9, "file_name": name, "mime_type": "video/mp4", "file_size": 9_000_000});
     let facts = json!({"filename": name, "mime_type": "video/mp4", "size_bytes": 9_000_000});
@@ -343,6 +417,7 @@ async fn relay_video_with_sender_facts_reaches_provider_when_media_enabled() {
         response.json::<Value>().await.unwrap()["status"],
         "accepted"
     );
+    provider.wait_for_posts(1).await;
     let posted = provider
         .requests()
         .into_iter()

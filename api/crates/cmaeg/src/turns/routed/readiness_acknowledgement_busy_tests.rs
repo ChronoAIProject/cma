@@ -87,6 +87,7 @@ async fn assert_busy_preparation(delay: Duration) {
         memory.config.replay_frames = Some(frames());
         memory.config.mirror_replay_metadata = true;
     }
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     let (result, ()) = tokio::join!(restarted.execute(&work), async {
         let reply = tokio::time::timeout(Duration::from_secs(2), command(&mut retry_sends))
             .await

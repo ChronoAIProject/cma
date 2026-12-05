@@ -69,7 +69,7 @@ async fn runtime_policy_refreshes_two_manager_cells_and_resumes_after_worker_fau
         .await
         .unwrap();
     let service = RuntimeSwitchService::new(store, primary.clone()).with_writes_enabled(true);
-    let key = RuntimeSwitchKey::GatewayContextRetry;
+    let key = RuntimeSwitchKey::GatewayContextDiagnostics;
     let changed = service
         .change(
             &operator,

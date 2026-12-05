@@ -29,7 +29,6 @@
             "CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED": true,
             "CHRONO_SILENT_SIGN_IN_ENABLED": false,
             "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED": false,
-            "CMAEG_CONTEXT_RETRY_ENABLED": false,
             "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED": true
           },
           "overrides": null,
@@ -114,13 +113,6 @@
               "service": "event_gateway",
               "default": false,
               "description": "Record Event Gateway context diagnostics.",
-              "failure_policy": "hold_last_valid"
-            },
-            {
-              "key": "CMAEG_CONTEXT_RETRY_ENABLED",
-              "service": "event_gateway",
-              "default": false,
-              "description": "Retry eligible context reads within the existing budget.",
               "failure_policy": "hold_last_valid"
             },
             {
@@ -301,7 +293,7 @@
             "revision": "1",
             "document_schema_version": 1,
             "registry_version": 1,
-            "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"
+            "defaults_hash": "2f5b8d1934ccdbd80586c4a401f21e33bddd79b36952987c8b70e4df119b114f"
           },
           "actor": "operator-fixture",
           "committed_at_ms": 0,
@@ -762,7 +754,7 @@
             "revision": "1",
             "document_schema_version": 1,
             "registry_version": 1,
-            "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"
+            "defaults_hash": "2f5b8d1934ccdbd80586c4a401f21e33bddd79b36952987c8b70e4df119b114f"
           },
           "actor": "operator-fixture",
           "committed_at_ms": 0,
@@ -969,7 +961,7 @@
               "revision": "1",
               "document_schema_version": 1,
               "registry_version": 1,
-              "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"
+              "defaults_hash": "2f5b8d1934ccdbd80586c4a401f21e33bddd79b36952987c8b70e4df119b114f"
             },
             "actor": "operator-fixture",
             "committed_at_ms": 0,
@@ -1146,15 +1138,14 @@
             "revision": "0",
             "document_schema_version": 999,
             "registry_version": 999,
-            "defaults_hash": "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"
+            "defaults_hash": "2f5b8d1934ccdbd80586c4a401f21e33bddd79b36952987c8b70e4df119b114f"
           },
           "scope": "event_gateway",
           "values": {
             "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED": false,
-            "CMAEG_CONTEXT_RETRY_ENABLED": false,
             "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED": true
           },
-          "digest": "bbf808736b04951470fab29034f0a4e5a5bc6f95f6509b670efb84df514efa6d",
+          "digest": "262042aeeee82f3469a49c28bd0800b981b0a049d4c8b672690027f46d722775",
           "source_age_ms": 999,
           "stale": false
         },

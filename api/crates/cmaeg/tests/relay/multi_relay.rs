@@ -2,10 +2,10 @@
 //! these shapes are still refused, so each channel is stored directly, as a
 //! writer behind the dynamic-sources flag would store it.
 use super::support::*;
+use admission::{self as http, events::CustomIngressState};
 use cmaeg::{
     auth::webhook,
     delivery::sync::SyncRegistry,
-    http::{self, events::CustomIngressState},
     turns::{
         render_input,
         render_media::{Audience, RenderMedia},

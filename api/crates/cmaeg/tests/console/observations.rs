@@ -10,7 +10,6 @@ use axum::{
 use cmaeg::{
     auth::webhook,
     delivery::sync::SyncRegistry,
-    http::{callbacks, events, telegram},
     ingress::IngressState,
     turns::observer::{ActivityObserver, LaunchClass, ObservedLauncher, ProducerFacts},
 };
@@ -21,7 +20,10 @@ use cmaeg_core::{
 };
 use serde_json::{json, Value};
 
-use crate::relay_support::{now, Envelope, Fixture};
+use crate::relay_support::{
+    admission::{callbacks, events, telegram},
+    now, Envelope, Fixture,
+};
 
 /// Records every observer call as a short line.
 #[derive(Default)]

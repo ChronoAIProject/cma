@@ -18,6 +18,7 @@ impl TargetExecutor for NoParent {
 }
 pub(super) async fn execute(h: &Harness, id: &str) {
     let work = WorkItem {
+        admitted: None,
         identity: h.plan.identity.clone(),
         target_id: id.into(),
     };
@@ -192,6 +193,7 @@ async fn delayed_unknown_keeps_front_custody_and_blocks_later_sends() {
         .await
         .unwrap();
     let work = WorkItem {
+        admitted: None,
         identity: h.plan.identity.clone(),
         target_id: next.id.clone(),
     };

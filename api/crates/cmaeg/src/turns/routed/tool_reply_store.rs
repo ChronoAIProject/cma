@@ -16,6 +16,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod close;
 mod delayed;
 mod legacy;
 mod replay;
@@ -34,7 +35,7 @@ pub(super) enum Kind {
     Tool,
     Automatic,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Attempt {
     pub(super) claim: String,
@@ -46,7 +47,7 @@ pub(super) struct Attempt {
     pub(super) until: i64,
     pub(super) receipt: Option<StoredReceipt>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Record {
     pub(super) kind: String,
@@ -156,36 +157,6 @@ impl ReplyStore {
             });
         Ok((status, pending))
     }
-    /// The final cursor may advance only after this CAS excludes late tool
-    /// admissions. A failed close never discards an already settled receipt.
-    pub async fn close(
-        &self,
-        plan: &AdmittedPlan,
-        target: &StoredTarget,
-    ) -> Result<ToolReplyStatus, ExecutionError> {
-        let mut record = self.load(plan, target).await?;
-        if let Some(status) = self.unsettled(&record) {
-            return Ok(status);
-        }
-        if !record.closed {
-            record.closed = true;
-            self.0
-                .write_fenced(
-                    &self.1,
-                    &record.id,
-                    &record.owner,
-                    record.retained_until,
-                    &record,
-                    (record.version > 0).then_some(record.version),
-                )
-                .await?;
-        }
-        Ok(if record.confirmed_tool {
-            ToolReplyStatus::Confirmed
-        } else {
-            ToolReplyStatus::None
-        })
-    }
     pub async fn admit(
         &self,
         plan: &AdmittedPlan,
@@ -237,17 +208,7 @@ impl ReplyStore {
             Kind::Tool => record.tool = attempt,
             Kind::Automatic => record.automatic = attempt,
         }
-        record.version = self
-            .0
-            .write_fenced(
-                &self.1,
-                &record.id,
-                &record.owner,
-                record.retained_until,
-                &record,
-                (record.version > 0).then_some(record.version),
-            )
-            .await?;
+        record.version = self.save(&record).await?;
         Ok(Admission::Claimed(Box::new(ReplyClaim {
             record,
             kind,
@@ -405,20 +366,14 @@ impl ReplyStore {
             Kind::Tool => record.tool = Some(attempt),
             Kind::Automatic => record.automatic = Some(attempt),
         }
-        if storage::bytes(&record)?.len() > 40 * 1024 {
+        if serde_json::to_vec(&record)
+            .map_err(|_| ExecutionError::Invalid)?
+            .len()
+            > 40 * 1024
+        {
             return Err(ExecutionError::OperationLimit);
         }
-        record.version = self
-            .0
-            .write_fenced(
-                &self.1,
-                &record.id,
-                &record.owner,
-                record.retained_until,
-                &record,
-                (record.version > 0).then_some(record.version),
-            )
-            .await?;
+        record.version = self.save(&record).await?;
         // Only the CAS winner creates a retained key record; failed competing
         // admissions cannot consume records outside the 64-operation bound.
         operations

@@ -1,12 +1,13 @@
 use super::{
     fake_provider::FakeProviderConfig,
     recording_fixtures,
-    relay_support::{now, Envelope},
+    relay_support::now,
     support::{threaded_lark_envelope, App},
 };
 use cmaeg::{
     activity::{Change, ChannelActivity, ConsumerState},
     delivery::intents::DeliveryCommand,
+    ingress::launch::{LaunchOutcome, TurnLauncher},
     turns::{observer::ActivityObserver, outcomes::TurnOutcome},
 };
 use cmaeg_core::ids::{ConsumerId, EventId, MessageRef, RecordId};
@@ -99,12 +100,11 @@ async fn terminal_answer(
         lifecycle,
     )
     .await;
-    assert_eq!(app.fixture.send(&Envelope::new()).await.status(), 202);
-    assert!(
-        app.tracker
-            .drain(Instant::now() + Duration::from_secs(10))
-            .await
-    );
+    assert!(matches!(
+        app.routed.launch((*app.turn).clone()).await,
+        LaunchOutcome::Admitted { .. }
+    ));
+    app.provider.wait_for_reads(2).await;
     app
 }
 
@@ -117,6 +117,8 @@ async fn terminal_only_provider_answer_records_produced_before_completion_and_de
     assert_eq!(
         lifecycle.states(),
         [
+            ConsumerState::Dispatching,
+            ConsumerState::Accepted,
             ConsumerState::Accepted,
             ConsumerState::Produced,
             ConsumerState::Completed
@@ -421,7 +423,6 @@ async fn terminal_production_stays_with_its_consumer_and_response() {
                     outcome,
                     answer_response_id: Some(response.into()),
                     accepted_deadline: None,
-                    recovery: None,
                 })
                 .await
                 .unwrap();
@@ -455,81 +456,5 @@ async fn terminal_production_stays_with_its_consumer_and_response() {
     assert_eq!(b.state, ConsumerState::Completed);
 }
 
-#[tokio::test]
-async fn lost_produced_checkpoint_never_retries_the_answer() {
-    let lifecycle = Arc::new(Lifecycle {
-        discard_produced: true,
-        ..Default::default()
-    });
-    let mut app = terminal_answer(lifecycle.clone(), "terminal-response", vec![]).await;
-    app.outcome(completed("terminal answer")).await;
-    app.drain().await;
-    assert_eq!(app.fake.texts(), ["terminal answer"]);
-    let row = lifecycle.row(&app);
-    assert!(row.consumers[0].produced_at.is_none());
-    assert_eq!(row.consumers[0].state, ConsumerState::Completed);
-    assert_eq!(row.consumers[0].deliveries.len(), 1);
-    assert_eq!(row.consumers[0].deliveries[0].outcome, "confirmed");
-    assert_eq!(
-        row.consumers[0].deliveries[0].answer_response_id.as_deref(),
-        Some("terminal-response")
-    );
-}
-
-#[tokio::test]
-async fn conflicting_provider_identity_does_not_bind_a_confirmed_answer() {
-    let lifecycle = Arc::new(Lifecycle {
-        discard_produced: true,
-        ..Default::default()
-    });
-    let mut app = terminal_answer(lifecycle.clone(), "different-response", vec![]).await;
-    app.drain().await;
-    assert_eq!(app.fake.texts(), ["terminal answer"]);
-    let row = lifecycle.row(&app);
-    let consumer = &row.consumers[0];
-    assert_eq!(consumer.response_id.as_deref(), Some("terminal-response"));
-    assert_eq!(consumer.deliveries[0].outcome, "confirmed");
-    assert!(consumer.deliveries[0].answer_response_id.is_none());
-}
-
-#[tokio::test]
-async fn conflicting_wire_output_ids_withhold_answer_proof_without_changing_the_send() {
-    for (frame, expected) in [
-        (
-            json!({"type":"response.output_text.done","item_id":"answer-item","response_id":"terminal-response","text":"terminal answer"}),
-            Some("terminal-response"),
-        ),
-        (
-            json!({"type":"response.output_text.done","item_id":"answer-item","response_id":"different-response","text":"terminal answer"}),
-            None,
-        ),
-        (
-            json!({"type":"response.output_item.done","output_index":0,"response":{"id":"different-response"},"item":{"type":"message","id":"answer-item","content":[{"type":"output_text","text":"terminal answer"}]}}),
-            None,
-        ),
-        (
-            json!({"type":"response.output_text.delta","item_id":"answer-item","response_id":"different-response","delta":"terminal answer"}),
-            None,
-        ),
-    ] {
-        let lifecycle = Arc::new(Lifecycle {
-            discard_produced: true,
-            ..Default::default()
-        });
-        let mut app =
-            terminal_answer(lifecycle.clone(), "terminal-response", vec![frame.clone()]).await;
-        app.drain().await;
-        assert_eq!(app.fake.texts(), ["terminal answer"], "{}", frame["type"]);
-        let row = lifecycle.row(&app);
-        let consumer = &row.consumers[0];
-        assert!(consumer.produced_at.is_none());
-        assert_eq!(consumer.deliveries.len(), 1);
-        assert_eq!(consumer.deliveries[0].outcome, "confirmed");
-        assert_eq!(
-            consumer.deliveries[0].answer_response_id.as_deref(),
-            expected,
-            "{}",
-            frame["type"]
-        );
-    }
-}
+#[path = "produced_identity.rs"]
+mod identity;

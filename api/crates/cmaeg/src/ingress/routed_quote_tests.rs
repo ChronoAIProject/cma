@@ -67,7 +67,7 @@ async fn competing_legacy_and_quote_writers_use_the_winning_projection() {
         setup.server.store(),
         legacy.schedule.clone(),
         legacy.keys.clone(),
-        legacy.records.clone(),
+        BTreeSet::new(),
         legacy.non_human_providers.clone(),
         legacy.replay_providers.clone(),
     )

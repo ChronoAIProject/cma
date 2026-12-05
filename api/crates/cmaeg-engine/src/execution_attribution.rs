@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// Stored inside the sealed channel/event/consumer row. Only the reference
 /// for the currently presented provider response is projected publicly.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionAttribution {
     provider: String,
     response_id: String,

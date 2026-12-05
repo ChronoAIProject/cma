@@ -5,10 +5,9 @@ pub(crate) fn environment(
     config: &crate::Config,
     diagnostics: bool,
 ) -> Result<Arc<SnapshotCell>, crate::providers::ProviderError> {
-    use RuntimeSwitchKey::{GatewayContextDiagnostics, GatewayContextRetry, OutboundMessages};
+    use RuntimeSwitchKey::{GatewayContextDiagnostics, OutboundMessages};
     let values = [
         (GatewayContextDiagnostics, diagnostics),
-        (GatewayContextRetry, config.turns.context_retry_enabled),
         (OutboundMessages, config.outbound_messages_writes_enabled),
     ]
     .into_iter()

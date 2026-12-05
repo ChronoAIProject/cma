@@ -12,3 +12,6 @@ pub use state::{InstallResult, OperationPolicy, RuntimePolicyReader, SnapshotCel
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod retired_tests;

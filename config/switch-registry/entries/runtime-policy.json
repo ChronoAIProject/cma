@@ -243,28 +243,6 @@
       "runtime_policy": {"service_owner": "event_gateway", "failure_policy": "hold_last_valid", "environment_source": "startup", "platform_source": "runtime"}
     },
     {
-      "id": "event_gateway:CMAEG_CONTEXT_RETRY_ENABLED",
-      "key": "CMAEG_CONTEXT_RETRY_ENABLED",
-      "service": "event_gateway",
-      "kind": "bool",
-      "default": {"literal": false},
-      "definition": {"path": "api/crates/cma-runtime-policy/src/registry.rs", "symbol": "GatewayContextRetry"},
-      "read_sites": [{"path": "api/crates/cma-runtime-policy/src/registry.rs", "symbol": "GatewayContextRetry"}, {"path": "api/crates/cma-runtime-policy/src/registry.rs", "symbol": "switches"}, {"path": "api/crates/cmaeg/src/config/turns.rs", "symbol": "from_env"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_CONTEXT_RETRY_ENABLED"}],
-      "owner_role": "application",
-      "lifecycle": "runtime",
-      "supported_environments": ["development", "staging", "production"],
-      "restart": "none",
-      "allowed_values": [false, true],
-      "dependencies": [],
-      "rollback_class": "restore_input",
-      "issues": [1704],
-      "expiry_policy": "bounded_candidate",
-      "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": ["runtime-registry"], "boundary": "read"},
-      "status": "active",
-      "runtime_policy": {"service_owner": "event_gateway", "failure_policy": "hold_last_valid", "environment_source": "startup", "platform_source": "runtime"}
-    },
-    {
       "id": "event_gateway:CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
       "key": "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
       "service": "event_gateway",

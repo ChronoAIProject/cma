@@ -103,7 +103,7 @@ impl OperationPolicy {
     }
 
     pub fn enabled(&self, key: RuntimeSwitchKey) -> Option<bool> {
-        self.values().get(key)
+        key.active().then(|| self.values().get(key)).flatten()
     }
 
     pub fn allows_new_outbound(&self) -> bool {

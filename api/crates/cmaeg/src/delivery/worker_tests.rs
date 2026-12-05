@@ -153,7 +153,6 @@ impl Harness {
             outcome,
             answer_response_id: None,
             accepted_deadline,
-            recovery: None,
         })
         .await;
     }

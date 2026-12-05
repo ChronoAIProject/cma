@@ -1,7 +1,7 @@
-#[path = "routed_compatibility_tests.rs"]
-mod compatibility_tests;
 #[path = "routed_custom_tests.rs"]
 mod custom_tests;
+#[path = "routed_compatibility_tests.rs"]
+mod direct_tests;
 #[path = "routed_policy_tests.rs"]
 mod policy_tests;
 #[path = "routed_quote_tests.rs"]
@@ -269,28 +269,32 @@ async fn concurrent_stream_candidates_keep_one_attached_waiter() {
 }
 
 #[tokio::test]
-async fn unselected_existing_channels_do_not_read_store_or_retain_source_bytes() {
+async fn ordinary_routed_admission_requires_no_record_whitelist() {
     let request = request();
     let setup = Setup::new(&request, false).await;
-    setup
-        .server
-        .memory
-        .unavailable_reads
-        .store(1, Ordering::SeqCst);
     assert!(setup
         .state
         .capture_routed(&request, b"wire", true)
-        .is_none());
-    assert!(matches!(
-        setup.launch(request, b"wire", true).await,
-        LaunchOutcome::Accepted { .. }
-    ));
-    assert_eq!(setup.legacy.0.load(Ordering::SeqCst), 1);
+        .is_some());
+    let first = admitted(setup.launch(request.clone(), b"wire", true).await);
+    let plans = setup
+        .server
+        .store()
+        .recover_all_page(None, 32)
+        .await
+        .unwrap()
+        .plans;
+    assert_eq!(plans.len(), 1);
     assert_eq!(
-        setup.server.memory.unavailable_reads.load(Ordering::SeqCst),
-        1
+        serde_json::to_value(&plans[0]).unwrap()["kind"],
+        "ordinary_route_payload_v1"
     );
-    assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), 0);
+    assert_eq!(plans[0].targets.len(), 3);
+    assert_eq!(plans[0].source_body, b"wire");
+    let writes = setup.server.memory.writes.load(Ordering::SeqCst);
+    assert_eq!(admitted(setup.launch(request, b"wire", true).await), first);
+    assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), writes);
+    assert_eq!(setup.legacy.0.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -422,17 +426,63 @@ async fn unavailable_store_or_missing_verified_bytes_cannot_fall_back_to_live_ex
 }
 
 #[tokio::test]
-async fn selected_but_unrouted_channel_retains_legacy_launch_until_a_plan_is_committed() {
+async fn unrouted_channel_durably_admits_the_original_direct_target() {
     let mut request = request();
     Arc::get_mut(&mut request.channel)
         .unwrap()
         .definition
         .routing = None;
-    let setup = Setup::new(&request, true).await;
-    assert!(matches!(
-        setup.launch(request, b"wire", true).await,
-        LaunchOutcome::Accepted { .. }
-    ));
-    assert_eq!(setup.legacy.0.load(Ordering::SeqCst), 1);
-    assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), 0);
+    let setup = Setup::new(&request, false).await;
+    let outcome = admitted(setup.launch(request.clone(), b"wire", true).await);
+    let plans = setup
+        .server
+        .store()
+        .recover_all_page(None, 32)
+        .await
+        .unwrap()
+        .plans;
+    assert_eq!(plans.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&plans[0]).unwrap()["kind"],
+        "replica_compatibility_payload_v1"
+    );
+    assert_eq!(plans[0].targets.len(), 1);
+    assert_eq!(plans[0].activity, request.activity);
+    assert_eq!(outcome.1, request.conversation_id);
+    assert_eq!(setup.legacy.0.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn missing_routed_composition_refuses_and_returns_the_ingress_permit() {
+    let request = request();
+    let legacy = Arc::new(Legacy(AtomicUsize::new(0)));
+    let keys = Arc::new(fixture::keys());
+    let state = IngressState::new(
+        ChannelResolver::new(
+            Arc::new(
+                crate::records::RecordClient::new("https://manager.example", "fixture").unwrap(),
+            ),
+            keys.clone(),
+            Default::default(),
+        ),
+        keys,
+        Default::default(),
+        legacy.clone(),
+    )
+    .unwrap();
+    let permit = state.inflight.clone().try_acquire_owned().unwrap();
+    let (outcome, permit) = state
+        .launch_verified_with_remaining_permit(request, None, permit)
+        .await;
+    assert!(
+        matches!(outcome, LaunchOutcome::Refused(Problem { status: 503, detail: Some(detail), .. })
+        if detail == "routed_admission_unavailable")
+    );
+    assert!(permit.is_some());
+    assert_eq!(legacy.0.load(Ordering::SeqCst), 0);
+    drop(permit);
+    assert_eq!(
+        state.inflight.available_permits(),
+        state.config.max_inflight
+    );
 }

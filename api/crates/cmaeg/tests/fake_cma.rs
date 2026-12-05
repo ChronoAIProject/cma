@@ -14,7 +14,7 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 use tokio::{net::TcpListener, sync::oneshot};
 
@@ -28,10 +28,12 @@ struct Stored {
 
 #[derive(Clone)]
 struct StateData {
-    records: Arc<Mutex<BTreeMap<String, Stored>>>,
+    records: Arc<Mutex<BTreeMap<String, Arc<Stored>>>>,
     pub fail_put: Arc<AtomicBool>,
     put_failures: Arc<AtomicU64>,
     pub get_delay_ms: Arc<AtomicU64>,
+    pub get_delay_limit: Arc<AtomicU64>,
+    pub delayed_gets: Arc<AtomicU64>,
     pub gets: Arc<AtomicU64>,
     /// Attempts to mutate a retained record, including refused writes.
     pub writes: Arc<AtomicU64>,
@@ -41,12 +43,33 @@ struct StateData {
     lists: Arc<AtomicU64>,
 }
 
+impl StateData {
+    fn new(fail_put: bool) -> Self {
+        Self {
+            records: Arc::new(Mutex::new(BTreeMap::new())),
+            fail_put: Arc::new(AtomicBool::new(fail_put)),
+            put_failures: Arc::default(),
+            get_delay_ms: Arc::default(),
+            get_delay_limit: Arc::new(AtomicU64::new(u64::MAX)),
+            delayed_gets: Arc::default(),
+            gets: Arc::default(),
+            writes: Arc::default(),
+            get_failure_at: Arc::default(),
+            get_gate: Arc::default(),
+            put_conflicts: Arc::default(),
+            lists: Arc::default(),
+        }
+    }
+}
+
 pub struct FakeCma {
     pub base_url: String,
     pub fail_put: Arc<AtomicBool>,
     /// Fail only the next N writes, allowing terminal receipt persistence to recover.
     pub put_failures: Arc<AtomicU64>,
     pub get_delay_ms: Arc<AtomicU64>,
+    pub get_delay_limit: Arc<AtomicU64>,
+    pub delayed_gets: Arc<AtomicU64>,
     pub gets: Arc<AtomicU64>,
     /// Attempts to mutate a retained record, including refused writes.
     pub writes: Arc<AtomicU64>,
@@ -67,20 +90,10 @@ impl FakeCma {
     pub async fn start(fail_put: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let state = StateData {
-            records: Arc::new(Mutex::new(BTreeMap::new())),
-            fail_put: Arc::new(AtomicBool::new(fail_put)),
-            put_failures: Arc::default(),
-            get_delay_ms: Arc::default(),
-            gets: Arc::default(),
-            writes: Arc::default(),
-            get_failure_at: Arc::default(),
-            get_gate: Arc::default(),
-            put_conflicts: Arc::default(),
-            lists: Arc::default(),
-        };
+        let state = StateData::new(fail_put);
         let router = Router::new()
             .route("/api/v1/gateway/channel-records", get(list_records))
+            .route("/api/v1/gateway/interaction-records", get(list_records))
             .route(
                 "/api/v1/gateway/channel-records/{record_id}",
                 put(put_record).get(get_record).delete(delete_record),
@@ -127,6 +140,8 @@ impl FakeCma {
             fail_put: state.fail_put.clone(),
             put_failures: state.put_failures.clone(),
             get_delay_ms: state.get_delay_ms.clone(),
+            get_delay_limit: state.get_delay_limit.clone(),
+            delayed_gets: state.delayed_gets.clone(),
             gets: state.gets.clone(),
             writes: state.writes.clone(),
             get_failure_at: state.get_failure_at.clone(),
@@ -142,12 +157,12 @@ impl FakeCma {
     pub fn seed(&self, record_id: &str, owner: &str, blob: Vec<u8>) {
         self.state.records.lock().unwrap().insert(
             record_id.to_owned(),
-            Stored {
+            Arc::new(Stored {
                 owner: owner.to_owned(),
                 blob,
                 version: 1,
                 expires_at: None,
-            },
+            }),
         );
     }
 
@@ -180,6 +195,81 @@ impl FakeCma {
             .collect()
     }
 
+    #[allow(dead_code)]
+    pub fn routed_values(&self, keys: &cmaeg_core::seal::MasterKeyRing) -> Vec<serde_json::Value> {
+        self.records()
+            .into_iter()
+            .filter_map(|(id, row)| {
+                let opened = cmaeg_core::seal::open_interaction(keys, &id, &row.blob).ok()?;
+                serde_json::from_slice(&opened.payload).ok()
+            })
+            .collect()
+    }
+
+    #[allow(dead_code)]
+    pub async fn routed_phase(
+        &self,
+        keys: &cmaeg_core::seal::MasterKeyRing,
+        phase: &str,
+    ) -> serde_json::Value {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if let Some(state) = self.routed_values(keys).into_iter().find(|value| {
+                    value["kind"] == "ordinary_route_execution_v1"
+                        && value["phase"]["state"] == phase
+                }) {
+                    return state;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("execution did not reach {phase}"))
+    }
+
+    /// Wait on sealed execution records, including work not yet picked up by a worker.
+    #[allow(dead_code)]
+    pub async fn routed_settled(
+        &self,
+        keys: &cmaeg_core::seal::MasterKeyRing,
+    ) -> Vec<serde_json::Value> {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let values: Vec<serde_json::Value> = self
+                    .records()
+                    .into_iter()
+                    .filter_map(|(id, row)| {
+                        let opened =
+                            cmaeg_core::seal::open_interaction(keys, &id, &row.blob).ok()?;
+                        serde_json::from_slice(&opened.payload).ok()
+                    })
+                    .collect();
+                let roots = values
+                    .iter()
+                    .filter(|value| value["kind"] == "ordinary_route_manifest_v1")
+                    .count();
+                let states: Vec<serde_json::Value> = values
+                    .iter()
+                    .filter(|value| value["kind"] == "ordinary_route_execution_v1")
+                    .cloned()
+                    .collect();
+                if states.len() == roots
+                    && states.iter().all(|state| {
+                        matches!(
+                            state["phase"]["state"].as_str(),
+                            Some("completed" | "refused")
+                        )
+                    })
+                {
+                    return states;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("all durable routed executions settle")
+    }
+
     pub async fn close(mut self) {
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
@@ -202,15 +292,8 @@ struct PutRequest {
     expires_at: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
-struct RecordResponse {
-    record_id: String,
-    owner: String,
-    blob: String,
-    version: u64,
-    created_at: String,
-    updated_at: String,
-}
+#[path = "fake_cma/response.rs"]
+mod response;
 
 async fn put_record(
     State(state): State<StateData>,
@@ -257,15 +340,16 @@ async fn put_record(
         }
         records.insert(
             record_id.clone(),
-            Stored {
+            Arc::new(Stored {
                 owner: body.owner.clone(),
                 blob,
                 version: 1,
                 expires_at: body.expires_at,
-            },
+            }),
         );
         return Json(json!({"record_id":record_id,"version":1,"updated_at":"now"})).into_response();
     };
+    let existing = Arc::make_mut(existing);
     if state
         .put_conflicts
         .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
@@ -306,27 +390,39 @@ async fn get_record(State(state): State<StateData>, Path(record_id): Path<String
     {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    let delay = state.get_delay_ms.load(Ordering::SeqCst);
+    let delayed = delay > 0
+        && (state.get_delay_limit.load(Ordering::SeqCst) == u64::MAX
+            || state
+                .get_delay_limit
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok());
+    if delayed {
+        state.delayed_gets.fetch_add(1, Ordering::SeqCst);
+    }
     let gate = state.get_gate.lock().unwrap().clone();
     if let Some(gate) = gate {
-        gate.acquire().await.unwrap().forget();
+        if let Ok(permit) = gate.acquire().await {
+            permit.forget();
+        }
     }
-    tokio::time::sleep(std::time::Duration::from_millis(
-        state.get_delay_ms.load(Ordering::SeqCst),
-    ))
-    .await;
-    let records = state.records.lock().unwrap();
-    let Some(record) = records.get(&record_id) else {
+    if delayed {
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let record = state
+        .records
+        .lock()
+        .unwrap()
+        .get(&record_id)
+        .filter(|record| record.expires_at.is_none_or(|expiry| expiry > now))
+        .cloned();
+    let Some(record) = record else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    Json(RecordResponse {
-        record_id,
-        owner: record.owner.clone(),
-        blob: STANDARD.encode(&record.blob),
-        version: record.version,
-        created_at: "now".into(),
-        updated_at: "now".into(),
-    })
-    .into_response()
+    response::record(&record_id, &record.owner, &record.blob, record.version)
 }
 
 async fn delete_record(
@@ -349,14 +445,27 @@ async fn delete_record(
 
 async fn list_records(
     State(state): State<StateData>,
+    uri: axum::http::Uri,
     query: axum::extract::Query<BTreeMap<String, String>>,
 ) -> Response {
     state.lists.fetch_add(1, Ordering::SeqCst);
     let records = state.records.lock().unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let interactions = uri.path().ends_with("/interaction-records");
+    let limit = query
+        .get("limit")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(100);
     let items: Vec<_> = records.iter().filter(|(id, record)| {
-        query.get("owner").is_none_or(|owner| owner == &record.owner)
+        record.expires_at.is_some() == interactions
+            && record.expires_at.is_none_or(|expiry| expiry > now)
+            && query.get("owner").is_none_or(|owner| owner == &record.owner)
             && query.get("after").is_none_or(|after| *id > after)
-    }).take(query.get("limit").and_then(|value| value.parse().ok()).unwrap_or(100))
+    }).take(limit)
         .map(|(id, record)| json!({"record_id": id, "owner": record.owner, "version": record.version})).collect();
-    Json(json!({"items": items, "next_after": null})).into_response()
+    let next_after = (items.len() == limit)
+        .then(|| items.last())
+        .flatten()
+        .map(|item| &item["record_id"]);
+    Json(json!({"items": items, "next_after": next_after})).into_response()
 }

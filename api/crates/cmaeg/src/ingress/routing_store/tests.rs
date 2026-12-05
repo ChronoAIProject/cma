@@ -24,6 +24,8 @@ fn candidate(request: &LaunchRequest, raw: &[u8]) -> Candidate {
         fixture::NOW,
     )
     .unwrap()
+    .with_received_at_ms(fixture::NOW * 1000)
+    .unwrap()
 }
 
 #[tokio::test]
@@ -490,33 +492,5 @@ async fn bounded_recovery_paginates_past_chunks_and_other_interaction_kinds() {
         .is_err());
 }
 
-#[test]
-fn size_bounds_request_hashing_and_domain_separation_are_explicit() {
-    let (request, raw) = custom(1024);
-    let first = candidate(&request, &raw);
-    let pretty =
-        serde_json::to_vec_pretty(&serde_json::from_slice::<serde_json::Value>(&raw).unwrap())
-            .unwrap();
-    let second = candidate(&request, &pretty);
-    assert_eq!(first.request_hash(), second.request_hash());
-    assert_ne!(first.manifest.payload_hash, second.manifest.payload_hash); // exact source retained
-    let too_large = vec![0; MAX_SOURCE_BYTES + 1];
-    assert!(matches!(
-        Candidate::prepare(
-            &request,
-            &fixture::routed(&request),
-            &too_large,
-            &fixture::keys(),
-            fixture::NOW
-        ),
-        Err(AdmissionError::TooLarge)
-    ));
-    assert_ne!(first.admission_id(), first.manifest.chunk_id(0));
-    let mut other = first.identity().clone();
-    other.record_id = cmaeg_core::ids::RecordId::new("other-record").unwrap();
-    assert_ne!(first.admission_id(), other.admission_id());
-    other = first.identity().clone();
-    other.event_id = fixture::event_id("other-event");
-    assert_ne!(first.admission_id(), other.admission_id());
-    assert!(codec::encode(&first.manifest).unwrap().len() < cmaeg_core::seal::MAX_BLOB_BYTES);
-}
+#[path = "bounds_tests.rs"]
+mod bounds;
