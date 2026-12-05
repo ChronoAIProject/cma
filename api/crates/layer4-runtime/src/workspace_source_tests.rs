@@ -337,7 +337,7 @@ async fn v4_workspace_remove_kills_children_before_rename() {
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    let mut already_stopped = tokio::process::Command::new("/usr/bin/true")
+    let mut already_stopped = tokio::process::Command::new("true")
         .current_dir(home.join("notes"))
         .spawn()
         .unwrap();
