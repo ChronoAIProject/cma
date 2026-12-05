@@ -63,6 +63,18 @@ impl Cache {
                 "overdue_tasks",
                 "Messages without a verified terminal beyond the review threshold",
             ),
+            (
+                "unverified_tasks",
+                "Accepted messages without a verified or predispatch receipt terminal",
+            ),
+            (
+                "anomalous_tasks",
+                "Messages with duplicate admissions, invalid records or anomalous terminal evidence",
+            ),
+            (
+                "classification_gap_tasks",
+                "Independent accepted count minus the sum of exported audit classifications",
+            ),
         ] {
             writeln!(
                 text,

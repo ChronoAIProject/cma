@@ -1,6 +1,14 @@
 use super::*;
 use report::Entry;
 
+fn assert_release_gauge(metrics: &str, name: &str, value: i64) {
+    let expected = format!("cma_task_cohort_{name}{{window=\"release\"}} {value}");
+    assert!(
+        metrics.lines().any(|line| line == expected),
+        "missing {expected} in {metrics}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn timeout_logs_completed_and_active_phase_timings() {
     use std::sync::{Arc, Mutex};
@@ -73,7 +81,7 @@ fn incomplete_evidence_is_partitioned_and_private_ids_never_enter_metrics() {
         to: None,
         overdue_seconds: 60,
     };
-    let mut report = Report::new(selection, 1, 1000, 1000, 4);
+    let mut report = Report::new(selection, 1, 1000, 1000, 5);
     for result in [
         "verified_terminal",
         "receipt_terminal",
@@ -90,16 +98,47 @@ fn incomplete_evidence_is_partitioned_and_private_ids_never_enter_metrics() {
             result,
         });
     }
+    report.push(Entry::invalid("private-invalid-command"));
     assert_eq!(report.classes.values().sum::<u64>(), report.accepted);
     assert_eq!(report.overdue, 1);
-    assert_eq!(report.exceptions.len(), 2);
+    assert_eq!(report.exceptions.len(), 3);
     let metrics = report.metrics();
-    assert!(metrics.contains("classification_complete{window=\"release\"} 0"));
+    assert_release_gauge(&metrics, "classification_complete", 0);
+    assert_release_gauge(&metrics, "unverified_tasks", 3);
+    assert_release_gauge(&metrics, "anomalous_tasks", 2);
+    assert_release_gauge(&metrics, "classification_gap_tasks", 0);
+    assert_release_gauge(&metrics, "overdue_tasks", 1);
     assert!(metrics.contains("audit_tasks{window=\"release\",result=\"evidence_missing\"} 1"));
     assert!(!metrics.contains("private-"));
     let artifact = serde_json::to_value(&report).unwrap();
     assert_eq!(artifact["writes"], false);
     assert_eq!(artifact["exceptions"][0]["result"], "evidence_missing");
+}
+
+#[test]
+fn classification_gap_measures_the_exported_partition_against_the_census() {
+    let selection = Selection {
+        from: "2026-01-01T00:00:00Z".into(),
+        to: None,
+        overdue_seconds: 60,
+    };
+    let mut report = Report::new(selection.clone(), 1, 1000, 1000, 0);
+    let empty = report.metrics();
+    for name in [
+        "classification_gap_tasks",
+        "unverified_tasks",
+        "anomalous_tasks",
+    ] {
+        assert_release_gauge(&empty, name, 0);
+    }
+    report.push(Entry::invalid("synthetic-overcount"));
+    assert_release_gauge(&report.metrics(), "classification_gap_tasks", -1);
+
+    let mut report = Report::new(selection, 1, 1000, 1000, 1);
+    let mut entry = Entry::invalid("synthetic-unexported");
+    entry.result = "unexported_classification";
+    report.push(entry);
+    assert_release_gauge(&report.metrics(), "classification_gap_tasks", 1);
 }
 
 #[tokio::test]
@@ -275,9 +314,11 @@ async fn dropping_a_qualified_collection_fails_sampling_and_retains_last_good() 
             .await
             .map(|report| report.metrics()),
     );
-    assert!(cache
-        .render()
-        .contains("cma_task_cohort_accepted_tasks{window=\"release\"} 1"));
+    let before = cache.render();
+    assert_release_gauge(&before, "accepted_tasks", 1);
+    assert_release_gauge(&before, "unverified_tasks", 1);
+    assert_release_gauge(&before, "anomalous_tasks", 1);
+    assert_release_gauge(&before, "classification_gap_tasks", 0);
 
     let identity = super::super::migrations::require_command_cohort_index(&db)
         .await
@@ -299,8 +340,11 @@ async fn dropping_a_qualified_collection_fails_sampling_and_retains_last_good() 
     assert!(matches!(result, Err("database")));
     cache.update(result.map(|report| report.metrics()));
     let failed = cache.render();
-    assert!(failed.contains("cma_task_cohort_sample_success{window=\"release\"} 0"));
-    assert!(failed.contains("cma_task_cohort_accepted_tasks{window=\"release\"} 1"));
+    assert_release_gauge(&failed, "sample_success", 0);
+    assert_release_gauge(&failed, "accepted_tasks", 1);
+    assert_release_gauge(&failed, "unverified_tasks", 1);
+    assert_release_gauge(&failed, "anomalous_tasks", 1);
+    assert_release_gauge(&failed, "classification_gap_tasks", 0);
 
     commands.create_index(index).await.unwrap();
     assert!(matches!(
