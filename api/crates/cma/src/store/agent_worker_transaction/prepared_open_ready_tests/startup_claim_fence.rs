@@ -261,7 +261,7 @@ async fn assert_increments_once_on_a_fresh_claim() {
     client.database(&database).drop().await.unwrap();
 }
 
-async fn scoped_claim(
+pub(super) async fn scoped_claim(
     store: &MongoSandboxStore,
     agent: &Agent,
 ) -> Result<Option<AgentStartupClaim>, SandboxStoreError> {

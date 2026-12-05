@@ -48,7 +48,7 @@ pub(in crate::store) async fn publish_startup_ready(
     .await?;
     match result {
         Outcome::Settled(outcome) => Ok(outcome),
-        Outcome::Deadline => Ok(StartupOutcome::Superseded),
+        Outcome::Deadline => Err(startup_transaction::deadline_error()),
         Outcome::Exhausted(_) => Ok(StartupOutcome::KnownAborted),
         Outcome::Unknown(_, error) => {
             tracing::warn!(agent_id = %claim.agent.id, fence = claim.lease.op_fence,
