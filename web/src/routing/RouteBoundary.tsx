@@ -254,7 +254,9 @@ export function RouteBoundary({
         fallback={fallback ?? <RouteLoading label={routeLoadingLabel(route)} />}
         onRetry={() => setAttempt((count) => count + 1)}
       >
-        <DocumentTitleScope visible={!navigation || managesTitle !== true}>
+        <DocumentTitleScope
+          visible={!navigation || managesTitle === false || (managesTitle === 'initial' && active)}
+        >
           {children}
         </DocumentTitleScope>
         <template ref={ready} />
