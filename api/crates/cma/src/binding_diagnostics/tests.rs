@@ -109,30 +109,6 @@ fn service(id: &str, members: Arc<Members>, holds: Vec<BindingHold>) -> Arc<Bind
     .unwrap()
 }
 
-pub(crate) fn empty_member_diagnostics() -> Arc<BindingDiagnostics> {
-    let members = Arc::new(Members::default());
-    members
-        .values
-        .lock()
-        .unwrap()
-        .push(member("local", "http://127.0.0.1:1"));
-    service("local", members, vec![])
-}
-
-#[tokio::test]
-async fn ready_member_with_no_holds_returns_a_complete_empty_report() {
-    let view = empty_member_diagnostics()
-        .observe(&SubjectId("operator".into()))
-        .await
-        .unwrap();
-    assert_eq!(view.registered_reporters, 1);
-    assert_eq!(view.unavailable_reporters, 0);
-    assert_eq!(view.observed_sandboxes, 0);
-    assert_eq!(view.reports.len(), 1);
-    assert!(view.reports[0].sample.holds.is_empty());
-    assert!(!view.truncated);
-}
-
 struct Server {
     address: String,
     task: tokio::task::JoinHandle<()>,

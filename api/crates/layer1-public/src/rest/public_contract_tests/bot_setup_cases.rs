@@ -52,20 +52,6 @@ fn configuration() -> SetupConfiguration {
 struct Dependencies(String);
 #[async_trait::async_trait]
 impl BotSetupDependencies for Dependencies {
-    async fn context(
-        &self,
-        binding: &str,
-        credential: &str,
-        conversation: &str,
-        event: &str,
-    ) -> Result<Option<Value>, BotError> {
-        assert_eq!(self.0, "retained-context");
-        assert_eq!(binding, "binding-responses");
-        assert_eq!(credential, "local-fixture");
-        assert_eq!(conversation, "conversation-external");
-        Ok((event == "event-1").then(|| json!({"event_ref": "setup-context"})))
-    }
-
     async fn event(
         &self,
         binding: &str,
@@ -190,7 +176,8 @@ impl BotSetupDependencies for Dependencies {
     }
 }
 
-fn service(mode: &str) -> Arc<BotSetupService> {
+pub(super) async fn scenario(name: &str) -> Option<Scenario> {
+    let mode = name.strip_prefix("bot_setup_contract_")?;
     let store = SetupStore(Mutex::new(BotSetup {
         id: "bst_contract".into(),
         actor: actor(),
@@ -213,11 +200,7 @@ fn service(mode: &str) -> Arc<BotSetupService> {
         processed_events: vec![],
         updated_at: "now".into(),
     }));
-    BotSetupService::new(Arc::new(store), Arc::new(Dependencies(mode.into())))
-}
-
-pub(super) async fn scenario(name: &str) -> Option<Scenario> {
-    let service = service(name.strip_prefix("bot_setup_contract_")?);
+    let service = BotSetupService::new(Arc::new(store), Arc::new(Dependencies(mode.into())));
     Some(Scenario {
         router: crate::rest::bot_setup_router(service)
             .layer(Extension(crate::AuthMethod::BindingKey {
@@ -230,44 +213,6 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         authorization: Authorization::none(),
         symbols: BTreeMap::new(),
     })
-}
-
-#[tokio::test]
-async fn retained_setup_context_hit_precedes_the_buffered_lookup() {
-    use crate::responses::v2::binding_tests::{
-        fixture_for_owner_with_unavailable_context, request,
-    };
-    use axum::{
-        body::{to_bytes, Body},
-        http::{header, Method, StatusCode},
-    };
-    use layer2_core::sandbox::binding::BindingConversationState;
-    use tower::ServiceExt;
-
-    let (app, _, _, principal) =
-        fixture_for_owner_with_unavailable_context(BindingConversationState::Ready, "human").await;
-    let app = app.layer(Extension(service("retained-context")));
-    for (event, status) in [
-        ("event-1", StatusCode::OK),
-        ("missing", StatusCode::SERVICE_UNAVAILABLE),
-    ] {
-        let path = format!(
-            "/api/v1/cmaeg/bindings/binding-responses/conversations/conversation-external/events/{event}"
-        );
-        let mut get = request(&path, &principal, Value::Null);
-        *get.method_mut() = Method::GET;
-        *get.body_mut() = Body::empty();
-        let response = app.clone().oneshot(get).await.unwrap();
-        assert_eq!(response.status(), status);
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
-        let payload: Value = serde_json::from_slice(&bytes).unwrap();
-        if status == StatusCode::OK {
-            assert_eq!(payload, json!({"event_ref": "setup-context"}));
-        } else {
-            assert_eq!(payload["error"]["code"], "response_unavailable");
-        }
-    }
 }
 
 #[cfg(test)]

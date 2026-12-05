@@ -28,10 +28,13 @@ impl AgentProjectionServices {
                     flags.agent_event_stream_fallback,
                 )
                 .with_single_fence_pages(flags.single_fence_event_pages)
-                .with_ui_transport(layer1_public::agent_v2::UiTransportDependencies {
-                    responses: true,
-                    controls: true,
-                }),
+                .with_ui_transport(
+                    flags.v2_ui_transport,
+                    layer1_public::agent_v2::UiTransportDependencies {
+                        responses: true,
+                        controls: true,
+                    },
+                ),
         )
     }
 }

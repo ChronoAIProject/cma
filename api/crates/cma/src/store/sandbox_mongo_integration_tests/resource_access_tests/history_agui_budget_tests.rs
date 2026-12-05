@@ -105,10 +105,7 @@ async fn composed_replay_page_and_live_burst_have_bounded_mongo_commands() {
             .prepare_bounded_admission(std::slice::from_ref(&f.agent.id))
             .await
             .unwrap();
-        // Measure the cost of releasing a live-only burst at a fixed cursor.
-        let updates =
-            DurableAgentUpdateRecorder::for_legacy_message_tests(Arc::new(f.store.clone()));
-        let app = app_with_reads(&f, f.reads(false), updates.clone());
+        let (app, updates) = app(&f);
         f.meter.clear();
         let response = open(&f, &app, 0, false, authorized).await;
         let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)

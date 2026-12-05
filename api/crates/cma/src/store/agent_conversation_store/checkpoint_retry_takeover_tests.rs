@@ -96,16 +96,8 @@ async fn retry_after_takeover(lose_terminal_reply: bool) {
     };
     let first = first_coordinator.acquire(&agent.id).await.unwrap().unwrap();
     let (errors, mut failed) = mpsc::unbounded_channel();
-    let first_store = Arc::new(first_store);
-    // The preflight retry must reach its first adoption attempt at the
-    // terminal write. A durable prefix would trigger adoption before the fault.
-    let recorder = if lose_terminal_reply {
-        DurableAgentUpdateRecorder::new(first_store)
-    } else {
-        DurableAgentUpdateRecorder::for_legacy_message_tests(first_store)
-    };
     let barrier = Arc::new(RetryBarrier {
-        recorder,
+        recorder: DurableAgentUpdateRecorder::new(Arc::new(first_store)),
         lose_terminal_reply,
         first: AtomicBool::new(true),
         errors,

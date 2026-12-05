@@ -131,11 +131,15 @@ async fn exercise(writer_on: bool, progress_path: &Path, sdk: &mut Option<Child>
     let mut observations = BufReader::new(sdk.stdout.take().unwrap()).lines();
     let (command_id, dispatched) = command.await.unwrap();
     let writer = fixture.dispatch(&command_id).await;
-    let recorder = if writer_on {
-        DurableAgentUpdateRecorder::new(writer.clone())
-    } else {
-        DurableAgentUpdateRecorder::for_legacy_message_tests(writer.clone())
-    };
+    let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+        writer.clone(),
+        Arc::default(),
+        None,
+        false,
+        false,
+        None,
+        writer_on,
+    );
     let mut assembly = AgentMessageAssembly::default();
     let (captured, resume) = fixture.source.gate.arm().await;
     dispatched.send(()).unwrap();

@@ -70,7 +70,15 @@ async fn exercise_park(indexed: bool, paged: bool) {
         )
         .await;
     }
-    let recorder = DurableAgentUpdateRecorder::new(store.clone());
+    let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+        store.clone(),
+        Arc::default(),
+        None,
+        false,
+        false,
+        None,
+        true,
+    );
     let mut assembly = AgentMessageAssembly::default();
     recorder
         .record_update(

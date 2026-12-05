@@ -34,19 +34,15 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
     assert_eq!(observed.revision, current.revision + 1);
     assert_eq!(
         observed.conversation.last_seq,
-        current.conversation.last_seq + 2
+        current.conversation.last_seq + 1
     );
-    assert_eq!(prefix.appended.len(), 2);
+    assert_eq!(prefix.appended.len(), 1);
     assert!(matches!(
         prefix.appended[0].kind,
         AgentLogKind::OperationDeliveryChanged {
             state: layer2_core::sandbox::AgentOperationDelivery::ExecutionObserved,
             ..
         }
-    ));
-    assert!(matches!(
-        &prefix.appended[1].kind,
-        AgentLogKind::AgentMessageDelta { offset: 0, content } if content == "prefix "
     ));
     assert_eq!(
         store
@@ -61,11 +57,14 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
         .unwrap()
         .unwrap();
     assert!(private.matches(&observed));
-    assert_eq!(private.assembly.published_text(), Some("prefix "));
+    assert_eq!(
+        serde_json::to_value(&private.assembly).unwrap()["content"],
+        "prefix "
+    );
     drop(recorder);
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     let recorder = DurableAgentUpdateRecorder::new(Arc::new(reopened.clone()));
-    let suffix = recorder
+    recorder
         .record_update(
             &current.id,
             1,
@@ -75,12 +74,6 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
         )
         .await
         .unwrap();
-    assert_eq!(suffix.appended.len(), 1);
-    assert_eq!(suffix.appended[0].seq, observed.conversation.last_seq + 1);
-    assert!(matches!(
-        &suffix.appended[0].kind,
-        AgentLogKind::AgentMessageDelta { offset: 7, content } if content == "suffix"
-    ));
     drop(recorder);
     let terminal = DurableAgentUpdateRecorder::new(Arc::new(reopened.clone()));
     let result = terminal

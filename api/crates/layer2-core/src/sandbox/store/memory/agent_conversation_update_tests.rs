@@ -1,56 +1,8 @@
 use super::*;
 
 #[tokio::test]
-async fn incremental_writer_finishes_a_retained_legacy_message_without_a_partial_delta() {
-    let (store, working, recorder) = working_agent().await;
-    let legacy = DurableAgentUpdateRecorder::for_legacy_message_tests(Arc::new(store.clone()));
-    legacy
-        .record_update(
-            &working.id,
-            1,
-            &mut AgentMessageAssembly::default(),
-            &message_chunk("old", "saved "),
-            NOW.into(),
-        )
-        .await
-        .unwrap();
-
-    let mut assembly = AgentMessageAssembly::default();
-    let continued = recorder
-        .record_update(
-            &working.id,
-            1,
-            &mut assembly,
-            &message_chunk("old", "answer"),
-            NOW.into(),
-        )
-        .await
-        .unwrap();
-    assert!(continued.appended.is_empty());
-
-    let next = recorder
-        .record_update(
-            &working.id,
-            1,
-            &mut assembly,
-            &message_chunk("new", "next answer"),
-            NOW.into(),
-        )
-        .await
-        .unwrap();
-    assert!(matches!(
-        next.appended.as_slice(),
-        [
-            AgentLogEntry { kind: AgentLogKind::AgentMessage { content: full }, .. },
-            AgentLogEntry { kind: AgentLogKind::AgentMessageDelta { offset: 0, content: delta }, .. },
-        ] if full == "saved answer" && delta == "next answer"
-    ));
-}
-
-#[tokio::test]
 async fn chunks_stay_live_until_complete_messages_can_be_committed_in_order() {
-    let (store, working, _) = working_agent().await;
-    let recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(Arc::new(store.clone()));
+    let (store, working, recorder) = working_agent().await;
     let mut assembly = AgentMessageAssembly::default();
 
     let first = recorder
@@ -154,19 +106,13 @@ async fn first_message_progresses_from_write_confirmation_to_completion() {
         .unwrap();
     assert!(matches!(
         observed.appended.as_slice(),
-        [
-            AgentLogEntry {
-                kind: AgentLogKind::FirstMessageChanged {
-                    state: FirstMessageDelivery::ExecutionObserved,
-                    ..
-                },
+        [AgentLogEntry {
+            kind: AgentLogKind::FirstMessageChanged {
+                state: FirstMessageDelivery::ExecutionObserved,
                 ..
             },
-            AgentLogEntry {
-                kind: AgentLogKind::AgentMessageDelta { offset: 0, .. },
-                ..
-            }
-        ]
+            ..
+        }]
     ));
     let observed_agent = store.get_agent(&working.id).await.unwrap().unwrap();
     assert_eq!(

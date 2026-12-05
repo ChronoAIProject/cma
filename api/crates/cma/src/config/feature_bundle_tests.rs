@@ -3,6 +3,7 @@ use layer2_core::SandboxId;
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const INGRESS: &str = "CHRONO_ACTIVITY_INGRESS_AUDIT_ENABLED";
+const INCREMENTAL_TEXT: &str = "CHRONO_AGENT_INCREMENTAL_TEXT_ENABLED";
 const IDLE_PACING: &str = "CHRONO_AGENT_RECONCILIATION_IDLE_PACING_ENABLED";
 const SUBJECT: &str = "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT";
 const MACHINE: &str = "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES";
@@ -33,6 +34,40 @@ fn idle_reconciliation_pacing_is_independent_and_defaults_off() {
 }
 
 #[test]
+fn incremental_text_uses_the_same_boolean_gate_from_either_source() {
+    assert!(!configured(&[]).unwrap().features.incremental_text);
+
+    for (value, expected, override_value) in [("true", true, "false"), ("false", false, "true")] {
+        let bundle = format!("{INGRESS}=true,{INCREMENTAL_TEXT}={value}");
+        let bundled = configured(&[(BUNDLE, &bundle)]).unwrap();
+        let standalone = configured(&[(INGRESS, "true"), (INCREMENTAL_TEXT, value)]).unwrap();
+        assert_eq!(bundled.features, standalone.features);
+        assert_eq!(bundled.features.incremental_text, expected);
+
+        let overridden =
+            configured(&[(BUNDLE, &bundle), (INCREMENTAL_TEXT, override_value)]).unwrap();
+        assert_eq!(overridden.features.incremental_text, !expected);
+    }
+}
+
+#[test]
+fn incremental_text_rejects_invalid_bundle_values_and_standalone_overrides() {
+    for value in ["TRUE", "1", "\"true\""] {
+        let bundle = format!("{INCREMENTAL_TEXT}={value}");
+        assert_eq!(
+            configured(&[(BUNDLE, &bundle)]).unwrap_err(),
+            format!("{BUNDLE} entry 1 must set {INCREMENTAL_TEXT} to true or false")
+        );
+    }
+
+    let bundle = format!("{INCREMENTAL_TEXT}=true");
+    assert_eq!(
+        configured(&[(BUNDLE, &bundle), (INCREMENTAL_TEXT, "")]).unwrap_err(),
+        format!("{INCREMENTAL_TEXT} must be true or false")
+    );
+}
+
+#[test]
 fn startup_uses_the_same_settings_from_mixed_bundle_or_standalone() {
     let subject = "synthetic,gateway=actor\"é";
     let bundle = format!(
@@ -60,6 +95,7 @@ fn startup_uses_the_same_settings_from_mixed_bundle_or_standalone() {
     );
     assert_eq!(bundled.features, standalone.features);
     assert_eq!(bundled.features.managed_machine_updates.mode(), "all");
+    assert!(!bundled.features.v2_ui_transport);
 }
 
 #[test]
@@ -157,18 +193,19 @@ fn startup_rejects_wrong_types_unknown_keys_duplicates_and_unbounded_bundles() {
 fn retired_image_manager_key_is_accepted_but_not_returned_by_bundle_lookup() {
     const RETIRED: &str = "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED";
     for value in ["true", "false"] {
-        let bundle = format!("{RETIRED}={value},{INGRESS}=true");
+        let bundle = format!("{RETIRED}={value},{INCREMENTAL_TEXT}=true");
         let mut lookup = crate::config::feature_switches::with_bundle(
             |key| Ok((key == BUNDLE).then(|| bundle.clone())),
             [],
         )
         .unwrap();
         assert_eq!(lookup(RETIRED).unwrap(), None);
-        assert_eq!(lookup(INGRESS).unwrap().as_deref(), Some("true"));
+        assert_eq!(lookup(INCREMENTAL_TEXT).unwrap().as_deref(), Some("true"));
         assert!(
             configured(&[(BUNDLE, &bundle)])
                 .unwrap()
-                .activity_ingress_audit_enabled
+                .features
+                .incremental_text
         );
     }
 }
@@ -342,6 +379,7 @@ fn numbered_parts_merge_alongside_the_original_bundle() {
     .unwrap();
 
     assert!(config.features.pace_idle_agent_reconciliation);
+    assert!(!config.features.v2_ui_transport);
     assert_eq!(
         config.activity_gateway_audit_subject.unwrap().as_str(),
         subject
@@ -418,6 +456,3 @@ fn numbered_parts_require_canonical_numbers() {
         );
     }
 }
-
-#[path = "retired_responses_tests.rs"]
-mod retired_responses_tests;

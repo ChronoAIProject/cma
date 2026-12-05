@@ -33,8 +33,7 @@ async fn fixture() -> (
         },
     );
     insert_agent(&store, agent.clone(), kinds).await;
-    // Exercise live text that the client cannot recover from a durable page.
-    let recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(store.clone());
+    let recorder = DurableAgentUpdateRecorder::new(store.clone());
     (state.with_updates(recorder.clone()), store, agent, recorder)
 }
 
