@@ -153,6 +153,33 @@ impl ProviderHostedControlTransport {
                 "retained runtime boot proof is unavailable".into(),
             ));
         };
+        if self.native_transport == NativeRuntimeTransport::Direct {
+            if client.pod_binding(handle).await? != *expected {
+                return Err(AdapterError::Rejected(
+                    "retained runtime receiver changed before boot proof".into(),
+                ));
+            }
+            let address = std::net::SocketAddr::new(expected.pod_ip, SUPERVISOR_PORT);
+            let endpoint =
+                RuntimeEndpoint::parse("http://runtime.invalid", &format!("http://{address}"))?
+                    .with_control_token(client.control_token(&expected.sandbox_name))
+                    .with_direct_receiver(handle, expected);
+            let frame = RequestFrame::RuntimeStatus(request.clone());
+            let ResponseFrame::RuntimeStatus(status) =
+                self.control_exchange(&endpoint, &frame).await?
+            else {
+                return Err(AdapterError::Rejected(
+                    "retained runtime status was not returned".into(),
+                ));
+            };
+            status.validate_for(request)?;
+            if status.boot_id != boot_id || client.pod_binding(handle).await? != *expected {
+                return Err(AdapterError::Rejected(
+                    "retained runtime boot or Pod changed".into(),
+                ));
+            }
+            return Ok(());
+        }
         // This isolated control exchange never changes the serving transport or its pools.
         let probe =
             Self::for_agent_sandbox_with_transport(client.as_ref().clone(), self.native_transport)?;
