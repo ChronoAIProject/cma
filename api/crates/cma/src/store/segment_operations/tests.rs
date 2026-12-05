@@ -106,6 +106,7 @@ fn operator_authority_accepts_exact_grants_and_refuses_missing_or_excess_grants(
     for access in [
         Access::Audit,
         Access::ActiveProof,
+        Access::LegacyAnswer,
         Access::GateRead,
         Access::GateWrite,
     ] {
@@ -150,6 +151,36 @@ fn operator_authority_accepts_exact_grants_and_refuses_missing_or_excess_grants(
             .is_err());
         }
     }
+}
+
+#[tokio::test]
+async fn legacy_preparation_checks_bounds_before_entering_startup() {
+    let flag = "--agent-log-legacy-answer-prepare";
+    for (input, expected) in [("2", 2), ("9223372036854775807", i64::MAX as u64)] {
+        let parsed = parse::operation(&args(&[flag, "agent-fixture", input])).unwrap();
+        assert_eq!(parsed.access(), Access::LegacyAnswer);
+        assert!(matches!(parsed, Operation::LegacyAnswer { agent, sequence }
+            if agent == "agent-fixture" && sequence == expected));
+    }
+    for (agent, sequence, error) in [
+        ("", "2", "unsupported Agent log operator arguments"),
+        ("*", "2", "unsupported Agent log operator arguments"),
+        ("-flag", "2", "unsupported Agent log operator arguments"),
+        ("agent-fixture", "-1", "invalid legacy answer sequence"),
+        ("agent-fixture", "1", "invalid legacy answer sequence"),
+        (
+            "agent-fixture",
+            "9223372036854775808",
+            "invalid legacy answer sequence",
+        ),
+    ] {
+        let arguments = args(&[flag, agent, sequence]);
+        assert!(is_command(&arguments));
+        assert_eq!(command(&arguments).await.unwrap_err(), error);
+    }
+    let role =
+        parse::operation(&args(&["--print-agent-log-operator-role", "legacy-answer"])).unwrap();
+    assert_eq!(role.access(), Access::LegacyAnswer);
 }
 
 #[test]
