@@ -272,6 +272,16 @@ pub trait WorkspaceAdmissionStore: Send + Sync {
     ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
         self.admit_workspace(admission).await
     }
+    async fn admit_claimed_lifecycle_workspace(
+        &self,
+        _admission: WorkspaceAdmission,
+        _operation: &str,
+        _token: &str,
+    ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "claimed Workspace admission is unsupported".into(),
+        ))
+    }
     /// Explicitly recover only an original never-ready Workspace; all guards are atomic.
     async fn begin_workspace_prepare_recovery(
         &self,

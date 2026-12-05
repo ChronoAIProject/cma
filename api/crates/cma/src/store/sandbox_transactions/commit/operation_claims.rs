@@ -304,12 +304,10 @@ impl MongoSandboxPhases<'_> {
                 .client
                 .database(&self.store.sandboxes.namespace().db)
                 .collection::<Document>(crate::store::agent_ownership::MEMBERS);
+            let mut termination = crate::store::agent_ownership::terminated_incarnation_filter();
+            termination.insert("_id", &previous.lease.owner_member);
             let dead = members
-                .find_one(doc! {
-                    "_id": &previous.lease.owner_member,
-                    "terminated_by_incarnation": { "$type": "string", "$ne": "" },
-                    "$expr": { "$lte": ["$expires_at", "$$NOW"] },
-                })
+                .find_one(termination)
                 .projection(doc! { "_id": 1 })
                 .session(&mut *session)
                 .await

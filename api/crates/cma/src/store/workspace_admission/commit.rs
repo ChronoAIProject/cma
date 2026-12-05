@@ -269,6 +269,7 @@ impl MongoSandboxStore {
         &self,
         admission: WorkspaceAdmission,
         catalogue: bool,
+        lifecycle: Option<(&str, &str)>,
     ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
         validate_fresh(&admission.workspace, admission.kind)?;
         let mut last_transient = None;
@@ -286,29 +287,30 @@ impl MongoSandboxStore {
                 }
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
-            let receipt = match apply_admission(self, &admission, catalogue, &mut session).await {
-                Ok(receipt) => receipt,
-                Err(ApplyError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(ApplyError::Retry(error)) | Err(ApplyError::Driver(error))
-                    if is_transient(&error) =>
-                {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(ApplyError::Retry(error)) => {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            };
+            let receipt =
+                match apply_admission(self, &admission, catalogue, lifecycle, &mut session).await {
+                    Ok(receipt) => receipt,
+                    Err(ApplyError::Domain(error)) => {
+                        let _ = session.abort_guarded().await;
+                        return Err(error);
+                    }
+                    Err(ApplyError::Retry(error)) | Err(ApplyError::Driver(error))
+                        if is_transient(&error) =>
+                    {
+                        let _ = session.abort_guarded().await;
+                        last_transient = Some(error.to_string());
+                        continue;
+                    }
+                    Err(ApplyError::Retry(error)) => {
+                        let _ = session.abort_guarded().await;
+                        last_transient = Some(error.to_string());
+                        continue;
+                    }
+                    Err(ApplyError::Driver(error)) => {
+                        let _ = session.abort_guarded().await;
+                        return Err(SandboxStoreError::Unavailable(error.to_string()));
+                    }
+                };
             match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => return Ok(receipt.committed_result(self)),
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),

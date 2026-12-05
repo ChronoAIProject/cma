@@ -287,32 +287,6 @@ impl WorkspaceService {
     }
 
     /// Parent-authorized creation for a declared Workspace while its Sandbox is Provisioning.
-    pub async fn create_profile_workspace(
-        &self,
-        sandbox: &Sandbox,
-        profile: &WorkspaceProfileRef,
-        index: u16,
-    ) -> Result<Workspace, WorkspaceServiceError> {
-        if sandbox
-            .profile
-            .content
-            .workspace_profiles
-            .get(usize::from(index))
-            != Some(profile)
-        {
-            return Err(WorkspaceServiceError::OriginConflict);
-        }
-        let revision = self.exact_revision(profile).await?;
-        self.admit(
-            sandbox,
-            &revision,
-            WorkspaceOrigin::SandboxProfile { index },
-            WorkspaceAdmissionKind::SandboxProfile,
-            true,
-        )
-        .await
-    }
-
     pub async fn list(
         &self,
         caller: &Caller,

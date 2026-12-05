@@ -290,11 +290,24 @@ impl MongoAgentLifecycleStore {
         owner: &SubjectId,
         id: &str,
     ) -> Result<(), StoreError> {
-        self.operations.update_one(doc! { "_id": id, "owner": owner.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION, "status": "waiting_for_connection" },
-            doc! { "$set": { "status": "queued", "connection": Bson::Null,
-                "retry_at": Bson::Null, "updated_at": DateTime::now() } })
-            .await.map_err(driver)?;
+        let filter = doc! { "_id": id, "owner": owner.as_str(),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION, "status": "waiting_for_connection",
+        "lease_token": Bson::Null, "lease_expires_at": Bson::Null };
+        if let Some(parked) = self
+            .operations
+            .find_one(filter.clone())
+            .await
+            .map_err(driver)?
+        {
+            self.operations
+                .update_one(
+                    doc! { "$and": [filter, parked.claim_snapshot_filter()] },
+                    doc! { "$set": { "status": "queued", "connection": Bson::Null,
+                    "retry_at": Bson::Null, "updated_at": DateTime::now() } },
+                )
+                .await
+                .map_err(driver)?;
+        }
         Ok(())
     }
 }

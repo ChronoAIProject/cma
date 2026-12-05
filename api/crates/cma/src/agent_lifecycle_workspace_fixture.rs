@@ -197,6 +197,7 @@ pub(crate) async fn reserve_phase_c_workspace_for_test(
             &SandboxProfileRef::new(sandbox.profile.id.clone(), sandbox.profile.revision),
             workspace,
             operation_id,
+            None,
         )
         .await
 }

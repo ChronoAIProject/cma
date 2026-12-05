@@ -52,6 +52,19 @@ impl AgentService {
         request: CreateAgent,
         preparation: super::super::FirstMessagePreparation,
     ) -> Result<Agent, AgentServiceError> {
+        self.create_lifecycle_agent(caller, actor, workspace_id, request, preparation, None)
+            .await
+    }
+
+    pub async fn create_lifecycle_agent(
+        &self,
+        caller: &Caller,
+        actor: Option<&ResourceActor>,
+        workspace_id: &WorkspaceId,
+        request: CreateAgent,
+        preparation: super::super::FirstMessagePreparation,
+        token: Option<&str>,
+    ) -> Result<Agent, AgentServiceError> {
         require(caller)?;
         if preparation.desktop && request.first_message.is_none() {
             return Err(AgentServiceError::InvalidRequest(
@@ -76,6 +89,7 @@ impl AgentService {
                 desktop: preparation.desktop,
                 actor: actor.cloned(),
                 initiation: None,
+                lifecycle_token: token.map(str::to_owned),
                 first_message_purpose: preparation.purpose,
             },
         )

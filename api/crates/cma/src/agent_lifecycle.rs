@@ -122,6 +122,8 @@ pub(crate) struct InlineAgentLifecycle {
     public_repository_probe: OnceLock<Arc<dyn repository_preflight::PublicRepositoryReadiness>>,
     worker_slots: Arc<tokio::sync::Semaphore>,
     creation_wake: Arc<tokio::sync::Notify>,
+    takeover_wake: Arc<tokio::sync::Notify>,
+    custody: OnceLock<custody::LifecycleRouting>,
     tasks: LifecycleDrain,
 }
 
@@ -212,6 +214,8 @@ impl InlineAgentLifecycle {
             public_repository_probe: OnceLock::new(),
             worker_slots: Arc::new(tokio::sync::Semaphore::new(crate::store::DISCOVERY_BATCH)),
             creation_wake: Arc::new(tokio::sync::Notify::new()),
+            takeover_wake: Arc::new(tokio::sync::Notify::new()),
+            custody: OnceLock::new(),
             tasks: LifecycleDrain::new(crate::store::DISCOVERY_BATCH + 1),
         });
         let _ = instance.self_ref.set(Arc::downgrade(&instance));
@@ -262,6 +266,7 @@ impl InlineAgentLifecycle {
             repository_access_pin,
         } = input;
         let profile_started = tokio::time::Instant::now();
+        self.confirm_profile_claim(&lease).await?;
         let profile_result = profiles::create_profiles(
             self.profiles.as_ref(),
             caller,
@@ -348,6 +353,7 @@ impl InlineAgentLifecycle {
                 &sandbox_profile,
                 &workspace_profile,
                 &lease.id,
+                self.child_admission_token(&lease),
             )
             .await?
         } else {
@@ -365,7 +371,7 @@ impl InlineAgentLifecycle {
         } else {
             let agent = self
                 .agents
-                .create_for_lifecycle_with_preparation(
+                .create_lifecycle_agent(
                     caller,
                     actor.as_ref(),
                     &workspace_id,
@@ -384,6 +390,7 @@ impl InlineAgentLifecycle {
                         purpose: validation::first_message_purpose(&request),
                         desktop: request.desktop,
                     },
+                    self.child_admission_token(&lease),
                 )
                 .await
                 .map_err(|error| match error {
@@ -402,6 +409,7 @@ impl InlineAgentLifecycle {
             agent.id
         };
         // The exact Starting Agent is durable before waiting for runtime I/O.
+        // Its worker confirms the current receiver epoch before startup effects.
         // Readiness and startup effects still use the original workspace and
         // the real resolved base commit; early input is only durably queued.
         if early_admission {

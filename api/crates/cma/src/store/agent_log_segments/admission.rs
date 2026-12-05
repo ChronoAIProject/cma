@@ -36,7 +36,16 @@ pub(in crate::store) async fn apply(
     initiation: Option<&layer2_core::trigger_domain::LaunchInitiation>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<AdmissionReceipt, ApplyError> {
-    apply_catalogue(store, admission, reuse_existing, false, initiation, scope).await
+    apply_catalogue(
+        store,
+        admission,
+        reuse_existing,
+        false,
+        initiation,
+        None,
+        scope,
+    )
+    .await
 }
 
 pub(in crate::store) async fn apply_catalogue(
@@ -45,6 +54,7 @@ pub(in crate::store) async fn apply_catalogue(
     reuse_existing: bool,
     catalogue: bool,
     initiation: Option<&layer2_core::trigger_domain::LaunchInitiation>,
+    lifecycle_token: Option<&str>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<AdmissionReceipt, ApplyError> {
     store
@@ -77,6 +87,27 @@ pub(in crate::store) async fn apply_catalogue(
     }
     if let Some(replay) = replay_in_transaction(store, admission, scope.session()).await? {
         return Ok(replay);
+    }
+
+    if let Some(token) = lifecycle_token {
+        let AgentOrigin::Lifecycle { operation_id } = &admission.origin else {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        };
+        let database = store.client.database(&store.agents.namespace().db);
+        if !crate::store::agent_lifecycle_operations::seal_child_admission(
+            &database,
+            admission.owner.as_str(),
+            operation_id,
+            token,
+            scope.session(),
+        )
+        .await
+        .map_err(ApplyError::Driver)?
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
+                "Agent admission lost its lifecycle claim".into(),
+            )));
+        }
     }
 
     // Retained admissions replay above with their original execution identity.

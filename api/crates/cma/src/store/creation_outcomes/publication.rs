@@ -6,6 +6,9 @@ use layer1_public::rest::AgentLifecycleFailure;
 use layer2_core::sandbox::{store::SandboxAdmission, SandboxOrigin};
 use sha2::{Digest, Sha256};
 
+mod settlement;
+use settlement::settle_lifecycle;
+
 const LIFECYCLES: &str = super::super::agent_lifecycle_operations::COLLECTION;
 
 enum ClaimGuard {
@@ -14,12 +17,22 @@ enum ClaimGuard {
 }
 
 pub(in crate::store) fn claim_fence(token: &str) -> Option<u64> {
-    let (_, epoch) = token.strip_prefix("claim:")?.split_once(':')?;
-    epoch.parse().ok()
+    let (_, fence) = claim_identity(token)?;
+    u64::try_from(fence).ok()
 }
 
-fn live_claim(id: &str, token: &str) -> Document {
+pub(in crate::store) fn claim_identity(token: &str) -> Option<(&str, i64)> {
+    let (holder, fence) = token.strip_prefix("claim:")?.rsplit_once(':')?;
+    let fence = fence.parse::<i64>().ok()?;
+    (!holder.is_empty() && fence > 0).then_some((holder, fence))
+}
+
+pub(in crate::store) fn live_claim(id: &str, token: &str) -> Document {
+    let Some((holder, fence)) = claim_identity(token) else {
+        return doc! { "_id": id, "$expr": false };
+    };
     doc! { "_id": id, "status": "running", "lease_token": token,
+    "op_lease.holder": holder, "op_lease.op_fence": fence,
     "document_schema_version": schema::DOCUMENT_SCHEMA_VERSION,
     "$expr": { "$and": [
         { "$eq": [{ "$type": "$lease_expires_at" }, "date"] },
@@ -130,7 +143,10 @@ pub(in crate::store) fn failure_update(
                 .map_err(|error| StoreError::Malformed(error.to_string()))?,
         );
     }
-    Ok(doc! {"$set": fields})
+    Ok(doc! {
+        "$set": fields,
+        "$unset": { "op_lease.holder": "", "op_lease.member_bound": "" },
+    })
 }
 
 pub(super) fn operation_id_sha256(id: &str) -> String {
@@ -420,65 +436,6 @@ fn guarded_driver(error: GuardedWriteError) -> mongodb::error::Error {
     }
 }
 
-async fn settle_lifecycle(
-    operations: &Collection<Document>,
-    session: &mut ClientSession,
-    id: &str,
-    filter: &Document,
-    update: &Document,
-) -> Result<bool, GuardedWriteError> {
-    if let Ok(token) = filter.get_str("lease_token") {
-        return transition_claimed_outcome(
-            operations,
-            session,
-            id,
-            token,
-            filter.clone(),
-            update.clone(),
-        )
-        .await
-        .map(|outcome| outcome == TransitionOutcome::Applied);
-    }
-    let Some(row) = operations
-        .find_one(filter.clone())
-        .projection(doc! { "status": 1, "op_lease.op_fence": 1 })
-        .session(&mut *session)
-        .await?
-    else {
-        return Ok(false);
-    };
-    if let Some(lease) = row.get("op_lease").filter(|lease| *lease != &Bson::Null) {
-        let invalid = |field| GuardedWriteError::Invalid(format!("invalid lifecycle {field}"));
-        let lease = lease.as_document().ok_or_else(|| invalid("lease"))?;
-        let fence = lease
-            .get_i64("op_fence")
-            .or_else(|_| lease.get_i32("op_fence").map(i64::from))
-            .ok()
-            .and_then(|value| u64::try_from(value).ok())
-            .ok_or_else(|| invalid("fence"))?;
-        let status = row.get_str("status").map_err(|_| invalid("status"))?;
-        if check_fence(operations, session, id, fence).await? != FenceCheck::Current {
-            return Ok(false);
-        }
-        let result = cma_am_mongo_primitives::guarded_update!(
-            operations,
-            session,
-            id,
-            fence,
-            status,
-            update.clone(),
-        )
-        .await?;
-        return Ok(result == TransitionOutcome::Applied);
-    }
-    // Recovery must also settle historical unclaimed rows. Their exact proof
-    // linkage and status stay in the transaction's compare-and-set.
-    let sealed = operations
-        .update_one(filter.clone(), update.clone())
-        .session(session)
-        .await?;
-    Ok(sealed.matched_count == 1)
-}
 
 #[cfg(test)]
 pub(in crate::store) async fn routes(store: &CreationOutcomes) -> TestRoutes {
