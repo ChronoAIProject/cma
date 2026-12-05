@@ -9,6 +9,27 @@ const topics = [
   ['Find your outputs', 'find-your-outputs'],
 ] as const;
 
+test('LOCAL task guides identify their pages in browser tabs and history', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalStartup();
+  await fixture.route(page, baseURL!);
+  await page.goto('/docs');
+  await expect(page).toHaveTitle('Docs · CMA');
+  for (const [title, path] of topics) {
+    await page.getByRole('link', { name: new RegExp(`^${title}`) }).click();
+    await expect(page).toHaveURL(new RegExp(`/docs/${path}$`));
+    await expect(page).toHaveTitle(`${title} · CMA`);
+    await page.goBack();
+    await expect(page).toHaveTitle('Docs · CMA');
+  }
+  await page.goto('/docs/find-your-outputs');
+  await expect(page).toHaveTitle('Find your outputs · CMA');
+  await page.reload();
+  await expect(page).toHaveTitle('Find your outputs · CMA');
+});
+
 for (const theme of ['light', 'dark']) {
   for (const width of [390, 1440]) {
     test(`LOCAL task help keyboard routes and layout at ${width}px ${theme}`, async ({
