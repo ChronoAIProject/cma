@@ -166,22 +166,16 @@ export function registerComputerSkillsRedesignCases() {
     }, info) => {
       const fixture = new LocalAgentV2();
       fixture.boundary.agent = { ...fixture.boundary.agent, desktop: true };
-      let sandboxReads = 0;
       try {
         await appearance(page, theme);
         await stoppedClock(page);
         await fixture.route(page, baseURL!);
         const stream = await desktopBoundary(page);
         await liveHead(page, fixture);
-        await page.route(`**/api/v1/sandboxes/${fixture.boundary.sandbox.id}`, async (route) => {
-          await route.fulfill({ json: fixture.boundary.sandbox });
-          sandboxReads++;
-        });
-        // Keep discovery responses on the browser clock. A routed response can
-        // still be in flight when virtual time reaches its 30-second timeout.
         const discovery = await clockedDesktopDiscovery(
           page,
           '/api/v1/agents/agt_contract/desktop',
+          fixture.boundary.sandbox,
         );
         await page.goto('/agents/agt_contract');
         await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
@@ -201,9 +195,9 @@ export function registerComputerSkillsRedesignCases() {
         ).toBeVisible();
         await capture(page, info, '10-computer-view-lost', theme);
         for (let index = 0; index < 12; index++) {
-          const before = sandboxReads;
+          const before = await discovery.sandboxReads();
           await page.clock.fastForward(5_000);
-          await expect.poll(() => sandboxReads).toBeGreaterThan(before);
+          await expect.poll(discovery.sandboxReads).toBeGreaterThan(before);
           await expect(
             desktop.getByRole('heading', { name: 'Automatic reconnect attempts have stopped' }),
           ).toBeVisible();
