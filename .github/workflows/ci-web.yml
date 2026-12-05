@@ -368,7 +368,8 @@ jobs:
     timeout-minutes: 60
   web-conversation:
     name: "Web browser: conversation and usage"
-    runs-on: "ubuntu-latest"
+    # The locked Playwright Firefox build supports Ubuntu 24.04.
+    runs-on: "ubuntu-24.04"
     defaults: *web_defaults
     steps:
       - *web_checkout

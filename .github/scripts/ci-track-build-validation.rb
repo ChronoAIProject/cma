@@ -158,8 +158,9 @@ def check_web_jobs(documents)
   jobs = job_map.values_at(*WEB_BROWSER_AND_CHECK_JOBS, *WEB_UNIT_JOBS)
   setup = jobs.first.fetch('steps').take(WEB_SETUP)
   require_check(setup.last&.fetch('name', nil) == 'Install (lockfile integrity)', 'Web setup prefix differs')
-  require_check(jobs.all? { |job|
-    job.fetch('steps').take(WEB_SETUP) == setup && job['runs-on'] == 'ubuntu-latest' &&
+  require_check(job_map.all? { |name, job|
+    runner = name == 'web-conversation' ? 'ubuntu-24.04' : 'ubuntu-latest'
+    job.fetch('steps').take(WEB_SETUP) == setup && job['runs-on'] == runner &&
       job['defaults'] == {'run' => {'working-directory' => 'web'}} && job['timeout-minutes'] == 60 &&
       (job.keys - %w[name runs-on defaults steps timeout-minutes strategy]).empty?
   }, 'Web job setup, runner, directory or bound differs')
@@ -207,6 +208,7 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s['name'] == 'Restore npm download cache' }['uses'] = 'actions/cache@v4' },
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s.fetch('uses', '').start_with?('actions/setup-node@') }['with']['cache'] = 'npm' },
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].delete_at(4) },
+  ->(d) { d['ci-web']['jobs']['web-conversation']['runs-on'] = 'ubuntu-latest' },
   ->(d) { d['ci-web']['jobs']['web-conversation']['continue-on-error'] = true },
   ->(d) { d['ci-web']['jobs']['web-conversation']['timeout-minutes'] = 120 },
   ->(d) { d['ci-web']['jobs'].delete('web-conversation'); d['ci-web']['jobs']['web-result']['needs'].delete('web-conversation') },
