@@ -11,7 +11,7 @@ const viewports = [
 export default defineConfig({
   testDir: '.',
   testMatch: 'screenshot-regression.check.ts',
-  grep: /^Signed-out landing$|› Signed-out landing$/,
+  grep: /Signed-out landing$/,
   snapshotPathTemplate: '{testDir}/screenshot-baselines/{arg}{ext}',
   outputDir: 'test-results/screenshot-regression',
   updateSnapshots: 'none',
