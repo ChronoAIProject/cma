@@ -1,7 +1,7 @@
-//! Custody predicates for Op 1B claims under K1's numbered cold Create.
+//! Custody checks for warm-pool claims made by a numbered cold Create.
 //!
 //! A cold Create may claim and adopt a v2 SandboxClaim only while its exact
-//! executing operation holds the B2 allocation fence. K1's journaled rollback
+//! executing operation holds the allocation fence. Journaled rollback
 //! keeps the operation fence but leaves the executing phase. After that,
 //! neither Txn-1 nor Txn-2 can commit, and the claim stays with its
 //! `PoolClaimCleanup` guard until cleanup proves it absent.
@@ -21,9 +21,9 @@ use crate::store::{
     work_schema::sandbox_phase_filter,
 };
 
-/// K1's B2 named-allocation fence for the executing cold Create.
+/// Build the named-allocation fence for an executing cold Create.
 ///
-/// It accepts the plain and the journaled dispatch marker, as K1's native pool
+/// The fence accepts plain and journaled dispatch markers, just as the native pool
 /// permit does, and refuses once the server deadline has passed.
 pub(super) fn cold_claim_fence(ctx: &OperationContext) -> Result<Document, WarmPoolV2StoreError> {
     let markers = cold_allocation_dispatch_forms(ctx)

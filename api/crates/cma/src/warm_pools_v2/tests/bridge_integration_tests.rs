@@ -1,6 +1,6 @@
-//! Cross-module integration tests uniting WP-1 (`MockNativePoolControlV2`),
-//! WP-2 (`Layer3WarmPoolBridge`, `NativePoolCleanupBridge`, `WakeAfterCommit`),
-//! and WP-3 (`Layer3PoolControlBridge`, `PoolTargetReconciler`, `PoolWake`).
+//! Integration tests for provider operations (`MockNativePoolControlV2`),
+//! durable cleanup and wake routing (`Layer3WarmPoolBridge`, `NativePoolCleanupBridge`, `WakeAfterCommit`),
+//! and pool reconciliation (`Layer3PoolControlBridge`, `PoolTargetReconciler`, `PoolWake`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -235,7 +235,7 @@ async fn layer3_warm_pool_bridge_normalizes_claim_name_and_enforces_claim_key_on
     assert_eq!(cached.pool_id, cfg.config_sha256);
     assert_eq!(cached.template_name, binding.template_name);
 
-    // WP-0/WP-2 bare 48-hex claim_name is normalized to cma-claim-<48-hex> for WP-1.
+    // The adapter adds the `cma-claim-` prefix to the stored 48-digit hexadecimal claim name.
     let bare_claim_name = DeterministicKeyTree::pool_claim_name("cma-test", "sbx-bridge-1", 1);
     // The claim fence derives its lease key from the claiming operation (op-claim-1, fence 1).
     let claim_key = DeterministicKeyTree::new("sbx-bridge-1", "op-claim-1", 1)

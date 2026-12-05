@@ -1,6 +1,6 @@
 //! Warm Pool v2 Layer-3 control trait (`NativePoolControlV2` / `WarmPoolAdapter`).
 //!
-//! Clean boundary between `WP-1` (`layer3-adapter`) and `WP-2` / `WP-3` (`cma`):
+//! The store and controllers use this Layer 3 port for the following provider operations.
 //! - 0-HTTP Watch-backed reads via `PoolReflectorCache`.
 //! - Monotonically fenced (`cma/pool-op-fence`) + UID/RV CAS-guarded `reconcile_pool_target_v2`.
 //! - Single-pass `claim_and_adopt_once` and physical-quiescence
@@ -42,7 +42,7 @@ impl PoolFenceMetadata {
     }
 }
 
-/// Desired immutable pool spec + target replica count + monotonic op fence for `WP-3`.
+/// Immutable pool spec, desired replica count, and the monotonically increasing operation fence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoolReconcileSpec {
     pub config_sha256: String,
@@ -61,11 +61,11 @@ pub enum PoolRemovalStatus {
     PendingTemplateDeletion,
     /// Both `SandboxWarmPool` and `SandboxTemplate` confirmed gone (0 LISTs), each by an O(1)
     /// GET 404 or by the synced Watch having seen that exact object removed.
-    /// Safe for `WP-3` to write terminal `status = "retired"` tombstone (Guardrail 4).
+    /// The controller can now write the terminal `status = "retired"` tombstone.
     Removed,
 }
 
-/// Layer-3 Warm Pool v2 adapter boundary consumed by `WP-2` (Store/Outbox) and `WP-3`
+/// Layer 3 provider port shared by the store, outbox cleanup, and controllers
 /// (Reconcilers/Admin/Startup).
 #[async_trait::async_trait]
 pub trait NativePoolControlV2: Send + Sync {
@@ -89,7 +89,7 @@ pub trait NativePoolControlV2: Send + Sync {
     // --- PoolOp 2 / 6: Single-Pass Claim + Adopt + Detach ---
     async fn claim_and_adopt_once(&self, req: &V2ClaimRequest) -> Result<DetachedHomeAuthority>;
 
-    // --- PoolOp 2 / 6 Rollback (WP-2 Outbox PoolClaimCleanup) ---
+    // Rollback for claim adoption and prepared-buffer work uses `PoolClaimCleanup`.
     async fn delete_aborted_claim_and_confirm_absent(
         &self,
         claim_name: &str,
@@ -106,7 +106,7 @@ pub trait NativePoolControlV2: Send + Sync {
     ) -> Result<PoolRemovalStatus>;
 }
 
-/// Ergonomic alias aligned with `WP-1` brief terminology.
+/// Short name for the pool controller's provider port.
 pub use NativePoolControlV2 as WarmPoolAdapter;
 
 #[async_trait::async_trait]
@@ -372,7 +372,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
             }
         }
 
-        // Step 3: Guardrail 4 finality double-check (2 O(1) GETs if Watch cache lags, 0 LISTs).
+        // If the Watch cache lags, confirm deletion with at most two direct GETs and no LIST.
         let cache_lags = cache.is_some_and(|cache| {
             !cache.is_pool_absent(&pool_name) || !cache.is_template_absent(&template_name)
         });
@@ -419,7 +419,7 @@ impl AgentSandboxPools {
                     .map_err(|_| AdapterError::NativePoolConfigurationDrift)
             })
             .transpose()?;
-        // Monotonic ABA fence defense (Design Spec Ch. 6 L5): strictly 0 K8s writes on stale fence.
+        // Refuse a stale operation fence before issuing any Kubernetes writes.
         if let Some(observed_fence) = existing_fence.filter(|current| *current > op_fence) {
             trace.pool = Some(PoolWriteDecision::RefusedStaleFence {
                 pool_uid: actual.uid(),

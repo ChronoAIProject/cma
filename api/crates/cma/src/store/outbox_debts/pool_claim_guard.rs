@@ -1,6 +1,6 @@
 //! Transaction-local guard and atomic settlement for `PoolClaimCleanup` debts.
 //!
-//! Enforces Warm Pool v2 Guardrail 3 and Invariant I1:
+//! Lease and cleanup guard transitions follow this order.
 //! - Txn-1 inserts a `GuardPending` row alongside `pool_claim_leases` and `active_claims += 1`.
 //! - Txn-2 adoption clears the guard (`GuardPending -> Settled`) in the same tx that deletes the lease.
 //! - Abort activates cleanup (`GuardPending -> Pending`) without touching `active_claims`.

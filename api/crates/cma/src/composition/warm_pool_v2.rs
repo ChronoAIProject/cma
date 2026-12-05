@@ -1,6 +1,6 @@
-//! Warm Pool v2 composition wiring WP-1 (`layer3-adapter`), WP-2
+//! Warm Pool v2 wiring for the provider adapter, durable store and workers
 //! (`store::warm_pools_v2`, `provision_pool_v2`, `worker_v2`, `pool_claim_cleanup`),
-//! and WP-3 (`warm_pools_v2` controllers, admin service, and non-blocking startup).
+//! and for the controllers, admin service, and non-blocking startup.
 
 use std::sync::Arc;
 
@@ -103,7 +103,7 @@ impl WarmPoolV2Composition {
     }
 }
 
-/// G11: where new Sandboxes are allocated on `agent-sandbox`, Warm Pool v2 composes
+/// When new Sandboxes are allocated through `agent-sandbox`, the pool stack starts
 /// on every replica or the process refuses to start; it never silently runs without
 /// its pools. Other providers have no pools to compose.
 fn refuse_if_required(required: bool, missing: &str) -> Result<(), String> {

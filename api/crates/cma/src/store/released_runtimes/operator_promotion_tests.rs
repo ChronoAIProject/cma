@@ -1,4 +1,4 @@
-//! D2b: a qualification operator promotes a frozen lane through one fenced transition.
+//! Qualification promotion advances a frozen lane in one fenced transition.
 use std::time::Duration;
 
 use futures_util::TryStreamExt as _;

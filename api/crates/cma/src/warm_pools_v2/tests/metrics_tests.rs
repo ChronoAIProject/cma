@@ -1,4 +1,4 @@
-//! G5: WP-2 transaction latency is recorded in buckets that resolve the 5 ms redline.
+//! Storage transaction latency uses histogram buckets that resolve the 5 ms threshold.
 use std::time::Duration;
 
 use metrics_exporter_prometheus::PrometheusBuilder;

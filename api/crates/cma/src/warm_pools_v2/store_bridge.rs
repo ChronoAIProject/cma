@@ -1,4 +1,4 @@
-//! Thin store bridge adapting `WP-2`'s `WarmPoolV2Store` into `WP-3`'s `PoolStore`.
+//! Adapts `WarmPoolV2Store` to the pool controllers' `PoolStore` port.
 
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -32,7 +32,7 @@ mod projection;
 
 const DELETE_ROUTE: &str = "admin.warm_pools.delete";
 
-/// Bridges `WP-2`'s `WarmPoolV2Store` into `WP-3`'s `PoolStore`.
+/// Implements the controller's `PoolStore` port using `WarmPoolV2Store`.
 pub(crate) struct WarmPoolV2StoreBridge {
     store: Arc<dyn WarmPoolV2Store>,
     permits: Arc<dyn MutationPermitStore>,

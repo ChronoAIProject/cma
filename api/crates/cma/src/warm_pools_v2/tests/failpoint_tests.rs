@@ -1,4 +1,4 @@
-//! G4: failpoint selectors, and FP5 holding a leased reconcile before its provider write.
+//! Tests for failpoint selection and for pausing a leased reconcile before its provider write.
 use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolStatus};
 
 use super::super::failpoints::{candidate_selector, lane_selector};
@@ -113,7 +113,7 @@ async fn retire_as_second_member(harness: &super::fakes::Harness, pool_id: &str,
     panic!("the second member did not retire {pool_id}");
 }
 
-/// Item 17 (8.3-4): FP5 holds a leased resize; meanwhile a second member
+/// FP5 holds a leased resize while a second member
 /// retires the pool and both provider objects are removed. Released, the held
 /// attempt dispatches nothing to the provider and writes nothing durable.
 #[cfg(feature = "qualification-hooks")]
@@ -191,7 +191,7 @@ async fn fp5_released_after_retirement_never_dispatches_a_provider_create() {
     assert_eq!((store.record_reconciles, store.writes), (records, writes));
 }
 
-/// Item 17: after the held resize was refused, `record-reconcile-stale` binds
+/// After refusal of the held resize, `record-reconcile-stale` binds
 /// to its released FP5 arm and drives the ordinary record write once. The
 /// store answers false at its lease check and the tombstone stays identical.
 /// Any authority it cannot confirm refuses before a store call.

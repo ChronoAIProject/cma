@@ -8,7 +8,7 @@
 //!   `NATIVE_HOME_ANNOTATION` on Claim + Sandbox concurrently with UID+RV preconditions.
 //! - `delete_aborted_claim_and_confirm_absent`: issues `Foreground` DELETE with UID+RV
 //!   preconditions and returns `ConfirmedAbsent` ONLY once Claim (and optional assigned
-//!   Sandbox/PVC) are confirmed 404 (0 LISTs — Guardrail 3).
+//!   Sandbox/PVC) are confirmed absent by 404 responses, without any LIST calls.
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -22,8 +22,8 @@ use super::{
 };
 use crate::HomeVolumeAttachment;
 
-/// Fencing metadata propagated from `WP-0` (`PoolClaimLease` / `DeterministicKeyTree`)
-/// through `WP-2` (`tx_select_pool_and_guard_claim`) into Layer-3 K8s annotations.
+/// Copy the durable lease fence and deterministic claim key
+/// through `tx_select_pool_and_guard_claim` into Layer 3 Kubernetes annotations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct V2ClaimFence {
     pub op_id: String,
@@ -57,7 +57,7 @@ pub struct V2ClaimRequest {
     pub bind_timeout: Duration,
 }
 
-/// Complete detached home authority returned in a single pass for `WP-2` `Txn-2`
+/// Complete detached home authority returned in one pass for the adoption transaction
 /// (`tx_commit_adoption_and_detach`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetachedHomeAuthority {
@@ -69,8 +69,8 @@ pub struct DetachedHomeAuthority {
     pub sandbox_ready: bool,
 }
 
-/// Physical quiescence proof required by `WP-2` `PoolClaimCleanup` outbox worker
-/// BEFORE deleting `pool_claim_leases` and decrementing `active_claims - 1` (Guardrail 3).
+/// The `PoolClaimCleanup` outbox worker requires this proof of provider object absence
+/// before deleting the claim lease and decrementing `active_claims`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AbortedClaimAbsence {
     /// Confirmed 404 on `SandboxClaim` (and any known owned `Sandbox` / `PVC`).

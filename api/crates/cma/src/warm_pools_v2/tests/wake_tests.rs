@@ -1,4 +1,4 @@
-//! Table 8.1-1, 8.1-3 and 8.1-5 wake paths: no change signal may wait for a safety timer.
+//! Change signals wake pool work without waiting for a safety timer.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

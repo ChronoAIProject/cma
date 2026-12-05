@@ -1,8 +1,8 @@
 //! Layer-3 warm-pool v2 adapter boundary contract.
 //!
-//! Mirrors the `layer3_adapter::agent_sandbox` WP-1 v2 types and port methods
-//! 1:1 so WP-2 compiles standalone before WP-1 merges and bridges trivially to
-//! the concrete Kubernetes `AgentSandboxPools` implementation on integration.
+//! The store and workers use this port for claim and cleanup operations.
+//! The bridge maps its request and response types to
+//! the Kubernetes operations implemented by `AgentSandboxPools`.
 
 use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode};
 use layer3_adapter::{HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest};
@@ -67,7 +67,7 @@ pub(crate) struct CachedPoolView {
     pub observed_at_ms: i64,
 }
 
-/// Layer-3 hot-path and cleanup port used by WP-2 (`provision_pool_v2`, `outbox`, `worker_v2`).
+/// Layer 3 operations for provisioning, prepared-buffer work, and outbox cleanup.
 #[async_trait::async_trait]
 pub(crate) trait NativePoolControlV2Port: Send + Sync {
     /// Zero-HTTP cache lookup for a ready pool matching `image` and optional `lane`.

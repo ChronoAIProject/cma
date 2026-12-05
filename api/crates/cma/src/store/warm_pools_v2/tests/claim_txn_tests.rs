@@ -1,4 +1,4 @@
-//! Live-MongoDB 8.0.13 tests for Txn-1 claim guard, Txn-2 adoption, B2 fence, I2, and adopt/cleanup races.
+//! Live-MongoDB tests for claim guards, adoption, allocation fences, and cleanup races.
 
 use std::sync::Arc;
 

@@ -492,7 +492,7 @@ async fn a_draining_pool_scales_to_zero_only_after_its_claims_settle() {
 
 #[tokio::test]
 async fn creation_and_non_zero_resizes_are_never_held_by_in_flight_claims() {
-    // A cold pool is created while the claims that asked for it wait (8.1-3).
+    // The claims wait while their cold pool is created.
     for status in [WarmPoolStatus::Preparing, WarmPoolStatus::Active] {
         let harness = Harness::new();
         let mut record = target(
@@ -516,7 +516,7 @@ async fn creation_and_non_zero_resizes_are_never_held_by_in_flight_claims() {
         assert_eq!(control.reconciles, 1, "{status}");
     }
 
-    // §6.1 names only replicas = 0; a resize down to 1 is applied at once.
+    // A nonzero resize to one replica takes effect immediately.
     let harness = Harness::new();
     let mut record = target(
         WarmPoolLane::Agent,
@@ -536,7 +536,7 @@ async fn creation_and_non_zero_resizes_are_never_held_by_in_flight_claims() {
     assert_eq!(harness.control.state().pools[&pool_id].desired, 1);
 }
 
-/// Item 17 (8.3-4): retirement commits and removes the provider objects while
+/// Retirement commits and removes the provider objects while
 /// a leased resize waits before its provider call. The resumed attempt reads
 /// the tombstone first: Superseded, no provider call and no durable write,
 /// although its request is otherwise valid and the objects are absent.

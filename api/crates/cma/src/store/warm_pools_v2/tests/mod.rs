@@ -107,7 +107,7 @@ pub(super) fn synthetic_op_ctx(
     )
     .unwrap();
     lease.deadline_at_ms = deadline_at_ms;
-    // The B2 fence requires a live lease. A heartbeat would renew it in production.
+    // Allocation requires a live operation lease. A heartbeat renews it in production.
     lease.lease_until_ms = deadline_at_ms;
     OperationContext {
         sandbox_id: SandboxId(sandbox_id.to_owned()),
@@ -124,7 +124,7 @@ pub(super) fn synthetic_op_ctx(
     }
 }
 
-/// Insert the executing cold Create row after its plain K1 allocation dispatch.
+/// Insert the executing cold Create row with its plain allocation dispatch marker.
 pub(super) async fn insert_provisioning_sandbox(
     db: &Database,
     ctx: &OperationContext,
@@ -137,7 +137,7 @@ pub(super) async fn insert_provisioning_sandbox(
         .unwrap();
 }
 
-/// The fields K1's B2 allocation fence reads, with an optional dispatch marker.
+/// Fields checked by the cold Create allocation fence, including any dispatch marker.
 pub(super) fn provisioning_row(
     ctx: &OperationContext,
     owner: &str,

@@ -1,6 +1,6 @@
 //! Fault-injectable in-memory double for `NativePoolControlV2` (`WarmPoolAdapter`).
 //!
-//! Compiled unconditionally so `WP-2` and `WP-3` test suites in `cma` and `layer1-public` can
+//! This double lets downstream tests in `cma` and `layer1-public`
 //! exercise delayed convergence, `404`/`409`/`412` retries, partial apply, ABA fence rejection,
 //! Watch disconnects, and 0-LIST invariants without a live cluster.
 use std::collections::{BTreeMap, VecDeque};
@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{AdapterError, HomeVolumeAttachment, HomeVolumeReceipt};
 
-/// Faults injectable into `MockNativePoolControlV2` for Tables 8.1–8.3 chaos/contract tests.
+/// Provider faults that the in-memory pool adapter can simulate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MockWarmPoolFault {
     DelayedConvergence { ready_replicas: u32, observed: bool },
@@ -84,7 +84,7 @@ pub struct MockNativePoolControlV2 {
     changed: Arc<Notify>,
 }
 
-/// Ergonomic alias aligned with `WP-1` brief terminology.
+/// Short name for the in-memory pool adapter.
 pub type MockWarmPoolAdapter = MockNativePoolControlV2;
 
 impl MockNativePoolControlV2 {

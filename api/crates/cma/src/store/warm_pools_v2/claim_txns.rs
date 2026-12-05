@@ -37,7 +37,7 @@ impl MongoWarmPoolV2Store {
         &self,
         input: &Op1BClaimGuardInput,
     ) -> Result<ClaimGuardReceipt, WarmPoolV2StoreError> {
-        // K1's B2 allocation fence, built before touching Mongo, also validates the shape.
+        // Build the allocation fence before reaching MongoDB so invalid shapes fail early.
         let fence = cold_claim_fence(&input.ctx)?;
         if input.pool_id.is_empty() || input.owner_id.as_str().is_empty() {
             return Err(WarmPoolV2StoreError::Invalid("op1b_claim_guard_input"));
@@ -348,7 +348,7 @@ impl MongoWarmPoolV2Store {
         let authority_doc = mongodb::bson::serialize_to_document(authority)
             .map_err(|_| WarmPoolV2StoreError::Invalid("detached_home_authority"))?;
         let authority_ref = &authority_doc;
-        // After K1 fences rollback, adoption refuses and PoolClaimCleanup keeps the claim.
+        // Adoption fails once rollback fences the Create. The cleanup guard retains custody.
         let fence = cold_claim_fence(sandbox_ctx)?;
         let fence_ref = &fence;
 

@@ -7,7 +7,7 @@ use metrics_exporter_prometheus::{Matcher, PrometheusBuilder};
 
 use super::ports::{PoolObservation, PoolTargetRecord};
 
-/// Latency of one WP-2 storage transaction, labelled by `txn` (the Txn P99 redlines).
+/// Storage transaction latency, measured separately for each `txn` label.
 pub(crate) const TXN_SECONDS: &str = "cma_warm_pool_txn_seconds";
 /// Bounds that resolve the 5 ms Txn P99 redline; the shared request buckets start at 5 ms.
 pub(crate) const TXN_BUCKETS: [f64; 13] = [

@@ -1,5 +1,5 @@
 //! Contract tests for deployment-scoped static `NetworkPolicy` decoupling and
-//! post-`retired` `Op 7 Revive` survival (Table 8.1 PoolOp 5).
+//! for reviving a Sandbox after its pool retires.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,7 +51,7 @@ fn static_netpol_digests_and_names_are_deterministic_and_dns_safe() {
     assert!(static_network_policy_name("not-a-digest").is_err());
 }
 
-/// SA-09 on `87d526a2cbc4`: the guarded NetworkPolicy POST goes through the
+/// The guarded NetworkPolicy POST goes through the
 /// normal retry-enabled client exactly once. Its first answer is a 504 that
 /// client retries for other requests, with a definitive 201 waiting for any
 /// resend: one POST, nothing created, and the create stays unanswered in the

@@ -37,7 +37,7 @@ use tokio::{
 
 /// Most arms one process holds at once.
 pub const MAX_ARMS: usize = crate::MAX_ARMS;
-/// PE decision D3: the longest explicit hold after an operation arrives.
+/// Maximum explicit hold after an operation reaches the failpoint.
 pub const MAX_HOLD: Duration = Duration::from_secs(180);
 /// The hold after arrival when the client names none.
 pub const DEFAULT_HOLD: Duration = Duration::from_secs(30);

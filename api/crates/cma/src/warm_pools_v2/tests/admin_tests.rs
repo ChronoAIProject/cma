@@ -193,7 +193,7 @@ async fn the_list_projects_every_lifecycle_onto_the_released_admin_vocabulary() 
             "unavailable",
             None,
         ),
-        // §6.1: a zero target reads `disabled` before the provider drains.
+        // A zero target displays `disabled` before provider capacity drains.
         (
             7,
             WarmPoolStatus::Active,

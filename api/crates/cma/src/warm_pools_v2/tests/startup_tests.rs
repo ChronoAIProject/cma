@@ -1,4 +1,4 @@
-//! Table 8.2 #3: readiness never waits for pool capacity, a stalled watch or storage.
+//! Readiness proceeds during pool-capacity waits, a stalled watch, or slow storage.
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -1,6 +1,6 @@
 //! Outbox execution for `CompensationDebtKind::PoolClaimCleanup`.
 //!
-//! Enforces Guardrail 3:
+//! Cleanup and lease accounting follow this order.
 //! 1. Delete the aborted claim (and any bound unowned pod/sandbox) and prove
 //!    `AbortedClaimAbsence::ConfirmedAbsent { evidence_id }` BEFORE touching Mongo.
 //! 2. If `StillTerminating`, return retryable WITHOUT decrementing `active_claims`.
@@ -103,7 +103,7 @@ impl PoolClaimCleanupEffects {
             .await
         {
             Ok(AbortedClaimAbsence::ConfirmedAbsent { evidence_id }) => evidence_id,
-            // Guardrail 3: never decrement active_claims while termination is in progress.
+            // Keep the claim counted until termination completes.
             Ok(AbortedClaimAbsence::StillTerminating) => {
                 return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);
             }

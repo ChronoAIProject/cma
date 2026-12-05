@@ -1,4 +1,4 @@
-//! Unit and live-MongoDB 8.0.13 tests for `PoolClaimCleanup` outbox execution, Guardrail 3, and D5 isolation.
+//! Unit and live-MongoDB tests for claim cleanup, lease settlement, and owner isolation.
 
 use std::{
     sync::{Arc, Mutex},
@@ -406,7 +406,7 @@ async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_syste
         CommitOutcome::Committed
     ));
 
-    // User's D5 settlement gate MUST stay closed (unblocked) by system rows.
+    // Unsettled system claims do not block settlement for this user.
     let mut check_tx = db.client().start_session().await.unwrap();
     start_transaction(&mut check_tx).await.unwrap();
     assert!(debts
@@ -419,7 +419,7 @@ async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_syste
         CommitOutcome::Committed
     ));
 
-    // Insert an unsettled user PoolClaimCleanup guard -> user's D5 settlement MUST wait!
+    // The user's own unsettled claim now blocks settlement.
     let mut user_tx = db.client().start_session().await.unwrap();
     start_transaction(&mut user_tx).await.unwrap();
     let (user_debt_key, _) = debts
@@ -455,7 +455,7 @@ async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_syste
         CommitOutcome::Committed
     ));
 
-    // Once adopted/settled, user's D5 settlement gate closes again!
+    // Adoption settles the user's claim guard so settlement can proceed.
     let mut settle_tx = db.client().start_session().await.unwrap();
     start_transaction(&mut settle_tx).await.unwrap();
     debts

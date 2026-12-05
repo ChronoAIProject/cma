@@ -1,4 +1,4 @@
-//! Item 17: provider dispatch is ordered with retirement by the permit on the
+//! The provider dispatch permit orders mutation and retirement on the
 //! target row. Member A is the attempt; member B retires the pool. Whichever
 //! edge commits first, no provider mutation of A's follows a Retired target,
 //! and only A's own definitive completion clears A's permit.
@@ -195,7 +195,7 @@ async fn removal_waits_for_an_admitted_reconcile_until_it_settles() {
     assert_stays_retired(&harness, &pool_id, NOW + 800_000).await;
 }
 
-/// dev-89's interleaving: a renewed lease keeps its fence, so the pool can
+/// A renewed lease keeps its fence, so the pool can
 /// carry that fence before the permit is issued. A's first attempt fails at
 /// the provider and keeps its lease, while the pool already carries the fence
 /// (an earlier write at that fence applied). A renews at the same fence, is

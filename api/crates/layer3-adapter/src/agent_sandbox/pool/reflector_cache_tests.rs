@@ -1,4 +1,4 @@
-//! Contract and resilience tests for 0-LIST `PoolReflectorCache` (Table 8.2 #2 & Guardrail 4).
+//! Tests for list-free pool reflection and retirement after provider objects are gone.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -338,7 +338,7 @@ async fn deliver(
     .expect("the reflector publishes the Watch event");
 }
 
-/// Table 8.1-5 and 8.2-2: a Foreground retirement woken by every Watch delta costs exactly
+/// A foreground retirement woken by each Watch delta issues exactly
 /// one GET before each of its two DELETEs, and no LIST.
 #[tokio::test]
 async fn v2_retirement_uses_the_watch_cache_and_issues_two_gets() {

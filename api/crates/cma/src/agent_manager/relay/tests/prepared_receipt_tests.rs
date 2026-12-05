@@ -1,4 +1,4 @@
-//! Item 9: a lane owner acknowledges a prepared receipt only once its hand-off
+//! A lane owner acknowledges a prepared receipt only after its handoff
 //! holds it, and until then the sender keeps the exact receipt. Neither HTTP
 //! 404, a full window of attempts nor a full owner turns it into a bucket Poke.
 use std::sync::{

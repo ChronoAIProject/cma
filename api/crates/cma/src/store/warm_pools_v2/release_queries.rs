@@ -72,7 +72,7 @@ impl MongoWarmPoolV2Store {
     }
 
     /// Abort a staged candidate (for either 900s expiry or superseding release),
-    /// guarded by `expected_release_seq` (WP-3 `PoolStore::abort_lane_candidate`).
+    /// with `expected_release_seq` guarding against a concurrent release.
     pub(super) async fn tx_abort_lane_candidate_impl(
         &self,
         lane: WarmPoolLane,
@@ -213,7 +213,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
-    /// Update an active lane default pool's `target_replicas` in place (WP-3).
+    /// Update an active lane default pool's `target_replicas` in place.
     pub(super) async fn tx_retarget_lane_default_impl(
         &self,
         lane: WarmPoolLane,

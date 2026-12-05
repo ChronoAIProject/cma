@@ -1,4 +1,4 @@
-//! Physical-quiescence cleanup for aborted Warm Pool v2 claims (Guardrail 3, 0 LISTs).
+//! Confirms provider objects are gone after an aborted warm-pool claim without LIST calls.
 use kube::api::{DeleteParams, DynamicObject, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
 
@@ -29,7 +29,7 @@ impl AgentSandboxPools {
         Ok(())
     }
 
-    /// Physical quiescence proof for aborted/failed Warm Pool v2 claims (0 LISTs — Guardrail 3).
+    /// Confirms provider objects are gone after a failed or aborted claim without LIST calls.
     ///
     /// Issues `Foreground` DELETE with UID+RV preconditions and returns `ConfirmedAbsent` ONLY
     /// once `SandboxClaim` (and any supplied `last_known_sandbox_name` member/PVC) are 404.

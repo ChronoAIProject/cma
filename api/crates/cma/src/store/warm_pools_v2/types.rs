@@ -91,7 +91,7 @@ pub(crate) struct ClaimGuardReceipt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StageLaneCandidateInput {
     pub lane: WarmPoolLane,
-    /// Optional optimistic CAS on current `lane_releases.release_seq` (WP-3).
+    /// Expected `lane_releases.release_seq` for the optional compare-and-swap.
     pub expected_release_seq: Option<u64>,
     pub pool_id: String,
     pub target_image: String,

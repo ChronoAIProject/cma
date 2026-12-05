@@ -165,8 +165,8 @@ impl MongoWarmPoolV2Store {
     }
 }
 
-/// Durable Warm Pool v2 store contract consumed by WP-2 (`provision_pool_v2`, `worker_v2`)
-/// and WP-3 (reconcilers, admin API, runtime pointer adapter).
+/// Durable Warm Pool v2 storage for provisioning, prepared-buffer workers,
+/// reconciliation, operator administration, and runtime release.
 #[async_trait::async_trait]
 pub(crate) trait WarmPoolV2Store: Send + Sync {
     async fn bootstrap_seed_lane_releases(

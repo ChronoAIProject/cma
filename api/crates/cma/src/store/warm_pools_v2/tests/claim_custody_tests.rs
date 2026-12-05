@@ -1,6 +1,6 @@
-//! Live-MongoDB 8.0.13 contracts for Op 1B claim custody under K1's numbered cold Create.
+//! Live-MongoDB tests for claim custody during a numbered cold Create.
 //!
-//! K1's journaled rollback keeps the operation fence and leaves the executing
+//! Journaled rollback keeps the operation fence and leaves the executing
 //! phase. A v2 claim admitted before that stays with `PoolClaimCleanup` until
 //! cleanup settles it, and an adopted claim is never admitted a second time.
 
@@ -107,7 +107,7 @@ async fn insert_create(db: &Database, ctx: &OperationContext, marker: Option<Doc
         .unwrap();
 }
 
-/// K1 marks rollback on the same operation fence by leaving the executing phase.
+/// Mark rollback by leaving the executing phase under the same operation fence.
 async fn set_phase(db: &Database, ctx: &OperationContext, phase: OpExecPhase) {
     let updated = db
         .collection::<Document>("sandboxes")
@@ -221,7 +221,7 @@ async fn claim_guard_requires_this_creates_plain_or_journaled_k1_dispatch_marker
     let (db, store) = open_migrated_test_db("wp2_k1_marker").await;
     seed_pool(&db).await;
 
-    // K1 has not recorded this Create's allocation dispatch.
+    // The Create has yet to record its allocation dispatch.
     let unmarked = create_ctx("sbx-k1-unmarked");
     insert_create(&db, &unmarked, None).await;
     // Another operation's dispatch does not qualify this one.
@@ -251,7 +251,7 @@ async fn claim_guard_requires_this_creates_plain_or_journaled_k1_dispatch_marker
         0
     );
 
-    // K1 writes either the plain or the journaled marker before any provider POST.
+    // The Create records a plain or journaled dispatch marker before posting to the provider.
     let plain = create_ctx("sbx-k1-plain");
     insert_create(&db, &plain, Some(cold_allocation_dispatch(&plain).unwrap())).await;
     let journaled = create_ctx("sbx-k1-journaled");
@@ -288,7 +288,7 @@ async fn k1_rollback_before_adoption_leaves_the_claim_to_pool_claim_cleanup() {
         .unwrap();
     assert!(!receipt.replayed);
 
-    // The claim POST is in flight when K1's journaled rollback fences the Create.
+    // Rollback fences the Create while the provider claim POST is in flight.
     set_phase(&db, &ctx, OpExecPhase::FencingRollback).await;
     let adoption = adopt(&store, &ctx, &receipt).await;
     assert!(
@@ -429,7 +429,7 @@ async fn k1_rollback_after_adoption_keeps_settled_custody_without_readmitting_th
         POOL_CLAIM_ADOPTED_EVIDENCE
     );
 
-    // K1's journaled rollback fences the Create. The abort path cannot reopen
+    // Journaled rollback fences the Create. The abort path cannot reopen
     // the settled guard, and the origin admits and adopts nothing new.
     set_phase(&db, &ctx, OpExecPhase::FencingRollback).await;
     let activated = store

@@ -426,7 +426,7 @@ impl PoolTargetReconciler {
     }
 }
 
-/// §6.1: `replicas = 0` reaches the provider only after every in-flight claim settled,
+/// The reconciler sends `replicas = 0` only after every in-flight claim settles,
 /// so a member committed by Txn-1 but not yet adopted is never scaled away. Creating a
 /// pool that has no provider replicas yet is never held back.
 pub(crate) fn scale_to_zero_waits_for_claims(

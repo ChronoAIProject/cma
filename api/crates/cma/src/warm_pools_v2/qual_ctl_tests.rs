@@ -1,4 +1,4 @@
-//! G4b: the qualification control protocol the Gate 2 suite's `WPV2_QUAL_CTL` drives.
+//! Tests for the qualification control protocol exposed by `WPV2_QUAL_CTL`.
 use std::{
     future::Future,
     pin::{pin, Pin},
@@ -66,7 +66,7 @@ async fn arms_hold_replay_and_release_through_the_suite_protocol() {
         assert_eq!(control.handle(line).await["error"], reason, "{line}");
     }
 
-    // PE decision D3: a 150 s hold (8.1-5 cooldown plus headroom) is accepted.
+    // A 150 s hold leaves time for the 120 s cooldown and subsequent checks.
     assert_eq!(
         control
             .handle("arm wp.claim.after_txn1 idem --hold-ms 150000 --arm-id fp1")
@@ -379,7 +379,7 @@ fn released_holder(hold_id: u64) -> WarmPoolArrival {
     }
 }
 
-/// verdict.md:15 — `record-reconcile-stale` consumes exactly the release it
+/// `record-reconcile-stale` consumes exactly the release it
 /// read, and only while it is unexpired: a probe that read a release later
 /// replaced, or one that expired, never takes a successor kept under the
 /// same arm id, which stays available for its own one invocation.

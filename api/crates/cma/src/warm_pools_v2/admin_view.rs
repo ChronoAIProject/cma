@@ -28,7 +28,7 @@ pub(crate) fn project(
     let status = match target.status {
         WarmPoolStatus::Retired => "disabled",
         _ if failure.is_some() => "unavailable",
-        // §6.1: an operator Disable shows `disabled` at once; the provider converges
+        // Disabling a pool shows `disabled` immediately. The provider converges
         // afterwards, and scales to zero only once in-flight claims settle.
         WarmPoolStatus::Preparing | WarmPoolStatus::Active if target.target_replicas == 0 => {
             "disabled"

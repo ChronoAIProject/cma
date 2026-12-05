@@ -1,4 +1,4 @@
-//! Table 8.2 #1 and #2: disjoint shard ownership, takeover and a quiet steady state.
+//! Tests for disjoint shard ownership, takeover, and a quiet steady state.
 use std::sync::Arc;
 use std::time::Duration;
 

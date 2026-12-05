@@ -1,5 +1,5 @@
-//! Thin integration bridges connecting Warm Pool v2 controllers (`WP-3`) to
-//! Layer-3 `NativePoolControlV2` (`WP-1`), `AgentSandboxPools` planning, and
+//! Connects Warm Pool v2 controllers to the
+//! Layer 3 pool port, `AgentSandboxPools` planning, and
 //! post-commit shard wakeups (`WakeAfterCommit`).
 
 use std::sync::Arc;
@@ -21,8 +21,8 @@ use super::ports::{
 };
 use crate::agent_manager::relay::WakeAfterCommit;
 
-/// Bridges `WP-1`'s `layer3_adapter::agent_sandbox::NativePoolControlV2` into
-/// `WP-3`'s `PoolControl`.
+/// Adapts `layer3_adapter::agent_sandbox::NativePoolControlV2` to
+/// the controller's `PoolControl` port.
 pub(crate) struct Layer3PoolControlBridge {
     inner: Arc<dyn NativePoolControlV2>,
 }

@@ -4,7 +4,7 @@ use crate::sandbox::lifecycle::OpExecPhase;
 const VALID_PROFILE_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const VALID_CLAIM_KEY: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 
-// Exhaustive 5x5 matrix tests matching Design Spec Chapter 2.
+// Exercise every transition in the five-state admission matrix.
 mod matrix {
     use super::*;
     use WarmPoolAdmissionDecision::*;

@@ -526,7 +526,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
     }
 }
 
-/// dev-74 8.1-3 (c): Creates that select an already visible cold pool from
+/// Creates that select an already visible cold pool from
 /// the cache each emit their own `wpv2.cold_definition_ready`, with the
 /// pool's config digest and their observation clock, as a Create that waited
 /// for the pool does. A warm hit emits none.

@@ -1,6 +1,6 @@
 //! Contract & chaos tests for Warm Pool v2 `claim_and_adopt_once`, `retire_pool_v2`,
 //! `reconcile_pool_target_v2` ABA fence defense, physical-quiescence cleanup, and
-//! `MockNativePoolControlV2` fault injection (Tables 8.1–8.3).
+//! fault injection through `MockNativePoolControlV2`.
 use std::time::Duration;
 
 use serde_json::json;
@@ -385,7 +385,7 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
             .unwrap(),
         AbortedClaimAbsence::StillTerminating
     );
-    // Owned PVC still exists after Claim + Sandbox are 404 -> StillTerminating (Guardrail 3)!
+    // If the owned PVC still exists after the claim and Sandbox return 404, cleanup is still pending.
     assert_eq!(
         fixture
             .client

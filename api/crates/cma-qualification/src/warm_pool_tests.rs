@@ -103,7 +103,7 @@ async fn the_default_or_explicit_hold_ends_the_wait_and_a_dropped_arm_resumes_at
     assert_eq!(work.await.unwrap(), Some(default.id()));
     assert_eq!(Instant::now(), started + DEFAULT_HOLD);
 
-    // PE decision D3: an explicit hold of up to 180 s outlasts the default.
+    // An explicit hold of up to 180 s can outlast the default.
     let started = Instant::now();
     let long = registry.arm(FP5, "pool-b", WINDOW, Some(MAX_HOLD)).unwrap();
     assert_eq!(long.retire_at(), started + WINDOW + MAX_HOLD);

@@ -1,4 +1,4 @@
-//! Item 17: the durable authority a leased reconcile must still hold at its
+//! Tests for the durable authority a leased reconcile must still hold at its
 //! first provider mutation, creation of an absent pool included.
 use layer2_core::warm_pool::{PoolOpKind, PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolStatus};
 

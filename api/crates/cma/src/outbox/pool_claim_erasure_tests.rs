@@ -113,7 +113,7 @@ async fn assert_system_identical(db: &Database, leases: &[Document], debts: &[Do
     assert_eq!(majority_rows(db, OUTBOX_DEBTS, system()).await, debts);
 }
 
-/// The user's executing cold Create, as K1 records it before Txn-1.
+/// The user's cold Create record before it claims a pool slot.
 fn user_create(now: i64) -> OperationContext {
     let mut lease = ActiveOpLease::successor(
         None,
@@ -124,7 +124,7 @@ fn user_create(now: i64) -> OperationContext {
     )
     .unwrap();
     lease.deadline_at_ms = now + 60_000;
-    // The B2 fence requires a live lease. A heartbeat would renew it in production.
+    // Allocation requires a live operation lease. A heartbeat renews it in production.
     lease.lease_until_ms = now + 60_000;
     OperationContext {
         sandbox_id: SandboxId(USER_SANDBOX.to_owned()),
@@ -141,7 +141,7 @@ fn user_create(now: i64) -> OperationContext {
     }
 }
 
-/// The Create row fields K1's B2 allocation fence reads, with the plain dispatch marker.
+/// The Create fields checked by the allocation fence, including the plain dispatch marker.
 fn create_fence_row(ctx: &OperationContext) -> Document {
     let generation = i64::try_from(ctx.runtime_generation).unwrap();
     doc! {

@@ -109,7 +109,7 @@ impl AgentSandboxPools {
                     binding.await?;
                 }
                 if let Some(post) = post {
-                    // K1: one numbered Create POST per journal record, never resent.
+                    // Send the numbered Create POST only once per journal record.
                     allocation_dispatch::create(
                         &self.claims,
                         &desired,

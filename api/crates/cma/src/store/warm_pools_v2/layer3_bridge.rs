@@ -1,5 +1,5 @@
-//! Thin integration bridge from Layer-3 `NativePoolControlV2` (`WP-1`) to
-//! `WP-2`'s `NativePoolControlV2Port`.
+//! Adapts the Layer 3 `NativePoolControlV2` to the store's
+//! `NativePoolControlV2Port`.
 //!
 //! Normalizes `DeterministicKeyTree::pool_claim_name` (48-hex) to the full
 //! Kubernetes `cma-claim-<48-hex>` DNS label, forwards `expected_claim_key`
@@ -41,8 +41,8 @@ pub(crate) fn normalize_k8s_claim_name(raw: &str) -> String {
     }
 }
 
-/// Bridges `WP-1`'s `layer3_adapter::agent_sandbox::NativePoolControlV2` into
-/// `WP-2`'s `NativePoolControlV2Port`.
+/// Implements the store's pool port using
+/// `layer3_adapter::agent_sandbox::NativePoolControlV2`.
 pub(crate) struct Layer3WarmPoolBridge {
     inner: Arc<dyn NativePoolControlV2>,
     bind_timeout: Duration,
