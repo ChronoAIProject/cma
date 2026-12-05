@@ -41,6 +41,8 @@ test('LOCAL account Usage restores the retained Artifact title', async ({ page, 
       await page.keyboard.insertText(' Unsaved edit.');
       await expect(content).toContainText('Unsaved edit.');
     }
+    // The canvas mounts before the lazy editor makes it scrollable.
+    await expect(content).toContainText('Synthetic document paragraph 40.');
     const scrollOffset = await canvas.evaluate((element) => {
       element.scrollTop = 360;
       return element.scrollTop;
