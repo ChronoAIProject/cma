@@ -171,8 +171,9 @@ impl PoolClaimLease {
 
 /// One admitted provider reconcile of a pool operation, recorded on its
 /// target before the first provider mutation. While a target records a
-/// permit it does not begin removal; the permit is cleared only once the
-/// reconcile can no longer change provider state.
+/// permit it admits no other reconcile and does not begin removal; only the
+/// admitted attempt clears it, by its id, once that reconcile has completed
+/// definitively.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolMutationPermit {
     /// Unique to one reconcile attempt.

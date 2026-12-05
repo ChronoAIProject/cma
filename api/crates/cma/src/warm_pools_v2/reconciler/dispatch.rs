@@ -9,21 +9,20 @@
 //! is admitted and the attempt reaches no provider, and while a permit is
 //! recorded removal cannot commit. A refused admission writes nothing.
 //!
-//! A permit is cleared only once its reconcile can no longer change provider
-//! state, never because a lease ended:
+//! Only the admitted attempt clears its permit, by its exact id, and only on
+//! definitive completion: its reconcile returned and the provider answered
+//! every create it sent, NetworkPolicy, template or pool, by applying it or
+//! refusing it outright. Native pool writes are sent once, never resent, and a
+//! pool patch names the pool's UID and resource version, so it cannot recreate
+//! a removed pool. Nothing else clears a permit: not a lease's end, not a pool
+//! that carries the permit's fence (a renewed lease keeps its fence, so the
+//! pool may have carried it before the permit), and not an object of the same
+//! name (a read cannot show which write created it).
 //!
-//! - its attempt returned and the provider answered every template or pool
-//!   create the attempt sent: it applied the create, refused it outright, or a
-//!   later read found the object. Native pool writes are sent once, never
-//!   resent, and a pool patch names the pool's UID and resource version, so it
-//!   cannot recreate a removed pool;
-//! - or a later pass finds the pool carrying the permit's fence, so the
-//!   reconcile's last mutation applied, while no other member holds the
-//!   permit's lease. This member's own earlier pass has always ended.
-//!
-//! An attempt that is cancelled, loses its member or returns before a create
-//! is answered keeps its permit, and the pool does not begin removal until the
-//! provider shows that reconcile applied. A kept permit is reported each pass.
+//! An attempt that is cancelled, loses its member, returns before a create is
+//! answered or fails to clear its permit keeps it. The pool then admits no
+//! other reconcile and does not begin removal; every pass that meets the
+//! permit reports `waiting_mutation` with the permit's identity.
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use layer2_core::warm_pool::{PermitAdmission, PoolMutationPermit, PoolOpLease};
@@ -122,9 +121,8 @@ impl PoolTargetReconciler {
                 return Ok(Converge::Superseded);
             };
             let current = refused.record.as_ref();
-            self.resolve_pending(pool_id, current, &pending, member, clock.now())
-                .await?;
-            return Ok(Converge::Busy);
+            self.report_pending(pool_id, current, &pending, clock.now());
+            return Ok(Converge::WaitingForMutation);
         }
         permit_event("admitted", pool_id, &permit, None, None, None);
         // The admission write may itself have used the lease: dispatch only
@@ -184,14 +182,27 @@ impl PoolTargetReconciler {
         permit: &PoolMutationPermit,
         trace: &PoolReconcileTrace,
     ) -> &'static str {
-        if let Some(create) = trace.create_unanswered {
-            permit_event("kept", pool_id, permit, None, Some(create.as_str()), None);
+        if !trace.creates_unanswered.is_empty() {
+            let unanswered: Vec<&str> = trace
+                .creates_unanswered
+                .iter()
+                .map(|create| create.as_str())
+                .collect();
+            let unanswered = unanswered.join(",");
+            permit_event(
+                "kept",
+                pool_id,
+                permit,
+                None,
+                Some(unanswered.as_str()),
+                None,
+            );
             return "kept_create_unanswered";
         }
         match self.store.settle_mutation(pool_id, &permit.permit_id).await {
             Ok(true) => "settled",
-            // Another pass already found this reconcile applied and cleared it.
-            Ok(false) => "settled_elsewhere",
+            // Only this attempt clears its permit, so the row held none.
+            Ok(false) => "settle_found_none",
             Err(error) => {
                 let reason = error.to_string();
                 permit_event("kept", pool_id, permit, None, Some(reason.as_str()), None);
@@ -200,64 +211,50 @@ impl PoolTargetReconciler {
         }
     }
 
-    /// Whether `record`'s removal must wait for a recorded permit. A permit
-    /// whose reconcile the provider shows applied is cleared first.
+    /// Whether `record`'s removal must wait for a recorded permit. It waits
+    /// for as long as the permit is recorded, and reports it on every pass.
     pub(super) async fn removal_waits(
         &self,
         record: &PoolTargetRecord,
-        member: &str,
         now_ms: i64,
     ) -> Result<bool, WarmPoolV2Error> {
         let pool_id = record.target.pool_id.as_str();
         let Some(pending) = self.store.mutation_permit(pool_id).await? else {
             return Ok(false);
         };
-        let resolved = self
-            .resolve_pending(pool_id, Some(record), &pending, member, now_ms)
-            .await?;
-        Ok(!resolved)
+        self.report_pending(pool_id, Some(record), &pending, now_ms);
+        Ok(true)
     }
 
-    /// Clear `pending` once the provider shows its reconcile applied and no
-    /// other member still holds its lease; otherwise report it as pending.
-    /// An unread target counts as still held.
-    async fn resolve_pending(
+    /// Report a permit another attempt still holds. `holder_live` says
+    /// whether the target still names the permit's unexpired lease (`None`
+    /// when unread); the provider's fence is context, never a release.
+    fn report_pending(
         &self,
         pool_id: &str,
         record: Option<&PoolTargetRecord>,
         pending: &PoolMutationPermit,
-        member: &str,
         now_ms: i64,
-    ) -> Result<bool, WarmPoolV2Error> {
-        let holder_live = pending.owner_member != member
-            && record.is_none_or(|record| {
-                record.target.op_lease.as_ref().is_some_and(|lease| {
-                    lease.op_id == pending.op_id
-                        && lease.op_fence == pending.op_fence
-                        && lease.lease_until_ms > now_ms
-                })
-            });
-        let observed = self.control.observe(pool_id);
-        let provider_fence = observed.and_then(|observed| observed.op_fence);
-        let applied = observed.is_some_and(|observed| {
-            !observed.deleting && provider_fence.is_some_and(|fence| fence >= pending.op_fence)
+    ) {
+        let holder_live = record.map(|record| {
+            record.target.op_lease.as_ref().is_some_and(|lease| {
+                lease.op_id == pending.op_id
+                    && lease.op_fence == pending.op_fence
+                    && lease.lease_until_ms > now_ms
+            })
         });
-        let resolved = !holder_live
-            && applied
-            && self
-                .store
-                .settle_mutation(pool_id, &pending.permit_id)
-                .await?;
-        let event = if resolved { "resolved" } else { "pending" };
+        let provider_fence = self
+            .control
+            .observe(pool_id)
+            .and_then(|observed| observed.op_fence);
         permit_event(
-            event,
+            "pending",
             pool_id,
             pending,
-            Some(holder_live),
+            holder_live,
             None,
             provider_fence,
         );
-        Ok(resolved)
     }
 }
 

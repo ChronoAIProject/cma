@@ -61,7 +61,7 @@ async fn ensure_static_network_policy_is_idempotent_has_no_owner_refs_and_reject
     // First ensure creates the NetworkPolicy with empty ownerReferences.
     let first = fixture
         .client
-        .ensure_static_network_policy(&p, &mut Vec::new())
+        .ensure_static_network_policy(&p, &mut PoolReconcileTrace::default())
         .await
         .unwrap();
     assert_eq!(first.name, expected_name);
@@ -84,7 +84,7 @@ async fn ensure_static_network_policy_is_idempotent_has_no_owner_refs_and_reject
     let before = fixture.state.lock().unwrap().calls.len();
     let second = fixture
         .client
-        .ensure_static_network_policy(&p, &mut Vec::new())
+        .ensure_static_network_policy(&p, &mut PoolReconcileTrace::default())
         .await
         .unwrap();
     assert_eq!(second, first);
@@ -103,7 +103,7 @@ async fn ensure_static_network_policy_is_idempotent_has_no_owner_refs_and_reject
     assert!(matches!(
         fixture
             .client
-            .ensure_static_network_policy(&p, &mut Vec::new())
+            .ensure_static_network_policy(&p, &mut PoolReconcileTrace::default())
             .await,
         Err(AdapterError::NativePoolConfigurationDrift)
     ));

@@ -221,7 +221,7 @@ impl FakeControl {
             trace.writes_attempted.push(ProviderWrite::PoolCreate);
             if state.create_unanswered {
                 // Sent, but its answer never arrives: nothing is created yet.
-                trace.create_unanswered = Some(ProviderWrite::PoolCreate);
+                trace.creates_unanswered.push(ProviderWrite::PoolCreate);
                 return Err(PoolControlError::Unavailable("create unanswered".into()));
             }
         }

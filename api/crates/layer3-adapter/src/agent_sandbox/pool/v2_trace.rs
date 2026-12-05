@@ -99,29 +99,36 @@ pub struct PoolReconcileTrace {
     pub writes_attempted: Vec<ProviderWrite>,
     /// `None` when the reconcile ended before deciding the pool write.
     pub pool: Option<PoolWriteDecision>,
-    /// A template or pool create sent without a definitive answer: no
-    /// response arrived, or the provider failed (5xx) and may still apply it.
-    /// A create the provider applied, refused outright (4xx) or that a read
-    /// then found is answered.
-    pub create_unanswered: Option<ProviderWrite>,
+    /// NetworkPolicy, template or pool creates sent without a definitive
+    /// answer: no response arrived, or the provider answered 408 or 5xx and
+    /// may still apply it. Only the provider applying a create or refusing it
+    /// outright (another 4xx) answers it; finding an object of the same name
+    /// does not show which write created it.
+    pub creates_unanswered: Vec<ProviderWrite>,
 }
 
 impl PoolReconcileTrace {
-    /// Record the template or pool `create` as attempted, before it is sent.
+    /// Record `create` as attempted and unanswered, before it is sent.
     pub(crate) fn create_sent(&mut self, create: ProviderWrite) {
         self.writes_attempted.push(create);
-        self.create_unanswered = Some(create);
+        self.creates_unanswered.push(create);
     }
 
-    /// Answer the unanswered create when `result` is definitive.
-    pub(crate) fn create_answered<T>(&mut self, result: &Result<T, kube::Error>) {
+    /// Answer the `create` just sent when its own `result` is definitive.
+    pub(crate) fn create_answered<T>(
+        &mut self,
+        create: ProviderWrite,
+        result: &Result<T, kube::Error>,
+    ) {
         let answered = match result {
             Ok(_) => true,
-            Err(kube::Error::Api(status)) => status.code < 500,
+            Err(kube::Error::Api(status)) => {
+                (400..500).contains(&status.code) && status.code != 408
+            }
             Err(_) => false,
         };
-        if answered {
-            self.create_unanswered = None;
+        if answered && self.creates_unanswered.last() == Some(&create) {
+            self.creates_unanswered.pop();
         }
     }
 

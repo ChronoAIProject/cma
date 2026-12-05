@@ -100,8 +100,9 @@ impl Control {
     /// was taken, expired or replaced by a later release of the same arm id;
     /// that later release stays kept for its own invocation.
     pub(super) fn consume_released(&self, holder: &Released) -> bool {
-        let now = Instant::now();
         let mut released = self.released.lock().expect(LOCK);
+        // Sampled under the lock, so a caller delayed across expiry is refused.
+        let now = Instant::now();
         let Some(index) = released.iter().position(|kept| {
             kept.arm_id == holder.arm_id && kept.seq == holder.seq && kept.expires_at > now
         }) else {

@@ -46,8 +46,8 @@ pub(crate) enum PoolStep {
     WaitingForClaims,
     /// Physical removal is still in progress at the provider.
     WaitingForProvider,
-    /// Removal waits until an admitted provider reconcile can no longer
-    /// change provider state.
+    /// Another attempt's mutation permit is recorded: no reconcile is
+    /// admitted and removal waits until that attempt clears it.
     WaitingForMutation,
     /// A fenced status edge lost to a newer writer.
     Lost,
@@ -86,6 +86,8 @@ impl PoolStep {
 enum Converge {
     Applied,
     Busy,
+    /// Another attempt's permit is still recorded on the target.
+    WaitingForMutation,
     Superseded,
     Failed(String),
 }
@@ -95,6 +97,7 @@ impl From<Converge> for PoolStep {
         match converge {
             Converge::Applied => Self::Converged,
             Converge::Busy => Self::Busy,
+            Converge::WaitingForMutation => Self::WaitingForMutation,
             Converge::Superseded => Self::Superseded,
             Converge::Failed(reason) => Self::Failed(reason),
         }
@@ -257,7 +260,7 @@ impl PoolTargetReconciler {
             return Ok(PoolStep::WaitingForClaims);
         }
         // The Removing edge itself refuses while a permit is recorded.
-        if self.removal_waits(record, member, now_ms).await? {
+        if self.removal_waits(record, now_ms).await? {
             return Ok(PoolStep::WaitingForMutation);
         }
         self.advance(

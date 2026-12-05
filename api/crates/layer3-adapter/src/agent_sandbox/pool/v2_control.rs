@@ -170,8 +170,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
             self.verify_seed(&req.spec.home).await?;
         }
         if let Some(policy) = &req.pod_policy.template_network_policy {
-            self.ensure_static_network_policy(policy, &mut trace.writes_attempted)
-                .await?;
+            self.ensure_static_network_policy(policy, trace).await?;
         }
 
         let desired_template = model::template_v2(&target_config, &req.spec)?;
@@ -192,7 +191,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     .templates
                     .create(&PostParams::default(), &desired_template)
                     .await;
-                trace.create_answered(&created);
+                trace.create_answered(ProviderWrite::TemplateCreate, &created);
                 match created {
                     Ok(created) => {
                         model::verify(&created, &desired_template)?;
@@ -206,7 +205,6 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     {
                         Some(existing) => {
                             model::verify(&existing, &desired_template)?;
-                            trace.create_unanswered = None;
                             existing
                         }
                         None => return Err(api_error(error)),
@@ -230,7 +228,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     .pools
                     .create(&PostParams::default(), &desired_pool)
                     .await;
-                trace.create_answered(&created);
+                trace.create_answered(ProviderWrite::PoolCreate, &created);
                 match created {
                     Ok(created) => {
                         model::verify(&created, &desired_pool)?;
@@ -241,7 +239,6 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     }
                     Err(error) => match self.pools.get_opt(&pool_name).await.map_err(api_error)? {
                         Some(existing) => {
-                            trace.create_unanswered = None;
                             self.verify_existing_pool_or_patch(
                                 &target_config,
                                 req,
