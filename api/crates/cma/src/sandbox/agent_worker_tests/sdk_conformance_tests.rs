@@ -315,6 +315,12 @@ async fn conversation_router_with_probe<S: FixtureStore>(
     let (services, context) = projection_components(harness, probe).await;
     v2_tests::compose(harness, services, context, worker_holder)
 }
+pub(super) async fn startup_projection_components<S: FixtureStore>(
+    harness: &Harness<S>,
+) -> (AgentProjectionServices, Arc<AgentContextService>) {
+    projection_components(harness, None).await
+}
+
 async fn projection_components<S: FixtureStore>(
     harness: &Harness<S>,
     probe: Option<Arc<runtime_tests::RuntimeProbe>>,

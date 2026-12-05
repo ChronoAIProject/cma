@@ -212,6 +212,14 @@ pub enum ResourceAccessStoreError {
 
 #[async_trait::async_trait]
 pub trait ResourceAccessStore: Send + Sync {
+    /// Verify the durable Create and command release that authorize one startup input.
+    async fn manual_startup_command_is_current(
+        &self,
+        _envelope: &crate::sandbox::agent_io::AgentCommandEnvelope,
+    ) -> Result<bool, ResourceAccessStoreError> {
+        Ok(false)
+    }
+
     /// Optional fresh authority for a previously selected personal Agent page.
     /// Capture all selected resources consistently, preserve request order and
     /// refuse missing targets. None retains the established per-row path; errors

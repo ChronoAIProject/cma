@@ -22,6 +22,10 @@ impl ResourceCommandExecution {
             return Ok(());
         }
         self.checked(command).await.map_err(readiness_error)?;
+        // Startup already ran under its Create and released this exact command.
+        if command.receipt.envelope.has_startup_command_authority() {
+            return Ok(());
+        }
         // Provider and policy IO can overlap another replica's claim. Recheck
         // the exact durable command before entering lifecycle work.
         let current = observe_command_preparation(

@@ -153,12 +153,17 @@ impl Agent {
     /// Match the numbered startup admitted for the most recent replacement Worktree.
     pub fn is_worktree_recovery_startup(&self, lease: &ActiveOpLease) -> bool {
         lease.op_kind == MajorOpKind::StartAgent
-            && self.work.worktree_recoveries.last().is_some_and(|attempt| {
-                self.worktree_id == attempt.successor_worktree_id
-                    && lease.originating_fence() > attempt.original_next_fence
-                    && lease.op_id
-                        == recovery_startup_id(self, &attempt.requested_by, &attempt.operation_id)
-            })
+            && self.matches_worktree_recovery_startup(&lease.op_id, lease.originating_fence())
+    }
+
+    /// Match the latest replacement after the startup lease has settled.
+    pub fn matches_worktree_recovery_startup(&self, operation: &str, fence: u64) -> bool {
+        self.work.worktree_recoveries.last().is_some_and(|attempt| {
+            self.worktree_id == attempt.successor_worktree_id
+                && fence > attempt.original_next_fence
+                && operation
+                    == recovery_startup_id(self, &attempt.requested_by, &attempt.operation_id)
+        })
     }
 
     pub fn validate_worktree_recoveries(&self) -> Result<(), SandboxModelError> {

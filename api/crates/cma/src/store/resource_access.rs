@@ -31,6 +31,7 @@ mod snapshot;
 pub(super) use snapshot::read_in_transaction as read_snapshot_in_transaction;
 pub(super) mod snapshot_lineage;
 mod snapshot_session;
+mod startup_command;
 
 pub(super) async fn read_execution_snapshot(
     store: &MongoSandboxStore,
@@ -63,6 +64,13 @@ impl From<mongodb::error::Error> for ReadError {
 
 #[async_trait::async_trait]
 impl ResourceAccessStore for MongoSandboxStore {
+    async fn manual_startup_command_is_current(
+        &self,
+        envelope: &layer2_core::sandbox::agent_io::AgentCommandEnvelope,
+    ) -> Result<bool, ResourceAccessStoreError> {
+        startup_command::is_current(self, envelope).await
+    }
+
     async fn personal_agent_inventory_fence(
         &self,
         agents: &[layer2_core::sandbox::Agent],

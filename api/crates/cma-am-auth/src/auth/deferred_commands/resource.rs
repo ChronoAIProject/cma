@@ -110,6 +110,9 @@ impl AuthState {
     ) -> Result<CommandExecutionAuthorization, ResourceCommandAuthorizationError> {
         self.require_actor_owner_accounts(&envelope.actor, &envelope.owner)
             .await?;
+        if envelope.has_startup_command_authority() {
+            return self.retained_startup_command(access, envelope).await;
+        }
         if envelope.authorization.authority_id.starts_with("binding:") {
             let context = self.retained_binding_context(envelope).await?;
             return Ok(access

@@ -65,6 +65,13 @@ impl ResourceAccessService {
         }
     }
 
+    pub async fn manual_startup_command_is_current(
+        &self,
+        envelope: &crate::sandbox::agent_io::AgentCommandEnvelope,
+    ) -> Result<bool, ResourceAccessStoreError> {
+        self.store.manual_startup_command_is_current(envelope).await
+    }
+
     pub(crate) fn for_control_receipt(&self) -> Self {
         Self {
             observation_snapshot: true,

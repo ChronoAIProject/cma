@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "d5_manual_startup_tests.rs"]
+mod d5_manual_startup_tests;
+
 use mongodb::bson::doc;
 use mongodb::Client;
 

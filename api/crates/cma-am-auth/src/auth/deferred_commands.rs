@@ -33,6 +33,7 @@ mod responses_receipt_fixture;
 #[cfg(test)]
 mod responses_receipt_tests;
 mod sandbox_controls;
+mod startup;
 #[cfg(test)]
 mod test_fixture;
 
