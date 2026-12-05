@@ -15,8 +15,8 @@ use super::{
     isolation_profile_sha256, model, static_network_policy_name,
     unrestricted_isolation_profile_sha256, v2_claim_name, NativePoolControlV2, NativePoolPodPolicy,
     NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec, PoolReconcileTrace, PoolReflectorCache,
-    PoolRemovalStatus, V2ClaimFence, V2ClaimRequest, STATIC_NETPOL_DIGEST_ANNOTATION,
-    STATIC_NETPOL_LABEL,
+    PoolRemovalStatus, ProviderWrite, V2ClaimFence, V2ClaimRequest,
+    STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
 };
 use crate::{AdapterError, HomeVolumeMode};
 
@@ -49,6 +49,56 @@ fn static_netpol_digests_and_names_are_deterministic_and_dns_safe() {
     assert_eq!(name, format!("cma-netpol-{}", &sha1[..48]));
     assert!(super::super::model::dns_label(&name));
     assert!(static_network_policy_name("not-a-digest").is_err());
+}
+
+/// SA-09 on `87d526a2cbc4`: the guarded NetworkPolicy POST goes through the
+/// normal retry-enabled client exactly once. Its first answer is a 504 that
+/// client retries for other requests, with a definitive 201 waiting for any
+/// resend: one POST, nothing created, and the create stays unanswered in the
+/// trace, which keeps the controller's permit. A definitive first answer
+/// answers it, so the permit settles normally.
+#[tokio::test]
+async fn a_guarded_network_policy_post_is_sent_once_and_a_504_stays_unanswered() {
+    let fixture = Fixture::new().await;
+    let p = policy("10.254.0.0/16");
+    let name = static_network_policy_name(&isolation_profile_sha256(&p).unwrap()).unwrap();
+    let post = format!("POST {NETPOL_PREFIX}");
+    let posts = |fixture: &Fixture| {
+        let state = fixture.state.lock().unwrap();
+        state.calls.iter().filter(|(call, _)| *call == post).count()
+    };
+    let timeout = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Timeout","message":"timeout","code":504});
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .write_replies
+        .push_back((post.clone(), 504, timeout));
+
+    let mut trace = PoolReconcileTrace::default();
+    let sent = fixture
+        .client
+        .ensure_static_network_policy(&p, &mut trace)
+        .await;
+    assert!(sent.is_err());
+    assert_eq!(posts(&fixture), 1);
+    assert_eq!(trace.writes_attempted, [ProviderWrite::NetworkPolicyCreate]);
+    assert_eq!(
+        trace.creates_unanswered,
+        [ProviderWrite::NetworkPolicyCreate]
+    );
+    let row = format!("{NETPOL_PREFIX}/{name}");
+    assert!(!fixture.state.lock().unwrap().rows.contains_key(&row));
+
+    let mut trace = PoolReconcileTrace::default();
+    let sent = fixture
+        .client
+        .ensure_static_network_policy(&p, &mut trace)
+        .await;
+    assert_eq!(sent.unwrap().name, name);
+    assert_eq!(posts(&fixture), 2);
+    assert_eq!(trace.writes_attempted, [ProviderWrite::NetworkPolicyCreate]);
+    assert!(trace.creates_unanswered.is_empty());
 }
 
 #[tokio::test]

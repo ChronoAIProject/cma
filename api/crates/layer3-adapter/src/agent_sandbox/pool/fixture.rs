@@ -25,6 +25,8 @@ pub(super) struct State {
     pub precondition_failed: Vec<String>,
     pub list_replies: VecDeque<(u16, Value)>,
     pub read_replies: VecDeque<(String, u16, Value)>,
+    /// Scripted replies to writes, by `METHOD path`, each used once.
+    pub write_replies: VecDeque<(String, u16, Value)>,
     pub list_queries: Vec<String>,
     pub assignments: Vec<crate::runtime_bootstrap::RuntimeBootstrapRequest>,
     pub fail_exec: bool,
@@ -218,6 +220,13 @@ pub(super) fn respond(
             .is_some_and(|(expected, _, _)| expected == path)
     {
         let (_, status, body) = state.read_replies.pop_front().unwrap();
+        return (status, body, false);
+    }
+    let scripted = state
+        .write_replies
+        .iter()
+        .position(|(on, _, _)| *on == call);
+    if let Some((_, status, body)) = scripted.and_then(|at| state.write_replies.remove(at)) {
         return (status, body, false);
     }
     let lost = state

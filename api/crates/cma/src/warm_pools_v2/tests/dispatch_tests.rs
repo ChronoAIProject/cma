@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use layer2_core::warm_pool::{PoolMutationPermit, WarmPoolLane, WarmPoolMode, WarmPoolStatus};
+use layer3_adapter::agent_sandbox::ProviderWrite;
 
 use super::super::ports::{PoolStore, PoolTargetRecord, PoolTransition};
 use super::super::reconciler::PoolStep;
@@ -288,43 +289,59 @@ async fn a_cancelled_reconcile_keeps_removal_waiting_although_the_pool_shows_its
     assert_still_waiting(&harness, &pool_id, &permit, 0);
 }
 
-/// A's create of the absent pool is sent but never answered. Its permit is
-/// kept and the pool waits in Draining, also once a pool of that name exists
-/// at A's fence: a read of the same name cannot show which write created it.
+/// A's create is sent but never answered: the pool's, or the guarded
+/// NetworkPolicy's that Layer 3 sends once. Its permit is kept, the Removing
+/// edge refuses and the pool waits in Draining, also once a pool of that name
+/// exists at A's fence: a read of the same name cannot show which write
+/// created it.
 #[tokio::test]
 async fn an_unanswered_create_keeps_its_permit_and_blocks_removal() {
-    let harness = Harness::new();
-    let pool_id = active(&harness, 64, 2);
-    harness.control.state().create_unanswered = true;
-    let record = harness.store.target(&pool_id);
-    let reconciler = harness.reconciler();
-    let step = reconciler.reconcile(&record, &[], MEMBER, NOW).await;
-    assert!(matches!(step.unwrap(), PoolStep::Failed(_)));
-    let permit = harness.store.state().permits[&pool_id].clone();
-    harness.control.state().create_unanswered = false;
-    begin_draining(&harness, &pool_id, NOW + 10_000).await;
+    for create in [
+        ProviderWrite::PoolCreate,
+        ProviderWrite::NetworkPolicyCreate,
+    ] {
+        let harness = Harness::new();
+        let pool_id = active(&harness, 64, 2);
+        harness.control.state().unanswered = Some(create);
+        let record = harness.store.target(&pool_id);
+        let reconciler = harness.reconciler();
+        let step = reconciler.reconcile(&record, &[], MEMBER, NOW).await;
+        assert!(matches!(step.unwrap(), PoolStep::Failed(_)), "{create:?}");
+        let permit = harness.store.state().permits[&pool_id].clone();
+        harness.control.state().unanswered = None;
+        begin_draining(&harness, &pool_id, NOW + 10_000).await;
 
-    for later in [NOW + 10_000, NOW + 600_000] {
-        let step = second_member(&harness, &pool_id, later).await;
-        assert_eq!(step, PoolStep::WaitingForMutation);
-    }
-    assert_still_waiting(&harness, &pool_id, &permit, 1);
+        for later in [NOW + 10_000, NOW + 600_000] {
+            let step = second_member(&harness, &pool_id, later).await;
+            assert_eq!(step, PoolStep::WaitingForMutation, "{create:?}");
+        }
+        let removing = PoolTransition {
+            pool_id: &pool_id,
+            from: WarmPoolStatus::Draining,
+            to: WarmPoolStatus::Removing,
+            expected_op_fence: Some(permit.op_fence),
+            retire_eligible_after_ms: None,
+            now_ms: NOW + 600_000,
+        };
+        assert!(!harness.store.transition_pool(&removing).await.unwrap());
+        assert_still_waiting(&harness, &pool_id, &permit, 1);
 
-    let landed = ProviderPool {
-        desired: permit.target_replicas,
-        ready: 0,
-        op_fence: permit.op_fence,
-        deleting: false,
-    };
-    harness
-        .control
-        .state()
-        .pools
-        .insert(pool_id.clone(), landed);
-    harness.control.state().templates.insert(pool_id.clone());
-    for later in [NOW + 700_000, NOW + 800_000] {
-        let step = second_member(&harness, &pool_id, later).await;
-        assert_eq!(step, PoolStep::WaitingForMutation);
+        let landed = ProviderPool {
+            desired: permit.target_replicas,
+            ready: 0,
+            op_fence: permit.op_fence,
+            deleting: false,
+        };
+        harness
+            .control
+            .state()
+            .pools
+            .insert(pool_id.clone(), landed);
+        harness.control.state().templates.insert(pool_id.clone());
+        for later in [NOW + 700_000, NOW + 800_000] {
+            let step = second_member(&harness, &pool_id, later).await;
+            assert_eq!(step, PoolStep::WaitingForMutation, "{create:?}");
+        }
+        assert_still_waiting(&harness, &pool_id, &permit, 1);
     }
-    assert_still_waiting(&harness, &pool_id, &permit, 1);
 }

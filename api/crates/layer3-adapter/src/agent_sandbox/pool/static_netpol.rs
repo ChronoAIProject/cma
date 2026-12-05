@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 
 use k8s_openapi::api::networking::v1::{NetworkPolicy, NetworkPolicySpec};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelector, ObjectMeta};
-use kube::api::PostParams;
 use kube::ResourceExt;
 use sha2::{Digest, Sha256};
 
+use super::super::allocation_dispatch::send_once;
 use super::reflector_cache::CachedStaticNetPol;
 use super::v2_trace::{PoolReconcileTrace, ProviderWrite};
 use super::{
@@ -237,10 +237,7 @@ impl AgentSandboxPools {
             Some(existing) => existing,
             None => {
                 trace.create_sent(ProviderWrite::NetworkPolicyCreate);
-                let created = self
-                    .network_policies
-                    .create(&PostParams::default(), &desired)
-                    .await;
+                let created = send_once(&self.network_policies, &desired).await?;
                 trace.create_answered(ProviderWrite::NetworkPolicyCreate, &created);
                 match created {
                     Ok(created) => created,

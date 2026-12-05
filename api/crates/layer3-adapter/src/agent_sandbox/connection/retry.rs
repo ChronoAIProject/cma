@@ -27,7 +27,9 @@ impl<R> Policy<Request<Body>, Response<R>, BoxError> for NativeRetry {
 
     fn clone_request(&mut self, request: &Request<Body>) -> Option<Request<Body>> {
         // A resend can hide an earlier applied write behind a final 409.
-        // These calls let the permit owner reconcile the original response.
+        // Single-dispatch Creates (numbered allocations and the guarded
+        // NetworkPolicy) and native pool writes are sent once, so their
+        // caller reconciles the original response, or its absence.
         if request.extensions().get::<SingleCreateDispatch>().is_some()
             || native_pool_write(request)
         {

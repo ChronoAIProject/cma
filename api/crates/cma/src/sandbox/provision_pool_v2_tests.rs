@@ -508,6 +508,107 @@ async fn cold_miss_ensures_target_and_waits_for_watch_notification() {
     assert_eq!(*store.adopt_calls.lock().unwrap(), 1);
 }
 
+#[derive(Clone, Default)]
+struct Output(Arc<Mutex<Vec<u8>>>);
+impl std::io::Write for Output {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
+    type Writer = Self;
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+
+/// dev-74 8.1-3 (c): Creates that select an already visible cold pool from
+/// the cache each emit their own `wpv2.cold_definition_ready`, with the
+/// pool's config digest and their observation clock, as a Create that waited
+/// for the pool does. A warm hit emits none.
+#[tokio::test]
+async fn every_create_selecting_a_cached_cold_pool_emits_its_definition_event() {
+    let output = Output::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .without_time()
+        .with_writer(output.clone())
+        .finish();
+    let _capture = tracing::subscriber::set_default(subscriber);
+    let (_router, wake) = test_wake();
+    let store = Arc::new(FakeStore::new(Vec::new()));
+    let digest = "c".repeat(64);
+    let cold = CachedPoolView {
+        pool_id: digest.clone(),
+        template_name: "tpl-cold".into(),
+        image: "example.invalid/custom:v9".into(),
+        lane: Some(WarmPoolLane::Agent),
+        mode: WarmPoolMode::OnDemandCold,
+        spec_replicas: 0,
+        ready_replicas: 0,
+        op_fence: 1,
+        observed_at_ms: 1_500,
+    };
+    let warm = CachedPoolView {
+        pool_id: "pool-warm-1".into(),
+        image: "example.invalid/agent:v1".into(),
+        mode: WarmPoolMode::LaneDefault,
+        spec_replicas: 1,
+        ready_replicas: 1,
+        ..cold.clone()
+    };
+    let adapter = Arc::new(FakeAdapter::new(vec![cold, warm]));
+    let deps = ProvisionPoolV2Deps::new(store.clone(), adapter, wake, "member-a", "deploy-a");
+    let mut requests: Vec<_> = (0..10)
+        .map(|n| {
+            let mut req = test_request("example.invalid/custom:v9");
+            req.ctx.lease.op_id = format!("create:sbx-cold-{n}");
+            req
+        })
+        .collect();
+    let mut warm_create = test_request("example.invalid/agent:v1");
+    warm_create.ctx.lease.op_id = "create:sbx-warm".into();
+    requests.push(warm_create);
+
+    let creates = requests.iter().map(|req| select_and_adopt_v2(&deps, req));
+    let selected: Vec<_> = futures_util::future::join_all(creates)
+        .await
+        .into_iter()
+        .map(|out| out.unwrap().pool_id)
+        .collect();
+    assert!(selected[..10].iter().all(|pool| *pool == digest));
+    assert_eq!(selected[10], "pool-warm-1");
+    assert!(store.ensure_cold_calls.lock().unwrap().is_empty());
+
+    let text = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+    let events: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("wpv2.cold_definition_ready"))
+        .collect();
+    assert_eq!(events.len(), 10, "{text}");
+    let mut op_ids: Vec<&str> = events
+        .iter()
+        .map(|event| {
+            assert!(event.contains(&format!("config_sha256={digest}")));
+            assert!(event.contains("definition_selection=\"cached_selection\""));
+            assert!(event.contains("observed_at_ms="));
+            assert!(event.contains("observed_mono_ns="));
+            event
+                .split_whitespace()
+                .find_map(|field| field.strip_prefix("op_id="))
+                .unwrap()
+        })
+        .collect();
+    op_ids.sort_unstable();
+    let mut expected: Vec<String> = (0..10).map(|n| format!("create:sbx-cold-{n}")).collect();
+    expected.sort_unstable();
+    assert_eq!(op_ids, expected);
+}
+
 #[tokio::test]
 async fn adopt_failure_activates_outbox_cleanup_and_pokes_outbox() {
     let (_router, wake) = test_wake();

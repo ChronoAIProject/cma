@@ -50,10 +50,12 @@ pub(super) fn request_digest(desired: &DynamicObject) -> Result<String> {
 #[derive(Clone)]
 pub(super) struct SingleCreateDispatch;
 
-pub(super) async fn send_once(
-    api: &Api<DynamicObject>,
-    desired: &DynamicObject,
-) -> Result<kube::Result<DynamicObject>> {
+/// POST `desired` once: the retrying clients never resend it, so its own
+/// answer, or none, is the only answer to it.
+pub(super) async fn send_once<K>(api: &Api<K>, desired: &K) -> Result<kube::Result<K>>
+where
+    K: kube::Resource + Clone + serde::Serialize + serde::de::DeserializeOwned,
+{
     let body =
         serde_json::to_vec(desired).map_err(|_| rejected("invalid Create provider request"))?;
     let mut request = kube::core::Request::new(api.resource_url())

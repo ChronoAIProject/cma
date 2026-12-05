@@ -147,8 +147,8 @@ pub(super) struct ControlState {
     /// Holds the next reconcile once, after its admission and before any
     /// provider mutation.
     pub(super) gate: Option<Gate>,
-    /// Sends a pool create that never gets an answer, creating nothing.
-    pub(super) create_unanswered: bool,
+    /// Sends this create, which never gets an answer, and creates nothing.
+    pub(super) unanswered: Option<ProviderWrite>,
 }
 
 /// A one-time hold inside a provider reconcile.
@@ -211,6 +211,11 @@ impl FakeControl {
             });
             return Err(PoolControlError::Superseded);
         }
+        if let Some(create) = state.unanswered {
+            trace.writes_attempted.push(create);
+            trace.creates_unanswered.push(create);
+            return Err(PoolControlError::Unavailable("create unanswered".into()));
+        }
         // An absent pool is created with its template; an existing one is patched.
         if state.pools.contains_key(&request.pool_id) {
             trace.writes_attempted.push(ProviderWrite::PoolPatch);
@@ -219,11 +224,6 @@ impl FakeControl {
                 trace.writes_attempted.push(ProviderWrite::TemplateCreate);
             }
             trace.writes_attempted.push(ProviderWrite::PoolCreate);
-            if state.create_unanswered {
-                // Sent, but its answer never arrives: nothing is created yet.
-                trace.creates_unanswered.push(ProviderWrite::PoolCreate);
-                return Err(PoolControlError::Unavailable("create unanswered".into()));
-            }
         }
         trace.pool = Some(PoolWriteDecision::Written { pool_uid: None });
         let pool = state.pools.entry(request.pool_id.clone()).or_default();

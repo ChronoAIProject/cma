@@ -300,6 +300,7 @@ async fn resolve_or_ensure_pool(
     if let Some(pool_id) = req.custom_pool_id.as_deref() {
         if let Some(view) = deps.adapter.get_cached(pool_id) {
             trace_cached_view(&view);
+            cached_cold_definition(req, &view);
             let hit = classify_cached_hit(&view);
             return Ok((view, hit));
         }
@@ -309,6 +310,7 @@ async fn resolve_or_ensure_pool(
     }
     if let Some(view) = deps.adapter.select_cached(&req.image, Some(req.lane)) {
         trace_cached_view(&view);
+        cached_cold_definition(req, &view);
         let hit = classify_cached_hit(&view);
         return Ok((view, hit));
     }
@@ -404,7 +406,7 @@ async fn wait_for_cached_pool(
     let deadline = Instant::now() + deps.cold_ready_wait_budget;
     loop {
         if let Some(view) = deps.adapter.get_cached(pool_id) {
-            commit_events::cold_definition_ready(req, pool_id, &view);
+            commit_events::cold_definition_ready(req, pool_id, &view, "awaited_definition");
             return Ok(view);
         }
         let now = Instant::now();
@@ -457,6 +459,14 @@ fn trace_cached_view(view: &CachedPoolView) {
         observed_at_ms = view.observed_at_ms,
         "selected cached warm pool v2 target"
     );
+}
+
+/// A Create that selects an already visible cold pool observes its definition
+/// at that selection, as a Create that waited for it does.
+fn cached_cold_definition(req: &ProvisionPoolV2Request, view: &CachedPoolView) {
+    if view.mode == WarmPoolMode::OnDemandCold {
+        commit_events::cold_definition_ready(req, &view.pool_id, view, "cached_selection");
+    }
 }
 
 fn classify_cached_hit(view: &CachedPoolView) -> &'static str {

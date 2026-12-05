@@ -78,6 +78,7 @@ pub(crate) fn cold_definition_ready(
     req: &ProvisionPoolV2Request,
     pool_id: &str,
     view: &CachedPoolView,
+    selection: &'static str,
 ) {
     let at = Stamp::now();
     let identity = process();
@@ -90,6 +91,7 @@ pub(crate) fn cold_definition_ready(
         // A v2 pool's cached identity is its binding's definition digest.
         config_sha256 = %view.pool_id,
         template_name = %view.template_name,
+        definition_selection = selection,
         observed_at_utc = %at.utc(),
         observed_at_ms = at.at_ms,
         observed_mono_ns = at.mono_ns,
