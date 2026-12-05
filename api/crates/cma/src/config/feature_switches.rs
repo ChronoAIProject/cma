@@ -4,7 +4,12 @@ const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const PART_PREFIX: &str = "CHRONO_FEATURE_SWITCHES_";
 const MAX_BUNDLE_BYTES: usize = 16 * 1024;
 const MAX_PART_BYTES: usize = 4 * 1024;
-const RETIRED_IMAGE_MANAGER_SWITCH: &str = "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED";
+// Older deploy bundles can carry these boolean keys during the rollout.
+const RETIRED: &[&str] = &[
+    "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED",
+    "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED",
+    "CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED",
+];
 
 const STRING_SETTINGS: &[&str] = &[
     "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT",
@@ -71,7 +76,6 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_AGENT_USAGE_BOUNDED_READS_ENABLED",
     "CHRONO_AGUI_BOUNDED_REPLAY_ENABLED",
     "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL",
-    "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED",
     "CHRONO_AM_MEMBER_WRITE_ADMISSION_ENABLED",
     "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED",
     "CHRONO_BINDING_CONVERSATION_RESET_ENABLED",
@@ -91,7 +95,6 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_DOCUMENT_STORAGE_RESILIENCE_ENABLED",
     "CHRONO_EMPTY_DISCOVERY_COALESCING_ENABLED",
     "CHRONO_ERASURE_RETAIN_LEGAL_CONSENTS",
-    "CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED",
     "CHRONO_FRESH_MACHINE_IMAGE_ORIGIN_ENABLED",
     "CHRONO_GITHUB_CONNECTION_APPROVAL_ENABLED",
     "CHRONO_GITHUB_CONNECTION_RECOVERY_ENABLED",
@@ -210,8 +213,9 @@ pub(super) fn with_bundle(
         }
     }
 
-    // Deployed bundles can carry the old key across an upgrade.
-    bundled.remove(RETIRED_IMAGE_MANAGER_SWITCH);
+    for key in RETIRED {
+        bundled.remove(*key);
+    }
     Ok(move |key: &str| {
         Ok(lookup(key)?.or_else(|| bundled.get(key).map(|(value, _)| value.clone())))
     })
@@ -255,7 +259,7 @@ fn parse(source: &str, raw: &str, max_bytes: usize) -> Result<BTreeMap<String, S
             parse_string(value).ok_or_else(|| {
                 format!("{source} entry {index} must use a JSON string value for {name}")
             })?
-        } else if SUPPORTED.contains(&name) || name == RETIRED_IMAGE_MANAGER_SWITCH {
+        } else if SUPPORTED.contains(&name) || RETIRED.contains(&name) {
             let (value, next) = value
                 .split_once(',')
                 .map_or((value, None), |(value, next)| (value, Some(next)));

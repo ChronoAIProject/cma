@@ -59,7 +59,6 @@ impl RuntimeServices {
         stores: &MongoStores,
         adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     ) -> Result<Self, String> {
-        warn_retired_settings(config);
         let inspector = Arc::new(
             crate::sandbox::retained_recovery::RetainedRuntimeInspector::new(
                 adapter.clone(),
@@ -106,50 +105,6 @@ impl RuntimeServices {
                 )),
             ),
         })
-    }
-}
-
-/// Warm Pool v2 retired these settings. A deployed value stays valid so a
-/// rolling update keeps starting, but it no longer has any effect.
-fn warn_retired_settings(config: &Config) {
-    let rollout = &config.runtime.pool_rollout;
-    for (setting, configured) in [
-        (
-            "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED",
-            config.features.am_empty_warm_pool_startup,
-        ),
-        (
-            "CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED",
-            config.features.fixed_pin_cold_pool_discovery,
-        ),
-        (
-            "CHRONO_NATIVE_STANDARD_POOL_PREWARM_IMAGE",
-            rollout.fixed_prewarm[0].is_some(),
-        ),
-        (
-            "CHRONO_NATIVE_MACHINE_POOL_PREWARM_IMAGE",
-            rollout.fixed_prewarm[1].is_some(),
-        ),
-        (
-            "CHRONO_NATIVE_POOL_PREWARM_GENERATION",
-            rollout.fixed_prewarm_generation.is_some(),
-        ),
-        (
-            "CHRONO_NATIVE_POOL_CREATE_CUTOVER_EPOCH",
-            rollout.pool_create_cutover_epoch.is_some(),
-        ),
-        (
-            "CHRONO_NATIVE_POOL_DISPATCH_AUDIT_PRINCIPAL",
-            config.runtime.native_pool_audit_principal.is_some(),
-        ),
-        (
-            "CHRONO_NATIVE_POOL_DISPATCH_MARKER_ENABLED",
-            config.runtime.native_pool_dispatch_marker,
-        ),
-    ] {
-        if configured {
-            tracing::warn!(setting, "retired warm pool setting has no effect");
-        }
     }
 }
 

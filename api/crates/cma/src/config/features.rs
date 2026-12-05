@@ -48,11 +48,6 @@ impl FeatureFlags {
             computer_recovery_enabled: flag(lookup, "CHRONO_COMPUTER_RECOVERY_ENABLED")?,
             session_guidance_v8: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED")?,
             am_startup_health_serving: flag(lookup, "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED")?,
-            am_empty_warm_pool_startup: flag(lookup, "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED")?,
-            fixed_pin_cold_pool_discovery: flag(
-                lookup,
-                "CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED",
-            )?,
             pending_home_reconciliation: flag(
                 lookup,
                 "CHRONO_PENDING_HOME_RECONCILIATION_ENABLED",

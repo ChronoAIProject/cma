@@ -5,8 +5,8 @@ use axum::http::HeaderValue;
 use super::{parse_canonical_https_origin, required};
 
 pub(crate) mod canary;
-mod pool_rollout;
-use pool_rollout::{parse_pinned_image, SHA256_SEPARATOR};
+mod pinned_image;
+use pinned_image::{parse_pinned_image, SHA256_SEPARATOR};
 
 const MAX_URL_LENGTH: usize = 2_048;
 
@@ -45,8 +45,6 @@ pub(crate) struct RuntimeConfig {
     pub migration: super::runtime_migration::RuntimeMigrationConfig,
     pub agent_sandbox: Option<layer3_adapter::agent_sandbox::AgentSandboxConfig>,
     pub agent_sandbox_connection: Option<layer3_adapter::agent_sandbox::RemoteKubernetesConfig>,
-    pub native_pool_audit_principal: Option<String>,
-    pub native_pool_dispatch_marker: bool,
     pub agent_sandbox_runtime_transport: layer3_adapter::hosted::NativeRuntimeTransport,
     pub stale_turn_runtime_digest: Option<String>,
     pub(crate) staging_sandbox: super::StagingSandboxControls,
@@ -69,7 +67,6 @@ pub(crate) struct RuntimeConfig {
     /// ordinary Agent creation from silently changing its runtime.
     pub machine_sandbox_image: Option<String>,
     pub runtime_pointer: Option<crate::runtime_pointer::RuntimePointerConfig>,
-    pub(crate) pool_rollout: pool_rollout::PoolRollout,
     pub(crate) runtime_canary_releases: canary::Catalog,
     pub(crate) runtime_canary_writes: canary::WriteScope,
     pub(crate) retained_runtime_writes: canary::WriteScope,
@@ -290,8 +287,6 @@ impl RuntimeConfig {
             .into());
         }
 
-        let (native_pool_audit_principal, native_pool_dispatch_marker) =
-            super::agent_sandbox::dispatch_recording(lookup, agent_sandbox.is_some())?;
         let stale_turn_runtime_digest = lookup("CHRONO_STALE_TURN_RUNTIME_DIGEST")?;
         if let Some(digest) = &stale_turn_runtime_digest {
             if !digest
@@ -308,11 +303,6 @@ impl RuntimeConfig {
         if runtime_pointer.is_some() && (!allocate_agent_sandbox || agent_sandbox.is_none()) {
             return Err("runtime pointer following requires native allocation".into());
         }
-        let pool_rollout = pool_rollout::PoolRollout::from_lookup(
-            lookup,
-            runtime_pointer.is_none() && allocate_agent_sandbox && agent_sandbox.is_some(),
-            machine_sandbox_image.is_some(),
-        )?;
         let github_repository_runtime_images = lookup("CHRONO_GITHUB_REPOSITORY_RUNTIME_IMAGES")?
             .map(|images| {
                 images
@@ -329,8 +319,6 @@ impl RuntimeConfig {
             migration: super::runtime_migration::RuntimeMigrationConfig::from_lookup(lookup)?,
             agent_sandbox,
             agent_sandbox_connection,
-            native_pool_audit_principal,
-            native_pool_dispatch_marker,
             agent_sandbox_runtime_transport,
             stale_turn_runtime_digest,
             staging_sandbox: super::StagingSandboxControls::from_lookup(lookup)?,
@@ -351,7 +339,6 @@ impl RuntimeConfig {
             github_repository_runtime_images,
             machine_sandbox_image,
             runtime_pointer,
-            pool_rollout,
             runtime_canary_releases,
             runtime_canary_writes,
             retained_runtime_writes,

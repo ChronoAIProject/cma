@@ -6,7 +6,7 @@ use super::runtime_canaries::{agent_catalog, native_config};
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const OWNER: &str = "synthetic-owner";
 const WARM_POOL: &str = "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED";
-const STARTUP_HEALTH: &str = "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED";
+const COLD_POOL: &str = "CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED";
 const SIGNED: &str = "CHRONO_USAGE_SIGNED_CURSORS_ENABLED";
 const STRICT: &str = "CHRONO_USAGE_STRICT_CURSORS_ENABLED";
 const SNAPSHOT: &str = "CHRONO_USAGE_SNAPSHOT_CURSORS_ENABLED";
@@ -17,7 +17,7 @@ const CREATION: &str = "CHRONO_SANDBOX_CREATION_OUTCOME_LOOKUP_ENABLED";
 type Switch = (&'static str, fn(&Config) -> bool);
 
 // The approved additions and their expected effective configuration fields.
-const SWITCHES: [Switch; 57] = [
+const SWITCHES: [Switch; 55] = [
     ("CHRONO_ADMIN_RUNTIME_INVENTORY_ENABLED", |config| {
         config.features.admin_runtime_inventory
     }),
@@ -82,9 +82,6 @@ const SWITCHES: [Switch; 57] = [
     ("CHRONO_AGUI_BOUNDED_REPLAY_ENABLED", |config| {
         config.features.agui_bounded_replay
     }),
-    ("CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED", |config| {
-        config.features.am_empty_warm_pool_startup
-    }),
     ("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", |config| {
         config.features.am_startup_health_serving
     }),
@@ -111,9 +108,6 @@ const SWITCHES: [Switch; 57] = [
     }),
     ("CHRONO_ERASURE_RETAIN_LEGAL_CONSENTS", |config| {
         config.retain_legal_consents
-    }),
-    ("CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED", |config| {
-        config.features.fixed_pin_cold_pool_discovery
     }),
     ("CHRONO_NATIVE_RETIREMENT_CAPTURE_ENABLED", |config| {
         config.features.native_retirement_capture_enabled
@@ -352,11 +346,7 @@ fn all_57_enabled_switches_match_in_native_startup() {
 fn every_switch_preserves_explicit_values_and_standalone_precedence() {
     for (key, effective) in SWITCHES {
         let mut standalone = all_switches("true");
-        standalone.retain(|(name, _)| {
-            *name != key
-                && !(key == STARTUP_HEALTH && *name == WARM_POOL)
-                && !(key == SIGNED && *name == STRICT)
-        });
+        standalone.retain(|(name, _)| *name != key && !(key == SIGNED && *name == STRICT));
         standalone.push((key, "false"));
         let bundled_off = bundle(&standalone);
         assert!(
@@ -435,14 +425,75 @@ fn assert_same_error(
 }
 
 #[test]
-fn startup_preserves_dependency_validation() {
-    assert_same_error(&[(WARM_POOL, "true")], &[], STARTUP_HEALTH);
-    assert_same_error(
-        &[(WARM_POOL, "true"), (STARTUP_HEALTH, "false")],
-        &[],
-        STARTUP_HEALTH,
-    );
+fn retired_warm_pool_keys_do_not_affect_v2_startup() {
+    let pointer = [
+        ("CHRONO_ENVIRONMENT", "staging"),
+        ("CHRONO_RUNTIME_POINTER_ENABLED", "true"),
+        (
+            "CHRONO_RUNTIME_POINTER",
+            "ghcr.io/chronoaiproject/cma-runtime:staging-current",
+        ),
+        (
+            "CHRONO_MACHINE_RUNTIME_POINTER",
+            "ghcr.io/chronoaiproject/cma-runtime-omarchy:staging-current",
+        ),
+        (
+            "CHRONO_RUNTIME_POINTER_CUTOVER_EPOCH",
+            "11111111-2222-4333-8444-555555555555",
+        ),
+        ("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", "false"),
+    ];
+    let canonical = native(&pointer).unwrap();
+    assert!(!canonical.features.am_startup_health_serving);
+    assert_eq!(canonical.runtime.native_prepared_target, 2);
+    assert_eq!(canonical.runtime.native_machine_prepared_target, 1);
+    assert!(canonical
+        .runtime
+        .runtime_pointer
+        .as_ref()
+        .unwrap()
+        .cutover_epoch()
+        .is_some());
 
+    for (name, value) in [
+        (WARM_POOL, "true"),
+        (COLD_POOL, "true"),
+        (WARM_POOL, "false"),
+        (COLD_POOL, "false"),
+    ] {
+        let old_bundle = bundle(&[(name, value)]);
+        let mut rolling = pointer.to_vec();
+        rolling.push((BUNDLE, &old_bundle));
+        let parsed = native(&rolling).unwrap();
+        assert_eq!(parsed.features, canonical.features);
+        assert_eq!(parsed.runtime, canonical.runtime);
+        let invalid = bundle(&[(name, "yes")]);
+        let mut bad_bundle = pointer.to_vec();
+        bad_bundle.push((BUNDLE, &invalid));
+        assert!(native(&bad_bundle).unwrap_err().contains(name));
+    }
+
+    let old_bundle = bundle(&[(WARM_POOL, "true"), (COLD_POOL, "true")]);
+    let mut rolling = pointer.to_vec();
+    rolling.extend([
+        ("CHRONO_FEATURE_SWITCHES_1", old_bundle.as_str()),
+        ("CHRONO_NATIVE_STANDARD_POOL_PREWARM_IMAGE", "old-agent:tag"),
+        (
+            "CHRONO_NATIVE_MACHINE_POOL_PREWARM_IMAGE",
+            "old-machine:tag",
+        ),
+        ("CHRONO_NATIVE_POOL_PREWARM_GENERATION", "invalid"),
+        ("CHRONO_NATIVE_POOL_CREATE_CUTOVER_EPOCH", "invalid"),
+        ("CHRONO_NATIVE_POOL_DISPATCH_AUDIT_PRINCIPAL", ""),
+        ("CHRONO_NATIVE_POOL_DISPATCH_MARKER_ENABLED", "true"),
+    ]);
+    let parsed = native(&rolling).unwrap();
+    assert_eq!(parsed.features, canonical.features);
+    assert_eq!(parsed.runtime, canonical.runtime);
+}
+
+#[test]
+fn startup_preserves_dependency_validation() {
     for missing in INGRESS_BOUNDS {
         let mut settings = vec![(INGRESS, "true")];
         settings.extend(
@@ -550,10 +601,10 @@ fn extension_keeps_bundle_validation_and_empty_defaults() {
 }
 
 #[test]
-fn two_numbered_parts_preserve_all_57_effective_values_above_one_part_limit() {
+fn two_numbered_parts_preserve_all_effective_values_above_one_part_limit() {
     let settings = all_switches("true");
     let (first, second) = settings.split_at(settings.len() / 2);
-    // Exercise a 6 KiB payload using the original 57 switches and allowed whitespace.
+    // Exercise a 6 KiB payload using all supported switches and allowed whitespace.
     let first = format!("{:<3072}", bundle(first));
     let second = format!("{:<3072}", bundle(second));
     assert_eq!(first.len(), 3072);
