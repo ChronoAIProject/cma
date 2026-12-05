@@ -453,7 +453,7 @@ RUN --mount=type=bind,source=api/crates/layer3-adapter/src/codex,target=/tmp/cma
     && export CMA_CODEX_TEST_LEGACY_BINARY="$(find /usr/local/lib/node_modules/@agentclientprotocol/codex-acp/node_modules/@openai -path "*/vendor/${target}/bin/codex" -type f -print -quit)" \
     && test -x "$CMA_CODEX_TEST_LEGACY_BINARY" \
     && test "$("$CMA_CODEX_TEST_LEGACY_BINARY" --version)" = "codex-cli 0.147.0" \
-    && node --test /tmp/cma-codex-source/native_stop_seal.test.cjs \
+    && node --test /tmp/cma-codex-source/native_stop_seal.test.cjs /tmp/cma-codex-source/interrupt_reap.test.cjs \
     && env CMA_RUNTIME_TEST_BINARY=/usr/local/bin/layer4-runtime CMA_CODEX_TEST_BINARY=/usr/local/bin/codex CMA_ACP_TEST_BRIDGE=/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js \
       node --test /tmp/cma-codex-source/repository_task.test.cjs /tmp/cma-codex-source/initial_task.test.cjs /tmp/cma-codex-source/suggested_reply.test.cjs /tmp/cma-codex-source/recorded_output.test.cjs /tmp/cma-codex-source/composer_completion.test.cjs /tmp/cma-codex-source/plan_progress.test.cjs \
     && node --test /tmp/cma-codex-source/session_open_overlap.test.cjs /tmp/cma-codex-source/native_process_identity.test.cjs /tmp/cma-codex-source/deferred_metadata_runtime.test.cjs /tmp/cma-codex-source/deferred_session_metadata.test.cjs \
