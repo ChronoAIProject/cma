@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { assertPageSafe, readOnlyGuard } from './security';
 import { allowStagingUsageReads } from './staging-smoke-usage';
 
@@ -29,11 +29,59 @@ async function smokeUsage(page: Page, baseURL: string, admin: boolean, blocked: 
   await expect(surface.locator('[data-usage-state="committed"]')).toBeVisible();
 }
 
-type Result = { step: string; screenshot?: string; failure?: string };
+type Result =
+  { step: string; screenshot: string } | { step: string; failure: string; blocked?: boolean };
+
+async function sessionFailure(
+  context: BrowserContext,
+  baseURL: string,
+): Promise<string | undefined> {
+  const response = await context.request
+    .get(new URL('/auth/session', baseURL).href, {
+      failOnStatusCode: false,
+      maxRedirects: 0,
+      timeout: 15_000,
+    })
+    .catch(() => undefined);
+  if (!response) return 'Session check could not reach the service.';
+  const expired = 'Session expired. Sign in and supply a fresh storage state.';
+  if (response.status() === 401) return expired;
+  if (!response.ok()) return `Session check failed (HTTP ${response.status()}).`;
+  const session: unknown = await response.json().catch(() => undefined);
+  if (typeof session !== 'object' || session === null || !('authenticated' in session)) {
+    return 'Session check returned an invalid response.';
+  }
+  if (session.authenticated === true) return undefined;
+  return session.authenticated === false ? expired : 'Session check returned an invalid response.';
+}
+
+function finish(evidence: string, results: readonly Result[]) {
+  const table = [
+    '| Surface | Result | Evidence |',
+    '| --- | --- | --- |',
+    ...results.map((result) =>
+      'screenshot' in result
+        ? `| ${result.step} | PASS | [${result.screenshot}](${result.screenshot}) |`
+        : `| ${result.step} | ${result.blocked ? 'BLOCKED' : 'FAIL'} | ${result.failure} |`,
+    ),
+    '',
+  ].join('\n');
+  writeFileSync(join(evidence, 'summary.md'), table, { mode: 0o600, flag: 'wx' });
+  console.info(`\n${table}\nPrivate evidence: ${evidence}`);
+  expect(
+    results.every((result) => 'screenshot' in result),
+    'See smoke summary',
+  ).toBe(true);
+}
 
 test('Read-only staging smoke', async ({ context, baseURL }, info) => {
   if (!baseURL) throw new Error('Staging smoke requires a base URL');
   const evidence = dirname(info.project.outputDir);
+  const precondition = await sessionFailure(context, baseURL);
+  if (precondition !== undefined) {
+    finish(evidence, [{ step: 'Session', failure: precondition }]);
+    return;
+  }
   const results: Result[] = [];
   const blocked: string[] = [];
   await context.route('**/*', async (route) => {
@@ -79,6 +127,7 @@ test('Read-only staging smoke', async ({ context, baseURL }, info) => {
       if (pageError) throw new Error('Browser error');
       writeFileSync(join(evidence, file), screenshot, { mode: 0o600, flag: 'wx' });
       results.push({ step, screenshot: file });
+      return true;
     } catch {
       // Retain only fixed diagnostics. Browser errors can contain private URLs or data.
       results.push({
@@ -90,16 +139,23 @@ test('Read-only staging smoke', async ({ context, baseURL }, info) => {
               ? 'Application raised a browser error'
               : failure,
       });
+      return false;
     } finally {
       if (!page.isClosed()) await page.close();
     }
   };
 
   let agentPath: string | null = null;
-  await check('Agents list', 'agents-list.png', async (page) => {
+  const listPassed = await check('Agents list', 'agents-list.png', async (page) => {
     agentPath = await agents(page);
   });
-  if (agentPath && /^\/agents\/[^/?#]+$/.test(agentPath)) {
+  if (!listPassed) {
+    results.push({
+      step: 'Agent detail',
+      failure: 'Agents list did not pass.',
+      blocked: true,
+    });
+  } else if (agentPath && /^\/agents\/[^/?#]+$/.test(agentPath)) {
     const path: string = agentPath;
     await check('Agent detail', 'agent-detail.png', async (page) => {
       await open(page, path);
@@ -127,20 +183,5 @@ test('Read-only staging smoke', async ({ context, baseURL }, info) => {
     await expect(artifacts.locator('.document-gallery')).toHaveAttribute('aria-busy', 'false');
   });
 
-  const table = [
-    '| Surface | Result | Evidence |',
-    '| --- | --- | --- |',
-    ...results.map(({ step, screenshot, failure }) =>
-      screenshot
-        ? `| ${step} | PASS | [${screenshot}](${screenshot}) |`
-        : `| ${step} | FAIL | ${failure} |`,
-    ),
-    '',
-  ].join('\n');
-  writeFileSync(join(evidence, 'summary.md'), table, { mode: 0o600, flag: 'wx' });
-  console.info(`\n${table}\nPrivate evidence: ${evidence}`);
-  expect(
-    results.every(({ screenshot }) => screenshot !== undefined),
-    'See smoke summary',
-  ).toBe(true);
+  finish(evidence, results);
 });
