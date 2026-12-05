@@ -39,6 +39,7 @@ cmaeg-core = { path = "../cmaeg-core", features = ["openapi"] }
 cmaeg-engine = { path = "../cmaeg-engine", features = ["openapi"] }
 cmaeg-execution = { path = "../cmaeg-execution" }
 cmaeg-http = { path = "../cmaeg-http" }
+cmaeg-lark = { path = "../cmaeg-lark" }
 cmaeg-media = { path = "../cmaeg-media" }
 cmaeg-storage = { path = "../cmaeg-storage" }
 cmaeg-telegram = { path = "../cmaeg-telegram" }

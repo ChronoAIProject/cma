@@ -17,6 +17,7 @@ members = [
     "crates/cmaeg-engine",
     "crates/cmaeg-execution",
     "crates/cmaeg-http",
+    "crates/cmaeg-lark",
     "crates/cmaeg-media",
     "crates/cmaeg-storage",
     "crates/cmaeg-telegram",
