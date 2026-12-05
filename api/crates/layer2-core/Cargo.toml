@@ -31,6 +31,7 @@ thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+unicase = "2.10"
 unicode-normalization = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
