@@ -661,6 +661,7 @@ dependencies = [
  "cma-runtime-policy",
  "cma-service-auth",
  "cma-service-migrations",
+ "cmaeg-console",
  "cmaeg-core",
  "cmaeg-delivery",
  "cmaeg-discord",
@@ -718,6 +719,18 @@ dependencies = [
  "uuid",
  "webpki-roots",
  "zip",
+]
+
+[[package]]
+name = "cmaeg-console"
+version = "0.1.0"
+dependencies = [
+ "cmaeg-core",
+ "moka",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tracing",
 ]
 
 [[package]]
