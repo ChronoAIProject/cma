@@ -91,6 +91,15 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl From<cmaeg_github::ValidationError> for Error {
+    fn from(error: cmaeg_github::ValidationError) -> Self {
+        match error {
+            cmaeg_github::ValidationError::Invalid => Self::Invalid,
+            cmaeg_github::ValidationError::Signature => Self::Signature,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Delivery {
     receipt: Receipt,
@@ -99,36 +108,10 @@ struct Delivery {
     dispatch: Option<DispatchState>,
 }
 
-/// The only GitHub data allowed to cross the gateway/provider boundary.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GithubProjection {
-    delivery_id: String,
-    event: String,
-    action: Option<String>,
-    installation_id: u64,
-    repository: GithubRepository,
-    number: u64,
-    html_url: String,
-    sender: GithubSender,
-    state: Option<String>,
-    merged: Option<bool>,
-    draft: Option<bool>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GithubRepository {
-    id: u64,
-    full_name: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GithubSender {
-    login: String,
-    r#type: Option<String>,
-}
+pub(crate) use cmaeg_github::{
+    valid_ref, validate_binding, validate_binding_verification, validate_event, validate_ping,
+    verify_signature, GithubProjection,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -301,12 +284,4 @@ fn duplicate(delivery: Delivery, event: &str, fingerprint: &str) -> Result<(Rece
 fn identity(kind: &str, value: &impl Serialize) -> String {
     let bytes = serde_json::to_vec(&("github.com", kind, value)).expect("serializable identity");
     format!("{kind}_{:x}", Sha256::digest(bytes))
-}
-
-fn valid_ref(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }

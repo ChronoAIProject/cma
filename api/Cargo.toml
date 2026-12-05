@@ -13,6 +13,7 @@ members = [
     "crates/cma-effective-config",
     "crates/cma-qualification",
     "crates/cmaeg-core",
+    "crates/cmaeg-github",
     "crates/cmaeg-engine",
     "crates/cmaeg-execution",
     "crates/cmaeg-http",

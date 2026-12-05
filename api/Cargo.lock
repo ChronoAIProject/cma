@@ -664,6 +664,7 @@ dependencies = [
  "cmaeg-core",
  "cmaeg-engine",
  "cmaeg-execution",
+ "cmaeg-github",
  "cmaeg-http",
  "cmaeg-media",
  "cmaeg-telegram",
@@ -752,6 +753,17 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "cmaeg-github"
+version = "0.1.0"
+dependencies = [
+ "hmac",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "url",
 ]
 
 [[package]]

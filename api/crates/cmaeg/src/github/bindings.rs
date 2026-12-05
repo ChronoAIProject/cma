@@ -1,9 +1,5 @@
 use super::*;
 
-// The requested/approved scopes, effective IDs and exclusions must fit the
-// existing sealed-record bound even for 20-digit IDs and full audit strings.
-const MAX_REPOSITORIES: usize = 256;
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BindingOperation {
@@ -45,23 +41,12 @@ impl Gateway {
             Err(Error::NotFound) => (),
             Err(error) => return Err(error),
         }
-        let account_id = request
-            .account_id
-            .filter(|id| *id > 0)
-            .ok_or(Error::Invalid)?;
+        let account_id = validate_binding(
+            request.installation_id,
+            request.account_id,
+            request.repository_ids.as_deref(),
+        )?;
         let repository_ids = request.repository_ids.ok_or(Error::Invalid)?;
-        if request.installation_id == 0
-            || repository_ids.is_empty()
-            || repository_ids.len() > MAX_REPOSITORIES
-            || repository_ids.contains(&0)
-            || repository_ids
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                != repository_ids.len()
-        {
-            return Err(Error::Invalid);
-        }
         let binding_id = identity("binding", &(&app.app_ref, request.installation_id));
         match self
             .installation_binding(owner, &app, request.installation_id)
@@ -170,22 +155,11 @@ impl Gateway {
         request: VerifyBindingRequest,
     ) -> Result<Binding, Error> {
         integrations::validate_key(key)?;
-        if request.expected_version == 0
-            || request.evidence_ref.trim().is_empty()
-            || request.evidence_ref.len() > 512
-            || request.evidence_ref.chars().any(char::is_control)
-            || request.repository_ids.is_empty()
-            || request.repository_ids.len() > MAX_REPOSITORIES
-            || request.repository_ids.contains(&0)
-            || request
-                .repository_ids
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                != request.repository_ids.len()
-        {
-            return Err(Error::Invalid);
-        }
+        validate_binding_verification(
+            request.expected_version,
+            &request.evidence_ref,
+            &request.repository_ids,
+        )?;
         let mut binding = self.binding(owner, id).await?;
         let app = self.read_app(owner, &binding.app_ref).await?;
         if app.status == "retired" {
