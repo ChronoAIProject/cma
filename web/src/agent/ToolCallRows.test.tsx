@@ -77,12 +77,13 @@ describe('ToolCallRow', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Ran 1 command Duration unavailable' }));
     const command = screen.getByRole('button', { name: /Call a/ });
-    fireEvent.click(screen.getByRole('button', { name: 'View in Operations' }));
+    const opener = screen.getByRole('button', { name: 'View in Operations' });
+    fireEvent.click(opener);
     expect(command).toHaveAttribute('aria-expanded', 'false');
     expect(computer.terminalSnapshot()?.id).toBe('a');
-    expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledExactlyOnceWith(opener);
     fireEvent.click(command);
-    fireEvent.click(screen.getByRole('button', { name: 'View in Operations' }));
+    fireEvent.click(opener);
     expect(command).toHaveAttribute('aria-expanded', 'true');
   });
 });

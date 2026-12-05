@@ -8,15 +8,14 @@ import type { PrepareComputerReview } from './agent/environment/ComputerRecovery
 export function useConsoleComputerObservation(
   { client, subject, agentId, authEpoch }: AgentComputerObservation['scope'],
   setPanel: (panel: AgentPanel) => void,
+  openOperations: (opener?: HTMLButtonElement) => void,
 ) {
   return useMemo(
     () =>
-      new AgentComputerObservation(
-        { client, subject, agentId, authEpoch },
-        () => setPanel('activity'),
-        () => setPanel(undefined),
+      new AgentComputerObservation({ client, subject, agentId, authEpoch }, openOperations, () =>
+        setPanel(undefined),
       ),
-    [client, subject, agentId, authEpoch, setPanel],
+    [client, subject, agentId, authEpoch, openOperations, setPanel],
   );
 }
 

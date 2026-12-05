@@ -1,3 +1,7 @@
+import { useEffect } from 'react';
+import { isServiceDenial } from '../data/services/adapter';
+import { useChannelAddress } from '../data/services/channels/detail';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { PageHeader, type Crumb } from '../ui/PageHeader';
 import { AddressedChannel } from './AddressedChannel';
@@ -10,6 +14,7 @@ import type { Denied, ServiceSession } from './client';
 export function ChannelDetail({
   evidence,
   stale,
+  refreshing,
   active,
   channelsCrumb,
   session,
@@ -22,6 +27,7 @@ export function ChannelDetail({
 }: {
   readonly evidence: ChannelEvidence;
   readonly stale: boolean;
+  readonly refreshing: boolean;
   readonly channelsCrumb: Crumb;
   readonly active: boolean;
   readonly session: ServiceSession;
@@ -33,6 +39,20 @@ export function ChannelDetail({
   readonly onDeleted: () => void;
 }) {
   const { channel, address } = evidence;
+  const { data, error, needsRecovery, busy, open } = useChannelAddress(
+    session,
+    channel,
+    address?.channel_id,
+  );
+  const checkingStatus = refreshing || busy;
+  useEffect(() => {
+    if (error) {
+      if (isServiceDenial(error)) denied(error.status);
+      onUnavailable(channel.record_id);
+    } else if (data) {
+      onRead(data);
+    }
+  }, [data, error, channel.record_id, denied, onRead, onUnavailable]);
   const readIsStale = stale || Boolean(evidence.stale);
   const deletable =
     !readIsStale &&
@@ -54,18 +74,21 @@ export function ChannelDetail({
       />
       <ChannelLifecycleStatus
         state={channelEvidenceState(evidence)}
-        addressAvailable={hasChannelAddress(channel)}
+        needsAddressRecovery={needsRecovery}
+        refreshing={checkingStatus}
         stale={readIsStale}
       />
-      <Button onClick={refresh}>Refresh channel status</Button>
-      <ExistingChannel
-        channel={channel}
-        originalAddress={address?.channel_id}
-        session={session}
-        denied={denied}
-        onRead={onRead}
-        onUnavailable={onUnavailable}
-      />
+      <Button aria-disabled={refreshing} onClick={refresh}>
+        Refresh channel status
+      </Button>
+      {!checkingStatus && needsRecovery ? (
+        <ExistingChannel channel={channel} onOpen={open} />
+      ) : null}
+      {!checkingStatus && error ? (
+        <AsyncStatus as="p" live="assertive">
+          {error.message}
+        </AsyncStatus>
+      ) : null}
       {address ? (
         <AddressedChannel
           channel={{ ...channel, ...address }}

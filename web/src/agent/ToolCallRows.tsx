@@ -102,7 +102,7 @@ function ToolCallLine({
               disabled={!computer}
               onClick={(event) => {
                 event.stopPropagation();
-                computer?.selectTerminal(tool.id);
+                computer?.selectTerminal(tool.id, event.currentTarget);
               }}
             >
               <IconRightUpOutline16 />

@@ -21,7 +21,6 @@ import { compactRecordDate, GatewayRecordMeta } from './GatewayRecordMeta';
 import { ChannelDetail } from './ChannelDetail';
 import { ChannelLifecycleStatus } from './ChannelLifecycleStatus';
 import { channelEvidenceState } from './channelEvidence';
-import { hasChannelAddress } from './channelTypes';
 import { useChannelRecords } from './useChannelRecords';
 import { duplicateChannelLabels } from './channelLabels';
 import { RelayCapabilitiesProvider } from './RelayCapabilities';
@@ -289,7 +288,6 @@ function EventGatewayBody({
                     <ChannelLifecycleStatus
                       compact
                       state={channelEvidenceState(evidence.records.get(channel.record_id)!)}
-                      addressAvailable={hasChannelAddress(channel)}
                       stale={stale || Boolean(evidence.records.get(channel.record_id)!.stale)}
                     />
                     <GatewayRecordMeta
@@ -370,9 +368,10 @@ function EventGatewayBody({
           <ChannelDetail
             evidence={evidence.records.get(channel.record_id)!}
             stale={stale}
+            refreshing={channels.busy}
             onRead={evidence.observe}
             onUnavailable={evidence.unavailable}
-            refresh={refresh}
+            refresh={requestRefresh}
             active={active && !creating && channel.record_id === current?.record_id}
             channelsCrumb={channelsCrumb}
             session={session}

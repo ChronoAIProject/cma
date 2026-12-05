@@ -1,6 +1,6 @@
 import { Button } from '../../ui/Button';
 import { Choice, Section, StringList, TextField, Toggle } from './Fields';
-import { object, optional, strings, type Fields } from './model';
+import { object, optional, strings, text, type Fields } from './model';
 import { useValidationPath } from './ValidationPath';
 import { useHmacReferenceError } from './HmacCredentialsScope';
 
@@ -15,6 +15,7 @@ export function CustomSourceFields({
 }) {
   const auth = object(value.auth),
     attachments = object(value.attachments);
+  const attachmentPointer = text(attachments.pointer);
   const set = (key: string, next: unknown) => onChange(optional(value, key, next));
   const schemaPath = useValidationPath('schema');
   const hmacError = useHmacReferenceError('auth/key_id');
@@ -76,11 +77,17 @@ export function CustomSourceFields({
         {value.attachments != null ? (
           <>
             <TextField
+              path="attachments/pointer"
               label="Attachment list path"
-              value={attachments.pointer}
+              value={attachmentPointer}
               onChange={(pointer) => set('attachments', { ...attachments, pointer })}
               required
               hint="Path inside event data, for example /attachments."
+              validationMessage={
+                attachmentPointer !== '' && !attachmentPointer.startsWith('/')
+                  ? 'Start the attachment list path with /.'
+                  : undefined
+              }
             />
             <StringList
               label="Allowed HTTPS origins"

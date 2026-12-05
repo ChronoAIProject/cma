@@ -4,22 +4,25 @@
   flex-direction: column;
   height: 100%;
   overflow: auto;
+  color-scheme: light;
   background: var(--ds-landing-bg);
   color: var(--ds-landing-ink);
   font-family: var(--dsw-font-family);
   line-height: normal;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
 }
-
+.sign-in-landing[data-landing-theme='dark'] {
+  color-scheme: dark;
+}
 .sign-in-landing a {
   color: inherit;
 }
-
 .sign-in-landing :focus-visible {
   outline: 2px solid var(--ds-landing-ink);
   outline-offset: 3px;
   box-shadow: none;
 }
-
 .sign-in-landing .sign-in-landing__skip:focus {
   inset: 12px auto auto 12px;
   z-index: 1;
@@ -70,7 +73,6 @@
   width: clamp(104px, 28vw, 132px);
   height: auto;
   aspect-ratio: 276 / 67;
-  image-rendering: pixelated;
 }
 .sign-in-landing__product {
   position: relative;
@@ -94,13 +96,11 @@
   gap: 22px;
 }
 .sign-in-landing__nav a {
-  line-height: 20px;
   padding-block: 12px;
   font-size: 14px;
   font-weight: 650;
   text-decoration: none;
 }
-
 .sign-in-landing .sign-in-landing__theme {
   width: 44px;
   height: 44px;
@@ -110,8 +110,10 @@
   background: var(--ds-landing-panel);
   color: var(--ds-landing-ink);
 }
-.sign-in-landing .sign-in-landing__theme:hover {
-  background: var(--ds-landing-quiet);
+.sign-in-landing .sign-in-landing__theme:is(:hover, :active):not(:disabled) {
+  background: var(--ds-landing-panel);
+  border-color: var(--ds-landing-edge);
+  scale: none;
 }
 .sign-in-landing .sign-in-landing__theme svg {
   width: 18px;
@@ -124,10 +126,11 @@
   gap: clamp(40px, 5vw, 72px);
   padding-block-start: clamp(16px, 2.5vw, 36px);
 }
-
-.sign-in-landing .sign-in-landing__layout:focus-visible,
-.sign-in-landing #sign-in-landing-how:focus-visible {
+.sign-in-landing .sign-in-landing__layout:focus-visible {
   outline-offset: -2px;
+}
+.sign-in-landing .sign-in-landing__section h2:focus-visible {
+  outline: none;
 }
 .sign-in-landing__hero {
   position: relative;
@@ -149,6 +152,7 @@
 .sign-in-landing__hero::after {
   content: '';
   position: absolute;
+  box-sizing: content-box;
   width: 40px;
   height: 40px;
   border: 0 solid var(--ds-landing-corner);
@@ -287,9 +291,14 @@
   color: var(--ds-landing-lime-ink);
   box-shadow: var(--ds-landing-start-shadow);
   font-size: 25px;
+  line-height: normal;
+  transition: none;
   letter-spacing: 0.03em;
 }
-.sign-in-landing .sign-in-landing__start:hover:not(:disabled, :focus-visible) {
+.sign-in-landing .sign-in-landing__start:is(:hover, :active):not(:disabled) {
+  background: var(--ds-landing-lime);
+}
+.sign-in-landing .sign-in-landing__start:hover:not(:active, :focus-visible) {
   box-shadow: var(--ds-landing-start-hover-shadow);
   translate: 0 2px;
 }
@@ -301,7 +310,6 @@
 .sign-in-landing .sign-in-landing__start:focus-visible {
   isolation: isolate;
   box-shadow: none;
-  transition: none;
 }
 /* Paint the raised key below the keyboard focus outline. */
 .sign-in-landing__start:focus-visible:not(:active)::after {
@@ -312,8 +320,8 @@
   box-shadow: var(--ds-landing-start-shadow);
   pointer-events: none;
 }
-.sign-in-landing .sign-in-landing__start:disabled {
-  cursor: progress;
+.sign-in-landing .sign-in-landing__start[aria-disabled='true'] {
+  cursor: pointer;
   opacity: 1;
 }
 .sign-in-landing .sign-in-landing__how-link {
@@ -324,9 +332,6 @@
   font-size: 15px;
   font-weight: 650;
   text-decoration: none;
-}
-.sign-in-landing .sign-in-landing__how-link:hover {
-  background: var(--ds-landing-checker);
 }
 .sign-in-landing__actions svg {
   flex: none;
@@ -490,8 +495,5 @@
 @media (prefers-reduced-motion: reduce) {
   .sign-in-landing .sign-in-landing__motion {
     display: none;
-  }
-  .sign-in-landing .sign-in-landing__start:is(:hover, :active):not(:disabled) {
-    translate: none;
   }
 }

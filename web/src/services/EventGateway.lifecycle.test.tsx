@@ -119,6 +119,57 @@ it('keeps the mounted draft through readiness, failed read and malformed metadat
   expect(writes()).toHaveLength(0);
 });
 
+it.each([200, 503])('shows refresh progress until the address check returns %s', async (code) => {
+  const original = channel(false);
+  const { fetcher, writes } = fixture(original);
+  fireEvent.click(
+    await within(screen.getByRole('tree')).findByRole('button', { name: /^Original/ }),
+  );
+  const details = within(screen.getByRole('region', { name: 'Original details' }));
+  const status = () => details.getAllByRole('status').find((node) => node.ariaLive === 'polite');
+  expect(status()).toHaveTextContent('Creation incomplete');
+  let resolveList!: (response: Response) => void;
+  let resolveAddress!: (response: Response) => void;
+  const list = new Promise<Response>((resolve) => {
+    resolveList = resolve;
+  });
+  const address = new Promise<Response>((resolve) => {
+    resolveAddress = resolve;
+  });
+  fetcher.mockImplementation(async (url) => {
+    if (url === '/api/event-gateway/v1/channels') return list;
+    if (url === '/api/event-gateway/v1/channels/original-channel') return address;
+    throw new Error('Unexpected channel refresh request');
+  });
+
+  const refreshStatus = details.getByRole('button', { name: 'Refresh channel status' });
+  fireEvent.click(refreshStatus);
+  const pendingListStatus = status()?.textContent;
+  await act(async () => {
+    resolveList(json({ items: [{ ...original, endpoints: undefined }] }));
+  });
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      '/api/event-gateway/v1/channels/original-channel',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ),
+  );
+  expect(details.queryByText(/channel address unavailable/i)).not.toBeInTheDocument();
+  expect(details.queryByText(/recover the original channel address/i)).not.toBeInTheDocument();
+  expect(status()).toHaveTextContent('Refreshing channel status');
+  expect(pendingListStatus).toContain('Refreshing channel status');
+  expect(details.queryByLabelText('Original channel ID')).not.toBeInTheDocument();
+
+  await act(async () => resolveAddress(json(original, code)));
+  await waitFor(() => expect(status()).toHaveTextContent('Creation incomplete'));
+  if (code === 503) expect(status()).toHaveTextContent('status stale');
+  expect(status()).not.toHaveTextContent('Refreshing channel status');
+  expect(details.queryByText(/channel address unavailable/i)).not.toBeInTheDocument();
+  expect(details.queryByText(/recover the original channel address/i)).not.toBeInTheDocument();
+  expect(details.queryByLabelText('Original channel ID')).not.toBeInTheDocument();
+  expect(writes()).toHaveLength(0);
+});
+
 it('retains the exact uncertain request while readiness blocks retry and never replays on refresh', async () => {
   const { current, writes } = fixture(channel());
   const settings = await open();
@@ -279,6 +330,7 @@ it.each([false, true])(
       await within(screen.getByRole('tree')).findByRole('button', { name: /^Original/ }),
     );
     const input = await screen.findByLabelText('Original channel ID');
+    expect(screen.getByText(/recover the original channel address/i)).toBeVisible();
     fireEvent.change(input, { target: { value: 'original-channel' } });
     await act(async () => {
       fireEvent.submit(input.closest('form')!);

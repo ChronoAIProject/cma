@@ -26,7 +26,7 @@ body {
   --ds-landing-start-hover-shadow: 0 4px 0 var(--ds-landing-lime-ink);
 }
 
-body[data-ds-dark-theme] {
+body :where([data-landing-theme='dark']) {
   --ds-landing-bg: #111612;
   --ds-landing-panel: #172019;
   --ds-landing-quiet: #1d2820;
@@ -40,4 +40,6 @@ body[data-ds-dark-theme] {
   --ds-landing-edge: #4c5f52;
   --ds-landing-drop: #26352b;
   --ds-landing-pip-edge: var(--ds-landing-edge);
+  --ds-landing-hero-shadow: 6px 6px 0 var(--ds-landing-drop);
+  --ds-landing-card-shadow: 4px 4px 0 var(--ds-landing-drop);
 }
