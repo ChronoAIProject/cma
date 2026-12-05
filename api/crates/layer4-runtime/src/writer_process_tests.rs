@@ -111,6 +111,56 @@ fn never_relay(_pid: i32) -> Result<bool, String> {
     Ok(false)
 }
 
+#[test]
+fn writer_absence_requires_the_current_desktop_identity() {
+    let desktop = (5, 100);
+    let table = BTreeMap::from([
+        (1, live_record(1, 0, 1, 1)),
+        (5, live_record(5, 1, 5, 100)),
+        (6, live_record(6, 5, 5, 101)),
+        (7, live_record(7, 6, 7, 102)),
+    ]);
+    assert_eq!(
+        verify_writer_absence(&table, 1, Some(desktop), never_relay),
+        Ok(())
+    );
+    assert!(verify_writer_absence(&table, 1, None, never_relay).is_err());
+    let changes: [fn(&mut ProcessRecord); 5] = [
+        |root: &mut ProcessRecord| root.started += 1,
+        |root: &mut ProcessRecord| root.parent = 0,
+        |root: &mut ProcessRecord| root.session = 1,
+        |root: &mut ProcessRecord| root.group = 1,
+        |root: &mut ProcessRecord| root.state = 'Z',
+    ];
+    for change in changes {
+        let mut changed = table.clone();
+        change(changed.get_mut(&5).unwrap());
+        assert!(verify_writer_absence(&changed, 1, Some(desktop), never_relay).is_err());
+    }
+
+    let mut orphaned = table;
+    orphaned.get_mut(&7).unwrap().parent = 1;
+    assert!(verify_writer_absence(&orphaned, 1, Some(desktop), never_relay).is_err());
+}
+
+#[test]
+fn writer_absence_with_desktop_still_checks_unattributed_processes() {
+    let mut table = BTreeMap::from([
+        (1, live_record(1, 0, 1, 1)),
+        (5, live_record(5, 1, 5, 100)),
+        (RELAY, live_record(RELAY, 0, RELAY, 110)),
+    ]);
+    let desktop = Some((5, 100));
+    let is_relay = |pid| Ok(pid == RELAY);
+    assert_eq!(verify_writer_absence(&table, 1, desktop, is_relay), Ok(()));
+    assert_eq!(
+        verify_writer_absence(&table, 1, desktop, |_| Err("inspection failed".into())),
+        Err("inspection failed".into()),
+    );
+    table.insert(31, live_record(31, RELAY, RELAY, 111));
+    assert!(verify_writer_absence(&table, 1, desktop, is_relay).is_err());
+}
+
 fn live_record(pid: i32, parent: i32, session: i32, start: u64) -> ProcessRecord {
     parse_stat(
         pid,

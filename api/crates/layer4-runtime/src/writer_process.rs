@@ -109,8 +109,7 @@ fn writer_states(
 }
 
 /// Unlike checkpoint quiescence, recovery does not stop or trust an unknown
-/// writer, including an older supervisor ancestor. The pinned runtime executes
-/// as the container's PID 1; every other live process must already have exited.
+/// writer, including an older supervisor ancestor.
 #[cfg(any(target_os = "linux", test))]
 fn unexpected_live_processes(table: &BTreeMap<i32, ProcessRecord>, supervisor: i32) -> Vec<i32> {
     table
@@ -149,43 +148,10 @@ pub(super) fn verify_fallback_absence(
     }
     let verified = siblings
         .iter()
-        .filter_map(|&(pid, started)| {
-            let root = table.get(&pid)?;
-            if root.started == started
-                && root.session == pid
-                && root.group == pid
-                && !matches!(root.state, 'Z' | 'X')
-            {
-                Some((pid, started))
-            } else {
-                None
-            }
-        })
+        .copied()
+        .filter(|&(pid, started)| live_session_leader(table, pid, started).is_some())
         .collect::<BTreeMap<_, _>>();
-    let mut sibling_processes = table
-        .iter()
-        .filter_map(|(&pid, record)| {
-            verified
-                .get(&record.session)
-                .is_some_and(|started| record.started >= *started)
-                .then_some(pid)
-        })
-        .collect::<BTreeSet<_>>();
-    loop {
-        let before = sibling_processes.len();
-        for (&pid, record) in table {
-            if sibling_processes.contains(&record.parent)
-                && table
-                    .get(&record.parent)
-                    .is_some_and(|parent| parent.started <= record.started)
-            {
-                sibling_processes.insert(pid);
-            }
-        }
-        if sibling_processes.len() == before {
-            break;
-        }
-    }
+    let sibling_processes = session_processes(table, &verified);
     for (pid, record) in table {
         if matches!(record.state, 'Z' | 'X')
             || ancestors.contains(pid)
@@ -193,10 +159,8 @@ pub(super) fn verify_fallback_absence(
         {
             continue;
         }
-        // The fixed non-writing control relay that carries each Kubernetes
-        // exec RPC is exempt, as in `require_no_other_processes`. Any other
-        // unattributed process, including a non-relay child of the relay,
-        // still prevents the proof, and so does a failure to inspect it.
+        // Relay children and processes whose custody cannot be established
+        // still prevent the proof.
         if !is_relay(*pid)? {
             return Err("unattributed live processes prevent process-zero proof by session".into());
         }
@@ -204,20 +168,89 @@ pub(super) fn verify_fallback_absence(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-pub(super) fn require_no_other_processes(supervisor: i32) -> Result<(), String> {
-    let mut processes = Vec::new();
-    for pid in unexpected_live_processes(&process_table()?, supervisor) {
-        if !crate::writer_control_relay::is_nonwriting_relay(pid)? {
-            processes.push(pid);
+#[cfg(any(target_os = "linux", test))]
+fn live_session_leader(
+    table: &BTreeMap<i32, ProcessRecord>,
+    pid: i32,
+    started: u64,
+) -> Option<&ProcessRecord> {
+    table.get(&pid).filter(|root| {
+        root.started == started
+            && root.session == pid
+            && root.group == pid
+            && !matches!(root.state, 'Z' | 'X')
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn session_processes(
+    table: &BTreeMap<i32, ProcessRecord>,
+    leaders: &BTreeMap<i32, u64>,
+) -> BTreeSet<i32> {
+    let mut processes = table
+        .iter()
+        .filter_map(|(&pid, record)| {
+            leaders
+                .get(&record.session)
+                .is_some_and(|started| record.started >= *started)
+                .then_some(pid)
+        })
+        .collect::<BTreeSet<_>>();
+    loop {
+        let before = processes.len();
+        for (&pid, record) in table {
+            if processes.contains(&record.parent)
+                && table
+                    .get(&record.parent)
+                    .is_some_and(|parent| parent.started <= record.started)
+            {
+                processes.insert(pid);
+            }
+        }
+        if processes.len() == before {
+            break;
         }
     }
-    if processes.is_empty() {
+    processes
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn require_no_other_processes(
+    supervisor: i32,
+    desktop: Option<(i32, u64)>,
+) -> Result<(), String> {
+    verify_writer_absence(
+        &process_table()?,
+        supervisor,
+        desktop,
+        crate::writer_control_relay::is_nonwriting_relay,
+    )
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn verify_writer_absence(
+    table: &BTreeMap<i32, ProcessRecord>,
+    supervisor: i32,
+    desktop: Option<(i32, u64)>,
+    mut is_relay: impl FnMut(i32) -> Result<bool, String>,
+) -> Result<(), String> {
+    let desktop_processes = desktop
+        .filter(|&(pid, started)| {
+            live_session_leader(table, pid, started).is_some_and(|root| root.parent == supervisor)
+        })
+        .map(|leader| session_processes(table, &BTreeMap::from([leader])))
+        .unwrap_or_default();
+    let mut remaining = 0;
+    for pid in unexpected_live_processes(table, supervisor) {
+        if !desktop_processes.contains(&pid) && !is_relay(pid)? {
+            remaining += 1;
+        }
+    }
+    if remaining == 0 {
         Ok(())
     } else {
         Err(format!(
-            "{} live processes remain alongside the supervisor",
-            processes.len()
+            "{remaining} live processes remain alongside the supervisor"
         ))
     }
 }

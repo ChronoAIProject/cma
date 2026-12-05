@@ -26,6 +26,13 @@ pub(crate) struct SupervisorBoundary {
 
 impl SupervisorBoundary {
     pub(crate) fn require_no_writers(self) -> Result<(), String> {
+        self.require_no_writers_with_desktop(None)
+    }
+
+    pub(crate) fn require_no_writers_with_desktop(
+        self,
+        desktop: Option<&crate::desktop_process::DesktopSession>,
+    ) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         if let Some(root) = self.root {
             let supervisor = CHILD_SUPERVISOR.get().ok_or("writer boundary is absent")?;
@@ -33,8 +40,16 @@ impl SupervisorBoundary {
                 .spawn_gate
                 .write()
                 .map_err(|_| "writer spawn gate is poisoned")?;
-            return crate::writer_process::require_no_other_processes(root);
+            let desktop_identity = || desktop.and_then(|desktop| desktop.live_process_identity());
+            let leader = desktop_identity();
+            crate::writer_process::require_no_other_processes(root, leader)?;
+            if leader.is_some() && leader != desktop_identity() {
+                return Err("desktop leader changed during writer absence verification".into());
+            }
+            return Ok(());
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = desktop;
         if cfg!(test) {
             Ok(())
         } else {

@@ -53,7 +53,7 @@ impl Supervisor {
             return Ok(Ok(faults));
         }
         self.writer_boundary
-            .require_no_writers()
+            .require_no_writers_with_desktop(self.desktop_process.as_ref())
             .map_err(finality)?;
         let config = self.config.clone();
         self.mutations
