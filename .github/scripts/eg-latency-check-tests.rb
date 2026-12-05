@@ -16,17 +16,19 @@ class GatewayLatencyCheckTest < Minitest::Test
     @root = Dir.mktmpdir('eg-latency-check-')
     @api = File.join(@root, 'api')
     @scripts = File.join(@root, '.github/scripts')
-    FileUtils.mkdir_p([File.join(@api, 'target'), @scripts])
+    @bin = File.join(@root, 'bin')
+    FileUtils.mkdir_p([File.join(@api, 'target'), @scripts, @bin])
     runner = File.join(ROOT, '.github/scripts/eg-latency-check.py')
     FileUtils.cp(runner, @scripts) if File.file?(runner)
-    File.write(File.join(@scripts, 'backend-nextest.sh'), <<~'SH')
+    File.write(File.join(@bin, 'cargo'), <<~'SH')
       #!/usr/bin/env bash
       exec python3 - "$@" <<'PY'
       import json, os, signal, sys
       from pathlib import Path
       calls = Path('calls.json')
       rows = json.loads(calls.read_text()) if calls.exists() else []
-      rows.append(sys.argv[1:])
+      rows.append({'args': sys.argv[1:], 'reuse': os.environ.get('CMA_NEXTEST_REUSE'),
+                   'incremental': os.environ.get('CARGO_INCREMENTAL')})
       calls.write_text(json.dumps(rows))
       if os.environ.get('TEST_SIGNAL') == '1':
           Path('ready').write_text(str(os.getpid()))
@@ -41,12 +43,14 @@ class GatewayLatencyCheckTest < Minitest::Test
       raise SystemExit(statuses[min(len(rows) - 1, len(statuses) - 1)])
       PY
     SH
+    FileUtils.chmod(0o755, File.join(@bin, 'cargo'))
     git('init', '-q')
     git('add', '.')
     git('-c', 'user.name=Test Fixture', '-c', 'user.email=fixture@example.test',
         '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'Synthetic latency runner fixture')
     @head = git('rev-parse', 'HEAD').strip
     @env = {'BASH_ENV' => nil, 'TEST_STATUSES' => '0', 'TEST_MISSING' => '0', 'TEST_SIGNAL' => '0',
+            'PATH' => "#{@bin}:#{ENV.fetch('PATH')}", 'CMA_NEXTEST_REUSE' => '1', 'CARGO_INCREMENTAL' => '1',
             'GITHUB_RUN_ID' => '41', 'GITHUB_RUN_ATTEMPT' => '2'}
     workflow = YAML.load_file(File.join(ROOT, '.github/workflows/ci-rust.yml'))
     @command = workflow.fetch('jobs').fetch('timing').fetch('steps').find do |step|
@@ -78,7 +82,12 @@ class GatewayLatencyCheckTest < Minitest::Test
   end
 
   def assert_one_invocation
-    assert_equal [['run', '--run-ignored', 'only', '-E', SELECTOR, '--success-output', 'final']], calls
+    args = ['nextest', 'run', '--release', '--locked', '--package', 'cmaeg', '--test', 'latency_budget',
+            '--run-ignored', 'only', '-E', SELECTOR, '--test-threads', '1', '--no-tests', 'fail',
+            '--success-output', 'final']
+    assert_equal [{'args' => args, 'reuse' => nil, 'incremental' => '0'}], calls
+    assert_equal args, result.fetch('nextest_args')
+    assert_equal 'release', result.fetch('profile')
   end
 
   def test_first_failure_cannot_be_replaced_by_a_later_success
