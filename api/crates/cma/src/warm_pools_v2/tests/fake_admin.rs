@@ -1,0 +1,85 @@
+//! The fake store's three-state operator admission ledger.
+use layer2_core::warm_pool::{pool_shard_id, WarmPoolStatus, WarmPoolTarget};
+
+use super::super::ports::{AdminAdmission, AdminPoolWrite, WarmPoolV2Error};
+use super::fake_store::{record_for, Admission, StoreState};
+
+pub(super) fn admit(
+    state: &mut StoreState,
+    write: &AdminPoolWrite,
+) -> Result<AdminAdmission, WarmPoolV2Error> {
+    let ledger_key = write
+        .idempotency_key
+        .clone()
+        .map(|key| (write.caller_subject.clone(), write.route, key));
+    if let Some(key) = &ledger_key {
+        if let Some(admission) = state.admissions.get(key).cloned() {
+            if admission.digest != write.payload_digest {
+                return Ok(AdminAdmission::PayloadMismatch);
+            }
+            let record = state.targets[&admission.pool_id].clone();
+            return Ok(if admission.settled {
+                AdminAdmission::Settled(record)
+            } else {
+                AdminAdmission::Accepted(record)
+            });
+        }
+    }
+    let existing = state.targets.get(&write.pool_id).cloned();
+    match (&existing, write.expected_revision) {
+        (None, Some(_)) => return Ok(AdminAdmission::NotFound),
+        (Some(record), Some(revision)) if record.revision != revision => {
+            return Ok(AdminAdmission::RevisionConflict)
+        }
+        _ => {}
+    }
+    if let Some(record) = &existing {
+        let status = record.target.status;
+        if !matches!(status, WarmPoolStatus::Preparing | WarmPoolStatus::Active) {
+            return Ok(AdminAdmission::NotWritable(status));
+        }
+    }
+    let lease = state.grant_for_admin(&write.pool_id, &write.owner_member, write.now_ms);
+    let op_id = lease.op_id.clone();
+    let record = match existing {
+        Some(mut record) => {
+            record.target.target_replicas = write.target_replicas;
+            record.target.op_lease = Some(lease);
+            record.revision += 1;
+            record
+        }
+        None => record_for(
+            WarmPoolTarget {
+                pool_id: write.pool_id.clone(),
+                shard_id: pool_shard_id(&write.pool_id),
+                lane_machine: write.lane.is_machine(),
+                mode: write.mode,
+                status: WarmPoolStatus::Preparing,
+                isolation_profile_sha256: write.isolation_profile_sha256.clone(),
+                target_replicas: write.target_replicas,
+                operator_replicas: Some(write.target_replicas),
+                active_claims: 0,
+                release_seq: 0,
+                retire_eligible_after_ms: None,
+                last_detached_at_ms: write.now_ms,
+                idle_ttl_ms: None,
+                op_lease: Some(lease),
+            },
+            write.configuration.clone(),
+        ),
+    };
+    state.targets.insert(write.pool_id.clone(), record.clone());
+    if let Some(key) = ledger_key {
+        state.admissions.insert(
+            key,
+            Admission {
+                digest: write.payload_digest.clone(),
+                op_id,
+                pool_id: write.pool_id.clone(),
+                settled: false,
+            },
+        );
+    }
+    state.count_write();
+    Ok(AdminAdmission::Accepted(record))
+}

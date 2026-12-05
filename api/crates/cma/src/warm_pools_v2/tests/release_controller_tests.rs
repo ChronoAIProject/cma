@@ -1,0 +1,281 @@
+//! `PoolOp 1`: single-track lane releases, symmetric across both lanes.
+use layer2_core::warm_pool::{
+    WarmPoolLane, WarmPoolMode, WarmPoolStatus, CANDIDATE_PREWARM_DEADLINE_MS,
+    DEFAULT_SUPERSEDED_COOLDOWN_MS,
+};
+
+use super::super::ports::PoolStore;
+use super::super::release_controller::{AbortReason, LaneStep};
+use super::fakes::{image, target, Harness, StaticShards, Wake, MEMBER};
+use super::NOW;
+
+/// Make `lane` serve release `version` from an active default with `replicas` Ready members.
+async fn serving(harness: &Harness, lane: WarmPoolLane, version: u32, replicas: u32) -> String {
+    harness.store.seed_lane_releases(NOW).await.unwrap();
+    let record = target(
+        lane,
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Active,
+        version,
+        replicas,
+    );
+    let pool_id = record.target.pool_id.clone();
+    harness.control.provide(&pool_id, replicas, replicas);
+    harness.store.insert(record);
+    let mut release = harness.store.lane(lane);
+    release.release_seq = 1;
+    release.active_image = Some(image(lane, version));
+    release.active_default_pool_id = Some(pool_id.clone());
+    harness.store.set_lane(release);
+    harness.source.release(lane, version, replicas);
+    pool_id
+}
+
+#[tokio::test]
+async fn each_lane_stages_waits_for_ready_and_promotes_in_one_cutover() {
+    for lane in WarmPoolLane::ALL {
+        let harness = Harness::new();
+        let old = serving(&harness, lane, 1, 2).await;
+        let desired = harness.source.release(lane, 2, 2);
+        let controller = harness.lanes();
+
+        let staged = controller
+            .evaluate(&harness.store.lane(lane), MEMBER, NOW)
+            .await
+            .unwrap();
+        assert_eq!(
+            staged,
+            LaneStep::Staged {
+                pool_id: desired.pool_id.clone()
+            }
+        );
+        let release = harness.store.lane(lane);
+        let candidate = release.candidate.clone().unwrap();
+        assert_eq!(candidate.pool_id, desired.pool_id);
+        assert_eq!(candidate.release_seq, 2);
+        assert_eq!(candidate.deadline_at_ms, NOW + CANDIDATE_PREWARM_DEADLINE_MS);
+        assert_eq!(release.active_default_pool_id.as_deref(), Some(old.as_str()));
+        let prepared = harness.store.target(&desired.pool_id).target;
+        assert_eq!(prepared.status, WarmPoolStatus::Preparing);
+        assert_eq!(prepared.target_replicas, 2);
+        assert_eq!(harness.wake.take(), [Wake::Pool(desired.pool_id.clone())]);
+
+        harness.control.provide(&desired.pool_id, 2, 1);
+        let waiting = controller
+            .evaluate(&harness.store.lane(lane), MEMBER, NOW + 1_000)
+            .await
+            .unwrap();
+        assert_eq!(
+            waiting,
+            LaneStep::Waiting {
+                pool_id: desired.pool_id.clone(),
+                ready: 1,
+                target: 2
+            }
+        );
+        assert_eq!(harness.store.lane(lane).release_seq, 1);
+        assert!(harness.wake.take().is_empty());
+
+        harness.control.set_ready(&desired.pool_id, 2);
+        let cutover = NOW + 2_000;
+        let promoted = controller
+            .evaluate(&harness.store.lane(lane), MEMBER, cutover)
+            .await
+            .unwrap();
+        assert_eq!(
+            promoted,
+            LaneStep::Promoted {
+                pool_id: desired.pool_id.clone(),
+                superseded_pool_id: Some(old.clone())
+            }
+        );
+        let release = harness.store.lane(lane);
+        assert_eq!(release.release_seq, 2);
+        assert_eq!(
+            release.active_default_pool_id.as_deref(),
+            Some(desired.pool_id.as_str())
+        );
+        assert!(release.candidate.is_none());
+        let active = harness.store.target(&desired.pool_id).target;
+        assert_eq!(active.status, WarmPoolStatus::Active);
+        let superseded = harness.store.target(&old).target;
+        assert_eq!(superseded.status, WarmPoolStatus::Draining);
+        assert_eq!(superseded.target_replicas, 0);
+        assert_eq!(
+            superseded.retire_eligible_after_ms,
+            Some(cutover + DEFAULT_SUPERSEDED_COOLDOWN_MS)
+        );
+        assert_eq!(
+            harness.wake.take(),
+            [
+                Wake::Pool(old.clone()),
+                Wake::Pool(desired.pool_id.clone()),
+                Wake::Prepared(lane)
+            ]
+        );
+        let current = controller
+            .evaluate(&harness.store.lane(lane), MEMBER, cutover)
+            .await
+            .unwrap();
+        assert_eq!(current, LaneStep::Current);
+    }
+}
+
+#[tokio::test]
+async fn an_expired_candidate_aborts_while_the_active_default_keeps_serving() {
+    for lane in WarmPoolLane::ALL {
+        let harness = Harness::new();
+        let old = serving(&harness, lane, 1, 2).await;
+        let desired = harness.source.release(lane, 2, 2);
+        let controller = harness.lanes();
+        controller
+            .evaluate(&harness.store.lane(lane), MEMBER, NOW)
+            .await
+            .unwrap();
+        harness.control.provide(&desired.pool_id, 2, 1);
+        harness.wake.take();
+
+        let expired = NOW + CANDIDATE_PREWARM_DEADLINE_MS;
+        let step = controller
+            .evaluate(&harness.store.lane(lane), MEMBER, expired)
+            .await
+            .unwrap();
+        assert_eq!(
+            step,
+            LaneStep::Aborted {
+                pool_id: desired.pool_id.clone(),
+                reason: AbortReason::Expired
+            }
+        );
+        let release = harness.store.lane(lane);
+        assert!(release.candidate.is_none());
+        assert_eq!(release.release_seq, 1);
+        assert_eq!(release.active_default_pool_id.as_deref(), Some(old.as_str()));
+        let active = harness.store.target(&old).target;
+        assert_eq!((active.status, active.target_replicas), (WarmPoolStatus::Active, 2));
+        let aborted = harness.store.target(&desired.pool_id).target;
+        assert_eq!(aborted.status, WarmPoolStatus::Draining);
+        assert_eq!(aborted.target_replicas, 0);
+        assert_eq!(aborted.retire_eligible_after_ms, Some(expired));
+        assert_eq!(
+            harness.wake.take(),
+            [Wake::Pool(desired.pool_id.clone()), Wake::Lane(lane)]
+        );
+
+        // The same release is not restaged while its aborted pool still retires.
+        let retiring = controller
+            .evaluate(&harness.store.lane(lane), MEMBER, expired + 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            retiring,
+            LaneStep::Retiring {
+                pool_id: desired.pool_id.clone()
+            }
+        );
+        assert!(harness.store.lane(lane).candidate.is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_newer_release_supersedes_a_candidate_that_is_still_warming() {
+    let harness = Harness::new();
+    let lane = WarmPoolLane::Agent;
+    serving(&harness, lane, 1, 2).await;
+    let first = harness.source.release(lane, 2, 2);
+    let controller = harness.lanes();
+    controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW)
+        .await
+        .unwrap();
+    let newest = harness.source.release(lane, 3, 2);
+    let aborted = controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW + 1_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        aborted,
+        LaneStep::Aborted {
+            pool_id: first.pool_id.clone(),
+            reason: AbortReason::Superseded
+        }
+    );
+    let staged = controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW + 2_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        staged,
+        LaneStep::Staged {
+            pool_id: newest.pool_id.clone()
+        }
+    );
+    assert_eq!(
+        harness.store.lane(lane).candidate.unwrap().pool_id,
+        newest.pool_id
+    );
+}
+
+#[tokio::test]
+async fn an_operator_target_outranks_the_fixed_default_and_retargets_in_place() {
+    let harness = Harness::new();
+    let lane = WarmPoolLane::Machine;
+    let current = serving(&harness, lane, 1, 2).await;
+    let controller = harness.lanes();
+    let mut release = harness.store.lane(lane);
+    release.active_operator_replicas = Some(5);
+    harness.store.set_lane(release);
+
+    let retargeted = controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW)
+        .await
+        .unwrap();
+    assert_eq!(
+        retargeted,
+        LaneStep::Retargeted {
+            pool_id: current.clone(),
+            target_replicas: 5
+        }
+    );
+    assert_eq!(harness.store.target(&current).target.target_replicas, 5);
+    assert_eq!(harness.wake.take(), [Wake::Pool(current.clone())]);
+
+    let desired = harness.source.release(lane, 2, 2);
+    controller
+        .evaluate(&harness.store.lane(lane), MEMBER, NOW + 1_000)
+        .await
+        .unwrap();
+    assert_eq!(harness.store.target(&desired.pool_id).target.target_replicas, 5);
+}
+
+#[tokio::test]
+async fn only_the_lane_shard_owner_acts_and_missing_lane_records_are_reseeded() {
+    let harness = Harness::new();
+    let controller = harness.lanes();
+    let owner = StaticShards::of(
+        MEMBER,
+        WarmPoolLane::ALL.into_iter().map(WarmPoolLane::shard_id).collect(),
+    );
+    assert!(controller.pass(&owner, NOW).await.is_empty());
+    assert_eq!(harness.store.state().seeds, 1);
+
+    serving(&harness, WarmPoolLane::Agent, 1, 2).await;
+    let desired = harness.source.release(WarmPoolLane::Agent, 2, 2);
+    let elsewhere = StaticShards::of("cma-1", Vec::new());
+    assert!(controller.pass(&elsewhere, NOW).await.is_empty());
+    assert!(harness.store.lane(WarmPoolLane::Agent).candidate.is_none());
+
+    let steps: Vec<(WarmPoolLane, LaneStep)> = controller
+        .pass(&owner, NOW)
+        .await
+        .into_iter()
+        .map(|(lane, step)| (lane, step.unwrap()))
+        .collect();
+    assert!(steps.contains(&(
+        WarmPoolLane::Agent,
+        LaneStep::Staged {
+            pool_id: desired.pool_id
+        }
+    )));
+    assert!(steps.contains(&(WarmPoolLane::Machine, LaneStep::Unconfigured)));
+}
