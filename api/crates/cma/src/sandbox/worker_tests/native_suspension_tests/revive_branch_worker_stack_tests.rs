@@ -18,6 +18,9 @@
 //! Production tracing events inside each branch are the debugger-free
 //! markers.
 use super::{fixture_placement, wait_for_retry, MigrationRuntime, UpdateFixtureReceiver};
+use crate::agent_manager::takeover::{
+    CustodyRequest, MongoOperationGrant, ReceiverGrantStore, SandboxOperationAuthority,
+};
 use crate::dependency_test_support::worker_stack::{
     on_workers, record_environment, setup_runtime, Capture, Site, Workers, TWO_MIB,
 };
@@ -1097,6 +1100,212 @@ fn revive_replays_a_lost_batch_reply_once_on_two_mib_workers() {
     assert_eq!((attempts, executions), (3, 1));
     on_fixture_thread(&setup, move || revival.remove());
     workers.verify(sites);
+}
+
+struct ReacquiredReviveReceiver(MongoOperationGrant);
+
+#[async_trait::async_trait]
+impl SandboxReceiverCustody for ReacquiredReviveReceiver {
+    async fn confirm_operation(
+        &self,
+        scope: &layer2_core::agent_ownership::WorkScope<'_>,
+        claim: &OperationContext,
+    ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
+        if self
+            .0
+            .committed_grant(scope, CustodyRequest::Operation(claim))
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        UpdateFixtureReceiver(self.0.store.as_ref().clone())
+            .confirm_operation(scope, claim)
+            .await
+    }
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+fn revive_reopens_after_reacquiring_fence_thirteen() {
+    const WHAT: &str = "revive-reacquired-fence";
+    let setup = setup_runtime();
+    let revival = on_fixture_thread(&setup, || async {
+        let mut revival = Revival::admit(false).await;
+        revival
+            .sandboxes()
+            .update_one(
+                doc! {"_id": revival.reviving.id.as_str()},
+                doc! {"$set": {"op_fence": 12_i64, "op_lease.op_fence": 12_i64}},
+            )
+            .await
+            .unwrap();
+        revival.revive = revival
+            .store
+            .read_admitted_sandbox_operation(
+                &revival.reviving.id,
+                layer2_core::sandbox_shard_id(revival.reviving.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(revival.revive.lease.op_fence, 12);
+        revival
+    });
+    let adapter = Arc::new(Interposer::new(revival.runtime.adapter.clone(), None));
+    let worker = on_fixture_thread(&setup, || async {
+        let worker = retained_worker(revival.store.clone(), adapter.clone()).await;
+        let effects =
+            retained_effects(&worker, &revival.store, &revival.custody, adapter.clone()).await;
+        worker
+            .install_scoped_operations(
+                revival.store.clone(),
+                ReacquiredReviveReceiver(MongoOperationGrant {
+                    store: revival.store.clone(),
+                    routing: fixture_placement(&revival.revive),
+                }),
+                effects,
+            )
+            .unwrap();
+        worker
+    });
+    let workers = Workers::new(TWO_MIB);
+    adapter.lose_next_reply();
+    let (first, _) = on_workers(&workers, WHAT, sweep(&worker, &revival.revive));
+    assert_eq!(first.unwrap(), 1, "a lost reply leaves a durable retry");
+    assert_eq!(adapter.replies(), (0, 1));
+
+    let next = on_fixture_thread(&setup, || claim_reopen_at_fence_thirteen(&revival));
+    let (second, _) = on_workers(&workers, WHAT, sweep(&worker, &next));
+    assert_eq!(second.unwrap(), 1, "reacquired Revive must publish");
+    assert_eq!(adapter.replies(), (1, 1));
+    assert_eq!(revival.provider(), (0, 1, 2, 1));
+    on_fixture_thread(&setup, || async {
+        let active = revival.snapshot().await;
+        assert_eq!(active.sandbox.status, SandboxStatus::Active);
+        assert_eq!(
+            active.sandbox.lifecycle.home,
+            revival.reviving.lifecycle.home
+        );
+        assert_eq!(active.agent.status, AgentStatus::Ready);
+        assert_eq!(
+            active.agent.conversation.conversation_id,
+            revival.agent.conversation.conversation_id
+        );
+        let row = revival.row().await;
+        assert_eq!(row.get_i64("op_fence").unwrap(), 13);
+        let owner = row.get_document("sandbox_receiver_owner").unwrap();
+        assert!(owner.get_i64("epoch").unwrap() > next.owner_epoch as i64);
+    });
+    on_fixture_thread(&setup, move || revival.remove());
+}
+
+async fn claim_reopen_at_fence_thirteen(revival: &Revival) -> OperationContext {
+    let retry = wait_for_retry(&revival.store, &revival.revive).await;
+    let row = revival.row().await;
+    let incarnation = row.get_document("op_receiver_incarnation").unwrap();
+    assert_eq!(incarnation.get_i64("operation_fence").unwrap(), 12);
+    let owner: layer3_adapter::owner_protocol::SandboxTransportOwner =
+        mongodb::bson::deserialize_from_document(
+            row.get_document("sandbox_receiver_owner").unwrap().clone(),
+        )
+        .unwrap();
+    let handle = RuntimeHandle::new(incarnation.get_str("runtime_id").unwrap());
+    assert!(row.get_document("op_revive_dispatch").is_ok());
+    let filter = doc! {"_id": revival.reviving.id.as_str()};
+    revival
+        .sandboxes()
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"op_lease.lease_until_ms": 0_i64}},
+        )
+        .await
+        .unwrap();
+    let mut expired = retry.clone();
+    expired.lease.lease_until_ms = 0;
+    let Confirmed::Applied(next) = revival
+        .store
+        .sandbox_phases("reviving")
+        .claim_expired_operation(&expired, &expired.lease.owner_member, expired.owner_epoch)
+        .await
+        .unwrap()
+    else {
+        panic!("expected the same member to reacquire its expired lease");
+    };
+    assert_eq!(next.lease.op_fence, 13);
+    assert_eq!(next.keys(), retry.keys());
+    assert_eq!(
+        revival
+            .store
+            .refresh_incarnation_context(&retry)
+            .await
+            .unwrap(),
+        Some(next.clone())
+    );
+    assert!(revival
+        .store
+        .bound_receiver_matches(&next, &handle, &owner.runtime)
+        .await
+        .unwrap());
+    assert!(!revival
+        .store
+        .bound_receiver_matches(&retry, &handle, &owner.runtime)
+        .await
+        .unwrap());
+    assert!(!revival
+        .store
+        .bound_receiver_matches(
+            &next,
+            &RuntimeHandle::new("fixture-other-runtime"),
+            &owner.runtime
+        )
+        .await
+        .unwrap());
+    let mut wrong_home = owner.runtime.clone();
+    wrong_home.home_identity = "d".repeat(43);
+    assert!(!revival
+        .store
+        .bound_receiver_matches(&next, &handle, &wrong_home)
+        .await
+        .unwrap());
+    for (field, wrong) in [
+        (
+            "op_receiver_incarnation.operation_id",
+            mongodb::bson::Bson::String("other-operation".into()),
+        ),
+        (
+            "op_receiver_incarnation.member",
+            mongodb::bson::Bson::String("other-member".into()),
+        ),
+        (
+            "op_receiver_incarnation.phase",
+            mongodb::bson::Bson::String("fencing_rollback".into()),
+        ),
+        (
+            "op_receiver_incarnation.operation_fence",
+            mongodb::bson::Bson::Int64(14),
+        ),
+    ] {
+        revival
+            .sandboxes()
+            .update_one(filter.clone(), doc! {"$set": {field: wrong}})
+            .await
+            .unwrap();
+        assert!(!revival
+            .store
+            .bound_receiver_matches(&next, &handle, &owner.runtime)
+            .await
+            .unwrap());
+        revival
+            .sandboxes()
+            .update_one(
+                filter.clone(),
+                doc! {"$set": {"op_receiver_incarnation": incarnation}},
+            )
+            .await
+            .unwrap();
+    }
+    next
 }
 
 /// The admitted deadline has passed before the sweep. The claim

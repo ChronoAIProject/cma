@@ -341,7 +341,13 @@ impl TimeoutPersistence for MongoSandboxPhases<'_> {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        self.store.refresh_incarnation_context(ctx).await
+        // A recovering claimant may reuse a receiver, but an old attempt
+        // cannot schedule a retry or start rollback under its successor fence.
+        Ok(self
+            .store
+            .refresh_incarnation_context(ctx)
+            .await?
+            .filter(|current| current.lease.op_fence == ctx.lease.op_fence))
     }
 
     async fn mark_fencing_rollback(

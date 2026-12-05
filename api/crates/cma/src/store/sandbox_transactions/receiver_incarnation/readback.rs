@@ -19,13 +19,35 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
+        let advanced_fence = current.lease.op_fence != previous.lease.op_fence;
+        if advanced_fence
+            && (!reuses_revive_receiver(&current)
+                || current.lease.op_fence < previous.lease.op_fence
+                || current.lease.originating_fence() != previous.lease.originating_fence())
+        {
+            return Ok(None);
+        }
         let mut expected = previous.clone();
-        expected.lease.lease_until_ms = current.lease.lease_until_ms;
+        if advanced_fence {
+            // The first reacquisition makes the original fence explicit.
+            // Compare its value above and the rest of the lineage here.
+            if current.lease.op_id != previous.lease.op_id
+                || current.lease.op_kind != previous.lease.op_kind
+                || current.lease.phase != previous.lease.phase
+                || current.lease.owner_member != previous.lease.owner_member
+                || current.lease.deadline_at_ms != previous.lease.deadline_at_ms
+            {
+                return Ok(None);
+            }
+            expected.lease = current.lease.clone();
+        } else {
+            expected.lease.lease_until_ms = current.lease.lease_until_ms;
+        }
         expected.owner_epoch = current.owner_epoch;
         if current != expected || current.owner_epoch < previous.owner_epoch {
             return Ok(None);
         }
-        if current.owner_epoch == previous.owner_epoch {
+        if !advanced_fence && current.owner_epoch == previous.owner_epoch {
             return Ok(Some(current));
         }
         let status = persisted_sandbox_status(current.lease.op_kind)?.as_str();
@@ -81,6 +103,10 @@ impl MongoSandboxStore {
     }
 }
 
+fn reuses_revive_receiver(ctx: &OperationContext) -> bool {
+    ctx.lease.op_kind == MajorOpKind::ReviveSandbox && ctx.lease.phase == OpExecPhase::Executing
+}
+
 fn matches_bound_row(
     row: &Document,
     incarnation: &ReceiverIncarnation,
@@ -92,12 +118,23 @@ fn matches_bound_row(
     let Some(binding) = &incarnation.binding else {
         return Ok(false);
     };
+    let bound_fence = u64::try_from(incarnation.operation_fence).map_err(corrupt)?;
+    let current_fence = ctx.lease.op_fence;
+    let fence_matches = bound_fence == current_fence
+        || (reuses_revive_receiver(ctx)
+            && ctx.lease.originating_fence() <= bound_fence
+            && bound_fence < current_fence
+            && receiver.generation == ctx.runtime_generation);
     Ok(incarnation.operation_id == ctx.lease.op_id
-        && incarnation.operation_fence as u64 == ctx.lease.op_fence
+        && bound_fence > 0
+        && fence_matches
         && incarnation.phase == ctx.lease.phase
         && incarnation.member == ctx.lease.owner_member
+        && binding.owner.instance_id == ctx.lease.owner_member
         && incarnation.runtime_id == handle.as_str()
         && &binding.owner.runtime == receiver
+        && read_epoch(row)?
+            == Some(signed(ctx.owner_epoch, "Sandbox owner epoch").map_err(corrupt)?)
         && binding.owner.epoch == ctx.owner_epoch
         && row.get(CURRENT_OWNER) == Some(&value(&binding.owner)?))
 }
