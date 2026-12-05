@@ -761,3 +761,110 @@ async fn real_measured_custody_role_can_be_added_and_revoked_with_capture_off() 
     );
     db.drop().await.unwrap();
 }
+
+/// WP-4 retired the fixed-pin pool contract; the release authority boundary it proved remains.
+/// A runtime credential without the released-runtime grants can neither write a release nor
+/// fall back to its pins once the deployment has held durable release authority.
+#[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
+async fn real_runtime_without_release_grants_cannot_write_or_bypass_release_authority() {
+    use crate::store::released_runtimes::{
+        BootWriter, MongoReleasedRuntimes, StoreReleasedRuntime, COLLECTION, TRANSITIONS_COLLECTION,
+    };
+    use layer2_core::released_runtime::{ReleasedLane, ReleasedLaneRecord};
+    use layer3_adapter::{PinnedReleasedRuntime, ReleasedRuntimeSource as _};
+    use mongodb::{
+        options::{ClientOptions, Credential},
+        Client,
+    };
+
+    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
+    let admin = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("cma_release_grant_{}", uuid::Uuid::new_v4().simple());
+    let db = admin.database(&name);
+    let mut restricted = role(&name);
+    restricted
+        .get_array_mut("privileges")
+        .unwrap()
+        .retain(|grant| {
+            let resource = grant
+                .as_document()
+                .unwrap()
+                .get_document("resource")
+                .unwrap();
+            let collection = resource.get_str("collection").unwrap();
+            collection != COLLECTION && collection != TRANSITIONS_COLLECTION
+        });
+    db.run_command(restricted).await.unwrap();
+    let password = uuid::Uuid::new_v4().to_string();
+    db.run_command(doc! {"createUser": "release-runtime", "pwd": &password,
+    "roles": [{"role": "cma_am_runtime", "db": &name}]})
+        .await
+        .unwrap();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.credential = Some(
+        Credential::builder()
+            .username("release-runtime".to_owned())
+            .password(password)
+            .source(name.clone())
+            .build(),
+    );
+    let runtime = Client::with_options(options).unwrap().database(&name);
+
+    // The refusal is the server's authorization, not an absent collection.
+    let denial = runtime
+        .collection::<Document>(COLLECTION)
+        .find_one(doc! {})
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(denial.kind.as_ref(), mongodb::error::ErrorKind::Command(command) if command.code == 13)
+    );
+
+    // It can neither publish a release nor join the writer cohort that fences one.
+    let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+    let lanes = MongoReleasedRuntimes::open(&runtime, "deployment-a");
+    let record = ReleasedLaneRecord::bootstrap(ReleasedLane::Agent, image.clone(), "t0").unwrap();
+    assert!(lanes.bootstrap(record).await.is_err());
+    let writer = BootWriter {
+        incarnation: uuid::Uuid::new_v4(),
+        pod_uid: uuid::Uuid::new_v4(),
+        build_digest: format!("sha256:{}", "a".repeat(64)),
+    };
+    assert!(lanes.publish_boot(&writer).await.is_err());
+    assert_eq!(
+        db.collection::<Document>(COLLECTION)
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        0
+    );
+
+    // Without a durable footprint it serves its pins; a required authority refuses to start.
+    let pin = PinnedReleasedRuntime::new(image, None).snapshot();
+    assert!(
+        StoreReleasedRuntime::open(&runtime, "deployment-a", pin.clone(), false)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        StoreReleasedRuntime::open(&runtime, "deployment-a", pin.clone(), true)
+            .await
+            .is_err()
+    );
+
+    // Once the deployment has held durable authority, losing the grant cannot fall back to pins.
+    db.collection::<Document>(crate::store::legacy_schema::NATIVE_WARM_POOL_TARGETS)
+        .insert_one(
+            doc! {"plan": {"deployment": "deployment-a"}, "durable_release_authority": true},
+        )
+        .await
+        .unwrap();
+    assert!(
+        StoreReleasedRuntime::open(&runtime, "deployment-a", pin, false)
+            .await
+            .is_err()
+    );
+    db.drop().await.unwrap();
+}
