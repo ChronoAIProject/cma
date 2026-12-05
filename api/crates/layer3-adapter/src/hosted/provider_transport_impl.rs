@@ -297,16 +297,20 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 return response;
             }
         }
-        #[cfg(test)]
         let status_request = matches!(&request, RequestFrame::RuntimeStatus(_));
         #[cfg(test)]
         if status_request {
             Self::test_status_boundary(false);
         }
+        let lane = if status_request {
+            native_pool::NativeHttpLane::Status
+        } else {
+            native_pool::NativeHttpLane::Control
+        };
         let endpoint = crate::file_read_diagnostics::transport(
             request.operation(),
             crate::file_read_diagnostics::TransportPhase::Endpoint,
-            self.endpoint(handle),
+            self.endpoint_for(handle, lane),
         )
         .await?;
         let response = self.control(&endpoint, &request).await;

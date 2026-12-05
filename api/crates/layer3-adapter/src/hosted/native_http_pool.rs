@@ -18,6 +18,7 @@ pub(super) enum NativeHttpLane {
     CloseAgent,
     Control,
     Ownership,
+    Status,
 }
 
 pub(super) struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
@@ -154,13 +155,22 @@ impl ProviderHostedControlTransport {
         &self,
         handle: &RuntimeHandle,
     ) -> (NativeRuntimeIdentity, Option<PodBinding>) {
+        self.native_endpoint_state_for(handle, NativeHttpLane::Control)
+            .await
+    }
+
+    pub(super) async fn native_endpoint_state_for(
+        &self,
+        handle: &RuntimeHandle,
+        lane: NativeHttpLane,
+    ) -> (NativeRuntimeIdentity, Option<PodBinding>) {
         let state = self.state.lock().await;
         let identity = identity(&state, handle);
         // This is only a routing hint. The exclusive checkout freshly observes
         // and compares the complete Pod incarnation before every reused send.
         let hint = state
             .native_http
-            .get(&(handle.clone(), NativeHttpLane::Control))
+            .get(&(handle.clone(), lane))
             .filter(|slot| slot.identity == identity && slot.reusable())
             .map(|slot| slot.binding.clone());
         (identity, hint)

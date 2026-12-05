@@ -3,7 +3,105 @@ use super::super::NativeStatusInspection;
 use super::*;
 use crate::hosted::inspection_timing;
 
+pub(super) const NATIVE_STATUS_DEADLINE: Duration = Duration::from_secs(5);
+
 impl ProviderHostedControlTransport {
+    pub(super) async fn read_native_boot_before_publication(
+        &self,
+        handle: &RuntimeHandle,
+        expected: &crate::agent_sandbox::PodBinding,
+        digest: &str,
+        request: &crate::RuntimeStatusRequest,
+        boot_id: &str,
+    ) -> crate::Result<()> {
+        let RuntimeDiscovery::AgentSandbox(client) = &self.client else {
+            return Err(AdapterError::Unsupported(
+                "retained runtime boot proof is unavailable".into(),
+            ));
+        };
+        if self.native_transport == NativeRuntimeTransport::Direct {
+            if client.pod_binding(handle).await? != *expected {
+                return Err(AdapterError::Rejected(
+                    "retained runtime receiver changed before boot proof".into(),
+                ));
+            }
+            let address = std::net::SocketAddr::new(expected.pod_ip, SUPERVISOR_PORT);
+            let endpoint =
+                RuntimeEndpoint::parse("http://runtime.invalid", &format!("http://{address}"))?
+                    .with_control_token(client.control_token(&expected.sandbox_name))
+                    .with_direct_receiver(handle, expected);
+            let frame = RequestFrame::RuntimeStatus(request.clone());
+            let ResponseFrame::RuntimeStatus(status) =
+                self.control_exchange(&endpoint, &frame).await?
+            else {
+                return Err(AdapterError::Rejected(
+                    "retained runtime status was not returned".into(),
+                ));
+            };
+            status.validate_for(request)?;
+            if status.boot_id != boot_id || client.pod_binding(handle).await? != *expected {
+                return Err(AdapterError::Rejected(
+                    "retained runtime boot or Pod changed".into(),
+                ));
+            }
+            return Ok(());
+        }
+        // This isolated control exchange never changes the serving transport or its pools.
+        let probe =
+            Self::for_agent_sandbox_with_transport(client.as_ref().clone(), self.native_transport)?;
+        probe
+            .bind_native_identity(handle, &request.sandbox_id, digest)
+            .await?;
+        let endpoint = probe
+            .endpoint_for(handle, native_pool::NativeHttpLane::Status)
+            .await?;
+        if endpoint
+            .native_binding()
+            .is_none_or(|(_, current)| current != expected)
+        {
+            return Err(AdapterError::Rejected(
+                "retained runtime receiver changed before boot proof".into(),
+            ));
+        }
+        let body = serde_json::to_vec(&RequestFrame::RuntimeStatus(request.clone()))
+            .map_err(|_| AdapterError::Rejected("runtime status request is invalid".into()))?;
+        let reply = tokio::time::timeout(
+            NATIVE_STATUS_DEADLINE,
+            probe.native_http_for(
+                &endpoint,
+                http::Method::POST,
+                endpoint.control()?,
+                body,
+                8192,
+                (
+                    native_pool::NativeHttpLane::Status,
+                    RuntimeWorkloadClass::Ordinary,
+                ),
+            ),
+        )
+        .await
+        .map_err(|_| AdapterError::Unavailable("retained runtime status timed out".into()))??;
+        if !reply.status.is_success() {
+            return Err(AdapterError::Unavailable(
+                "retained runtime status was refused".into(),
+            ));
+        }
+        let ResponseFrame::RuntimeStatus(status) = serde_json::from_slice(&reply.bytes)
+            .map_err(|_| AdapterError::Rejected("retained runtime status is invalid".into()))?
+        else {
+            return Err(AdapterError::Rejected(
+                "retained runtime status was not returned".into(),
+            ));
+        };
+        status.validate_for(request)?;
+        if status.boot_id != boot_id || client.pod_binding(handle).await? != *expected {
+            return Err(AdapterError::Rejected(
+                "retained runtime boot or Pod changed".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) async fn inspect_reused_native_status(
         &self,
         inspection: &NativeStatusInspection<'_>,
@@ -22,7 +120,8 @@ impl ProviderHostedControlTransport {
             return Ok(None);
         }
         let handle = inspection.handle();
-        let (identity, binding) = self.native_endpoint_state(handle).await;
+        let lane = native_pool::NativeHttpLane::Status;
+        let (identity, binding) = self.native_endpoint_state_for(handle, lane).await;
         let Some(binding) = binding else {
             return Ok(None);
         };
@@ -32,6 +131,27 @@ impl ProviderHostedControlTransport {
         {
             return Ok(None);
         }
+        let address = std::net::SocketAddr::new(binding.pod_ip, SUPERVISOR_PORT);
+        let endpoint =
+            RuntimeEndpoint::parse("http://runtime.invalid", &format!("http://{address}"))?
+                .with_control_token(client.control_token(&binding.sandbox_name))
+                .with_native_binding(handle.clone(), binding.clone())
+                .with_native_identity(identity);
+        tokio::time::timeout(
+            NATIVE_STATUS_DEADLINE,
+            self.inspect_native_status_on_slot(inspection, &sandbox_id, endpoint, &binding),
+        )
+        .await
+        .map_err(|_| AdapterError::Unavailable("runtime status request timed out".into()))?
+    }
+
+    async fn inspect_native_status_on_slot(
+        &self,
+        inspection: &NativeStatusInspection<'_>,
+        sandbox_id: &str,
+        endpoint: RuntimeEndpoint,
+        binding: &crate::agent_sandbox::PodBinding,
+    ) -> crate::Result<Option<crate::RuntimeInspection>> {
         let Ok(_request) = self
             .runtime_capacity
             .acquire_request(RuntimeWorkloadClass::Ordinary)
@@ -40,18 +160,14 @@ impl ProviderHostedControlTransport {
             // Retain graph-before-capacity errors on the ordinary path.
             return Ok(None);
         };
-        let address = std::net::SocketAddr::new(binding.pod_ip, SUPERVISOR_PORT);
-        let endpoint =
-            RuntimeEndpoint::parse("http://runtime.invalid", &format!("http://{address}"))?
-                .with_control_token(client.control_token(&binding.sandbox_name))
-                .with_native_binding(handle.clone(), binding.clone())
-                .with_native_identity(identity);
-        let slot = self.native_slot(&endpoint).await?;
+        let slot = self
+            .native_slot_for(&endpoint, native_pool::NativeHttpLane::Status)
+            .await?;
         let mut cancelled = slot.cancellation();
         // Keep the checked-out exchange out of the timeout and cancellation state.
         let exchange = Box::pin(async {
             let lease = inspection_timing::measure(
-                &sandbox_id,
+                sandbox_id,
                 "native_http_checkout",
                 self.native_checkout(&endpoint, slot.clone()),
             )
@@ -68,7 +184,7 @@ impl ProviderHostedControlTransport {
             let Some(proof) = inspection.prove().await? else {
                 return Ok(None);
             };
-            if proof.pod() != &binding {
+            if proof.pod() != binding {
                 self.discard_native_incarnation(&endpoint, &slot).await;
                 return Err(AdapterError::Rejected(
                     "Sandbox Pod changed before HTTP reuse".into(),
@@ -78,7 +194,7 @@ impl ProviderHostedControlTransport {
             #[cfg(test)]
             Self::test_status_boundary(false);
             let response = inspection_timing::measure(
-                &sandbox_id,
+                sandbox_id,
                 "native_status_exchange",
                 self.status_on_native_lease(&endpoint, proof.request(), lease),
             )
@@ -87,14 +203,10 @@ impl ProviderHostedControlTransport {
             Self::test_status_boundary(true);
             inspection.complete(proof, response).await.map(Some)
         });
-        tokio::time::timeout(CONTROL_DEADLINE, async {
-            tokio::select! { biased;
-                _ = cancelled.wait_for(|cancelled| *cancelled) => Err(native_pool::retired()),
-                result = exchange => result,
-            }
-        })
-        .await
-        .map_err(|_| AdapterError::Unavailable("runtime control request timed out".into()))?
+        tokio::select! { biased;
+            _ = cancelled.wait_for(|cancelled| *cancelled) => Err(native_pool::retired()),
+            result = exchange => result,
+        }
     }
 }
 

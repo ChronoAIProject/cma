@@ -85,7 +85,7 @@ impl ProviderHostedControlTransport {
             ));
         };
         let endpoint = self
-            .endpoint(handle)
+            .endpoint_for(handle, native_pool::NativeHttpLane::Status)
             .await?
             .with_accept(crate::RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE);
         let Some((_, endpoint_pod)) = endpoint.native_binding() else {
@@ -117,12 +117,16 @@ impl ProviderHostedControlTransport {
                 AdapterError::Rejected("runtime status request could not be encoded".into())
             })?;
             let response = self
-                .native_http(
+                .native_http_for(
                     &endpoint,
                     http::Method::POST,
                     endpoint.control()?,
                     body,
                     crate::runtime_startup_policy::MAX_RUNTIME_STARTUP_POLICY_STATUS_BYTES,
+                    (
+                        native_pool::NativeHttpLane::Status,
+                        RuntimeWorkloadClass::Ordinary,
+                    ),
                 )
                 .await?;
             if !response.status.is_success() {
@@ -156,7 +160,7 @@ impl ProviderHostedControlTransport {
             response.recycle().await?;
             Ok(policy)
         };
-        tokio::time::timeout(CONTROL_DEADLINE, exchange)
+        tokio::time::timeout(native_status::NATIVE_STATUS_DEADLINE, exchange)
             .await
             .map_err(|_| AdapterError::Unavailable("startup policy status timed out".into()))?
     }
@@ -329,6 +333,16 @@ impl ProviderHostedControlTransport {
             let url = endpoint.control()?;
             let auth = self.auth_header(endpoint);
             let reads_status = matches!(request, RequestFrame::RuntimeStatus(_));
+            let lane = if reads_status {
+                native_pool::NativeHttpLane::Status
+            } else {
+                native_pool::NativeHttpLane::Control
+            };
+            let deadline = if reads_status && endpoint.native_binding().is_some() {
+                native_status::NATIVE_STATUS_DEADLINE
+            } else {
+                CONTROL_DEADLINE
+            };
             let exchange = async {
                 if endpoint.native_binding().is_some() {
                     let body = serde_json::to_vec(request).map_err(|_| {
@@ -341,10 +355,7 @@ impl ProviderHostedControlTransport {
                             url,
                             body,
                             super::super::provider_http::CONTROL_RESPONSE_BYTES,
-                            (
-                                native_pool::NativeHttpLane::Control,
-                                request_capacity_class(request),
-                            ),
+                            (lane, request_capacity_class(request)),
                         )
                         .await?;
                     if reads_status {
@@ -385,7 +396,7 @@ impl ProviderHostedControlTransport {
                 request.operation(),
                 crate::file_read_diagnostics::TransportPhase::Control,
                 async {
-                    tokio::time::timeout(CONTROL_DEADLINE, exchange)
+                    tokio::time::timeout(deadline, exchange)
                         .await
                         .map_err(|_| {
                             AdapterError::Unavailable("runtime control request timed out".into())
