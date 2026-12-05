@@ -209,6 +209,12 @@ impl WorkspaceWorker {
                     && proof.name == request.request.workspace.name
                     && proof.authority_fence == request.authority_fence =>
             {
+                tracing::warn!(
+                    workspace_id = %workspace.id,
+                    sandbox_id = %parent.id,
+                    reason = %proof.reason,
+                    "Workspace initialization was discarded by runtime"
+                );
                 self.dependencies
                     .store
                     .publish_workspace_initialization_discard(

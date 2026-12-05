@@ -237,7 +237,15 @@ impl MongoSandboxStore {
                 .read_active_credential_receiver(scope, sandbox, observed_epoch, purpose)
                 .await?
             {
-                return Ok(Some(grant));
+                if grant.expires_at_ms - grant.server_now_ms > ACTIVE_RECEIVER_GRANT_MS / 2 {
+                    return Ok(Some(grant));
+                }
+                if let Some(renewed) = self
+                    .renew_active_receiver(scope, sandbox, observed_epoch, purpose)
+                    .await?
+                {
+                    return Ok(Some(renewed));
+                }
             }
         }
         let epoch = observed_epoch

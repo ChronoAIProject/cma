@@ -247,9 +247,8 @@ impl AgentCommandService {
             });
         let mut deferred_refusal = self.model_credit_refusal();
         let result = async {
-            let mut setup_retried = false;
             for attempt in 0..ADMISSION_ATTEMPTS {
-                let may_refresh = !setup_retried && refresh.enabled() && attempt + 1 < ADMISSION_ATTEMPTS;
+                let may_refresh = refresh.enabled() && attempt + 1 < ADMISSION_ATTEMPTS;
                 let mut result = self
                     .reserve_with_model_credit(
                         &authorized,
@@ -267,37 +266,29 @@ impl AgentCommandService {
                     // The store reports an uncertain commit as Unavailable.
                     // Refresh only after an acknowledged transaction abort.
                     expected.require_current_authority()?;
-                    let allow_setup = attempt == 0 && matches!(source, CommandSubmissionSource::Api);
-                    let (mut fresh_authorized, mut fresh) = tokio::time::timeout_at(
+                    let (fresh_authorized, mut fresh) = tokio::time::timeout_at(
                         retry_deadline,
                         Box::pin(self.prepare(context, credential, source, submission.clone())),
                     )
                     .await
                     .map_err(|_| CommandLedgerError::Unavailable)??;
-                    let mut decision = Box::pin(self.prepare_refresh(
-                        &expected, refresh, &authorized, (&fresh_authorized, &mut fresh), retry_deadline, allow_setup,
-                    )).await;
-                    if matches!(decision, Ok(recovery::RefreshDecision::ReloadSetup)) {
-                        // The setup ledger advanced after the first fresh Agent read.
-                        // Reauthorize once more before the single setup reservation.
-                        (fresh_authorized, fresh) = tokio::time::timeout_at(
-                            retry_deadline,
-                            Box::pin(self.prepare(context, credential, source, submission.clone())),
-                        ).await.map_err(|_| CommandLedgerError::Unavailable)??;
-                        decision = Box::pin(self.prepare_refresh(
-                            &expected, refresh, &authorized, (&fresh_authorized, &mut fresh), retry_deadline, allow_setup,
-                        )).await;
-                    }
+                    let decision = Box::pin(self.prepare_refresh(
+                        &expected,
+                        refresh,
+                        &authorized,
+                        (&fresh_authorized, &mut fresh),
+                        retry_deadline,
+                    ))
+                    .await;
                     match decision {
-                        Ok(decision @ (recovery::RefreshDecision::Retry | recovery::RefreshDecision::RetrySetup)) => {
-                            setup_retried = decision == recovery::RefreshDecision::RetrySetup;
+                        Ok(recovery::RefreshDecision::Retry) => {
                             tracing::info!(agent_hash = %expected.admission_agent_hash(), attempt = attempt + 2,
                                 reason = refresh.code(), "Refreshing uncommitted command admission");
                             authorized = fresh_authorized;
                             request = fresh;
                             continue;
                         }
-                        Ok(recovery::RefreshDecision::RecoverTerminal | recovery::RefreshDecision::ReloadSetup) => {
+                        Ok(recovery::RefreshDecision::RecoverTerminal) => {
                             authorized = fresh_authorized;
                             result = Err(CommandLedgerError::Conflict);
                         }

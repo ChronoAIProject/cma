@@ -201,7 +201,7 @@ fn last_event_id(headers: &HeaderMap) -> Result<Option<u64>, CompanionProblem> {
         .map(Some)
 }
 
-fn parse_decimal(value: &str) -> Option<u64> {
+pub(super) fn parse_decimal(value: &str) -> Option<u64> {
     if value == "0" {
         return Some(0);
     }

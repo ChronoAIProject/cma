@@ -2,11 +2,16 @@ use super::{control_error, require, AgentService, AgentServiceError};
 use crate::{
     now_rfc3339,
     sandbox::{
-        store::{AgentControlResult, AgentControlTarget, AgentDeleteRequest, AgentStopRequest},
+        store::{
+            AgentControlResult, AgentControlStoreError, AgentControlTarget, AgentDeleteRequest,
+            AgentStopRequest,
+        },
         Agent, AgentStopReason,
     },
     AgentId, Caller,
 };
+
+const CONTROL_REVISION_RETRIES: usize = 4;
 
 impl AgentService {
     pub async fn stop(
@@ -26,15 +31,29 @@ impl AgentService {
         reason: AgentStopReason,
     ) -> Result<AgentControlResult, AgentServiceError> {
         require(caller)?;
-        let agent = self.owned_agent(caller, id).await?;
-        self.store
-            .schedule_agent_stop(AgentStopRequest {
-                target: AgentControlTarget::from(&agent),
-                reason,
-                requested_at: now_rfc3339(),
-            })
-            .await
-            .map_err(control_error)
+        let mut agent = self.owned_agent(caller, id).await?;
+        for attempt in 0..CONTROL_REVISION_RETRIES {
+            match self
+                .store
+                .schedule_agent_stop(AgentStopRequest {
+                    target: AgentControlTarget::from(&agent),
+                    reason: reason.clone(),
+                    requested_at: now_rfc3339(),
+                })
+                .await
+            {
+                Ok(result) => return Ok(result),
+                Err(AgentControlStoreError::Conflict) if attempt + 1 < CONTROL_REVISION_RETRIES => {
+                    let refreshed = self.owned_agent(caller, id).await?;
+                    if refreshed.revision == agent.revision {
+                        return Err(AgentServiceError::ControlConflict);
+                    }
+                    agent = refreshed;
+                }
+                Err(error) => return Err(control_error(error)),
+            }
+        }
+        Err(AgentServiceError::ControlConflict)
     }
 
     async fn fence_stop(&self, scheduled: Agent) -> Result<Agent, AgentServiceError> {
@@ -57,14 +76,28 @@ impl AgentService {
         id: &AgentId,
     ) -> Result<AgentControlResult, AgentServiceError> {
         require(caller)?;
-        let agent = self.owned_agent(caller, id).await?;
-        self.store
-            .schedule_agent_delete(AgentDeleteRequest {
-                target: AgentControlTarget::from(&agent),
-                requested_at: now_rfc3339(),
-            })
-            .await
-            .map_err(control_error)
+        let mut agent = self.owned_agent(caller, id).await?;
+        for attempt in 0..CONTROL_REVISION_RETRIES {
+            match self
+                .store
+                .schedule_agent_delete(AgentDeleteRequest {
+                    target: AgentControlTarget::from(&agent),
+                    requested_at: now_rfc3339(),
+                })
+                .await
+            {
+                Ok(result) => return Ok(result),
+                Err(AgentControlStoreError::Conflict) if attempt + 1 < CONTROL_REVISION_RETRIES => {
+                    let refreshed = self.owned_agent(caller, id).await?;
+                    if refreshed.revision == agent.revision {
+                        return Err(AgentServiceError::ControlConflict);
+                    }
+                    agent = refreshed;
+                }
+                Err(error) => return Err(control_error(error)),
+            }
+        }
+        Err(AgentServiceError::ControlConflict)
     }
 }
 

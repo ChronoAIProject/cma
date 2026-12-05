@@ -129,7 +129,7 @@ impl Bridge {
                     .as_ref()
                     .is_some_and(|binding| !binding.retained_for(conversation))
                 || settings.access_tool.as_ref().is_some_and(|binding| {
-                    !binding.retained_for(conversation) && !binding.prepared_for(conversation)
+                    !binding.retained_for(conversation) && !binding.rebinds(conversation)
                 });
             if missing_confirmation {
                 let digest = super::acp_open_completion::binding_digest_with_policy(
@@ -208,7 +208,7 @@ impl Bridge {
                         == Some(&serde_json::Value::Bool(true)) => {}
                 Greeting::Existing
                     if resume.as_deref().is_some_and(|id| {
-                        binding.retained_for(id) || binding.prepared_for(id) || completed
+                        binding.retained_for(id) || binding.rebinds(id) || completed
                     }) => {}
                 Greeting::Existing => return Err(unconfirmed_setup()),
                 _ => {
@@ -297,7 +297,7 @@ impl Bridge {
                 if settings
                     .access_tool
                     .as_ref()
-                    .is_some_and(|binding| binding.prepared_for(&conversation))
+                    .is_some_and(|binding| binding.rebinds(&conversation))
                 {
                     if settings.own_credential
                         || settings.recovered_prompt.is_some()

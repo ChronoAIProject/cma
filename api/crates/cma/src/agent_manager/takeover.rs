@@ -293,7 +293,9 @@ impl DurableSandboxReceiverCustody {
         request: CustodyRequest<'_>,
         deadline: Instant,
     ) -> Result<Option<ConfirmedGrant>, SandboxStoreError> {
-        if !scope_contains(scope, request.sandbox_id()) {
+        let sandbox_id = request.sandbox_id();
+        if !scope_contains(scope, sandbox_id) {
+            tracing::warn!(%sandbox_id, member = scope.member_instance_id, reason = "sandbox_outside_scope", "Sandbox receiver custody confirmation skipped");
             return Ok(None);
         }
         let Some(grant) =
@@ -301,13 +303,16 @@ impl DurableSandboxReceiverCustody {
                 .await
                 .map_err(|_| custody_timeout())??
         else {
+            tracing::warn!(%sandbox_id, member = scope.member_instance_id, reason = "grant_not_reserved", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
         };
         if grant.target.member != scope.member_instance_id || !request.matches(&grant) {
+            tracing::warn!(%sandbox_id, member = scope.member_instance_id, grant_member = %grant.target.member, owner_epoch = grant.target.epoch, reason = "grant_mismatch", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
         }
         let started = Instant::now();
         if started >= grant.until {
+            tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "grant_already_expired", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
         }
         let owner = grant.target.owner();
@@ -324,9 +329,22 @@ impl DurableSandboxReceiverCustody {
         if challenge.owner != owner
             || challenge.nonce.is_empty()
             || challenge.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
-            || expires_by >= grant.until
             || received >= valid_until
         {
+            tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "challenge_invalid", "Sandbox receiver custody confirmation deferred");
+            return Ok(None);
+        }
+        if expires_by >= grant.until {
+            tracing::warn!(
+                %sandbox_id,
+                member = scope.member_instance_id,
+                owner_epoch = grant.target.epoch,
+                grant_remaining_ms = grant.until.saturating_duration_since(received).as_millis() as u64,
+                challenge_ms = received.saturating_duration_since(started).as_millis() as u64,
+                receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS,
+                reason = "grant_shorter_than_receiver_lease",
+                "Sandbox receiver custody confirmation deferred"
+            );
             return Ok(None);
         }
         let confirmation = SandboxOwnerConfirmation {
@@ -335,9 +353,11 @@ impl DurableSandboxReceiverCustody {
         };
         tokio::time::timeout_at(valid_until.min(deadline), async {
             let Some(proved_until) = self.store.confirm_grant(scope, request, &grant).await? else {
+                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "pre_confirm_grant_missing", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             };
             if expires_by >= proved_until {
+                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, proved_remaining_ms = proved_until.saturating_duration_since(received).as_millis() as u64, receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS, reason = "pre_confirm_grant_shorter_than_lease", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
             let acknowledgement = self
@@ -345,24 +365,26 @@ impl DurableSandboxReceiverCustody {
                 .confirm(&grant.target.handle, &confirmation)
                 .await?;
             if acknowledgement.owner != confirmation.owner {
+                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "acknowledgement_owner_mismatch", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
             let Some(proved_until) = self.store.confirm_grant(scope, request, &grant).await? else {
+                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_grant_missing", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             };
-            Ok(
-                (Instant::now() < valid_until && expires_by < proved_until).then(|| {
-                    ConfirmedGrant {
-                        receiver: ConfirmedSandboxReceiver {
-                            handle: grant.target.handle.clone(),
-                            acknowledgement,
-                            valid_until,
-                        },
-                        write_fence: grant.write_fence,
-                        target: grant.target,
-                    }
-                }),
-            )
+            if Instant::now() >= valid_until || expires_by >= proved_until {
+                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_deadline_exceeded", "Sandbox receiver custody confirmation deferred");
+                return Ok(None);
+            }
+            Ok(Some(ConfirmedGrant {
+                receiver: ConfirmedSandboxReceiver {
+                    handle: grant.target.handle.clone(),
+                    acknowledgement,
+                    valid_until,
+                },
+                write_fence: grant.write_fence,
+                target: grant.target,
+            }))
         })
         .await
         .map_err(|_| custody_timeout())?

@@ -131,6 +131,35 @@ pub(super) struct ReviveClosureEvidence<'a> {
     pub generation: u64,
 }
 
+pub(super) fn capture_pause_proof_for_revive(
+    row: &Document,
+    source: &Sandbox,
+    predecessor: Option<&ActiveOpLease>,
+) -> Result<Option<RevivePauseProof>, ApplyError> {
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
+
+    if source.status == SandboxStatus::Paused
+        && source.operation_lease().is_some_and(|previous| {
+            previous.op_kind == MajorOpKind::ReviveSandbox
+                && previous.phase == OpExecPhase::FencingRollback
+        })
+    {
+        let Some(raw) = row
+            .get(PAUSE_PROOF)
+            .filter(|value| **value != bson::Bson::Null)
+        else {
+            return Ok(None);
+        };
+        let proof: RevivePauseProof = bson::deserialize_from_bson(raw.clone())
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        if !predecessor.is_some_and(|lease| proof.matches_predecessor(lease, source)) {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
+        return Ok(Some(proof));
+    }
+    Ok(RevivePauseProof::capture(row, source))
+}
+
 impl MongoSandboxStore {
     pub(super) async fn carry_owner_stop_closure(
         &self,
@@ -159,10 +188,9 @@ impl MongoSandboxStore {
         {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
-        let predecessor_binding = current
-            .lifecycle
-            .suspended_runtime
-            .as_deref()
+        let predecessor_binding = evidence
+            .pause
+            .stop_binding(current)
             .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
         let rows = self
             .retained_agents_in_scope(

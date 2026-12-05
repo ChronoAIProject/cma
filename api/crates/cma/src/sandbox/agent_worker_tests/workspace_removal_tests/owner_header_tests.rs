@@ -186,7 +186,9 @@ async fn workspace_worker_without_a_confirmed_owner_sends_nothing_and_retries() 
     let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let now = SystemTime::now();
     let at = rfc3339_at(now);
-    let retry_at = rfc3339_at(now + WorkspaceWorkerConfig::new("retry", DEPLOYMENT_ID).retry_delay);
+    let config = WorkspaceWorkerConfig::new("retry", DEPLOYMENT_ID);
+    assert!(config.custody_retry_delay < config.retry_delay);
+    let retry_at = rfc3339_at(now + config.custody_retry_delay);
     let initialized = sent_owners(&harness.backend, "initialize_workspace").len();
     let removed = sent_owners(&harness.backend, "remove_workspace").len();
     for (case, confirmation) in [

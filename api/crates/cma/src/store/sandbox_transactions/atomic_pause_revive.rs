@@ -200,9 +200,10 @@ impl<'a> RetainedAgentPublication<'a> {
 
 // The previous Paused parent identifies the operation that parked its child.
 // Capture this before replacing the parent's lease with Op 7. When retrying
-// Revive after a rolled-back Revive, keep the original parking operation
-// (PauseSandbox / UpdateSandboxImage) so paused children still match settlement.
-fn revive_predecessor(row: &Document, source: &Sandbox) -> Result<Bson, ApplyError> {
+// Revive after a rolled-back Revive, keep and revalidate the original parking
+// operation (PauseSandbox / UpdateSandboxImage) so paused children and
+// owner-stopped closure proofs still match on retry.
+fn revive_predecessor(row: &Document, source: &Sandbox) -> Result<Option<ActiveOpLease>, ApplyError> {
     let predecessor = source.operation_lease().filter(|previous| {
         source.status == SandboxStatus::Paused
             && matches!(
@@ -212,25 +213,30 @@ fn revive_predecessor(row: &Document, source: &Sandbox) -> Result<Bson, ApplyErr
                     | MajorOpKind::UpdateSandboxImage
             )
     });
-    let preserved = match predecessor {
+    match predecessor {
         Some(previous)
             if previous.op_kind == MajorOpKind::ReviveSandbox
                 && previous.phase == OpExecPhase::FencingRollback =>
         {
-            row.get("op_revive_predecessor_operation")
+            let Some(value) = row
+                .get("op_revive_predecessor_operation")
                 .filter(|value| **value != Bson::Null)
-                .and_then(|value| bson::deserialize_from_bson::<ActiveOpLease>(value.clone()).ok())
-                .filter(|prior| {
-                    matches!(
-                        prior.op_kind,
-                        MajorOpKind::PauseSandbox | MajorOpKind::UpdateSandboxImage
-                    ) && prior.op_fence < previous.op_fence
-                })
+            else {
+                return Ok(Some(previous.clone()));
+            };
+            let prior: ActiveOpLease = bson::deserialize_from_bson(value.clone())
+                .map_err(|error| corrupt(error.to_string()))?;
+            if !matches!(
+                prior.op_kind,
+                MajorOpKind::PauseSandbox | MajorOpKind::UpdateSandboxImage
+            ) || prior.op_fence >= previous.originating_fence()
+            {
+                return Err(conflict());
+            }
+            Ok(Some(prior))
         }
-        _ => None,
-    };
-    let predecessor = preserved.as_ref().or(predecessor);
-    bson::serialize_to_bson(&predecessor).map_err(|error| corrupt(error.to_string()))
+        other => Ok(other.cloned()),
+    }
 }
 
 fn command_apply_error(error: crate::store::agent_commands::ApplyError) -> ApplyError {

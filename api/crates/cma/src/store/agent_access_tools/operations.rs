@@ -172,7 +172,7 @@ impl MongoAgentAccessToolSource {
         let numbered = numbered
             .or_else(|| retained.and_then(|record| record.numbered.as_ref()))
             .cloned();
-        if let Some(numbered) = numbered.as_ref() {
+        let reopened = if let Some(numbered) = numbered.as_ref() {
             self.require_owner_available(&snapshot.resource.lineage.sandbox.owner)
                 .await?;
             let confirmed = previous
@@ -190,6 +190,7 @@ impl MongoAgentAccessToolSource {
             {
                 return Err(Error::Refused);
             }
+            false
         } else {
             let reopened = self
                 .verify_open_in(&snapshot, request, fence, session)
@@ -201,7 +202,8 @@ impl MongoAgentAccessToolSource {
             {
                 return Err(Error::Refused);
             }
-        }
+            reopened
+        };
         let authority = previous.as_ref().map_or(0, |record| record.authority);
         let capability = self.capability_at(&scope, authority)?;
         let transport_origin = previous
@@ -223,7 +225,12 @@ impl MongoAgentAccessToolSource {
         )
         .map_err(|_| Error::Refused)?;
         if numbered.is_none() && conversation.is_none() {
-            if let Some(prepared) =
+            if reopened {
+                let resumed = request.resume_conversation.as_deref().ok_or(Error::Refused)?;
+                binding = binding
+                    .with_reopened_conversation(resumed)
+                    .map_err(|_| Error::Refused)?;
+            } else if let Some(prepared) =
                 super::super::native_prepared::prepared_conversation_transaction(
                     &self.store,
                     &snapshot,
@@ -279,7 +286,7 @@ impl MongoAgentAccessToolSource {
         if numbered.is_some_and(|expected| record.numbered.as_ref() != Some(expected)) {
             return Err(Error::Refused);
         }
-        if let Some(numbered) = record.numbered.as_ref() {
+        let reopened = if let Some(numbered) = record.numbered.as_ref() {
             self.require_owner_available(&snapshot.resource.lineage.sandbox.owner)
                 .await?;
             if self
@@ -294,10 +301,11 @@ impl MongoAgentAccessToolSource {
             {
                 return Err(Error::Refused);
             }
+            false
         } else {
             self.verify_open_in(&snapshot, &record.request, fence, session)
-                .await?;
-        }
+                .await?
+        };
         let binding_request = record
             .binding_request(request_sha256)
             .ok_or(Error::Refused)?;
@@ -320,7 +328,19 @@ impl MongoAgentAccessToolSource {
         )
         .map_err(|_| Error::Refused)?;
         if record.numbered.is_none() {
-            if let Some(prepared) =
+            if reopened {
+                if record.request.resume_conversation.as_deref() != Some(conversation) {
+                    return Err(Error::Refused);
+                }
+                initial = initial
+                    .with_reopened_conversation(conversation)
+                    .map_err(|_| Error::Refused)?;
+                if record.conversation.is_none() {
+                    expected = expected
+                        .with_reopened_conversation(conversation)
+                        .map_err(|_| Error::Refused)?;
+                }
+            } else if let Some(prepared) =
                 super::super::native_prepared::prepared_conversation_transaction(
                     &self.store,
                     &snapshot,

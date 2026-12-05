@@ -64,13 +64,14 @@ impl WorkspaceWorker {
         self.record_prepare_failure(&mut workspace, &failure);
         let stamp = rfc3339_at(now);
         if failure.retryable {
+            let delay = if failure.custody_deferred {
+                self.config.custody_retry_delay.min(self.config.retry_delay)
+            } else {
+                self.config.retry_delay
+            };
             workspace
                 .work
-                .retry(
-                    &self.config.holder,
-                    fence,
-                    rfc3339_at(now + self.config.retry_delay),
-                )
+                .retry(&self.config.holder, fence, rfc3339_at(now + delay))
                 .map_err(|_| SandboxStoreError::Conflict)?;
             workspace.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
             return self

@@ -81,30 +81,42 @@ impl ReplayQuery {
         };
         Some((after, Some(turn)))
     }
-    fn resolve_with_headers(mut self, headers: &HeaderMap) -> Option<(Self, (u64, Option<u64>))> {
-        if headers.get_all("last-event-id").iter().count() > 1 {
-            return None;
-        }
-        let header = match headers.get("last-event-id") {
+    /// Resolve replay cursor, giving a valid `Last-Event-ID` header precedence
+    /// over any original query cursor (`starting_after` / `last_seq_no`) so
+    /// browser `EventSource` reconnects resume from the last delivered event.
+    fn resolve_with_headers(self, headers: &HeaderMap) -> Option<(Self, (u64, Option<u64>))> {
+        let mut values = headers.get_all("last-event-id").iter();
+        let header = match values.next() {
             None => None,
-            Some(value) => Some(value.to_str().ok()?.parse::<u64>().ok()?),
+            Some(value) => {
+                if values.next().is_some() {
+                    return None;
+                }
+                let raw = value.to_str().ok()?;
+                Some(super::launch_companion::parse_decimal(raw)?)
+            }
         };
-        if header
-            .zip(self.starting_after)
-            .is_some_and(|(a, b)| a != b)
-        {
-            return None;
-        }
-        self.starting_after = self.starting_after.or(header);
-        let position = self.position()?;
-        Some((self, position))
+        let (query_after, turn) = self.position()?;
+        let after = match (header, turn) {
+            (Some(h), Some(turn)) => {
+                let start = turn.checked_sub(1)?;
+                if h < start {
+                    return None;
+                }
+                h
+            }
+            (Some(h), None) => h,
+            (None, _) => query_after,
+        };
+        Some((self, (after, turn)))
     }
 }
 
 #[utoipa::path(get, path = "/api/v1/agui/events", tag = "ag-ui",
     params(("thread_id" = String, Query), ("starting_after" = Option<u64>, Query),
         ("after" = Option<u64>, Query), ("turn_id" = Option<u64>, Query),
-        ("last_seq_no" = Option<u64>, Query), ("follow" = Option<bool>, Query)),
+        ("last_seq_no" = Option<u64>, Query), ("follow" = Option<bool>, Query),
+        ("Last-Event-ID" = Option<String>, Header)),
     responses((status = 200, body = String, content_type = "text/event-stream"),
     (status = 400, body = crate::rest::ProblemDocument), (status = 404, body = crate::rest::ProblemDocument)))]
 pub(super) async fn replay(
@@ -443,13 +455,7 @@ impl Following {
         );
     }
 
-    fn queue_fragments(
-        &mut self,
-        id: &AgentId,
-        generation: Option<u64>,
-        turn: Option<u64>,
-        head: u64,
-    ) {
+    fn queue_fragments(&mut self, id: &AgentId, generation: Option<u64>, turn: Option<u64>, head: u64) {
         if self.ended || !self.follow {
             return;
         }

@@ -132,6 +132,7 @@ pub(super) struct WorkerFailure {
     pub(super) class: &'static str,
     pub(super) detail: &'static str,
     pub(super) retryable: bool,
+    pub(super) custody_deferred: bool,
 }
 
 impl WorkerFailure {
@@ -141,6 +142,14 @@ impl WorkerFailure {
             class: "workspace_dependency_unavailable",
             detail,
             retryable: true,
+            custody_deferred: false,
+        }
+    }
+
+    pub(super) fn custody_deferred(detail: &'static str) -> Self {
+        Self {
+            custody_deferred: true,
+            ..Self::retryable(detail)
         }
     }
 
@@ -150,6 +159,7 @@ impl WorkerFailure {
             class,
             detail,
             retryable: false,
+            custody_deferred: false,
         }
     }
 

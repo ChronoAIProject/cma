@@ -1,4 +1,3 @@
-use crate::store::agent_receiver_pause::RevivePauseProof;
 use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
@@ -429,14 +428,19 @@ pub(in crate::store) fn retained_revive_fields(
         .filter(|image| crate::agent_lifecycle::valid_immutable_image(image))
         .ok_or_else(conflict)?;
     let mut fields = retained_operation_fields(row, next, owner_epoch)?;
+    let predecessor = super::revive_predecessor(row, source)?;
+    let pause_proof = crate::store::agent_stop_runtime::capture_pause_proof_for_revive(
+        row,
+        source,
+        predecessor.as_ref(),
+    )?;
     fields.insert(
         "op_revive_predecessor_operation",
-        super::revive_predecessor(row, source)?,
+        bson::serialize_to_bson(&predecessor).map_err(|error| corrupt(error.to_string()))?,
     );
     fields.insert(
         PAUSE_PROOF,
-        bson::serialize_to_bson(&RevivePauseProof::capture(row, source))
-            .map_err(|error| corrupt(error.to_string()))?,
+        bson::serialize_to_bson(&pause_proof).map_err(|error| corrupt(error.to_string()))?,
     );
     fields.insert(
         "runtime_generation",

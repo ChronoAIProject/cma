@@ -224,6 +224,7 @@ pub(in crate::bridge) struct NativeObservation {
     pub conversation_id: Option<String>,
     pub native_state: Option<ConfirmedAgentState>,
     pending_open: Option<(Value, Option<String>)>,
+    pending_close: Option<Value>,
     uncertain: bool,
     approval: Option<(Value, Vec<String>)>,
 }
@@ -239,6 +240,7 @@ impl NativeObservation {
         self.conversation_id = None;
         self.native_state = None;
         self.pending_open = None;
+        self.pending_close = None;
         self.approval = None;
     }
 
@@ -254,6 +256,7 @@ impl NativeObservation {
                 // stopped. Once correlation is lost, a later load cannot erase it.
                 if self.uncertain
                     || self.pending_open.is_some()
+                    || self.pending_close.is_some()
                     || matches!(
                         self.native_state,
                         Some(
@@ -302,7 +305,22 @@ impl NativeObservation {
                     self.invalidate();
                 }
             }
-            Some("session/close" | "session/cancel") => self.invalidate(),
+            Some("session/close") => {
+                if !self.uncertain
+                    && self.pending_open.is_none()
+                    && self.pending_close.is_none()
+                    && self.native_state == Some(ConfirmedAgentState::Idle)
+                    && session(&value) == self.conversation_id.as_deref()
+                {
+                    if let Some(id) = value.get("id").filter(|id| valid_call(id)) {
+                        self.clear();
+                        self.pending_close = Some(id.clone());
+                        return;
+                    }
+                }
+                self.invalidate();
+            }
+            Some("session/cancel") => self.invalidate(),
             None => self.answer_permission(&value),
             _ => {}
         }
@@ -347,6 +365,15 @@ impl NativeObservation {
                 self.native_state = Some(ConfirmedAgentState::Idle);
                 self.conversation_id = Some(confirmed);
             } else {
+                self.invalidate();
+            }
+            return;
+        }
+        if self.pending_close.as_ref().is_some_and(|id| value.get("id") == Some(id)) {
+            self.pending_close = None;
+            if value.get("error").is_some()
+                || value.get("result").is_none_or(|result| !result.is_object())
+            {
                 self.invalidate();
             }
             return;

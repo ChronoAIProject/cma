@@ -49,6 +49,7 @@ pub struct HostedAccessToolBinding {
     authority_fence: u64,
     retained_conversation: Option<String>,
     prepared_conversation: Option<String>,
+    reopened_conversation: Option<String>,
 }
 
 impl std::fmt::Debug for HostedAccessToolBinding {
@@ -107,6 +108,7 @@ impl HostedAccessToolBinding {
             authority_fence,
             retained_conversation,
             prepared_conversation: None,
+            reopened_conversation: None,
         })
     }
 
@@ -117,6 +119,7 @@ impl HostedAccessToolBinding {
     /// This is not authority to reconfigure an existing owner's conversation.
     pub fn with_prepared_conversation(mut self, conversation: &str) -> crate::Result<Self> {
         if self.retained_conversation.is_some()
+            || self.reopened_conversation.is_some()
             || conversation.is_empty()
             || conversation.len() > 512
             || conversation.chars().any(char::is_control)
@@ -124,6 +127,21 @@ impl HostedAccessToolBinding {
             return Err(invalid());
         }
         self.prepared_conversation = Some(conversation.into());
+        Ok(self)
+    }
+
+    /// Trusted source only: a settled Sandbox reopen attachment on a newly bound
+    /// idle runtime may rebind its held conversation once to install `cma_access`.
+    pub fn with_reopened_conversation(mut self, conversation: &str) -> crate::Result<Self> {
+        if self.retained_conversation.is_some()
+            || self.prepared_conversation.is_some()
+            || conversation.is_empty()
+            || conversation.len() > 512
+            || conversation.chars().any(char::is_control)
+        {
+            return Err(invalid());
+        }
+        self.reopened_conversation = Some(conversation.into());
         Ok(self)
     }
 
@@ -149,6 +167,14 @@ impl HostedAccessToolBinding {
 
     pub(super) fn prepared_for(&self, conversation: &str) -> bool {
         self.prepared_conversation.as_deref() == Some(conversation)
+    }
+
+    pub(super) fn reopened_for(&self, conversation: &str) -> bool {
+        self.reopened_conversation.as_deref() == Some(conversation)
+    }
+
+    pub(super) fn rebinds(&self, conversation: &str) -> bool {
+        self.prepared_for(conversation) || self.reopened_for(conversation)
     }
 
     pub(super) fn acp_server(&self) -> serde_json::Value {
@@ -191,6 +217,7 @@ impl HostedAccessToolBinding {
                 self.request_sha256.len(),
                 self.retained_conversation.as_ref().map_or(0, String::len),
                 self.prepared_conversation.as_ref().map_or(0, String::len),
+                self.reopened_conversation.as_ref().map_or(0, String::len),
                 sizing::shared_owner_bytes::<Self>(),
             ],
         )?;

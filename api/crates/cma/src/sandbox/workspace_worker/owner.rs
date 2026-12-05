@@ -97,7 +97,7 @@ impl SandboxOwnerAuthority {
 
 /// Installed custody that could not confirm the owner; nothing was sent.
 pub(super) fn custody_unconfirmed() -> WorkerFailure {
-    WorkerFailure::retryable("Sandbox receiver custody is unconfirmed")
+    WorkerFailure::custody_deferred("Sandbox receiver custody is unconfirmed")
 }
 
 /// The reply a send abandoned at its receiver lease is reported as. Retryable:
@@ -120,16 +120,27 @@ async fn confirm_sandbox_owner(
         parent.status,
         SandboxStatus::Active | SandboxStatus::Provisioning
     ) {
+        tracing::warn!(sandbox_id = %parent.id, status = ?parent.status, reason = "parent_status_not_bootstrapped", "Workspace Sandbox receiver custody unconfirmed");
         return None;
     }
-    let view = receiver.routing.snapshot(tokio::time::Instant::now())?;
-    let scope = view.work_scope()?;
+    let Some(view) = receiver.routing.snapshot(tokio::time::Instant::now()) else {
+        tracing::warn!(sandbox_id = %parent.id, reason = "routing_snapshot_unavailable", "Workspace Sandbox receiver custody unconfirmed");
+        return None;
+    };
+    let Some(scope) = view.work_scope() else {
+        tracing::warn!(sandbox_id = %parent.id, reason = "routing_work_scope_unavailable", "Workspace Sandbox receiver custody unconfirmed");
+        return None;
+    };
     let confirmed = match receiver
         .custody
         .confirm_renewable_workspace_receiver(&scope, parent)
         .await
     {
-        Ok(confirmed) => confirmed?,
+        Ok(Some(confirmed)) => confirmed,
+        Ok(None) => {
+            tracing::warn!(sandbox_id = %parent.id, status = ?parent.status, reason = "custody_not_confirmed", "Workspace Sandbox receiver custody unconfirmed");
+            return None;
+        }
         Err(error) => {
             tracing::warn!(
                 sandbox_id = %parent.id,
@@ -139,9 +150,14 @@ async fn confirm_sandbox_owner(
             return None;
         }
     };
-    (confirmed.receiver.handle == *runtime
-        && tokio::time::Instant::now() < confirmed.receiver.valid_until)
-        .then_some(confirmed)
+    if confirmed.receiver.handle == *runtime
+        && tokio::time::Instant::now() < confirmed.receiver.valid_until
+    {
+        Some(confirmed)
+    } else {
+        tracing::warn!(sandbox_id = %parent.id, reason = "confirmed_handle_mismatch_or_expired", "Workspace Sandbox receiver custody unconfirmed");
+        None
+    }
 }
 
 #[cfg(test)]
