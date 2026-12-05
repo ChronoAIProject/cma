@@ -184,6 +184,37 @@ it('offers each single-use reply destination once', () => {
   expect(original).toHaveTextContent('Already used by destination 1.');
 });
 
+it('reports an incomplete result webhook in the new-channel review', () => {
+  const fetcher = newChannel();
+  const review = within(screen.getByRole('group', { name: 'Review' }));
+  const automatic = 'Final answers sent automatically';
+  const incomplete = 'Configure a reply destination or turn off automatic answers.';
+  expect(review.getByText(automatic)).toBeVisible();
+
+  choose('Destination 1 type', 'Result webhook');
+  const url = screen.getByRole('textbox', { name: 'Destination 1 URL' });
+  const key = screen.getByRole('textbox', { name: 'Destination 1 HMAC key ID' });
+  expect(review.getByText(incomplete)).toBeVisible();
+  expect(review.queryByText(automatic)).not.toBeInTheDocument();
+
+  fireEvent.change(url, { target: { value: 'https://example.test/result' } });
+  expect(review.getByText(incomplete)).toBeVisible();
+  fireEvent.change(key, { target: { value: 'result' } });
+  expect(review.getByText(incomplete)).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));
+  fireEvent.change(screen.getByLabelText('HMAC 1 key ID'), { target: { value: 'result' } });
+  expect(review.getByText(automatic)).toBeVisible();
+  fireEvent.change(url, { target: { value: ' ' } });
+  expect(review.getByText(incomplete)).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
+  expect(review.getByText(automatic)).toBeVisible();
+  fireEvent.click(screen.getByRole('checkbox', { name: /^Send final answers automatically/ }));
+  expect(review.getByText('Explicit reply tool calls only')).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
 it('refuses repeated and missing reply destinations, but keeps a saved empty list', () => {
   const webhook = { type: 'result_webhook', url: 'https://example.test/a', hmac_key_id: 'k' };
   expect(replyIssue({ auto_final: true, sinks: [{ type: 'source' }, { type: 'source' }] })).toEqual(
