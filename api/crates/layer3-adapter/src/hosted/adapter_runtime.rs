@@ -358,7 +358,7 @@ impl HostedAdapter {
 }
 
 impl RuntimeState {
-    fn from_adoption(spec: &SandboxSpec, provision: ProviderIdentity) -> Self {
+    pub(super) fn from_adoption(spec: &SandboxSpec, provision: ProviderIdentity) -> Self {
         Self {
             own_credential: spec.own_credential,
             home_directory: spec.home_directory.clone(),
@@ -378,7 +378,7 @@ fn validate_adoption_handle(handle: &RuntimeHandle) -> crate::Result<()> {
     }
 }
 
-fn supersedes(current: &RuntimeState, candidate: &RuntimeState) -> bool {
+pub(super) fn supersedes(current: &RuntimeState, candidate: &RuntimeState) -> bool {
     current.provision.sandbox_id == candidate.provision.sandbox_id
         && current.provision.generation < candidate.provision.generation
         && current.own_credential == candidate.own_credential

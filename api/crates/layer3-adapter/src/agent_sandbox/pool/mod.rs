@@ -17,6 +17,8 @@ mod native_home_recovery;
 mod native_home_snapshots;
 mod native_home_store;
 mod native_proof;
+#[cfg(feature = "test-support")]
+mod retained_runtime_fixture;
 pub use native_home_snapshots::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };

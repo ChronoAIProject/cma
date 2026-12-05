@@ -1,4 +1,10 @@
-use layer2_core::sandbox::{lifecycle::MajorOpKind, Sandbox, SandboxStatus};
+use std::sync::Arc;
+
+use layer2_core::sandbox::store::SandboxStore;
+
+use layer2_core::sandbox::{
+    lifecycle::MajorOpKind, RetainedRuntimeHydrator, RuntimeBinding, Sandbox, SandboxStatus,
+};
 use layer3_adapter::{
     AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection, RuntimeStatus,
     RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
@@ -273,4 +279,90 @@ pub(super) async fn provisioned_runtime_status(
 fn runtime_absent() -> AdapterError {
     // Only the reconciler may publish runtime loss against a fresh DB revision.
     AdapterError::Unavailable("bound runtime is unavailable pending reconciliation".into())
+}
+
+impl RuntimeHydrator {
+    pub(crate) fn shared(
+        adapter: Arc<dyn SandboxAdapter>,
+        deployment: &str,
+        store: Arc<dyn SandboxStore>,
+    ) -> Arc<dyn RetainedRuntimeHydrator> {
+        Arc::new(Self::new(adapter, deployment, store))
+    }
+
+    pub(crate) fn new(
+        adapter: Arc<dyn SandboxAdapter>,
+        deployment: &str,
+        store: Arc<dyn SandboxStore>,
+    ) -> Self {
+        Self {
+            adapter,
+            deployment: deployment.into(),
+            store,
+        }
+    }
+}
+
+pub(crate) struct RuntimeHydrator {
+    adapter: Arc<dyn SandboxAdapter>,
+    deployment: String,
+    store: Arc<dyn SandboxStore>,
+}
+
+struct HydrationAuthority<'a> {
+    store: &'a dyn SandboxStore,
+    expected: &'a Sandbox,
+}
+
+#[async_trait::async_trait]
+impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
+    async fn revalidate(&self) -> layer3_adapter::Result<()> {
+        let current = self
+            .store
+            .get_sandbox(&self.expected.id)
+            .await
+            .map_err(|_| AdapterError::Unavailable("Sandbox binding read unavailable".into()))?
+            .ok_or_else(runtime_absent)?;
+        if current.status != SandboxStatus::Active
+            || current.status != self.expected.status
+            || current.owner != self.expected.owner
+            || current.runtime != self.expected.runtime
+            || current.lifecycle.home != self.expected.lifecycle.home
+            || current.lifecycle.runtime_generation_high_water
+                != self.expected.lifecycle.runtime_generation_high_water
+        {
+            return Err(AdapterError::Rejected(
+                "authorized Sandbox binding changed".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl RetainedRuntimeHydrator for RuntimeHydrator {
+    async fn hydrate(
+        &self,
+        sandbox: &Sandbox,
+        runtime: &RuntimeBinding,
+    ) -> layer3_adapter::Result<()> {
+        if !runtime.runtime_id.starts_with("agent-sandbox:") {
+            return Ok(());
+        }
+        let request = crate::sandbox::runtime_attachment::retained_runtime_request(
+            sandbox,
+            runtime,
+            &self.deployment,
+        )?;
+        let boot_id = runtime.boot_id.as_deref().ok_or_else(|| {
+            AdapterError::Rejected("retained runtime has no admitted boot".into())
+        })?;
+        let authority = HydrationAuthority {
+            store: self.store.as_ref(),
+            expected: sandbox,
+        };
+        self.adapter
+            .hydrate_retained_runtime(&request, boot_id, &authority)
+            .await
+    }
 }

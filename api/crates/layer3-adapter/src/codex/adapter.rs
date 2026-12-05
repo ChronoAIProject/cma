@@ -271,6 +271,17 @@ impl SandboxAdapter for CodexAdapter {
     async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
         self.hosted.runtime_exists_for_sandbox(sandbox_id).await
     }
+    async fn hydrate_retained_runtime(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        boot_id: &str,
+        authority: &dyn crate::RetainedRuntimeAuthority,
+    ) -> Result<()> {
+        self.hosted
+            .hydrate_retained_runtime(request, boot_id, authority)
+            .await
+    }
+
     async fn inspect_runtime(
         &self,
         request: &RuntimeAdoptionRequest,

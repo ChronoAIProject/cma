@@ -209,6 +209,7 @@ impl AgentFileService {
             observer,
             context_id,
         };
+        self.hydrate_runtime(sandbox).await?;
         let receipt = adapter
             .browser(&RuntimeHandle(runtime(sandbox)?), &request)
             .await

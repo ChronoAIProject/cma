@@ -8,6 +8,7 @@ impl AgentFileService {
         Arc::new(Self {
             access: self.access.clone(),
             adapter: self.adapter.clone(),
+            runtime_hydrator: self.runtime_hydrator.clone(),
             task_experience: self.task_experience.clone(),
             read_timings: enabled,
             rename_enabled: self.rename_enabled,
@@ -94,6 +95,8 @@ impl AgentFileService {
                     })
                 },
             )?;
+            self.hydrate_runtime(&authorized.snapshot.lineage.sandbox)
+                .await?;
             let response = self
                 .adapter
                 .read_agent_file(

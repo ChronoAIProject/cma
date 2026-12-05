@@ -1,24 +1,42 @@
 //! Compose the public desktop transport with its owner-authorized domain service.
-use layer2_core::sandbox::DesktopAdmission;
+use layer2_core::sandbox::{DesktopAdmission, DesktopService};
+use layer3_adapter::SandboxAdapter;
 use std::sync::Arc;
 
 pub(crate) fn router(
     reads: Arc<layer2_core::sandbox::AgentReadService>,
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     config: &crate::config::Config,
+    store: Arc<dyn layer2_core::sandbox::store::SandboxStore>,
 ) -> axum::Router {
     layer1_public::rest::desktop_router_with_origins(
         Arc::new(
-            layer2_core::sandbox::DesktopService::new(reads, adapter)
-                .with_admission(if config.agent_manager_replicas.is_some() {
-                    DesktopAdmission::Protected
-                } else {
-                    DesktopAdmission::Disabled
-                })
-                .with_runtime_migration_tracking(config.runtime.migration.enabled),
+            hydrate_service(
+                DesktopService::new(reads, adapter.clone()),
+                adapter,
+                &config.deployment_id,
+                store,
+            )
+            .with_admission(if config.agent_manager_replicas.is_some() {
+                DesktopAdmission::Protected
+            } else {
+                DesktopAdmission::Disabled
+            })
+            .with_runtime_migration_tracking(config.runtime.migration.enabled),
         ),
         origins(&config.public_url, &config.cors_origins),
     )
+}
+
+pub(crate) fn hydrate_service(
+    service: DesktopService,
+    adapter: Arc<dyn SandboxAdapter>,
+    deployment: &str,
+    store: Arc<dyn layer2_core::sandbox::store::SandboxStore>,
+) -> DesktopService {
+    service.with_runtime_hydrator(Arc::new(
+        crate::sandbox::runtime_attachment::RuntimeHydrator::new(adapter, deployment, store),
+    ))
 }
 
 pub(super) fn origins(public_url: &str, cors_origins: &[axum::http::HeaderValue]) -> Vec<String> {

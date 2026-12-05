@@ -111,10 +111,11 @@ impl DesktopService {
         &self,
         caller: &Caller,
         id: &AgentId,
-        sandbox_id: SandboxId,
+        sandbox: crate::sandbox::Sandbox,
         runtime: RuntimeBinding,
         authorization: Arc<dyn DesktopAuthorization>,
     ) -> Result<DesktopConnection, DesktopError> {
+        let sandbox_id = sandbox.id.clone();
         let migration_guard = if self.migration_tracking {
             let guard =
                 try_acquire_desktop_runtime_guard(&sandbox_id).map_err(|_| DesktopError::Busy)?;
@@ -130,6 +131,12 @@ impl DesktopService {
             .reads
             .session_store()
             .map_err(|_| DesktopError::AuthorityUnavailable)?;
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            self.hydrate_runtime(caller, id, &sandbox, &runtime),
+        )
+        .await
+        .map_err(|_| DesktopError::RuntimeUnavailable)??;
         let request = DesktopSessionRequest {
             sandbox_id,
             runtime,

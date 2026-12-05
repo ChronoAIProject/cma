@@ -180,23 +180,33 @@ pub(super) fn models(
 
 /// Compose explicit file publication and owner uploads to the retained home.
 pub(super) fn agent_files(
-    store: Arc<dyn layer2_core::sandbox::agent_artifacts::AgentArtifactStore>,
+    runtime_store: Arc<crate::store::MongoSandboxStore>,
     access: Arc<layer2_core::resource_access::ResourceAccessService>,
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     config: &crate::config::Config,
 ) -> Router {
     let filesystem_adapter = adapter.clone();
     layer1_public::rest::agent_attachments_router(
-        layer2_core::sandbox::agent_attachments::AgentAttachmentService::new(
+        layer2_core::sandbox::agent_attachments::AgentAttachmentService::with_runtime_hydrator(
             access.clone(),
-            adapter,
+            adapter.clone(),
+            Some(crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
+                adapter,
+                &config.deployment_id,
+                runtime_store.clone(),
+            )),
         ),
     )
     .merge(layer1_public::rest::agent_filesystem_router(
         layer2_core::sandbox::agent_filesystem::AgentFileService::new(
             access.clone(),
-            filesystem_adapter,
+            filesystem_adapter.clone(),
         )
+        .with_runtime_hydrator(crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
+            filesystem_adapter,
+            &config.deployment_id,
+            runtime_store.clone(),
+        ))
         .with_task_experience(config.task_experience.clone())
         .with_computer_recovery(
             config.features.computer_recovery_enabled,
@@ -207,7 +217,7 @@ pub(super) fn agent_files(
         .with_file_rename(config.features.agent_file_rename),
     ))
     .merge(layer1_public::rest::agent_artifacts_router(
-        layer2_core::sandbox::agent_artifacts::AgentArtifactService::new(store, access),
+        layer2_core::sandbox::agent_artifacts::AgentArtifactService::new(runtime_store, access),
     ))
 }
 

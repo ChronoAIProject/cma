@@ -3,7 +3,7 @@ mod desktop;
 mod runtime_migration_guard;
 pub use desktop::{
     has_desktop, DesktopAdmission, DesktopAuthorization, DesktopConnection, DesktopError,
-    DesktopFrame, DesktopService,
+    DesktopFrame, DesktopService, RetainedRuntimeHydrator,
 };
 pub use runtime_migration_guard::{
     runtime_desktop_activity_snapshot, runtime_desktop_process_incarnation,

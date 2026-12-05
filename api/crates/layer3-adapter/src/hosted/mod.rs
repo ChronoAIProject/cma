@@ -71,7 +71,8 @@ pub use acp_open_completion::HostedOpenCompletionProtocol;
 pub use acp_open_reply_loss::HostedOpenReplyLoss;
 pub use adapter::HostedAdapter;
 pub use agent_sandbox_backend::{
-    AgentSandboxBackend, NativeStatusInspection, RuntimeBackends, RuntimeRoutingStore,
+    AgentSandboxBackend, NativeRuntimeHydration, NativeStatusInspection, RuntimeBackends,
+    RuntimeRoutingStore,
 };
 pub use backend::{HostedAgentOpenSettings, HostedAgentRuntime, HostedBackend};
 pub use channel_tools::{HostedChannelToolBinding, HostedChannelToolSource};

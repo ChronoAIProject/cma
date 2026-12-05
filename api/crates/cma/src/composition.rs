@@ -12,7 +12,7 @@ mod capacity_recovery;
 mod control_plane;
 mod creation_outcomes;
 mod credentials;
-mod desktop;
+pub(crate) mod desktop;
 mod documents;
 pub(crate) mod event_routing;
 mod legal_consent;

@@ -159,7 +159,15 @@ pub(super) async fn compose(
         stores.sandbox_model.clone(),
         stores.sandbox_profiles.clone(),
         Arc::clone(&live_agents),
-        Arc::new(AdapterSandboxResources::new(Arc::clone(&adapter))),
+        Arc::new(
+            AdapterSandboxResources::new(Arc::clone(&adapter)).with_runtime_hydrator(
+                crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
+                    adapter.clone(),
+                    &config.deployment_id,
+                    stores.sandbox_model.clone(),
+                ),
+            ),
+        ),
         runtime_capabilities(adapter.capabilities()),
     )
     .with_features(config.features, adapters.model_funding.clone())

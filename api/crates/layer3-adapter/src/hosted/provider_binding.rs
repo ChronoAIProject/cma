@@ -140,6 +140,66 @@ impl ProviderHostedControlTransport {
         })
     }
 
+    pub(super) async fn read_native_boot_before_publication(
+        &self,
+        handle: &RuntimeHandle,
+        expected: &crate::agent_sandbox::PodBinding,
+        digest: &str,
+        request: &crate::RuntimeStatusRequest,
+        boot_id: &str,
+    ) -> crate::Result<()> {
+        let RuntimeDiscovery::AgentSandbox(client) = &self.client else {
+            return Err(AdapterError::Unsupported(
+                "retained runtime boot proof is unavailable".into(),
+            ));
+        };
+        // This isolated control exchange never changes the serving transport or its pools.
+        let probe =
+            Self::for_agent_sandbox_with_transport(client.as_ref().clone(), self.native_transport)?;
+        probe
+            .bind_native_identity(handle, &request.sandbox_id, digest)
+            .await?;
+        let endpoint = probe.endpoint(handle).await?;
+        if endpoint
+            .native_binding()
+            .is_none_or(|(_, current)| current != expected)
+        {
+            return Err(AdapterError::Rejected(
+                "retained runtime receiver changed before boot proof".into(),
+            ));
+        }
+        let body = serde_json::to_vec(&RequestFrame::RuntimeStatus(request.clone()))
+            .map_err(|_| AdapterError::Rejected("runtime status request is invalid".into()))?;
+        let reply = probe
+            .native_http(
+                &endpoint,
+                http::Method::POST,
+                endpoint.control()?,
+                body,
+                8192,
+            )
+            .await?;
+        if !reply.status.is_success() {
+            return Err(AdapterError::Unavailable(
+                "retained runtime status was refused".into(),
+            ));
+        }
+        let ResponseFrame::RuntimeStatus(status) = serde_json::from_slice(&reply.bytes)
+            .map_err(|_| AdapterError::Rejected("retained runtime status is invalid".into()))?
+        else {
+            return Err(AdapterError::Rejected(
+                "retained runtime status was not returned".into(),
+            ));
+        };
+        status.validate_for(request)?;
+        if status.boot_id != boot_id || client.pod_binding(handle).await? != *expected {
+            return Err(AdapterError::Rejected(
+                "retained runtime boot or Pod changed".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) async fn bind_native_identity(
         &self,
         handle: &RuntimeHandle,
@@ -151,7 +211,24 @@ impl ProviderHostedControlTransport {
                 "native runtime request digest is invalid".into(),
             ));
         }
-        self.bind_identity(handle, sandbox_id, Some(digest)).await
+        self.publish_native_identity(handle, sandbox_id, digest, &mut || {})
+            .await
+    }
+
+    pub(super) async fn publish_native_identity(
+        &self,
+        handle: &RuntimeHandle,
+        sandbox_id: &str,
+        digest: &str,
+        publish: &mut (dyn FnMut() + Send),
+    ) -> crate::Result<()> {
+        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(AdapterError::Rejected(
+                "native runtime request digest is invalid".into(),
+            ));
+        }
+        self.bind_identity(handle, sandbox_id, Some(digest), publish)
+            .await
     }
 
     pub(super) async fn bind_sandbox(
@@ -159,7 +236,8 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         sandbox_id: &str,
     ) -> crate::Result<()> {
-        self.bind_identity(handle, sandbox_id, None).await
+        self.bind_identity(handle, sandbox_id, None, &mut || {})
+            .await
     }
 
     async fn bind_identity(
@@ -167,6 +245,7 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         sandbox_id: &str,
         digest: Option<&str>,
+        publish: &mut (dyn FnMut() + Send),
     ) -> crate::Result<()> {
         if sandbox_id.is_empty()
             || sandbox_id.len() > 256
@@ -221,6 +300,9 @@ impl ProviderHostedControlTransport {
                 });
             }
         }
+        // Both caches are inaccessible to their readers until the caller's
+        // hosted-state guard and this transport guard have both been released.
+        publish();
         Ok(())
     }
 }

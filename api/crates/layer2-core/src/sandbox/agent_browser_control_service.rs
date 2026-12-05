@@ -196,6 +196,7 @@ impl AgentFileService {
             return Err(AgentFileError::NotReady);
         }
         let adapter = self.adapter.browser().ok_or(AgentFileError::Unsupported)?;
+        self.hydrate_runtime(sandbox).await?;
         let receipt = adapter
             .browser_control(&RuntimeHandle(runtime(sandbox)?), request)
             .await

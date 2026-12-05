@@ -264,6 +264,29 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             .await
     }
 
+    async fn prove_native_runtime_boot(
+        &self,
+        handle: &RuntimeHandle,
+        pod: &crate::agent_sandbox::PodBinding,
+        digest: &str,
+        request: &crate::RuntimeStatusRequest,
+        boot_id: &str,
+    ) -> crate::Result<()> {
+        self.read_native_boot_before_publication(handle, pod, digest, request, boot_id)
+            .await
+    }
+
+    async fn publish_native_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        sandbox_id: &str,
+        digest: &str,
+        publish: &mut (dyn FnMut() + Send),
+    ) -> crate::Result<()> {
+        self.publish_native_identity(handle, sandbox_id, digest, publish)
+            .await
+    }
+
     async fn exchange(
         &self,
         handle: &RuntimeHandle,

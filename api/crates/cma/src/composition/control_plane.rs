@@ -345,6 +345,7 @@ impl ControlPlaneComposition {
                 projections.reads(),
                 adapter.clone(),
                 config,
+                stores.sandbox_model.clone(),
             ))
             .merge(projections.conversation_router(
                 context,

@@ -48,6 +48,7 @@ pub struct DesktopCreationService {
     adapter: Arc<dyn SandboxAdapter>,
     released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
     verified_image: Option<String>,
+    runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
 }
 
 impl DesktopCreationService {
@@ -72,6 +73,15 @@ impl DesktopCreationService {
         released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
         verified_image: Option<String>,
     ) -> Result<Arc<Self>, &'static str> {
+        Self::with_runtime_hydrator(adapter, released, verified_image, None)
+    }
+
+    pub fn with_runtime_hydrator(
+        adapter: Arc<dyn SandboxAdapter>,
+        released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
+        verified_image: Option<String>,
+        runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
+    ) -> Result<Arc<Self>, &'static str> {
         if verified_image.as_ref().is_some_and(|image| {
             image.rsplit_once("@sha256:").is_none_or(|(name, digest)| {
                 name.is_empty()
@@ -87,6 +97,7 @@ impl DesktopCreationService {
             adapter,
             released,
             verified_image,
+            runtime_hydrator,
         }))
     }
 
@@ -170,12 +181,17 @@ impl DesktopCreationService {
             let Some(binding) = &sandbox.runtime else {
                 return result;
             };
-            match self
-                .adapter
-                .runtime_status(&RuntimeHandle(binding.runtime_id.clone()))
-                .await
-            {
-                Ok(status)
+            let status = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                if let Some(hydrator) = &self.runtime_hydrator {
+                    hydrator.hydrate(sandbox, binding).await?;
+                }
+                self.adapter
+                    .runtime_status(&RuntimeHandle(binding.runtime_id.clone()))
+                    .await
+            })
+            .await;
+            match status {
+                Ok(Ok(status))
                     if status.sandbox_id == sandbox.id.as_str()
                         && Some(status.generation) == binding.provision_generation
                         && Some(status.boot_id.as_str()) == binding.boot_id.as_deref()

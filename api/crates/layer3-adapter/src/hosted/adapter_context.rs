@@ -8,6 +8,49 @@ use crate::hosted::inspection_timing;
 use crate::{AdapterError, RuntimeAdoptionRequest, RuntimeInspection};
 
 impl HostedAdapter {
+    pub(super) async fn publish_runtime_hydration(
+        &self,
+        adoption: &RuntimeAdoptionRequest,
+        home: &crate::HomeVolumeAttachment,
+        request: &crate::provider::ProviderSandboxRequest,
+        boot_id: &str,
+        authority: &dyn crate::RetainedRuntimeAuthority,
+    ) -> crate::Result<()> {
+        use super::{runtime_lifecycle::supersedes, RuntimeState};
+        let handle = &adoption.handle;
+        let fence = {
+            let mut fences = self.runtime_publications.lock().unwrap();
+            fences.retain(|_, fence| fence.strong_count() > 0);
+            let fence = fences
+                .get(handle)
+                .and_then(std::sync::Weak::upgrade)
+                .unwrap_or_else(|| std::sync::Arc::new(tokio::sync::Mutex::new(())));
+            fences.insert(handle.clone(), std::sync::Arc::downgrade(&fence));
+            fence
+        };
+        let _publication = fence.lock().await;
+        let hydration = self
+            .backend
+            .hydrate_retained_runtime(handle, request, home, boot_id)
+            .await?;
+        let identity = crate::hosted::deployment::provider_request_identity(hydration.request())?;
+        let candidate = RuntimeState::from_adoption(&adoption.spec, identity);
+        let mut states = self.states.lock().await;
+        if states
+            .get(handle)
+            .is_some_and(|current| current != &candidate && !supersedes(current, &candidate))
+        {
+            return Err(AdapterError::Rejected(
+                "retained binding was superseded".into(),
+            ));
+        }
+        self.backend
+            .publish_retained_runtime(handle, home, &hydration, authority, &mut || {
+                states.insert(handle.clone(), candidate.clone());
+            })
+            .await
+    }
+
     pub(super) async fn inspect_exact(
         &self,
         adoption: &RuntimeAdoptionRequest,

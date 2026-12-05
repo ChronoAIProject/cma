@@ -102,14 +102,31 @@ pub trait AttachmentWriter: Send + Sync {
         content: Vec<u8>,
     ) -> Result<AgentAttachment, AttachmentError>;
 }
-struct RuntimeAttachmentWriter(Arc<dyn SandboxAdapter>);
+struct RuntimeAttachmentWriter {
+    adapter: Arc<dyn SandboxAdapter>,
+    runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
+}
 pub struct AgentAttachmentService {
     access: Arc<ResourceAccessService>,
     writer: Arc<dyn AttachmentWriter>,
 }
 impl AgentAttachmentService {
     pub fn new(access: Arc<ResourceAccessService>, adapter: Arc<dyn SandboxAdapter>) -> Arc<Self> {
-        Self::with_writer(access, Arc::new(RuntimeAttachmentWriter(adapter)))
+        Self::with_runtime_hydrator(access, adapter, None)
+    }
+
+    pub fn with_runtime_hydrator(
+        access: Arc<ResourceAccessService>,
+        adapter: Arc<dyn SandboxAdapter>,
+        runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
+    ) -> Arc<Self> {
+        Self::with_writer(
+            access,
+            Arc::new(RuntimeAttachmentWriter {
+                adapter,
+                runtime_hydrator,
+            }),
+        )
     }
     pub fn with_writer(
         access: Arc<ResourceAccessService>,
@@ -313,7 +330,10 @@ impl AttachmentWriter for RuntimeAttachmentWriter {
                 .ok_or(AttachmentError::Unsupported)?
                 .identity()?,
         };
-        let status = self.0.runtime_status(&handle).await?;
+        if let Some(hydrator) = &self.runtime_hydrator {
+            hydrator.hydrate(sandbox, runtime).await?;
+        }
+        let status = self.adapter.runtime_status(&handle).await?;
         status.validate_for(&status_request)?;
         if !status.agent_attachment_upload {
             return Err(AttachmentError::Unsupported);
@@ -338,7 +358,7 @@ impl AttachmentWriter for RuntimeAttachmentWriter {
         };
         request.validate_content(&content)?;
         let receipt = self
-            .0
+            .adapter
             .upload_agent_attachment(&handle, &request, content)
             .await?;
         receipt.validate_for(&request)?;

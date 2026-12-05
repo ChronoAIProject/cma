@@ -70,10 +70,15 @@ pub(super) fn desktop_creation(
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     stores: &crate::store::MongoStores,
 ) -> Result<Arc<layer2_core::sandbox::desktop_creation::DesktopCreationService>, String> {
-    layer2_core::sandbox::desktop_creation::DesktopCreationService::with_released(
-        adapter,
+    layer2_core::sandbox::desktop_creation::DesktopCreationService::with_runtime_hydrator(
+        adapter.clone(),
         stores.released_runtime.clone(),
         config.desktop_verified_runtime_image.clone(),
+        Some(crate::sandbox::runtime_attachment::RuntimeHydrator::shared(
+            adapter,
+            &config.deployment_id,
+            stores.sandbox_model.clone(),
+        )),
     )
     .map_err(str::to_owned)
 }

@@ -260,6 +260,18 @@ pub trait SandboxAdapter: Send + Sync {
     }
     /// Collect adoption and process status within one call. Implementations may
     /// share fresh predicates inside this call; effects still obtain fresh fences.
+    /// Validate a retained provider binding without allocating or assigning a runtime.
+    async fn hydrate_retained_runtime(
+        &self,
+        _: &RuntimeAdoptionRequest,
+        _: &str,
+        _: &dyn crate::RetainedRuntimeAuthority,
+    ) -> Result<()> {
+        Err(crate::AdapterError::Unsupported(
+            "retained runtime binding is unavailable".into(),
+        ))
+    }
+
     async fn inspect_runtime(
         &self,
         request: &RuntimeAdoptionRequest,

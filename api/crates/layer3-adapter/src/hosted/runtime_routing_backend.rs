@@ -67,6 +67,29 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle).ok()?.stale_turn_producer(handle)
     }
 
+    async fn hydrate_retained_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+        boot_id: &str,
+    ) -> Result<crate::hosted::NativeRuntimeHydration> {
+        self.verify_retained_home_route(handle, &home.request)?;
+        self.for_handle(handle)?.hydrate_retained_runtime(handle, request, home, boot_id).await
+    }
+
+    async fn publish_retained_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        home: &HomeVolumeAttachment,
+        hydration: &crate::hosted::NativeRuntimeHydration,
+        authority: &dyn crate::RetainedRuntimeAuthority,
+        publish: &mut (dyn FnMut() + Send),
+    ) -> Result<()> {
+        self.verify_retained_home_route(handle, &home.request)?;
+        self.for_handle(handle)?.publish_retained_runtime(handle, home, hydration, authority, publish).await
+    }
+
     async fn read_file_with_binding(
         &self,
         handle: &RuntimeHandle,

@@ -259,6 +259,7 @@ impl SandboxResourceReader for UnavailableSandboxResources {
 
 pub(crate) struct AdapterSandboxResources {
     adapter: Arc<dyn SandboxAdapter>,
+    runtime_hydrator: Option<Arc<dyn layer2_core::sandbox::RetainedRuntimeHydrator>>,
 }
 
 pub(crate) struct AdapterAgentHistoryExporter {
@@ -323,7 +324,18 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
 
 impl AdapterSandboxResources {
     pub(crate) fn new(adapter: Arc<dyn SandboxAdapter>) -> Self {
-        Self { adapter }
+        Self {
+            adapter,
+            runtime_hydrator: None,
+        }
+    }
+
+    pub(crate) fn with_runtime_hydrator(
+        mut self,
+        hydrator: Arc<dyn layer2_core::sandbox::RetainedRuntimeHydrator>,
+    ) -> Self {
+        self.runtime_hydrator = Some(hydrator);
+        self
     }
 }
 
@@ -340,6 +352,12 @@ impl SandboxResourceReader for AdapterSandboxResources {
             return Err(SandboxResourceReadError::Corrupt(
                 "the sandbox runtime identity is invalid".into(),
             ));
+        }
+        if let Some(hydrator) = &self.runtime_hydrator {
+            hydrator
+                .hydrate(sandbox, runtime)
+                .await
+                .map_err(|error| resource_failure(sandbox.id.as_str(), error))?;
         }
         let reading = self
             .adapter

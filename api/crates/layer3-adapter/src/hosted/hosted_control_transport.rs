@@ -336,6 +336,31 @@ pub trait HostedControlTransport: Send + Sync {
         self.bind_runtime(handle, sandbox_id).await
     }
 
+    async fn prove_native_runtime_boot(
+        &self,
+        _: &RuntimeHandle,
+        _: &crate::agent_sandbox::PodBinding,
+        _: &str,
+        _: &crate::RuntimeStatusRequest,
+        _: &str,
+    ) -> crate::Result<()> {
+        Err(crate::AdapterError::Unsupported(
+            "retained runtime boot proof is unavailable".into(),
+        ))
+    }
+
+    async fn publish_native_runtime(
+        &self,
+        _: &RuntimeHandle,
+        _: &str,
+        _: &str,
+        _: &mut (dyn FnMut() + Send),
+    ) -> crate::Result<()> {
+        Err(crate::AdapterError::Unsupported(
+            "native runtime publication is unavailable".into(),
+        ))
+    }
+
     async fn exchange(
         &self,
         handle: &RuntimeHandle,

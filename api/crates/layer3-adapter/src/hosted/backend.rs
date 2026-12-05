@@ -64,6 +64,27 @@ hosted_backend! {
         None
     }
 
+    async fn hydrate_retained_runtime(
+        &self,
+        _: &RuntimeHandle,
+        _: &ProviderSandboxRequest,
+        _: &crate::HomeVolumeAttachment,
+        _: &str,
+    ) -> Result<crate::hosted::NativeRuntimeHydration> {
+        Err(crate::AdapterError::Unsupported("retained runtime binding is unavailable".into()))
+    }
+
+    async fn publish_retained_runtime(
+        &self,
+        _: &RuntimeHandle,
+        _: &crate::HomeVolumeAttachment,
+        _: &crate::hosted::NativeRuntimeHydration,
+        _: &dyn crate::RetainedRuntimeAuthority,
+        _: &mut (dyn FnMut() + Send),
+    ) -> Result<()> {
+        Err(crate::AdapterError::Unsupported("retained runtime publication is unavailable".into()))
+    }
+
     async fn read_file_with_binding(
         &self,
         _handle: &RuntimeHandle,

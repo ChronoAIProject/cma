@@ -104,6 +104,7 @@ impl From<AdapterError> for AgentFileError {
 pub struct AgentFileService {
     access: Arc<ResourceAccessService>,
     adapter: Arc<dyn SandboxAdapter>,
+    runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
     task_experience: Arc<super::task_experience::TaskExperiencePolicy>,
     environment_cache: Option<Arc<environment::ObservationCache>>,
     read_timings: bool,
@@ -116,6 +117,7 @@ impl AgentFileService {
         Arc::new(Self {
             access,
             adapter,
+            runtime_hydrator: None,
             task_experience: Default::default(),
             environment_cache: None,
             read_timings: false,
@@ -125,6 +127,24 @@ impl AgentFileService {
         })
     }
 
+    pub fn with_runtime_hydrator(
+        mut self: Arc<Self>,
+        hydrator: Arc<dyn super::RetainedRuntimeHydrator>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure runtime hydration before sharing file service")
+            .runtime_hydrator = Some(hydrator);
+        self
+    }
+
+    async fn hydrate_runtime(&self, sandbox: &Sandbox) -> Result<(), AgentFileError> {
+        if let Some(hydrator) = &self.runtime_hydrator {
+            let binding = sandbox.runtime.as_ref().ok_or(AgentFileError::NotReady)?;
+            hydrator.hydrate(sandbox, binding).await?;
+        }
+        Ok(())
+    }
+
     pub fn with_task_experience(
         self: Arc<Self>,
         policy: Arc<super::task_experience::TaskExperiencePolicy>,
@@ -132,6 +152,7 @@ impl AgentFileService {
         Arc::new(Self {
             access: self.access.clone(),
             adapter: self.adapter.clone(),
+            runtime_hydrator: self.runtime_hydrator.clone(),
             task_experience: policy,
             environment_cache: self.environment_cache.clone(),
             read_timings: self.read_timings,
@@ -145,6 +166,7 @@ impl AgentFileService {
         Arc::new(Self {
             access: self.access.clone(),
             adapter: self.adapter.clone(),
+            runtime_hydrator: self.runtime_hydrator.clone(),
             task_experience: self.task_experience.clone(),
             environment_cache: enabled.then(|| Arc::new(environment::ObservationCache::new())),
             read_timings: self.read_timings,
@@ -190,6 +212,8 @@ impl AgentFileService {
                 })
             },
         )?;
+        self.hydrate_runtime(&authorized.snapshot.lineage.sandbox)
+            .await?;
         let mut response = self
             .adapter
             .list_agent_files(
@@ -256,6 +280,8 @@ impl AgentFileService {
         )?;
         self.finish(&authorized, agent_id, ResourceCapability::OperateAgent)
             .await?;
+        self.hydrate_runtime(&authorized.snapshot.lineage.sandbox)
+            .await?;
         let response = self
             .adapter
             .write_agent_file(
@@ -309,6 +335,8 @@ impl AgentFileService {
             },
         )?;
         self.finish(&authorized, agent_id, ResourceCapability::OperateAgent)
+            .await?;
+        self.hydrate_runtime(&authorized.snapshot.lineage.sandbox)
             .await?;
         let response = self
             .adapter

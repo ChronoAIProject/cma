@@ -199,6 +199,12 @@ impl RuntimeAdoptionRequest {
     }
 }
 
+/// Re-read the durable authority for the exact retained runtime before publication.
+#[async_trait::async_trait]
+pub trait RetainedRuntimeAuthority: Send + Sync {
+    async fn revalidate(&self) -> crate::Result<()>;
+}
+
 /// Physical transition authorized by a recorded lifecycle operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -234,6 +234,25 @@ impl SandboxAdapter for HostedAdapter {
     ) -> Result<RuntimeHandle> {
         self.upgrade_exact(request, next).await
     }
+    async fn hydrate_retained_runtime(
+        &self,
+        adoption: &RuntimeAdoptionRequest,
+        boot_id: &str,
+        authority: &dyn crate::RetainedRuntimeAuthority,
+    ) -> Result<()> {
+        let home =
+            adoption.spec.home_volume.as_deref().ok_or_else(|| {
+                AdapterError::Rejected("retained native runtime has no Home".into())
+            })?;
+        home.validate_for(&adoption.spec.sandbox_id)?;
+        self.verify_adoption_home_route(adoption)?;
+        let request = self
+            .deployment
+            .render_adoption(adoption, adoption.generation)?;
+        self.publish_runtime_hydration(adoption, home, &request, boot_id, authority)
+            .await
+    }
+
     async fn inspect_runtime(
         &self,
         request: &RuntimeAdoptionRequest,

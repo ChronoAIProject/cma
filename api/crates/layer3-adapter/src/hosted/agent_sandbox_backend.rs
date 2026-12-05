@@ -36,6 +36,7 @@ mod retirement;
 #[path = "agent_sandbox_status.rs"]
 mod status;
 use context::observation;
+pub use context::NativeRuntimeHydration;
 pub use context::NativeStatusInspection;
 
 super::adapter::native_hosted_backend! {
@@ -84,6 +85,40 @@ super::adapter::native_hosted_backend! {
         _handle: &RuntimeHandle,
     ) -> Option<&dyn super::CapacityRecoveryNativeTransport> {
         Some(self)
+    }
+
+    async fn hydrate_retained_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+        boot_id: &str,
+    ) -> Result<crate::hosted::NativeRuntimeHydration> {
+        self.hydrate_native_runtime(handle, request, home, boot_id).await
+    }
+
+    async fn publish_retained_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        home: &HomeVolumeAttachment,
+        hydration: &crate::hosted::NativeRuntimeHydration,
+        authority: &dyn crate::RetainedRuntimeAuthority,
+        publish: &mut (dyn FnMut() + Send),
+    ) -> Result<()> {
+        let proof = self.client.native_runtime_proof(handle, &hydration.request, home).await?;
+        if proof.pod() != &hydration.pod
+            || !proof.matches(&hydration.request, home)?
+            || !observation(proof.member())?.lifecycle.is_running()
+        {
+            return Err(AdapterError::Rejected("bound Sandbox changed before publication".into()));
+        }
+        authority.revalidate().await?;
+        if self.client.pod_binding(handle).await? != hydration.pod {
+            return Err(AdapterError::Rejected("bound Sandbox Pod changed before publication".into()));
+        }
+        let identity = crate::hosted::deployment::provider_request_identity(&hydration.request)?;
+        let digest = crate::provider_request_digest(&hydration.request)?;
+        self.transport.publish_native_runtime(handle, &identity.sandbox_id, &digest, publish).await
     }
 
     async fn read_file_with_binding(
