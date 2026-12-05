@@ -157,6 +157,8 @@ impl SandboxWorker {
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             observed_home = Some(attachment.receipt);
         }
+        // Only the reservation path writes a provider POST cleanup checkpoint
+        // back into the Home. WPv2 detaches its already assigned Claim instead.
         let claim_cleanup = if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox
             && parent
                 .lifecycle
@@ -222,17 +224,21 @@ fn provider_rollback(
             .runtime
             .as_ref()
             .map(|runtime| layer3_adapter::RuntimeHandle(runtime.runtime_id.clone())),
-        native_claim: parent
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.native_pool.as_ref())
-            .map(|native| {
-                Box::new(CreateAllocationClaim {
+        native_claim: parent.lifecycle.home.as_ref().and_then(|home| {
+            if let Some(native) = &home.native_pool {
+                Some(Box::new(CreateAllocationClaim {
                     request: native.request.clone(),
                     recorded: native.claim.clone(),
+                }))
+            } else {
+                home.retained_native_claim().map(|claim| {
+                    Box::new(CreateAllocationClaim {
+                        request: claim.request.clone(),
+                        recorded: Some(claim.clone()),
+                    })
                 })
-            }),
+            }
+        }),
     };
     Ok((rollback, journal))
 }

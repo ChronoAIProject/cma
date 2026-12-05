@@ -263,16 +263,10 @@ impl ReceiverTarget {
         let home = sandbox.lifecycle.home.as_ref()?;
         home.validate(&sandbox.id).ok()?;
         let attachment = home.attachment()?;
-        match (
-            claim,
-            home.native_pool.as_deref(),
-            attachment.receipt.native_authority.as_deref(),
-        ) {
-            (None, None, None) => {}
-            (Some(expected), Some(pool), Some(authority))
-                if !pool.cleaned && pool.cleanup.is_none() =>
-            {
-                let stored = pool.claim.as_ref()?;
+        match (claim, attachment.receipt.native_authority.as_deref()) {
+            (None, None) if home.native_pool.is_none() => {}
+            (Some(expected), Some(authority)) => {
+                let stored = home.retained_native_claim()?;
                 if stored.uid != expected.uid
                     || stored.resource_version != expected.resource_version
                     || stored.uid != authority.claim.uid

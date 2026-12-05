@@ -78,12 +78,11 @@ impl MongoSandboxStore {
         let Some(home) = &sandbox.lifecycle.home else {
             return Ok(false);
         };
-        let Some((pool, attachment)) = home.native_pool.as_ref().zip(home.attachment()) else {
+        let Some(attachment) = home.attachment() else {
             return Ok(false);
         };
-        let Some((stored, authority)) = pool
-            .claim
-            .as_ref()
+        let Some((stored, authority)) = home
+            .retained_native_claim()
             .zip(attachment.receipt.native_authority.as_ref())
         else {
             return Ok(false);
@@ -92,8 +91,6 @@ impl MongoSandboxStore {
             && state.operation_id == ctx.lease.op_id
             && sandbox.runtime.is_none()
             && sandbox.lifecycle.suspended_runtime.as_deref() == Some(&target.original)
-            && !pool.cleaned
-            && pool.cleanup.is_none()
             && !claim.uid.is_empty()
             && !claim.resource_version.is_empty()
             && stored.uid == claim.uid

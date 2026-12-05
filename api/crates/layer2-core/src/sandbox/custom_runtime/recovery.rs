@@ -8,13 +8,11 @@ impl Sandbox {
         self.lifecycle.custom_runtime.is_some()
             && self.validate_custom_runtime().is_ok()
             && self.retained_runtime_binding().is_some()
-            && self.lifecycle.home.as_ref().is_some_and(|home| {
-                !home.released
-                    && home
-                        .native_pool
-                        .as_ref()
-                        .is_some_and(|native| !native.cleaned && native.cleanup.is_none())
-            })
+            && self
+                .lifecycle
+                .home
+                .as_ref()
+                .is_some_and(|home| home.retained_native_claim().is_some())
     }
 
     pub(in crate::sandbox) fn validate_custom_recovery_target(

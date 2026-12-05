@@ -54,6 +54,7 @@ impl MongoSandboxStore {
         }
         self.confirm_journaled_create(ctx, doc! {"$expr": {"$and": [
             {"$eq": [{"$type": "$op_create_provider_posts"}, "missing"]},
+            {"$eq": [{"$type": "$warm_pool_v2_detached_authority"}, "missing"]},
             {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
             {"$in": [{"$type": "$record.lifecycle.home.native_pool.claim"}, ["missing", "null"]]},
         ]}}).await

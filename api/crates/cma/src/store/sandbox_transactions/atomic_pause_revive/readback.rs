@@ -75,10 +75,7 @@ impl MongoSandboxStore {
             .and_then(|receipt| receipt.native_authority.as_ref())
             .ok_or(SandboxStoreError::Conflict)?;
         let retained_claim = home
-            .native_pool
-            .as_ref()
-            .filter(|pool| !pool.cleaned && pool.cleanup.is_none())
-            .and_then(|pool| pool.claim.as_ref())
+            .retained_native_claim()
             .ok_or(SandboxStoreError::Conflict)?;
         if sandbox.runtime.is_some()
             || sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation

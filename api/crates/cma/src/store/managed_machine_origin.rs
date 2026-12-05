@@ -108,14 +108,11 @@ fn original_image(sandbox: &Sandbox) -> Option<&str> {
         return None;
     }
     let home = sandbox.lifecycle.home.as_ref()?;
-    let native = home.native_pool.as_ref()?;
+    let claim = home.retained_native_claim()?;
     let original = sandbox.profile.content.runtime_image.as_deref()?;
     let binding = sandbox.retained_runtime_binding()?;
-    (native.claim.is_some()
-        && !native.cleaned
-        && native.cleanup.is_none()
-        && binding.runtime_version == original
-        && native.request.pool.spec.image.uri == original
+    (binding.runtime_version == original
+        && claim.request.pool.spec.image.uri == original
         && crate::agent_lifecycle::valid_immutable_image(original))
     .then_some(original)
 }

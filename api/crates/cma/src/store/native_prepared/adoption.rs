@@ -213,7 +213,7 @@ pub(in crate::store) async fn completed_installation_digest(
             .lifecycle
             .home
             .as_ref()
-            .is_none_or(|home| home.native_pool.is_none())
+            .is_none_or(|home| home.retained_native_claim().is_none())
     {
         return Ok(None);
     }

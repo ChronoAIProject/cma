@@ -91,7 +91,7 @@ pub(super) fn native_revive_lease<'a>(
                 .lifecycle
                 .home
                 .as_ref()
-                .is_some_and(|home| home.native_pool.is_some())
+                .is_some_and(|home| home.retained_native_claim().is_some())
     })
 }
 

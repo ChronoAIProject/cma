@@ -81,8 +81,7 @@ fn initial_create_context(
                 .lifecycle
                 .home
                 .as_ref()
-                .and_then(|home| home.native_pool.as_ref())
-                .and_then(|native| native.claim.as_ref())
+                .and_then(|home| home.retained_native_claim())
                 .filter(|claim| claim.request.runtime_generation == runtime_generation)
                 .ok_or(SandboxStoreError::Conflict)?;
             (

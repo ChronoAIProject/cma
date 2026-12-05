@@ -89,11 +89,9 @@ pub(in crate::store) fn pin_replacement_dispatch(
         || provisioning_lease(parent) != provisioning_lease(next)
         || next.runtime.is_some()
         || next.profile.content.runtime_image.is_some()
-        || next
-            .lifecycle
-            .home
-            .as_ref()
-            .is_some_and(|home| home.native_pool.is_some())
+        || next.lifecycle.home.as_ref().is_some_and(|home| {
+            home.native_pool.is_some() || home.retained_native_claim().is_some()
+        })
         || parent
             .lifecycle
             .runtime_generation_high_water
@@ -135,6 +133,7 @@ impl MongoReleasedRuntimes {
                 "status": "provisioning",
                 "record.profile.content.runtime_image": mongodb::bson::Bson::Null,
                 "record.lifecycle.home.native_pool": mongodb::bson::Bson::Null,
+                "warm_pool_v2_detached_authority": {"$exists": false},
                 "record.runtime": mongodb::bson::Bson::Null,
                 DISPATCH: {"$exists":false},
                 "op_lease.op_kind": "provision_sandbox",
