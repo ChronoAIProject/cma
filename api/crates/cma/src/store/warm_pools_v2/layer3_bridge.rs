@@ -16,19 +16,40 @@ use layer3_adapter::{
     agent_sandbox::{
         AbortedClaimAbsence as L3AbortedClaimAbsence, CachedPoolView as L3CachedPoolView,
         DetachedHomeAuthority as L3DetachedHomeAuthority, NativePoolBinding,
-        NativePoolClaimRequest, NativePoolControlV2, V2ClaimRequest as L3V2ClaimRequest,
+        NativePoolClaimRequest, NativePoolControl, NativePoolControlV2, NativePoolSpec,
+        V2ClaimRequest as L3V2ClaimRequest,
     },
-    AdapterError,
+    AdapterError, HomeVolumePolicy, SandboxCapacity,
 };
+use mongodb::bson::doc;
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::adapter_contract::{
     AbortedClaimAbsence, CachedPoolView, DetachedHomeAuthority, NativePoolControlV2Port,
     V2ClaimRequest,
 };
+use super::{MongoWarmPoolV2Store, WarmPoolV2StoreError};
 
 const DEFAULT_CLAIM_BIND_TIMEOUT: Duration = Duration::from_secs(30);
 const CLAIM_NAME_PREFIX: &str = "cma-claim-";
+
+pub(crate) fn cached_create_pool(
+    cache: &dyn NativePoolControlV2Port,
+    pools: &dyn NativePoolControl,
+    image: &str,
+    capacity: SandboxCapacity,
+    home: &HomeVolumePolicy,
+) -> layer3_adapter::Result<Option<CachedPoolView>> {
+    // The provider definition digest binds image, CPU, memory, and Home/Pod policy.
+    let plan = pools.plan(&NativePoolSpec {
+        cold_canary: false,
+        image: layer3_adapter::released_image(image.to_owned()),
+        cpu_millis: capacity.cpu_millis,
+        memory_mib: capacity.memory_mib,
+        home: home.clone(),
+    })?;
+    Ok(cache.get_cached(&plan.config_sha256))
+}
 
 /// Normalizes a 48-hex `DeterministicKeyTree::pool_claim_name` (or an already
 /// prefixed label) into the full Kubernetes `SandboxClaim` DNS label.
@@ -152,10 +173,9 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
         }
         fallback
     }
-
     fn get_cached(&self, pool_id: &str) -> Option<CachedPoolView> {
         let view = self.inner.get_cached_pool(pool_id)?;
-        if view.is_terminating() {
+        if view.is_terminating() || view.status.binding.config_sha256 != pool_id {
             return None;
         }
         let mode = infer_mode(&view);
@@ -223,6 +243,33 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
     }
 }
 
+impl MongoWarmPoolV2Store {
+    /// A cache miss cannot switch allocation paths once V2 owns a Claim.
+    pub(crate) async fn has_create_claim(
+        &self,
+        sandbox_id: &str,
+    ) -> Result<bool, WarmPoolV2StoreError> {
+        let claim = self
+            .claim_leases
+            .find_one(doc! {"sandbox_id": sandbox_id})
+            .projection(doc! {"_id": 1})
+            .await?;
+        if claim.is_some() {
+            return Ok(true);
+        }
+        // Detach deletes the lease and publishes the authority atomically.
+        let detached = self
+            .sandboxes
+            .find_one(doc! {
+                "_id": sandbox_id,
+                "warm_pool_v2_detached_authority": {"$exists": true},
+            })
+            .projection(doc! {"_id": 1})
+            .await?;
+        Ok(detached.is_some())
+    }
+}
+
 fn infer_mode(view: &L3CachedPoolView) -> WarmPoolMode {
     if view.status.desired_replicas == 0 {
         WarmPoolMode::OnDemandCold
@@ -255,4 +302,92 @@ fn project_detached_authority(
 
 fn now_ms() -> i64 {
     mongodb::bson::DateTime::now().timestamp_millis()
+}
+
+#[cfg(test)]
+mod tests {
+    use layer3_adapter::{
+        agent_sandbox::{
+            AgentSandboxClient, AgentSandboxConfig, MockNativePoolControlV2, PoolFenceMetadata,
+            PoolReconcileSpec, PoolReconcileTrace,
+        },
+        HomeVolumeMode,
+    };
+
+    use super::*;
+
+    #[tokio::test]
+    async fn direct_create_pool_requires_exact_cpu_and_memory() {
+        let config = AgentSandboxConfig {
+            namespace: "fixture".into(),
+            deployment: "fixture".into(),
+            runtime_class: None,
+            service_account: "fixture".into(),
+            image_pull_secrets: Vec::new(),
+            template_network_policy: None,
+            template_fs_group_change_policy: None,
+            native_claim_guard_enabled: false,
+            native_resume_placement_enabled: false,
+            runtime_startup_breaker_enabled: false,
+            control_key: "x".repeat(32),
+        };
+        let kube = kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
+            .unwrap();
+        let provider = AgentSandboxClient::new(kube, config, "fixture").unwrap();
+        let pools = provider.warm_pools();
+        let mock = Arc::new(MockNativePoolControlV2::new("fixture", "fixture"));
+        let cache = Layer3WarmPoolBridge::new(mock.clone());
+        let image = format!("example.invalid/runtime@sha256:{}", "a".repeat(64));
+        let policy = HomeVolumePolicy {
+            mode: HomeVolumeMode::NativeVctFullHomeV2,
+            storage_class: "fixture".into(),
+            capacity_gib: 10,
+            template_name: String::new(),
+            template_generation: String::new(),
+        };
+        let plan = pools
+            .plan(&NativePoolSpec {
+                cold_canary: false,
+                image: layer3_adapter::released_image(image.clone()),
+                cpu_millis: 1000,
+                memory_mib: 3072,
+                home: policy.clone(),
+            })
+            .unwrap();
+        mock.reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: plan.config_sha256.clone(),
+                spec: plan.spec,
+                pod_policy: plan.pod_policy,
+                target_replicas: 1,
+                fence: PoolFenceMetadata {
+                    op_id: "prepare-fixture".into(),
+                    op_fence: 1,
+                    release_seq: 1,
+                },
+            },
+            &mut PoolReconcileTrace::default(),
+        )
+        .await
+        .unwrap();
+
+        let select = |cpu_millis, memory_mib| {
+            cached_create_pool(
+                &cache,
+                pools,
+                &image,
+                SandboxCapacity {
+                    cpu_millis,
+                    memory_mib,
+                },
+                &policy,
+            )
+            .unwrap()
+        };
+        assert_eq!(select(1000, 3072).unwrap().pool_id, plan.config_sha256);
+        assert!(select(1000, 2048).is_none());
+        assert!(select(500, 3072).is_none());
+        assert!(select(500, 512).is_none());
+        assert!(mock.claim_calls().is_empty());
+    }
 }

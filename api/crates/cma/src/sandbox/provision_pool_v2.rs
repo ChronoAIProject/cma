@@ -10,7 +10,7 @@ use layer2_core::{
 };
 use layer3_adapter::{
     agent_sandbox::{unrestricted_isolation_profile_sha256, NativePoolSpec},
-    AdapterError, HomeVolumeRequest, SandboxCapacity,
+    AdapterError, HomeVolumeRequest, SandboxAdapter, SandboxCapacity,
 };
 use tokio::time::Instant;
 
@@ -22,6 +22,7 @@ use crate::{
             CachedPoolView, ClaimAuthority, DetachedHomeAuthority, NativePoolControlV2Port,
             V2ClaimRequest,
         },
+        layer3_bridge::cached_create_pool,
         EnsureColdTargetInput, Op1BClaimGuardInput, WarmPoolV2Store, WarmPoolV2StoreError,
     },
     warm_pools_v2::{cold::ColdPools, commit_events, failpoints, metrics::timed_txn},
@@ -99,6 +100,37 @@ pub(crate) struct ProvisionPoolV2Request {
     /// Qualification correlates an Op 1B Idempotency-Key through the Sandbox name.
     #[cfg(feature = "qualification-hooks")]
     pub sandbox_name: String,
+}
+
+impl ProvisionPoolV2Request {
+    /// Bind a direct Create to the cached definition for its full admitted shape.
+    pub(crate) async fn adopt_matching_pool(
+        mut self,
+        deps: &ProvisionPoolV2Deps,
+        adapter: &dyn SandboxAdapter,
+        capacity: SandboxCapacity,
+    ) -> Result<Option<ProvisionPoolV2Outcome>, ProvisionPoolV2Error> {
+        let pool_control = adapter
+            .native_pools_for_home(&self.home_volume_request)
+            .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?;
+        let Some(pool_control) = pool_control else {
+            return Ok(None);
+        };
+        let selected = cached_create_pool(
+            deps.adapter.as_ref(),
+            pool_control,
+            &self.image,
+            capacity,
+            &self.home_volume_request.policy,
+        )
+        .map_err(|error| ProvisionPoolV2Error::Fatal(error.to_string()))?;
+        let Some(selected) = selected else {
+            record_select_outcome("cold_miss");
+            return Ok(None);
+        };
+        self.custom_pool_id = Some(selected.pool_id);
+        select_and_adopt_v2(deps, &self).await.map(Some)
+    }
 }
 
 /// Successful Op 1B claim-and-adopt result with detached storage/runtime authority.
