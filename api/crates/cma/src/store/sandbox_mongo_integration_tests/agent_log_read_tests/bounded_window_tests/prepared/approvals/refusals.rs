@@ -87,7 +87,7 @@ async fn every_approval_complete_fallback_refuses_gaps_without_quarantine() {
         "stale",
         "unsupported",
         "switch_off",
-        "legacy_validation",
+        "cohort_off",
         "long",
         "bytes",
     ] {
@@ -111,7 +111,7 @@ async fn every_approval_complete_fallback_refuses_gaps_without_quarantine() {
                     .await
             }
             "switch_off" => f.store = f.store.with_bounded_approval_reads(false),
-            "legacy_validation" => f.store = f.store.clone().with_legacy_log_validation(),
+            "cohort_off" => f.store.bounded_admission_agents.clear(),
             _ => {}
         }
         // Outside the suffix/tail proof: complete validation must see this gap.

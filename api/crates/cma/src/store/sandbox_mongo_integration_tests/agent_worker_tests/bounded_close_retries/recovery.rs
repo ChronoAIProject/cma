@@ -7,12 +7,14 @@ async fn close_retry_restart_mixed_writers_and_kill_switch_preserve_the_claim() 
     f.store = MongoSandboxStore::open(&f.client, &f.name)
         .await
         .unwrap()
+        .with_fleet_log_percentage(100)
         .with_bounded_close_retries(true);
     // Independent stores have separate local writer locks, as separate API
     // processes do. Mongo revision/lease fences must decide the winning retry.
     let peer = MongoSandboxStore::open(&f.client, &f.name)
         .await
         .unwrap()
+        .with_fleet_log_percentage(100)
         .with_bounded_close_retries(true);
     scans::isolated_test(async {
         let mutation = retry(&f.agent);

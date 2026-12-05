@@ -170,9 +170,11 @@ async fn read_captured_window(
         }
         entries
     } else {
-        super::agent_log_integrity::fleet::telemetry::record(
-            super::agent_log_integrity::fleet::telemetry::Event::Fallback,
-        );
+        if store.bounded_log_enabled(agent_id) {
+            super::agent_log_integrity::fleet::telemetry::record(
+                super::agent_log_integrity::fleet::telemetry::Event::Fallback,
+            );
+        }
         let mut entries = Vec::new();
         scan_collection(
             ScanCaller::PublicWindowPrefix,

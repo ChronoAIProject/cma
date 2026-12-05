@@ -109,7 +109,7 @@ async fn semantic_audit_quarantines_middle_damage_across_revision_writes_and_res
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn legacy_semantic_admission_audit_also_revokes_the_shared_checkpoint() {
+async fn flag_off_semantic_admission_audit_also_revokes_the_shared_checkpoint() {
     let (client, name) = database("bounded_disabled_semantic_audit").await;
     let (legacy, agent, parent) = fixture(&name, &client).await;
     let (enabled, agent) = prepare_history(legacy, agent, 1000).await;
@@ -121,10 +121,7 @@ async fn legacy_semantic_admission_audit_also_revokes_the_shared_checkpoint() {
         )
         .await
         .unwrap();
-    let older_writer = MongoSandboxStore::open(&client, &name)
-        .await
-        .unwrap()
-        .with_legacy_log_validation();
+    let disabled = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut command = request(&agent, &parent, "semantic-audit");
     AnswerContext {
         turn_sequence: 997,
@@ -133,7 +130,7 @@ async fn legacy_semantic_admission_audit_also_revokes_the_shared_checkpoint() {
     .bind(&mut command.envelope.command)
     .unwrap();
     command.envelope.request_fingerprint = command.envelope.command.fingerprint().unwrap();
-    assert!(older_writer.reserve_command(command).await.is_err());
+    assert!(disabled.reserve_command(command).await.is_err());
     assert!(enabled
         .agents
         .find_one(doc! { "_id": agent.id.as_str() })
@@ -161,7 +158,7 @@ async fn incomplete_legacy_turn_stays_eligible_for_full_fallback_without_quarant
         let (client, name) = database("bounded_incomplete_semantics").await;
         let (legacy, agent, _) = fixture(&name, &client).await;
         let (mut store, mut agent) = prepare_history(legacy, agent, 20).await;
-        store = store.with_legacy_log_validation();
+        store.bounded_admission_agents.clear();
         let started = AgentLogEntry {
             agent_id: agent.id.clone(),
             seq: 21,

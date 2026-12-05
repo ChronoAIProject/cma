@@ -38,7 +38,6 @@ mod bounded_audit_tests;
 mod bounded_compatibility_tests;
 mod bounded_dispatch_tests;
 mod bounded_fixtures;
-use bounded_fixtures::composed_with_input_history;
 pub(super) use bounded_fixtures::prepare_history as prepare_log_fixture;
 mod bounded_message_tests;
 mod bounded_read_proof_tests;
@@ -175,6 +174,56 @@ pub(in crate::store) async fn composed_with_input(
     )
     .await;
     (store, agent, sandbox, execution, sends)
+}
+
+async fn composed_with_input_history(
+    client: &Client,
+    name: &str,
+    credentials: Arc<dyn SandboxCredentialPrerequisite>,
+    parent: Sandbox,
+    history: Option<(u64, bool)>,
+    input: Option<(ConversationInputSender, String)>,
+) -> (
+    Arc<MongoSandboxStore>,
+    Agent,
+    Sandbox,
+    Arc<crate::commands::ResourceCommandExecution>,
+    Arc<Authority>,
+    Arc<AtomicUsize>,
+) {
+    crate::store::migrations::prepare_bindings_for_test(&client.database(name)).await;
+    let store = MongoSandboxStore::open(client, name).await.unwrap();
+    let mut agent = ready_agent(&parent, "agt_commands");
+    if let Some((_, conversation)) = &input {
+        agent.conversation.conversation_id = Some(conversation.clone());
+    }
+    store.create_sandbox(parent.clone()).await.unwrap();
+    insert_agent(&store, &agent, NOW).await;
+    let workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
+    let (mut worktree, _) = worktree_and_agent(&parent.id);
+    worktree.id = agent.worktree_id.clone();
+    worktree.workspace_id = workspace.id.clone();
+    worktree.agent_id = Some(agent.id.clone());
+    store.create_workspace(workspace).await.unwrap();
+    store.create_worktree(worktree).await.unwrap();
+    let (store, agent) = if let Some((count, enabled)) = history {
+        let (mut store, agent) = bounded_fixtures::prepare_history(store, agent, count).await;
+        if !enabled {
+            store.bounded_admission_agents.clear();
+        }
+        (store, agent)
+    } else {
+        (store, agent)
+    };
+    let store = Arc::new(store);
+    let (execution, authority, sends) = command_execution(
+        &store,
+        &agent,
+        credentials,
+        input.map(|(sender, _)| sender),
+        false,
+    );
+    (store, agent, parent, execution, authority, sends)
 }
 
 pub(in crate::store) fn fixture_command_execution(

@@ -27,7 +27,7 @@ async fn single_append_unknown_commit_uses_one_snapshot_and_never_inserts_twice(
         let (legacy, agent, _) = fixture(&name, &client).await;
         let (mut store, agent) = prepare_history(legacy, agent, 1000).await;
         if !enabled {
-            store = store.with_legacy_log_validation();
+            store.bounded_admission_agents.clear();
         }
         trace.lock().unwrap().clear();
         admin

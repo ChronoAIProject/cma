@@ -57,7 +57,7 @@ async fn close_retry_matches_full_publication_and_bounds_checkouts_and_scans() {
 async fn close_retry_untrusted_or_disabled_fallbacks_keep_complete_validation() {
     for mode in [
         "off",
-        "legacy_validation",
+        "cohort_off",
         "missing",
         "stale",
         "unsupported",
@@ -66,7 +66,7 @@ async fn close_retry_untrusted_or_disabled_fallbacks_keep_complete_validation() 
         let mut f = Fixture::new(500).await;
         match mode {
             "off" => f.store = f.store.with_bounded_close_retries(false),
-            "legacy_validation" => f.store = f.store.clone().with_legacy_log_validation(),
+            "cohort_off" => f.store.bounded_admission_agents.clear(),
             "missing" => f.change(doc! { "$unset": { INTEGRITY_FIELD: "" }}).await,
             "stale" => f.change(doc! { "$inc": { "agent_log_integrity_v1.bound_agent_revision": -1_i64 }}).await,
             "unsupported" => f.change(doc! { "$set": { "agent_log_integrity_v1.format": 2_i64 }}).await,

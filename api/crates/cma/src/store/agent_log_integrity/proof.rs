@@ -240,20 +240,20 @@ pub(in crate::store) async fn trusted_summary(
         let _ = session.abort_guarded().await;
         quarantine_row(store, row).await?;
     }
-    #[cfg(test)]
-    if store.test_log_mode == super::fleet::TestLogMode::Legacy {
-        return result.map(|_| None);
+    if store.bounded_log_enabled(&agent.id) {
+        use super::fleet::telemetry::{record, Event};
+        if row.contains_key(QUARANTINE_FIELD) {
+            record(Event::Quarantined);
+        }
+        match &result {
+            Ok(Some(_)) => record(Event::WriteScanAvoided),
+            Ok(None) => record(Event::Fallback),
+            Err(_) => {}
+        }
+        result
+    } else {
+        result.map(|_| None)
     }
-    use super::fleet::telemetry::{record, Event};
-    if row.contains_key(QUARANTINE_FIELD) {
-        record(Event::Quarantined);
-    }
-    match &result {
-        Ok(Some(_)) => record(Event::WriteScanAvoided),
-        Ok(None) => record(Event::Fallback),
-        Err(_) => {}
-    }
-    result
 }
 
 pub(super) async fn point_read(

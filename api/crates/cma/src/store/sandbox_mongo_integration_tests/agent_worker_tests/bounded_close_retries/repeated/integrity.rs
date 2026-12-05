@@ -72,7 +72,7 @@ async fn repeated_failure_full_and_bounded_proofs_refuse_damage() {
 async fn repeated_failure_missing_stale_or_untrusted_proofs_fully_scan() {
     for mode in [
         "off",
-        "legacy_validation",
+        "cohort_off",
         "missing",
         "unsupported",
         "stale",
@@ -98,7 +98,7 @@ async fn repeated_failure_missing_stale_or_untrusted_proofs_fully_scan() {
         f.agent = claim(&f.store, &f.agent.id, "2026-09-05T00:03:00Z").await;
         match mode {
             "off" => f.store = f.store.with_bounded_close_retries(false),
-            "legacy_validation" => f.store = f.store.clone().with_legacy_log_validation(),
+            "cohort_off" => f.store.bounded_admission_agents.clear(),
             "missing" => f.change(doc! {"$unset": {INTEGRITY_FIELD: ""}}).await,
             "unsupported" => {
                 f.change(doc! {"$set": {"agent_log_integrity_v1.format": 99_i64}})
@@ -145,7 +145,7 @@ async fn repeated_failure_missing_stale_or_untrusted_proofs_fully_scan() {
             .lines()
             .filter(|line| line.starts_with("cma_agent_retry_audit_fallbacks_total{"))
             .collect();
-        if matches!(mode, "off" | "legacy_validation") {
+        if matches!(mode, "off" | "cohort_off") {
             assert!(fallbacks.is_empty(), "{rendered}");
         } else {
             assert_eq!(fallbacks.len(), 1, "{rendered}");

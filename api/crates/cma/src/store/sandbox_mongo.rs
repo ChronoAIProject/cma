@@ -110,10 +110,8 @@ pub struct MongoSandboxStore {
     pub(super) retry_audits:
         std::sync::Arc<super::agent_worker_transaction::retry_audit::RetryAudits>,
     pub(super) scan_cooperation: super::cooperative_budget::Policy,
-    pub(super) agent_log_preparation:
-        std::sync::Arc<super::agent_log_integrity::fleet::Preparation>,
-    #[cfg(test)]
-    pub(super) test_log_mode: super::agent_log_integrity::fleet::TestLogMode,
+    pub(super) fleet_log_activation: std::sync::Arc<super::agent_log_integrity::fleet::Activation>,
+    pub(super) bounded_admission_agents: std::collections::BTreeSet<layer2_core::AgentId>,
     pub(super) platform_counter_shards: bool,
     pub(super) bounded_title_reads: bool,
     pub(super) title_effect_custody: bool,

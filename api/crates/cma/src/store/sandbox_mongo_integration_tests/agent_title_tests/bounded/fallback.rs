@@ -10,6 +10,7 @@ async fn every_corrupt_title_fallback_refuses_without_any_durable_or_transaction
         "unsupported",
         "stale",
         "switch_off",
+        "cohort_off",
         "long_turn",
         "byte_limit",
     ] {
@@ -26,6 +27,13 @@ async fn every_corrupt_title_fallback_refuses_without_any_durable_or_transaction
             "stale" => Some(doc! { "$inc": { "revision": 1_i64, "record.revision": 1_i64 } }),
             "switch_off" => {
                 f.store = f.store.with_bounded_title_reads(false);
+                None
+            }
+            "cohort_off" => {
+                f.store = MongoSandboxStore::open(&f.client, &f.name)
+                    .await
+                    .unwrap()
+                    .with_bounded_title_reads(true);
                 None
             }
             _ => None,

@@ -392,6 +392,7 @@ async fn missing_interior_legacy_suffix_defers_until_restored() {
     let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
     let id = &command.receipt.envelope.command_id;
     let dispatch = command.work.dispatch.as_ref().unwrap();
+    assert!(store.bounded_log_enabled(&agent.id));
     assert!(dispatch.turn_sequence < agent.conversation.last_seq);
     assert!(agent.conversation.last_seq - dispatch.operation_sequence < 16);
     let event_filter = doc! {"agent_id":agent.id.as_str(), "seq":dispatch.turn_sequence as i64};

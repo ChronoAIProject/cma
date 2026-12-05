@@ -96,8 +96,8 @@ async fn terminal_head_faults_fall_back_to_the_same_full_audit_result() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn live_runtime_loss_summaries_require_fresh_semantics() {
-    for state in ["trusted", "stale", "untrusted", "legacy_validation"] {
+async fn live_runtime_loss_summaries_require_fresh_semantics_and_cohort_membership() {
+    for state in ["trusted", "stale", "untrusted", "outside_cohort"] {
         let (client, name, store) = database().await;
         let sandbox = active_sandbox("sbx_summary");
         store.create_sandbox(sandbox.clone()).await.unwrap();
@@ -116,8 +116,8 @@ async fn live_runtime_loss_summaries_require_fresh_semantics() {
                 format!("{INTEGRITY_FIELD}.semantic_checkpoint_v1.valid"),
                 mongodb::bson::Bson::Boolean(false),
             )),
-            "legacy_validation" => {
-                store = store.with_legacy_log_validation();
+            "outside_cohort" => {
+                store.bounded_admission_agents.clear();
                 None
             }
             _ => None,

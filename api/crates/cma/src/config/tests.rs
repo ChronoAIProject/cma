@@ -14,8 +14,6 @@ mod native;
 mod nyxid_compatibility_tests;
 #[path = "nyxid_tests.rs"]
 mod nyxid_tests;
-#[path = "retired_admission_tests.rs"]
-mod retired_admission;
 #[path = "runtime_canary_tests.rs"]
 mod runtime_canaries;
 pub(crate) use runtime_canaries::{desktop_canary_config, retained_runtime_config};

@@ -112,11 +112,11 @@ async fn close_retry_proof_corruption_refuses_and_keeps_durable_quarantine() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn close_retry_full_fallback_audits_middle_damage() {
-    for mode in ["off", "legacy_validation", "missing", "stale"] {
+    for mode in ["off", "cohort_off", "missing", "stale"] {
         let mut f = Fixture::new(500).await;
         match mode {
             "off" => f.store = f.store.with_bounded_close_retries(false),
-            "legacy_validation" => f.store = f.store.clone().with_legacy_log_validation(),
+            "cohort_off" => f.store.bounded_admission_agents.clear(),
             "missing" => f.change(doc! { "$unset": { INTEGRITY_FIELD: "" }}).await,
             "stale" => {
                 f.change(doc! { "$inc": { "agent_log_integrity_v1.bound_agent_revision": -1_i64 }})

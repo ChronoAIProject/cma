@@ -2,8 +2,13 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn prepared_log_keeps_the_title_switch_independent() {
+async fn fleet_selection_keeps_the_title_switch_independent() {
     let mut f = Fixture::new(1_000, 6, false, 64).await;
+    f.store.bounded_admission_agents.clear();
+    f.store = f
+        .store
+        .with_fleet_log_percentage(100)
+        .with_bounded_title_reads(false);
     for (enabled, rows) in [(false, 1_001), (true, 201)] {
         f.store = f.store.with_bounded_title_reads(enabled);
         f.reset();

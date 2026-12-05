@@ -121,7 +121,7 @@ async fn commit_conversation_inner(
         "conversation"
     };
     ensure_append_batch_size(mutation.agent_logs.len())?;
-    store.prepare_agent_log(&mutation.agent.id).await;
+    store.prepare_fleet_log(&mutation.agent.id).await;
     let _writer = store.agent_writes.lock(&mutation.agent.id).await;
     let _platform = store.conversation_platform_guard(&mutation).await;
     let adoption = Box::pin(scoped::adoption::prepare(store, &mutation, None)).await?;

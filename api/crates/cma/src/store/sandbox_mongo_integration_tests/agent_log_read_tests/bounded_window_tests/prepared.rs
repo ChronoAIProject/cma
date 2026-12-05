@@ -7,17 +7,7 @@ use crate::store::agent_log_reads::integrity::PreparedIntegrity;
 use crate::store::agents::agent_replacement_fields;
 
 impl Fixture {
-    async fn prepare(self) -> Self {
-        let mut fixture = self.seed_history().await;
-        fixture.store = fixture
-            .store
-            .prepare_bounded_admission(std::slice::from_ref(&fixture.id))
-            .await
-            .unwrap();
-        fixture
-    }
-
-    async fn seed_history(self) -> Self {
+    async fn prepare(mut self) -> Self {
         let mut agent = self.store.get_agent(&self.id).await.unwrap().unwrap();
         let count = agent.conversation.last_seq;
         assert!(count >= 6);
@@ -76,6 +66,11 @@ impl Fixture {
                 doc! { "_id": self.id.as_str() },
                 doc! { "$set": fields, "$unset": { INTEGRITY_FIELD: "" } },
             )
+            .await
+            .unwrap();
+        self.store = self
+            .store
+            .prepare_bounded_admission(std::slice::from_ref(&self.id))
             .await
             .unwrap();
         self
@@ -138,11 +133,8 @@ async fn prepared_windows_measure_total_proof_and_disabled_fallback_checkouts() 
             assert!(fixture.store.agent_log(&fixture.id, history, 200).await.unwrap().is_empty());
             assert_eq!(fixture.checkouts.load(Ordering::SeqCst) - before, 3);
             fixture.assert_read_only();
-            // A legacy reader still validates the full history with prepared metadata present.
-            fixture.store = MongoSandboxStore::open(&fixture.client, &fixture.name)
-                .await
-                .unwrap()
-                .with_legacy_log_validation();
+            // Restart with the rollout cohort disabled, preserving prepared metadata.
+            fixture.store = MongoSandboxStore::open(&fixture.client, &fixture.name).await.unwrap();
             let before = fixture.reset_commands();
             assert_eq!(fixture.read(window, &PreparedIntegrity).await.unwrap(), legacy);
             let disabled_checkouts = fixture.checkouts.load(Ordering::SeqCst) - before;

@@ -44,7 +44,7 @@ async fn approval_suffix_fallbacks_preserve_pending_requests() {
         "long",
         "bytes",
         "switch_off",
-        "legacy_validation",
+        "cohort_off",
         "missing",
         "stale",
         "unsupported",
@@ -58,7 +58,7 @@ async fn approval_suffix_fallbacks_preserve_pending_requests() {
         let expected = f.original_approvals().await;
         match mode {
             "switch_off" => f.store = f.store.with_bounded_approval_reads(false),
-            "legacy_validation" => f.store = f.store.clone().with_legacy_log_validation(),
+            "cohort_off" => f.store.bounded_admission_agents.clear(),
             "missing" => {
                 f.change_proof(doc! { "$unset": { INTEGRITY_FIELD: "" }})
                     .await
@@ -160,7 +160,7 @@ async fn small_and_completed_approval_histories_keep_empty_and_absent_semantics(
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn restart_keeps_the_approval_switch_independent() {
+async fn fleet_selection_and_restart_keep_the_approval_switch_independent() {
     let mut f = Fixture::new(1_000)
         .await
         .prepare()
@@ -169,16 +169,18 @@ async fn restart_keeps_the_approval_switch_independent() {
         .await;
     let expected = f.original_approvals().await;
     // Reopening discards process-local activation state, preserving only the
-    // durable proof. The title switch alone does not enable approval suffix
-    // reads, and missing proof still requires a complete read.
-    for (enabled, title, trusted, rows) in [
-        (false, true, true, 1_001),
-        (true, false, true, 201),
-        (true, true, false, 1_000),
+    // durable proof. Neither the fleet selector nor the title switch enables
+    // approval suffix reads; selected but unprepared Agents still read fully.
+    for (percent, enabled, title, trusted, rows) in [
+        (100, false, true, true, 1_001),
+        (100, true, false, true, 201),
+        (0, true, true, true, 1_001),
+        (100, true, true, false, 1_000),
     ] {
         f.store = MongoSandboxStore::open(&f.client, &f.name)
             .await
             .unwrap()
+            .with_fleet_log_percentage(percent)
             .with_bounded_title_reads(title)
             .with_bounded_approval_reads(enabled);
         if !trusted {
