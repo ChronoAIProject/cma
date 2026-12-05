@@ -88,11 +88,36 @@ for (const width of [390, 1600]) {
       await page.getByLabel('HMAC 1 secret', { exact: true }).fill('Zml4dHVyZQ==');
       await reference.fill('events_1');
       await expect(reference).not.toHaveAttribute('aria-invalid', 'true');
+      await page.getByLabel('Accept event attachments', { exact: true }).check();
+      const attachmentPath = page.getByLabel('Attachment list path', { exact: true });
+      const attachmentHint = 'Required. Path inside event data, for example /attachments.';
+      const slashError = 'Start the attachment list path with /.';
+      await attachmentPath.fill('nested/files');
+      await attachmentPath.press('Tab');
+      await expectFieldError(attachmentPath, slashError, `${attachmentHint} ${slashError}`);
+      await create.click();
+      await expect(attachmentPath).toBeFocused();
+      expect(writes).toHaveLength(0);
+
+      await attachmentPath.fill('');
+      await attachmentPath.press('Tab');
+      const requiredError = await attachmentPath.evaluate(
+        (input: HTMLInputElement) => input.validationMessage,
+      );
+      expect(requiredError).toBeTruthy();
+      expect(requiredError).not.toBe(slashError);
+      await expectFieldError(attachmentPath, requiredError, `${attachmentHint} ${requiredError}`);
+
+      await attachmentPath.fill('/nested/files');
+      await attachmentPath.press('Tab');
+      await expectFieldErrorCleared(attachmentPath);
       await create.click();
       await expect.poll(() => writes.length).toBe(1);
       expect(JSON.parse(writes[0]!.body!)).toMatchObject({
         provider: { slug: 'cma_codex' },
-        sources: [{ auth: { type: 'hmac', key_id: 'events_1' } }],
+        sources: [
+          { auth: { type: 'hmac', key_id: 'events_1' }, attachments: { pointer: '/nested/files' } },
+        ],
       });
     });
   }
