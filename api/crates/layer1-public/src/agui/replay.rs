@@ -11,8 +11,9 @@ use axum::{
 use futures_util::stream;
 use layer2_core::{
     sandbox::{
-        AgentEventStreamAuthorization, AgentLiveDelivery, AgentLiveFragmentKind,
-        AgentLiveSubscription, AgentLogEntry, AgentLogKind, PendingAgentApprovals,
+        agent_observation::durable_read_scope, AgentEventStreamAuthorization, AgentLiveDelivery,
+        AgentLiveFragmentKind, AgentLiveSubscription, AgentLogEntry, AgentLogKind,
+        PendingAgentApprovals,
     },
     AgentId, Caller,
 };
@@ -105,39 +106,58 @@ pub(super) async fn replay(
         );
     };
     let id = AgentId(query.thread_id);
-    let watching = match state.watch(&id).await {
-        Ok(watching) => watching,
-        Err(response) => return response,
-    };
     let follow = query.follow.unwrap_or(true);
-    if let Some(turn) = turn {
-        let run = ReplayRun {
-            sequence: turn,
-            resume: true,
+    let open = async move {
+        let watching = if follow {
+            match state.watch(&id).await {
+                Ok(watching) => watching,
+                Err(response) => return response,
+            }
+        } else {
+            None
         };
-        return match resource {
-            Some(resource) => {
-                authorized::open_bounded(state, resource, id, after, follow, Some(run), watching)
+        if let Some(turn) = turn {
+            let run = ReplayRun {
+                sequence: turn,
+                resume: true,
+            };
+            return match resource {
+                Some(resource) => {
+                    authorized::open_bounded(
+                        state,
+                        resource,
+                        id,
+                        after,
+                        follow,
+                        Some(run),
+                        watching,
+                    )
                     .await
-            }
-            None => {
-                begin(
-                    state,
-                    (caller, None),
-                    id,
-                    after,
-                    follow,
-                    Some(run),
-                    watching,
-                )
-                .await
-            }
-        };
+                }
+                None => {
+                    begin(
+                        state,
+                        (caller, None),
+                        id,
+                        after,
+                        follow,
+                        Some(run),
+                        watching,
+                    )
+                    .await
+                }
+            };
+        }
+        if let Some(resource) = resource {
+            return authorized::open(state, resource, id, after, follow, None, watching).await;
+        }
+        open(state, caller, id, after, follow, None, watching).await
+    };
+    if follow {
+        open.await
+    } else {
+        durable_read_scope(open).await
     }
-    if let Some(resource) = resource {
-        return authorized::open(state, resource, id, after, follow, None, watching).await;
-    }
-    open(state, caller, id, after, follow, None, watching).await
 }
 
 pub(super) async fn open_run(
@@ -210,7 +230,7 @@ async fn begin(
     } else {
         None
     };
-    let heads = state.watch_head(&id);
+    let heads = if follow { state.watch_head(&id) } else { None };
     let mut open = Following {
         state,
         caller,

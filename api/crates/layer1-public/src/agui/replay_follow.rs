@@ -27,16 +27,25 @@ impl Following {
         through: Option<u64>,
     ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
         self.observed_at = tokio::time::Instant::now();
-        if let Some(authorization) = &self.authorization {
-            self.state
-                .reads
-                .event_stream_page(authorization, &mut self.cursor, through)
-                .await
+        // The response body can be polled outside the request's durable scope.
+        let durable = !self.follow && self.observation.is_none();
+        let read = async {
+            if let Some(authorization) = &self.authorization {
+                self.state
+                    .reads
+                    .event_stream_page(authorization, &mut self.cursor, through)
+                    .await
+            } else {
+                self.state
+                    .reads
+                    .owner_event_stream_page(&self.caller, &self.id, &mut self.cursor, through)
+                    .await
+            }
+        };
+        if durable {
+            durable_read_scope(read).await
         } else {
-            self.state
-                .reads
-                .owner_event_stream_page(&self.caller, &self.id, &mut self.cursor, through)
-                .await
+            read.await
         }
     }
 
@@ -284,7 +293,7 @@ impl Following {
             {
                 return Err(AgentReadError::Forbidden);
             }
-            if self.observation.is_some() || !authorization.is_personal_owner() {
+            if !self.follow || self.observation.is_some() || !authorization.is_personal_owner() {
                 // The fresh release fence also observes the head, so a live
                 // batch cannot outlive durable output committed while blocked.
                 self.observe(true).await?;
