@@ -14,6 +14,7 @@ members = [
     "crates/cma-qualification",
     "crates/cmaeg-core",
     "crates/cmaeg-delivery",
+    "crates/cmaeg-discord",
     "crates/cmaeg-github",
     "crates/cmaeg-engine",
     "crates/cmaeg-execution",

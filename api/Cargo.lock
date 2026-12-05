@@ -663,6 +663,7 @@ dependencies = [
  "cma-service-migrations",
  "cmaeg-core",
  "cmaeg-delivery",
+ "cmaeg-discord",
  "cmaeg-engine",
  "cmaeg-execution",
  "cmaeg-github",
@@ -741,6 +742,17 @@ dependencies = [
  "linkify",
  "pulldown-cmark",
  "serde_json",
+ "url",
+]
+
+[[package]]
+name = "cmaeg-discord"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "serde",
+ "serde_json",
+ "tokio",
  "url",
 ]
 
