@@ -1,3 +1,5 @@
+use crate::store::agent_receiver_pause::RevivePauseProof;
+use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::sandbox_replacement_fields;
@@ -10,7 +12,7 @@ use layer2_core::sandbox::Sandbox;
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::transaction::retained_operation_fields;
 use super::readback::read_revive_authority;
@@ -95,6 +97,7 @@ impl MongoSandboxStore {
                     layer2_core::AgentId,
                     layer3_adapter::hosted::HostedAttachmentIdentity,
                 )>,
+                Option<BTreeSet<layer2_core::AgentId>>,
             ),
             SandboxStoreError,
         >,
@@ -181,7 +184,7 @@ impl MongoSandboxStore {
             {
                 return Err(corrupt("retained reopen Agent lineage changed".into()));
             }
-            let (mutation, tombstones, attachments) = verify(CurrentRevivePublication {
+            let (mutation, tombstones, attachments, reopen_slots) = verify(CurrentRevivePublication {
                 lease: bson::deserialize_from_document(
                     row.get_document("op_lease")
                         .map_err(|error| corrupt(error.to_string()))?
@@ -195,8 +198,8 @@ impl MongoSandboxStore {
                 receiver: layer3_adapter::wire::v4::RuntimeIdentity {
                     sandbox_id: id.to_owned(),
                     generation: ctx.runtime_generation,
-                    home_identity: dispatch.home_identity,
-                    boot_id: dispatch.boot_id,
+                    home_identity: dispatch.home_identity.clone(),
+                    boot_id: dispatch.boot_id.clone(),
                 },
             })
             .map_err(ApplyError::Domain)?;
@@ -236,6 +239,28 @@ impl MongoSandboxStore {
             let published = scope.publish_sandbox_terminal(&phases, &write).await?;
             if published != Confirmed::Applied(()) {
                 return Ok(published);
+            }
+            if let (Some(slots), Some(predecessor), Some(raw)) =
+                (reopen_slots, predecessor.as_ref(), row.get(PAUSE_PROOF).filter(|value| **value != bson::Bson::Null))
+            {
+                let pause = bson::deserialize_from_bson(raw.clone())
+                    .map_err(|error| corrupt(error.to_string()))?;
+                Box::pin(self.carry_owner_stop_closure(
+                    &mut scope,
+                    &current,
+                    next,
+                    &slots,
+                    ReviveClosureEvidence {
+                        pause,
+                        predecessor,
+                        revive: &ctx.lease,
+                        dispatch: dispatch_sha256,
+                        receipt: receipt_sha256,
+                        home: &dispatch.home_identity,
+                        boot: &dispatch.boot_id,
+                        generation: ctx.runtime_generation,
+                    },
+                )).await?;
             }
             let mut legacy = Vec::new();
             for change in &mutation.agents {
@@ -407,6 +432,11 @@ pub(in crate::store) fn retained_revive_fields(
     fields.insert(
         "op_revive_predecessor_operation",
         super::revive_predecessor(source)?,
+    );
+    fields.insert(
+        PAUSE_PROOF,
+        bson::serialize_to_bson(&RevivePauseProof::capture(row, source))
+            .map_err(|error| corrupt(error.to_string()))?,
     );
     fields.insert(
         "runtime_generation",

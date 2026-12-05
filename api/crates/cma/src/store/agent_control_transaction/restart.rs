@@ -201,7 +201,7 @@ async fn apply(
     let proof = row
         .get_document(proof_field)
         .map_err(|_| ApplyError::Domain(AgentControlStoreError::RestartEvidenceRequired))?;
-    let filter = lifecycle_admission_filter(
+    let mut filter = lifecycle_admission_filter(
         current.agent.id.as_str(),
         Some(stop_lease.op_fence),
         "stopped",
@@ -215,6 +215,17 @@ async fn apply(
         "channel_reuse_cleanup_execution": {"$exists": false},
         "channel_history_seal": {"$exists": false},
     }).map_err(guard_error)?;
+    if acceptance
+        .source
+        .as_ref()
+        .is_some_and(|source| source.qualified_runtime.is_some())
+    {
+        let witness_field = crate::store::agent_stop_runtime::FIELD;
+        let witness = row
+            .get_document(witness_field)
+            .map_err(|_| ApplyError::Domain(AgentControlStoreError::RestartEvidenceRequired))?;
+        filter.insert(witness_field, witness);
+    }
     let mut fields = agent_replacement_fields(&next)
         .map_err(store_error)
         .map_err(ApplyError::Domain)?;
@@ -480,6 +491,13 @@ pub(in crate::store) fn qualified_restart_source<'acceptance>(
         && stop.agent_id == agent.id
         && stop.workspace_id == agent.workspace_id
         && stop.runtime.sandbox_id == agent.sandbox_id
+        && source.qualified_runtime.as_ref().is_none_or(|runtime| {
+            runtime.sandbox_id == stop.runtime.sandbox_id
+                && runtime.home_identity == stop.runtime.home_identity
+                && runtime.generation > stop.runtime.generation
+                && !runtime.boot_id.is_empty()
+                && runtime.boot_id != stop.runtime.boot_id
+        })
         && !stop.operation_id.is_empty()
         && stop.operation_id == acceptance.predecessor_stop_operation
         && stop.originating_fence > 0

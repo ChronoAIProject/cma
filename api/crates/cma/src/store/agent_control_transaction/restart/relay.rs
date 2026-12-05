@@ -73,10 +73,10 @@ fn read_relay_predecessor(
         || dispatch.write_fence != lease.op_fence
         || !dispatch.matches(agent, &lease)
         || dispatch.attachment != *successor
-        || runtime.sandbox_id != source.stop.runtime.sandbox_id.as_str()
-        || runtime.generation != source.stop.runtime.generation
-        || runtime.home_identity != source.stop.runtime.home_identity
-        || runtime.boot_id != source.stop.runtime.boot_id
+        || runtime.sandbox_id != source.runtime().sandbox_id.as_str()
+        || runtime.generation != source.runtime().generation
+        || runtime.home_identity != source.runtime().home_identity
+        || runtime.boot_id != source.runtime().boot_id
     {
         return Ok(None);
     }
@@ -85,7 +85,7 @@ fn read_relay_predecessor(
             |predecessor| {
                 predecessor.effect_id != successor.operation_id
                     && predecessor.conversation_id == source.conversation_id
-                    && predecessor.boot_id == runtime.boot_id
+                    && predecessor.boot_id == source.stop.runtime.boot_id
             },
         ),
     )

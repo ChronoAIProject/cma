@@ -10,7 +10,7 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentRuntimeLineage, AgentStopReceipt, SandboxStore, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
+use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason, Sandbox};
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
 use serde::{Deserialize, Serialize};
@@ -194,12 +194,37 @@ impl MongoSandboxStore {
         &self,
         agent: &Agent,
     ) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {
+        let row = self.read_stop_snapshot(agent).await?;
+        read_stop_evidence(&row, agent)
+    }
+
+    pub(crate) async fn read_restart_stop(
+        &self,
+        agent: &Agent,
+        sandbox: &Sandbox,
+    ) -> Result<Option<(OwnerStopAcknowledgement, Option<AgentRuntimeLineage>)>, SandboxStoreError>
+    {
+        let row = self.read_stop_snapshot(agent).await?;
+        let Some(acknowledgement) = read_stop_evidence(&row, agent)? else {
+            return Ok(None);
+        };
+        let runtime = super::super::agent_stop_runtime::qualify_restart_runtime(
+            &row,
+            agent,
+            sandbox,
+            &acknowledgement.stop,
+        )?;
+        Ok(Some((acknowledgement, runtime)))
+    }
+
+    async fn read_stop_snapshot(&self, agent: &Agent) -> Result<Document, SandboxStoreError> {
         let revision =
             signed(agent.revision, "owner Stop revision").map_err(SandboxStoreError::Corrupt)?;
-        let row = self.agents
+        self.agents
             .find_one(doc! {"_id": agent.id.as_str(), "owner": agent.owner.as_str(), "revision": revision})
             .projection(doc! {
                 (OWNER_STOP_ACKNOWLEDGEMENT): 1,
+                (super::super::agent_stop_runtime::FIELD): 1,
                 "op_lease": 1,
                 "agent_restart_rollback_finality": 1,
                 "agent_settled_operation": 1,
@@ -207,25 +232,31 @@ impl MongoSandboxStore {
             .read_concern(ReadConcern::majority())
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .ok_or(SandboxStoreError::Conflict)?;
-        if row.contains_key(OWNER_STOP_ACKNOWLEDGEMENT) {
-            return read_owner_stop_acknowledgement(&row, agent);
-        }
-        let Some((stop, receipt)) = read_rollback_stop_evidence(&row, agent)? else {
-            return Ok(None);
-        };
-        let conversation_id = agent
-            .conversation
-            .conversation_id
-            .clone()
-            .ok_or(SandboxStoreError::Conflict)?;
-        Ok(Some(OwnerStopAcknowledgement {
-            stop,
-            worktree_id: agent.worktree_id.clone(),
-            conversation_id,
-            receipt,
-        }))
+            .ok_or(SandboxStoreError::Conflict)
     }
+}
+
+fn read_stop_evidence(
+    row: &Document,
+    agent: &Agent,
+) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {
+    if row.contains_key(OWNER_STOP_ACKNOWLEDGEMENT) {
+        return read_owner_stop_acknowledgement(row, agent);
+    }
+    let Some((stop, receipt)) = read_rollback_stop_evidence(row, agent)? else {
+        return Ok(None);
+    };
+    let conversation_id = agent
+        .conversation
+        .conversation_id
+        .clone()
+        .ok_or(SandboxStoreError::Conflict)?;
+    Ok(Some(OwnerStopAcknowledgement {
+        stop,
+        worktree_id: agent.worktree_id.clone(),
+        conversation_id,
+        receipt,
+    }))
 }
 
 pub(in crate::store) fn settlement_predicate(

@@ -2,7 +2,6 @@ pub(in crate::store) use super::super::restart_cancel::read_rollback_stop_eviden
 use super::*;
 use crate::store::agent_control_attempt::{Body, Completion, Stage};
 use crate::store::{
-    agent_control_lineage::matches_retained_runtime,
     agent_control_receipt::read_owner_stop_acknowledgement, agent_log_segments::capture,
 };
 use cma_am_mongo_primitives::guarded::{
@@ -129,6 +128,23 @@ impl MongoSandboxStore {
                         else {
                             return Ok(Body::Unchanged(None));
                         };
+                        let work =
+                            crate::store::agent_control_transaction::restart_dispatch::read_work(
+                                &row, agent,
+                            )?;
+                        let source = work
+                            .acceptance
+                            .source
+                            .as_ref()
+                            .ok_or(SandboxStoreError::Conflict)?;
+                        let runtime = source.runtime();
+                        if provenance.runtime.sandbox_id != runtime.sandbox_id.as_str()
+                            || provenance.runtime.generation != runtime.generation
+                            || provenance.runtime.home_identity != runtime.home_identity
+                            || provenance.runtime.boot_id != runtime.boot_id
+                        {
+                            return Err(SandboxStoreError::Conflict.into());
+                        }
                         let existing = row.get(PINNED_RESTART_DISPATCH);
                         let mut pinned = match existing {
                             Some(value) => mongodb::bson::deserialize_from_bson::<
@@ -275,12 +291,19 @@ fn qualify_source<'a>(
             .map(|(stop, _)| stop)
             .ok_or(AgentControlStoreError::RestartEvidenceRequired)?
     };
+    let qualified_runtime = crate::store::agent_stop_runtime::qualify_restart_runtime(
+        &current.row,
+        agent,
+        sandbox,
+        &stored,
+    )
+    .map_err(map_stop_error)?;
     if current.workspace.status != WorkspaceStatus::Ready
         || sandbox.status != SandboxStatus::Active
         || !sandbox.credential.delivered
         || sandbox.in_flight_operation().is_some()
         || sandbox.lifecycle.checkpoint_capture.is_some()
-        || !matches_retained_runtime(sandbox, &source.stop.runtime)
+        || qualified_runtime != source.qualified_runtime
         || current.worktree.revision != source.worktree_revision
         || current.workspace.revision != source.workspace_revision
         || sandbox.revision != source.sandbox_revision

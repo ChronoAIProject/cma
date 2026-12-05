@@ -484,6 +484,7 @@ async fn stop_fixture_on_parent(
         .unwrap()
         .unwrap();
     let source = AgentRestartSource {
+        qualified_runtime: None,
         conversation_id: stopped.conversation.conversation_id.clone().unwrap(),
         stop: store
             .read_owner_stop_acknowledgement(&stopped)

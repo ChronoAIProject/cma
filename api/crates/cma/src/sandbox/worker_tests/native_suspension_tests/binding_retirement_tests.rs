@@ -344,7 +344,7 @@ async fn paused_binding_delete_removes_retained_runtime_without_reopening_agent(
     }
 }
 
-async fn binding_workers(
+pub(super) async fn binding_workers(
     fixture: &FencedNativeFixture,
     adapter: Arc<dyn SandboxAdapter>,
 ) -> (Arc<BindingService>, Arc<AgentWorker>) {

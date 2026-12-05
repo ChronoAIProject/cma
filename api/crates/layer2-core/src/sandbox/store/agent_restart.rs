@@ -61,9 +61,20 @@ pub struct AgentStopReceipt {
 pub struct AgentRestartSource {
     pub conversation_id: String,
     pub stop: AgentStopReceipt,
+    /// A later retained boot on which Revive proved the stopped slot stayed closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualified_runtime: Option<AgentRuntimeLineage>,
     pub worktree_revision: u64,
     pub workspace_revision: u64,
     pub sandbox_revision: u64,
+}
+
+impl AgentRestartSource {
+    pub fn runtime(&self) -> &AgentRuntimeLineage {
+        self.qualified_runtime
+            .as_ref()
+            .unwrap_or(&self.stop.runtime)
+    }
 }
 
 /// A restart accepted in the control transaction and its immutable Open,

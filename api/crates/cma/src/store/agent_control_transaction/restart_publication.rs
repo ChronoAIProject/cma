@@ -369,11 +369,11 @@ impl MongoSandboxStore {
                             || response.receipt.rt_op_id != key.as_str()
                             || provenance.originating_fence != original
                             || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
-                            || provenance.runtime.sandbox_id != source.stop.runtime.sandbox_id.as_str()
-                            || provenance.runtime.generation != source.stop.runtime.generation
-                            || provenance.runtime.boot_id != source.stop.runtime.boot_id
-                            || provenance.runtime.home_identity != source.stop.runtime.home_identity
-                            || !matches_retained_runtime(&current.sandbox, &source.stop.runtime)
+                            || provenance.runtime.sandbox_id != source.runtime().sandbox_id.as_str()
+                            || provenance.runtime.generation != source.runtime().generation
+                            || provenance.runtime.boot_id != source.runtime().boot_id
+                            || provenance.runtime.home_identity != source.runtime().home_identity
+                            || !matches_retained_runtime(&current.sandbox, source.runtime())
                             || current.worktree.revision != source.worktree_revision
                             || agent.conversation.conversation_id.as_deref()
                                 != Some(source.conversation_id.as_str())

@@ -97,7 +97,7 @@ pub(super) async fn after_resume(
                     crate::store::agent_control_transaction::restart_teardown::read(&row, &agent)
                         .map_err(ApplyError::Domain)?;
                 teardown.acceptance.source.as_ref().is_some_and(|source| {
-                    missing_runtime_restart_teardown_is_eligible(&agent, next, &source.stop.runtime)
+                    missing_runtime_restart_teardown_is_eligible(&agent, next, source.runtime())
                 })
             }
             _ => false,

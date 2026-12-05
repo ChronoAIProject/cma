@@ -36,7 +36,7 @@ impl AgentWorker {
             .context(agent)
             .await
             .map_err(|failure| SandboxStoreError::Unavailable(failure.to_string()))?;
-        let pin = runtime_identity(&source.stop.runtime);
+        let pin = runtime_identity(source.runtime());
         if context.sandbox.runtime.as_ref().is_none_or(|binding| {
             binding.boot_id.as_deref() != Some(pin.boot_id.as_str())
                 || binding.provision_generation != Some(pin.generation)

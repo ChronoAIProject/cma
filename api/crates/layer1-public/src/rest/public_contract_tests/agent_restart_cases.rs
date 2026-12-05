@@ -43,6 +43,7 @@ impl AgentRestartControl for Restart {
             next_incarnation: 2,
             predecessor_stop_operation: "stop-fixture".into(),
             source: Some(AgentRestartSource {
+                qualified_runtime: None,
                 conversation_id: "retained-conversation".into(),
                 stop: AgentStopReceipt {
                     agent_id: id.clone(),

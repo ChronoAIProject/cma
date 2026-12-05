@@ -30,6 +30,187 @@ async fn schedule_pause(f: &FencedNativeFixture, active: &Sandbox, now: SystemTi
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn owner_restart_after_two_native_pause_revives_preserves_stop_and_conversation() {
+    Box::pin(owner_restart_after_pause_revive()).await;
+}
+
+async fn owner_restart_after_pause_revive() {
+    use crate::sandbox::agent_process_proof::RestartObservation;
+    use crate::store::{MongoOperationStore, MongoSandboxStore};
+    use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget, AgentStopRequest};
+    use layer2_core::sandbox::{AgentRestartControl, AgentRestartService, AgentStopReason};
+    use layer2_core::{Authorization, Caller, Capability};
+
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    MongoOperationStore::open_for_test(database.client(), database.name())
+        .await
+        .unwrap();
+    let store = store
+        .enable_agent_ownership("fixture-member".into())
+        .await
+        .unwrap();
+    let mut fixture = FencedNativeFixture::with_store(database, store, Vec::new()).await;
+    let image = runtime_image();
+    let created = fixture.create_with_empty_bootstrap_roster().await;
+    let original = fixture
+        .drive(&created.id, SandboxStatus::Active, &image)
+        .await;
+    let ready = fixture.prepare_agent(&original, SystemTime::now(), 1).await;
+    let peer = fixture.prepare_agent(&original, SystemTime::now(), 2).await;
+    let (_, agent_worker) =
+        super::binding_retirement_tests::binding_workers(&fixture, fixture.adapter(&image)).await;
+    let store = &fixture.store;
+    store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    assert!(agent_worker
+        .run_one(&ready.id, SystemTime::now())
+        .await
+        .unwrap());
+    let stopped = store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    let receipt = store
+        .read_owner_stop_acknowledgement(&stopped)
+        .await
+        .unwrap()
+        .unwrap()
+        .stop;
+    assert_eq!(
+        original.runtime.as_ref().unwrap().boot_id.as_ref(),
+        Some(&receipt.runtime.boot_id)
+    );
+
+    let mut parent = original;
+    for _ in 0..2 {
+        let paused = fixture.pause(&parent).await;
+        store
+            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+                paused.id,
+                paused.owner,
+                layer2_core::now_rfc3339(),
+                SandboxReviveCause::ExplicitRequest,
+            ))
+            .await
+            .unwrap();
+        let revived = fixture
+            .drive(&parent.id, SandboxStatus::Active, &image)
+            .await;
+        assert_eq!(revived.lifecycle.home, parent.lifecycle.home);
+        let newer = revived.runtime.as_ref().unwrap();
+        let older = parent.runtime.as_ref().unwrap();
+        assert!(newer.provision_generation > older.provision_generation);
+        assert_ne!(newer.boot_id, older.boot_id);
+        assert_eq!(store.get_agent(&ready.id).await.unwrap().unwrap(), stopped);
+        let peer_after = store.get_agent(&peer.id).await.unwrap().unwrap();
+        assert_eq!(peer_after.status, AgentStatus::Ready);
+        assert_eq!(
+            peer_after.conversation.conversation_id,
+            peer.conversation.conversation_id
+        );
+        assert_eq!(
+            store
+                .read_owner_stop_acknowledgement(&stopped)
+                .await
+                .unwrap()
+                .unwrap()
+                .stop,
+            receipt,
+        );
+        parent = revived;
+    }
+
+    let agents = fixture
+        .database()
+        .collection::<mongodb::bson::Document>("agents");
+    let selector = mongodb::bson::doc! {"_id": ready.id.as_str()};
+    let row = agents.find_one(selector.clone()).await.unwrap().unwrap();
+    let closure = row.get_document("owner_stop_revive_closure").unwrap();
+    agents
+        .update_one(
+            selector.clone(),
+            mongodb::bson::doc! {
+                "$set": {"owner_stop_revive_closure.runtime.home_identity": "unrelated-home"},
+            },
+        )
+        .await
+        .unwrap();
+    let service = AgentRestartService::new(
+        store.clone(),
+        Arc::new(RestartObservation {
+            store: store.clone(),
+        }),
+    );
+    let caller = Caller::new(
+        ready.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    assert!(matches!(
+        service
+            .restart(&caller, &ready.id, "restart-with-wrong-home")
+            .await,
+        Err(layer2_core::sandbox::AgentServiceError::ControlConflict)
+    ));
+    agents
+        .update_one(
+            selector,
+            mongodb::bson::doc! {
+                "$set": {"owner_stop_revive_closure": closure},
+            },
+        )
+        .await
+        .unwrap();
+
+    let calls = || {
+        fixture
+            .provider
+            .backend
+            .agent_receiver_calls()
+            .iter()
+            .filter(|call| *call == "agent-receiver:restart")
+            .count()
+    };
+    let start_count = calls();
+    let accepted = service
+        .restart(&caller, &ready.id, "restart-after-revive")
+        .await
+        .unwrap();
+    let source = accepted.source.as_ref().unwrap();
+    let binding = parent.runtime.as_ref().unwrap();
+    assert_eq!(source.stop, receipt);
+    assert_eq!(
+        Some(source.runtime().generation),
+        binding.provision_generation
+    );
+    assert_eq!(Some(&source.runtime().boot_id), binding.boot_id.as_ref());
+    assert!(agent_worker
+        .run_one(&ready.id, SystemTime::now())
+        .await
+        .unwrap());
+    let restarted = store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(restarted.status, AgentStatus::Ready);
+    assert_eq!(
+        restarted.conversation.conversation_id,
+        ready.conversation.conversation_id
+    );
+    assert_eq!(calls(), start_count + 1);
+    assert_eq!(
+        service
+            .restart(&caller, &ready.id, "restart-after-revive")
+            .await
+            .unwrap(),
+        accepted,
+    );
+    assert_eq!(calls(), start_count + 1);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_lifecycle_sweep_chains_pause_and_resume_with_fresh_fences_and_same_home() {
     let (mut f, active, now, worker) = active_fixture().await;
     let first = f.prepare_agent(&active, now, 1).await;

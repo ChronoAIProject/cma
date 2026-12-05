@@ -368,12 +368,78 @@ pub(super) struct RetirementPause {
     retire_fence: u64,
 }
 
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PauseTerminal {
     fence: u64,
     sha256: String,
     receipt_sha256: String,
+}
+
+/// Capture the committed physical Pause before Revive replaces its parent lease.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RevivePauseProof {
+    pub(super) runtime: layer2_core::sandbox::store::AgentRuntimeLineage,
+    pub(super) operation_id: String,
+    terminal: PauseTerminal,
+}
+
+impl RevivePauseProof {
+    pub(super) fn capture(row: &Document, sandbox: &Sandbox) -> Option<Self> {
+        if sandbox.status != SandboxStatus::Paused {
+            return None;
+        }
+        let (binding, terminal) = committed_pause(row, sandbox)?;
+        let lease = sandbox.operation_lease()?;
+        terminal.match_pause_lease(lease)?;
+        let home = sandbox.retained_home_recovery()?;
+        if pause_receipt_sha256(binding, &home.home_identity).ok()? != terminal.receipt_sha256 {
+            return None;
+        }
+        Some(Self {
+            runtime: layer2_core::sandbox::store::AgentRuntimeLineage {
+                sandbox_id: sandbox.id.clone(),
+                generation: binding
+                    .provision_generation
+                    .filter(|generation| *generation > 0)?,
+                home_identity: home.home_identity.clone(),
+                boot_id: binding.boot_id.clone().filter(|boot| !boot.is_empty())?,
+            },
+            operation_id: lease.op_id.clone(),
+            terminal,
+        })
+    }
+
+    pub(super) fn precedes_revive(&self, operation_id: &str, fence: u64) -> bool {
+        !self.operation_id.is_empty()
+            && !operation_id.is_empty()
+            && self.operation_id != operation_id
+            && self.terminal.fence > 0
+            && self.terminal.fence < fence
+            && valid_digest(&self.terminal.sha256)
+            && valid_digest(&self.terminal.receipt_sha256)
+    }
+
+    pub(super) fn matches_predecessor(&self, lease: &ActiveOpLease, sandbox: &Sandbox) -> bool {
+        self.operation_id == lease.op_id
+            && self.terminal.match_pause_lease(lease).is_some()
+            && valid_digest(&self.terminal.sha256)
+            && self.runtime.sandbox_id == sandbox.id
+            && sandbox
+                .lifecycle
+                .suspended_runtime
+                .as_ref()
+                .is_some_and(|binding| {
+                    binding.provision_generation == Some(self.runtime.generation)
+                        && binding.boot_id.as_deref() == Some(self.runtime.boot_id.as_str())
+                        && pause_receipt_sha256(binding, &self.runtime.home_identity)
+                            .is_ok_and(|digest| digest == self.terminal.receipt_sha256)
+                })
+            && sandbox
+                .retained_home_recovery()
+                .is_some_and(|home| home.home_identity == self.runtime.home_identity)
+    }
 }
 
 impl PauseTerminal {

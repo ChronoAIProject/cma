@@ -117,7 +117,7 @@ fn apply(
         let (teardown, operation) =
             restart_teardown::read(row, current).map_err(ApplyError::Domain)?;
         let source = teardown.acceptance.source.as_ref().ok_or_else(conflict)?;
-        let pin = &source.stop.runtime;
+        let pin = source.runtime();
         if pin.boot_id != *boot
             || Some(pin.generation) != binding.provision_generation
             || pin.sandbox_id != current.sandbox_id

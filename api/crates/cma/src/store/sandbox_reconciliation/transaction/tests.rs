@@ -285,6 +285,7 @@ async fn publish_reopened(
                     },
                     Vec::new(),
                     attachments,
+                    None,
                 ))
             })
             .await

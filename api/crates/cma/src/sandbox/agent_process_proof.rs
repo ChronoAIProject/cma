@@ -85,9 +85,9 @@ impl AgentRestartObservation for RestartObservation {
         }
         let unsettled_turn = agent.conversation.active_turn.is_some()
             || agent.owner_restart_first_message_turn().is_some();
-        let acknowledgement = self
+        let (acknowledgement, qualified_runtime) = self
             .store
-            .read_owner_stop_acknowledgement(agent)
+            .read_restart_stop(agent, sandbox)
             .await
             .map_err(|error| match error {
                 SandboxStoreError::Conflict => AgentServiceError::ControlConflict,
@@ -98,10 +98,8 @@ impl AgentRestartObservation for RestartObservation {
             } else {
                 AgentServiceError::ControlConflict
             })?;
-        if !stop_matches_runtime(&acknowledgement.stop, sandbox) {
-            return Err(AgentServiceError::ControlConflict);
-        }
         Ok(AgentRestartSource {
+            qualified_runtime,
             conversation_id: acknowledgement.conversation_id,
             stop: acknowledgement.stop,
             worktree_revision: worktree.revision,

@@ -261,6 +261,7 @@ mod tests {
             revision: 7,
             accepted_at: "2026-01-01T00:01:00Z".into(),
             source: Some(AgentRestartSource {
+                qualified_runtime: None,
                 conversation_id: "conversation-fixture".into(),
                 stop: AgentStopReceipt {
                     agent_id,

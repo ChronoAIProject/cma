@@ -202,7 +202,7 @@ async fn apply(
         .map_err(lineage)?;
     let (teardown, operation) = read(&current.row, &current.agent)?;
     let source = teardown.acceptance.source.as_ref().ok_or_else(conflict)?;
-    let pin = &source.stop.runtime;
+    let pin = source.runtime();
     if teardown.lease.phase != OpExecPhase::FencingRollback {
         return Err(conflict());
     }

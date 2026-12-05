@@ -77,10 +77,17 @@ impl RetainedReviveBatch {
                                 .map(|identity| (agent.id.clone(), identity))
                         })
                         .collect();
+                    let reopen_slots = reopen
+                        .verified
+                        .outcomes()
+                        .iter()
+                        .map(|(position, _)| position.id.clone())
+                        .collect();
                     Ok((
                         mutation,
                         reopen.verified.acknowledged_tombstones().to_vec(),
                         attachments,
+                        Some(reopen_slots),
                     ))
                 },
             )

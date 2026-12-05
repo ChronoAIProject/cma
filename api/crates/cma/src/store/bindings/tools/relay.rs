@@ -258,9 +258,9 @@ impl MongoProviderToolSource {
             || current.write_fence != work.lease.op_fence
             || current.provenance.originating_fence != work.lease.originating_fence()
             || current.attachment != *request
-            || !matches_stop_runtime(&current.provenance, source)
-            || scope.runtime.boot_id.as_deref() != Some(source.stop.runtime.boot_id.as_str())
-            || scope.runtime.provision_generation != Some(source.stop.runtime.generation)
+            || !matches_restart_runtime(&current.provenance, source, source.runtime())
+            || scope.runtime.boot_id.as_deref() != Some(source.runtime().boot_id.as_str())
+            || scope.runtime.provision_generation != Some(source.runtime().generation)
             || request.resume_conversation.as_deref() != Some(source.conversation_id.as_str())
         {
             return Err(refused().into());
@@ -286,6 +286,11 @@ impl MongoProviderToolSource {
             )
         };
         let mut predecessor = scope.clone();
+        if source.qualified_runtime.is_some() {
+            predecessor.runtime =
+                crate::store::agent_stop_runtime::historical_relay_binding(row, source)
+                    .map_err(unavailable)?;
+        }
         predecessor.request_sha256.clone_from(&open.request_sha256);
         predecessor.numbered_open = numbered.then(|| open.operation_id.clone());
         let previous = self.relay_record(&predecessor, session).await?;
@@ -293,7 +298,7 @@ impl MongoProviderToolSource {
             record.confirmed
                 && record.request == open
                 && record.conversation.as_ref() == request.resume_conversation.as_ref()
-                && record.boot_id == scope.runtime.boot_id
+                && record.boot_id == predecessor.runtime.boot_id
         }))
     }
 
@@ -337,8 +342,11 @@ fn read_witness<T: serde::de::DeserializeOwned>(
     mongodb::bson::deserialize_from_bson(value).map_err(unavailable)
 }
 
-fn matches_stop_runtime(provenance: &MutationProvenance, source: &AgentRestartSource) -> bool {
-    let runtime = &source.stop.runtime;
+fn matches_restart_runtime(
+    provenance: &MutationProvenance,
+    source: &AgentRestartSource,
+    runtime: &layer2_core::sandbox::store::AgentRuntimeLineage,
+) -> bool {
     provenance.workspace_id.as_deref() == Some(source.stop.workspace_id.as_str())
         && provenance.runtime.sandbox_id == runtime.sandbox_id.as_str()
         && provenance.runtime.generation == runtime.generation
@@ -369,7 +377,7 @@ fn settled_predecessor(
     .supervisor_operation_key("restart_agent");
     if finality.get_str("operation").ok() != Some("restart")
         || provenance != previous.provenance
-        || !matches_stop_runtime(&provenance, source)
+        || !matches_restart_runtime(&provenance, source, &source.stop.runtime)
         || provenance.originating_fence == 0
         || provenance.originating_fence > previous.write_fence
         || previous.write_fence >= source.stop.originating_fence

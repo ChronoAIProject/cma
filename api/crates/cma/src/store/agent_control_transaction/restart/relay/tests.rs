@@ -94,6 +94,7 @@ fn relay_successor_refuses_a_different_slot_or_stop_identity() {
         revision: agent.revision - 1,
         predecessor_stop_operation: stop_lease.op_id.clone(),
         source: Some(AgentRestartSource {
+            qualified_runtime: None,
             conversation_id: conversation.into(),
             stop: AgentStopReceipt {
                 agent_id: agent.id.clone(),
@@ -277,6 +278,7 @@ fn relay_predecessor_prefers_the_last_completed_restart_and_requires_its_boot() 
         boot_id: "b".repeat(32),
     };
     let source = AgentRestartSource {
+        qualified_runtime: None,
         conversation_id: "retained-conversation".into(),
         stop: AgentStopReceipt {
             agent_id: agent.id.clone(),

@@ -128,7 +128,7 @@ async fn apply(
         || current.sandbox.operation_lease().is_some()
         || current.sandbox.lifecycle.checkpoint_capture.is_some()
         || !current.sandbox.credential.delivered
-        || !matches_retained_runtime(&current.sandbox, &source.stop.runtime)
+        || !matches_retained_runtime(&current.sandbox, source.runtime())
         || current.worktree.revision != source.worktree_revision
         || current.workspace.status != WorkspaceStatus::Ready
         || current
@@ -306,7 +306,7 @@ pub(super) fn read_restart_record(
     let source = qualified_restart_source(row, agent, &lease, &acceptance).ok_or_else(invalid)?;
     let dispatched_open: Option<AgentOpenRequest> = row
         .get(DISPATCH_FIELD)
-        .map(|value| decode_recorded_open(value, agent, Some(&source.stop.runtime)))
+        .map(|value| decode_recorded_open(value, agent, Some(source.runtime())))
         .transpose()?;
     match &dispatched_open {
         Some(open)

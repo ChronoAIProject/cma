@@ -70,7 +70,7 @@ pub(super) async fn finish(
         || snapshot.sandbox.operation_lease().is_some()
         || snapshot.sandbox.lifecycle.checkpoint_capture.is_some()
         || !snapshot.sandbox.credential.delivered
-        || !matches_retained_runtime(&snapshot.sandbox, &source.stop.runtime)
+        || !matches_retained_runtime(&snapshot.sandbox, source.runtime())
         || snapshot.workspace.status != WorkspaceStatus::Ready
         || snapshot.worktree.status != WorktreeStatus::Ready
     {
@@ -228,13 +228,13 @@ impl MongoSandboxStore {
                             || snapshot.agent.conversation.active_turn.is_some()
                             || snapshot.worktree.revision != source.worktree_revision
                             || snapshot.sandbox.status != SandboxStatus::Active
-                            || !matches_retained_runtime(&snapshot.sandbox, &source.stop.runtime)
+                            || !matches_retained_runtime(&snapshot.sandbox, source.runtime())
                             || snapshot.workspace.status != WorkspaceStatus::Ready
                             || snapshot.worktree.status != WorktreeStatus::Ready
-                            || provenance.runtime.sandbox_id != source.stop.runtime.sandbox_id.as_str()
-                            || provenance.runtime.generation != source.stop.runtime.generation
-                            || provenance.runtime.boot_id != source.stop.runtime.boot_id
-                            || provenance.runtime.home_identity != source.stop.runtime.home_identity
+                            || provenance.runtime.sandbox_id != source.runtime().sandbox_id.as_str()
+                            || provenance.runtime.generation != source.runtime().generation
+                            || provenance.runtime.boot_id != source.runtime().boot_id
+                            || provenance.runtime.home_identity != source.runtime().home_identity
                             || reopened_conversation != source.conversation_id
                             || snapshot.agent.conversation.conversation_id.as_deref() != Some(reopened_conversation)
                             || attachment.resume_conversation.as_deref() != Some(source.conversation_id.as_str())

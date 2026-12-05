@@ -134,7 +134,7 @@ fn restart_request(
         },
         MutationProvenance {
             originating_fence,
-            runtime: runtime_identity(&source.stop.runtime),
+            runtime: runtime_identity(source.runtime()),
             workspace_id: Some(agent.workspace_id.to_string()),
         },
     ))
@@ -189,7 +189,7 @@ impl AgentWorker {
             return Ok(Outcome::AwaitingQuiescence);
         }
         let effect = async {
-            if !self.runtime_is_pinned(&context, &source.stop.runtime).await {
+            if !self.runtime_is_pinned(&context, source.runtime()).await {
                 return Err(AdapterError::Unavailable(
                     "retained Restart receiver is unavailable".into(),
                 ));
