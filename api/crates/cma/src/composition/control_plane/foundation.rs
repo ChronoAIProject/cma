@@ -204,8 +204,11 @@ pub(super) async fn compose(
         Some(stores.sandbox_model.clone()),
         Some(adapter::desktop_creation(config, adapter.clone(), &stores)?),
     );
-    let lifecycle_wake =
-        inline_lifecycle.install_lifecycle_routing(worker_holder, routing.clone())?;
+    let lifecycle_wake = inline_lifecycle.install_lifecycle_routing(
+        worker_holder,
+        routing.clone(),
+        stores.sandbox_profiles.clone(),
+    )?;
     shard_membership.attach_lifecycle_wake(lifecycle_wake);
     let inline_lifecycle =
         runtime::configure_inline_lifecycle(config, &stores, inline_lifecycle, broker.clone());

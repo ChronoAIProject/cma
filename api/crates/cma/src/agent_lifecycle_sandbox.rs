@@ -91,9 +91,8 @@ impl InlineAgentLifecycle {
             setup_commands: Vec::new(),
             agent_profiles: Vec::new(),
         };
-        self.confirm_profile_claim(&input.lease).await?;
-        let revision = self
-            .profiles
+        let profiles = self.lifecycle_profiles(&caller.subject, &input.lease);
+        let revision = profiles
             .create_workspace_for_owner(
                 &caller.subject,
                 &format!("agent-manager:{}:workspace", input.key),

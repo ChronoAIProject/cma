@@ -1,6 +1,7 @@
 //! Periodic bounded discovery and cancellable, renewable worker claims.
 use super::*;
-use crate::store::{LifecycleRecord, LifecycleTakeover, HEARTBEAT};
+use crate::store::{LifecycleRecord, LifecycleTakeover, DISCOVERY_BATCH, HEARTBEAT};
+use futures_util::{stream, StreamExt};
 use layer1_public::rest::{creation_outcomes::RefusalCode, AgentLifecycleFailure};
 use layer2_core::sandbox::store::CreationFence;
 
@@ -98,48 +99,78 @@ impl InlineAgentLifecycle {
         let wake = Arc::clone(&self.creation_wake);
         let takeover_wake = Arc::clone(&self.takeover_wake);
         if !self.tasks.spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(3));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                let owner_change = tokio::select! {
-                    _ = takeover_wake.notified() => true,
-                    _ = tick.tick() => false,
-                    _ = wake.notified() => false,
-                };
-                let Some(this) = weak.upgrade() else {
-                    return;
-                };
-                if owner_change {
-                    match this.lost_lifecycle_claims().await {
-                        Ok(claims) => {
-                            for claim in claims {
-                                this.spawn_claimed_worker(claim.id.clone(), false, Some(claim));
-                            }
-                        }
-                        Err(error) => tracing::error!(%error, "Cannot discover Agent lifecycle takeover candidates"),
-                    }
+            let (send, receive) = tokio::sync::mpsc::channel(DISCOVERY_BATCH);
+            let recover = stream::unfold(receive, |mut queue| async move {
+                queue.recv().await.map(|claim| (claim, queue))
+            })
+            .for_each_concurrent(DISCOVERY_BATCH, |claim: LifecycleTakeover| {
+                let weak = weak.clone();
+                async move {
+                    let Some(this) = weak.upgrade() else { return };
+                    // These workers wait in semaphore order. A full local queue
+                    // cannot discard proof of a terminated holder.
+                    let Ok(_slot) = this.worker_slots.clone().acquire_owned().await else {
+                        return;
+                    };
+                    this.report_worker(&claim.id, false, Some(&claim)).await;
                 }
-                match this.operations.pending().await {
-                    Ok(ids) => {
-                        for id in ids {
-                            this.spawn_worker(id);
+            });
+            let discover = Self::discover_pending(weak.clone(), wake, takeover_wake, send);
+            tokio::join!(recover, discover);
+        }) {
+            tracing::debug!("lifecycle discovery admission closed or locally full");
+        }
+    }
+
+    async fn discover_pending(
+        weak: Weak<Self>,
+        wake: Arc<tokio::sync::Notify>,
+        takeover_wake: Arc<tokio::sync::Notify>,
+        send: tokio::sync::mpsc::Sender<LifecycleTakeover>,
+    ) {
+        let mut tick = tokio::time::interval(Duration::from_secs(3));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            let owner_change = tokio::select! {
+                _ = takeover_wake.notified() => true,
+                _ = tick.tick() => false,
+                _ = wake.notified() => false,
+            };
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if owner_change {
+                match this.lost_lifecycle_claims().await {
+                    Ok(claims) => {
+                        for claim in claims {
+                            if send.send(claim).await.is_err() {
+                                return;
+                            }
                         }
                     }
                     Err(error) => {
-                        tracing::error!(error = %error, "cannot discover Agent lifecycle operations")
+                        tracing::error!(%error, "Cannot discover Agent lifecycle takeover candidates")
                     }
-                }
-                match this.operations.pending_connection_waits().await {
-                    Ok(ids) => {
-                        for id in ids {
-                            this.spawn_claimed_worker(id, true, None);
-                        }
-                    }
-                    Err(error) => tracing::error!(%error, "cannot discover connection waits"),
                 }
             }
-        }) {
-            tracing::debug!("lifecycle discovery admission closed or locally full");
+            match this.operations.pending().await {
+                Ok(ids) => {
+                    for id in ids {
+                        this.spawn_worker(id);
+                    }
+                }
+                Err(error) => {
+                    tracing::error!(error = %error, "cannot discover Agent lifecycle operations")
+                }
+            }
+            match this.operations.pending_connection_waits().await {
+                Ok(ids) => {
+                    for id in ids {
+                        this.spawn_claimed_worker(id, true);
+                    }
+                }
+                Err(error) => tracing::error!(%error, "cannot discover connection waits"),
+            }
         }
     }
 
@@ -172,15 +203,10 @@ impl InlineAgentLifecycle {
     }
 
     pub(super) fn spawn_worker(&self, operation_id: String) {
-        self.spawn_claimed_worker(operation_id, false, None);
+        self.spawn_claimed_worker(operation_id, false);
     }
 
-    fn spawn_claimed_worker(
-        &self,
-        operation_id: String,
-        connection_wait: bool,
-        takeover: Option<LifecycleTakeover>,
-    ) {
+    fn spawn_claimed_worker(&self, operation_id: String, connection_wait: bool) {
         let Some(this) = self.self_ref.get().and_then(Weak::upgrade) else {
             return;
         };
@@ -189,12 +215,25 @@ impl InlineAgentLifecycle {
         };
         if !self.tasks.spawn(async move {
             let _slot = slot;
-            let result = this.run_claimed(&operation_id, connection_wait, takeover.as_ref()).await;
-            if let Err(error) = result {
-                tracing::error!(operation = %operation_id, error = %error, "Agent lifecycle worker lost storage or claim; discovery will retry");
-            }
+            this.report_worker(&operation_id, connection_wait, None)
+                .await;
         }) {
             tracing::debug!("lifecycle worker deferred; durable operation remains discoverable");
+        }
+    }
+
+    async fn report_worker(
+        &self,
+        operation_id: &str,
+        connection_wait: bool,
+        takeover: Option<&LifecycleTakeover>,
+    ) {
+        if let Err(error) = self
+            .run_claimed(operation_id, connection_wait, takeover)
+            .await
+        {
+            tracing::error!(operation = %operation_id, error = %error,
+                "Agent lifecycle worker lost storage or claim; discovery will retry");
         }
     }
 
@@ -319,21 +358,32 @@ impl InlineAgentLifecycle {
             .await?;
             self.provision(&caller, input).await
         };
-        tokio::pin!(work);
-        // Claim delivery can itself be delayed. Reconfirm the captured token
-        // before polling provider work, then bound every renewal wait.
-        let mut heartbeat = tokio::time::interval(HEARTBEAT);
-        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let outcome = loop {
-            tokio::select! {
-                biased;
-                _ = heartbeat.tick() => {
-                    tokio::time::timeout(Duration::from_secs(2), self.operations.renew(&lease))
-                        .await
-                        .map_err(|_| layer2_core::StoreError::Unavailable("lifecycle lease renewal timed out".into()))??;
-                },
-                result = &mut work => break result,
+        // Confirm the returned claim before the worker begins. Once it is
+        // running, renewal and provisioning must both make progress while a
+        // child transaction holds the outer claim row.
+        let renew = || async {
+            tokio::time::timeout(Duration::from_secs(2), self.operations.renew(&lease))
+                .await
+                .map_err(|_| {
+                    layer2_core::StoreError::Unavailable("lifecycle lease renewal timed out".into())
+                })?
+        };
+        renew().await?;
+        let renewal = async {
+            let start = tokio::time::Instant::now() + HEARTBEAT;
+            let mut heartbeat = tokio::time::interval_at(start, HEARTBEAT);
+            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                heartbeat.tick().await;
+                if let Err(error) = renew().await {
+                    return error;
+                }
             }
+        };
+        let outcome = tokio::select! {
+            biased;
+            error = renewal => return Err(error),
+            result = work => result,
         };
         match outcome {
             Ok(agent_id) => self.operations.succeed(&lease, &agent_id).await,
