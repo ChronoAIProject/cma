@@ -25,7 +25,7 @@ pub(super) fn selection(
         || !row.input.behavior.uses_repository_profile()
         || row.status != "running"
         || row.sandbox_id.is_some()
-        || row.lease_token.as_deref() != Some(admission.lifecycle_lease()?)
+        || !row.matches_token(admission.lifecycle_lease()?)
         || row.input.resolved_image.as_deref() != Some(image)
         || request.workspace_id.is_some()
         || request.sandbox_id.is_some()

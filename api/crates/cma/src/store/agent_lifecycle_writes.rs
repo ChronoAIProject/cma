@@ -1,18 +1,12 @@
 //! Every worker mutation is conditional on its current, unexpired claim.
-use super::super::creation_outcomes::publication::claim_fence;
+use super::super::creation_outcomes::publication::{claim_fence, live_claim};
 use super::*;
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
 use mongodb::{bson::Document, options::UpdateModifications};
 
 impl LifecycleLease {
-    pub(super) fn filter(&self) -> Document {
-        doc! { "_id": &self.id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "status": "running", "lease_token": &self.token,
-        "op_lease.op_fence": claim_fence(&self.token).map(|fence| fence as i64),
-        "$expr": { "$and": [
-            { "$eq": [{ "$type": "$lease_expires_at" }, "date"] },
-            { "$gt": ["$lease_expires_at", "$$NOW"] },
-        ] } }
+    pub(in crate::store) fn filter(&self) -> Document {
+        live_claim(&self.id, &self.token)
     }
 }
 
@@ -22,6 +16,7 @@ fn retry_fields(delay_ms: i64) -> Document {
         "retry_at": { "$add": ["$$NOW", delay_ms] },
         "lease_token": Bson::Null,
         "lease_expires_at": Bson::Null,
+        "op_lease.holder": Bson::Null, "op_lease.member_bound": Bson::Null,
         "updated_at": "$$NOW",
     }
 }
@@ -416,7 +411,8 @@ impl MongoAgentLifecycleStore {
             doc! { "$set": { "status": "succeeded", "phase": "agent_startup",
             "agent_id": agent_id, "terminal_receipt": receipt,
             "lease_token": Bson::Null, "lease_expires_at": Bson::Null, "connection": Bson::Null,
-            "updated_at": DateTime::now() } },
+            "updated_at": DateTime::now() },
+            "$unset": { "op_lease.holder": "", "op_lease.member_bound": "" } },
         )
         .await
     }
@@ -471,6 +467,7 @@ impl MongoAgentLifecycleStore {
             vec![doc! { "$set": { "status": "waiting_for_connection",
                 "connection": { "$literal": value }, "lease_token": Bson::Null,
                 "lease_expires_at": Bson::Null, "updated_at": "$$NOW",
+                "op_lease.holder": Bson::Null, "op_lease.member_bound": Bson::Null,
                 "retry_at": { "$add": ["$$NOW", 30_000_i64] },
             } }],
         )

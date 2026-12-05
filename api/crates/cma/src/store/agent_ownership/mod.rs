@@ -22,6 +22,7 @@ mod effects;
 pub(in crate::store) use effects::WORK_EPOCH;
 mod failure;
 mod incarnation;
+pub(super) use incarnation::terminated_incarnation_filter;
 mod lifecycle_renewal;
 mod membership;
 mod records;

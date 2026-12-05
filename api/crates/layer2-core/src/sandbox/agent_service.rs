@@ -289,7 +289,11 @@ impl AgentService {
                 .map(|result| result.creation().agent.clone())
                 .ok_or(AgentServiceError::ModelFundingUnsupported);
         }
-        let result = if let Some(initiation) = attribution.initiation {
+        let result = if let Some(token) = attribution.lifecycle_token {
+            self.store
+                .admit_claimed_lifecycle_agent(admission, token)
+                .await
+        } else if let Some(initiation) = attribution.initiation {
             self.store
                 .admit_catalogue_agent_with_trigger_initiator(admission, initiation, reuse_existing)
                 .await

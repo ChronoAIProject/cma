@@ -91,6 +91,7 @@ impl InlineAgentLifecycle {
             setup_commands: Vec::new(),
             agent_profiles: Vec::new(),
         };
+        self.confirm_profile_claim(&input.lease).await?;
         let revision = self
             .profiles
             .create_workspace_for_owner(
@@ -104,12 +105,13 @@ impl InlineAgentLifecycle {
             .map_err(validation::profile_error)?;
         let workspace = self
             .workspaces
-            .create_for_lifecycle(
+            .create_lifecycle_workspace(
                 caller,
                 input.actor.as_ref(),
                 &sandbox.id,
                 &WorkspaceProfileRef::new(revision.profile_id, revision.revision),
                 &input.lease.id,
+                self.child_admission_token(&input.lease),
             )
             .await
             .map_err(|error| sandbox_context_error(error, sandbox.id.as_str()))?;

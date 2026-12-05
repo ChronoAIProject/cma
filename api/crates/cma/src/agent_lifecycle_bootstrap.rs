@@ -12,6 +12,7 @@ impl InlineAgentLifecycle {
         sandbox_profile: &SandboxProfileRef,
         workspace_profile: &WorkspaceProfileRef,
         operation_id: &str,
+        lifecycle_token: Option<&str>,
     ) -> Result<WorkspaceId, AgentLifecycleProvisioningError> {
         let sandbox = self
             .sandbox
@@ -56,7 +57,12 @@ impl InlineAgentLifecycle {
         // before this ID can reach Agent admission.
         let result = self
             .workspaces
-            .create_profile_workspace(&sandbox, workspace_profile, 0)
+            .create_profile_workspace_with_claim(
+                &sandbox,
+                workspace_profile,
+                0,
+                lifecycle_token.map(|token| (operation_id, token)),
+            )
             .await;
         match result {
             Ok(workspace) => Ok(workspace.id),

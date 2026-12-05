@@ -50,6 +50,20 @@ impl MongoAgentLifecycleStore {
         )
         .await
         .map_err(driver)?;
+        crate::store::schema::startup_indexes(
+            &operations,
+            [IndexModel::builder()
+                .keys(doc! { "op_lease.holder": 1, "status": 1, "shard_id": 1, "created_at": 1 })
+                .options(
+                    IndexOptions::builder()
+                        .name("agent_lifecycle_member_claim".to_owned())
+                        .partial_filter_expression(doc! { "op_lease.member_bound": true })
+                        .build(),
+                )
+                .build()],
+        )
+        .await
+        .map_err(driver)?;
         canary_admission::ensure_admission_indexes(&operations).await?;
         Ok(())
     }

@@ -138,7 +138,7 @@ pub(super) async fn compose(
         .map(|manager| manager.coordinator.clone());
     let agent_manager::ShardRouting {
         dispatch: routing,
-        membership: shard_membership,
+        membership: mut shard_membership,
         workspace_admitted,
     } = agent_manager::shard_routing(
         worker_holder,
@@ -204,6 +204,9 @@ pub(super) async fn compose(
         Some(stores.sandbox_model.clone()),
         Some(adapter::desktop_creation(config, adapter.clone(), &stores)?),
     );
+    let lifecycle_wake =
+        inline_lifecycle.install_lifecycle_routing(worker_holder, routing.clone())?;
+    shard_membership.attach_lifecycle_wake(lifecycle_wake);
     let inline_lifecycle =
         runtime::configure_inline_lifecycle(config, &stores, inline_lifecycle, broker.clone());
     Ok(Foundation {

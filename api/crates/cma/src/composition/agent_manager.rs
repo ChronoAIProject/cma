@@ -50,6 +50,7 @@ pub(super) fn shard_routing(
     let membership = ShardMembership {
         source,
         router,
+        lifecycle_wake: None,
         wakes: [
             store.sandbox_admitted.clone(),
             workspace_admitted.clone(),
@@ -117,9 +118,14 @@ pub(super) struct ShardMembership {
     source: ShardSource,
     router: Arc<ShardRouter>,
     wakes: [Arc<Notify>; 6],
+    lifecycle_wake: Option<Arc<Notify>>,
 }
 
 impl ShardMembership {
+    pub(super) fn attach_lifecycle_wake(&mut self, wake: Arc<Notify>) {
+        self.lifecycle_wake = Some(wake);
+    }
+
     pub(super) fn router(&self) -> Arc<ShardRouter> {
         self.router.clone()
     }
@@ -151,7 +157,12 @@ impl ShardMembership {
                 match &self.source {
                     ShardSource::Distributed(coordinator) => {
                         self.router
-                            .run_membership_updates(coordinator, &self.wakes, stop)
+                            .run_membership_updates(
+                                coordinator,
+                                &self.wakes,
+                                self.lifecycle_wake.as_deref(),
+                                stop,
+                            )
                             .await;
                     }
                     ShardSource::Standalone(member) => self.refresh_standalone(member, stop).await,
@@ -317,6 +328,7 @@ mod tests {
         ShardMembership {
             source: ShardSource::Standalone(member),
             router,
+            lifecycle_wake: None,
             wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
         }
         .register(&mut shutdown);
@@ -399,6 +411,7 @@ mod outbox_mongo_tests {
         let membership = ShardMembership {
             source: ShardSource::Standalone(member),
             router,
+            lifecycle_wake: None,
             wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
         };
         let wake = membership

@@ -59,6 +59,14 @@ impl AgentAdmissionStore for MongoSandboxStore {
             .await
     }
 
+    async fn admit_claimed_lifecycle_agent(
+        &self,
+        admission: AgentAdmission,
+        token: String,
+    ) -> Result<AgentAdmissionResult, SandboxStoreError> {
+        self.admit_claimed_agent(admission, token).await
+    }
+
     async fn admit_agent(
         &self,
         admission: AgentAdmission,

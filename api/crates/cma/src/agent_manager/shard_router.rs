@@ -7,10 +7,9 @@ use layer2_core::{
     },
     sandbox_shard_id, SandboxId, SHARD_BUCKET_COUNT,
 };
-use tokio::{
-    sync::{watch, Notify},
-    time::{sleep_until, Instant},
-};
+use tokio::{sync::watch, time::Instant};
+
+mod lifecycle;
 
 const BUCKETS: usize = SHARD_BUCKET_COUNT as usize;
 
@@ -207,79 +206,6 @@ impl ShardRouter {
         published.withdraw();
     }
 
-    pub(crate) async fn run_membership_updates(
-        &self,
-        coordinator: &OwnershipCoordinator,
-        lanes: &[Arc<Notify>],
-        mut shutdown: watch::Receiver<bool>,
-    ) {
-        let mut updates = coordinator.subscribe_membership();
-        loop {
-            if *shutdown.borrow() {
-                break;
-            }
-            let update = updates.borrow_and_update().clone();
-            let now = Instant::now();
-            let change = self.replace_membership(&update, now);
-            let current = self.snapshot(now);
-            match change {
-                Ok(change) if change.revised => {
-                    tracing::debug!(
-                        assigned = current
-                            .as_ref()
-                            .map_or(0, |view| view.my_assigned_buckets().len()),
-                        sample_sequence = current.as_ref().map(|view| view.sample_sequence()),
-                        placement_revision = current.as_ref().map(|view| view.placement_revision()),
-                        member_rank = current.as_ref().and_then(|view| view.local_rank),
-                        valid_for_ms = current.as_ref().map(|view| view
-                            .valid_until()
-                            .duration_since(now)
-                            .as_millis()
-                            as u64),
-                        "shard placement revised",
-                    );
-                    if change.wake_local_lanes && coordinator.is_ready() {
-                        for lane in lanes {
-                            lane.notify_one();
-                        }
-                    }
-                }
-                Ok(_) => {}
-                Err(error) => tracing::warn!(%error, "shard membership publication refused"),
-            }
-
-            let deadline = match update {
-                MembershipUpdate::Confirmed(sample) => Some(sample.valid_until),
-                MembershipUpdate::Unavailable { .. } => None,
-            };
-            let deadline = current.map(|view| view.valid_until()).or(deadline);
-            tokio::select! {
-                changed = shutdown.changed() => {
-                    if changed.is_err() || *shutdown.borrow() {
-                        break;
-                    }
-                }
-                changed = updates.changed() => {
-                    if changed.is_err() {
-                        break;
-                    }
-                }
-                () = wait_for_expiry(deadline) => {
-                    metrics::counter!("cma_shard_membership_refresh_total", "outcome" => "requested_on_expiry").increment(1);
-                    coordinator.expire_membership_view();
-                    coordinator.request_membership_refresh();
-                }
-            }
-        }
-        self.drain();
-    }
-}
-
-async fn wait_for_expiry(deadline: Option<Instant>) {
-    match deadline {
-        Some(deadline) => sleep_until(deadline).await,
-        None => std::future::pending().await,
-    }
 }
 
 impl DispatchRouting {
