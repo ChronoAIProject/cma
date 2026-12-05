@@ -62,17 +62,23 @@ pub(super) async fn schedule(
             }
         };
         match commit_transaction(&mut tx).await {
-            CommitOutcome::Committed => return Ok(result),
+            CommitOutcome::Committed => {
+                let agent = result.agent();
+                if matches!(agent.status, AgentStatus::Stopping | AgentStatus::Deleting) {
+                    store.notify_agent_admitted(&agent.sandbox_id);
+                }
+                return Ok(result);
+            }
             CommitOutcome::Retry(_) => continue,
             CommitOutcome::Unknown(_) if matches!(result, AgentControlResult::Existing(_)) => {
                 continue
             }
             CommitOutcome::Unknown(error) => {
                 let operation_time = tx.operation_time().ok_or_else(|| unknown_control(&error))?;
-                let store = store.clone();
-                return wait_for_reconciliation("Agent control admission", async move {
+                let reconcile_store = store.clone();
+                let reconciled = wait_for_reconciliation("Agent control admission", async move {
                     reconcile_control(
-                        &store,
+                        &reconcile_store,
                         &operation,
                         result.agent(),
                         &recorded,
@@ -82,7 +88,12 @@ pub(super) async fn schedule(
                     .await
                 })
                 .await
-                .map_err(AgentControlStoreError::Unavailable)?;
+                .map_err(AgentControlStoreError::Unavailable)??;
+                let agent = reconciled.agent();
+                if matches!(agent.status, AgentStatus::Stopping | AgentStatus::Deleting) {
+                    store.notify_agent_admitted(&agent.sandbox_id);
+                }
+                return Ok(reconciled);
             }
             CommitOutcome::Failed(error) => return Err(unavailable(error)),
         }

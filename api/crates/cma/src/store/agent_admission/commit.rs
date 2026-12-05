@@ -43,12 +43,7 @@ impl MongoSandboxStore {
         tracing::debug!(parent: &span, outcome, "Agent admission transaction finished");
         let result = result?;
         // No work or authority travels in this hint; the scheduler discovers and claims.
-        let sandbox_id = match &result {
-            AgentAdmissionResult::Created(agent) | AgentAdmissionResult::Existing(agent) => {
-                &agent.sandbox_id
-            }
-        };
-        self.notify_agent_admitted(sandbox_id);
+        self.notify_agent_admitted(&result.creation().agent.sandbox_id);
         if trigger_initiation {
             self.notify_agent_command_admitted();
         }

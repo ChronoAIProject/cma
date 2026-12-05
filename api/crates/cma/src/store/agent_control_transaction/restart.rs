@@ -58,7 +58,7 @@ pub(in crate::store) async fn schedule_restart(
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(unavailable(error)),
         };
-        let (acceptance, publication, fresh) = match apply(store, &request, scope).await {
+        let (acceptance, publication, fresh, wake) = match apply(store, &request, scope).await {
             Ok(result) => result,
             Err(error) => {
                 let _ = session.abort_guarded().await;
@@ -74,19 +74,27 @@ pub(in crate::store) async fn schedule_restart(
             }
         };
         match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(acceptance),
+            CommitOutcome::Committed => {
+                if let Some(sandbox_id) = wake {
+                    store.notify_agent_admitted(&sandbox_id);
+                }
+                return Ok(acceptance);
+            }
             CommitOutcome::Retry(_) => continue,
             CommitOutcome::Unknown(_) if !fresh => continue,
             CommitOutcome::Unknown(error) => {
-                let at = session
-                    .operation_time()
-                    .ok_or_else(|| unknown_control(&error))?;
-                let store = store.clone();
-                return wait_for_reconciliation("agent restart admission", async move {
-                    reconcile(&store, &request, acceptance, publication, at).await
-                })
-                .await
-                .map_err(AgentControlStoreError::Unavailable)?;
+                let at = session.operation_time().ok_or_else(|| unknown_control(&error))?;
+                let reconcile_store = store.clone();
+                let (reconciled, reconciled_wake) =
+                    wait_for_reconciliation("agent restart admission", async move {
+                        reconcile(&reconcile_store, &request, acceptance, publication, at).await
+                    })
+                    .await
+                    .map_err(AgentControlStoreError::Unavailable)??;
+                if let Some(sandbox_id) = reconciled_wake {
+                    store.notify_agent_admitted(&sandbox_id);
+                }
+                return Ok(reconciled);
             }
             CommitOutcome::Failed(error) => return Err(unavailable(error)),
         }
@@ -94,18 +102,18 @@ pub(in crate::store) async fn schedule_restart(
     Err(AgentControlStoreError::Conflict)
 }
 
+type ApplyRestart = (
+    AgentRestartAcceptance,
+    Option<restart_publication::RecordedRestart>,
+    bool,
+    Option<layer2_core::SandboxId>,
+);
+
 async fn apply(
     store: &MongoSandboxStore,
     request: &AgentRestartRequest,
     mut scope: TransactionScope<'_>,
-) -> Result<
-    (
-        AgentRestartAcceptance,
-        Option<restart_publication::RecordedRestart>,
-        bool,
-    ),
-    ApplyError,
-> {
+) -> Result<ApplyRestart, ApplyError> {
     let current = scope.control_snapshot(store, &request.target).await?;
     let records = receipts::records(store);
     if let Some(row) = scope
@@ -115,7 +123,9 @@ async fn apply(
     {
         let acceptance = receipts::decode(&request.claim, &row).map_err(ApplyError::Domain)?;
         validate_replay(&current, &acceptance).map_err(ApplyError::Domain)?;
-        return Ok((acceptance, None, false));
+        let wake = (current.agent.status == AgentStatus::Restarting)
+            .then(|| current.agent.sandbox_id.clone());
+        return Ok((acceptance, None, false, wake));
     }
 
     let (mut next, acceptance, logs) = plan(store, &current, request, &mut scope).await?;
@@ -326,7 +336,7 @@ async fn apply(
         .session(session)
         .await
         .map_err(ApplyError::Driver)?;
-    Ok((acceptance, publication, true))
+    Ok((acceptance, publication, true, Some(current.agent.sandbox_id)))
 }
 
 fn validate_replay(
@@ -385,7 +395,7 @@ async fn reconcile(
     acceptance: AgentRestartAcceptance,
     publication: Option<restart_publication::RecordedRestart>,
     at: Timestamp,
-) -> Result<AgentRestartAcceptance, AgentControlStoreError> {
+) -> Result<(AgentRestartAcceptance, Option<layer2_core::SandboxId>), AgentControlStoreError> {
     let mut session = store
         .client
         .start_session()
@@ -416,7 +426,9 @@ async fn reconcile(
     if let Some(publication) = publication {
         publication.verify(store, &mut session).await?;
     }
-    Ok(recorded)
+    let wake = (snapshot.agent.status == AgentStatus::Restarting)
+        .then_some(snapshot.agent.sandbox_id);
+    Ok((recorded, wake))
 }
 
 fn log_error(error: TransactionLogError) -> ApplyError {
