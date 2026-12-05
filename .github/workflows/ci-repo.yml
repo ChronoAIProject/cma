@@ -167,7 +167,7 @@ jobs:
         name: "CMAEG internal crate DAG rule"
         run: |
           python3 -B .github/scripts/check_cmaeg_dag_tests.py
-          python3 -B .github/scripts/check_cmaeg_dag.py
+          python3 -B .github/scripts/check_cmaeg_dag.py --require-all-leaves
       -
         name: "Layer 2 is protocol- and kernel-agnostic"
         run: |
