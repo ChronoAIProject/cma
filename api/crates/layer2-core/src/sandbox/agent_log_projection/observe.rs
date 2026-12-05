@@ -96,9 +96,17 @@ impl AgentLogProjectionState {
                 origin_key,
                 model,
             } => {
+                if self.latest_conversation.is_none() {
+                    tracing::warn!(
+                        agent_id = %agent.id,
+                        sequence = entry.seq,
+                        check = "missing_conversation_open",
+                        "Agent log rejected TurnStarted"
+                    );
+                    return Err("Agent turn has no preceding ConversationOpened".into());
+                }
                 if *turn_sequence != entry.seq
                     || self.active.is_some()
-                    || self.latest_conversation.is_none()
                     || model.as_ref().is_some_and(|model| {
                         model.len() > 256
                             || model.trim() != model

@@ -106,6 +106,43 @@ async fn native_prepared_agent_pair_publishes_exact_receipts_and_transactional_p
     assert_eq!(published.agent.get_str("status").unwrap(), "ready");
     let workspace = &receipt.lineage.reserved.workspaces[0];
     let agent_id = &workspace.agents[0].id;
+    assert_eq!(&published.logs[..staged.logs.len()], staged.logs.as_slice());
+    let [opened, ready] = &published.logs[staged.logs.len()..] else {
+        panic!("prepared Create must append one open and one Ready event");
+    };
+    assert_eq!(opened.agent_id, *agent_id);
+    assert_eq!(opened.seq, staged.logs.last().unwrap().seq + 1);
+    assert_eq!(
+        opened.kind,
+        layer2_core::sandbox::AgentLogKind::ConversationOpened {
+            conversation_id: receipt.resources.receipt.conversation_id.0.to_string(),
+            runtime_generation: operation.runtime_generation,
+        }
+    );
+    assert_eq!(ready.seq, opened.seq + 1);
+    assert_eq!(
+        ready.kind,
+        layer2_core::sandbox::AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Ready,
+        }
+    );
+    assert_eq!(
+        published.agent.get_i64("last_seq").unwrap(),
+        ready.seq as i64
+    );
+    let ready_agent = reopened.get_agent(agent_id).await.unwrap().unwrap();
+    let mut projection = layer2_core::sandbox::AgentLogProjectionState::default();
+    for entry in &published.logs {
+        projection
+            .observe(
+                &ready_agent,
+                entry,
+                layer2_core::sandbox::AgentLogProjectionState::queued_owner(entry),
+            )
+            .unwrap();
+    }
+    projection.validate_aggregate(&ready_agent).unwrap();
     let publication_events = [
         SandboxEventKind::WorkspaceReady {
             workspace_id: workspace.id.clone(),

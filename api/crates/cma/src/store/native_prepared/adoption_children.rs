@@ -12,10 +12,11 @@ use crate::store::sandbox_admission::atomic_create::{
 };
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
-    AgentOrigin, AgentStatus, SandboxEventKind, SandboxStoreError, WorkspaceStatus, WorktreeStatus,
+    AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, SandboxEventKind, SandboxStoreError,
+    WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -118,6 +119,7 @@ impl MongoSandboxStore {
         workspace.work.reset_schedule(at.to_owned());
         let workspace_floor =
             settlement::workspace_fence(&child_lease, initialization_fence, &mut workspace)?;
+        let previous_agent = agent.clone();
         let receiver_fence =
             settlement::agent_fence(&lease, completed.resources.authority_fence, &mut agent)?;
         tree.transition(WorktreeStatus::Ready)
@@ -130,6 +132,33 @@ impl MongoSandboxStore {
         agent
             .transition(AgentStatus::Ready, at.to_owned(), None)
             .map_err(create_corrupt)?;
+        let opened_sequence = previous_agent
+            .conversation
+            .last_seq
+            .checked_add(1)
+            .ok_or_else(conflict)?;
+        let ready_sequence = opened_sequence.checked_add(1).ok_or_else(conflict)?;
+        let logs = [
+            AgentLogEntry {
+                agent_id: agent.id.clone(),
+                seq: opened_sequence,
+                appended_at: at.to_owned(),
+                kind: AgentLogKind::ConversationOpened {
+                    conversation_id: conversation.to_owned(),
+                    runtime_generation: ctx.runtime_generation,
+                },
+            },
+            AgentLogEntry {
+                agent_id: agent.id.clone(),
+                seq: ready_sequence,
+                appended_at: at.to_owned(),
+                kind: AgentLogKind::StatusChanged {
+                    from: AgentStatus::Starting,
+                    to: AgentStatus::Ready,
+                },
+            },
+        ];
+        agent.conversation.last_seq = ready_sequence;
         let mut agent_fields =
             crate::store::agents::agent_replacement_fields(&agent).map_err(ApplyError::Domain)?;
         agent_fields.insert(
@@ -186,13 +215,6 @@ impl MongoSandboxStore {
                 "creating",
                 worktree_fields,
             ),
-            (
-                &self.agents,
-                &agent_row,
-                lease.op_fence,
-                "starting",
-                agent_fields,
-            ),
         ] {
             let id = row.get_str("_id").map_err(create_corrupt)?;
             let revision = row.get_i64("revision").map_err(create_corrupt)?;
@@ -212,6 +234,32 @@ impl MongoSandboxStore {
             if updated.matched_count != 1 {
                 return Err(conflict());
             }
+        }
+        let agent_filter = lifecycle_admission_filter(
+            agent.id.as_str(),
+            Some(lease.op_fence),
+            "starting",
+            doc! {
+                "revision": agent_row.get_i64("revision").map_err(create_corrupt)?,
+                "owner": parent.owner.as_str(),
+                "sandbox_id": parent.id.as_str(),
+                "op_lease": agent_row.get_document("op_lease").map_err(create_corrupt)?,
+            },
+        )
+        .map_err(create_guarded_error)?;
+        let publication = crate::store::agent_worker_transaction::segmented::write_startup_legacy(
+            self,
+            session,
+            &previous_agent,
+            &agent,
+            &logs,
+            agent_fields,
+            agent_filter,
+        )
+        .await
+        .map_err(create_guarded_error)?;
+        if publication != TransitionOutcome::Applied {
+            return Err(conflict());
         }
         if let Some(first) = startup.receipt {
             self.release_startup(
