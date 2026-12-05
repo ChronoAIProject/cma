@@ -67,18 +67,22 @@ pub(crate) struct ReleasedRuntimeDesiredSource {
 }
 
 impl ReleasedRuntimeDesiredSource {
+    /// `changed` must be the notifier `released` signals whenever it publishes a different
+    /// release, so a durable pointer move wakes the lane controller at once. A source that
+    /// never changes, such as fixed pins, may pass one that is never notified.
     pub(crate) fn new(
         released: Arc<dyn ReleasedRuntimeSource>,
         planner: Arc<dyn PoolPlanner>,
         agent: LaneDefaults,
         machine: Option<LaneDefaults>,
+        changed: Arc<Notify>,
     ) -> Self {
         Self {
             released,
             planner,
             agent,
             machine,
-            changed: Arc::new(Notify::new()),
+            changed,
         }
     }
 

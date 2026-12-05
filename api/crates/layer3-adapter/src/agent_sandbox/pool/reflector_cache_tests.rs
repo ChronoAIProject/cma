@@ -10,8 +10,9 @@ use super::fixture_watch::WatchScript;
 use super::network_policy_tests::policy;
 use super::tests::spec;
 use super::{
-    isolation_profile_sha256, model, NativePoolControlV2, NativePoolPodPolicy, NativePoolSpec,
-    PoolFenceMetadata, PoolReconcileSpec, PoolReflectorCache,
+    isolation_profile_sha256, model, AgentSandboxPools, NativePoolBinding, NativePoolControlV2,
+    NativePoolPodPolicy, NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec, PoolReflectorCache,
+    PoolRemovalStatus,
 };
 use crate::HomeVolumeMode;
 
@@ -244,5 +245,277 @@ async fn reflector_handles_bookmark_410_gone_and_live_delta_events_without_dropp
     assert_eq!(list_count, 2);
     assert_eq!(health.netpol_watch_restarts, 0);
     release_after_resync.notify_waiters();
+    handle.shutdown();
+}
+
+/// Reconcile one v2 pool through the fixture and return its digest and binding.
+async fn reconciled_pool(fixture: &Fixture, tag: char) -> (String, NativePoolBinding) {
+    let s = v2_spec(tag);
+    let pod_policy = NativePoolPodPolicy::from(&fixture.client.config);
+    let config_sha256 = model::digest(&fixture.client.config, &s).unwrap();
+    let status = fixture
+        .client
+        .reconcile_pool_target_v2(&PoolReconcileSpec {
+            config_sha256: config_sha256.clone(),
+            spec: s,
+            pod_policy,
+            target_replicas: 1,
+            fence: PoolFenceMetadata {
+                op_id: format!("op-{tag}"),
+                op_fence: 1,
+                release_seq: 1,
+            },
+        })
+        .await
+        .unwrap();
+    (config_sha256, status.binding)
+}
+
+async fn retire(
+    pools: &AgentSandboxPools,
+    config_sha256: &str,
+    binding: &NativePoolBinding,
+) -> PoolRemovalStatus {
+    pools
+        .retire_pool_v2(
+            config_sha256,
+            Some(&binding.uid),
+            Some(&binding.template_uid),
+        )
+        .await
+        .unwrap()
+}
+
+/// The HTTP requests issued so far, without the reflector's long-lived WATCH connections.
+fn http_calls(fixture: &Fixture) -> Vec<String> {
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .map(|(call, _)| call.clone())
+        .filter(|call| !call.starts_with("WATCH "))
+        .collect()
+}
+
+/// Queue one Watch event on `collection` and wait until the cache satisfies `seen`.
+async fn deliver(
+    fixture: &Fixture,
+    cache: &PoolReflectorCache,
+    collection: &str,
+    event: serde_json::Value,
+    seen: impl Fn(&PoolReflectorCache) -> bool,
+) {
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .watch
+        .push_live_event(collection, event);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let changed = cache.changed();
+        loop {
+            let notified = changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if seen(cache) {
+                return;
+            }
+            notified.await;
+        }
+    })
+    .await
+    .expect("the reflector publishes the Watch event");
+}
+
+/// Table 8.1-5 and 8.2-2: a Foreground retirement woken by every Watch delta costs exactly
+/// one GET before each of its two DELETEs, and no LIST.
+#[tokio::test]
+async fn v2_retirement_uses_the_watch_cache_and_issues_two_gets() {
+    let fixture = Fixture::new().await;
+    let (config_sha256, binding) = reconciled_pool(&fixture, 'c').await;
+    let pools_path = format!("{}/sandboxwarmpools", prefix());
+    let templates_path = format!("{}/sandboxtemplates", prefix());
+    let pool_path = format!("{pools_path}/{}", model::pool_name(&config_sha256));
+    let template_path = format!("{templates_path}/{}", model::template_name(&config_sha256));
+    let pool_row = fixture.state.lock().unwrap().rows[&pool_path].clone();
+    let template_row = fixture.state.lock().unwrap().rows[&template_path].clone();
+
+    let handle =
+        PoolReflectorCache::spawn(fixture.kubernetes.clone(), fixture.client.config.clone());
+    let cache = Arc::new(handle.cache());
+    assert!(cache.wait_initial_sync(Duration::from_secs(2)).await);
+    let pools = fixture.client.clone().with_reflector_cache(cache.clone());
+    fixture.state.lock().unwrap().calls.clear();
+    fixture.state.lock().unwrap().list_queries.clear();
+
+    // Pass 1: the cache shows a live pool, so retirement reads it once and deletes it.
+    assert_eq!(
+        retire(&pools, &config_sha256, &binding).await,
+        PoolRemovalStatus::PendingPoolDeletion
+    );
+    // Foreground deletion keeps the pool, marked deleting, until its members are gone.
+    let mut deleting_pool = pool_row;
+    deleting_pool["metadata"]["deletionTimestamp"] = json!("2026-12-03T00:00:00Z");
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .insert(pool_path.clone(), deleting_pool.clone());
+    let modified = json!({"type": "MODIFIED", "object": deleting_pool.clone()});
+    deliver(&fixture, &cache, &pools_path, modified, |cache| {
+        cache
+            .get_pool(&config_sha256)
+            .is_some_and(|view| view.deleting)
+    })
+    .await;
+    // Pass 2: the cache already shows the deletion.
+    assert_eq!(
+        retire(&pools, &config_sha256, &binding).await,
+        PoolRemovalStatus::PendingPoolDeletion
+    );
+    fixture.state.lock().unwrap().rows.remove(&pool_path);
+    let deleted = json!({"type": "DELETED", "object": deleting_pool});
+    deliver(&fixture, &cache, &pools_path, deleted, |cache| {
+        cache.saw_pool_removed(&model::pool_name(&config_sha256), Some(&binding.uid))
+    })
+    .await;
+
+    // Pass 3: the Watch saw the pool removed, so retirement reads the template once and
+    // deletes it.
+    assert_eq!(
+        retire(&pools, &config_sha256, &binding).await,
+        PoolRemovalStatus::PendingTemplateDeletion
+    );
+    let mut deleting_template = template_row;
+    deleting_template["metadata"]["deletionTimestamp"] = json!("2026-12-03T00:00:01Z");
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .insert(template_path.clone(), deleting_template.clone());
+    let modified = json!({"type": "MODIFIED", "object": deleting_template.clone()});
+    let template_name = model::template_name(&config_sha256);
+    deliver(&fixture, &cache, &templates_path, modified, |cache| {
+        cache.is_template_deleting(&template_name, Some(&binding.template_uid))
+    })
+    .await;
+    // Pass 4: the cache already shows the template deletion.
+    assert_eq!(
+        retire(&pools, &config_sha256, &binding).await,
+        PoolRemovalStatus::PendingTemplateDeletion
+    );
+    fixture.state.lock().unwrap().rows.remove(&template_path);
+    let deleted = json!({"type": "DELETED", "object": deleting_template});
+    deliver(&fixture, &cache, &templates_path, deleted, |cache| {
+        cache.saw_template_removed(&template_name, Some(&binding.template_uid))
+    })
+    .await;
+
+    // Pass 5: both removals were observed, so finality needs no request.
+    assert_eq!(
+        retire(&pools, &config_sha256, &binding).await,
+        PoolRemovalStatus::Removed
+    );
+    assert_eq!(
+        http_calls(&fixture),
+        [
+            format!("GET {pool_path}"),
+            format!("DELETE {pool_path}"),
+            format!("GET {template_path}"),
+            format!("DELETE {template_path}"),
+        ]
+    );
+    assert!(fixture.state.lock().unwrap().list_queries.is_empty());
+
+    // An observed removal proves only the object the Watch saw: another UID asks the API.
+    fixture.state.lock().unwrap().calls.clear();
+    assert_eq!(
+        pools
+            .retire_pool_v2(
+                &config_sha256,
+                Some("another-pool-uid"),
+                Some(&binding.template_uid),
+            )
+            .await
+            .unwrap(),
+        PoolRemovalStatus::Removed
+    );
+    assert_eq!(http_calls(&fixture), [format!("GET {pool_path}")]);
+
+    // Without UIDs a remembered removal could belong to an earlier same-name object.
+    fixture.state.lock().unwrap().calls.clear();
+    assert_eq!(
+        pools
+            .retire_pool_v2(&config_sha256, None, None)
+            .await
+            .unwrap(),
+        PoolRemovalStatus::Removed
+    );
+    assert_eq!(
+        http_calls(&fixture),
+        [format!("GET {pool_path}"), format!("GET {template_path}")]
+    );
+    handle.shutdown();
+}
+
+/// A synced cache that never delivered a pool must not report it removed: absence there
+/// means the Watch lags, so every retirement step still asks the API.
+#[tokio::test]
+async fn v2_retirement_never_trusts_absence_the_watch_did_not_observe() {
+    let fixture = Fixture::new().await;
+    let handle =
+        PoolReflectorCache::spawn(fixture.kubernetes.clone(), fixture.client.config.clone());
+    let cache = Arc::new(handle.cache());
+    assert!(cache.wait_initial_sync(Duration::from_secs(2)).await);
+    // Created after the initial LIST, with no Watch event: the cache never sees it.
+    let (config_sha256, binding) = reconciled_pool(&fixture, 'd').await;
+    let pool_path = format!(
+        "{}/sandboxwarmpools/{}",
+        prefix(),
+        model::pool_name(&config_sha256)
+    );
+    let template_path = format!(
+        "{}/sandboxtemplates/{}",
+        prefix(),
+        model::template_name(&config_sha256)
+    );
+    assert!(cache.is_pool_absent(&model::pool_name(&config_sha256)));
+    assert!(cache.is_template_absent(&model::template_name(&config_sha256)));
+    let pools = fixture.client.clone().with_reflector_cache(cache.clone());
+    fixture.state.lock().unwrap().calls.clear();
+
+    assert_eq!(
+        retire(&pools, &config_sha256, &binding).await,
+        PoolRemovalStatus::PendingPoolDeletion
+    );
+    assert_eq!(
+        retire(&pools, &config_sha256, &binding).await,
+        PoolRemovalStatus::PendingTemplateDeletion
+    );
+    assert_eq!(
+        retire(&pools, &config_sha256, &binding).await,
+        PoolRemovalStatus::Removed
+    );
+    assert_eq!(
+        http_calls(&fixture),
+        [
+            format!("GET {pool_path}"),
+            format!("DELETE {pool_path}"),
+            format!("GET {pool_path}"),
+            format!("GET {template_path}"),
+            format!("DELETE {template_path}"),
+            format!("GET {pool_path}"),
+            format!("GET {template_path}"),
+        ]
+    );
+    let gone = {
+        let state = fixture.state.lock().unwrap();
+        !state.rows.contains_key(&pool_path) && !state.rows.contains_key(&template_path)
+    };
+    assert!(gone);
     handle.shutdown();
 }

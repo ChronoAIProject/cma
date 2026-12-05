@@ -5,8 +5,9 @@
 //! - Monotonically fenced (`cma/pool-op-fence`) + UID/RV CAS-guarded `reconcile_pool_target_v2`.
 //! - Single-pass `claim_and_adopt_once` and physical-quiescence
 //!   `delete_aborted_claim_and_confirm_absent`.
-//! - O(1) 0-LIST `retire_pool_v2` (Foreground DELETE Pool -> Template -> 2-GET finality; never
-//!   deletes any deployment-scoped static `cma-netpol-*` `NetworkPolicy`).
+//! - O(1) 0-LIST `retire_pool_v2` (Foreground DELETE Pool -> Template; one GET per DELETE while
+//!   the Watch cache answers every other pass; never deletes any deployment-scoped static
+//!   `cma-netpol-*` `NetworkPolicy`).
 use std::sync::Arc;
 
 use kube::api::{Patch, PatchParams, PostParams};
@@ -57,7 +58,8 @@ pub enum PoolRemovalStatus {
     PendingPoolDeletion,
     /// Pool is 404; Foreground DELETE issued on `SandboxTemplate`; awaiting Template 404.
     PendingTemplateDeletion,
-    /// Both `SandboxWarmPool` and `SandboxTemplate` confirmed 404 via O(1) GETs (0 LISTs).
+    /// Both `SandboxWarmPool` and `SandboxTemplate` confirmed gone (0 LISTs), each by an O(1)
+    /// GET 404 or by the synced Watch having seen that exact object removed.
     /// Safe for `WP-3` to write terminal `status = "retired"` tombstone (Guardrail 4).
     Removed,
 }
@@ -275,57 +277,79 @@ impl NativePoolControlV2 for AgentSandboxPools {
         }
         let pool_name = model::pool_name(config_sha256);
         let template_name = model::template_name(config_sha256);
+        // A synced Watch cache answers each pass that has nothing to write, so a retirement
+        // costs one GET before each DELETE. Only an observed removal skips a GET.
+        let cache = self.reflector.as_deref().filter(|cache| cache.is_synced());
 
         // Step 1: Delete SandboxWarmPool with Foreground propagation (0 LISTs).
-        if let Some(pool) = self.pools.get_opt(&pool_name).await.map_err(api_error)? {
-            self.verify_retirement_ownership(&pool, expected_pool_uid)?;
-            if pool.metadata.deletion_timestamp.is_none() {
-                let params = foreground_delete_params(&pool)?;
-                match self.pools.delete(&pool_name, &params).await {
-                    Ok(_) => return Ok(PoolRemovalStatus::PendingPoolDeletion),
-                    Err(kube::Error::Api(err)) if err.code == 404 => {}
-                    Err(kube::Error::Api(err)) if err.code == 412 => {
-                        return Err(unavailable(
-                            "Kubernetes precondition failed deleting SandboxWarmPool; retry",
-                        ));
-                    }
-                    Err(err) => return Err(api_error(err)),
-                }
-            } else {
+        if !cache.is_some_and(|cache| cache.saw_pool_removed(&pool_name, expected_pool_uid)) {
+            let cached_deleting = cache
+                .and_then(|cache| cache.get_pool(config_sha256))
+                .is_some_and(|view| {
+                    view.deleting
+                        && expected_pool_uid.is_none_or(|uid| view.status.binding.uid == uid)
+                });
+            if cached_deleting {
                 return Ok(PoolRemovalStatus::PendingPoolDeletion);
+            }
+            if let Some(pool) = self.pools.get_opt(&pool_name).await.map_err(api_error)? {
+                self.verify_retirement_ownership(&pool, expected_pool_uid)?;
+                if pool.metadata.deletion_timestamp.is_none() {
+                    let params = foreground_delete_params(&pool)?;
+                    match self.pools.delete(&pool_name, &params).await {
+                        Ok(_) => return Ok(PoolRemovalStatus::PendingPoolDeletion),
+                        Err(kube::Error::Api(err)) if err.code == 404 => {}
+                        Err(kube::Error::Api(err)) if err.code == 412 => {
+                            return Err(unavailable(
+                                "Kubernetes precondition failed deleting SandboxWarmPool; retry",
+                            ));
+                        }
+                        Err(err) => return Err(api_error(err)),
+                    }
+                } else {
+                    return Ok(PoolRemovalStatus::PendingPoolDeletion);
+                }
             }
         }
 
         // Step 2: Once Pool is 404, delete SandboxTemplate with Foreground propagation (0 LISTs).
         // Static cma-netpol-* NetworkPolicy is NEVER deleted here.
-        if let Some(template) = self
-            .templates
-            .get_opt(&template_name)
-            .await
-            .map_err(api_error)?
+        if !cache
+            .is_some_and(|cache| cache.saw_template_removed(&template_name, expected_template_uid))
         {
-            self.verify_retirement_ownership(&template, expected_template_uid)?;
-            if template.metadata.deletion_timestamp.is_none() {
-                let params = foreground_delete_params(&template)?;
-                match self.templates.delete(&template_name, &params).await {
-                    Ok(_) => return Ok(PoolRemovalStatus::PendingTemplateDeletion),
-                    Err(kube::Error::Api(err)) if err.code == 404 => {}
-                    Err(kube::Error::Api(err)) if err.code == 412 => {
-                        return Err(unavailable(
-                            "Kubernetes precondition failed deleting SandboxTemplate; retry",
-                        ));
-                    }
-                    Err(err) => return Err(api_error(err)),
-                }
-            } else {
+            if cache.is_some_and(|cache| {
+                cache.is_template_deleting(&template_name, expected_template_uid)
+            }) {
                 return Ok(PoolRemovalStatus::PendingTemplateDeletion);
+            }
+            if let Some(template) = self
+                .templates
+                .get_opt(&template_name)
+                .await
+                .map_err(api_error)?
+            {
+                self.verify_retirement_ownership(&template, expected_template_uid)?;
+                if template.metadata.deletion_timestamp.is_none() {
+                    let params = foreground_delete_params(&template)?;
+                    match self.templates.delete(&template_name, &params).await {
+                        Ok(_) => return Ok(PoolRemovalStatus::PendingTemplateDeletion),
+                        Err(kube::Error::Api(err)) if err.code == 404 => {}
+                        Err(kube::Error::Api(err)) if err.code == 412 => {
+                            return Err(unavailable(
+                                "Kubernetes precondition failed deleting SandboxTemplate; retry",
+                            ));
+                        }
+                        Err(err) => return Err(api_error(err)),
+                    }
+                } else {
+                    return Ok(PoolRemovalStatus::PendingTemplateDeletion);
+                }
             }
         }
 
         // Step 3: Guardrail 4 finality double-check (2 O(1) GETs if Watch cache lags, 0 LISTs).
-        let cache_lags = self.reflector.as_deref().is_some_and(|cache| {
-            cache.is_synced()
-                && (!cache.is_pool_absent(&pool_name) || !cache.is_template_absent(&template_name))
+        let cache_lags = cache.is_some_and(|cache| {
+            !cache.is_pool_absent(&pool_name) || !cache.is_template_absent(&template_name)
         });
         if cache_lags {
             let (pool_check, template_check) = tokio::join!(

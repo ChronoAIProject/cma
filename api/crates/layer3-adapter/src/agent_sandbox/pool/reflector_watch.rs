@@ -1,10 +1,11 @@
 //! Generic label-scoped Kubernetes List+Watch driver with BOOKMARK, 410 Gone, and backoff recovery.
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use kube::api::{ListParams, WatchEvent, WatchParams};
+use kube::api::{DynamicObject, ListParams, WatchEvent, WatchParams};
 use kube::{Api, ResourceExt};
 use serde::de::DeserializeOwned;
 use tokio::sync::watch;
@@ -17,11 +18,58 @@ use super::{discovery, model, static_netpol, AgentSandboxConfig, OWNER_LABEL};
 const WATCH_TIMEOUT_SECS: u32 = 290;
 const INITIAL_BACKOFF_MS: u64 = 250;
 const MAX_BACKOFF_MS: u64 = 10_000;
+/// Removals remembered per kind. Forgetting one costs its retirement only a confirming GET.
+const REMEMBERED_REMOVALS: usize = 256;
 
 pub(super) enum WatchDelta<K> {
     Reset(Vec<K>),
     Upsert(K),
     Delete(String),
+}
+
+/// Apply a pool or template delta, remembering the UID of every object this Watch saw and
+/// then saw removed. Absence alone proves nothing, because a lagging Watch may not yet have
+/// delivered an object created moments ago.
+pub(super) fn apply_definition_delta(
+    objects: &mut BTreeMap<String, DynamicObject>,
+    removed: &mut BTreeMap<String, String>,
+    synced: &mut bool,
+    delta: WatchDelta<DynamicObject>,
+) {
+    match delta {
+        WatchDelta::Reset(items) => {
+            let previous = std::mem::take(objects);
+            for obj in items {
+                let name = obj.name_any();
+                removed.remove(&name);
+                objects.insert(name, obj);
+            }
+            // A fresh LIST is authoritative: an object it no longer returns was removed.
+            for (name, obj) in previous {
+                if !objects.contains_key(&name) {
+                    remember_removal(removed, name, &obj);
+                }
+            }
+            *synced = true;
+        }
+        WatchDelta::Upsert(obj) => {
+            let name = obj.name_any();
+            removed.remove(&name);
+            objects.insert(name, obj);
+        }
+        WatchDelta::Delete(name) => {
+            if let Some(obj) = objects.remove(&name) {
+                remember_removal(removed, name, &obj);
+            }
+        }
+    }
+}
+
+fn remember_removal(removed: &mut BTreeMap<String, String>, name: String, obj: &DynamicObject) {
+    if removed.len() >= REMEMBERED_REMOVALS && !removed.contains_key(&name) {
+        removed.pop_first();
+    }
+    removed.insert(name, obj.uid().unwrap_or_default());
 }
 
 pub(super) async fn run_watch_loop<K, F>(
@@ -169,6 +217,14 @@ pub(super) fn build_projection(config: &AgentSandboxConfig, raw: &RawWatchState)
     let mut projection = PoolProjection {
         pool_names: raw.pools.keys().cloned().collect(),
         template_names: raw.templates.keys().cloned().collect(),
+        deleting_templates: raw
+            .templates
+            .iter()
+            .filter(|(_, template)| template.metadata.deletion_timestamp.is_some())
+            .map(|(name, template)| (name.clone(), template.uid().unwrap_or_default()))
+            .collect(),
+        removed_pools: raw.removed_pools.clone(),
+        removed_templates: raw.removed_templates.clone(),
         pools_synced: raw.pools_synced,
         templates_synced: raw.templates_synced,
         netpols_synced: raw.netpols_synced,

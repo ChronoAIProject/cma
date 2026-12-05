@@ -16,7 +16,9 @@ use kube::{Api, Client, ResourceExt};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
-use super::reflector_watch::{build_projection, run_watch_loop, WatchDelta};
+use super::reflector_watch::{
+    apply_definition_delta, build_projection, run_watch_loop, WatchDelta,
+};
 use super::{
     resource, AgentSandboxConfig, NativePoolBinding, NativePoolStatus, API_GROUP, OWNER_LABEL,
     POOL_RESOURCE, TEMPLATE_RESOURCE,
@@ -56,6 +58,12 @@ pub struct PoolProjection {
     pub pool_names: BTreeSet<String>,
     /// Raw template resource names observed in Watch state (including deleting/invalid objects).
     pub template_names: BTreeSet<String>,
+    /// Templates whose Watch object carries a `deletionTimestamp`, with their UIDs.
+    pub deleting_templates: BTreeMap<String, String>,
+    /// Pools this Watch saw and then saw removed, with the removed object's UID.
+    pub removed_pools: BTreeMap<String, String>,
+    /// Templates this Watch saw and then saw removed, with the removed object's UID.
+    pub removed_templates: BTreeMap<String, String>,
     /// Verified static `NetworkPolicy` objects keyed by `isolation_profile_sha256` (64 hex).
     pub static_netpols: BTreeMap<String, CachedStaticNetPol>,
     pub pools_synced: bool,
@@ -130,6 +138,8 @@ pub(super) struct RawWatchState {
     pub(super) pools: BTreeMap<String, DynamicObject>,
     pub(super) templates: BTreeMap<String, DynamicObject>,
     pub(super) netpols: BTreeMap<String, NetworkPolicy>,
+    pub(super) removed_pools: BTreeMap<String, String>,
+    pub(super) removed_templates: BTreeMap<String, String>,
     pub(super) pools_synced: bool,
     pub(super) templates_synced: bool,
     pub(super) netpols_synced: bool,
@@ -230,20 +240,13 @@ impl PoolReflectorCache {
                 WatchKind::WarmPool,
                 shared.clone(),
                 shutdown_rx.clone(),
-                |raw, delta| match delta {
-                    WatchDelta::Reset(items) => {
-                        raw.pools.clear();
-                        for obj in items {
-                            raw.pools.insert(obj.name_any(), obj);
-                        }
-                        raw.pools_synced = true;
-                    }
-                    WatchDelta::Upsert(obj) => {
-                        raw.pools.insert(obj.name_any(), obj);
-                    }
-                    WatchDelta::Delete(name) => {
-                        raw.pools.remove(&name);
-                    }
+                |raw, delta| {
+                    apply_definition_delta(
+                        &mut raw.pools,
+                        &mut raw.removed_pools,
+                        &mut raw.pools_synced,
+                        delta,
+                    );
                 },
             )),
             tokio::spawn(run_watch_loop(
@@ -252,20 +255,13 @@ impl PoolReflectorCache {
                 WatchKind::Template,
                 shared.clone(),
                 shutdown_rx.clone(),
-                |raw, delta| match delta {
-                    WatchDelta::Reset(items) => {
-                        raw.templates.clear();
-                        for obj in items {
-                            raw.templates.insert(obj.name_any(), obj);
-                        }
-                        raw.templates_synced = true;
-                    }
-                    WatchDelta::Upsert(obj) => {
-                        raw.templates.insert(obj.name_any(), obj);
-                    }
-                    WatchDelta::Delete(name) => {
-                        raw.templates.remove(&name);
-                    }
+                |raw, delta| {
+                    apply_definition_delta(
+                        &mut raw.templates,
+                        &mut raw.removed_templates,
+                        &mut raw.templates_synced,
+                        delta,
+                    );
                 },
             )),
             tokio::spawn(run_watch_loop(
@@ -382,6 +378,30 @@ impl PoolReflectorCache {
         snap.templates_synced && !snap.template_names.contains(template_name)
     }
 
+    /// O(1) 0-HTTP check whether this template, with `expected_uid` when given, is being deleted.
+    pub fn is_template_deleting(&self, template_name: &str, expected_uid: Option<&str>) -> bool {
+        has_uid(
+            &self.snapshot().deleting_templates,
+            template_name,
+            expected_uid,
+        )
+    }
+
+    /// O(1) 0-HTTP proof that this Watch saw exactly the pool `expected_uid` names and then saw
+    /// it removed. Plain absence is no proof: the Watch may lag a pool created moments ago.
+    pub fn saw_pool_removed(&self, pool_name: &str, expected_uid: Option<&str>) -> bool {
+        let snap = self.snapshot();
+        !snap.pool_names.contains(pool_name)
+            && removed_as(&snap.removed_pools, pool_name, expected_uid)
+    }
+
+    /// The template counterpart of [`Self::saw_pool_removed`].
+    pub fn saw_template_removed(&self, template_name: &str, expected_uid: Option<&str>) -> bool {
+        let snap = self.snapshot();
+        !snap.template_names.contains(template_name)
+            && removed_as(&snap.removed_templates, template_name, expected_uid)
+    }
+
     /// O(1) 0-HTTP static `NetworkPolicy` lookup by `isolation_profile_sha256`.
     pub fn get_static_netpol(&self, isolation_profile_sha256: &str) -> Option<CachedStaticNetPol> {
         self.snapshot()
@@ -408,4 +428,21 @@ impl PoolReflectorCache {
             last_sync_at_ms: self.counters.last_sync_at_ms.load(Ordering::Relaxed),
         }
     }
+}
+
+/// Whether `entries` holds `name`, with `expected_uid` when one is given.
+fn has_uid(entries: &BTreeMap<String, String>, name: &str, expected_uid: Option<&str>) -> bool {
+    entries
+        .get(name)
+        .is_some_and(|uid| expected_uid.is_none_or(|expected| uid.as_str() == expected))
+}
+
+/// Whether `entries` records the removal of the object `expected_uid` names. Without a UID it
+/// proves nothing: a same-name object the Watch has not yet delivered may have replaced it.
+fn removed_as(entries: &BTreeMap<String, String>, name: &str, expected_uid: Option<&str>) -> bool {
+    expected_uid.is_some_and(|expected| {
+        entries
+            .get(name)
+            .is_some_and(|uid| uid.as_str() == expected)
+    })
 }

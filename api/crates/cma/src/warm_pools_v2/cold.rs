@@ -15,7 +15,7 @@ use super::ports::{
     ColdTargetRequest, PoolControl, PoolPlanner, PoolStore, PoolTargetRecord, PoolWake,
     WarmPoolV2Error,
 };
-use super::wait_for;
+use super::ArmedWake;
 
 /// Re-read the durable status at this interval once the provider observes the pool.
 const ACTIVATION_RECHECK: Duration = Duration::from_millis(250);
@@ -77,6 +77,8 @@ impl ColdPools {
     ) -> Result<bool, WarmPoolV2Error> {
         let changed = self.control.changed();
         loop {
+            // Armed before the read, so a watch delta that lands after it still wakes the wait.
+            let provider = ArmedWake::arm(changed.as_deref());
             let observed = self
                 .control
                 .observe(pool_id)
@@ -101,7 +103,7 @@ impl ColdPools {
                 deadline
             };
             tokio::select! {
-                () = wait_for(changed.as_deref()) => {}
+                () = provider.wait() => {}
                 () = tokio::time::sleep_until(wake_at) => {}
             }
         }

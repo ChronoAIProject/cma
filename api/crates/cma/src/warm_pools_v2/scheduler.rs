@@ -15,7 +15,7 @@ use tokio::time::Instant;
 
 use super::ports::{now_ms, OwnedShards, PoolStore, ShardOwnership, WarmPoolV2Error};
 use super::reconciler::{PoolStep, PoolTargetReconciler};
-use super::wait_for;
+use super::ArmedWake;
 use crate::agent_manager::shard_router::DispatchRouting;
 
 /// Concurrent target reconciles one member runs in a pass.
@@ -97,6 +97,9 @@ impl ReconcileScheduler {
         mut stop: watch::Receiver<bool>,
     ) {
         while !*stop.borrow() {
+            // Armed before the pass, so a watch delta that lands while it runs still wakes
+            // the wait below instead of waiting for the safety sweep.
+            let provider = ArmedWake::arm(provider_changed.as_deref());
             let started_ms = now_ms();
             let next_due_ms = match self.pass(started_ms).await {
                 Ok(report) => {
@@ -123,7 +126,7 @@ impl ReconcileScheduler {
             tokio::select! {
                 changed = stop.changed() => if changed.is_err() { break },
                 () = pool_wake.notified() => {}
-                () = wait_for(provider_changed.as_deref()) => {}
+                () = provider.wait() => {}
                 () = tokio::time::sleep_until(deadline) => {}
             }
         }

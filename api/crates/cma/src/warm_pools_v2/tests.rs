@@ -10,6 +10,7 @@ mod reconciler_tests;
 mod release_controller_tests;
 mod scheduler_tests;
 mod startup_tests;
+mod wake_tests;
 
 use layer2_core::warm_pool::WarmPoolLane;
 

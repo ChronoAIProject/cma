@@ -20,7 +20,7 @@ use super::ports::{
     WarmPoolV2Error,
 };
 use super::release_source::{DesiredLaneRelease, ReleaseDesiredSource};
-use super::wait_for;
+use super::ArmedWake;
 
 /// Bounded fallback between event-driven passes.
 pub(crate) const LANE_SAFETY_TICK: Duration = Duration::from_secs(15);
@@ -354,6 +354,10 @@ impl LaneReleaseController {
         let source_changed = self.source.changed();
         let provider_changed = self.control.changed();
         while !*stop.borrow() {
+            // Armed before the pass, so a pointer or watch change that lands while it runs
+            // still wakes the wait below instead of waiting for the safety tick.
+            let source = ArmedWake::arm(Some(&*source_changed));
+            let provider = ArmedWake::arm(provider_changed.as_deref());
             for (lane, step) in self.pass(shards.as_ref(), now_ms()).await {
                 match step {
                     Ok(LaneStep::Current | LaneStep::Unconfigured) => {}
@@ -368,8 +372,8 @@ impl LaneReleaseController {
             tokio::select! {
                 changed = stop.changed() => if changed.is_err() { break },
                 () = lane_wake.notified() => {}
-                () = source_changed.notified() => {}
-                () = wait_for(provider_changed.as_deref()) => {}
+                () = source.wait() => {}
+                () = provider.wait() => {}
                 () = tokio::time::sleep(LANE_SAFETY_TICK) => {}
             }
         }

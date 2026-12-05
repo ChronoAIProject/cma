@@ -21,12 +21,30 @@ pub(crate) mod store_bridge;
 #[cfg(test)]
 mod tests;
 
+use std::pin::Pin;
+
+use tokio::sync::futures::Notified;
 use tokio::sync::Notify;
 
-/// Wait on an optional notifier; without one, never resolve.
-async fn wait_for(notify: Option<&Notify>) {
-    match notify {
-        Some(notify) => notify.notified().await,
-        None => std::future::pending().await,
+/// A change waiter registered before a controller pass. `notify_waiters` keeps no permit,
+/// so a waiter created after the pass would miss a change that landed while it ran.
+pub(crate) struct ArmedWake<'a>(Option<Pin<Box<Notified<'a>>>>);
+
+impl<'a> ArmedWake<'a> {
+    /// Register for the next change now; without a notifier the wait never resolves.
+    pub(crate) fn arm(notify: Option<&'a Notify>) -> Self {
+        Self(notify.map(|notify| {
+            let mut notified = Box::pin(notify.notified());
+            notified.as_mut().enable();
+            notified
+        }))
+    }
+
+    /// Resolve on the first change since [`Self::arm`], including one already signalled.
+    pub(crate) async fn wait(self) {
+        match self.0 {
+            Some(notified) => notified.await,
+            None => std::future::pending().await,
+        }
     }
 }

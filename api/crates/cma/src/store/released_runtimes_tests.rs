@@ -497,3 +497,51 @@ async fn take_over_dispatch(
     );
     store.get_sandbox(&sandbox.id).await.unwrap().unwrap()
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn a_refresh_signals_change_waiters_only_when_the_published_release_moves() {
+    use layer3_adapter::{PinnedReleasedRuntime, ReleasedRuntimeSource};
+    use std::time::Duration;
+
+    let (client, name, lanes) = lanes().await;
+    let database = client.database(&name);
+    let record = ReleasedLaneRecord::bootstrap(ReleasedLane::Agent, image('a'), "t0").unwrap();
+    lanes.bootstrap(record.clone()).await.unwrap();
+    let pin = PinnedReleasedRuntime::new(image('a'), None).snapshot();
+    let source = StoreReleasedRuntime::open(&database, "deployment-a", pin, true)
+        .await
+        .unwrap()
+        .unwrap();
+    let changed = source.changed();
+    // Registered before any refresh, as the lane controller arms before its pass.
+    let armed = changed.notified();
+    tokio::pin!(armed);
+    armed.as_mut().enable();
+
+    // The durable release did not move: nothing is signalled.
+    source.refresh().await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), armed.as_mut())
+            .await
+            .is_err()
+    );
+
+    // Another member promotes a new agent release; this member's next refresh signals it.
+    let enabled = record.enable_following().unwrap();
+    lanes.replace(&record, enabled.clone(), None).await.unwrap();
+    let prepared = ready(&enabled, 'b', "obs-b");
+    lanes
+        .replace(&enabled, prepared.clone(), None)
+        .await
+        .unwrap();
+    let (promoted, transition) = prepared
+        .promote(&evidence(&prepared, 'b', "obs-b"), "t")
+        .unwrap();
+    commit_promotion(&client, &lanes, &prepared, promoted, transition).await;
+    assert_eq!(source.refresh().await.unwrap().agent, image('b'));
+    assert!(tokio::time::timeout(Duration::from_millis(50), armed)
+        .await
+        .is_ok());
+    database.drop().await.unwrap();
+}
