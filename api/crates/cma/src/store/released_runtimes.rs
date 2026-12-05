@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::durability::majority_collection;
 
+mod bootstrap;
 mod legacy_dispatch;
 mod source;
 mod writers;
@@ -489,6 +490,8 @@ impl MongoReleasedRuntimes {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod test_support;
 #[cfg(test)]
 #[path = "released_runtimes_tests.rs"]
 mod tests;

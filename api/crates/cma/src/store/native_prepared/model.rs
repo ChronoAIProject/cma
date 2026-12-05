@@ -122,6 +122,7 @@ impl NativePreparedPlan {
         &self.warm
     }
 
+    #[cfg(test)]
     pub(crate) fn for_runtime(&self, image: &str) -> Result<Self, SandboxStoreError> {
         let mut plan = self.clone();
         if plan.warm.runtime_version != image {

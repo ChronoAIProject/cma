@@ -7,8 +7,7 @@ use crate::agent_lifecycle::{InlineAgentLifecycle, RetiredImageResolver};
 use crate::agent_manager::{shard_router::DispatchRouting, AgentManager};
 use crate::connections::{BrowserConnections, ConnectionPrerequisite};
 use crate::document_artifacts::ReclamationWorker;
-use crate::sandbox::{native_prepared::NativePreparedWorker, LiveSandboxPolicy};
-use crate::store::native_pool_admission::MongoNativePoolAdmission;
+use crate::sandbox::LiveSandboxPolicy;
 use crate::store::{creation_outcomes::CreationOutcomes, MongoAgentAccessToolSource};
 use crate::trigger::CmaServiceConnectionBroker;
 use layer1_public::{agent_page::AgentPageOrigin, rest::ProfileRoutePolicy};
@@ -66,8 +65,6 @@ pub(super) struct Adapters {
     pub(super) model_funding: Option<Arc<AgentTurnFunding>>,
     pub(super) runtime_capacity: Arc<RuntimeCapacityAuthority>,
     pub(super) owner_controls: ControlRoutes,
-    pub(super) preparation: NativePreparedWorker,
-    pub(super) pool_admission: Option<Arc<MongoNativePoolAdmission>>,
 }
 
 pub(super) async fn compose(
@@ -104,7 +101,7 @@ pub(super) async fn compose(
         standing.clone(),
     )
     .await?;
-    let verification = stores::verify_native_pool_schema(&stores, adapters.verification);
+    let verification = adapters.verification;
     let adapter = adapters.owned;
     let auth = credentials::authentication(config, &stores, &users, &activity, settings.clone())?
         .with_account_standing(standing.clone())
@@ -215,8 +212,6 @@ pub(super) async fn compose(
             model_funding: adapters.model_funding,
             runtime_capacity: adapters.runtime_capacity,
             owner_controls: adapters.owner_controls,
-            preparation: adapters.preparation,
-            pool_admission: adapters.pool_admission,
         },
         verification,
         adapter,

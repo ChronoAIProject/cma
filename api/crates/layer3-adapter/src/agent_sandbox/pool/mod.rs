@@ -1,20 +1,14 @@
 //! Native extension resources; pool members carry no tenant configuration.
-mod admission;
+mod association;
 mod claim_guard;
 #[cfg(test)]
 mod claim_guard_tests;
 mod claims;
 mod cleanup;
 pub(super) mod cleanup_inventory;
-mod cold_retirement;
 mod control;
 mod create_rollback;
 mod discovery;
-mod dispatch_audit;
-mod drain;
-mod drain_observation;
-#[cfg(test)]
-mod drain_observation_tests;
 mod home;
 mod home_origin;
 mod metric_controller;
@@ -36,26 +30,20 @@ mod pod_policy;
 mod quantity;
 mod reflector_cache;
 mod reflector_watch;
-mod startup_observation;
 mod static_netpol;
 pub use pod_policy::NativeFsGroupChangePolicy;
 mod reconciliation;
 mod recovery;
-mod retirement;
-mod retirement_inventory;
 mod runtime;
 mod sandbox_census;
-mod spare_inventory;
-mod target_fence;
+pub(crate) mod runtime_upgrade;
 mod v2_claim;
 mod v2_cleanup;
 mod v2_control;
 mod v2_mock;
-pub use target_fence::NativePoolTarget;
-pub(crate) mod runtime_upgrade;
 
 use kube::{
-    api::DynamicObject,
+    api::{DynamicObject, PostParams},
     core::{ApiResource, GroupVersionKind},
     Api, Client, ResourceExt,
 };
@@ -63,22 +51,8 @@ use kube::{
 use super::{api_error, rejected, unavailable, AgentSandboxConfig, OWNER_LABEL};
 use crate::{HomeVolumePolicy, Result};
 
-pub use admission::{NativePoolAdmissionFence, NativePoolAllocation};
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
-mod cold_audit;
-mod cold_audit_inventory;
-mod cold_mutation;
-pub use cold_audit::{ColdPoolAuditEvidence, ColdPoolAuditProof};
-pub use cold_mutation::{ColdPoolMutation, ColdPoolOperation, ColdPoolResponse};
-pub use cold_retirement::ColdPoolHold;
-pub use control::{
-    ColdPoolMutationGuard, NativePoolControl, NativePoolDrain, NativePoolDrainStatus,
-    NativePoolRetirement,
-};
-pub use dispatch_audit::{
-    verify_native_pool_dispatch_result, NativePoolAuditMode, NativePoolAuditRequest,
-    NativePoolDispatchMarker, DISPATCH_MARKER_ANNOTATION,
-};
+pub use control::NativePoolControl;
 pub use home_origin::{v2_claim_name, NativePoolHomeOrigin};
 pub use management::NativePoolConfiguration;
 pub use model::{
@@ -112,7 +86,6 @@ const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 
 #[derive(Clone)]
 pub struct AgentSandboxPools {
-    admission: Option<std::sync::Arc<dyn NativePoolAdmissionFence>>,
     create_scope: Option<crate::HomeVolumeScope>,
     reflector: Option<std::sync::Arc<PoolReflectorCache>>,
     static_network_policy_mode: bool,
@@ -142,7 +115,6 @@ impl AgentSandboxPools {
             )
         };
         Self {
-            admission: None,
             create_scope: None,
             reflector: None,
             static_network_policy_mode: false,
@@ -232,14 +204,8 @@ impl AgentSandboxPools {
         if replicas != 0 {
             self.verify_seed(&spec.home).await?;
         }
-        let permit = self
-            .reserve_target(&model::digest(&self.config, spec)?)
-            .await?;
-        let mut outcome = self.dispatch_outcome(permit.as_deref());
-        let result = self
-            .configure_target(spec, replicas, &desired_template, &mut outcome)
-            .await;
-        self.settle_target(permit, &outcome, result).await
+        self.configure_target(spec, replicas, &desired_template)
+            .await
     }
 
     async fn configure_target(
@@ -247,9 +213,8 @@ impl AgentSandboxPools {
         spec: &NativePoolSpec,
         replicas: u32,
         desired_template: &DynamicObject,
-        outcome: &mut admission::DispatchOutcome,
     ) -> Result<NativePoolStatus> {
-        let template = ensure_observed(&self.templates, desired_template, outcome).await?;
+        let template = ensure_observed(&self.templates, desired_template).await?;
         let desired = model::pool(&self.config, spec, &template, replicas)?;
         let pool = match self
             .pools
@@ -257,8 +222,8 @@ impl AgentSandboxPools {
             .await
             .map_err(api_error)?
         {
-            None => create_observed(&self.pools, &desired, outcome).await?,
-            Some(actual) => self.apply_target(actual, &desired, outcome).await?,
+            None => create_observed(&self.pools, &desired).await?,
+            Some(actual) => self.apply_target(actual, &desired).await?,
         };
         model::verify(&pool, &desired)?;
         management::status(
@@ -310,7 +275,7 @@ impl AgentSandboxPools {
 
     async fn verify_binding(&self, binding: &NativePoolBinding) -> Result<()> {
         let (_, pool) = self.bound_resources(binding).await?;
-        retirement::admitting(&pool)?;
+        binding_resources::admitting(&pool)?;
         self.verify_seed(&binding.spec.home).await
     }
 }
@@ -346,24 +311,21 @@ fn cluster_resource(
 async fn ensure_observed(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
-    outcome: &mut admission::DispatchOutcome,
 ) -> Result<DynamicObject> {
     match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
         Some(actual) => {
             model::verify(&actual, desired)?;
             Ok(actual)
         }
-        None => create_observed(api, desired, outcome).await,
+        None => create_observed(api, desired).await,
     }
 }
 
 async fn create_observed(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
-    outcome: &mut admission::DispatchOutcome,
 ) -> Result<DynamicObject> {
-    let response = outcome.create(api, desired).await?;
-    let actual = match response {
+    let actual = match api.create(&PostParams::default(), desired).await {
         Ok(actual) => actual,
         Err(error) => {
             // An exact readback reconciles the resource. A transport error can
@@ -435,15 +397,6 @@ mod policy_read_tests;
 mod read_fixture;
 #[cfg(test)]
 mod selection_read_tests;
-
-#[cfg(test)]
-mod drain_tests;
-
-#[cfg(test)]
-mod drain_fenced_tests;
-
-#[cfg(test)]
-mod drain_stock_controller_tests;
 
 #[cfg(test)]
 mod inventory_resilience_tests;

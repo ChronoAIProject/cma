@@ -1,5 +1,4 @@
 use crate::config::Config;
-use crate::store::native_pool_admission::MongoNativePoolAdmission;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
@@ -58,9 +57,8 @@ pub(super) struct ProductionAdapters {
     pub model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
     pub runtime_capacity: Arc<layer3_adapter::agent_sandbox::RuntimeCapacityAuthority>,
     pub owned: Arc<dyn layer3_adapter::SandboxAdapter>,
+    pub prepared: Arc<dyn layer3_adapter::SandboxAdapter>,
     pub owner_controls: layer3_adapter::owner_control::ControlRoutes,
-    pub preparation: crate::sandbox::native_prepared::NativePreparedWorker,
-    pub pool_admission: Option<Arc<MongoNativePoolAdmission>>,
     pub agent_sandbox_pools: Option<(
         Arc<layer3_adapter::agent_sandbox::AgentSandboxPools>,
         layer3_adapter::agent_sandbox::PoolReflectorHandle,
@@ -165,7 +163,6 @@ pub(super) async fn production_adapter(
     let runtime_capacity =
         layer3_adapter::agent_sandbox::RuntimeCapacityAuthority::new(config.runtime.capacity)?;
     let mut native_homes = None;
-    let mut pool_admission = None;
     let mut agent_sandbox_pools = None;
     let separate_native = config.runtime.agent_sandbox_connection.is_some()
         || config
@@ -187,19 +184,6 @@ pub(super) async fn production_adapter(
         let verified = Arc::new(OnceLock::new());
         let serving_client = verified_kubernetes_client(&connection.client, verified.clone());
         let mut verify_home: Option<ProviderVerification> = None;
-        let admission = Arc::new(
-            MongoNativePoolAdmission::for_sandbox_store(
-                &store,
-                &connection.authority,
-                &settings.namespace,
-                &settings.deployment,
-            )
-            .map_err(|e| e.to_string())?
-            .with_audit_recording(
-                config.runtime.native_pool_audit_principal.clone(),
-                config.runtime.native_pool_dispatch_marker,
-            ),
-        );
         if separate_native {
             if let Some(policy) = &config.runtime.agent_sandbox_home_policy {
                 let homes: Arc<dyn layer3_adapter::HomeVolumeStore> = if policy.is_native_vct() {
@@ -252,12 +236,10 @@ pub(super) async fn production_adapter(
         }
         // The Watch shares the serving client, so it stays refused until the
         // provider verification below sets `verified`.
-        let reflector = super::warm_pool_v2::enabled().then(|| {
-            layer3_adapter::agent_sandbox::PoolReflectorCache::spawn(
-                serving_client.clone(),
-                settings.clone(),
-            )
-        });
+        let reflector = layer3_adapter::agent_sandbox::PoolReflectorCache::spawn(
+            serving_client.clone(),
+            settings.clone(),
+        );
         let inventory = layer3_adapter::agent_sandbox::AgentSandboxClient::new_with_authority(
             connection.client,
             settings.clone(),
@@ -284,16 +266,8 @@ pub(super) async fn production_adapter(
         )
         .map_err(|e| e.to_string())?
         .with_staging_startup_failure(config.staging_startup_failure.clone())
-        .with_native_pool_admission(admission.clone());
-        let client = match reflector {
-            Some(handle) => {
-                let client = client.with_warm_pool_v2_reflector(Arc::new(handle.cache()));
-                agent_sandbox_pools = Some((Arc::new(client.warm_pools().clone()), handle));
-                client
-            }
-            None => client,
-        };
-        pool_admission = Some(admission);
+        .with_warm_pool_v2_reflector(Arc::new(reflector.cache()));
+        agent_sandbox_pools = Some((Arc::new(client.warm_pools().clone()), reflector));
         let transport = ProviderHostedControlTransport::for_agent_sandbox_with_transport(
             client.clone(),
             config.runtime.agent_sandbox_runtime_transport,
@@ -377,7 +351,7 @@ pub(super) async fn production_adapter(
         home_store = Some(routes);
     }
     let deployment = HostedDeployment {
-        image: crate::warm_pools::deployment_image(config.runtime.sandbox_image.clone()),
+        image: layer3_adapter::released_image(config.runtime.sandbox_image.clone()),
         upstream_base_url: config.runtime.upstream_base_url.clone(),
         upstream_wire_api: config.runtime.upstream_wire_api.clone(),
         platform_base_url: config.runtime.platform_base_url.clone(),
@@ -391,22 +365,21 @@ pub(super) async fn production_adapter(
         deployment,
         ..CodexSandboxSpec::default()
     };
-    // Only the bounded native preparation worker receives this adapter. It
-    // has no owner tool sources; that worker receives no credential controller.
-    let mut preparation = CodexAdapter::new(backend.clone(), spec.clone());
+    // Preparation has storage and transport, with no owner tool providers.
+    let mut prepared = CodexAdapter::new(backend.clone(), spec.clone());
     let mut adapter = CodexAdapter::new(backend, spec)
         .with_provider_tools(provider_tools)
         .with_access_tools(access_tools);
     if let Some(image) = &config.runtime.machine_sandbox_image {
-        preparation = preparation
-            .with_native_runtime_image(crate::warm_pools::deployment_image(image.clone()))
-            .map_err(|error| format!("prepared machine runtime image is not usable: {error}"))?;
+        prepared = prepared
+            .with_native_runtime_image(layer3_adapter::released_image(image.clone()))
+            .map_err(|error| format!("prepared Machine runtime image is not usable: {error}"))?;
         adapter = adapter
-            .with_native_runtime_image(crate::warm_pools::deployment_image(image.clone()))
+            .with_native_runtime_image(layer3_adapter::released_image(image.clone()))
             .map_err(|error| format!("machine runtime image is not usable: {error}"))?;
     }
     if let Some(homes) = home_store {
-        preparation = preparation.with_home_volumes(homes.clone());
+        prepared = prepared.with_home_volumes(homes.clone());
         adapter = adapter.with_home_volumes(homes);
     }
     Ok(ProductionAdapters {
@@ -415,14 +388,9 @@ pub(super) async fn production_adapter(
         model_funding: None,
         runtime_capacity,
         owner_controls,
-        pool_admission,
         agent_sandbox_pools,
         owned: Arc::new(adapter),
-        preparation: crate::sandbox::native_prepared::NativePreparedWorker::new(
-            store,
-            Arc::new(preparation),
-            config,
-        )?,
+        prepared: Arc::new(prepared),
     })
 }
 

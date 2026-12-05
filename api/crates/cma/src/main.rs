@@ -39,7 +39,6 @@ mod home_backup_expiry;
 mod http_serving;
 mod image_manager_retirement;
 mod media_continuations;
-mod native_dispatch_evidence;
 mod outbox;
 #[cfg(test)]
 use cma_am_auth::permissions;
@@ -67,7 +66,6 @@ mod store;
 mod telemetry;
 mod trigger;
 mod usage_billing;
-mod warm_pools;
 mod warm_pools_v2;
 mod worker_supervision;
 
@@ -116,22 +114,6 @@ fn main() {
 #[tokio::main]
 async fn run() {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
-    if store::native_cold_pool_retirements::rollback::command(&arguments).await {
-        return;
-    }
-    if arguments
-        .first()
-        .is_some_and(|command| command == native_dispatch_evidence::COMMAND)
-    {
-        match native_dispatch_evidence::command(&arguments) {
-            Ok(count) => println!("native dispatch evidence verified requests={count}"),
-            Err(reason) => {
-                eprintln!("{reason}");
-                std::process::exit(2);
-            }
-        }
-        return;
-    }
     if arguments == ["--print-build-info"] {
         if let Err(error) = health::print_build_info() {
             eprintln!("{error}");

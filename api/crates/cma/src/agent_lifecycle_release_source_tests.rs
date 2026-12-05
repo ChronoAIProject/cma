@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn desktop_creation_persists_the_runtime_it_admitted() {
-    use crate::warm_pools::tests::runtime_pointer::released_source::{Call, ControlledSource};
+    use crate::store::released_runtimes::test_support::{Call, ControlledSource};
     use layer3_adapter::ReleasedRuntime;
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();

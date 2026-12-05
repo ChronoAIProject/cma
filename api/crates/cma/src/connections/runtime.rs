@@ -4,7 +4,7 @@ use layer2_core::{
     profiles::ModelAccess,
     sandbox::{
         store::{AgentStore, SandboxStore},
-        SandboxStatus, WarmSandboxState,
+        SandboxStatus,
     },
     AgentId, SandboxId,
 };
@@ -105,34 +105,8 @@ impl HostedSubscriptionSource for RuntimeSubscriptions {
                 plan_type: tokens.plan_type,
             });
         }
-        let warm = self
-            .store
-            .warm_sandbox(&id)
-            .await
-            .map_err(|_| unavailable())?
-            .ok_or_else(refused)?;
-        if force_refresh
-            || previous_account.is_some()
-            || warm.plan.profile.content.model_access != ModelAccess::OwnCredentials
-            || !matches!(
-                warm.state,
-                WarmSandboxState::Preparing
-                    | WarmSandboxState::Bootstrapping
-                    | WarmSandboxState::Ready
-            )
-            || warm
-                .runtime
-                .as_ref()
-                .is_none_or(|binding| binding.runtime_id != runtime.as_str())
-            || !warm
-                .workspaces
-                .iter()
-                .flat_map(|workspace| &workspace.agents)
-                .any(|candidate| candidate.id.as_str() == agent.as_str())
-        {
-            return Err(refused());
-        }
-        Ok(HostedSubscriptionCredential::Warm)
+        // Only a live Sandbox holds a subscription; retired warm reservations never do.
+        Err(refused())
     }
 }
 

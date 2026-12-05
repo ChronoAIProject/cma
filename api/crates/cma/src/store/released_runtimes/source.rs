@@ -95,8 +95,10 @@ impl StoreReleasedRuntime {
         database: &Database,
         deployment: &str,
     ) -> Result<(), StoreError> {
-        let targets: Collection<mongodb::bson::Document> =
-            majority_collection(database, super::super::native_warm_pools::COLLECTION);
+        let targets: Collection<mongodb::bson::Document> = majority_collection(
+            database,
+            super::super::legacy_schema::NATIVE_WARM_POOL_TARGETS,
+        );
         let footprint = targets
             .find_one(doc! {"plan.deployment": deployment, "durable_release_authority": true})
             .projection(doc! {"_id": 1})

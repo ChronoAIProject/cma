@@ -32,8 +32,6 @@ async fn native_prepared_refill_wakes_only_after_consumption_commit() {
     assert!(!premature, "uncommitted consumption must not refill");
     assert!(before_commit.is_none());
     assert_eq!(created(result).id, ready.payload.id);
-    // Legacy cleanup may consume its own permit without stealing native refill.
-    assert!(store.warmup_changed.notified().now_or_never().is_some());
     assert!(consumed.notified().now_or_never().is_some());
     assert!(consumed.notified().now_or_never().is_none());
     assert!(matches!(

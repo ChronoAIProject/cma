@@ -66,8 +66,6 @@ mod reviewer_boundary_diagnostics;
 mod runtime_attachment_tests;
 pub(crate) use runtime_attachment_tests::fenced_rollback::exercise_scoped_sandbox_discovery_after_lost_wake;
 mod startup_hold_tests;
-mod warmup_tests;
-mod warmup_transfer_tests;
 mod work_authority_tests;
 mod workspace_adoption_tests;
 mod workspace_paused_removal_tests;

@@ -10,6 +10,7 @@ use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 
 mod admission;
+mod admission_health;
 mod adoption;
 mod agent_open_ready;
 pub(in crate::store) use agent_open_ready::open_ready_proof_revision;
@@ -36,6 +37,12 @@ use model::Record;
 pub(super) use tools::prepared_conversation;
 pub(super) use tools::prepared_conversation_transaction;
 pub(crate) use work::NativePreparedClaim;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ReadyProofRequest {
+    pub(crate) id: SandboxId,
+    pub(crate) revision: u64,
+}
 pub(crate) use workspace_proof::NativePreparedWorkspaceProof;
 
 pub(super) const COLLECTION: &str = "native_prepared_sandboxes";
@@ -45,11 +52,6 @@ pub(super) const RETIREMENT_SETTLED_FIELD: &str = "retirement_settled";
 /// before being persisted or backfilled. Bump this version whenever stricter
 /// settlement validation would invalidate previously marked rows.
 pub(super) const RETIREMENT_SETTLED_VERSION: i32 = 1;
-
-pub(super) struct PreparedRetirementRow {
-    pub(super) unowned: Option<WarmSandbox>,
-    pub(super) backfill_cas: Option<Document>,
-}
 
 pub(super) fn non_int_marker_filter() -> Document {
     doc! {
@@ -185,96 +187,6 @@ fn read_with_workspace_proof(
     validate_settlement_marker(document, record.payload.state)?;
     let proof = workspace_proof::read(document, &record.payload)?;
     Ok((record, proof))
-}
-
-fn exact_bson_type(value: &Bson) -> Option<&'static str> {
-    match value {
-        Bson::String(_) => Some("string"),
-        Bson::Int32(_) => Some("int"),
-        Bson::Int64(_) => Some("long"),
-        Bson::Boolean(_) => Some("bool"),
-        Bson::Document(_) => Some("object"),
-        _ => None,
-    }
-}
-
-/// Build a compare-and-set filter pinned to `_id` that verifies the exact BSON
-/// value and BSON type (rejecting array wrapping, numeric widening, or missing
-/// vs null drift) of every validated field before stamping `retirement_settled`.
-pub(super) fn exact_settlement_cas(
-    core: Document,
-    document: &Document,
-    optional_fields: &[&str],
-) -> Result<Document, SandboxStoreError> {
-    let id = core
-        .get("_id")
-        .cloned()
-        .ok_or_else(|| model::corrupt("missing _id for settlement CAS"))?;
-    let mut exprs = Vec::new();
-    for (field, value) in &core {
-        let bson_type = exact_bson_type(value)
-            .ok_or_else(|| model::corrupt("unsupported BSON type in settlement CAS"))?;
-        let path = format!("${field}");
-        exprs.push(doc! { "$eq": [&path, { "$literal": value.clone() }] });
-        exprs.push(doc! { "$eq": [{ "$type": path }, bson_type] });
-    }
-    for &field in optional_fields {
-        if core.contains_key(field) {
-            continue;
-        }
-        let path = format!("${field}");
-        match document.get(field) {
-            Some(value) => {
-                let bson_type = exact_bson_type(value)
-                    .ok_or_else(|| model::corrupt("unsupported optional BSON type in CAS"))?;
-                exprs.push(doc! { "$eq": [&path, { "$literal": value.clone() }] });
-                exprs.push(doc! { "$eq": [{ "$type": path }, bson_type] });
-            }
-            None => {
-                exprs.push(doc! { "$eq": [{ "$type": path }, "missing"] });
-            }
-        }
-    }
-    let marker_path = format!("${RETIREMENT_SETTLED_FIELD}");
-    exprs.push(doc! { "$eq": [{ "$type": marker_path }, "missing"] });
-    Ok(doc! {
-        "_id": id,
-        RETIREMENT_SETTLED_FIELD: { "$exists": false },
-        "$expr": { "$and": exprs },
-    })
-}
-
-/// Validate a prepared reservation for retirement and, when an unmarked legacy
-/// terminal row passes full validation, return the exact compare-and-set filter
-/// matching every validated field (identity, revision, channel, workspace proof,
-/// and settlement payload).
-pub(super) fn inspect_for_retirement(
-    document: &Document,
-) -> Result<PreparedRetirementRow, SandboxStoreError> {
-    let record = read(document)?;
-    let backfill_cas = (is_terminal(record.payload.state)
-        && document.get(RETIREMENT_SETTLED_FIELD)
-            != Some(&Bson::Int32(RETIREMENT_SETTLED_VERSION)))
-    .then(|| {
-        exact_settlement_cas(
-            core_document(&record)?,
-            document,
-            &["machine", workspace_proof::FIELD],
-        )
-    })
-    .transpose()?;
-    Ok(PreparedRetirementRow {
-        unowned: record.ownership.is_none().then_some(record.payload),
-        backfill_cas,
-    })
-}
-
-/// Consumed reservations retain historical payloads; ownership now lives in the
-/// Sandbox aggregate. Retirement only considers still-unowned preparation work.
-pub(super) fn unowned_for_retirement(
-    document: &Document,
-) -> Result<Option<WarmSandbox>, SandboxStoreError> {
-    Ok(inspect_for_retirement(document)?.unowned)
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {

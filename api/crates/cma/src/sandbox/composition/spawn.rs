@@ -38,10 +38,6 @@ impl SandboxLifecycleComposition {
             self.turn_timeouts
                 .spawn(shutdown.subscribe(), workers.get("agent_turn_timeout")),
         );
-        shutdown.push(
-            "legacy_warmup_cleanup",
-            self.warmup.spawn(shutdown.subscribe()),
-        );
         let signal = shutdown.subscribe();
         shutdown.push(
             "sandbox_reconciliation",

@@ -1,4 +1,4 @@
-use super::super::spare_inventory::POOL_LABEL;
+use super::super::association::POOL_LABEL;
 use super::*;
 
 const PODS: &str = "/api/v1/namespaces/cma-test/pods";

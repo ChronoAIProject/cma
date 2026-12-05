@@ -9,12 +9,10 @@ use crate::HomeVolumeAttachment;
 
 use super::{
     api_error,
+    association::{associated, owners, warm_pool_label_matches, CLAIM_UID_LABEL},
     cleanup::CleanupObservation,
-    model, rejected,
-    retirement_inventory::{associated, owners},
-    spare_inventory::{warm_pool_label_matches, CLAIM_UID_LABEL},
-    unavailable, AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolCleanup,
-    NativePoolMember, Result, API_VERSION, OWNER_LABEL,
+    model, rejected, unavailable, AgentSandboxPools, NativePoolBinding, NativePoolClaim,
+    NativePoolCleanup, NativePoolMember, Result, API_VERSION, OWNER_LABEL,
 };
 
 use super::super::{model::dns_label, pods};

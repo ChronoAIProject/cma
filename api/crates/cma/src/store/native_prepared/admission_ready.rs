@@ -48,6 +48,7 @@ pub(super) async fn ready_candidate(
         .map_err(AdmissionError::Driver)?;
     let mut reason = "miss_no_ready_capacity";
     let mut busy = false;
+    let mut stale = None;
     for candidate in candidates {
         let record = read(&candidate).map_err(domain)?;
         if record.plan != *desired {
@@ -58,7 +59,8 @@ pub(super) async fn ready_candidate(
             .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
         let created = layer2_core::seconds_from_rfc3339(&record.payload.created_at)
             .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
-        if updated > now || now.saturating_sub(updated) > 45 {
+        let proof_expired = now.saturating_sub(updated) > 45;
+        if updated > now || (proof_expired && store.prepared_health.get().is_none()) {
             reason = "miss_stale_ready_proof";
             continue;
         }
@@ -85,6 +87,13 @@ pub(super) async fn ready_candidate(
             reason = "miss_prepared_receiver_fence_unavailable";
             continue;
         };
+        if proof_expired {
+            stale.get_or_insert_with(|| super::super::ReadyProofRequest {
+                id: record.payload.id.clone(),
+                revision: record.payload.revision,
+            });
+            continue;
+        }
         return Ok(Candidate::Ready(Box::new(ReadyCandidate {
             record,
             row: candidate,
@@ -94,6 +103,8 @@ pub(super) async fn ready_candidate(
     }
     Ok(Candidate::Unavailable(if busy {
         ClaimOutcome::Busy
+    } else if let Some(expected) = stale {
+        ClaimOutcome::NeedsHealth(expected)
     } else {
         ClaimOutcome::Miss(reason)
     }))

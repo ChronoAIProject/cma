@@ -271,6 +271,7 @@ pub(in crate::store) enum ClaimOutcome {
     Claimed { warm_receiver_fence: u64 },
     Miss(&'static str),
     Busy,
+    NeedsHealth(super::ReadyProofRequest),
 }
 
 pub(in crate::store) async fn claim_ready(

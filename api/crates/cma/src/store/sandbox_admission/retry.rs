@@ -59,6 +59,7 @@ impl MongoSandboxStore {
         let mut last_transient = None;
         let mut failures = 0;
         let mut prepared_lease_waits = 0_u32;
+        let mut requested_health = false;
         let mut delay = Duration::ZERO;
         loop {
             if failures >= TRANSACTION_ATTEMPTS {
@@ -97,8 +98,12 @@ impl MongoSandboxStore {
             .await
             {
                 Ok(receipt) => receipt,
-                Err(AdmissionError::PreparedLeaseBusy) => {
+                Err(AdmissionError::PreparedLeaseBusy(expected)) => {
                     let _ = session.abort_guarded().await;
+                    if let Some(expected) = expected.filter(|_| !requested_health) {
+                        self.request_prepared_ready_health(expected);
+                        requested_health = true;
+                    }
                     prepared_lease_waits += 1;
                     delay = PREPARED_POLL.min(PREPARED_WAIT.saturating_sub(started.elapsed()));
                     continue;
@@ -216,11 +221,9 @@ impl MongoSandboxStore {
         tracing::info!(outcome, class, origin, sandbox_id = %sandbox.id, prepared_lease_waits,
             admission_elapsed_ms = elapsed.as_millis(), "native prepared admission completed");
         if outcome == "hit" {
-            // The native worker has its own permit: legacy cleanup must not
-            // consume the refill hint. No authority or target is carried here.
+            // No authority or target is carried by this refill hint.
             self.native_prepared_changed.notify_one();
         }
-        self.warmup_changed.notify_one();
     }
 }
 

@@ -1,10 +1,7 @@
-//! Shared deployment runtime authority for pool admission and owner updates.
+//! Shared deployment runtime authority for released runtimes and owner updates.
 use std::sync::Arc;
 
-use crate::store::native_pool_admission::MongoNativePoolAdmission;
-use crate::{
-    agent_lifecycle::guidance, config::Config, store::MongoStores, warm_pools::NativeWarmPools,
-};
+use crate::{agent_lifecycle::guidance, config::Config, store::MongoStores};
 
 pub(super) fn configure_inline_lifecycle(
     config: &Config,
@@ -37,7 +34,6 @@ pub(super) fn worker_observations(
 
 pub(crate) struct RuntimeServices {
     pub migrations: Arc<layer2_core::sandbox::SandboxCustomRuntimeMigrationService>,
-    pub warm_pools: Arc<NativeWarmPools>,
     pub pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
     pub updates: Arc<layer2_core::sandbox::SandboxRuntimeUpdateService>,
     pub recovery: Arc<layer2_core::sandbox::RetainedRecoveryService>,
@@ -62,59 +58,15 @@ impl RuntimeServices {
         config: &Config,
         stores: &MongoStores,
         adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
-        admission: Option<Arc<MongoNativePoolAdmission>>,
     ) -> Result<Self, String> {
+        warn_retired_settings(config);
         let inspector = Arc::new(
             crate::sandbox::retained_recovery::RetainedRuntimeInspector::new(
                 adapter.clone(),
                 config.deployment_id.clone(),
             ),
         );
-        let pointer_backed = stores.runtime_pointer.is_some();
-        let cold_pool_scope = admission
-            .as_deref()
-            .filter(|_| pointer_backed)
-            .map(MongoNativePoolAdmission::cold_pool_scope);
-        let targets = stores.native_warm_pools.clone().with_admission(admission);
-        let warm_pools = NativeWarmPools::new(
-            targets.clone(),
-            adapter.clone(),
-            config.runtime.sandbox_image.clone(),
-            config.runtime.agent_sandbox_home_policy.clone(),
-            config.agent_manager_sandbox_capacity,
-            config.runtime.native_warm_pool_target,
-            config
-                .runtime
-                .machine_sandbox_image
-                .clone()
-                .map(|image| (image, config.runtime.native_machine_warm_pool_target)),
-        )
-        .with_fixed_pool_prewarm(
-            config.runtime.pool_rollout.fixed_prewarm.clone(),
-            config.runtime.pool_rollout.fixed_prewarm_generation,
-        )
-        .with_unbound_retirement_fencing(config.runtime.pool_rollout.pool_create_cutover_epoch)
-        .with_runtime_versions()
-        .with_target_fencing(config.agent_manager_replicas.is_some())
-        .with_default_pool_holds(stores.sandbox_model.default_pool_holds.clone())
-        .with_empty_pool_startup(config.features.am_empty_warm_pool_startup)
-        .with_released_runtime(stores.released_runtime.clone());
-        let warm_pools = if pointer_backed || config.features.fixed_pin_cold_pool_discovery {
-            warm_pools.with_cold_pool_discovery(
-                targets.cold_pool_retirements(),
-                config.runtime.runtime_canary_releases.clone(),
-                cold_pool_scope,
-                (!pointer_backed).then(|| stores.released_runtime.snapshot()),
-            )
-        } else {
-            warm_pools
-        };
-        let pointer = crate::runtime_pointer::RuntimePointerController::compose(
-            config,
-            stores,
-            warm_pools.clone(),
-            targets,
-        )?;
+        let pointer = crate::runtime_pointer::RuntimePointerController::compose(config, stores)?;
         let mut migrations = layer2_core::sandbox::SandboxCustomRuntimeMigrationService::new(
             stores.sandbox_model.clone(),
             stores.sandbox_model.clone(),
@@ -137,7 +89,6 @@ impl RuntimeServices {
                 stores.sandbox_model.clone(),
                 inspector,
             )),
-            warm_pools,
             pointer,
             updates: Arc::new(
                 layer2_core::sandbox::SandboxRuntimeUpdateService::with_released(
@@ -155,6 +106,50 @@ impl RuntimeServices {
                 )),
             ),
         })
+    }
+}
+
+/// Warm Pool v2 retired these settings. A deployed value stays valid so a
+/// rolling update keeps starting, but it no longer has any effect.
+fn warn_retired_settings(config: &Config) {
+    let rollout = &config.runtime.pool_rollout;
+    for (setting, configured) in [
+        (
+            "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED",
+            config.features.am_empty_warm_pool_startup,
+        ),
+        (
+            "CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED",
+            config.features.fixed_pin_cold_pool_discovery,
+        ),
+        (
+            "CHRONO_NATIVE_STANDARD_POOL_PREWARM_IMAGE",
+            rollout.fixed_prewarm[0].is_some(),
+        ),
+        (
+            "CHRONO_NATIVE_MACHINE_POOL_PREWARM_IMAGE",
+            rollout.fixed_prewarm[1].is_some(),
+        ),
+        (
+            "CHRONO_NATIVE_POOL_PREWARM_GENERATION",
+            rollout.fixed_prewarm_generation.is_some(),
+        ),
+        (
+            "CHRONO_NATIVE_POOL_CREATE_CUTOVER_EPOCH",
+            rollout.pool_create_cutover_epoch.is_some(),
+        ),
+        (
+            "CHRONO_NATIVE_POOL_DISPATCH_AUDIT_PRINCIPAL",
+            config.runtime.native_pool_audit_principal.is_some(),
+        ),
+        (
+            "CHRONO_NATIVE_POOL_DISPATCH_MARKER_ENABLED",
+            config.runtime.native_pool_dispatch_marker,
+        ),
+    ] {
+        if configured {
+            tracing::warn!(setting, "retired warm pool setting has no effect");
+        }
     }
 }
 

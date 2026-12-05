@@ -22,28 +22,29 @@ use mongodb::bson::{doc, Document};
 use mongodb::options::{CollectionOptions, ReadConcern, WriteConcern};
 use mongodb::{Client, Collection};
 
-use crate::sandbox::native_prepared::NativePreparedWorker;
-use crate::store::{MongoSandboxStore, NativePreparedClaim, NativePreparedPlan};
+use crate::sandbox::native_prepared::worker_v2::PreparedReservationRunner;
+use crate::store::native_prepared::{NativePreparedClaim, NativePreparedPlan, ReadyProofRequest};
+use crate::store::MongoSandboxStore;
 
 use super::k8s_api::{K8sEndpoint, NativePoolApi};
 use super::runtime_process::RealRuntimeProcess;
 use super::transport::{ObservingAdapter, SupervisorProxy};
 
 const NATIVE_PREPARED_COLLECTION: &str = "native_prepared_sandboxes";
-const CLUSTER_API_AUTHORITY: &str = "fixture";
+pub(super) const CLUSTER_API_AUTHORITY: &str = "fixture";
 
 pub(super) struct AmInstance {
     pub store: Arc<MongoSandboxStore>,
     pub proxy: Arc<SupervisorProxy>,
     pub provider_transport: Arc<ProviderHostedControlTransport>,
     pub adapter: Arc<ObservingAdapter>,
-    pub worker: NativePreparedWorker,
+    pub worker: PreparedReservationRunner,
     _k8s_endpoint: K8sEndpoint,
 }
 
 pub(super) struct ColdAmEnv {
     client_a: Client,
-    db_name: String,
+    pub(super) db_name: String,
     pub collection: Collection<Document>,
     pub api: NativePoolApi,
     pub deployment: HostedDeployment,
@@ -130,7 +131,9 @@ impl ColdAmEnv {
                 .await
                 .unwrap()
                 .expect("expected claimable native preparation step");
-            Box::pin(self.am_a.worker.run_claim(claim)).await.unwrap();
+            Box::pin(self.am_a.worker.run_claim(&self.am_a.store, claim))
+                .await
+                .unwrap();
             let doc = self.only_doc().await;
             let state = doc.get_str("state").unwrap();
             assert_ne!(
@@ -206,10 +209,19 @@ impl ColdAmEnv {
         );
     }
 
-    pub(super) async fn claim_ready(am: &AmInstance) -> NativePreparedClaim {
+    pub(super) async fn claim_ready(
+        &self,
+        am: &AmInstance,
+        sandbox_id: &str,
+    ) -> NativePreparedClaim {
+        let row = self.majority_doc(sandbox_id).await;
+        let expected = ReadyProofRequest {
+            id: layer2_core::SandboxId(sandbox_id.to_owned()),
+            revision: u64::try_from(row.get_i64("revision").unwrap()).unwrap(),
+        };
         let claim = am
             .store
-            .claim_native_prepared_work_for(&now_rfc3339(), &after(60), [true, false])
+            .claim_prepared_ready_health(&now_rfc3339(), &after(60), &expected)
             .await
             .unwrap()
             .expect("expected due Ready reservation claim");
@@ -274,7 +286,7 @@ async fn build_am(
         .with_home_volumes(homes),
     );
     let adapter = Arc::new(ObservingAdapter::new(codex));
-    let worker = NativePreparedWorker::for_test(Arc::clone(&store), adapter.clone(), "test");
+    let worker = PreparedReservationRunner::new(adapter.clone(), "test");
     AmInstance {
         store,
         proxy,
@@ -285,7 +297,7 @@ async fn build_am(
     }
 }
 
-fn k8s_config() -> AgentSandboxConfig {
+pub(super) fn k8s_config() -> AgentSandboxConfig {
     AgentSandboxConfig {
         namespace: "cma-test".into(),
         deployment: "test".into(),
@@ -301,7 +313,7 @@ fn k8s_config() -> AgentSandboxConfig {
     }
 }
 
-fn home_policy() -> HomeVolumePolicy {
+pub(super) fn home_policy() -> HomeVolumePolicy {
     HomeVolumePolicy {
         mode: HomeVolumeMode::NativeVctFullHomeV2,
         storage_class: "cma-home".into(),
@@ -325,7 +337,7 @@ fn fixture_deployment() -> HostedDeployment {
     deployment
 }
 
-fn native_plan(image_uri: &str) -> NativePreparedPlan {
+pub(super) fn native_plan(image_uri: &str) -> NativePreparedPlan {
     NativePreparedPlan::new(
         SandboxProfileContent {
             runtime_image: None,

@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
+use crate::store::legacy_schema::NATIVE_COLD_POOL_RETIREMENTS as COLD_POOL_RETIREMENTS;
 
 pub(crate) fn role(database: &str) -> Document {
     role_with_index_operation(database, &[], false, true)

@@ -252,9 +252,7 @@ async fn apply_admission(
             .map_err(ApplyError::Domain)?
         {
             Some(prepared) => prepared,
-            None => super::warm_sandboxes::adopt_workspace(store, &sandbox, candidate, session)
-                .await
-                .map_err(ApplyError::Domain)?,
+            None => candidate.clone(),
         };
     let candidate = &prepared;
     let cause = match admission.kind {

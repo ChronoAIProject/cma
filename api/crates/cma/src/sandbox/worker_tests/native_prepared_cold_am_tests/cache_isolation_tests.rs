@@ -76,7 +76,7 @@ fn run_same_am_ignores_attachment_receipt_cache() -> Pin<Box<dyn Future<Output =
         );
 
         env.make_due(&sandbox_id).await;
-        let claim_1 = ColdAmEnv::claim_ready(&env.am_a).await;
+        let claim_1 = env.claim_ready(&env.am_a, &sandbox_id).await;
         let fence_1 = claim_1.claim_fence();
         let expected_op = expected_open_op(
             &sandbox_id,
@@ -84,7 +84,9 @@ fn run_same_am_ignores_attachment_receipt_cache() -> Pin<Box<dyn Future<Output =
             claim_1.originating_fence(),
         );
         assert_eq!(open_receipt.rt_op_id, expected_op);
-        Box::pin(env.am_a.worker.run_claim(claim_1)).await.unwrap();
+        Box::pin(env.am_a.worker.run_claim(&env.am_a.store, claim_1))
+            .await
+            .unwrap();
 
         assert_eq!(
             env.am_a
@@ -135,10 +137,12 @@ fn run_same_am_ignores_attachment_receipt_cache() -> Pin<Box<dyn Future<Output =
         );
 
         env.make_due(&sandbox_id).await;
-        let claim_2 = ColdAmEnv::claim_ready(&env.am_a).await;
+        let claim_2 = env.claim_ready(&env.am_a, &sandbox_id).await;
         let fence_2 = claim_2.claim_fence();
         assert_eq!(fence_2, fence_1 + 1);
-        Box::pin(env.am_a.worker.run_claim(claim_2)).await.unwrap();
+        Box::pin(env.am_a.worker.run_claim(&env.am_a.store, claim_2))
+            .await
+            .unwrap();
 
         assert_eq!(
             env.am_a
@@ -236,9 +240,9 @@ fn run_rejects_missing_durable_open_with_cached_receipt() -> Pin<Box<dyn Future<
 
         let (a_reached, a_release) = env.am_a.proxy.arm_before_status();
         env.make_due(&sandbox_id).await;
-        let claim_a = ColdAmEnv::claim_ready(&env.am_a).await;
+        let claim_a = env.claim_ready(&env.am_a, &sandbox_id).await;
         let fence_a = claim_a.claim_fence();
-        let mut a_future = Box::pin(env.am_a.worker.run_claim(claim_a));
+        let mut a_future = Box::pin(env.am_a.worker.run_claim(&env.am_a.store, claim_a));
 
         tokio::select! {
             res = &mut a_future => panic!("AM A finished before request barrier: {res:?}"),

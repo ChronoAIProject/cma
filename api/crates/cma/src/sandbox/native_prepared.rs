@@ -2,27 +2,29 @@
 
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{AgentProvider, ModelAccess, WorkspaceLocation};
-use layer2_core::sandbox::{RuntimeBinding, SandboxHome, WarmSandbox, WarmSandboxState};
+use layer2_core::sandbox::WarmSandbox;
+use layer2_core::sandbox::WarmSandboxState;
+use layer2_core::sandbox::{RuntimeBinding, SandboxHome};
 use layer3_adapter::wire::v4::{
     BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeRequest, CommandPlan,
     MutationProvenance, RuntimeIdentity,
 };
+use layer3_adapter::AdapterError;
 use layer3_adapter::{
-    AdapterError, HomeVolumePolicy, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest,
+    HomeVolumePolicy, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest,
     RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
 };
 
 mod completion;
 mod hierarchy;
 mod ready;
-mod refill;
-mod worker;
+mod retirement;
 pub(crate) mod worker_v2;
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
 pub(super) use completion::complete_step;
 pub(crate) use hierarchy::prepared_worktree_branch;
 pub(super) use hierarchy::{prepared_create_request, verify_prepared_create_receipt};
-pub(crate) use worker::NativePreparedWorker;
+pub(crate) use retirement::retire_step;
 
 /// The durable caller owns target bounds, leases, retries, and publication.
 /// This engine never allocates an owner credential or dispatches a prompt.
@@ -335,38 +337,6 @@ fn prepared_runtime_identity(record: &WarmSandbox) -> layer3_adapter::Result<Run
         home_identity: home.identity()?,
         boot_id,
     })
-}
-
-/// Native Claim/member cleanup is persisted before releasing its exact home.
-pub(crate) async fn retire_step(
-    adapter: &dyn SandboxAdapter,
-    record: &WarmSandbox,
-) -> layer3_adapter::Result<WarmSandbox> {
-    record.validate().map_err(|e| rejected(&e.to_string()))?;
-    if record.state == WarmSandboxState::Retired {
-        return Ok(record.clone());
-    }
-    if record.state != WarmSandboxState::Retiring {
-        return Err(rejected(
-            "native prepared cleanup requires durable retirement",
-        ));
-    }
-    let mut next = record.clone();
-    if let Some(home) = record.home.as_deref() {
-        if home.native_pool.is_none() {
-            return Err(rejected(
-                "prepared cleanup requires exact native home authority",
-            ));
-        }
-        if let Some(home) = super::home_native::next_cleanup(adapter, home).await? {
-            next.home = Some(Box::new(home));
-            return Ok(next);
-        }
-        let home = next.home.as_mut().expect("retained exact home");
-        super::home::release_home(adapter, home).await?;
-    }
-    next.state = WarmSandboxState::Retired;
-    Ok(next)
 }
 
 fn spec(record: &WarmSandbox, deployment_id: &str) -> SandboxSpec {

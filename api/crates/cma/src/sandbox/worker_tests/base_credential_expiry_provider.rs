@@ -31,10 +31,7 @@ use crate::sandbox::native_image_update::NativeImageUpdate;
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::worker::SandboxReceiverCustody;
-use crate::store::{
-    native_pool_admission::{MongoNativePoolAdmission, COLD_CREATE_LEASE},
-    MongoSandboxStore,
-};
+use crate::store::MongoSandboxStore;
 
 const SANDBOXES: &str = "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes";
 const POD: &str = "/api/v1/namespaces/cma-test/pods/expiry-fixture-pod";
@@ -218,16 +215,10 @@ impl Provider {
                 })
             }
         }));
-        let admission =
-            MongoNativePoolAdmission::for_sandbox_store(store, "fixture", "cma-test", "test")
-                .unwrap();
-        let client = self
-            .client
-            .clone()
-            .with_native_pool_admission(Arc::new(admission));
+        // The journaled named Claim is sent once, with no admission permit.
+        let client = self.client.clone();
         let (allocation, journal) = store.create_allocation_journal(ctx).unwrap();
-        let ctx = ctx.clone();
-        let mut task = tokio::spawn(COLD_CREATE_LEASE.scope(ctx, async move {
+        let mut task = tokio::spawn(async move {
             let key = allocation.allocation_id.clone();
             with_allocation_dispatch(
                 allocation,
@@ -235,7 +226,7 @@ impl Provider {
                 NativePoolControl::claim_named(client.warm_pools(), &request, &key),
             )
             .await
-        }));
+        });
         tokio::select! {
             biased;
             finished = &mut task => panic!("Claim finished before its provider barrier: {finished:?}"),

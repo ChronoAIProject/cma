@@ -114,7 +114,7 @@ fn global_rows(store: &MongoSandboxStore) -> Collection<Document> {
     let database = store.client.database(&store.sandboxes.namespace().db);
     crate::store::durability::majority_collection(
         &database,
-        crate::store::native_cold_pool_retirements::COLLECTION,
+        crate::store::legacy_schema::NATIVE_COLD_POOL_RETIREMENTS,
     )
 }
 

@@ -3,8 +3,8 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, FencedTimeoutGuard, OperationContext, Outcome, QuiescenceProof,
 };
 use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
+use crate::store::released_runtimes::test_support::{Call, ControlledSource};
 use crate::store::MongoSandboxStore;
-use crate::warm_pools::tests::runtime_pointer::released_source::{Call, ControlledSource};
 use layer3_adapter::{ReleasedRuntime, ReleasedRuntimeSource};
 
 #[path = "native_pool_release_admission/durable.rs"]

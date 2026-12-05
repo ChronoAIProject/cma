@@ -6,14 +6,17 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxStatus, WarmSandbox, WarmSandboxState};
 use layer3_adapter::codex::{render_agent_home, render_launch, CodexConfig};
 use layer3_adapter::wire::v4::{
-    AgentProcessPlan, AgentResourcePlan, CommandPlan, CredentialPlan, InitializeWorkspacePayload,
-    InitializeWorkspaceRequest, MutationProvenance, OpenAgentCompletePayload,
-    OpenAgentCompleteRequest, PrepareAgentResourcesPayload, PrepareAgentResourcesRequest,
-    PrepareAgentResourcesResponse, RuntimeIdentity, WorkspacePlan, WorktreeTarget,
+    AgentProcessPlan, AgentResourcePlan, CredentialPlan, PrepareAgentResourcesPayload,
+    PrepareAgentResourcesRequest, PrepareAgentResourcesResponse, WorktreeTarget,
 };
+use layer3_adapter::wire::v4::{
+    CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
+    OpenAgentCompletePayload, OpenAgentCompleteRequest, RuntimeIdentity, WorkspacePlan,
+};
+use layer3_adapter::{AgentHomeRequest, AgentOpenRequest};
 use layer3_adapter::{
-    AgentHomeRequest, AgentOpenRequest, AgentSlot, ConversationId, PreparedAgentStatusRequest,
-    RuntimeHandle, SandboxAdapter, WorkspaceSource,
+    AgentSlot, ConversationId, PreparedAgentStatusRequest, RuntimeHandle, SandboxAdapter,
+    WorkspaceSource,
 };
 
 use super::rejected;

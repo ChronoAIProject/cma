@@ -30,6 +30,7 @@ use super::{
 use transaction::{apply, ApplyError, RecoveryApplication};
 
 mod agents;
+mod containment;
 #[cfg(test)]
 mod mongo_integration_tests;
 mod reconciliation;
@@ -146,13 +147,13 @@ impl SandboxReconciliationStore for MongoSandboxStore {
     ) -> Result<ReconciliationHomeReservation, SandboxStoreError> {
         match self.native_prepared_home_reservation(id).await {
             Ok(Some(home)) => Ok(ReconciliationHomeReservation::Present(Box::new(home))),
-            Ok(None) if self.startup_document_containment => match self.warm_sandbox(id).await {
-                Ok(_) => Ok(ReconciliationHomeReservation::Missing),
-                Err(error) if self.hold_corrupt_reservation(&self.warm_sandboxes, id, &error) => {
+            Ok(None) if self.startup_document_containment => {
+                if self.legacy_warm_residue(id).await? {
                     Ok(ReconciliationHomeReservation::Held)
+                } else {
+                    Ok(ReconciliationHomeReservation::Missing)
                 }
-                Err(error) => Err(error),
-            },
+            }
             Ok(None) => Ok(ReconciliationHomeReservation::Missing),
             Err(error) if self.hold_corrupt_reservation(&self.native_prepared, id, &error) => {
                 Ok(ReconciliationHomeReservation::Held)
@@ -189,21 +190,8 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         {
             return Ok(true);
         }
-        let id = layer2_core::SandboxId(request.sandbox_id.clone());
-        let reservation = match self.warm_sandbox(&id).await {
-            Ok(Some(reservation)) => reservation,
-            Ok(None) => return Ok(false),
-            Err(error) if self.hold_corrupt_reservation(&self.warm_sandboxes, &id, &error) => {
-                return Ok(true);
-            }
-            Err(error) => return Err(error),
-        };
-        reservation.validate()?;
-        Ok(reservation.state.owns_runtime()
-            && reservation
-                .home
-                .as_ref()
-                .is_some_and(|home| !home.released && home.request == *request))
+        self.legacy_warm_residue(&layer2_core::SandboxId(request.sandbox_id.clone()))
+            .await
     }
 
     async fn unowned_runtime_authority(
@@ -231,20 +219,7 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         {
             return Ok(true);
         }
-        let reservation = match self.warm_sandbox(id).await {
-            Ok(Some(reservation)) => reservation,
-            Ok(None) => return Ok(false),
-            Err(error) if self.hold_corrupt_reservation(&self.warm_sandboxes, id, &error) => {
-                return Ok(true);
-            }
-            Err(error) => return Err(error),
-        };
-        Ok(reservation.state.owns_runtime()
-            && generation == 1
-            && reservation
-                .runtime
-                .as_ref()
-                .is_none_or(|binding| binding.runtime_id == runtime_id))
+        self.legacy_warm_residue(id).await
     }
 
     async fn sandbox_runtime_authority(

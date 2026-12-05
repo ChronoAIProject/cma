@@ -371,7 +371,7 @@ fn rejects_foreign_and_database_wide_privileges() {
 #[test]
 fn durable_target_grants_are_required_without_database_wide_access() {
     for target in [
-        super::super::native_warm_pools::COLLECTION,
+        super::super::legacy_schema::NATIVE_WARM_POOL_TARGETS,
         super::super::native_prepared::COLLECTION,
         super::super::media_uploads::COLLECTION,
         super::super::sandbox_mongo::SANDBOX_BILLING,

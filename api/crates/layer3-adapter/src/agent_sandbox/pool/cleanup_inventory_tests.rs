@@ -2,7 +2,7 @@ use super::cleanup::CleanupObservation;
 use super::{fixture::Fixture, *};
 use serde_json::{json, Value};
 
-use super::spare_inventory::{CLAIM_UID_LABEL, POOL_LABEL};
+use super::association::{CLAIM_UID_LABEL, POOL_LABEL};
 
 const PODS: &str = "/api/v1/namespaces/cma-test/pods";
 const MEMBERS: &str = "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes";

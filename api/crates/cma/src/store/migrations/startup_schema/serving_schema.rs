@@ -1,7 +1,9 @@
 //! Complete serving namespaces under the migration lease without changing the original schema receipt.
 use super::*;
 use crate::store::{
-    agent_observation, allocation_buckets, native_cold_pool_retirements, released_runtimes, schema,
+    agent_observation, allocation_buckets,
+    legacy_schema::NATIVE_COLD_POOL_RETIREMENTS,
+    released_runtimes, schema,
     usage_reports::{ReportingStore, CONTROL},
 };
 
@@ -20,7 +22,7 @@ pub(super) async fn load(db: &Database) -> Result<Plan> {
                     agent_observation::COLLECTION,
                     released_runtimes::COLLECTION,
                     released_runtimes::TRANSITIONS_COLLECTION,
-                    native_cold_pool_retirements::COLLECTION,
+                    NATIVE_COLD_POOL_RETIREMENTS,
                     "agent_creation_provenance",
                 ],
             )
@@ -47,7 +49,7 @@ impl Requirements {
             released_runtimes::COLLECTION | released_runtimes::TRANSITIONS_COLLECTION => {
                 self.runtime_release
             }
-            native_cold_pool_retirements::COLLECTION => self.cold_pool_retirement,
+            NATIVE_COLD_POOL_RETIREMENTS => self.cold_pool_retirement,
             _ => true,
         }
     }

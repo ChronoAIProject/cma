@@ -151,6 +151,7 @@ pub(crate) mod ledger_collection;
 mod ledger_collection_progress;
 pub(crate) mod ledger_retirement;
 mod legacy_history;
+mod legacy_schema;
 mod lifecycle_execution;
 pub(crate) mod lifecycle_transaction;
 mod marketplace;
@@ -264,9 +265,10 @@ mod suggestions;
 pub(crate) mod task_audit;
 mod trigger_definitions;
 mod trigger_first_messages;
-mod warm_sandboxes;
 pub(crate) mod worker_observations;
-pub(crate) use native_prepared::{NativePreparedClaim, NativePreparedPlan};
+#[cfg(test)]
+pub(crate) use native_prepared::NativePreparedClaim;
+pub(crate) use native_prepared::NativePreparedPlan;
 mod work_claim_authority;
 mod work_lease_parent;
 mod work_lease_renewal;
@@ -321,7 +323,6 @@ pub(crate) use sandbox_mongo::{
 pub use sandbox_mongo::{MongoProfileStore, MongoSandboxStore};
 pub use settings::MongoPlatformSettingsStore;
 pub use trigger_definitions::MongoTriggerDefinitionStore;
-pub(crate) use warm_sandboxes::WarmSandboxClaim;
 
 pub(crate) mod event_workers;
 pub(crate) mod isolation;
@@ -330,10 +331,7 @@ mod legacy_reuse_lifecycle;
 mod legacy_sandbox;
 pub(crate) mod runtime_routing;
 
-pub(crate) mod native_cold_pool_retirements;
-mod native_home_claims;
-pub(crate) mod native_pool_admission;
-pub(crate) mod native_warm_pools;
+pub(crate) mod default_pool_holds;
 pub(crate) mod released_runtimes;
 pub(crate) mod warm_pools_v2;
 
@@ -355,18 +353,6 @@ pub(crate) async fn open_pointer_fixture_sandbox_store(
         .with_managed_runtime_version(pin);
     store.released_lanes = Some(released.lanes.clone());
     Ok(store.with_released_runtime(released))
-}
-
-#[cfg(test)]
-pub(crate) async fn open_pointer_fixture_pool_store(
-    database: &mongodb::Database,
-    deployment: &str,
-) -> Result<native_warm_pools::MongoNativeWarmPools, layer2_core::StoreError> {
-    let mut store = native_warm_pools::MongoNativeWarmPools::open(database, deployment).await?;
-    store.released_lanes = Some(released_runtimes::MongoReleasedRuntimes::open(
-        database, deployment,
-    ));
-    Ok(store)
 }
 
 #[cfg(test)]

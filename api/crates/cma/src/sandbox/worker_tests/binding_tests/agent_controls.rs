@@ -13,7 +13,6 @@ use crate::sandbox::{
     scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver},
     workspace_worker::DurableProfileWorkspaceProvisioner,
 };
-use crate::store::native_pool_admission::MongoNativePoolAdmission;
 use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
 use crate::store::{
     DefaultProfileSpec, MongoBindingCredentials, MongoProfileStore, MongoSandboxCredentialStore,
@@ -98,8 +97,11 @@ impl Fixture {
         let mut spec = CodexSandboxSpec::default();
         spec.deployment.image.uri.clone_from(&image);
         let backend = Arc::new(NativeProvider::new(
-            MongoNativePoolAdmission::for_sandbox_store(&store, "fixture", "fixture", DEPLOYMENT)
-                .unwrap(),
+            layer3_adapter::HomeVolumeScope::from_authority(
+                "native-pool-admission-v1",
+                &["fixture", "fixture", DEPLOYMENT],
+            )
+            .unwrap(),
         ));
         let adapter: Arc<dyn SandboxAdapter> =
             Arc::new(CodexAdapter::new(backend.clone(), spec).with_home_volumes(backend.clone()));

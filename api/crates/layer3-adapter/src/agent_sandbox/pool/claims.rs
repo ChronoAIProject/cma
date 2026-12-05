@@ -71,11 +71,6 @@ impl AgentSandboxPools {
         } else {
             (observed.await, None)
         };
-        let allocation = super::NativePoolAllocation {
-            sandbox_id: &request.home.sandbox_id,
-            generation: request.runtime_generation,
-            config_sha256: &request.pool.config_sha256,
-        };
         use super::super::allocation_dispatch;
         use crate::create_allocation::{AllocationResource, ALLOCATION_DISPATCH};
         let journal = ALLOCATION_DISPATCH.try_with(std::sync::Arc::clone).ok();
@@ -97,9 +92,6 @@ impl AgentSandboxPools {
         } else {
             None
         };
-        let mut permit = None;
-        let mut outcome = self.dispatch_outcome(None);
-        let mut attempted_post = false;
         let actual = match observed.map_err(api_error)? {
             Some(actual) => {
                 if let Some((post, journal)) = post.as_ref().zip(journal.as_ref()) {
@@ -116,60 +108,23 @@ impl AgentSandboxPools {
                 } else {
                     binding.await?;
                 }
-                permit = match (allocation_key, &self.admission) {
-                    (Some(key), Some(admission)) => {
-                        Some(admission.reserve_named(&allocation, key).await?)
-                    }
-                    (Some(_), None) => {
-                        return Err(unavailable("native claim admission is unavailable"))
-                    }
-                    (None, _) => self.reserve_allocation(&allocation).await?,
-                };
-                outcome = self.dispatch_outcome(permit.as_deref());
-                let created = if let Some(post) = post {
+                if let Some(post) = post {
+                    // K1: one numbered Create POST per journal record, never resent.
                     allocation_dispatch::create(
                         &self.claims,
                         &desired,
                         post,
-                        async |desired| {
-                            attempted_post = true;
-                            outcome.create_once(&self.claims, desired).await
-                        },
+                        async |desired| allocation_dispatch::send_once(&self.claims, desired).await,
                         verify_claim,
                     )
-                    .await
+                    .await?
                 } else {
-                    attempted_post = true;
-                    create_observed(&self.claims, &desired, &mut outcome).await
-                };
-                outcome.seal_audit().await?;
-                created?
+                    create_observed(&self.claims, &desired).await?
+                }
             }
         };
         verify_claim(&actual, &desired)?;
-        let receipt = receipt(request, &actual)?;
-        if let Some(admission) = &self.admission {
-            let confirmed = if outcome.uncertain || !attempted_post {
-                None
-            } else {
-                permit.as_deref()
-            };
-            match allocation_key {
-                Some(key) => {
-                    admission
-                        .claimed_named(&allocation, key, &request.pool, confirmed)
-                        .await?
-                }
-                None => {
-                    admission
-                        .claimed(&allocation, &request.pool, confirmed)
-                        .await?
-                }
-            }
-        } else if allocation_key.is_some() {
-            return Err(unavailable("native claim admission is unavailable"));
-        }
-        Ok(receipt)
+        receipt(request, &actual)
     }
 
     /// A persisted claim receipt never silently acquires a replacement claim UID.

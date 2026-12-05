@@ -72,7 +72,6 @@ pub struct MongoStores {
     pub admission_ceilings: Arc<super::MongoAdmissionCeilingsStore>,
     pub(crate) registration_capacity: Arc<super::MongoRegistrationCapacityStore>,
     pub operations: Arc<MongoOperationStore>,
-    pub(crate) native_warm_pools: Arc<super::native_warm_pools::MongoNativeWarmPools>,
     pub(crate) agent_lifecycle: Arc<super::MongoAgentLifecycleStore>,
     client: Client,
     database: String,
@@ -251,7 +250,6 @@ impl MongoStores {
             },
         )
         .await?;
-        stores.native_warm_pools.verify_startup_schema().await?;
         Ok(stores)
     }
 
@@ -380,13 +378,6 @@ impl MongoStores {
         let event_workers = Arc::new(super::event_workers::MongoEventWorkerProfileStore::handles(
             &db,
         ));
-        let mut native_warm_pools =
-            super::native_warm_pools::MongoNativeWarmPools::handles(&db, deployment)
-                .require_startup_schema();
-        native_warm_pools.startup_document_containment = startup.startup_document_containment;
-        native_warm_pools.released_lanes =
-            runtime_pointer.as_ref().map(|source| source.lanes.clone());
-        let native_warm_pools = Arc::new(native_warm_pools);
         let message_feedback = Arc::new(
             super::message_feedback::MongoMessageFeedbackStore::handles(&db),
         );
@@ -405,7 +396,6 @@ impl MongoStores {
             document_artifacts,
             message_feedback,
             sandbox_colors,
-            native_warm_pools,
             event_workers,
             bot_setups,
             bot_setup_contexts,

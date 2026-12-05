@@ -277,10 +277,8 @@ impl SandboxWorker {
                     .ok_or_else(|| retry(ctx))
             }
         };
-        let allocate = crate::store::native_pool_admission::COLD_CREATE_LEASE.scope(
-            ctx.clone(),
-            self.bind_cold_runtime(store, ctx, parent.clone()),
-        );
+        let allocate = crate::sandbox::home_native::COLD_CREATE_ALLOCATION
+            .scope((), self.bind_cold_runtime(store, ctx, parent.clone()));
         let (bound, material) = tokio::join!(allocate, mint);
         bound?;
         let material = material?;

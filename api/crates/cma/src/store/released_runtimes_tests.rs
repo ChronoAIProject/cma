@@ -255,7 +255,9 @@ async fn release_authority_floor_refuses_fallback_even_when_lane_is_unreadable()
             .is_none()
     );
     database
-        .collection::<mongodb::bson::Document>(super::super::native_warm_pools::COLLECTION)
+        .collection::<mongodb::bson::Document>(
+            super::super::legacy_schema::NATIVE_WARM_POOL_TARGETS,
+        )
         .insert_one(
             doc! {"plan": {"deployment": "deployment-a"}, "durable_release_authority": true},
         )

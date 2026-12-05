@@ -32,6 +32,10 @@ use crate::{
     },
 };
 
+#[path = "worker.rs"]
+mod reservations;
+pub(crate) use reservations::PreparedReservationRunner;
+
 /// Low-frequency safety tick replacing the legacy 2-second polling loop.
 pub(crate) const SAFETY_TICK_INTERVAL: Duration = Duration::from_secs(30);
 const DEFAULT_MAX_REFILLS_PER_PASS: usize = 4;
@@ -382,4 +386,4 @@ fn now_ms() -> i64 {
 
 #[cfg(test)]
 #[path = "worker_v2_tests.rs"]
-mod tests;
+pub(crate) mod tests;

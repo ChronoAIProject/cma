@@ -2,13 +2,11 @@
 use layer2_core::sandbox::SandboxStoreError;
 
 use super::ReleasedLane;
-use crate::store::native_warm_pools::MongoNativeWarmPools;
 use crate::store::released_runtimes::MongoReleasedRuntimes;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
 pub(crate) async fn set_following(
     lanes: &MongoReleasedRuntimes,
-    targets: &MongoNativeWarmPools,
     follow: bool,
 ) -> Result<(), SandboxStoreError> {
     for lane in [ReleasedLane::Agent, ReleasedLane::Machine] {
@@ -22,23 +20,9 @@ pub(crate) async fn set_following(
             current = next;
         }
         if current.frozen && current.candidate.is_some() {
+            // A candidate holds no provider effects: Warm Pool v2 prepares
+            // capacity only for the released image itself.
             let mut session = lanes.session().await?;
-            match targets
-                .clear_candidate(
-                    lane == ReleasedLane::Machine,
-                    current.candidate.as_ref(),
-                    &mut session,
-                )
-                .await
-            {
-                Ok(()) => {}
-                Err(layer1_public::rest::admin::warm_pools::WarmPoolError::Conflict) if !follow => {
-                    // Freeze is already durable. Preserve the observation until
-                    // its claimed provider effects have passed their bound.
-                    continue;
-                }
-                Err(_) => return Err(unavailable()),
-            }
             let next = current
                 .clear_frozen_candidate()
                 .map_err(|_| SandboxStoreError::Conflict)?;
@@ -116,10 +100,7 @@ pub(crate) async fn command(arguments: &[String]) -> Result<(), String> {
         return Err("the Agent Manager runtime lane has not bootstrapped".into());
     }
     if command != "status" {
-        let targets = MongoNativeWarmPools::open(&database, &config.deployment_id)
-            .await
-            .map_err(|_| "open Agent Manager native pool store")?;
-        set_following(&lanes, &targets, command == "enable")
+        set_following(&lanes, command == "enable")
             .await
             .map_err(|error| error.to_string())?;
     }

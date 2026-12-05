@@ -1,5 +1,5 @@
 use super::*;
-use crate::warm_pools::tests::runtime_pointer::released_source::{Call, ControlledSource};
+use crate::store::released_runtimes::test_support::{Call, ControlledSource};
 use layer3_adapter::ReleasedRuntime;
 
 #[tokio::test]

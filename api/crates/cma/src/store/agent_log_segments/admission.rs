@@ -232,15 +232,9 @@ pub(in crate::store) async fn apply_catalogue(
     .map_err(ApplyError::Domain)?
     {
         Some(creation) => creation,
-        None => Box::pin(crate::store::warm_sandboxes::adopt_agent(
-            store,
-            &sandbox,
-            &workspace,
-            admission,
-            scope.session(),
-        ))
-        .await
-        .map_err(ApplyError::Domain)?,
+        None => admission
+            .materialize_for_parent(&workspace, &sandbox)
+            .map_err(ApplyError::Domain)?,
     };
     creation.validate_replay().map_err(ApplyError::Domain)?;
     if path == first_message::AdmissionPath::NonLifecycle {

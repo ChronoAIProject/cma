@@ -7,6 +7,10 @@ use mongodb::options::ReturnDocument;
 
 use super::*;
 
+/// How long a writer must have been ready before it can hold a resolver lease,
+/// so rollout and bounded pre-selection work can settle.
+const RELEASE_SETTLE: std::time::Duration = std::time::Duration::from_secs(120);
+
 const WRITER_LEASE_MS: i64 = 45_000;
 const RESOLVER_LEASE_MS: i64 = 60_000;
 const MAX_WRITERS: i64 = 64;
@@ -98,6 +102,7 @@ impl MongoReleasedRuntimes {
         matched(write.matched_count)
     }
 
+    #[cfg(test)]
     pub(crate) async fn protect_boot_effect(
         &self,
         writer: &BootWriter,
@@ -306,8 +311,7 @@ impl MongoReleasedRuntimes {
                 || &writer.build_digest != build
                 || !pods.insert(&writer.pod_uid)
                 || writer.ready_since.is_none_or(|since| {
-                    now.saturating_sub(since.timestamp_millis())
-                        < crate::warm_pools::RELEASE_SETTLE.as_millis() as i64
+                    now.saturating_sub(since.timestamp_millis()) < RELEASE_SETTLE.as_millis() as i64
                 })
             {
                 return Err(SandboxStoreError::Conflict);

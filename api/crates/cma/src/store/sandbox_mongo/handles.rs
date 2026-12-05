@@ -15,6 +15,7 @@ impl MongoSandboxStore {
         let database = client.database(name);
         Self {
             sandbox_admission_routing: Default::default(),
+            prepared_health: std::sync::Arc::default(),
             missing_runtime_stop_enabled: false,
             creation_writer_epoch: None,
             usage_capture: None,
@@ -137,7 +138,6 @@ impl MongoSandboxStore {
             released: None,
             #[cfg(test)]
             warm_home_policy: None,
-            warmup_changed: std::sync::Arc::new(tokio::sync::Notify::new()),
             native_prepared_changed: std::sync::Arc::new(tokio::sync::Notify::new()),
             sandbox_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             access_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),

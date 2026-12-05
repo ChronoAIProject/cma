@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use crate::store::native_pool_admission::MongoNativePoolAdmission;
 use layer3_adapter::agent_sandbox::{
-    NativePoolAdmissionFence, NativePoolAllocation, NativePoolBinding, NativePoolClaim,
-    NativePoolClaimRequest, NativePoolCleanup, NativePoolConfiguration, NativePoolControl,
-    NativePoolHomeOrigin, NativePoolMember, NativePoolSpec, NativePoolStatus,
+    NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup,
+    NativePoolConfiguration, NativePoolControl, NativePoolHomeOrigin, NativePoolMember,
+    NativePoolSpec, NativePoolStatus,
 };
 use layer3_adapter::hosted::{
     with_hosted_attachment_identity, HostedAgentOpenSettings, HostedAttachmentIdentity,
@@ -26,7 +25,7 @@ const PVC: &str = "binding-home-uid";
 pub(super) const NATIVE_HANDLE: &str = "agent-sandbox:binding-member:binding-member-uid";
 
 pub(super) struct NativeProvider {
-    admission: MongoNativePoolAdmission,
+    scope: HomeVolumeScope,
     runtime: InMemoryHostedBackend,
     allocation: Mutex<Allocation>,
     pod: tokio::sync::Mutex<Option<RuntimeHandle>>,
@@ -42,9 +41,9 @@ struct Allocation {
 }
 
 impl NativeProvider {
-    pub(super) fn new(admission: MongoNativePoolAdmission) -> Self {
+    pub(super) fn new(scope: HomeVolumeScope) -> Self {
         Self {
-            admission,
+            scope,
             runtime: InMemoryHostedBackend::default(),
             allocation: Mutex::default(),
             pod: tokio::sync::Mutex::default(),
@@ -92,7 +91,7 @@ impl HostedBackend for NativeProvider {
         home: &HomeVolumeRequest,
     ) -> Result<HomeVolumeRequest> {
         let mut home = home.clone();
-        home.scope = Some(self.admission.cold_pool_scope());
+        home.scope = Some(self.scope.clone());
         Ok(home)
     }
 
@@ -111,13 +110,6 @@ impl HostedBackend for NativeProvider {
         pool.spec.image.uri.clone_from(&image.uri);
         let sandbox_id = &request.metadata["cma/sandbox"];
         assert_eq!(sandbox_id, &home.sandbox_id);
-        let allocation = NativePoolAllocation {
-            sandbox_id,
-            generation: request.metadata["cma/runtime-generation"].parse().unwrap(),
-            config_sha256: &pool.config_sha256,
-        };
-        let permit = self.admission.reserve(&allocation).await?;
-        self.admission.selected(&permit, &pool).await?;
         Ok(Some(pool))
     }
 
@@ -280,19 +272,10 @@ impl NativePoolControl for NativeProvider {
             allocation_key,
             layer2_core::DeterministicKeyTree::runtime_allocation_name(&request.home.sandbox_id),
         );
-        let allocation = NativePoolAllocation {
-            sandbox_id: &request.home.sandbox_id,
-            generation: request.runtime_generation,
-            config_sha256: &request.pool.config_sha256,
-        };
         let prior = self.allocation.lock().unwrap().claim.clone();
-        let (claim, permit) = if let Some(claim) = prior {
-            (claim, None)
+        let claim = if let Some(claim) = prior {
+            claim
         } else {
-            let permit = self
-                .admission
-                .reserve_named(&allocation, allocation_key)
-                .await?;
             let claim = NativePoolClaim {
                 request: request.clone(),
                 name: "binding-claim".into(),
@@ -301,17 +284,9 @@ impl NativePoolControl for NativeProvider {
                 sandbox_name: Some(MEMBER.into()),
             };
             self.allocation.lock().unwrap().claim = Some(claim.clone());
-            (claim, Some(permit))
+            claim
         };
         assert_eq!(&claim.request, request);
-        self.admission
-            .claimed_named(
-                &allocation,
-                allocation_key,
-                &request.pool,
-                permit.as_deref(),
-            )
-            .await?;
         Ok(claim)
     }
 
@@ -369,7 +344,7 @@ impl NativePoolControl for NativeProvider {
 #[async_trait::async_trait]
 impl HomeVolumeStore for NativeProvider {
     fn allocation_scope(&self) -> Option<HomeVolumeScope> {
-        Some(self.admission.cold_pool_scope())
+        Some(self.scope.clone())
     }
 
     async fn inventory(&self) -> Result<Vec<HomeVolumeAttachment>> {

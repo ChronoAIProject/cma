@@ -1,6 +1,8 @@
 //! Cold-AM Ready verification across preparation lease takeover (MongoDB + K8s + real layer4-runtime).
 #[path = "native_prepared_cold_am_tests/cache_isolation_tests.rs"]
 mod cache_isolation_tests;
+#[path = "native_prepared_cold_am_tests/cutover_tests.rs"]
+mod cutover_tests;
 #[path = "native_prepared_cold_am_tests/ended_target_tests.rs"]
 mod ended_target_tests;
 #[path = "native_prepared_cold_am_tests/fixture.rs"]
@@ -186,7 +188,7 @@ fn positive_uncontended_cold_am_handoff() -> Pin<Box<dyn Future<Output = ()> + S
             .get_str("check_after")
             .unwrap()
             .to_owned();
-        let claim_b = ColdAmEnv::claim_ready(&env.am_b).await;
+        let claim_b = env.claim_ready(&env.am_b, sandbox_id).await;
         let fence_b = claim_b.claim_fence();
         let expected_op = expected_open_op(
             sandbox_id,
@@ -195,7 +197,9 @@ fn positive_uncontended_cold_am_handoff() -> Pin<Box<dyn Future<Output = ()> + S
         );
         assert_eq!(open_receipt.rt_op_id, expected_op);
 
-        Box::pin(env.am_b.worker.run_claim(claim_b)).await.unwrap();
+        Box::pin(env.am_b.worker.run_claim(&env.am_b.store, claim_b))
+            .await
+            .unwrap();
 
         // Cold AM B obtained a fresh acknowledged Pod assignment & executed post-exchange Pod/policy
         // reads strictly AFTER the supervisor returned the PreparedAgentStatus reply.
@@ -291,14 +295,14 @@ fn request_leg_lease_takeover_rejects_stale_fence() -> Pin<Box<dyn Future<Output
         // Arm request-leg barrier on AM A's PreparedAgentStatus before layer4-runtime evaluates it.
         let (a_reached, a_release) = env.am_a.proxy.arm_before_status();
         env.make_due(&sandbox_id).await;
-        let claim_a = ColdAmEnv::claim_ready(&env.am_a).await;
+        let claim_a = env.claim_ready(&env.am_a, &sandbox_id).await;
         let fence_a = claim_a.claim_fence();
         let orig_op = claim_a.operation_id().to_owned();
         let orig_fence = claim_a.originating_fence();
         let a_claimed_doc = env.majority_doc(&sandbox_id).await;
         let a_token: Document = a_claimed_doc.get_document("lease_token").unwrap().clone();
 
-        let mut a_future = Box::pin(env.am_a.worker.run_claim(claim_a));
+        let mut a_future = Box::pin(env.am_a.worker.run_claim(&env.am_a.store, claim_a));
 
         // Wait for AM A to complete initial renewal and reach the request-leg status barrier.
         tokio::select! {
@@ -323,14 +327,14 @@ fn request_leg_lease_takeover_rejects_stale_fence() -> Pin<Box<dyn Future<Output
             .await;
 
         // Cold AM B claims at fB = fA + 1, runs cold adoption + PreparedAgentStatus(fB), held before write.
-        let claim_b = ColdAmEnv::claim_ready(&env.am_b).await;
+        let claim_b = env.claim_ready(&env.am_b, &sandbox_id).await;
         let fence_b = claim_b.claim_fence();
         assert_eq!(fence_b, fence_a + 1);
         assert_eq!(claim_b.operation_id(), orig_op);
         assert_eq!(claim_b.originating_fence(), orig_fence);
         let b_claimed_doc = env.majority_doc(&sandbox_id).await;
         let (b_validated, b_release) = env.am_b.adapter.arm_hold_before_commit();
-        let mut b_future = Box::pin(env.am_b.worker.run_claim(claim_b));
+        let mut b_future = Box::pin(env.am_b.worker.run_claim(&env.am_b.store, claim_b));
 
         tokio::select! {
             res = &mut b_future => panic!("AM B finished before pre-commit hold: {res:?}"),
@@ -407,12 +411,12 @@ fn response_leg_lease_takeover_blocks_delayed_ok() -> Pin<Box<dyn Future<Output 
         // Arm response-leg barrier: layer4-runtime computes genuine Ok(PreparedAgentStatus(fA)), held on reply.
         let (a_replied, a_release) = env.am_a.proxy.arm_after_status();
         env.make_due(&sandbox_id).await;
-        let claim_a = ColdAmEnv::claim_ready(&env.am_a).await;
+        let claim_a = env.claim_ready(&env.am_a, &sandbox_id).await;
         let fence_a = claim_a.claim_fence();
         let a_claimed_doc = env.majority_doc(&sandbox_id).await;
         let a_token: Document = a_claimed_doc.get_document("lease_token").unwrap().clone();
 
-        let mut a_future = Box::pin(env.am_a.worker.run_claim(claim_a));
+        let mut a_future = Box::pin(env.am_a.worker.run_claim(&env.am_a.store, claim_a));
 
         tokio::select! {
             res = &mut a_future => panic!("AM A finished before reaching response barrier: {res:?}"),
@@ -436,12 +440,12 @@ fn response_leg_lease_takeover_blocks_delayed_ok() -> Pin<Box<dyn Future<Output 
         // Conditionally expire ONLY A's lease_until -> cold AM B claims fB = fA + 1, validates, held before commit.
         env.expire_claim_lease(&sandbox_id, ready_rev, &a_token)
             .await;
-        let claim_b = ColdAmEnv::claim_ready(&env.am_b).await;
+        let claim_b = env.claim_ready(&env.am_b, &sandbox_id).await;
         let fence_b = claim_b.claim_fence();
         assert_eq!(fence_b, fence_a + 1);
         let b_claimed_doc = env.majority_doc(&sandbox_id).await;
         let (b_validated, b_release) = env.am_b.adapter.arm_hold_before_commit();
-        let mut b_future = Box::pin(env.am_b.worker.run_claim(claim_b));
+        let mut b_future = Box::pin(env.am_b.worker.run_claim(&env.am_b.store, claim_b));
 
         tokio::select! {
             res = &mut b_future => panic!("AM B finished before pre-commit hold: {res:?}"),

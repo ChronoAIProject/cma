@@ -268,7 +268,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_own
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_release_drift() {
     use super::fixtures::mongo::{reconciler, traced_mongo};
     use crate::agent_manager::shard_router::DispatchRouting;
-    use crate::warm_pools::tests::runtime_pointer::released_source::ControlledSource;
+    use crate::store::released_runtimes::test_support::ControlledSource;
     use layer3_adapter::ReleasedRuntime;
 
     let (db, store, _) = traced_mongo().await;

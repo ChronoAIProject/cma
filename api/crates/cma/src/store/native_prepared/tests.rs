@@ -320,27 +320,6 @@ pub(in crate::store) fn settled_retired_doc() -> Document {
     document(&record).unwrap()
 }
 
-pub(in crate::store) fn settled_retired_warm_doc() -> Document {
-    let p = plan();
-    let mut record = ready(Record {
-        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
-        plan: p,
-        ownership: None,
-    });
-    record.payload.state = WarmSandboxState::Retired;
-    record.payload.revision += 1;
-    let home = record.payload.home.as_mut().unwrap();
-    home.released = true;
-    let native = home.native_pool.as_mut().unwrap();
-    native.cleanup = Some(NativePoolCleanup {
-        request: native.request.clone(),
-        claim: native.claim.clone(),
-        members: vec![],
-    });
-    native.cleaned = true;
-    crate::store::warm_sandboxes::document(&record.payload).unwrap()
-}
-
 async fn database() -> (mongodb::Client, String, MongoSandboxStore) {
     let uri =
         std::env::var("CHRONO_TEST_MONGODB_URI").expect("requires local disposable replica set");
@@ -397,6 +376,21 @@ async fn admission(
     key: &str,
 ) -> SandboxAdmission {
     admit_lifecycle_fixture(store, plan, owner, key, lifecycle_input(plan)).await
+}
+
+pub(crate) async fn admit_existing_prepared(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+) -> Sandbox {
+    use layer2_core::sandbox::store::SandboxAdmissionStore;
+
+    open_ready_fixture::install_admission_routing(store);
+    let request = admission(store, plan, "owner", "v2-production-adoption").await;
+    let SandboxAdmissionResult::Created(parent) = store.admit_sandbox(request).await.unwrap()
+    else {
+        panic!("expected fresh sandbox admission");
+    };
+    parent
 }
 
 async fn admit_lifecycle_fixture(

@@ -1,7 +1,11 @@
-use super::{model::Record, read, unavailable, NativePreparedPlan};
-use crate::store::sandbox_mongo::{signed, unsigned, MongoSandboxStore};
-use layer2_core::sandbox::{SandboxStoreError, WarmSandbox, WarmSandboxState};
-use mongodb::bson::{doc, Bson, DateTime, Document};
+//! Acquire and maintain durable custody of preparation and Ready health checks.
+use super::{model::Record, read, unavailable, NativePreparedPlan, ReadyProofRequest};
+use crate::store::sandbox_mongo::signed;
+use crate::store::sandbox_mongo::{unsigned, MongoSandboxStore};
+use layer2_core::sandbox::SandboxStoreError;
+use layer2_core::sandbox::{WarmSandbox, WarmSandboxState};
+use mongodb::bson::Document;
+use mongodb::bson::{doc, Bson, DateTime};
 use mongodb::options::ReturnDocument;
 
 pub(crate) struct NativePreparedClaim {
@@ -54,25 +58,48 @@ impl MongoSandboxStore {
 
     /// Scheduling eligibility only; the durable token still owns every effect.
     /// The two ready-class flags select agent-only and machine health probes.
+    #[cfg(test)]
     pub(crate) async fn claim_native_prepared_work_for(
         &self,
         at: &str,
         until: &str,
         ready_classes: [bool; 2],
     ) -> Result<Option<NativePreparedClaim>, SandboxStoreError> {
-        let until_date = timestamp(until)?;
-        if layer2_core::seconds_from_rfc3339(at).is_none() || until <= at {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let lane_filter = match (
+        let lane = match (
             self.default_pool_holds.lane(false),
             self.default_pool_holds.lane(true),
         ) {
             (true, true) => return Ok(None),
-            (true, false) => doc! {"machine": true},
-            (false, true) => doc! {"machine": {"$ne": true}},
-            (false, false) => Document::new(),
+            (true, false) => Some(true),
+            (false, true) => Some(false),
+            (false, false) => None,
         };
+        self.claim_due_prepared_work(at, until, ready_classes, lane, None)
+            .await
+    }
+
+    pub(crate) async fn claim_prepared_ready_health(
+        &self,
+        at: &str,
+        until: &str,
+        expected: &ReadyProofRequest,
+    ) -> Result<Option<NativePreparedClaim>, SandboxStoreError> {
+        self.claim_due_prepared_work(at, until, [false, false], None, Some(expected))
+            .await
+    }
+
+    async fn claim_due_prepared_work(
+        &self,
+        at: &str,
+        until: &str,
+        ready_classes: [bool; 2],
+        lane: Option<bool>,
+        ready: Option<&ReadyProofRequest>,
+    ) -> Result<Option<NativePreparedClaim>, SandboxStoreError> {
+        let until_date = timestamp(until)?;
+        if layer2_core::seconds_from_rfc3339(at).is_none() || until <= at {
+            return Err(SandboxStoreError::Conflict);
+        }
         let mut states = vec![doc! {"state":{"$in":["preparing","installing","retiring"]}}];
         for (machine, allowed) in [false, true].into_iter().zip(ready_classes) {
             if allowed {
@@ -91,7 +118,23 @@ impl MongoSandboxStore {
             server_due("lease_until"),server_due("check_after"),
             {"$gt":[until_date,"$$NOW"]}, eligible_claim_token(),
         ]}};
-        eligible.extend(lane_filter);
+        if let Some(expected) = ready {
+            eligible.remove("$or");
+            eligible.extend(doc! {
+                "_id": expected.id.as_str(),
+                "state": "ready",
+                "revision": signed(expected.revision, "native prepared revision")
+                    .map_err(SandboxStoreError::Corrupt)?,
+            });
+        }
+        if let Some(machine) = lane {
+            let channel = if machine {
+                Bson::Boolean(true)
+            } else {
+                doc! {"$ne":true}.into()
+            };
+            eligible.insert("machine", channel);
+        }
         // Keep indexed caller bounds as discovery hints, but an ahead caller
         // cannot steal server-live work or run a future scheduled probe.
         self.native_prepared
@@ -227,7 +270,6 @@ impl MongoSandboxStore {
         if result.matched_count != 1 {
             return Err(SandboxStoreError::Conflict);
         }
-        self.warmup_changed.notify_one();
         Ok(())
     }
 }
@@ -243,10 +285,16 @@ fn allowed(old: WarmSandboxState, next: WarmSandboxState) -> bool {
     )
 }
 fn filter(claim: &NativePreparedClaim) -> Result<mongodb::bson::Document, SandboxStoreError> {
-    Ok(
-        doc! {"_id":claim.record.id.as_str(),"kind":"reservation","lease_token":claim.token()?,
-        "revision":signed(claim.record.revision,"native prepared revision").map_err(SandboxStoreError::Corrupt)?},
-    )
+    // Cutover can change the query state while this claim still owns its lease.
+    let state = super::record_bson(&claim.record.state).map_err(SandboxStoreError::Corrupt)?;
+    Ok(doc! {
+        "_id": claim.record.id.as_str(),
+        "kind": "reservation",
+        "state": state,
+        "lease_token": claim.token()?,
+        "revision": signed(claim.record.revision, "native prepared revision")
+            .map_err(SandboxStoreError::Corrupt)?,
+    })
 }
 
 fn eligible_claim_token() -> Document {

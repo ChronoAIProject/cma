@@ -1,6 +1,6 @@
 use super::command_ledger_tests::execution_tests::resource_execution::revival::revive_managed_sandbox;
+use crate::store::released_runtimes::test_support::ControlledSource;
 use crate::store::MongoSandboxStore;
-use crate::warm_pools::tests::runtime_pointer::released_source::ControlledSource;
 use layer3_adapter::{ReleasedRuntime, ReleasedRuntimeSource};
 use std::sync::Arc;
 

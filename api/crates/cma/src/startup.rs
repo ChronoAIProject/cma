@@ -22,10 +22,8 @@ use crate::{
     config::{Config, StartupConfig},
     read_telemetry,
     shutdown::{self, signalled, ShutdownCoordinator},
-    startup_timing::{observe, observe_managed_machine_scope, Phase},
-    telemetry,
-    warm_pools::{startup::WarmPoolStartup, NativeWarmPools},
-    with_cors, with_request_context,
+    startup_timing::{observe, observe_managed_machine_scope},
+    telemetry, with_cors, with_request_context,
 };
 
 // Match the Gateway's longest accepted connection before draining workers.
@@ -97,7 +95,6 @@ async fn serve_inner(
 
 async fn start_pool_recovery(
     pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
-    pools: Option<Arc<NativeWarmPools>>,
     admission: &Admission,
     shutdown: &mut ShutdownCoordinator,
 ) -> Result<(), String> {
@@ -106,6 +103,8 @@ async fn start_pool_recovery(
     if admission.is_draining() {
         return Ok(());
     }
+    // Warm Pool v2 starts without waiting for pool readiness; only the
+    // released runtime pointer is bootstrapped before its writer is ready.
     if let Some(controller) = pointer {
         let (writer_ready, booting) = watch::channel(false);
         controller.register_boot().await?;
@@ -122,88 +121,19 @@ async fn start_pool_recovery(
                 .await
                 .map_err(|error| error.to_string())?;
         }
-        let outcome = pointer_pool_startup(&controller, Some(admission)).await?;
-        if !matches!(outcome, WarmPoolStartup::Stopping) && !admission.is_draining() {
+        observe("runtime_pointer_bootstrap", controller.bootstrap(), |_| {
+            None
+        })
+        .await?;
+        if !admission.is_draining() {
             writer_ready.send_replace(true);
             shutdown.push(
                 "runtime_pointer_reconciliation",
                 controller.spawn(shutdown.subscribe()),
             );
         }
-    } else if let Some(pools) = pools {
-        fixed_pool_startup(&pools, Some(admission)).await?;
     }
     Ok(())
-}
-
-pub(crate) async fn pointer_pool_startup(
-    controller: &crate::runtime_pointer::RuntimePointerController,
-    admission: Option<&Admission>,
-) -> Result<WarmPoolStartup, String> {
-    observe(
-        "default_warm_pool_configuration",
-        controller.bootstrap(),
-        |_| None,
-    )
-    .await?;
-    observe_pool_readiness(controller.await_active_ready(admission)).await
-}
-
-pub(crate) async fn fixed_pool_startup(
-    pools: &NativeWarmPools,
-    admission: Option<&Admission>,
-) -> Result<WarmPoolStartup, String> {
-    let held = observe(
-        "default_warm_pool_configuration",
-        pools.ensure_fixed_defaults(),
-        |_| None,
-    )
-    .await
-    .map_err(|error| format!("native warm pool default is not usable: {error:?}"))?;
-    observe_pool_readiness(async {
-        if admission.is_some_and(Admission::is_draining) {
-            return Ok(WarmPoolStartup::Stopping);
-        }
-        if pools.default_held(false) {
-            return Ok(WarmPoolStartup::ConfigurationDrift);
-        }
-        let readiness = pools
-            .await_fixed_default_ready(admission)
-            .await
-            .map_err(|error| format!("native warm pool startup readiness failed: {error:?}"))?;
-        // Capacity deferral carries proof needed by the caller. A held machine
-        // lane has already reported its drift during default configuration.
-        if held
-            && matches!(
-                readiness,
-                WarmPoolStartup::Ready | WarmPoolStartup::ZeroTarget
-            )
-        {
-            return Ok(WarmPoolStartup::ConfigurationDrift);
-        }
-        Ok(readiness)
-    })
-    .await
-}
-
-async fn observe_pool_readiness(
-    readiness: impl Future<Output = Result<WarmPoolStartup, String>>,
-) -> Result<WarmPoolStartup, String> {
-    let phase = Phase::new("default_warm_pool_readiness");
-    let result = readiness.await;
-    let (outcome, desired) = match &result {
-        Ok(WarmPoolStartup::Ready) => ("ok", None),
-        Ok(WarmPoolStartup::ZeroTarget) => ("zero_target", None),
-        Ok(WarmPoolStartup::ConfigurationDrift) => ("configuration_drift", None),
-        Ok(WarmPoolStartup::CapacityDeferred(proof)) => {
-            ("capacity_deferred", Some(proof.desired() as usize))
-        }
-        Ok(WarmPoolStartup::Stopping) => ("stopped", None),
-        Err(_) => ("error", None),
-    };
-    crate::warm_pools::telemetry::startup(outcome);
-    phase.finish(outcome, desired);
-    result
 }
 
 async fn bind(address: SocketAddr) -> Result<TcpListener, String> {
@@ -276,32 +206,6 @@ fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut Shutdo
     shutdown.push(
         "worker_observations",
         composition.worker_observations.spawn(shutdown.subscribe()),
-    );
-    shutdown.push(
-        "native_warm_pool_observations",
-        composition
-            .native_warm_pools
-            .clone()
-            .spawn_observations(shutdown.subscribe()),
-    );
-    if let Some(discovery) = composition.agent_manager.as_ref().and_then(|manager| {
-        composition.native_warm_pools.spawn_cold_pool_discovery(
-            manager.coordinator.instance_id.clone(),
-            shutdown.subscribe(),
-        )
-    }) {
-        shutdown.push("native_cold_pool_retirements", discovery);
-    }
-    shutdown.push(
-        "native_warm_pools",
-        composition.native_warm_pools.spawn_supervised(
-            shutdown.subscribe(),
-            composition.workers.get("native_warm_pools"),
-        ),
-    );
-    shutdown.push(
-        "native_prepared",
-        composition.native_prepared.spawn(shutdown.subscribe()),
     );
     shutdown.push(
         "agent_access",

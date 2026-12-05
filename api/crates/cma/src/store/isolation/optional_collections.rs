@@ -20,7 +20,7 @@ pub(crate) const OPTIONAL_COLLECTIONS: &[&str] = &[
     super::super::agent_observation::COLLECTION,
     super::super::released_runtimes::COLLECTION,
     super::super::released_runtimes::TRANSITIONS_COLLECTION,
-    super::super::native_cold_pool_retirements::COLLECTION,
+    super::super::legacy_schema::NATIVE_COLD_POOL_RETIREMENTS,
     super::super::creation_outcomes::COLLECTION,
     cma_service_migrations::warm_pool_v2::LANE_RELEASES,
     cma_service_migrations::warm_pool_v2::WARM_POOL_TARGETS_V2,

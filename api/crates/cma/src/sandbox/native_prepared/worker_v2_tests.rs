@@ -382,7 +382,7 @@ fn test_policy() -> HomeVolumePolicy {
     }
 }
 
-fn test_routing(member: &str) -> (Arc<ShardRouter>, DispatchRouting, WakeAfterCommit) {
+pub(crate) fn test_routing(member: &str) -> (Arc<ShardRouter>, DispatchRouting, WakeAfterCommit) {
     let (router, routing) = DispatchRouting::standalone(member.into());
     let started = Instant::now();
     router

@@ -59,6 +59,9 @@ pub(super) async fn reserve(
 tokio::task_local! {
     // Scoped to the exact initial Create Home step by its fenced worker.
     pub(super) static INITIAL_CREATE_ASSIGNMENT: bool;
+    // Scoped to one fenced cold Create: its Claim carries the Sandbox's
+    // deterministic allocation key, which a journaled Create requires.
+    pub(super) static COLD_CREATE_ALLOCATION: ();
 }
 
 pub(super) async fn next(
@@ -81,10 +84,7 @@ pub(super) async fn next(
         None => {
             let allocation =
                 DeterministicKeyTree::runtime_allocation_name(&current.request.sandbox_id);
-            let claim = if crate::store::native_pool_admission::COLD_CREATE_LEASE
-                .try_with(|_| ())
-                .is_ok()
-            {
+            let claim = if COLD_CREATE_ALLOCATION.try_with(|_| ()).is_ok() {
                 pools.claim_named(&native.request, &allocation).await?
             } else {
                 // Idle preparation is governed by its independent pool lease.

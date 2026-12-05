@@ -95,7 +95,7 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("cma_document_artifacts", Owner(&["owner_subject", "audit_owner_subject"]) => true, Reference(ReferenceRule::Documents) => false),
     entry!("cma_document_quotas", ObjectAccounting => false),
     entry!("native_warm_pool_targets", Global => true),
-    entry!(crate::store::native_cold_pool_retirements::COLLECTION, Global => true),
+    entry!(crate::store::legacy_schema::NATIVE_COLD_POOL_RETIREMENTS, Global => true),
     entry!("released_runtimes", Global => true),
     entry!("released_runtime_transitions", Global => true),
     entry!("cma_agent_manager_members", Global => true),

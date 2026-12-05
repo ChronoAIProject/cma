@@ -198,7 +198,7 @@ async fn dropping_the_router_cancels_the_inflight_check_and_stops_retries() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn execution_capability_is_separate_from_store_and_optional_warm_capacity() {
+async fn execution_capability_is_separate_from_store_and_optional_workers() {
     let probe = Arc::new(Probe::default());
     let workers = crate::worker_supervision::Workers::new();
     let app = router_with_workers(probe.clone(), workers.clone(), None);
@@ -221,10 +221,7 @@ async fn execution_capability_is_separate_from_store_and_optional_warm_capacity(
         activity.waiting(Duration::from_secs(1), "execution_slots");
     }
     assert_eq!(response(&app, "/ready").await.0, StatusCode::OK);
-    assert_eq!(
-        workers.get("native_warm_pools").snapshot().state,
-        "starting"
-    );
+    assert_eq!(workers.get("outbox").snapshot().state, "starting");
     let calls = probe.calls.load(Ordering::SeqCst);
     for _ in 0..50 {
         assert_eq!(response(&app, "/ready").await.0, StatusCode::OK);

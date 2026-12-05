@@ -1,4 +1,4 @@
-//! Opt-in Warm Pool v2 composition wiring WP-1 (`layer3-adapter`), WP-2
+//! Warm Pool v2 composition wiring WP-1 (`layer3-adapter`), WP-2
 //! (`store::warm_pools_v2`, `provision_pool_v2`, `worker_v2`, `pool_claim_cleanup`),
 //! and WP-3 (`warm_pools_v2` controllers, admin service, and non-blocking startup).
 
@@ -18,7 +18,9 @@ use crate::{
     config::Config,
     outbox::pool_claim_cleanup::{NativePoolCleanupBridge, PoolClaimCleanupEffects},
     sandbox::{
-        native_prepared::worker_v2::{NativePreparedWorkerV2, PreparedBufferTargets},
+        native_prepared::worker_v2::{
+            NativePreparedWorkerV2, PreparedBufferTargets, PreparedReservationRunner,
+        },
         provision_pool_v2::ProvisionPoolV2Deps,
         SandboxLifecycleComposition,
     },
@@ -40,16 +42,6 @@ use crate::{
         store_bridge::WarmPoolV2StoreBridge,
     },
 };
-
-const ENABLE_ENV: &str = "CHRONO_WARM_POOL_V2_ENABLED";
-
-/// Explicit opt-in gate; stays off by default until Wave-3 cutover so legacy
-/// pools and existing test suites run unchanged.
-pub(super) fn enabled() -> bool {
-    std::env::var(ENABLE_ENV)
-        .ok()
-        .is_some_and(|raw| raw.eq_ignore_ascii_case("true"))
-}
 
 pub(super) struct WarmPoolV2Composition {
     deps: WarmPoolV2Deps,
@@ -101,28 +93,36 @@ impl WarmPoolV2Composition {
     }
 }
 
-/// G11: an opted-in Warm Pool v2 composes on every replica or the process refuses
-/// to start; it never silently serves the legacy pools behind an enabled flag.
-fn refuse_if_enabled(enabled: bool, missing: &str) -> Result<(), String> {
-    if enabled {
-        return Err(format!("{ENABLE_ENV}=true requires {missing}"));
+/// G11: where new Sandboxes are allocated on `agent-sandbox`, Warm Pool v2 composes
+/// on every replica or the process refuses to start; it never silently runs without
+/// its pools. Other providers have no pools to compose.
+fn refuse_if_required(required: bool, missing: &str) -> Result<(), String> {
+    if required {
+        return Err(format!(
+            "CHRONO_SANDBOX_PROVIDER=agent-sandbox requires {missing}"
+        ));
     }
     Ok(())
 }
 
 /// Assemble and attach Warm Pool v2 to admin routes and Op 1B sandbox lifecycle
-/// when explicitly opted in. With the flag on, a missing `agent-sandbox` pool
-/// client or home policy fails startup instead of disabling v2.
+/// whenever an `agent-sandbox` pool client and a home policy are configured. When
+/// new Sandboxes are allocated on `agent-sandbox`, a missing pool client or home
+/// policy fails startup instead of composing without Warm Pool v2.
 pub(super) fn attach(
     config: &Config,
     stores: &MongoStores,
-    pools_bundle: Option<(Arc<AgentSandboxPools>, PoolReflectorHandle)>,
+    (pools_bundle, preparation): (
+        Option<(Arc<AgentSandboxPools>, PoolReflectorHandle)>,
+        Arc<dyn layer3_adapter::SandboxAdapter>,
+    ),
     (routing, wake, member_id): (&DispatchRouting, &WakeAfterCommit, &str),
     sandbox_lifecycle: &SandboxLifecycleComposition,
     admin: AdminState,
 ) -> Result<(AdminState, Option<WarmPoolV2Composition>), String> {
+    let required = config.runtime.allocate_agent_sandbox;
     let Some((pools, reflector)) = pools_bundle else {
-        refuse_if_enabled(enabled(), "the agent-sandbox provider")?;
+        refuse_if_required(required, "the agent-sandbox provider")?;
         return Ok((admin, None));
     };
     let Some(home_policy) = config
@@ -131,7 +131,7 @@ pub(super) fn attach(
         .clone()
         .or_else(|| config.runtime.home_policy.clone())
     else {
-        refuse_if_enabled(enabled(), "an agent-sandbox home policy")?;
+        refuse_if_required(required, "an agent-sandbox home policy")?;
         return Ok((admin, None));
     };
 
@@ -222,6 +222,15 @@ pub(super) fn attach(
     );
     sandbox_lifecycle.install_warm_pool_v2(provision_deps);
 
+    if !stores
+        .sandbox_model
+        .install_prepared_ready_health(PreparedReservationRunner::new(
+            preparation,
+            &config.deployment_id,
+        ))
+    {
+        return Err("prepared Ready health already configured".into());
+    }
     let buffer_port = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
         &stores.sandbox_model,
     ));
@@ -263,14 +272,17 @@ pub(super) fn attach(
 
 #[cfg(test)]
 mod tests {
-    use super::{refuse_if_enabled, ENABLE_ENV};
+    use super::refuse_if_required;
 
     #[test]
-    fn an_enabled_v2_without_its_provider_or_home_policy_refuses_to_start() {
+    fn agent_sandbox_allocation_without_its_provider_or_home_policy_refuses_to_start() {
         for missing in ["the agent-sandbox provider", "an agent-sandbox home policy"] {
-            assert_eq!(refuse_if_enabled(false, missing), Ok(()));
-            let refused = refuse_if_enabled(true, missing).unwrap_err();
-            assert_eq!(refused, format!("{ENABLE_ENV}=true requires {missing}"));
+            assert_eq!(refuse_if_required(false, missing), Ok(()));
+            let refused = refuse_if_required(true, missing).unwrap_err();
+            assert_eq!(
+                refused,
+                format!("CHRONO_SANDBOX_PROVIDER=agent-sandbox requires {missing}")
+            );
         }
     }
 }

@@ -73,8 +73,8 @@ pub(super) async fn serve(
                     &probe.database,
                     config,
                     composition.runtime_pointer.is_some(),
-                    composition.agent_manager.is_some()
-                        && composition.native_warm_pools.has_cold_pool_discovery(),
+                    // The cold pool retirement journal is retired with Warm Pool v2.
+                    false,
                 ).await.map_err(str::to_owned)
             },
         )) => result,
@@ -191,8 +191,6 @@ pub(super) async fn serve(
                             &mut shutdown, &dependency, composition.creation_outcomes.clone(),
                         );
                         let pointer = composition.runtime_pointer.clone();
-                        let pools = config.runtime.agent_sandbox_home_policy.as_ref()
-                            .map(|_| composition.native_warm_pools.clone());
                         openapi.start(
                             dependency.clone(),
                             layer1_public::rest::openapi_cache::warm,
@@ -216,7 +214,7 @@ pub(super) async fn serve(
                         let result = {
                             // Keep the pool future off the startup polling stack.
                             let recover_pools =
-                                Box::pin(start_pool_recovery(pointer, pools, &admission, &mut shutdown));
+                                Box::pin(start_pool_recovery(pointer, &admission, &mut shutdown));
                             let pools_ready = finish_startup(gate, Some(&admission), recover_pools);
                             tokio::pin!(pools_ready);
                             tokio::select! {

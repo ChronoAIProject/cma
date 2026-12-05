@@ -403,12 +403,6 @@ mod tests;
 mod b6_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn cold_sweep_acquisition_requires_scalar_dates() {
-        super::tests::cold_sweep_and_retirement_authority().await;
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn malformed_global_claims_hold_orphans() {
         super::tests::schedule_tests::malformed_global_claims_hold_orphans().await;
     }

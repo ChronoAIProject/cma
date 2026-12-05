@@ -8,7 +8,7 @@ use mongodb::{
 };
 use std::{sync::Arc, time::Duration};
 
-use crate::{startup::Dependency, warm_pools::DefaultPoolHolds};
+use crate::{startup::Dependency, store::default_pool_holds::DefaultPoolHolds};
 
 use super::{
     sandbox_mongo::{

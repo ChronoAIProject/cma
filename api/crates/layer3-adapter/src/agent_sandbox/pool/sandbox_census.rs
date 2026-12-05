@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use kube::ResourceExt;
 
 use super::{
-    cleanup_inventory::complete, retirement_inventory::owners, unavailable, AgentSandboxPools,
+    association::owners, cleanup_inventory::complete, unavailable, AgentSandboxPools,
     NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION,
 };
 

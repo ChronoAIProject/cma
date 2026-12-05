@@ -103,7 +103,6 @@ pub(crate) struct SandboxLifecycleConfig {
 
 pub(crate) struct SandboxLifecycleComposition {
     inline_lifecycle: Option<crate::agent_lifecycle::LifecycleDrain>,
-    warmup: super::warmup::LegacyWarmSandboxCleanup,
     reconciliation: SandboxReconciler,
     sandbox_worker: Arc<SandboxWorker>,
     sandbox: SandboxScheduler,
@@ -178,10 +177,6 @@ impl SandboxLifecycleComposition {
             })
         } else {
             None
-        };
-        let warmup = super::warmup::LegacyWarmSandboxCleanup {
-            store: dependencies.store.clone(),
-            adapter: dependencies.adapter.clone(),
         };
         let reconciliation = SandboxReconciler::new(
             dependencies.store.clone(),
@@ -401,7 +396,6 @@ impl SandboxLifecycleComposition {
 
         Ok(Self {
             inline_lifecycle: None,
-            warmup,
             updates,
             reconciliation: reconciliation.with_revive_recovery_worker(sandbox_worker.clone()),
             sandbox_worker: Arc::clone(&sandbox_worker),

@@ -11,7 +11,7 @@ pub(super) enum Policy {
     Independent,
     Empty,
 }
-use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
+use crate::store::legacy_schema::NATIVE_COLD_POOL_RETIREMENTS as COLD_POOL_RETIREMENTS;
 use cma_service_migrations::{atomic_lifecycle as migration, warm_pool_v2};
 use mongodb::bson::{doc, Document};
 use std::sync::LazyLock;

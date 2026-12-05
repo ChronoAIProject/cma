@@ -77,13 +77,7 @@ impl ControlPlaneComposition {
         let hierarchy = HierarchyReadService::new(stores.sandbox_model.clone())
             .with_detail_timings(config.features.sandbox_detail_timings)
             .with_resource_access(resource_access.clone());
-        let runtime = runtime::RuntimeServices::new(
-            config,
-            &stores,
-            adapter.clone(),
-            adapters.pool_admission,
-        )?;
-        let native_warm_pools = runtime.warm_pools.clone();
+        let runtime = runtime::RuntimeServices::new(config, &stores, adapter.clone())?;
         let operations: Arc<dyn OperationStore> = stores.operations.clone();
         let profiles = profiles::route_state(&stores, &operations, &settings, profile_policy);
         let hierarchy = HierarchyState::new(
@@ -181,8 +175,11 @@ impl ControlPlaneComposition {
             &worker_holder,
         )?;
         let outbox = outbox.worker(&stores, routing.clone(), &shard_membership, &workers);
-        let wake =
-            shard_membership.post_commit_wake(relay.as_ref(), routing.clone(), worker_holder.clone())?;
+        let wake = shard_membership.post_commit_wake(
+            relay.as_ref(),
+            routing.clone(),
+            worker_holder.clone(),
+        )?;
         let admin = runtime_inventory::admin_state(
             config.features,
             Arc::clone(&settings),
@@ -192,14 +189,13 @@ impl ControlPlaneComposition {
         )
         .with_user_directory(Arc::clone(&users))
         .with_maintenance(stores.sandbox_model.clone())
-        .with_warm_pools(native_warm_pools.clone())
         .with_platform_spend(stores::platform_spend(&stores, &activity, &settings))
         .with_admission_ceilings(stores::admission_ceilings(&stores, config))
         .with_admission_control(stores::admission_control(&stores, config));
         let (admin, warm_pool_v2) = warm_pool_v2::attach(
             config,
             &stores,
-            adapters.agent_sandbox_pools,
+            (adapters.agent_sandbox_pools, adapters.prepared),
             (&routing, &wake, &worker_holder),
             &sandbox_lifecycle,
             admin,
@@ -438,10 +434,8 @@ impl ControlPlaneComposition {
             command_scheduler,
             sandbox_control_scheduler,
             sandbox_lifecycle,
-            native_warm_pools,
             warm_pool_v2,
             runtime_pointer: runtime.pointer,
-            native_prepared: adapters.preparation,
             agent_access_worker: agent_access.worker,
         })
     }

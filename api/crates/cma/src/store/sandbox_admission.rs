@@ -37,7 +37,7 @@ pub(super) enum AdmissionError {
     Driver(mongodb::error::Error),
     Retry(mongodb::error::Error),
     Duplicate,
-    PreparedLeaseBusy,
+    PreparedLeaseBusy(Option<super::native_prepared::ReadyProofRequest>),
 }
 
 impl From<super::agent_conversation_store::ApplyError> for AdmissionError {
@@ -275,9 +275,13 @@ where
                     warm_receiver_fence,
                 } => ("hit", Some(warm_receiver_fence)),
                 ClaimOutcome::Busy if wait_for_prepared_lease => {
-                    return Err(AdmissionError::PreparedLeaseBusy);
+                    return Err(AdmissionError::PreparedLeaseBusy(None));
                 }
                 ClaimOutcome::Busy => ("miss_health_lease_timeout", None),
+                ClaimOutcome::NeedsHealth(expected) if wait_for_prepared_lease => {
+                    return Err(AdmissionError::PreparedLeaseBusy(Some(expected)));
+                }
+                ClaimOutcome::NeedsHealth(_) => ("miss_stale_ready_proof", None),
                 ClaimOutcome::Miss(reason) => (reason, None),
             }
         } else {

@@ -2,11 +2,10 @@
 use super::LIFECYCLE_MIGRATION_LEDGER;
 use crate::store::{
     agent_capacity_recovery, agent_log_segments, agent_observation, allocation_buckets, auth,
-    budget, creation_outcomes, home_backups, media_uploads, message_feedback, migrations,
-    native_cold_pool_retirements, native_prepared, native_warm_pools, released_runtimes,
-    request_limits, retained_consents, sandbox_colors, sandbox_credentials,
-    sandbox_metric_bindings, sandbox_metric_rollups, sandbox_mongo, sandbox_usage,
-    sandbox_usage_export, sandbox_usage_rollups, usage_reports,
+    budget, creation_outcomes, home_backups, legacy_schema, media_uploads, message_feedback,
+    migrations, native_prepared, released_runtimes, request_limits, retained_consents,
+    sandbox_colors, sandbox_credentials, sandbox_metric_bindings, sandbox_metric_rollups,
+    sandbox_mongo, sandbox_usage, sandbox_usage_export, sandbox_usage_rollups, usage_reports,
 };
 use cma_service_migrations::{atomic_lifecycle, warm_pool_v2};
 
@@ -43,8 +42,8 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     "visitor_launch_days",
     crate::document_artifacts::COLLECTION,
     crate::document_artifacts::QUOTA_COLLECTION,
-    native_warm_pools::COLLECTION,
-    native_cold_pool_retirements::COLLECTION,
+    legacy_schema::NATIVE_WARM_POOL_TARGETS,
+    legacy_schema::NATIVE_COLD_POOL_RETIREMENTS,
     native_prepared::COLLECTION,
     "runtime_backend_routes",
     "activity",

@@ -30,7 +30,7 @@ impl MongoStores {
         store::event_workers::MongoEventWorkerProfileStore::prepare_schema(db)
             .await
             .map_err(|_| StoreError::Unavailable("initialize event worker profiles".into()))?;
-        store::native_warm_pools::MongoNativeWarmPools::prepare_schema(db).await?;
+        store::legacy_schema::declare_native_warm_pool_targets(db).await?;
         store::message_feedback::MongoMessageFeedbackStore::prepare_schema(db).await?;
         store::sandbox_colors::MongoSandboxColorStore::prepare_schema(db).await?;
         store::request_limits::MongoRequestLimits::prepare_schema(db).await?;

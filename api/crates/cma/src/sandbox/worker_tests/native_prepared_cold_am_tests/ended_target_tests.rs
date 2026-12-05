@@ -47,9 +47,9 @@ fn run_rejects_ended_target_with_another_live_bridge() -> Pin<Box<dyn Future<Out
             .load(Ordering::SeqCst);
         let (a_reached, a_release) = env.am_a.proxy.arm_before_status();
         env.make_due(&sandbox_id).await;
-        let claim_a = ColdAmEnv::claim_ready(&env.am_a).await;
+        let claim_a = env.claim_ready(&env.am_a, &sandbox_id).await;
         let fence_a = claim_a.claim_fence();
-        let mut a_future = Box::pin(env.am_a.worker.run_claim(claim_a));
+        let mut a_future = Box::pin(env.am_a.worker.run_claim(&env.am_a.store, claim_a));
 
         tokio::select! {
             res = &mut a_future => panic!("AM A finished before request barrier: {res:?}"),

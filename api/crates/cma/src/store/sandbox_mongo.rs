@@ -67,7 +67,7 @@ pub(super) const WORKSPACE_PROFILES: &str = "workspace_profiles";
 pub(super) const WORKSPACE_PROFILE_REVISIONS: &str = "workspace_profile_revisions";
 pub(super) const SANDBOX_PROFILES: &str = "sandbox_profiles";
 pub(super) const SANDBOX_PROFILE_REVISIONS: &str = "sandbox_profile_revisions";
-pub(super) const WARM_SANDBOXES: &str = "warm_sandboxes";
+pub(super) use super::legacy_schema::WARM_SANDBOXES;
 pub(super) const SANDBOX_BILLING: &str = "sandbox_billing_state";
 
 mod collections;
@@ -78,6 +78,8 @@ use collections::SANDBOX_COLLECTIONS;
 #[derive(Clone)]
 pub struct MongoSandboxStore {
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
+    pub(super) prepared_health:
+        Arc<OnceLock<crate::sandbox::native_prepared::worker_v2::PreparedReservationRunner>>,
     pub(crate) missing_runtime_stop_enabled: bool,
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,
@@ -182,7 +184,7 @@ pub struct MongoSandboxStore {
     #[cfg(test)]
     pub(super) warm_runtime_version: Option<String>,
     pub(super) managed_runtime_version: Option<String>,
-    pub(crate) default_pool_holds: std::sync::Arc<crate::warm_pools::DefaultPoolHolds>,
+    pub(crate) default_pool_holds: std::sync::Arc<super::default_pool_holds::DefaultPoolHolds>,
     pub(crate) runtime_image_origin_enabled: bool,
     pub(crate) fresh_machine_image_origin_enabled: bool,
     pub(crate) managed_machine_updates: crate::config::ManagedMachineUpdates,
@@ -195,7 +197,6 @@ pub struct MongoSandboxStore {
     pub(super) released_lanes: Option<super::released_runtimes::MongoReleasedRuntimes>,
     #[cfg(test)]
     pub(super) warm_home_policy: Option<layer3_adapter::HomeVolumePolicy>,
-    pub(crate) warmup_changed: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) native_prepared_changed: std::sync::Arc<tokio::sync::Notify>,
     // Coalesced process-local hints; durable discovery owns recovery and authority.
     pub(crate) sandbox_admitted: std::sync::Arc<tokio::sync::Notify>,
@@ -385,7 +386,7 @@ impl MongoSandboxStore {
         super::resource_access::ensure_artifact_indexes(&store.agent_artifacts).await?;
         super::sandbox_events::ensure_indexes(&store.sandbox_events).await?;
         super::checkpoints::ensure_indexes(&store.checkpoints).await?;
-        super::warm_sandboxes::ensure_indexes(&store.warm_sandboxes).await?;
+        super::legacy_schema::declare_warm_sandboxes(&store.warm_sandboxes).await?;
         super::native_prepared::ensure_indexes(&store.native_prepared).await?;
         Ok(())
     }

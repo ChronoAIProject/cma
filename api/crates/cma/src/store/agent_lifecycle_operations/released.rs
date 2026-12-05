@@ -1,4 +1,3 @@
-use futures_util::TryStreamExt;
 use layer1_public::rest::AgentLifecycleCreateRequest;
 use layer2_core::profiles::private_sandbox_profile_id;
 use layer2_core::released_runtime::ReleasedLane;
@@ -7,9 +6,8 @@ use layer2_core::sandbox::{
     store::SandboxStoreError,
     Sandbox, SandboxOrigin, SandboxStatus,
 };
-use layer2_core::StoreError;
 use layer3_adapter::ReleasedRuntime;
-use mongodb::{bson::Document, Database};
+use mongodb::Database;
 
 use super::{doc, majority_collection, schema, LifecycleBehavior, LifecycleRecord, COLLECTION};
 use crate::store::released_runtimes::MongoReleasedRuntimes;
@@ -253,133 +251,6 @@ pub(in crate::store) async fn admitted_release(
         agent,
         machine,
     }))
-}
-
-pub(in crate::store) async fn protects_pool(
-    database: &Database,
-    machine: bool,
-    image: &str,
-    capacity: Option<layer3_adapter::SandboxCapacity>,
-) -> mongodb::error::Result<bool> {
-    // Include old admissions made before the durable lane marker existed.
-    let mut filter = doc! {
-        "status": { "$in": ["queued", "running", "ready", "waiting_for_connection"] },
-        "canary_admission": mongodb::bson::Bson::Null,
-        "input.request.image": mongodb::bson::Bson::Null,
-        "input.request.workspace_id": mongodb::bson::Bson::Null,
-        "input.request.sandbox_id": mongodb::bson::Bson::Null,
-    };
-    if machine {
-        filter.insert("input.resolved_image", image);
-        filter.insert("input.request.machine_included", true);
-    } else {
-        filter.insert("input.request.machine_included", doc! { "$ne": true });
-        let branches = if capacity.is_some() {
-            // On a same-image Standard retirement, any active managed Standard
-            // admission targeting this image—including unpinned default-Agent
-            // operations—can select the pool unless its immutable admitted
-            // capacity differs.
-            vec![
-                doc! {"input.resolved_image": image},
-                doc! {"repository_access_pin.runtime_image": image},
-                doc! {
-                    "input.resolved_image": mongodb::bson::Bson::Null,
-                    "repository_access_pin": mongodb::bson::Bson::Null,
-                },
-            ]
-        } else {
-            vec![
-                doc! {"input.resolved_image": image, "input.request.desktop": true},
-                doc! {
-                    "input.resolved_image": image,
-                    "input.behavior": {"$in": ["repository_choice", "public_repository"]},
-                },
-                doc! {
-                    "repository_access_pin.runtime_image": image,
-                    "input.behavior": {"$in": ["managed_repository", "repository_choice"]},
-                },
-            ]
-        };
-        filter.insert("$or", branches);
-    }
-    if let Some(capacity) = capacity {
-        // The admitted capacity is immutable. A differently sized operation
-        // on the same released image cannot select this exact pool.
-        // Legacy records without a pin must still defer retirement.
-        const MAX_ADMISSIONS: i64 = 10_000;
-        let mut rows = majority_collection::<LifecycleRecord>(database, COLLECTION)
-            .find(filter)
-            .limit(MAX_ADMISSIONS + 1)
-            .await?;
-        let mut count = 0;
-        while let Some(row) = rows.try_next().await? {
-            count += 1;
-            if count > MAX_ADMISSIONS
-                || row
-                    .input
-                    .capacity
-                    .is_none_or(|pin| pin == capacity || pin.cpu_millis == 0 || pin.memory_mib == 0)
-            {
-                return Ok(true);
-            }
-        }
-        return Ok(false);
-    }
-    Ok(majority_collection::<Document>(database, COLLECTION)
-        .find_one(filter)
-        .projection(doc! { "_id": 1 })
-        .await?
-        .is_some())
-}
-
-pub(in crate::store) async fn protects_cold_pool(
-    database: &Database,
-    spec: &layer3_adapter::agent_sandbox::NativePoolSpec,
-) -> Result<bool, StoreError> {
-    const LIMIT: i64 = 10_000;
-    let filter = doc! {
-        "status": {"$nin": ["failed", "succeeded"]},
-        "canary_admission": mongodb::bson::Bson::Null,
-        "input.request.workspace_id": mongodb::bson::Bson::Null,
-        "input.request.sandbox_id": mongodb::bson::Bson::Null,
-    };
-    let unavailable = |_| StoreError::Unavailable("read cold pool lifecycle admissions".into());
-    let mut rows = majority_collection::<LifecycleRecord>(database, COLLECTION)
-        .find(filter)
-        .limit(LIMIT + 1)
-        .await
-        .map_err(unavailable)?;
-    let mut count = 0;
-    while let Some(row) = rows.try_next().await.map_err(unavailable)? {
-        count += 1;
-        if count > LIMIT {
-            return Err(StoreError::Unavailable(
-                "cold pool admissions exceed their bound".into(),
-            ));
-        }
-        if spec.cold_canary {
-            continue;
-        }
-        let image = row
-            .repository_access_pin
-            .as_ref()
-            .map(|pin| pin.runtime_image.as_str())
-            .or(row.input.resolved_image.as_deref());
-        let capacity = row.input.capacity;
-        if image.is_none_or(|uri| {
-            uri == spec.image.uri
-                || super::canary_admission::image_digest(uri)
-                    .zip(super::canary_admission::image_digest(&spec.image.uri))
-                    .is_some_and(|(left, right)| left == right)
-        }) && capacity.is_none_or(|pin| {
-            pin.cpu_millis == 0
-                || pin.memory_mib == 0
-                || (pin.cpu_millis == spec.cpu_millis && pin.memory_mib == spec.memory_mib)
-        }) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]
