@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { focusable, recoverFocus } from '../ui/plate';
+import { focusable, isFocusAvailable, recoverFocus } from '../ui/plate';
 import type { AgentPanel } from './AgentSidePanel';
 
 export function useAgentPanel(
@@ -12,13 +12,20 @@ export function useAgentPanel(
     scope: string;
     panel: AgentPanel;
     expanded?: boolean;
+    commandOpener?: WeakRef<HTMLButtonElement>;
   }>({
     scope,
     panel: undefined,
   });
   if (selection.scope !== scope) setSelection({ scope, panel: undefined });
   const panel = selection.scope === scope ? selection.panel : undefined;
-  const returnComputerFocus = useRef<string | undefined>(undefined);
+  const returnComputerFocus = useRef<
+    | {
+        scope: string;
+        commandOpener?: WeakRef<HTMLButtonElement>;
+      }
+    | undefined
+  >(undefined);
   const computerExpanded = selection.scope === scope && selection.expanded === true;
   const setPanel = useCallback(
     (panel: AgentPanel, expected?: AgentPanel) =>
@@ -28,9 +35,21 @@ export function useAgentPanel(
               scope,
               panel,
               expanded: panel !== undefined && panel !== 'details' && current.expanded,
+              commandOpener:
+                panel !== undefined && panel !== 'details' ? current.commandOpener : undefined,
             }
           : current,
       ),
+    [scope],
+  );
+  const openOperations = useCallback(
+    (opener?: HTMLButtonElement) => {
+      // A retained conversation can remove the invoking command while Operations is open.
+      const commandOpener = opener ? new WeakRef(opener) : undefined;
+      setSelection((current) =>
+        current.scope === scope ? { ...current, panel: 'activity', commandOpener } : current,
+      );
+    },
     [scope],
   );
   const setComputerOpen = useCallback(
@@ -53,13 +72,14 @@ export function useAgentPanel(
     [scope],
   );
   const closePanel = () => {
-    if (panel !== undefined && panel !== 'details') returnComputerFocus.current = scope;
+    if (panel !== undefined && panel !== 'details')
+      returnComputerFocus.current = { scope, commandOpener: selection.commandOpener };
     setPanel(undefined);
   };
   useEffect(() => {
-    const closingScope = returnComputerFocus.current;
+    const closing = returnComputerFocus.current;
     returnComputerFocus.current = undefined;
-    if (closingScope !== scope || panel !== undefined) return;
+    if (closing?.scope !== scope || panel !== undefined) return;
     const main = conversation?.current;
     if (!main || main.closest('[hidden], [inert]')) return;
     // Wait for the compact drawer to release the conversation from inert.
@@ -69,7 +89,12 @@ export function useAgentPanel(
       (element) => element.getAttribute('aria-controls') === 'agent-files-panel',
     );
     const more = controls.find((element) => element.getAttribute('aria-haspopup') === 'menu');
-    recoverFocus(opener ?? more ?? main);
+    const command = closing.commandOpener?.deref();
+    const returnTarget =
+      command && main.contains(command) && isFocusAvailable(command)
+        ? command
+        : (opener ?? more ?? main);
+    recoverFocus(returnTarget);
   }, [scope, panel, conversation]);
   const dismissDetails = () => {
     if (computerExpanded) setComputerExpanded(false);
@@ -78,6 +103,7 @@ export function useAgentPanel(
   return {
     panel,
     setPanel,
+    openOperations,
     setComputerOpen,
     computerExpanded,
     setComputerExpanded,
