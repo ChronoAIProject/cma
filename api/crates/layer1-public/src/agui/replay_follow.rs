@@ -29,7 +29,20 @@ impl Following {
         self.observed_at = tokio::time::Instant::now();
         // The response body can be polled outside the request's durable scope.
         let durable = !self.follow && self.observation.is_none();
-        let read = async {
+        let read = self.read_page(through);
+        if durable {
+            durable_read_scope(read).await
+        } else {
+            read.await
+        }
+    }
+
+    fn read_page(
+        &mut self,
+        through: Option<u64>,
+    ) -> futures_util::future::BoxFuture<'_, Result<AgentEventStreamSnapshot, AgentReadError>> {
+        // Keep the page read out of the async scope's stack frame.
+        Box::pin(async move {
             if let Some(authorization) = &self.authorization {
                 self.state
                     .reads
@@ -41,12 +54,7 @@ impl Following {
                     .owner_event_stream_page(&self.caller, &self.id, &mut self.cursor, through)
                     .await
             }
-        };
-        if durable {
-            durable_read_scope(read).await
-        } else {
-            read.await
-        }
+        })
     }
 
     pub(super) async fn initialize(&mut self, resume_turn: bool) -> Result<(), OpenError> {

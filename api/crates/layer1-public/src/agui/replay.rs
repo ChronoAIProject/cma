@@ -107,7 +107,8 @@ pub(super) async fn replay(
     };
     let id = AgentId(query.thread_id);
     let follow = query.follow.unwrap_or(true);
-    let open = async move {
+    // Bound the future passed through the request's durable read scope.
+    let replay = Box::pin(async move {
         let watching = if follow {
             match state.watch(&id).await {
                 Ok(watching) => watching,
@@ -152,11 +153,11 @@ pub(super) async fn replay(
             return authorized::open(state, resource, id, after, follow, None, watching).await;
         }
         open(state, caller, id, after, follow, None, watching).await
-    };
+    });
     if follow {
-        open.await
+        replay.await
     } else {
-        durable_read_scope(open).await
+        durable_read_scope(replay).await
     }
 }
 
