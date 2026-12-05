@@ -667,6 +667,7 @@ dependencies = [
  "cmaeg-github",
  "cmaeg-http",
  "cmaeg-media",
+ "cmaeg-storage",
  "cmaeg-telegram",
  "dashmap",
  "futures-util",
@@ -786,6 +787,17 @@ name = "cmaeg-media"
 version = "0.1.0"
 dependencies = [
  "infer",
+]
+
+[[package]]
+name = "cmaeg-storage"
+version = "0.1.0"
+dependencies = [
+ "cma-service-migrations",
+ "futures-util",
+ "mongodb",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

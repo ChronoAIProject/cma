@@ -1,11 +1,10 @@
 //! Event Gateway migration entry points and immutable service-local history.
 use cma_service_migrations::{Manifest, Release, Result, Runner};
-use mongodb::{
-    bson::{doc, Document},
-    Database,
-};
+#[cfg(test)]
+use mongodb::bson::Document;
+use mongodb::{bson::doc, Database};
 
-pub const LEDGER: &str = "eg_migration_ledger";
+pub use crate::records::migration_ledger::{migration_role, LEDGER};
 const BASE: &str = "gateway-base-v2";
 const CHANNEL_FLOOR: &str = "gateway-channel-create-fence-floor-v1";
 const SENDER_STOP: &str = "gateway-sender-stop-v1";
@@ -29,9 +28,6 @@ async fn runner(db: &Database) -> Result<Runner> {
             cma_service_migrations::describe(converge(db, *manifest)).await?;
     }
     Ok(Runner::new(db, LEDGER, "cma-event-gateway", &manifests))
-}
-pub fn migration_role(role: Document, database: &str) -> Document {
-    cma_service_migrations::migration_role(role, database, LEDGER)
 }
 fn id(command: &str) -> Result<&'static str> {
     match command {
@@ -239,27 +235,8 @@ pub async fn cli(db: &Database, args: &[&str]) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[tokio::test]
-    async fn manifests_are_described_without_database_io() {
-        let client =
-            mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=1")
-                .await
-                .unwrap();
-        let db = client.database("fixture");
-        let first = runner(&db).await.unwrap();
-        let second = runner(&db).await.unwrap();
-        for manifest in MANIFESTS {
-            let actual = first.manifest(manifest.id).unwrap();
-            assert_ne!(actual.schema_fingerprint, [0; 32]);
-            assert_eq!(
-                actual.checksum(),
-                second.manifest(manifest.id).unwrap().checksum()
-            );
-        }
-    }
-}
+#[path = "migrations_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 mod mongo_tests {
