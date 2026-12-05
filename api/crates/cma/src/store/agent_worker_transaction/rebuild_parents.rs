@@ -40,7 +40,7 @@ pub(in crate::store) async fn startup_custody(
     .await?;
     match result {
         Outcome::Settled(lease) => Ok(lease),
-        Outcome::Deadline => Ok(None),
+        Outcome::Deadline => Err(startup_transaction::deadline_error()),
         Outcome::Exhausted(error) => Err(startup_transaction::unavailable(error)),
         Outcome::Unknown(Some(lease), error) => {
             // Match the postimage of the original renewal, including its receiver epoch.

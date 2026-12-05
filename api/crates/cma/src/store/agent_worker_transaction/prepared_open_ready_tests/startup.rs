@@ -338,11 +338,10 @@ pub(super) async fn assert_startup_ready_refusals(
         )
         .await
         .unwrap();
-    assert!(store
-        .startup_custody(&elapsed, None)
-        .await
-        .unwrap()
-        .is_none());
+    assert_eq!(
+        store.startup_custody(&elapsed, None).await,
+        Err(super::super::startup_transaction::deadline_error())
+    );
     let live = store
         .startup_recovery_custody(&elapsed)
         .await

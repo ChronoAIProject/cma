@@ -174,6 +174,10 @@ pub(in crate::store) fn unavailable(error: impl std::fmt::Display) -> SandboxSto
     SandboxStoreError::Unavailable(error.to_string())
 }
 
+pub(in crate::store) fn deadline_error() -> SandboxStoreError {
+    unavailable("Agent startup transaction timed out")
+}
+
 pub(in crate::store) async fn confirm_starting_postimage(
     store: &MongoSandboxStore,
     filter: mongodb::bson::Document,

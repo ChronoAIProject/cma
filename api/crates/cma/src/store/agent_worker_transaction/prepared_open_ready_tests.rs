@@ -12,6 +12,7 @@ mod commit_acknowledgement;
 mod snapshot;
 mod startup;
 mod startup_claim_fence;
+mod startup_permit_timeout;
 mod startup_skill;
 mod title_history;
 
