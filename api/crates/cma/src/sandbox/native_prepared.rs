@@ -17,6 +17,7 @@ mod hierarchy;
 mod ready;
 mod refill;
 mod worker;
+pub(crate) mod worker_v2;
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
 pub(super) use completion::complete_step;
 pub(crate) use hierarchy::prepared_worktree_branch;

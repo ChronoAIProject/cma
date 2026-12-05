@@ -1,0 +1,537 @@
+//! Unit tests for Op 1B `provision_pool_v2::select_and_adopt_v2`.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use futures_util::FutureExt as _;
+use layer2_core::{
+    agent_ownership::{
+        ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
+    },
+    operation_keys::DeterministicKeyTree,
+    sandbox::lifecycle::{ActiveOpLease, MajorOpKind},
+    warm_pool::{
+        pool_shard_id, PoolOpKind, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
+    },
+    OutboxStatus, SandboxId, SubjectId,
+};
+use layer3_adapter::{
+    AdapterError, HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
+    HomeVolumeRequest,
+};
+use tokio::{
+    sync::{watch, Notify},
+    time::Instant,
+};
+
+use super::{
+    deterministic_cold_pool_id, select_and_adopt_v2, ProvisionPoolV2Deps, ProvisionPoolV2Error,
+    ProvisionPoolV2Request,
+};
+use crate::{
+    agent_manager::{
+        relay::{WakeAfterCommit, WorkKind},
+        shard_router::{DispatchRouting, ShardRouter},
+    },
+    sandbox::worker::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget},
+    store::{
+        outbox_debts::GuardOutcome,
+        warm_pools_v2::{
+            adapter_contract::{
+                AbortedClaimAbsence, CachedPoolView, DetachedHomeAuthority,
+                NativePoolControlV2Port, PoolFenceMetadata, PoolReconcileSpec, PoolRemovalStatus,
+                V2ClaimRequest,
+            },
+            AdminAdmitOutcome, AdminPoolWriteRequest, ClaimGuardReceipt, EnsureColdTargetInput,
+            LanePromotionOutcome, LaneReleaseDoc, LaneStageOutcome, Op1BClaimGuardInput,
+            OpLeaseTakeoverOutcome, PoolStatusTransitionInput, PreparedRefillGuardInput,
+            PromoteLaneCandidateInput, ReconcileObservation, StageLaneCandidateInput,
+            WarmPoolTargetDoc, WarmPoolV2Store, WarmPoolV2StoreError,
+        },
+    },
+};
+
+struct FakeStore {
+    guard_outcomes: Mutex<Vec<Result<ClaimGuardReceipt, WarmPoolV2StoreError>>>,
+    ensure_cold_calls: Mutex<Vec<String>>,
+    adopt_calls: Mutex<usize>,
+    abort_calls: Mutex<usize>,
+}
+
+impl FakeStore {
+    fn new(guard_outcomes: Vec<Result<ClaimGuardReceipt, WarmPoolV2StoreError>>) -> Self {
+        Self {
+            guard_outcomes: Mutex::new(guard_outcomes),
+            ensure_cold_calls: Mutex::new(Vec::new()),
+            adopt_calls: Mutex::new(0),
+            abort_calls: Mutex::new(0),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl WarmPoolV2Store for FakeStore {
+    async fn bootstrap_seed_lane_releases(
+        &self,
+        _: Option<&str>,
+        _: Option<&str>,
+        _: i64,
+    ) -> Result<Vec<LaneReleaseDoc>, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn tx_select_pool_and_guard_claim(
+        &self,
+        input: &Op1BClaimGuardInput,
+    ) -> Result<ClaimGuardReceipt, WarmPoolV2StoreError> {
+        let mut queue = self.guard_outcomes.lock().unwrap();
+        if queue.is_empty() {
+            Ok(ClaimGuardReceipt {
+                claim_key: "a".repeat(64),
+                claim_name: "b".repeat(48),
+                pool_id: input.pool_id.clone(),
+                debt_key: "debt-1".into(),
+                op_id: input.ctx.lease.op_id.clone(),
+                op_fence: input.ctx.lease.op_fence,
+                replayed: false,
+                promoted_from_preparing: false,
+            })
+        } else {
+            queue.remove(0)
+        }
+    }
+    async fn tx_select_pool_for_prepared_refill(
+        &self,
+        _: &PreparedRefillGuardInput,
+    ) -> Result<ClaimGuardReceipt, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn tx_commit_adoption_and_detach(
+        &self,
+        _: &str,
+        _: &str,
+        _: &OperationContext,
+        authority: &DetachedHomeAuthority,
+        _: i64,
+    ) -> Result<Option<String>, WarmPoolV2StoreError> {
+        *self.adopt_calls.lock().unwrap() += 1;
+        Ok(Some(authority.pool_id.clone()))
+    }
+    async fn tx_commit_prepared_adoption(
+        &self,
+        _: &str,
+        _: &str,
+        _: i64,
+    ) -> Result<Option<String>, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn tx_activate_pool_claim_cleanup_on_abort(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: i64,
+    ) -> Result<GuardOutcome, WarmPoolV2StoreError> {
+        *self.abort_calls.lock().unwrap() += 1;
+        Ok(GuardOutcome::Applied(OutboxStatus::Pending))
+    }
+    async fn tx_stage_lane_candidate(
+        &self,
+        _: &StageLaneCandidateInput,
+    ) -> Result<LaneStageOutcome, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn tx_promote_lane_candidate(
+        &self,
+        _: &PromoteLaneCandidateInput,
+    ) -> Result<LanePromotionOutcome, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn tx_abort_expired_candidate(
+        &self,
+        _: WarmPoolLane,
+        _: u64,
+        _: &str,
+        _: i64,
+    ) -> Result<bool, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn tx_ensure_on_demand_cold_target(
+        &self,
+        input: &EnsureColdTargetInput,
+    ) -> Result<WarmPoolTargetDoc, WarmPoolV2StoreError> {
+        self.ensure_cold_calls
+            .lock()
+            .unwrap()
+            .push(input.pool_id.clone());
+        Ok(WarmPoolTargetDoc {
+            target: WarmPoolTarget {
+                pool_id: input.pool_id.clone(),
+                shard_id: pool_shard_id(&input.pool_id),
+                lane_machine: input.lane.is_machine(),
+                mode: WarmPoolMode::OnDemandCold,
+                status: WarmPoolStatus::Preparing,
+                isolation_profile_sha256: input.isolation_profile_sha256.clone(),
+                target_replicas: 0,
+                operator_replicas: None,
+                active_claims: 0,
+                release_seq: 0,
+                retire_eligible_after_ms: None,
+                last_detached_at_ms: input.now_ms,
+                idle_ttl_ms: input.idle_ttl_ms,
+                op_lease: None,
+            },
+            image: input.image.clone(),
+            observed_ready_replicas: 0,
+            observed_spec_replicas: 0,
+            last_reconciled_at_ms: None,
+            last_error: None,
+            created_at_ms: input.now_ms,
+            updated_at_ms: input.now_ms,
+        })
+    }
+    async fn tx_transition_pool_status(
+        &self,
+        _: &PoolStatusTransitionInput,
+    ) -> Result<TransitionOutcome, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn tx_record_reconcile_observation(
+        &self,
+        _: &str,
+        _: u64,
+        _: WarmPoolStatus,
+        _: &ReconcileObservation,
+    ) -> Result<TransitionOutcome, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn tx_reacquire_or_takeover_pool_op(
+        &self,
+        _: &str,
+        _: &str,
+        _: PoolOpKind,
+        _: &str,
+        _: i64,
+    ) -> Result<OpLeaseTakeoverOutcome, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn tx_admin_admit_pool_op(
+        &self,
+        _: &AdminPoolWriteRequest,
+    ) -> Result<AdminAdmitOutcome, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn list_owned_non_retired_targets(
+        &self,
+        _: &[u16],
+    ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn list_owned_lane_releases(
+        &self,
+        _: &[u16],
+    ) -> Result<Vec<LaneReleaseDoc>, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn get_lane_release(
+        &self,
+        _: WarmPoolLane,
+    ) -> Result<Option<LaneReleaseDoc>, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn get_target(
+        &self,
+        _: &str,
+    ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn list_targets_for_admin(
+        &self,
+        _: Option<WarmPoolLane>,
+        _: bool,
+    ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+}
+
+struct FakeAdapter {
+    pools: Mutex<Vec<CachedPoolView>>,
+    fail_adopt: Mutex<bool>,
+    watch_tx: watch::Sender<u64>,
+}
+
+impl FakeAdapter {
+    fn new(pools: Vec<CachedPoolView>) -> Self {
+        let (watch_tx, _) = watch::channel(0);
+        Self {
+            pools: Mutex::new(pools),
+            fail_adopt: Mutex::new(false),
+            watch_tx,
+        }
+    }
+
+    fn publish_pool(&self, view: CachedPoolView) {
+        self.pools.lock().unwrap().push(view);
+        let next = *self.watch_tx.borrow() + 1;
+        let _ = self.watch_tx.send(next);
+    }
+}
+
+#[async_trait::async_trait]
+impl NativePoolControlV2Port for FakeAdapter {
+    fn select_cached(&self, image: &str, lane: Option<WarmPoolLane>) -> Option<CachedPoolView> {
+        self.pools
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|p| p.image == image && p.lane == lane)
+            .cloned()
+    }
+    fn get_cached(&self, pool_id: &str) -> Option<CachedPoolView> {
+        self.pools
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|p| p.pool_id == pool_id)
+            .cloned()
+    }
+    fn is_synced(&self) -> bool {
+        true
+    }
+    fn watch_changed(&self) -> watch::Receiver<u64> {
+        self.watch_tx.subscribe()
+    }
+    async fn ensure_pool(&self, _: &PoolReconcileSpec) -> layer3_adapter::Result<CachedPoolView> {
+        unreachable!()
+    }
+    async fn patch_pool_replicas(
+        &self,
+        _: &str,
+        _: u32,
+        _: &PoolFenceMetadata,
+    ) -> layer3_adapter::Result<()> {
+        unreachable!()
+    }
+    async fn delete_pool_and_confirm_absent(
+        &self,
+        _: &str,
+    ) -> layer3_adapter::Result<PoolRemovalStatus> {
+        unreachable!()
+    }
+    async fn claim_and_adopt_once(
+        &self,
+        req: &V2ClaimRequest,
+    ) -> layer3_adapter::Result<DetachedHomeAuthority> {
+        if *self.fail_adopt.lock().unwrap() {
+            return Err(AdapterError::Unavailable("claim timeout".into()));
+        }
+        let receipt = HomeVolumeReceipt {
+            native_authority: None,
+            volume_id: req.home_volume_request.volume_id.clone(),
+            request_sha256: req.home_volume_request.computed_sha256(),
+            storage_reference: format!("pvc-{}", req.sandbox_id),
+            storage_generation: "uid-pvc".into(),
+        };
+        Ok(DetachedHomeAuthority {
+            claim_name: req.claim_name.clone(),
+            claim_uid: "uid-claim".into(),
+            sandbox_name: format!("asbx-{}", req.sandbox_id),
+            sandbox_uid: "uid-asbx".into(),
+            pvc_name: receipt.storage_reference.clone(),
+            pvc_uid: receipt.storage_generation.clone(),
+            pool_id: req.pool_id.clone(),
+            image: "example.invalid/agent:v1".into(),
+            home_attachment: HomeVolumeAttachment {
+                request: req.home_volume_request.clone(),
+                receipt: receipt.clone(),
+            },
+            home_receipt: receipt,
+        })
+    }
+    async fn delete_aborted_claim_and_confirm_absent(
+        &self,
+        _: &str,
+        _: Option<&str>,
+    ) -> layer3_adapter::Result<AbortedClaimAbsence> {
+        unreachable!()
+    }
+}
+
+fn test_wake() -> (Arc<ShardRouter>, WakeAfterCommit) {
+    let (router, routing) = DispatchRouting::standalone("member-a".into());
+    let started = Instant::now();
+    router
+        .replace_membership(
+            &MembershipUpdate::Confirmed(ConfirmedMembership {
+                sequence: 1,
+                routing_generation: 1,
+                membership: Membership {
+                    now_ms: 0,
+                    members: vec![Member {
+                        instance_id: "member-a".into(),
+                        protocol: PROTOCOL_VERSION,
+                        relay_address: "http://fixture.invalid".into(),
+                        expires_at_ms: 60_000,
+                        draining: false,
+                        owned_agents: 0,
+                        max_owned_agents: 1,
+                    }],
+                },
+                sample_started_at: started,
+                valid_until: started + Duration::from_secs(60),
+            }),
+            started,
+        )
+        .unwrap();
+    let wake = WakeAfterCommit::with_lanes(
+        routing,
+        "member-a".into(),
+        std::array::from_fn(|_| Arc::new(Notify::new())),
+    );
+    (router, wake)
+}
+
+fn test_request(image: &str) -> ProvisionPoolV2Request {
+    let sandbox_id = SandboxId("sbx-prov-1".into());
+    let lease = ActiveOpLease::successor(
+        None,
+        "create:sbx-prov-1".into(),
+        MajorOpKind::ProvisionSandbox,
+        "member-a".into(),
+        1_000,
+    )
+    .unwrap();
+    ProvisionPoolV2Request {
+        ctx: OperationContext {
+            sandbox_id: sandbox_id.clone(),
+            resource: OperationResource::Sandbox,
+            lease,
+            owner_epoch: 1,
+            runtime_generation: 1,
+            attempt: 0,
+            quiescence_target: QuiescenceTarget::Allocation {
+                allocation_id: DeterministicKeyTree::runtime_allocation_name(sandbox_id.as_str()),
+                claim: None,
+                controller: None,
+            },
+        },
+        owner_id: SubjectId::new("acct:alice"),
+        lane: WarmPoolLane::Agent,
+        image: image.to_owned(),
+        isolation_profile_sha256: "a".repeat(64),
+        home_volume_request: HomeVolumeRequest {
+            volume_id: "home-sbx-prov-1".into(),
+            sandbox_id: "sbx-prov-1".into(),
+            policy: HomeVolumePolicy {
+                mode: HomeVolumeMode::LegacySnapshot,
+                storage_class: "standard-rwo".into(),
+                capacity_gib: 10,
+                template_name: "tpl-default".into(),
+                template_generation: "gen-1".into(),
+            },
+            scope: None,
+        },
+        custom_pool_id: None,
+    }
+}
+
+#[tokio::test]
+async fn warm_hit_selects_from_cache_and_adopts_with_zero_cold_ensure() {
+    let (_router, wake) = test_wake();
+    let warm_notify = wake.lane_notify(WorkKind::WarmPool);
+    let store = Arc::new(FakeStore::new(Vec::new()));
+    let adapter = Arc::new(FakeAdapter::new(vec![CachedPoolView {
+        pool_id: "pool-warm-1".into(),
+        template_name: "tpl-warm".into(),
+        image: "example.invalid/agent:v1".into(),
+        lane: Some(WarmPoolLane::Agent),
+        mode: WarmPoolMode::LaneDefault,
+        spec_replicas: 2,
+        ready_replicas: 2,
+        op_fence: 1,
+        observed_at_ms: 1_000,
+    }]));
+    let deps = ProvisionPoolV2Deps::new(store.clone(), adapter, wake, "member-a", "deploy-a");
+
+    let out = select_and_adopt_v2(&deps, &test_request("example.invalid/agent:v1"))
+        .await
+        .unwrap();
+    assert_eq!(out.pool_id, "pool-warm-1");
+    assert!(store.ensure_cold_calls.lock().unwrap().is_empty());
+    assert_eq!(*store.adopt_calls.lock().unwrap(), 1);
+    assert!(warm_notify.notified().now_or_never().is_some());
+}
+
+#[tokio::test]
+async fn cold_miss_ensures_target_and_waits_for_watch_notification() {
+    let (_router, wake) = test_wake();
+    let store = Arc::new(FakeStore::new(Vec::new()));
+    let adapter = Arc::new(FakeAdapter::new(Vec::new()));
+    let deps = ProvisionPoolV2Deps::new(
+        store.clone(),
+        adapter.clone(),
+        wake,
+        "member-a",
+        "deploy-a",
+    );
+    let expected_cold_id = deterministic_cold_pool_id(
+        "deploy-a",
+        WarmPoolLane::Agent,
+        "example.invalid/custom:v9",
+        &"a".repeat(64),
+        0,
+    );
+
+    let publisher_adapter = adapter.clone();
+    let cold_id_clone = expected_cold_id.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        publisher_adapter.publish_pool(CachedPoolView {
+            pool_id: cold_id_clone,
+            template_name: "tpl-cold".into(),
+            image: "example.invalid/custom:v9".into(),
+            lane: Some(WarmPoolLane::Agent),
+            mode: WarmPoolMode::OnDemandCold,
+            spec_replicas: 0,
+            ready_replicas: 0,
+            op_fence: 1,
+            observed_at_ms: 1_500,
+        });
+    });
+
+    let out = select_and_adopt_v2(&deps, &test_request("example.invalid/custom:v9"))
+        .await
+        .unwrap();
+    assert_eq!(out.pool_id, expected_cold_id);
+    assert_eq!(store.ensure_cold_calls.lock().unwrap().as_slice(), &[expected_cold_id]);
+    assert_eq!(*store.adopt_calls.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn adopt_failure_activates_outbox_cleanup_and_pokes_outbox() {
+    let (_router, wake) = test_wake();
+    let outbox_notify = wake.lane_notify(WorkKind::Outbox);
+    let store = Arc::new(FakeStore::new(Vec::new()));
+    let adapter = Arc::new(FakeAdapter::new(vec![CachedPoolView {
+        pool_id: "pool-warm-2".into(),
+        template_name: "tpl-warm".into(),
+        image: "example.invalid/agent:v1".into(),
+        lane: Some(WarmPoolLane::Agent),
+        mode: WarmPoolMode::LaneDefault,
+        spec_replicas: 1,
+        ready_replicas: 1,
+        op_fence: 1,
+        observed_at_ms: 1_000,
+    }]));
+    *adapter.fail_adopt.lock().unwrap() = true;
+    let deps = ProvisionPoolV2Deps::new(store.clone(), adapter, wake, "member-a", "deploy-a");
+
+    let err = select_and_adopt_v2(&deps, &test_request("example.invalid/agent:v1"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ProvisionPoolV2Error::Retryable(_)));
+    assert_eq!(*store.adopt_calls.lock().unwrap(), 0);
+    assert_eq!(*store.abort_calls.lock().unwrap(), 1);
+    assert!(outbox_notify.notified().now_or_never().is_some());
+}

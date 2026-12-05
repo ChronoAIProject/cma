@@ -22,6 +22,7 @@ mod native_image_update;
 pub(crate) mod native_prepared;
 mod policy;
 mod provenance_backfill;
+pub(crate) mod provision_pool_v2;
 pub(crate) use provenance_backfill::AgentProvenanceBackfill;
 mod model_request_budget;
 pub(crate) mod native_retire;
