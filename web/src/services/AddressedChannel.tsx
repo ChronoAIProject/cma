@@ -186,6 +186,7 @@ export function AddressedChannel({
         <ChannelEditor
           key={editorLayout.generation}
           active={active && inspecting}
+          resumeDraftOnOpen={inspectorSection === 'overview' && selected.kind !== 'toolsets'}
           writable={writable}
           channel={current}
           section={selected.kind === 'toolsets' ? retainedEditorSelection : selected}

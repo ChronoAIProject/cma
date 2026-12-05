@@ -198,6 +198,38 @@ async function clickAndSettle(button: HTMLElement) {
   });
 }
 
+it('allows leaving the Gateway after viewing activity on a channel with a previously acknowledged draft', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json({ items: [channel('Existing')] })),
+  );
+  vi.stubGlobal('EventSource', undefined);
+  render(<EventGateway session={session} denied={vi.fn()} />);
+  await select('Existing', false);
+  const map = within(await screen.findByRole('region', { name: 'Delivery map' }));
+  const closeSettings = () =>
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'Channel settings' })).getByRole('button', {
+        name: 'Close',
+      }),
+    );
+  const target = { url: '/agent-manager', state: null };
+  const warning = () => screen.queryByRole('dialog', { name: 'Leave without saving?' });
+  fireEvent.click(map.getByRole('button', { name: /^Channel: Existing/ }));
+  enterChannelField('Channel name', 'Retained draft');
+  closeSettings();
+  const proceed = vi.fn();
+  act(() => requestNavigation(target, proceed));
+  fireEvent.click(within(warning()!).getByRole('button', { name: 'Leave without saving' }));
+  expect(proceed).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(map.getByRole('button', { name: 'Activity' }));
+  closeSettings();
+  act(() => requestNavigation(target, proceed));
+  expect(warning()).toBeNull();
+  expect(proceed).toHaveBeenCalledTimes(2);
+});
+
 it('retains an uncertain edit while switching channels and retries the original version and request', async () => {
   const alpha = channel('Alpha', 7),
     beta = channel('Beta');
