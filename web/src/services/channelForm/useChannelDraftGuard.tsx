@@ -7,15 +7,19 @@ import { useDraftReloadWarning } from '../../routing/useDraftReloadWarning';
 import { Button } from '../../ui/Button';
 import { Modal } from '../../ui/Modal';
 
-export function useChannelDraftGuard(retained: boolean, pending: boolean, active: boolean) {
-  const [warning, setWarning] = useState({ active, retained, departureAccepted: false });
-  if (warning.active !== active || warning.retained !== retained) {
+export function useChannelDraftGuard(retained: boolean, pending: boolean, editing: boolean) {
+  const [warning, setWarning] = useState({ editing, retained, departureAccepted: false });
+  if (warning.editing !== editing || warning.retained !== retained) {
     setWarning({
-      active,
+      editing,
       retained,
-      departureAccepted: !active && retained && warning.departureAccepted,
+      departureAccepted: !editing && retained && warning.departureAccepted,
     });
   }
+  const protect = () =>
+    setWarning((current) =>
+      current.departureAccepted ? { ...current, departureAccepted: false } : current,
+    );
   const protectedDraft = retained && !warning.departureAccepted;
   const [confirmation, setConfirmation] = useState<NavigationConfirmation>();
   useDraftReloadWarning(protectedDraft);
@@ -37,7 +41,7 @@ export function useChannelDraftGuard(retained: boolean, pending: boolean, active
       beforeLeave: () => setWarning((current) => ({ ...current, departureAccepted: true })),
     });
   }, [protectedDraft]);
-  return (
+  const prompt = (
     <Modal
       open={protectedDraft && confirmation !== undefined}
       title={pending ? 'Leave before confirming the save?' : 'Leave without saving?'}
@@ -57,4 +61,5 @@ export function useChannelDraftGuard(retained: boolean, pending: boolean, active
       }
     />
   );
+  return { prompt, protect };
 }
