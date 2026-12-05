@@ -15,16 +15,13 @@ use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode};
 use layer3_adapter::{
     agent_sandbox::{
         AbortedClaimAbsence as L3AbortedClaimAbsence, CachedPoolView as L3CachedPoolView,
-        DetachedHomeAuthority as L3DetachedHomeAuthority, NativePoolBinding, NativePoolClaimRequest,
-        NativePoolControlV2, V2ClaimFence as L3V2ClaimFence, V2ClaimRequest as L3V2ClaimRequest,
+        DetachedHomeAuthority as L3DetachedHomeAuthority, NativePoolBinding,
+        NativePoolClaimRequest, NativePoolControlV2, V2ClaimFence as L3V2ClaimFence,
+        V2ClaimRequest as L3V2ClaimRequest,
     },
     AdapterError,
 };
-use tokio::{
-    runtime::Handle,
-    sync::watch,
-    task::JoinHandle,
-};
+use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::adapter_contract::{
     AbortedClaimAbsence, CachedPoolView, DetachedHomeAuthority, NativePoolControlV2Port,
@@ -239,12 +236,10 @@ fn infer_mode(view: &L3CachedPoolView) -> WarmPoolMode {
 fn project_detached_authority(
     authority: L3DetachedHomeAuthority,
 ) -> layer3_adapter::Result<DetachedHomeAuthority> {
-    let sandbox_name = authority
-        .origin
-        .claim
-        .sandbox_name
-        .clone()
-        .ok_or_else(|| AdapterError::Unavailable("adopted claim has no assigned Sandbox".into()))?;
+    let sandbox_name =
+        authority.origin.claim.sandbox_name.clone().ok_or_else(|| {
+            AdapterError::Unavailable("adopted claim has no assigned Sandbox".into())
+        })?;
     let home_receipt = authority.attachment.receipt.clone();
     Ok(DetachedHomeAuthority {
         claim_name: authority.origin.claim.name,

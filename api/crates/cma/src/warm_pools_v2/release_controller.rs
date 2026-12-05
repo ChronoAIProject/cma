@@ -8,8 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use layer2_core::warm_pool::{
-    LaneCandidateRelease, LaneRelease, WarmPoolLane, WarmPoolStatus,
-    DEFAULT_SUPERSEDED_COOLDOWN_MS,
+    LaneCandidateRelease, LaneRelease, WarmPoolLane, WarmPoolStatus, DEFAULT_SUPERSEDED_COOLDOWN_MS,
 };
 use tokio::sync::{watch, Notify};
 
@@ -38,13 +37,30 @@ pub(crate) enum LaneStep {
     Current,
     /// This deployment serves no release on the lane.
     Unconfigured,
-    Staged { pool_id: String },
-    Waiting { pool_id: String, ready: u32, target: u32 },
-    Promoted { pool_id: String, superseded_pool_id: Option<String> },
-    Aborted { pool_id: String, reason: AbortReason },
-    Retargeted { pool_id: String, target_replicas: u32 },
+    Staged {
+        pool_id: String,
+    },
+    Waiting {
+        pool_id: String,
+        ready: u32,
+        target: u32,
+    },
+    Promoted {
+        pool_id: String,
+        superseded_pool_id: Option<String>,
+    },
+    Aborted {
+        pool_id: String,
+        reason: AbortReason,
+    },
+    Retargeted {
+        pool_id: String,
+        target_replicas: u32,
+    },
     /// The desired pool still retires from an earlier attempt; it is staged once retired.
-    Retiring { pool_id: String },
+    Retiring {
+        pool_id: String,
+    },
     /// A fenced write lost to a newer writer; the next pass re-reads.
     Lost,
 }

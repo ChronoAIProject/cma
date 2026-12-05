@@ -306,7 +306,9 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
         drop(state);
         self.changed.notify_waiters();
         if partial {
-            return Err(unavailable("mock partial apply: transport lost after mutation"));
+            return Err(unavailable(
+                "mock partial apply: transport lost after mutation",
+            ));
         }
         Ok(status)
     }

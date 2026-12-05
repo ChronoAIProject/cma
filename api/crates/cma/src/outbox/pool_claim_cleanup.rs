@@ -125,9 +125,7 @@ impl PoolClaimCleanupEffects {
                 }
                 PoolClaimCleanupOutcome::AlreadySettledInTx(settlement.disposition)
             }
-            Err(WriterError::Mongo(_)) => {
-                PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable)
-            }
+            Err(WriterError::Mongo(_)) => PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable),
             Err(WriterError::Invalid(_)) => {
                 PoolClaimCleanupOutcome::Permanent(AttemptError::InvalidPayload)
             }

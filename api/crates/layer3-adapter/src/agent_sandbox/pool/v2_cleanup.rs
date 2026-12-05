@@ -53,11 +53,15 @@ impl AgentSandboxPools {
 
         if let Some(sbx) = last_known_sandbox_name.filter(|s| !s.is_empty()) {
             if !super::super::model::dns_label(sbx) {
-                return Err(rejected("invalid last_known_sandbox_name for claim cleanup"));
+                return Err(rejected(
+                    "invalid last_known_sandbox_name for claim cleanup",
+                ));
             }
             let volume_name = format!("home-{sbx}");
-            let (member_res, volume_res) =
-                tokio::join!(self.members.get_opt(sbx), self.volumes.get_opt(&volume_name));
+            let (member_res, volume_res) = tokio::join!(
+                self.members.get_opt(sbx),
+                self.volumes.get_opt(&volume_name)
+            );
             if let Some(member) = member_res.map_err(api_error)? {
                 let owned_by_claim = member
                     .metadata

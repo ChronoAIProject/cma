@@ -95,10 +95,7 @@ impl MongoWarmPoolV2Store {
         &self.deployment_id
     }
 
-    pub(super) async fn run_snapshot_tx<T, F>(
-        &self,
-        mut body: F,
-    ) -> Result<T, WarmPoolV2StoreError>
+    pub(super) async fn run_snapshot_tx<T, F>(&self, mut body: F) -> Result<T, WarmPoolV2StoreError>
     where
         F: for<'a> FnMut(
             &'a mut ClientSession,
@@ -468,7 +465,8 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
         lane: Option<WarmPoolLane>,
         include_retired: bool,
     ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
-        self.list_targets_for_admin_impl(lane, include_retired).await
+        self.list_targets_for_admin_impl(lane, include_retired)
+            .await
     }
 }
 

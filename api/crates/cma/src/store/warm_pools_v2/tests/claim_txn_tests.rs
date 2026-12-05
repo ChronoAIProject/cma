@@ -89,9 +89,22 @@ async fn seed_active_pool(
 async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
     let (db, store) = open_migrated_test_db("wp2_claim_adopt").await;
     let now = now_ms();
-    seed_active_pool(&db, "pool-a", WarmPoolMode::LaneDefault, WarmPoolStatus::Active, now).await;
+    seed_active_pool(
+        &db,
+        "pool-a",
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Active,
+        now,
+    )
+    .await;
 
-    let ctx = synthetic_op_ctx("sbx-claim-1", "create:sbx-claim-1", "member-a", now, now + 60_000);
+    let ctx = synthetic_op_ctx(
+        "sbx-claim-1",
+        "create:sbx-claim-1",
+        "member-a",
+        now,
+        now + 60_000,
+    );
     insert_provisioning_sandbox(&db, &ctx, "acct:alice").await;
 
     let input = Op1BClaimGuardInput {
@@ -182,7 +195,13 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
         .unwrap();
     assert_eq!(decremented.as_deref(), Some("pool-a"));
     assert_eq!(
-        store.get_target("pool-a").await.unwrap().unwrap().target.active_claims,
+        store
+            .get_target("pool-a")
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .active_claims,
         0
     );
     assert_eq!(
@@ -207,7 +226,13 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
         .unwrap();
     assert_eq!(replayed_adopt, None);
     assert_eq!(
-        store.get_target("pool-a").await.unwrap().unwrap().target.active_claims,
+        store
+            .get_target("pool-a")
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .active_claims,
         0
     );
 
@@ -219,7 +244,14 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
 async fn tx_claim_guard_rejects_stale_fence_and_expired_server_deadline() {
     let (db, store) = open_migrated_test_db("wp2_b2_fence").await;
     let now = now_ms();
-    seed_active_pool(&db, "pool-b", WarmPoolMode::LaneDefault, WarmPoolStatus::Active, now).await;
+    seed_active_pool(
+        &db,
+        "pool-b",
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Active,
+        now,
+    )
+    .await;
 
     // Expired deadline ($$NOW > deadline_at_ms) must fail closed.
     let expired_ctx = synthetic_op_ctx(
@@ -243,9 +275,18 @@ async fn tx_claim_guard_rejects_stale_fence_and_expired_server_deadline() {
     assert!(matches!(err, WarmPoolV2StoreError::Superseded));
 
     // Stale fence (DB advanced to fence 2 while caller holds fence 1) must return StaleFence.
-    let live_ctx = synthetic_op_ctx("sbx-stale", "create:sbx-stale", "member-a", now, now + 60_000);
+    let live_ctx = synthetic_op_ctx(
+        "sbx-stale",
+        "create:sbx-stale",
+        "member-a",
+        now,
+        now + 60_000,
+    );
     let mut newer_ctx = live_ctx.clone();
-    newer_ctx.lease = live_ctx.lease.take_over("member-b".into(), now + 100).unwrap();
+    newer_ctx.lease = live_ctx
+        .lease
+        .take_over("member-b".into(), now + 100)
+        .unwrap();
     insert_provisioning_sandbox(&db, &newer_ctx, "acct:bob").await;
     let err = store
         .tx_select_pool_and_guard_claim(&Op1BClaimGuardInput {
@@ -259,7 +300,13 @@ async fn tx_claim_guard_rejects_stale_fence_and_expired_server_deadline() {
         .unwrap_err();
     assert!(matches!(err, WarmPoolV2StoreError::StaleFence));
     assert_eq!(
-        store.get_target("pool-b").await.unwrap().unwrap().target.active_claims,
+        store
+            .get_target("pool-b")
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .active_claims,
         0
     );
 
@@ -346,7 +393,14 @@ async fn fifty_way_adopt_vs_pool_claim_cleanup_race_never_double_decrements() {
     let (db, store) = open_migrated_test_db("wp2_50way_race").await;
     let store = Arc::new(store);
     let now = now_ms();
-    seed_active_pool(&db, "pool-race", WarmPoolMode::LaneDefault, WarmPoolStatus::Active, now).await;
+    seed_active_pool(
+        &db,
+        "pool-race",
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Active,
+        now,
+    )
+    .await;
 
     for round in 0..50_u64 {
         let sandbox_id = SandboxId(format!("prep-race-{round}"));
@@ -362,7 +416,13 @@ async fn fifty_way_adopt_vs_pool_claim_cleanup_race_never_double_decrements() {
             .await
             .unwrap();
         assert_eq!(
-            store.get_target("pool-race").await.unwrap().unwrap().target.active_claims,
+            store
+                .get_target("pool-race")
+                .await
+                .unwrap()
+                .unwrap()
+                .target
+                .active_claims,
             1
         );
 
@@ -427,9 +487,18 @@ async fn fifty_way_adopt_vs_pool_claim_cleanup_race_never_double_decrements() {
                 decrements += 1;
             }
         }
-        assert_eq!(decrements, 1, "round {round}: exactly one decrement must win");
         assert_eq!(
-            store.get_target("pool-race").await.unwrap().unwrap().target.active_claims,
+            decrements, 1,
+            "round {round}: exactly one decrement must win"
+        );
+        assert_eq!(
+            store
+                .get_target("pool-race")
+                .await
+                .unwrap()
+                .unwrap()
+                .target
+                .active_claims,
             0,
             "round {round}: active_claims must return to 0 without underflow"
         );

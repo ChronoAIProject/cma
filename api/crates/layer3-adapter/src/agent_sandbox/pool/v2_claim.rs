@@ -141,8 +141,10 @@ impl AgentSandboxPools {
             .as_deref()
             .ok_or_else(|| unavailable("native v2 claim has no assigned Sandbox"))?;
         let volume_name = format!("home-{sandbox_name}");
-        let (member_res, volume_res) =
-            tokio::join!(self.members.get(sandbox_name), self.volumes.get(&volume_name));
+        let (member_res, volume_res) = tokio::join!(
+            self.members.get(sandbox_name),
+            self.volumes.get(&volume_name)
+        );
         let member = member_res.map_err(api_error)?;
         self.member_owned(&member, &current)?;
         let volume = volume_res.map_err(api_error)?;
@@ -229,7 +231,8 @@ impl AgentSandboxPools {
                 .await
                 .map_err(api_error)?;
             self.member_owned(&updated, &current)?;
-            if updated.uid() != member.uid() || !static_view.member_spec(&updated, &origin, false)?
+            if updated.uid() != member.uid()
+                || !static_view.member_spec(&updated, &origin, false)?
             {
                 return Err(rejected("native v2 Sandbox did not retain home authority"));
             }
@@ -331,11 +334,7 @@ impl AgentSandboxPools {
                     Err(_) => {}
                 }
                 // Single-object GET reconciliation before re-opening the field-selected Watch.
-                let Some(current) = self
-                    .claims
-                    .get_opt(&claim_name)
-                    .await
-                    .map_err(api_error)?
+                let Some(current) = self.claims.get_opt(&claim_name).await.map_err(api_error)?
                 else {
                     return Err(unavailable("native v2 claim disappeared before binding"));
                 };

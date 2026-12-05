@@ -64,11 +64,7 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
         Ok(slots)
     }
 
-    async fn mark_slot_retiring(
-        &self,
-        sandbox_id: &SandboxId,
-        reason: &str,
-    ) -> Result<(), String> {
+    async fn mark_slot_retiring(&self, sandbox_id: &SandboxId, reason: &str) -> Result<(), String> {
         let now_ms = DateTime::now().timestamp_millis();
         self.native_prepared
             .update_one(

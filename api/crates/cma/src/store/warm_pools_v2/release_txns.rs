@@ -71,8 +71,9 @@ impl MongoWarmPoolV2Store {
                     .unwrap_or(input.target_replicas);
                 let candidate_bson = encode_candidate(candidate, Some(effective_replicas))?;
 
-                let budget_ms = i64::try_from(PoolOpKind::PrepareCandidate.hard_deadline().as_millis())
-                    .map_err(|_| WarmPoolV2StoreError::Invalid("prepare_deadline"))?;
+                let budget_ms =
+                    i64::try_from(PoolOpKind::PrepareCandidate.hard_deadline().as_millis())
+                        .map_err(|_| WarmPoolV2StoreError::Invalid("prepare_deadline"))?;
                 let lease_ms = i64::try_from(PoolOpLease::LEASE_DURATION.as_millis())
                     .map_err(|_| WarmPoolV2StoreError::Invalid("lease_duration"))?;
                 let lane_lease_template = encode_preempt_lease_template(
@@ -238,7 +239,9 @@ impl MongoWarmPoolV2Store {
         input: &PromoteLaneCandidateInput,
     ) -> Result<LanePromotionOutcome, WarmPoolV2StoreError> {
         if input.candidate_pool_id.is_empty() || input.cooldown_ms < 0 {
-            return Err(WarmPoolV2StoreError::Invalid("promote_lane_candidate_input"));
+            return Err(WarmPoolV2StoreError::Invalid(
+                "promote_lane_candidate_input",
+            ));
         }
 
         self.run_snapshot_tx(|tx| {
@@ -250,9 +253,8 @@ impl MongoWarmPoolV2Store {
                     .await?
                     .ok_or(WarmPoolV2StoreError::NotFound)?;
                 let current_lane = decode_lane_release(&raw_lane)?;
-                let (promoted_release, superseded_pool_id) = current_lane
-                    .release
-                    .promote_candidate(
+                let (promoted_release, superseded_pool_id) =
+                    current_lane.release.promote_candidate(
                         &input.candidate_pool_id,
                         input.candidate_release_seq,
                         input.now_ms,

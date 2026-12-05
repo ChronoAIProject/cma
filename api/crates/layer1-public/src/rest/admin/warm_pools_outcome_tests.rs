@@ -114,7 +114,11 @@ async fn keyed_warm_pool_writes_answer_200_202_409_410_and_422_by_ledger_state()
         for (key, status, code) in [
             ("fresh", StatusCode::ACCEPTED, None),
             ("settled", StatusCode::OK, None),
-            ("reused", StatusCode::UNPROCESSABLE_ENTITY, Some("idempotency_key_reused")),
+            (
+                "reused",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Some("idempotency_key_reused"),
+            ),
             ("retired", StatusCode::GONE, Some("warm_pool_gone")),
             ("draining", StatusCode::CONFLICT, Some("operator_conflict")),
         ] {

@@ -1,6 +1,8 @@
 //! Transactional claim admission (Txn-1), adoption/detach (Txn-2), and abort activation.
 
-use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence, FenceCheck, TransitionOutcome};
+use cma_am_mongo_primitives::guarded::{
+    check_fence, transition_with_fence, FenceCheck, TransitionOutcome,
+};
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
     warm_pool::{
@@ -223,7 +225,8 @@ impl MongoWarmPoolV2Store {
             .ok_or(WarmPoolV2StoreError::NotFound)?;
         let target_doc = decode_target(&target_raw)?;
 
-        let mut state = WarmPoolAdmissionState::new(target_doc.target.status, target_doc.target.mode);
+        let mut state =
+            WarmPoolAdmissionState::new(target_doc.target.status, target_doc.target.mode);
         state.active_claims = target_doc.target.active_claims;
         state.allow_cold_fallback_activation = params.allow_cold_fallback_activation;
         if target_doc.target.mode == WarmPoolMode::LaneDefault
@@ -289,7 +292,9 @@ impl MongoWarmPoolV2Store {
                     .session(&mut *tx)
                     .await?;
                 if updated.matched_count != 1 {
-                    return Err(WarmPoolV2StoreError::Conflict("pool_bootstrap_promote_raced"));
+                    return Err(WarmPoolV2StoreError::Conflict(
+                        "pool_bootstrap_promote_raced",
+                    ));
                 }
                 let _ = self
                     .lane_releases

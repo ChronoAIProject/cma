@@ -165,14 +165,13 @@ pub(super) fn attach(
             home: home_policy.clone(),
             replicas: config.runtime.native_machine_warm_pool_target,
         });
-    let release_source: Arc<dyn ReleaseDesiredSource> = Arc::new(
-        ReleasedRuntimeDesiredSource::new(
+    let release_source: Arc<dyn ReleaseDesiredSource> =
+        Arc::new(ReleasedRuntimeDesiredSource::new(
             stores.released_runtime.clone(),
             planner.clone(),
             agent_defaults,
             machine_defaults,
-        ),
-    );
+        ));
 
     let admin_service: Arc<dyn WarmPoolAdministration> = Arc::new(WarmPoolV2Administration::new(
         pool_store.clone(),

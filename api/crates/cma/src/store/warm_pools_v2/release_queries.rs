@@ -113,9 +113,7 @@ impl MongoWarmPoolV2Store {
                     .await?
                     .ok_or(WarmPoolV2StoreError::NotFound)?;
                 let current_lane = decode_lane_release(&raw_lane)?;
-                if expected_release_seq
-                    .is_some_and(|seq| current_lane.release.release_seq != seq)
-                {
+                if expected_release_seq.is_some_and(|seq| current_lane.release.release_seq != seq) {
                     return Ok(false);
                 }
                 let Some(candidate) = current_lane.release.candidate.as_ref() else {
@@ -183,13 +181,9 @@ impl MongoWarmPoolV2Store {
                         cand_doc.target.status,
                         WarmPoolStatus::Preparing | WarmPoolStatus::Active
                     ) {
-                        let max_fence = cand_doc.last_op_fence.max(
-                            cand_doc
-                                .target
-                                .op_lease
-                                .as_ref()
-                                .map_or(0, |l| l.op_fence),
-                        );
+                        let max_fence = cand_doc
+                            .last_op_fence
+                            .max(cand_doc.target.op_lease.as_ref().map_or(0, |l| l.op_fence));
                         let _ = self
                             .targets
                             .update_one(

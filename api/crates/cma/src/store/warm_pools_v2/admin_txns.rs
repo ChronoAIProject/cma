@@ -7,8 +7,8 @@
 use cma_am_mongo_primitives::guarded::PreemptionOutcome;
 use layer2_core::warm_pool::{
     admit, pool_shard_id, PoolOpKind, PoolOpLease, WarmPoolAdmissionDecision,
-    WarmPoolAdmissionRequest, WarmPoolAdmissionState, WarmPoolMode, WarmPoolStatus,
-    WarmPoolTarget, MAX_TARGET_REPLICAS,
+    WarmPoolAdmissionRequest, WarmPoolAdmissionState, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
+    MAX_TARGET_REPLICAS,
 };
 use mongodb::{
     bson::{doc, Bson},
@@ -80,10 +80,10 @@ impl MongoWarmPoolV2Store {
                             .ok_or(WarmPoolV2StoreError::NotFound)?;
                         let target = decode_target(&target_raw)?;
                         if let Some(Bson::Binary(bin)) = existing.get("outcome") {
-                            let outcome: AdminSettledOutcome =
-                                serde_json::from_slice(&bin.bytes).map_err(|_| {
-                                    WarmPoolV2StoreError::Invalid("operation_claim.outcome")
-                                })?;
+                            let outcome: AdminSettledOutcome = serde_json::from_slice(&bin.bytes)
+                                .map_err(|_| {
+                                WarmPoolV2StoreError::Invalid("operation_claim.outcome")
+                            })?;
                             return Ok(AdminAdmitOutcome::SettledReplay { target, outcome });
                         }
                         return Ok(AdminAdmitOutcome::Accepted {
@@ -93,17 +93,18 @@ impl MongoWarmPoolV2Store {
                     }
                 }
 
-                let pending_settlement = req.idempotency_key.as_ref().map(|key| {
-                    PendingAdminSettlement {
-                        op_id: req.op_id.clone(),
-                        key: AdminOpSettlementKey {
-                            subject: req.subject.clone(),
-                            route: req.route.clone(),
-                            idempotency_key: key.clone(),
-                            status_code: 200,
-                        },
-                    }
-                });
+                let pending_settlement =
+                    req.idempotency_key
+                        .as_ref()
+                        .map(|key| PendingAdminSettlement {
+                            op_id: req.op_id.clone(),
+                            key: AdminOpSettlementKey {
+                                subject: req.subject.clone(),
+                                route: req.route.clone(),
+                                idempotency_key: key.clone(),
+                                status_code: 200,
+                            },
+                        });
 
                 // 2. Apply domain mutation under revision CAS + 5-state concurrency matrix.
                 let (target, immediate_settled) = match &req.kind {
@@ -199,7 +200,9 @@ impl MongoWarmPoolV2Store {
                     }
                     AdminPoolWriteKind::Resize { .. } | AdminPoolWriteKind::Reconcile => {
                         let override_replicas = match &req.kind {
-                            AdminPoolWriteKind::Resize { target_replicas } => Some(*target_replicas),
+                            AdminPoolWriteKind::Resize { target_replicas } => {
+                                Some(*target_replicas)
+                            }
                             _ => None,
                         };
                         match self
@@ -212,7 +215,9 @@ impl MongoWarmPoolV2Store {
                             .await?
                         {
                             ExistingResizeOutcome::Updated(doc) => (doc, None),
-                            ExistingResizeOutcome::NotFound => return Ok(AdminAdmitOutcome::NotFound),
+                            ExistingResizeOutcome::NotFound => {
+                                return Ok(AdminAdmitOutcome::NotFound)
+                            }
                             ExistingResizeOutcome::RevisionConflict => {
                                 return Ok(AdminAdmitOutcome::RevisionConflict);
                             }
@@ -234,10 +239,8 @@ impl MongoWarmPoolV2Store {
                         let is_sole_active = self
                             .is_sole_active_lane_default_in_session(tx, &current)
                             .await?;
-                        let mut state = WarmPoolAdmissionState::new(
-                            current.target.status,
-                            current.target.mode,
-                        );
+                        let mut state =
+                            WarmPoolAdmissionState::new(current.target.status, current.target.mode);
                         state.is_sole_active_lane_default = is_sole_active;
                         state.active_claims = current.target.active_claims;
 
@@ -437,7 +440,10 @@ impl MongoWarmPoolV2Store {
             return Ok(ExistingResizeOutcome::NotFound);
         };
         let current = decode_target(&raw)?;
-        if req.expected_revision.is_some_and(|rev| current.revision != rev) {
+        if req
+            .expected_revision
+            .is_some_and(|rev| current.revision != rev)
+        {
             return Ok(ExistingResizeOutcome::RevisionConflict);
         }
         let replicas = override_replicas.unwrap_or(current.target.target_replicas);

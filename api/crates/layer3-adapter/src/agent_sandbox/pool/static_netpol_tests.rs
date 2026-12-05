@@ -65,7 +65,8 @@ async fn ensure_static_network_policy_is_idempotent_has_no_owner_refs_and_reject
         .unwrap();
     assert_eq!(first.name, expected_name);
     assert_eq!(first.isolation_profile_sha256, sha);
-    let row = fixture.state.lock().unwrap().rows[&format!("{NETPOL_PREFIX}/{expected_name}")].clone();
+    let row =
+        fixture.state.lock().unwrap().rows[&format!("{NETPOL_PREFIX}/{expected_name}")].clone();
     assert!(row["metadata"].get("ownerReferences").is_none());
     assert_eq!(row["metadata"]["labels"][STATIC_NETPOL_LABEL], &sha[..48]);
     assert_eq!(
@@ -135,7 +136,9 @@ async fn retired_template_leaves_static_netpol_intact_and_op7_revive_succeeds_wi
 
     // Verify template_v2 has NO managed NetPol and stamps cma.io/netpol-profile on podTemplate.
     let template_row = fixture.row("sandboxtemplates", &status.binding.template_name);
-    assert!(template_row["spec"].get("networkPolicyManagement").is_none());
+    assert!(template_row["spec"]
+        .get("networkPolicyManagement")
+        .is_none());
     assert!(template_row["spec"].get("networkPolicy").is_none());
     assert_eq!(
         template_row["spec"]["podTemplate"]["metadata"]["labels"][STATIC_NETPOL_LABEL],
@@ -161,7 +164,8 @@ async fn retired_template_leaves_static_netpol_intact_and_op7_revive_succeeds_wi
     claim_obj.metadata.resource_version = Some("20".into());
     claim_obj.data["status"] = json!({"sandbox": {"name": "warm-member"}});
 
-    let mut blueprint = model::sandbox_spec_v2(&serde_json::from_value(template_row.clone()).unwrap());
+    let mut blueprint =
+        model::sandbox_spec_v2(&serde_json::from_value(template_row.clone()).unwrap());
     blueprint["operatingMode"] = json!("Running");
     let mut volume = blueprint["volumeClaimTemplates"][0].clone();
     volume["apiVersion"] = json!("v1");
@@ -203,11 +207,20 @@ async fn retired_template_leaves_static_netpol_intact_and_op7_revive_succeeds_wi
         })
         .await
         .unwrap();
-    assert_eq!(detached.isolation_profile_sha256.as_deref(), Some(sha.as_str()));
+    assert_eq!(
+        detached.isolation_profile_sha256.as_deref(),
+        Some(sha.as_str())
+    );
 
     // 3. Start PoolReflectorCache, retire pool & template via retire_pool_v2 (0 LISTs!).
-    let handle = PoolReflectorCache::spawn(fixture.kubernetes.clone(), fixture.client.config.clone());
-    assert!(handle.cache().wait_initial_sync(Duration::from_secs(2)).await);
+    let handle =
+        PoolReflectorCache::spawn(fixture.kubernetes.clone(), fixture.client.config.clone());
+    assert!(
+        handle
+            .cache()
+            .wait_initial_sync(Duration::from_secs(2))
+            .await
+    );
     let cache = Arc::new(handle.cache());
     let v2_pools = fixture.client.clone().with_reflector_cache(cache.clone());
 
@@ -259,9 +272,11 @@ async fn retired_template_leaves_static_netpol_intact_and_op7_revive_succeeds_wi
         desired_revived.data["spec"]["podTemplate"]["metadata"]["labels"][STATIC_NETPOL_LABEL],
         &sha[..48]
     );
-    assert!(desired_revived.data["spec"]["podTemplate"]["metadata"]["labels"]
-        .get("agents.x-k8s.io/sandbox-template-ref-hash")
-        .is_none());
+    assert!(
+        desired_revived.data["spec"]["podTemplate"]["metadata"]["labels"]
+            .get("agents.x-k8s.io/sandbox-template-ref-hash")
+            .is_none()
+    );
     let calls = fixture.state.lock().unwrap().calls.clone();
     assert!(!calls
         .iter()

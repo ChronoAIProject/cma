@@ -105,9 +105,10 @@ pub(super) async fn serve_watch(
         .map(|(_, v)| v.into_owned());
     let (script, notify) = {
         let mut locked = state.lock().unwrap();
-        locked
-            .calls
-            .push((format!("WATCH {path}"), json!(url.query().unwrap_or_default())));
+        locked.calls.push((
+            format!("WATCH {path}"),
+            json!(url.query().unwrap_or_default()),
+        ));
         let script = locked
             .watch
             .scripts
@@ -187,11 +188,8 @@ pub(super) async fn serve_watch(
                 })
             };
             if let Some(row) = assigned {
-                let _ = write_json_chunk(
-                    &mut socket,
-                    &json!({"type": "MODIFIED", "object": row}),
-                )
-                .await;
+                let _ = write_json_chunk(&mut socket, &json!({"type": "MODIFIED", "object": row}))
+                    .await;
                 let _ = socket.write_all(b"0\r\n\r\n").await;
                 return;
             }

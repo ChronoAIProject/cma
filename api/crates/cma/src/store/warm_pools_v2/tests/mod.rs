@@ -29,7 +29,9 @@ use super::{
     },
     LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolTargetDoc,
 };
-use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget};
+use crate::sandbox::worker::fenced_timeout::{
+    OperationContext, OperationResource, QuiescenceTarget,
+};
 
 pub(super) fn profile_sha256() -> String {
     "a".repeat(64)

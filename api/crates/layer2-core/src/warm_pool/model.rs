@@ -313,7 +313,10 @@ pub(super) fn require_sha256_hex(
     Ok(())
 }
 
-pub(super) fn require_signed_u64(value: u64, field: &'static str) -> Result<(), WarmPoolModelError> {
+pub(super) fn require_signed_u64(
+    value: u64,
+    field: &'static str,
+) -> Result<(), WarmPoolModelError> {
     if i64::try_from(value).is_err() {
         return Err(WarmPoolModelError::SignedRangeOverflow(field));
     }

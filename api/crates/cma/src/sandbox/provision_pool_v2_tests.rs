@@ -262,10 +262,7 @@ impl WarmPoolV2Store for FakeStore {
     ) -> Result<Option<LaneReleaseDoc>, WarmPoolV2StoreError> {
         unreachable!()
     }
-    async fn get_target(
-        &self,
-        _: &str,
-    ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
+    async fn get_target(&self, _: &str) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
         unreachable!()
     }
     async fn list_targets_for_admin(
@@ -471,13 +468,8 @@ async fn cold_miss_ensures_target_and_waits_for_watch_notification() {
     let (_router, wake) = test_wake();
     let store = Arc::new(FakeStore::new(Vec::new()));
     let adapter = Arc::new(FakeAdapter::new(Vec::new()));
-    let deps = ProvisionPoolV2Deps::new(
-        store.clone(),
-        adapter.clone(),
-        wake,
-        "member-a",
-        "deploy-a",
-    );
+    let deps =
+        ProvisionPoolV2Deps::new(store.clone(), adapter.clone(), wake, "member-a", "deploy-a");
     let expected_cold_id = deterministic_cold_pool_id(
         "deploy-a",
         WarmPoolLane::Agent,
@@ -507,7 +499,10 @@ async fn cold_miss_ensures_target_and_waits_for_watch_notification() {
         .await
         .unwrap();
     assert_eq!(out.pool_id, expected_cold_id);
-    assert_eq!(store.ensure_cold_calls.lock().unwrap().as_slice(), &[expected_cold_id]);
+    assert_eq!(
+        store.ensure_cold_calls.lock().unwrap().as_slice(),
+        &[expected_cold_id]
+    );
     assert_eq!(*store.adopt_calls.lock().unwrap(), 1);
 }
 

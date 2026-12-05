@@ -133,8 +133,10 @@ pub(crate) trait PoolStore: Send + Sync {
     async fn lane_releases(&self, shards: &[u16]) -> Result<Vec<LaneRelease>, WarmPoolV2Error>;
     /// Stage a candidate and upsert its `preparing` lane-default target.
     /// `false` means the lane's release sequence moved.
-    async fn stage_lane_candidate(&self, stage: &CandidateStage<'_>)
-        -> Result<bool, WarmPoolV2Error>;
+    async fn stage_lane_candidate(
+        &self,
+        stage: &CandidateStage<'_>,
+    ) -> Result<bool, WarmPoolV2Error>;
     async fn promote_lane_candidate(
         &self,
         lane: WarmPoolLane,
@@ -247,8 +249,10 @@ pub(crate) trait PoolControl: Send + Sync {
     fn changed(&self) -> Option<Arc<Notify>>;
     /// Wait up to `budget` for the initial cache sync; `false` when still syncing.
     async fn wait_initial_sync(&self, budget: Duration) -> bool;
-    async fn reconcile(&self, request: &PoolReconcile)
-        -> Result<NativePoolBinding, PoolControlError>;
+    async fn reconcile(
+        &self,
+        request: &PoolReconcile,
+    ) -> Result<NativePoolBinding, PoolControlError>;
     async fn retire(
         &self,
         pool_id: &str,

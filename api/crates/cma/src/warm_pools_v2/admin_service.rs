@@ -21,8 +21,8 @@ use layer3_adapter::agent_sandbox::NativePoolSpec;
 
 use super::admin_view::project;
 use super::ports::{
-    now_ms, AdminAdmission, AdminPoolWrite, PoolControl, PoolPlanner, PoolStore,
-    PoolTargetRecord, PoolWake,
+    now_ms, AdminAdmission, AdminPoolWrite, PoolControl, PoolPlanner, PoolStore, PoolTargetRecord,
+    PoolWake,
 };
 use super::release_source::{DesiredLaneRelease, ReleaseDesiredSource};
 
@@ -196,10 +196,14 @@ pub(crate) fn lifecycle_refusal(
 fn legacy(
     outcome: Result<AdminPoolWriteOutcome, AdminWriteError>,
 ) -> Result<WarmPoolView, WarmPoolError> {
-    outcome.map(|outcome| outcome.pool).map_err(|error| match error {
-        AdminWriteError::Pool(error) => error,
-        AdminWriteError::IdempotencyKeyReused | AdminWriteError::Gone => WarmPoolError::Conflict,
-    })
+    outcome
+        .map(|outcome| outcome.pool)
+        .map_err(|error| match error {
+            AdminWriteError::Pool(error) => error,
+            AdminWriteError::IdempotencyKeyReused | AdminWriteError::Gone => {
+                WarmPoolError::Conflict
+            }
+        })
 }
 
 #[async_trait]
@@ -356,7 +360,14 @@ impl WarmPoolAdministration for WarmPoolV2Administration {
         id: &str,
         body: ReconcileWarmPoolBody,
     ) -> Result<AdminPoolWriteOutcome, AdminWriteError> {
-        self.keyed_write(caller, RECONCILE_ROUTE, key, id, None, body.expected_revision)
-            .await
+        self.keyed_write(
+            caller,
+            RECONCILE_ROUTE,
+            key,
+            id,
+            None,
+            body.expected_revision,
+        )
+        .await
     }
 }

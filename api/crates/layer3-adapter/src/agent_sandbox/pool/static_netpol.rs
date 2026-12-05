@@ -40,10 +40,7 @@ pub fn isolation_profile_sha256(policy: &NativeTemplateNetworkPolicy) -> Result<
 
 /// Deterministic 64-character lowercase hex sentinel when no explicit `NetworkPolicy` is set.
 pub fn unrestricted_isolation_profile_sha256() -> String {
-    format!(
-        "{:x}",
-        Sha256::digest(b"cma-static-netpol-v1:unrestricted")
-    )
+    format!("{:x}", Sha256::digest(b"cma-static-netpol-v1:unrestricted"))
 }
 
 /// Deterministic Kubernetes `NetworkPolicy` resource name (`<= 63` DNS-1123 label characters).

@@ -122,7 +122,13 @@ async fn layer3_pool_control_bridge_reconciles_defends_aba_fence_and_retires_in_
     assert_eq!(control.observe(&pool_id).unwrap().desired_replicas, 2);
 
     // Resize to 4 advances fence to 2; a late replay with stale fence 1 is refused.
-    store.state().targets.get_mut(&pool_id).unwrap().target.target_replicas = 4;
+    store
+        .state()
+        .targets
+        .get_mut(&pool_id)
+        .unwrap()
+        .target
+        .target_replicas = 4;
     let step3 = reconciler
         .reconcile(&store.target(&pool_id), &[], MEMBER, NOW + 20)
         .await
@@ -185,7 +191,10 @@ async fn layer3_pool_control_bridge_reconciles_defends_aba_fence_and_retires_in_
             .unwrap(),
         PoolStep::Retired
     );
-    assert_eq!(store.target(&pool_id).target.status, WarmPoolStatus::Retired);
+    assert_eq!(
+        store.target(&pool_id).target.status,
+        WarmPoolStatus::Retired
+    );
     assert_eq!(mock.list_calls(), 0);
 }
 

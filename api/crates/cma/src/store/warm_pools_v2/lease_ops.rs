@@ -29,9 +29,7 @@ pub(super) async fn install_monotonic_pool_lease(
     bump_revision: bool,
 ) -> Result<(PreemptionOutcome, PoolOpLease), WarmPoolV2StoreError> {
     let incumbent_fence = current.target.op_lease.as_ref().map(|l| l.op_fence);
-    let floor = current
-        .last_op_fence
-        .max(incumbent_fence.unwrap_or(0));
+    let floor = current.last_op_fence.max(incumbent_fence.unwrap_or(0));
     let next_fence = floor
         .checked_add(1)
         .ok_or(WarmPoolV2StoreError::Invalid("op_fence_overflow"))?;
@@ -66,10 +64,12 @@ pub(super) async fn install_monotonic_pool_lease(
         return Ok((PreemptionOutcome::Applied { fence: next_fence }, next_lease));
     }
     let outcome = match incumbent_fence {
-        Some(expected) => match check_fence(targets, tx, &current.target.pool_id, expected).await? {
-            FenceCheck::StaleFence => PreemptionOutcome::StaleFence,
-            FenceCheck::Current | FenceCheck::Superseded => PreemptionOutcome::Superseded,
-        },
+        Some(expected) => {
+            match check_fence(targets, tx, &current.target.pool_id, expected).await? {
+                FenceCheck::StaleFence => PreemptionOutcome::StaleFence,
+                FenceCheck::Current | FenceCheck::Superseded => PreemptionOutcome::Superseded,
+            }
+        }
         None => PreemptionOutcome::Superseded,
     };
     Ok((outcome, next_lease))

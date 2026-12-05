@@ -11,11 +11,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use layer2_core::{
-    sandbox::WarmSandboxState,
-    warm_pool::WarmPoolLane,
-    SandboxId,
-};
+use layer2_core::{sandbox::WarmSandboxState, warm_pool::WarmPoolLane, SandboxId};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeRequest};
 use tokio::{
     sync::watch,
@@ -52,17 +48,11 @@ pub(crate) struct PreparedSlotSummary {
 #[async_trait::async_trait]
 pub(crate) trait PreparedBufferPort: Send + Sync {
     /// List active (`Preparing`, `Bootstrapping`, `Ready`) prepared slots for `lane`.
-    async fn list_lane_slots(
-        &self,
-        lane: WarmPoolLane,
-    ) -> Result<Vec<PreparedSlotSummary>, String>;
+    async fn list_lane_slots(&self, lane: WarmPoolLane)
+        -> Result<Vec<PreparedSlotSummary>, String>;
 
     /// Mark a stale-image slot `Retiring` immediately on lane release cutover.
-    async fn mark_slot_retiring(
-        &self,
-        sandbox_id: &SandboxId,
-        reason: &str,
-    ) -> Result<(), String>;
+    async fn mark_slot_retiring(&self, sandbox_id: &SandboxId, reason: &str) -> Result<(), String>;
 
     /// Record a freshly claimed and adopted prepared slot ready for bootstrap.
     async fn record_claimed_slot(
@@ -246,7 +236,13 @@ impl NativePreparedWorkerV2 {
 
             for _ in 0..deficit {
                 match self
-                    .refill_one_slot(lane, active_image, &pool.pool_id, &pool.template_name, now_ms)
+                    .refill_one_slot(
+                        lane,
+                        active_image,
+                        &pool.pool_id,
+                        &pool.template_name,
+                        now_ms,
+                    )
                     .await
                 {
                     Ok(true) => summary.refilled += 1,

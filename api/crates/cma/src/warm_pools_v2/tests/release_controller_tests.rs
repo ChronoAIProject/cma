@@ -53,8 +53,14 @@ async fn each_lane_stages_waits_for_ready_and_promotes_in_one_cutover() {
         let candidate = release.candidate.clone().unwrap();
         assert_eq!(candidate.pool_id, desired.pool_id);
         assert_eq!(candidate.release_seq, 2);
-        assert_eq!(candidate.deadline_at_ms, NOW + CANDIDATE_PREWARM_DEADLINE_MS);
-        assert_eq!(release.active_default_pool_id.as_deref(), Some(old.as_str()));
+        assert_eq!(
+            candidate.deadline_at_ms,
+            NOW + CANDIDATE_PREWARM_DEADLINE_MS
+        );
+        assert_eq!(
+            release.active_default_pool_id.as_deref(),
+            Some(old.as_str())
+        );
         let prepared = harness.store.target(&desired.pool_id).target;
         assert_eq!(prepared.status, WarmPoolStatus::Preparing);
         assert_eq!(prepared.target_replicas, 2);
@@ -150,9 +156,15 @@ async fn an_expired_candidate_aborts_while_the_active_default_keeps_serving() {
         let release = harness.store.lane(lane);
         assert!(release.candidate.is_none());
         assert_eq!(release.release_seq, 1);
-        assert_eq!(release.active_default_pool_id.as_deref(), Some(old.as_str()));
+        assert_eq!(
+            release.active_default_pool_id.as_deref(),
+            Some(old.as_str())
+        );
         let active = harness.store.target(&old).target;
-        assert_eq!((active.status, active.target_replicas), (WarmPoolStatus::Active, 2));
+        assert_eq!(
+            (active.status, active.target_replicas),
+            (WarmPoolStatus::Active, 2)
+        );
         let aborted = harness.store.target(&desired.pool_id).target;
         assert_eq!(aborted.status, WarmPoolStatus::Draining);
         assert_eq!(aborted.target_replicas, 0);
@@ -245,7 +257,14 @@ async fn an_operator_target_outranks_the_fixed_default_and_retargets_in_place() 
         .evaluate(&harness.store.lane(lane), MEMBER, NOW + 1_000)
         .await
         .unwrap();
-    assert_eq!(harness.store.target(&desired.pool_id).target.target_replicas, 5);
+    assert_eq!(
+        harness
+            .store
+            .target(&desired.pool_id)
+            .target
+            .target_replicas,
+        5
+    );
 }
 
 #[tokio::test]
@@ -254,7 +273,10 @@ async fn only_the_lane_shard_owner_acts_and_missing_lane_records_are_reseeded() 
     let controller = harness.lanes();
     let owner = StaticShards::of(
         MEMBER,
-        WarmPoolLane::ALL.into_iter().map(WarmPoolLane::shard_id).collect(),
+        WarmPoolLane::ALL
+            .into_iter()
+            .map(WarmPoolLane::shard_id)
+            .collect(),
     );
     assert!(controller.pass(&owner, NOW).await.is_empty());
     assert_eq!(harness.store.state().seeds, 1);

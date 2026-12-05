@@ -228,10 +228,7 @@ impl WarmPoolV2Store for MockStore {
     ) -> Result<Option<LaneReleaseDoc>, WarmPoolV2StoreError> {
         unreachable!()
     }
-    async fn get_target(
-        &self,
-        _: &str,
-    ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
+    async fn get_target(&self, _: &str) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
         unreachable!()
     }
     async fn list_targets_for_admin(
@@ -344,17 +341,10 @@ impl MockBuffer {
 
 #[async_trait::async_trait]
 impl PreparedBufferPort for MockBuffer {
-    async fn list_lane_slots(
-        &self,
-        _: WarmPoolLane,
-    ) -> Result<Vec<PreparedSlotSummary>, String> {
+    async fn list_lane_slots(&self, _: WarmPoolLane) -> Result<Vec<PreparedSlotSummary>, String> {
         Ok(self.slots.lock().unwrap().clone())
     }
-    async fn mark_slot_retiring(
-        &self,
-        sandbox_id: &SandboxId,
-        reason: &str,
-    ) -> Result<(), String> {
+    async fn mark_slot_retiring(&self, sandbox_id: &SandboxId, reason: &str) -> Result<(), String> {
         self.retired
             .lock()
             .unwrap()
@@ -490,10 +480,7 @@ async fn idle_steady_state_produces_zero_churn_and_never_self_destructs_by_age()
 
     let shard = WarmPoolLane::Agent.shard_id();
     // Even hours later, zero retirements and zero claim calls happen when image matches.
-    let summary = worker
-        .reconcile_once(&[shard], 10_000_000)
-        .await
-        .unwrap();
+    let summary = worker.reconcile_once(&[shard], 10_000_000).await.unwrap();
     assert_eq!(summary.drained_for_cutover, 0);
     assert_eq!(summary.refilled, 0);
     assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);

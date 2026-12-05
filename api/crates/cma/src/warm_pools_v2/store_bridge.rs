@@ -287,7 +287,12 @@ impl PoolStore for WarmPoolV2StoreBridge {
         owner_member: &str,
         now_ms: i64,
     ) -> Result<Option<PoolTargetRecord>, WarmPoolV2Error> {
-        let Some(current) = self.store.get_target(pool_id).await.map_err(map_store_err)? else {
+        let Some(current) = self
+            .store
+            .get_target(pool_id)
+            .await
+            .map_err(map_store_err)?
+        else {
             return Ok(None);
         };
         // Preserve incumbent op_id across renewal or takeover so any pending
@@ -347,12 +352,20 @@ impl PoolStore for WarmPoolV2StoreBridge {
         failure: Option<&str>,
         now_ms: i64,
     ) -> Result<bool, WarmPoolV2Error> {
-        let Some(current) = self.store.get_target(pool_id).await.map_err(map_store_err)? else {
+        let Some(current) = self
+            .store
+            .get_target(pool_id)
+            .await
+            .map_err(map_store_err)?
+        else {
             return Ok(false);
         };
-        if current.target.op_lease.as_ref().is_none_or(|held| {
-            held.op_fence != lease.op_fence || held.op_id != lease.op_id
-        }) {
+        if current
+            .target
+            .op_lease
+            .as_ref()
+            .is_none_or(|held| held.op_fence != lease.op_fence || held.op_id != lease.op_id)
+        {
             return Ok(false);
         }
         let observation = ReconcileObservation {

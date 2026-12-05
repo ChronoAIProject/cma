@@ -64,6 +64,14 @@ pub(crate) use model::{handle, parse_handle, ready};
 pub use model::{AgentSandboxConfig, PodBinding};
 pub use network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{
+    isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
+    v2_claim_name, AbortedClaimAbsence, CachedPoolView, CachedStaticNetPol, DetachedHomeAuthority,
+    MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault, NativePoolControlV2,
+    PoolFenceMetadata, PoolProjection, PoolReconcileSpec, PoolReflectorCache, PoolReflectorHandle,
+    PoolRemovalStatus, ReflectorHealth, StaticNetworkPolicyReceipt, V2ClaimFence, V2ClaimRequest,
+    WarmPoolAdapter, STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
+};
+pub use pool::{
     verify_native_pool_dispatch_result, ColdPoolAuditEvidence, ColdPoolAuditProof, ColdPoolHold,
     ColdPoolMutation, ColdPoolMutationGuard, ColdPoolOperation, ColdPoolResponse,
     NativePoolAdmissionFence, NativePoolAllocation, NativePoolAuditMode, NativePoolAuditRequest,
@@ -79,14 +87,6 @@ pub use pool::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };
 pub use pool::{NativeHomeVolumes, NativePoolHomeOrigin};
-pub use pool::{
-    isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
-    v2_claim_name, AbortedClaimAbsence, CachedPoolView, CachedStaticNetPol, DetachedHomeAuthority,
-    MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault, NativePoolControlV2,
-    PoolFenceMetadata, PoolProjection, PoolReconcileSpec, PoolReflectorCache, PoolReflectorHandle,
-    PoolRemovalStatus, ReflectorHealth, StaticNetworkPolicyReceipt, V2ClaimFence, V2ClaimRequest,
-    WarmPoolAdapter, STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
-};
 pub use pool::{NativePoolCleanup, NativePoolMember};
 pub(crate) use pool::{NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL};
 pub use relay_readiness_retry::with_initial_relay_readiness_retry;

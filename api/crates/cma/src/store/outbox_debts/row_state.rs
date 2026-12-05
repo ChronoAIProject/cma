@@ -1,5 +1,5 @@
-use super::home_state::{validate_home, validate_home_reservation};
 pub(super) use super::home_state::validate_reservation_finality;
+use super::home_state::{validate_home, validate_home_reservation};
 use super::*;
 
 fn targets<T: serde::de::DeserializeOwned>(payload: &Document) -> Result<Vec<T>, WriterError> {

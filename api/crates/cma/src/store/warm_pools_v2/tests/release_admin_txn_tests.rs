@@ -11,8 +11,8 @@ use super::{now_ms, open_migrated_test_db, profile_sha256};
 use crate::store::warm_pools_v2::{
     types::AdminOpSettlementKey, AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest,
     EnsureColdTargetInput, OpLeaseTakeoverOutcome, PoolStatusTransitionInput,
-    PromoteLaneCandidateInput, ReconcileObservation, StageLaneCandidateInput,
-    WarmPoolV2Store as _, WarmPoolV2StoreError,
+    PromoteLaneCandidateInput, ReconcileObservation, StageLaneCandidateInput, WarmPoolV2Store as _,
+    WarmPoolV2StoreError,
 };
 
 #[tokio::test]
@@ -104,7 +104,13 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
         Some("pool-v2")
     );
     assert_eq!(
-        store.get_target("pool-v2").await.unwrap().unwrap().target.status,
+        store
+            .get_target("pool-v2")
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .status,
         WarmPoolStatus::Active
     );
 
@@ -147,7 +153,13 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
         .candidate
         .is_none());
     assert_eq!(
-        store.get_target("pool-v3").await.unwrap().unwrap().target.status,
+        store
+            .get_target("pool-v3")
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .status,
         WarmPoolStatus::Draining
     );
 

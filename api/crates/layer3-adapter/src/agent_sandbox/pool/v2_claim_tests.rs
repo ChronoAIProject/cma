@@ -35,14 +35,8 @@ fn v2_claim_name_matches_wp0_deterministic_key_tree_golden_vector() {
         "cma-claim-93f2ec69ec0a81d30ba2e319c30b82f2757efe77ab29c5ea"
     );
     // Framed boundaries prevent concatenation ambiguity across deployment & sandbox_id.
-    assert_ne!(
-        v2_claim_name("a:b", "c", 1),
-        v2_claim_name("a", "b:c", 1)
-    );
-    assert_ne!(
-        v2_claim_name("ab", "c", 1),
-        v2_claim_name("a", "bc", 1)
-    );
+    assert_ne!(v2_claim_name("a:b", "c", 1), v2_claim_name("a", "b:c", 1));
+    assert_ne!(v2_claim_name("ab", "c", 1), v2_claim_name("a", "bc", 1));
 }
 
 #[tokio::test]
@@ -115,12 +109,11 @@ async fn reconcile_v2_rejects_stale_aba_fence_with_zero_patches_and_handles_412_
         .any(|(c, _)| c.starts_with("PATCH ")));
 
     // Conflict (409) on valid fence 7 maps cleanly to retryable Unavailable.
-    fixture
-        .state
-        .lock()
-        .unwrap()
-        .conflict
-        .push(format!("PATCH {}/sandboxwarmpools/{}", prefix(), status.binding.name));
+    fixture.state.lock().unwrap().conflict.push(format!(
+        "PATCH {}/sandboxwarmpools/{}",
+        prefix(),
+        status.binding.name
+    ));
     let conflict_err = fixture
         .client
         .reconcile_pool_target_v2(&PoolReconcileSpec {
@@ -197,8 +190,7 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
     // Prepare Sandbox + PVC and spawn background upstream ClaimController binding after claim POST.
     let claim_req = request(status.binding.clone());
     let template_row = fixture.row("sandboxtemplates", &status.binding.template_name);
-    let mut blueprint =
-        model::sandbox_spec_v2(&serde_json::from_value(template_row).unwrap());
+    let mut blueprint = model::sandbox_spec_v2(&serde_json::from_value(template_row).unwrap());
     blueprint["operatingMode"] = json!("Running");
     let mut volume = blueprint["volumeClaimTemplates"][0].clone();
     volume["apiVersion"] = json!("v1");
@@ -269,7 +261,10 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
     binder.await.unwrap();
     assert!(authority.sandbox_ready);
     assert_eq!(authority.origin.claim.name, claim_name);
-    assert_eq!(authority.origin.claim.sandbox_name.as_deref(), Some("warm-member"));
+    assert_eq!(
+        authority.origin.claim.sandbox_name.as_deref(),
+        Some("warm-member")
+    );
 
     // Assert strict single-pass HTTP budget: <= 6 HTTP calls, 0 LISTs, 0 Template/Pool GETs!
     let calls = fixture.state.lock().unwrap().calls.clone();
@@ -277,7 +272,9 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
     assert!(!calls
         .iter()
         .any(|(c, _)| c.contains("sandboxtemplates") || c.contains("sandboxwarmpools")));
-    assert!(!calls.iter().any(|(c, _)| c == &format!("GET {}/sandboxclaims", prefix())));
+    assert!(!calls
+        .iter()
+        .any(|(c, _)| c == &format!("GET {}/sandboxclaims", prefix())));
 
     // Idempotent 409 replay after takeover reuses exact claim with 0 PATCHes!
     fixture.state.lock().unwrap().calls.clear();
@@ -412,7 +409,11 @@ async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_life
 
     // Claim + delayed cleanup + 3-step retirement.
     let claim_req = request(binding.clone());
-    let claim_name = v2_claim_name("staging", &claim_req.home.sandbox_id, claim_req.runtime_generation);
+    let claim_name = v2_claim_name(
+        "staging",
+        &claim_req.home.sandbox_id,
+        claim_req.runtime_generation,
+    );
     let claim_key = "d".repeat(64);
     let auth = mock
         .claim_and_adopt_once(&V2ClaimRequest {
@@ -443,21 +444,33 @@ async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_life
     );
 
     assert_eq!(
-        mock.retire_pool_v2(&config_sha256, Some(&binding.uid), Some(&binding.template_uid))
-            .await
-            .unwrap(),
+        mock.retire_pool_v2(
+            &config_sha256,
+            Some(&binding.uid),
+            Some(&binding.template_uid)
+        )
+        .await
+        .unwrap(),
         PoolRemovalStatus::PendingPoolDeletion
     );
     assert_eq!(
-        mock.retire_pool_v2(&config_sha256, Some(&binding.uid), Some(&binding.template_uid))
-            .await
-            .unwrap(),
+        mock.retire_pool_v2(
+            &config_sha256,
+            Some(&binding.uid),
+            Some(&binding.template_uid)
+        )
+        .await
+        .unwrap(),
         PoolRemovalStatus::PendingTemplateDeletion
     );
     assert_eq!(
-        mock.retire_pool_v2(&config_sha256, Some(&binding.uid), Some(&binding.template_uid))
-            .await
-            .unwrap(),
+        mock.retire_pool_v2(
+            &config_sha256,
+            Some(&binding.uid),
+            Some(&binding.template_uid)
+        )
+        .await
+        .unwrap(),
         PoolRemovalStatus::Removed
     );
     assert_eq!(mock.list_calls(), 0);

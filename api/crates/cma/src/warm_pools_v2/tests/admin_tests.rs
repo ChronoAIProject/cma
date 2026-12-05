@@ -147,12 +147,52 @@ async fn the_list_projects_every_lifecycle_onto_the_released_admin_vocabulary() 
     harness.source.release(WarmPoolLane::Agent, 1, 2);
     let mut expected = Vec::new();
     for (version, status, replicas, provided, failure, view, retirement) in [
-        (1, WarmPoolStatus::Active, 2, Some((2, 2)), None, "ready", None),
-        (2, WarmPoolStatus::Active, 0, Some((0, 0)), None, "disabled", None),
+        (
+            1,
+            WarmPoolStatus::Active,
+            2,
+            Some((2, 2)),
+            None,
+            "ready",
+            None,
+        ),
+        (
+            2,
+            WarmPoolStatus::Active,
+            0,
+            Some((0, 0)),
+            None,
+            "disabled",
+            None,
+        ),
         (3, WarmPoolStatus::Preparing, 2, None, None, "pending", None),
-        (4, WarmPoolStatus::Draining, 0, Some((0, 0)), None, "disabled", Some("drained")),
-        (5, WarmPoolStatus::Removing, 0, None, None, "pending", Some("pending")),
-        (6, WarmPoolStatus::Active, 2, Some((2, 1)), Some("quota"), "unavailable", None),
+        (
+            4,
+            WarmPoolStatus::Draining,
+            0,
+            Some((0, 0)),
+            None,
+            "disabled",
+            Some("drained"),
+        ),
+        (
+            5,
+            WarmPoolStatus::Removing,
+            0,
+            None,
+            None,
+            "pending",
+            Some("pending"),
+        ),
+        (
+            6,
+            WarmPoolStatus::Active,
+            2,
+            Some((2, 1)),
+            Some("quota"),
+            "unavailable",
+            None,
+        ),
     ] {
         let mut record = target(
             WarmPoolLane::Agent,
@@ -163,7 +203,9 @@ async fn the_list_projects_every_lifecycle_onto_the_released_admin_vocabulary() 
         );
         record.last_reconciliation_failure = failure.map(str::to_owned);
         if let Some((desired, ready)) = provided {
-            harness.control.provide(&record.target.pool_id, desired, ready);
+            harness
+                .control
+                .provide(&record.target.pool_id, desired, ready);
         }
         expected.push((record.target.pool_id.clone(), view, retirement));
         harness.store.insert(record);

@@ -49,9 +49,15 @@ async fn an_on_demand_cold_pool_serves_then_drains_after_its_idle_ttl_and_retire
     assert_eq!(harness.wake.take(), [Wake::Pool(pool_id.clone())]);
     let reconciler = harness.reconciler();
 
-    assert_eq!(step(&harness, &reconciler, &pool_id, NOW).await, PoolStep::Converged);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW).await,
+        PoolStep::Converged
+    );
     assert_eq!(harness.control.state().pools[&pool_id].desired, 0);
-    assert_eq!(step(&harness, &reconciler, &pool_id, NOW).await, PoolStep::Activated);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW).await,
+        PoolStep::Activated
+    );
     let deadline = tokio::time::Instant::now();
     assert!(cold.await_active(&pool_id, deadline).await.unwrap());
 
@@ -66,13 +72,22 @@ async fn an_on_demand_cold_pool_serves_then_drains_after_its_idle_ttl_and_retire
         .target
         .last_detached_at_ms = detached;
     let idle = detached + DEFAULT_COLD_IDLE_TTL_MS;
-    assert_eq!(step(&harness, &reconciler, &pool_id, idle - 1_000).await, PoolStep::Steady);
-    assert_eq!(step(&harness, &reconciler, &pool_id, idle + 1_000).await, PoolStep::Draining);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, idle - 1_000).await,
+        PoolStep::Steady
+    );
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, idle + 1_000).await,
+        PoolStep::Draining
+    );
     let draining = harness.store.target(&pool_id).target;
     assert_eq!(draining.status, WarmPoolStatus::Draining);
     assert_eq!(draining.retire_eligible_after_ms, Some(idle + 1_000));
 
-    assert_eq!(step(&harness, &reconciler, &pool_id, idle + 2_000).await, PoolStep::Removing);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, idle + 2_000).await,
+        PoolStep::Removing
+    );
     assert_eq!(
         step(&harness, &reconciler, &pool_id, idle + 3_000).await,
         PoolStep::WaitingForProvider
@@ -81,8 +96,14 @@ async fn an_on_demand_cold_pool_serves_then_drains_after_its_idle_ttl_and_retire
         step(&harness, &reconciler, &pool_id, idle + 4_000).await,
         PoolStep::WaitingForProvider
     );
-    assert_eq!(step(&harness, &reconciler, &pool_id, idle + 5_000).await, PoolStep::Retired);
-    assert_eq!(harness.store.target(&pool_id).target.status, WarmPoolStatus::Retired);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, idle + 5_000).await,
+        PoolStep::Retired
+    );
+    assert_eq!(
+        harness.store.target(&pool_id).target.status,
+        WarmPoolStatus::Retired
+    );
     let control = harness.control.state();
     assert!(!control.pools.contains_key(&pool_id));
     assert!(!control.templates.contains(&pool_id));
@@ -107,7 +128,10 @@ async fn a_draining_pool_with_claims_or_a_lane_reference_cannot_start_removal() 
     harness.store.insert(record);
     let reconciler = harness.reconciler();
 
-    assert_eq!(step(&harness, &reconciler, &pool_id, NOW).await, PoolStep::WaitingForClaims);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW).await,
+        PoolStep::WaitingForClaims
+    );
     // Storage refuses the edge as well (invariant I2).
     let edge = PoolTransition {
         pool_id: &pool_id,
@@ -131,11 +155,17 @@ async fn a_draining_pool_with_claims_or_a_lane_reference_cannot_start_removal() 
     let mut lane = harness.store.lane(WarmPoolLane::Agent);
     lane.active_default_pool_id = Some(pool_id.clone());
     harness.store.set_lane(lane.clone());
-    assert_eq!(step(&harness, &reconciler, &pool_id, NOW).await, PoolStep::WaitingForClaims);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW).await,
+        PoolStep::WaitingForClaims
+    );
 
     lane.active_default_pool_id = None;
     harness.store.set_lane(lane);
-    assert_eq!(step(&harness, &reconciler, &pool_id, NOW).await, PoolStep::Removing);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW).await,
+        PoolStep::Removing
+    );
 }
 
 #[tokio::test]
@@ -155,12 +185,18 @@ async fn a_superseded_default_scales_to_zero_then_waits_out_its_cooldown() {
     harness.store.insert(record);
     let reconciler = harness.reconciler();
 
-    assert_eq!(step(&harness, &reconciler, &pool_id, NOW).await, PoolStep::Converged);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW).await,
+        PoolStep::Converged
+    );
     assert_eq!(harness.control.state().pools[&pool_id].desired, 0);
     let waiting = step(&harness, &reconciler, &pool_id, NOW + 1_000).await;
     assert_eq!(waiting, PoolStep::WaitingUntil(eligible));
     assert_eq!(waiting.retry_at_ms(), Some(eligible));
-    assert_eq!(step(&harness, &reconciler, &pool_id, eligible).await, PoolStep::Removing);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, eligible).await,
+        PoolStep::Removing
+    );
 }
 
 #[tokio::test]
@@ -202,7 +238,10 @@ async fn a_stale_fence_cannot_overwrite_a_newer_resize() {
         .await
         .unwrap();
     assert_eq!(applied, PoolStep::Converged);
-    assert_eq!(harness.control.state().pools[&pool_id].op_fence, stale.op_fence + 1);
+    assert_eq!(
+        harness.control.state().pools[&pool_id].op_fence,
+        stale.op_fence + 1
+    );
 
     // A resumes: the provider refuses its fence and storage refuses its record.
     let late = harness
@@ -246,11 +285,17 @@ async fn a_provider_failure_is_recorded_and_retried_under_the_same_lease() {
     let failed = step(&harness, &reconciler, &pool_id, NOW).await;
     assert_eq!(failed, PoolStep::Failed("provider timed out".into()));
     let held = harness.store.target(&pool_id);
-    assert_eq!(held.last_reconciliation_failure.as_deref(), Some("provider timed out"));
+    assert_eq!(
+        held.last_reconciliation_failure.as_deref(),
+        Some("provider timed out")
+    );
     let fence = held.target.op_lease.clone().unwrap().op_fence;
 
     harness.control.state().unavailable = None;
-    assert_eq!(step(&harness, &reconciler, &pool_id, NOW + 1_000).await, PoolStep::Converged);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW + 1_000).await,
+        PoolStep::Converged
+    );
     let settled = harness.store.target(&pool_id);
     assert!(settled.last_reconciliation_failure.is_none());
     assert!(settled.target.op_lease.is_none());

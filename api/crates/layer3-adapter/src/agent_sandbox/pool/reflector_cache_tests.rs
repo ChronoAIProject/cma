@@ -78,8 +78,14 @@ async fn steady_state_select_inventory_and_static_netpol_execute_zero_http_and_z
         }),
     );
 
-    let handle = PoolReflectorCache::spawn(fixture.kubernetes.clone(), fixture.client.config.clone());
-    assert!(handle.cache().wait_initial_sync(Duration::from_secs(2)).await);
+    let handle =
+        PoolReflectorCache::spawn(fixture.kubernetes.clone(), fixture.client.config.clone());
+    assert!(
+        handle
+            .cache()
+            .wait_initial_sync(Duration::from_secs(2))
+            .await
+    );
     let cache = Arc::new(handle.cache());
     let v2_pools = fixture.client.clone().with_reflector_cache(cache.clone());
 
@@ -107,7 +113,9 @@ async fn steady_state_select_inventory_and_static_netpol_execute_zero_http_and_z
         "steady-state hot path must perform 0 K8s HTTP calls"
     );
     assert!(fixture.state.lock().unwrap().list_queries.is_empty());
-    assert!(cache.get_static_netpol(&isolation_profile_sha256(&p).unwrap()).is_some());
+    assert!(cache
+        .get_static_netpol(&isolation_profile_sha256(&p).unwrap())
+        .is_some());
     assert!(!cache.is_pool_absent("cma-pool-corrupt"));
     handle.shutdown();
 }
@@ -178,7 +186,8 @@ async fn reflector_handles_bookmark_410_gone_and_live_delta_events_without_dropp
         );
     }
 
-    let handle = PoolReflectorCache::spawn(fixture.kubernetes.clone(), fixture.client.config.clone());
+    let handle =
+        PoolReflectorCache::spawn(fixture.kubernetes.clone(), fixture.client.config.clone());
     let cache = handle.cache();
     assert!(cache.wait_initial_sync(Duration::from_secs(2)).await);
 

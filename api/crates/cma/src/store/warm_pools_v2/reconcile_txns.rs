@@ -6,8 +6,8 @@ use cma_am_mongo_primitives::guarded::{
 };
 use futures_util::TryStreamExt as _;
 use layer2_core::warm_pool::{
-    pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolLane,
-    WarmPoolMode, WarmPoolStatus, WarmPoolTarget, DEFAULT_COLD_IDLE_TTL_MS,
+    pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolLane, WarmPoolMode,
+    WarmPoolStatus, WarmPoolTarget, DEFAULT_COLD_IDLE_TTL_MS,
 };
 use mongodb::bson::{doc, Bson, Document};
 
@@ -15,8 +15,8 @@ use super::{
     admin_ledger::settle_admin_idempotency_in_session,
     documents::{decode_target, encode_serde, encode_target, signed_u64, AdminSettledOutcome},
     lease_ops::{install_monotonic_pool_lease, renew_pool_lease_in_place},
-    EnsureColdTargetInput, MongoWarmPoolV2Store, OpLeaseTakeoverOutcome,
-    PoolStatusTransitionInput, ReconcileObservation, WarmPoolTargetDoc, WarmPoolV2StoreError,
+    EnsureColdTargetInput, MongoWarmPoolV2Store, OpLeaseTakeoverOutcome, PoolStatusTransitionInput,
+    ReconcileObservation, WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
 
 const NON_RETIRED_STATUSES: [&str; 4] = ["preparing", "active", "draining", "removing"];
@@ -117,11 +117,7 @@ impl MongoWarmPoolV2Store {
                 if current.target.status != input.from {
                     return Ok(TransitionOutcome::Superseded);
                 }
-                validate_status_transition(
-                    input.from,
-                    input.to,
-                    current.target.active_claims,
-                )?;
+                validate_status_transition(input.from, input.to, current.target.active_claims)?;
 
                 let predicate = if input.to.requires_zero_active_claims() {
                     doc! { "active_claims": 0_i64 }
@@ -158,10 +154,8 @@ impl MongoWarmPoolV2Store {
                         let max_fence = current.last_op_fence.max(fence);
                         if let Ok(set_fields) = retired_update.get_document_mut("$set") {
                             set_fields.insert("op_lease", Bson::Null);
-                            set_fields.insert(
-                                "last_op_fence",
-                                signed_u64(max_fence, "last_op_fence")?,
-                            );
+                            set_fields
+                                .insert("last_op_fence", signed_u64(max_fence, "last_op_fence")?);
                         }
                         let res = self
                             .targets
@@ -171,12 +165,14 @@ impl MongoWarmPoolV2Store {
                         if res.matched_count == 1 {
                             return Ok(TransitionOutcome::Applied);
                         }
-                        Ok(match check_fence(&self.targets, tx, &input.pool_id, fence).await? {
-                            FenceCheck::StaleFence => TransitionOutcome::StaleFence,
-                            FenceCheck::Current | FenceCheck::Superseded => {
-                                TransitionOutcome::Superseded
-                            }
-                        })
+                        Ok(
+                            match check_fence(&self.targets, tx, &input.pool_id, fence).await? {
+                                FenceCheck::StaleFence => TransitionOutcome::StaleFence,
+                                FenceCheck::Current | FenceCheck::Superseded => {
+                                    TransitionOutcome::Superseded
+                                }
+                            },
+                        )
                     }
                     Some(fence) => Ok(transition_with_fence_where(
                         &self.targets,
@@ -298,7 +294,8 @@ impl MongoWarmPoolV2Store {
                         if !clear_lease {
                             return None;
                         }
-                        let lease_op_id = current.target.op_lease.as_ref().map(|l| l.op_id.as_str());
+                        let lease_op_id =
+                            current.target.op_lease.as_ref().map(|l| l.op_id.as_str());
                         current
                             .pending_admin_settlement
                             .as_ref()
@@ -362,9 +359,14 @@ impl MongoWarmPoolV2Store {
                             return Ok(OpLeaseTakeoverOutcome::NotDue);
                         }
                         if let Some(renewed) = incumbent.renew(now_ms) {
-                            let ok =
-                                renew_pool_lease_in_place(&self.targets, tx, &doc, &renewed, now_ms)
-                                    .await?;
+                            let ok = renew_pool_lease_in_place(
+                                &self.targets,
+                                tx,
+                                &doc,
+                                &renewed,
+                                now_ms,
+                            )
+                            .await?;
                             return Ok(if ok {
                                 OpLeaseTakeoverOutcome::Acquired { lease: renewed }
                             } else {

@@ -35,7 +35,9 @@ pub(crate) struct PoolClaimCleanupPayload {
 impl PoolClaimCleanupPayload {
     pub(super) fn validate(&self, origin: &Origin) -> Result<(), WriterError> {
         if !matches!(origin.resource, DebtResource::Sandbox(_)) {
-            return Err(WriterError::Invalid("pool claim cleanup requires sandbox origin"));
+            return Err(WriterError::Invalid(
+                "pool claim cleanup requires sandbox origin",
+            ));
         }
         for value in [
             &self.claim_key,
@@ -49,7 +51,9 @@ impl PoolClaimCleanupPayload {
             return Err(WriterError::Invalid("pool claim sandbox mismatch"));
         }
         if self.is_prepared_refill && origin.owner_id.as_str() != SYSTEM_WARM_POOL_OWNER_ID {
-            return Err(WriterError::Invalid("prepared refill must use system owner"));
+            return Err(WriterError::Invalid(
+                "prepared refill must use system owner",
+            ));
         }
         if let Some(name) = &self.last_known_sandbox_name {
             nonempty(name)?;
@@ -128,10 +132,7 @@ impl OutboxDebtStore {
         now_ms: i64,
     ) -> Result<GuardOutcome, WriterError> {
         nonempty(debt_key)?;
-        let row = self
-            .read(tx, debt_key)
-            .await?
-            .ok_or(WriterError::Missing)?;
+        let row = self.read(tx, debt_key).await?.ok_or(WriterError::Missing)?;
         if super::worker::kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
             return Err(WriterError::Invalid("expected pool claim cleanup guard"));
         }
@@ -185,10 +186,7 @@ impl OutboxDebtStore {
             }
             None => None,
         };
-        let row = self
-            .read(tx, debt_key)
-            .await?
-            .ok_or(WriterError::Missing)?;
+        let row = self.read(tx, debt_key).await?.ok_or(WriterError::Missing)?;
         if super::worker::kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
             return Err(WriterError::Invalid("expected pool claim cleanup guard"));
         }
@@ -260,7 +258,13 @@ impl OutboxDebtStore {
         let mut session = self.rows.client().start_session().await?;
         start_transaction(&mut session).await?;
         let tx_result = self
-            .settle_pool_claim_cleanup_in_session(&mut session, claim, claim_key, evidence_id, now_ms)
+            .settle_pool_claim_cleanup_in_session(
+                &mut session,
+                claim,
+                claim_key,
+                evidence_id,
+                now_ms,
+            )
             .await;
         match tx_result {
             Ok(outcome) if outcome.disposition == WriteDisposition::Applied(SETTLED) => {

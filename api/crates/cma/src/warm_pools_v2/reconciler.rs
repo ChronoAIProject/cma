@@ -148,7 +148,10 @@ impl PoolTargetReconciler {
                 WarmPoolMode::OperatorCustom => PoolOpKind::ResizePool,
                 WarmPoolMode::OnDemandCold => PoolOpKind::EnsureColdPool,
             };
-            return Ok(self.converge(record, false, kind, member, now_ms).await?.into());
+            return Ok(self
+                .converge(record, false, kind, member, now_ms)
+                .await?
+                .into());
         }
         // A lane default stays prepared until its lane controller promotes it.
         let provisioned =
@@ -156,8 +159,14 @@ impl PoolTargetReconciler {
         if target.mode == WarmPoolMode::LaneDefault || !provisioned {
             return Ok(PoolStep::Steady);
         }
-        self.advance(record, WarmPoolStatus::Active, None, now_ms, PoolStep::Activated)
-            .await
+        self.advance(
+            record,
+            WarmPoolStatus::Active,
+            None,
+            now_ms,
+            PoolStep::Activated,
+        )
+        .await
     }
 
     async fn serve(
@@ -170,7 +179,13 @@ impl PoolTargetReconciler {
         let target = &record.target;
         if target.is_cold_idle_expired(now_ms) {
             return self
-                .advance(record, WarmPoolStatus::Draining, Some(now_ms), now_ms, PoolStep::Draining)
+                .advance(
+                    record,
+                    WarmPoolStatus::Draining,
+                    Some(now_ms),
+                    now_ms,
+                    PoolStep::Draining,
+                )
                 .await;
         }
         if needs_converge(record, observation, target.target_replicas) {
@@ -209,13 +224,23 @@ impl PoolTargetReconciler {
         if now_ms < eligible_at {
             return Ok(PoolStep::WaitingUntil(eligible_at));
         }
-        if validate_status_transition(target.status, WarmPoolStatus::Removing, target.active_claims)
-            .is_err()
+        if validate_status_transition(
+            target.status,
+            WarmPoolStatus::Removing,
+            target.active_claims,
+        )
+        .is_err()
         {
             return Ok(PoolStep::WaitingForClaims);
         }
-        self.advance(record, WarmPoolStatus::Removing, None, now_ms, PoolStep::Removing)
-            .await
+        self.advance(
+            record,
+            WarmPoolStatus::Removing,
+            None,
+            now_ms,
+            PoolStep::Removing,
+        )
+        .await
     }
 
     async fn remove(
@@ -257,7 +282,11 @@ impl PoolTargetReconciler {
                         now_ms,
                     })
                     .await?;
-                Ok(if retired { PoolStep::Retired } else { PoolStep::Lost })
+                Ok(if retired {
+                    PoolStep::Retired
+                } else {
+                    PoolStep::Lost
+                })
             }
             Ok(PoolRemoval::PendingPoolDeletion | PoolRemoval::PendingTemplateDeletion) => {
                 Ok(PoolStep::WaitingForProvider)
@@ -268,7 +297,11 @@ impl PoolTargetReconciler {
                     .store
                     .record_reconcile(pool_id, &lease, None, Some(&reason), now_ms)
                     .await?;
-                Ok(if recorded { PoolStep::Failed(reason) } else { PoolStep::Superseded })
+                Ok(if recorded {
+                    PoolStep::Failed(reason)
+                } else {
+                    PoolStep::Superseded
+                })
             }
         }
     }
@@ -283,7 +316,11 @@ impl PoolTargetReconciler {
         now_ms: i64,
     ) -> Result<Converge, WarmPoolV2Error> {
         let pool_id = &record.target.pool_id;
-        let Some(held) = self.store.take_pool_op(pool_id, kind, member, now_ms).await? else {
+        let Some(held) = self
+            .store
+            .take_pool_op(pool_id, kind, member, now_ms)
+            .await?
+        else {
             return Ok(Converge::Busy);
         };
         let Some(lease) = held.target.op_lease.clone() else {
@@ -292,7 +329,11 @@ impl PoolTargetReconciler {
         let request = PoolReconcile {
             pool_id: pool_id.clone(),
             configuration: held.configuration.clone(),
-            target_replicas: if to_zero { 0 } else { held.target.target_replicas },
+            target_replicas: if to_zero {
+                0
+            } else {
+                held.target.target_replicas
+            },
             op_id: lease.op_id.clone(),
             op_fence: lease.op_fence,
             release_seq: held.target.release_seq,
@@ -304,7 +345,13 @@ impl PoolTargetReconciler {
         };
         let recorded = self
             .store
-            .record_reconcile(pool_id, &lease, binding.as_ref(), failure.as_deref(), now_ms)
+            .record_reconcile(
+                pool_id,
+                &lease,
+                binding.as_ref(),
+                failure.as_deref(),
+                now_ms,
+            )
             .await?;
         Ok(match (recorded, failure) {
             (false, _) => Converge::Superseded,

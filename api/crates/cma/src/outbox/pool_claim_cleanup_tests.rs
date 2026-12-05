@@ -240,7 +240,10 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
     let DebtPayload::PoolClaimCleanup(payload) = &row.payload else {
         panic!("expected PoolClaimCleanup payload");
     };
-    assert_eq!(payload.last_known_sandbox_name.as_deref(), Some("asbx-g3-1"));
+    assert_eq!(
+        payload.last_known_sandbox_name.as_deref(),
+        Some("asbx-g3-1")
+    );
 
     let claim_now = mongodb::bson::DateTime::now().timestamp_millis();
     let ClaimOutcome::Claimed(claim) = debts
@@ -268,9 +271,18 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
     let outcome1 = effects
         .execute(&debts, payload, &claim, &|| true, claim_now + 1)
         .await;
-    assert_eq!(outcome1, PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable));
     assert_eq!(
-        store.get_target("pool-g3").await.unwrap().unwrap().target.active_claims,
+        outcome1,
+        PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable)
+    );
+    assert_eq!(
+        store
+            .get_target("pool-g3")
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .active_claims,
         1
     );
     assert_eq!(
@@ -294,7 +306,13 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
         ))
     );
     assert_eq!(
-        store.get_target("pool-g3").await.unwrap().unwrap().target.active_claims,
+        store
+            .get_target("pool-g3")
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .active_claims,
         0
     );
     assert_eq!(

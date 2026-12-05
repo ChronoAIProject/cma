@@ -372,7 +372,9 @@ impl PoolStore for FakeStore {
         let target = &mut record.target;
         let fence = target.op_lease.as_ref().map(|lease| lease.op_fence);
         if target.status != edge.from
-            || edge.expected_op_fence.is_some_and(|expected| fence != Some(expected))
+            || edge
+                .expected_op_fence
+                .is_some_and(|expected| fence != Some(expected))
             || validate_status_transition(edge.from, edge.to, target.active_claims).is_err()
         {
             return Ok(false);
@@ -403,9 +405,11 @@ impl PoolStore for FakeStore {
         let mut state = self.state();
         let record = state.targets.get_mut(pool_id).unwrap();
         // Renewal moves only the expiry; the operation and its fence identify the lease.
-        let stale = record.target.op_lease.as_ref().is_none_or(|held| {
-            held.op_fence != lease.op_fence || held.op_id != lease.op_id
-        });
+        let stale = record
+            .target
+            .op_lease
+            .as_ref()
+            .is_none_or(|held| held.op_fence != lease.op_fence || held.op_id != lease.op_id);
         if stale {
             return Ok(false);
         }

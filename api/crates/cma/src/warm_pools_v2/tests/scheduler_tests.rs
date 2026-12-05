@@ -2,10 +2,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use layer1_public::rest::admin::warm_pools::WarmPoolAdministration;
 use layer2_core::warm_pool::{
     pool_shard_id, PoolOpKind, WarmPoolLane, WarmPoolMode, WarmPoolStatus, SHARD_BUCKET_COUNT,
 };
-use layer1_public::rest::admin::warm_pools::WarmPoolAdministration;
 use tokio::time::Instant;
 
 use super::super::ports::{OwnedShards, PoolControl, PoolControlError, PoolReconcile, PoolStore};
@@ -102,7 +102,10 @@ async fn a_surviving_member_takes_over_a_lost_members_pool_after_its_lease_expir
         .find(|(id, _)| *id == pool_id)
         .unwrap();
     assert!(matches!(taken.1, Ok(PoolStep::Converged)));
-    assert_eq!(harness.control.state().pools[&pool_id].op_fence, lost.op_fence + 1);
+    assert_eq!(
+        harness.control.state().pools[&pool_id].op_fence,
+        lost.op_fence + 1
+    );
 
     // A late write from the lost member is refused without a provider change.
     let record = harness.store.target(&pool_id);
@@ -160,6 +163,9 @@ async fn the_earliest_cooldown_wakes_the_scheduler_before_its_safety_sweep() {
         next_deadline(NOW, Some(NOW + 5_000), now),
         now + Duration::from_secs(5)
     );
-    assert_eq!(next_deadline(NOW, Some(NOW + 600_000), now), now + SAFETY_SWEEP);
+    assert_eq!(
+        next_deadline(NOW, Some(NOW + 600_000), now),
+        now + SAFETY_SWEEP
+    );
     assert_eq!(next_deadline(NOW, Some(NOW - 1), now), now);
 }

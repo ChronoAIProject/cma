@@ -514,10 +514,7 @@ async fn forward_migration_restricted_role_schema_invariants_and_idempotency() {
         .unwrap_err();
     assert_write_error_code(&bad_lane, 121);
     let bad_lane_status = lanes
-        .update_one(
-            doc! {"_id": "agent"},
-            doc! {"$set": {"status": "retired"}},
-        )
+        .update_one(doc! {"_id": "agent"}, doc! {"$set": {"status": "retired"}})
         .await
         .unwrap_err();
     assert_write_error_code(&bad_lane_status, 121);

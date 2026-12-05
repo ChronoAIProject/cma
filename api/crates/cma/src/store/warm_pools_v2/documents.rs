@@ -432,9 +432,7 @@ fn decode_opt_serde<T: serde::de::DeserializeOwned>(
     }
 }
 
-pub(super) fn encode_claim_lease(
-    lease: &PoolClaimLease,
-) -> Result<Document, WarmPoolV2StoreError> {
+pub(super) fn encode_claim_lease(lease: &PoolClaimLease) -> Result<Document, WarmPoolV2StoreError> {
     lease
         .validate()
         .map_err(|_| WarmPoolV2StoreError::Invalid("pool_claim_lease"))?;
@@ -450,7 +448,9 @@ pub(super) fn encode_claim_lease(
     })
 }
 
-pub(super) fn decode_claim_lease(raw: &Document) -> Result<PoolClaimLeaseDoc, WarmPoolV2StoreError> {
+pub(super) fn decode_claim_lease(
+    raw: &Document,
+) -> Result<PoolClaimLeaseDoc, WarmPoolV2StoreError> {
     let lease = PoolClaimLease {
         claim_key: read_str(raw, "_id")?.to_owned(),
         pool_id: read_str(raw, "pool_id")?.to_owned(),
