@@ -16,7 +16,7 @@ impl MongoSandboxStore {
         let at = layer2_core::now_rfc3339();
         let record = transaction!(self, session, { apply_at(self, lease, &at, session).await })?;
         // Only a wake hint: the ordinary worker still claims the durable work.
-        self.sandbox_admitted.notify_one();
+        self.notify_sandbox_admitted(&record.requester.sandbox_id);
         Ok(record)
     }
 }

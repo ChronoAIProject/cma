@@ -463,6 +463,6 @@ fn positively_aborted(error: &mongodb::error::Error) -> bool {
 fn notify_retirement(store: &MongoSandboxStore, receipt: &PublicationReceipt) {
     if receipt.retirement_woken {
         tracing::debug!(sandbox_id = %receipt.agent.sandbox_id, "Last Agent stop woke retirement");
-        store.sandbox_admitted.notify_one();
+        store.notify_sandbox_admitted(&receipt.agent.sandbox_id);
     }
 }

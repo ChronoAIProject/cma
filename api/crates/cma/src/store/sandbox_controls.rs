@@ -152,7 +152,7 @@ impl SandboxControlStore for MongoSandboxStore {
             .change_sandbox_control(Change::Apply(record, &authorization))
             .await?;
         if matches!(result.status, SandboxControlStatus::Applied { .. }) {
-            self.sandbox_admitted.notify_one();
+            self.notify_sandbox_admitted(&result.envelope.sandbox_id);
         }
         Ok(result)
     }

@@ -380,10 +380,18 @@ impl MongoSandboxStore {
                 }
             };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(workspace),
+                CommitOutcome::Committed => {
+                    if claimed.is_none() && workspace.status == WorkspaceStatus::Removing {
+                        self.notify_workspace_admitted(&workspace.sandbox_id);
+                    }
+                    return Ok(workspace);
+                }
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
                 CommitOutcome::Unknown(error) => {
                     return if reconcile_workspace(self, &workspace).await? {
+                        if claimed.is_none() && workspace.status == WorkspaceStatus::Removing {
+                            self.notify_workspace_admitted(&workspace.sandbox_id);
+                        }
                         Ok(workspace)
                     } else {
                         Err(SandboxStoreError::Unavailable(format!(

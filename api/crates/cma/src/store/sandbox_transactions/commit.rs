@@ -192,7 +192,7 @@ impl SandboxTransactionStore for MongoSandboxStore {
         requested_at: &str,
     ) -> Result<layer2_core::sandbox::Sandbox, SandboxStoreError> {
         self.retire_owner_sandbox(sandbox, requested_at, |_, _| {
-            self.sandbox_admitted.notify_one();
+            self.notify_sandbox_admitted(&sandbox.id);
         })
         .await
     }
@@ -205,6 +205,13 @@ impl SandboxTransactionStore for MongoSandboxStore {
         &self,
         transaction: SandboxTransaction,
     ) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
+        let sandbox_id = match &transaction {
+            SandboxTransaction::CreateWorktreeAndAgent { agent, .. } => agent.sandbox_id.clone(),
+            SandboxTransaction::SaveSandboxAndAppend { sandbox, .. } => sandbox.id.clone(),
+            SandboxTransaction::SaveWorkspaceAndAppend { workspace, .. } => {
+                workspace.sandbox_id.clone()
+            }
+        };
         let wake = matches!(
             &transaction,
             SandboxTransaction::SaveSandboxAndAppend { sandbox, .. }
@@ -216,30 +223,33 @@ impl SandboxTransactionStore for MongoSandboxStore {
                 ..
             }
         );
-        let parent_ready = match &transaction {
-            SandboxTransaction::SaveSandboxAndAppend { sandbox, event, .. } => {
-                sandbox.status == layer2_core::sandbox::SandboxStatus::Active
+        let sandbox_became_active = matches!(
+            &transaction,
+            SandboxTransaction::SaveSandboxAndAppend { sandbox, event, .. }
+                if sandbox.status == layer2_core::sandbox::SandboxStatus::Active
                     && sandbox.credential.delivered
                     && matches!(event, SandboxEventKind::StatusChanged { from, to }
                         if *from != layer2_core::sandbox::SandboxStatus::Active
                             && *to == layer2_core::sandbox::SandboxStatus::Active)
-            }
-            SandboxTransaction::SaveWorkspaceAndAppend {
-                workspace, event, ..
-            } => {
-                workspace.status == WorkspaceStatus::Ready
-                    && matches!(event, SandboxEventKind::WorkspaceReady { .. })
-            }
-            _ => false,
-        };
+        );
+        let parent_ready = sandbox_became_active
+            || matches!(
+                &transaction,
+                SandboxTransaction::SaveWorkspaceAndAppend { workspace, event, .. }
+                    if workspace.status == WorkspaceStatus::Ready
+                        && matches!(event, SandboxEventKind::WorkspaceReady { .. })
+            );
         let retirement = self.commit_aggregate_transaction(transaction).await?;
         // The successful return includes positively reconciled ambiguous commits.
         // A hint grants no authority; discovery and claims still use durable state.
         if wake || retirement.is_some() {
-            self.sandbox_admitted.notify_one();
+            self.notify_sandbox_admitted(&sandbox_id);
         }
         if parent_ready {
-            self.agent_admitted.notify_one();
+            self.notify_agent_admitted(&sandbox_id);
+            if sandbox_became_active {
+                self.notify_workspace_admitted(&sandbox_id);
+            }
             self.agent_parent_ready.notify_waiters();
             self.access_admitted.notify_one();
         }

@@ -234,6 +234,20 @@ impl MongoSandboxStore {
         }
     }
 
+    pub(crate) fn notify_workspace_admitted(&self, sandbox_id: &layer2_core::SandboxId) {
+        if let Some(wake) = self.sandbox_post_commit_wake.get() {
+            wake.committed(sandbox_id, crate::agent_manager::relay::WorkKind::Workspace);
+        }
+    }
+
+    pub(crate) fn notify_agent_admitted(&self, sandbox_id: &layer2_core::SandboxId) {
+        if let Some(wake) = self.sandbox_post_commit_wake.get() {
+            wake.committed(sandbox_id, crate::agent_manager::relay::WorkKind::Agent);
+        } else {
+            self.agent_admitted.notify_one();
+        }
+    }
+
     pub(crate) fn notify_outbox_committed(&self, sandbox_id: &layer2_core::SandboxId) {
         if let Some(wake) = self.sandbox_post_commit_wake.get() {
             wake.outbox_committed(sandbox_id.as_str());

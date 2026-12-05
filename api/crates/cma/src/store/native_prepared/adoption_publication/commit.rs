@@ -168,7 +168,7 @@ impl MongoSandboxStore {
                 self.notify_sandbox_admitted(&parent.id);
                 if matches!(lineage, CreateSuccessLineage::Prepared(_)) || !pinned.is_empty() {
                     self.agent_parent_ready.notify_waiters();
-                    self.agent_admitted.notify_one();
+                    self.notify_agent_admitted(&parent.id);
                     self.notify_agent_command_admitted();
                 }
             }

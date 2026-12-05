@@ -294,7 +294,7 @@ pub(super) async fn admit(
             },
         )
         .await?;
-    store.sandbox_admitted.notify_one();
+    store.notify_sandbox_admitted(&admission.sandbox.id);
     Ok(admission.sandbox)
 }
 

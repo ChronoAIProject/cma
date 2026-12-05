@@ -94,7 +94,10 @@ pub(super) async fn begin(
             }
         };
         match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(workspace),
+            CommitOutcome::Committed => {
+                store.notify_workspace_admitted(&workspace.sandbox_id);
+                return Ok(workspace);
+            }
             CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
             CommitOutcome::Unknown(error) => {
                 let row = store
@@ -108,6 +111,7 @@ pub(super) async fn begin(
                         .prepare_recovery_replay(caller, operation_id)?
                         .is_some()
                     {
+                        store.notify_workspace_admitted(&workspace.sandbox_id);
                         return Ok(workspace);
                     }
                 }

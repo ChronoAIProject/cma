@@ -74,7 +74,7 @@ pub(super) async fn advance(
                 CascadeProgress::Terminal(agents) => return Ok(Some(agents)),
                 CascadeProgress::Pending { admitted } => {
                     if admitted {
-                        store.agent_admitted.notify_one();
+                        store.notify_agent_admitted(&parent.id);
                     }
                     return Ok(None);
                 }

@@ -128,7 +128,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
             at,
         )
         .await?;
-        self.agent_admitted.notify_one();
+        self.notify_agent_admitted(&ready.sandbox_id);
         self.agent_parent_ready.notify_waiters();
         self.access_admitted.notify_one();
         Ok(ready)

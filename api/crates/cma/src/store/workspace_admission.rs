@@ -47,8 +47,9 @@ impl AdmissionReceipt {
                 ..
             } => {
                 if revival_event.is_some() {
-                    store.sandbox_admitted.notify_one();
+                    store.notify_sandbox_admitted(&workspace.sandbox_id);
                 }
+                store.notify_workspace_admitted(&workspace.sandbox_id);
                 WorkspaceAdmissionResult::Created(workspace.clone())
             }
             Self::Existing(workspace) => WorkspaceAdmissionResult::Existing(workspace.clone()),
