@@ -15,6 +15,8 @@ impl RuntimePointerController {
         ready: tokio::sync::watch::Receiver<bool>,
         mut shutdown: tokio::sync::watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
+        #[cfg(feature = "qualification-hooks")]
+        self.refresh_on_signal(shutdown.clone());
         let controller = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(5));
@@ -42,6 +44,37 @@ impl RuntimePointerController {
                 tracing::warn!(%error, "runtime pointer writer lease removal deferred");
             }
         })
+    }
+
+    /// A qualification lane moves the durable pointer from another process. SIGUSR1 asks this
+    /// member to refresh at once, so a moved release wakes its lanes without the next heartbeat.
+    #[cfg(feature = "qualification-hooks")]
+    fn refresh_on_signal(self: &Arc<Self>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+        use tokio::signal::unix::{signal, SignalKind};
+
+        let mut requested = match signal(SignalKind::user_defined1()) {
+            Ok(requested) => requested,
+            Err(error) => {
+                tracing::warn!(%error, "runtime release refresh signal is unavailable");
+                return;
+            }
+        };
+        let controller = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = shutdown.changed() => break,
+                    received = requested.recv() => {
+                        if received.is_none() {
+                            break;
+                        }
+                        if let Err(error) = controller.release.refresh().await {
+                            tracing::warn!(%error, "signalled runtime release refresh failed");
+                        }
+                    }
+                }
+            }
+        });
     }
 
     pub(crate) async fn bootstrap(&self) -> Result<(), String> {

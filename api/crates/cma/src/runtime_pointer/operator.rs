@@ -5,6 +5,9 @@ use super::ReleasedLane;
 use crate::store::released_runtimes::MongoReleasedRuntimes;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
+#[cfg(feature = "qualification-hooks")]
+pub(crate) mod promote;
+
 pub(crate) async fn set_following(
     lanes: &MongoReleasedRuntimes,
     follow: bool,
@@ -67,6 +70,10 @@ async fn commit_lane(
 }
 
 pub(crate) async fn command(arguments: &[String]) -> Result<(), String> {
+    #[cfg(feature = "qualification-hooks")]
+    if arguments.get(1).is_some_and(|action| action == "promote") {
+        return promote::command(&arguments[2..]).await;
+    }
     let command = match arguments {
         [_, command] if matches!(command.as_str(), "freeze" | "enable" | "status") => {
             command.as_str()

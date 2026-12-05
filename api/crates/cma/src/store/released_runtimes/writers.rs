@@ -369,3 +369,108 @@ fn matched(count: u64) -> Result<(), SandboxStoreError> {
 fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
 }
+
+#[cfg(feature = "qualification-hooks")]
+impl MongoReleasedRuntimes {
+    /// Fence an operator's release decision on the writer cohort `fence_writers` checks for a
+    /// resolver. An operator is no member and holds no resolver lease, so it decides only while
+    /// no resolver holds the lane. Keep these checks in step with `fence_writers`.
+    pub(crate) async fn fence_operator(
+        &self,
+        lane: ReleasedLane,
+        session: &mut ClientSession,
+    ) -> Result<(), SandboxStoreError> {
+        let now = self.server_now().await?;
+        let leader = format!("leaders.{}", lane_key(lane));
+        let mut missing = doc! {};
+        missing.insert(&leader, doc! {"$exists": false});
+        let mut expired = doc! {};
+        expired.insert(
+            format!("{leader}.expires_at"),
+            doc! {"$lte": DateTime::from_millis(now)},
+        );
+        let filter = doc! {
+            "_id": self.coordination_id(),
+            "document_schema_version": SCHEMA_VERSION,
+            "$or": [missing, expired],
+        };
+        let coordination = self
+            .coordination()
+            .find_one_and_update(filter, doc! {"$inc": {"decision_fence": 1_i64}})
+            .session(&mut *session)
+            .await
+            .map_err(unavailable)?
+            .ok_or(SandboxStoreError::Conflict)?;
+        let writers: BTreeMap<String, Writer> = mongodb::bson::deserialize_from_document(
+            coordination
+                .get_document("writers")
+                .map_err(corrupt)?
+                .clone(),
+        )
+        .map_err(corrupt)?;
+        let mut cursor = members_collection(&self.database)
+            .find(doc! {"expires_at": {"$gt": DateTime::from_millis(now)}})
+            .limit(MAX_WRITERS + 1)
+            .session(&mut *session)
+            .await
+            .map_err(unavailable)?;
+        let members: Vec<Document> = cursor
+            .stream(&mut *session)
+            .try_collect()
+            .await
+            .map_err(unavailable)?;
+        if members.is_empty() || members.len() as i64 > MAX_WRITERS {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let mut live = writers
+            .iter()
+            .filter(|(_, writer)| {
+                writer.expires_at.timestamp_millis() > now
+                    || writer
+                        .boot_effect_until
+                        .is_some_and(|until| until.timestamp_millis() > now)
+            })
+            .collect::<BTreeMap<_, _>>();
+        // With no resolver to name the cohort's build, every member must share the first's.
+        let first = members[0].get_str("_id").map_err(corrupt)?;
+        let build = writers
+            .get(first)
+            .ok_or(SandboxStoreError::Conflict)?
+            .build_digest
+            .clone();
+        let mut pods = std::collections::BTreeSet::new();
+        for member in members {
+            let id = member.get_str("_id").map_err(corrupt)?.to_owned();
+            let writer = live.remove(&id).ok_or(SandboxStoreError::Conflict)?;
+            if member.get_bool("draining").map_err(corrupt)?
+                || member.get_i64("protocol").map_err(corrupt)?
+                    != i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION)
+                || writer.build_digest != build
+                || !pods.insert(&writer.pod_uid)
+                || writer.ready_since.is_none_or(|since| {
+                    now.saturating_sub(since.timestamp_millis()) < RELEASE_SETTLE.as_millis() as i64
+                })
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let fenced = members_collection(&self.database)
+                .update_one(
+                    doc! {
+                        "_id": id, "draining": false,
+                        "protocol": i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION),
+                        "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+                    },
+                    doc! {"$inc": {"runtime_release_fence": 1_i64}},
+                )
+                .session(&mut *session)
+                .await
+                .map_err(unavailable)?;
+            matched(fenced.matched_count)?;
+        }
+        if live.is_empty() {
+            Ok(())
+        } else {
+            Err(SandboxStoreError::Conflict)
+        }
+    }
+}
