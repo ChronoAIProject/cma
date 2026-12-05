@@ -13,6 +13,63 @@ function readGate() {
   return { wait, release };
 }
 
+test('LOCAL account Usage restores the retained Artifact title', async ({ page, baseURL }) => {
+  const fixture = new LocalDocuments();
+  fixture.markdown = Array.from(
+    { length: 40 },
+    (_, index) => `Synthetic document paragraph ${index + 1}.`,
+  ).join('\n\n');
+  await fixture.route(page, baseURL!);
+  await new LocalUsageMetrics().route(page);
+  await page.goto('/artifacts');
+  await page.getByRole('link', { name: /Product brief/ }).click();
+  const title = 'Product brief · CMA';
+  const content = page.getByRole('textbox', { name: 'Document content', exact: true });
+  const canvas = page.locator('.document-workspace__canvas');
+  await expect(page).toHaveTitle(title);
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  const usage = page.getByRole('dialog', { name: 'Your usage' });
+  for (const editable of [false, true]) {
+    if (editable) {
+      await page.goBack();
+      await expect(page).toHaveTitle('Artifacts · CMA');
+      await page.goForward();
+      await expect(page).toHaveTitle(title);
+      const edit = page.getByRole('button', { name: 'Edit', exact: true });
+      if (await edit.isVisible()) await edit.click();
+      await content.press('ControlOrMeta+End');
+      await page.keyboard.insertText(' Unsaved edit.');
+      await expect(content).toContainText('Unsaved edit.');
+    }
+    // The canvas mounts before the lazy editor makes it scrollable.
+    await expect(content).toContainText('Synthetic document paragraph 40.');
+    const scrollOffset = await canvas.evaluate((element) => {
+      element.scrollTop = 360;
+      return element.scrollTop;
+    });
+    expect(scrollOffset).toBeGreaterThan(0);
+    const account = page.getByRole('button', { name: /Account menu for/ });
+    const openedNavigation = !(await account.isVisible());
+    if (openedNavigation)
+      await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+    await account.click();
+    await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
+    await expect(page).toHaveTitle('Your usage · CMA');
+    if (editable) await page.keyboard.press('Escape');
+    else await usage.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(usage).not.toBeVisible();
+    await expect(page).toHaveTitle(title);
+    await expect(account).toBeFocused();
+    if (openedNavigation) await page.keyboard.press('Escape');
+    await expect(page).toHaveURL(new RegExp(`/artifacts/${documentId}$`));
+    await expect(content).toContainText('Synthetic document paragraph 1.');
+    if (editable) await expect(content).toContainText('Unsaved edit.');
+    await expect(content).toHaveAttribute('contenteditable', String(editable));
+    await expect.poll(() => canvas.evaluate((element) => element.scrollTop)).toBe(scrollOffset);
+  }
+  expect(fixture.writes).toEqual([]);
+});
+
 async function expectKeyboardFocus(control: Locator) {
   await expect(control.and(control.page().locator(':focus-visible'))).toBeFocused();
   await expect(control).toBeInViewport();

@@ -3,6 +3,47 @@ import './documents.autolink';
 import './documents.delete-revoke';
 import './documents.recipients';
 import { LocalDocuments, documentId } from './documents.fixture';
+
+test('LOCAL Font picker reports a mixed selection and applies one undoable change', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalDocuments();
+  fixture.markdown =
+    '[font family="serif"]ALPHA[/font]\n\n[font family="mono"]BETA[/font]\n\nGAMMA';
+  await fixture.route(page, baseURL!);
+  await page.goto(`/artifacts/${documentId}`);
+  const content = page.getByRole('textbox', { name: 'Document content', exact: true });
+  const font = page.getByRole('button', { name: 'Font', exact: true });
+  const menu = page.getByRole('listbox', { name: 'Font', exact: true });
+  await expect(content.locator('[data-font="serif"]')).toHaveText('ALPHA');
+  await expect(content.locator('[data-font="mono"]')).toHaveText('BETA');
+  for (const [word, family] of [
+    ['ALPHA', 'Serif'],
+    ['BETA', 'Mono'],
+    ['GAMMA', 'Sans'],
+  ] as const) {
+    await content.getByText(word, { exact: true }).click();
+    await expect(font).toHaveText(family);
+    await font.press('Enter');
+    await expect(menu.getByRole('option', { name: family, selected: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(font).toBeFocused();
+  }
+  await content.focus();
+  await content.press('ControlOrMeta+A');
+  await expect(font).toHaveText('Mixed');
+  await font.click();
+  await expect(menu.getByRole('option')).toHaveText(['Sans', 'Serif', 'Mono']);
+  await expect(menu.getByRole('option', { selected: true })).toHaveCount(0);
+  await menu.getByRole('option', { name: 'Serif', exact: true }).click();
+  await expect(content).toBeFocused();
+  await expect(content.locator('[data-font="serif"]')).toHaveText(['ALPHA', 'BETA', 'GAMMA']);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(content.locator('[data-font="serif"]')).toHaveText('ALPHA');
+  await expect(content.locator('[data-font="mono"]')).toHaveText('BETA');
+});
+
 for (const width of [1600, 390]) {
   for (const theme of ['light', 'dark']) {
     test(`LOCAL document gallery, rich editing, comments and sharing at ${width}px ${theme}`, async ({

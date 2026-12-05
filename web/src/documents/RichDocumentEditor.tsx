@@ -11,6 +11,7 @@ import { Input } from '../ui/Input';
 import { Alert } from '../ui/Alert';
 import { IconPlusOutline16 } from '../ui/icons';
 import { DocumentOutline } from './DocumentOutline';
+import { documentFontSelection } from './documentFontSelection';
 import { handleDocumentSaveShortcut } from './documentSaveShortcut';
 
 function preventEditableLinkNavigation(view: EditorView, event: MouseEvent) {
@@ -126,7 +127,7 @@ export default function RichDocumentEditor({
       heading: context.editor?.isActive('heading')
         ? `h${context.editor.getAttributes('heading').level}`
         : 'paragraph',
-      font: String(context.editor?.getAttributes('documentFont').family ?? 'sans'),
+      font: context.editor ? documentFontSelection(context.editor) : 'sans',
       table: context.editor?.isActive('table') ?? false,
       undo: context.editor?.can().undo() ?? false,
       redo: context.editor?.can().redo() ?? false,
@@ -241,6 +242,7 @@ export default function RichDocumentEditor({
               size="sm"
               label="Font"
               value={selected?.font ?? 'sans'}
+              unknownValueLabel="Mixed"
               options={[
                 { value: 'sans', label: 'Sans' },
                 { value: 'serif', label: 'Serif' },
