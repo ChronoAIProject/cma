@@ -666,6 +666,7 @@ dependencies = [
  "cmaeg-execution",
  "cmaeg-github",
  "cmaeg-http",
+ "cmaeg-lark",
  "cmaeg-media",
  "cmaeg-storage",
  "cmaeg-telegram",
@@ -780,6 +781,20 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cmaeg-lark"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "base64 0.22.1",
+ "cbc",
+ "cmaeg-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
 ]
 
 [[package]]
