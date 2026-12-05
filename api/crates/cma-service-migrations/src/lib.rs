@@ -18,6 +18,7 @@ pub use receipts::{completed_attempt_matches, completion_link};
 mod schema;
 mod startup;
 mod transaction;
+pub mod warm_pool_v2;
 pub use effects::{check_fence, command, effect};
 pub use schema::{
     absent, collection, collection_with_guarded_replacement, collection_with_predecessors,

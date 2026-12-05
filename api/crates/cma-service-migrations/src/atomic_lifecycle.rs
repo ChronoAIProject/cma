@@ -63,7 +63,11 @@ pub fn role(database: &str, apply: bool) -> Document {
         }
         doc! {"resource": {"db": database, "collection": collection}, "actions": actions}
     }));
-    doc! {"createRole": MIGRATOR_ROLE, "privileges": privileges, "roles": []}
+    crate::warm_pool_v2::extend_role(
+        doc! {"createRole": MIGRATOR_ROLE, "privileges": privileges, "roles": []},
+        database,
+        apply,
+    )
 }
 
 pub async fn runner(db: &Database) -> Result<Runner> {
@@ -77,6 +81,7 @@ pub async fn runner_with(db: &Database, additional: &[Manifest]) -> Result<Runne
         manifest(db).await?,
         wave_one::owner_index::manifest(db).await?,
         revive_drain::bootstrap_manifest(db).await?,
+        crate::warm_pool_v2::manifest(db).await?,
     ];
     manifests.extend_from_slice(additional);
     Ok(Runner::new(db, LEDGER, SERVICE, &manifests))
