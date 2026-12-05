@@ -53,28 +53,55 @@ fn terminal_frame(binding: &ExecutionCommandBinding, reference: &str) -> Recover
 
 #[tokio::test]
 async fn routed_execution_receipt_repairs_exact_replay_and_survives_restart_in_get_and_sse() {
-    routed_execution_receipt(true, false, false).await;
+    routed_execution_receipt(true, false, false, false).await;
 }
 
 #[tokio::test]
 async fn routed_execution_receipt_persists_on_initial_terminal_delivery() {
-    routed_execution_receipt(true, true, false).await;
+    routed_execution_receipt(true, true, false, false).await;
 }
 
 #[tokio::test]
 async fn routed_execution_receipt_for_legacy_command_stays_unknown_after_exact_replay() {
-    routed_execution_receipt(false, true, false).await;
+    routed_execution_receipt(false, true, false, false).await;
 }
 
 #[tokio::test]
 async fn routed_execution_receipt_for_another_command_leaves_delivery_settled() {
-    routed_execution_receipt(true, true, true).await;
+    routed_execution_receipt(true, true, true, false).await;
+}
+
+#[tokio::test]
+async fn routed_execution_receipt_survives_diagnostic_trace_changes_on_replay() {
+    routed_execution_receipt(true, false, false, true).await;
+}
+
+fn with_trace(mut frame: RecoveryEvent, request_id: &str) -> RecoveryEvent {
+    frame.trace_contract = true;
+    let annotation = json!({
+        "version": 1,
+        "turn_id": "11111111-1111-4111-8111-111111111111",
+        "trace_id": "11111111111141118111111111111111",
+        "parent_span_id": "0123456789abcdef",
+        "ingress_request_id": request_id
+    });
+    frame.trace = crate::telemetry::turn_trace::Association::parse(&annotation);
+    frame.raw["response"]["nyxid_trace"] = annotation;
+    frame.event = parse_event(&SseFrame {
+        event: None,
+        id: Some("0".into()),
+        data: frame.raw.to_string(),
+        retry: None,
+    })
+    .unwrap();
+    frame
 }
 
 async fn routed_execution_receipt(
     bound_at_dispatch: bool,
     initially_enabled: bool,
     cross_command: bool,
+    trace: bool,
 ) {
     let mut event = fixture::message("synthetic Lark message");
     event.source = cmaeg_core::activity::SourceKind::NyxidRelay {
@@ -169,6 +196,11 @@ async fn routed_execution_receipt(
         binding.command_id = "other-fixture-command".into();
     }
     let receipt = terminal_frame(&binding, EXECUTOR_REFERENCE);
+    let receipt = if trace {
+        with_trace(receipt, "22222222-2222-4222-8222-222222222222")
+    } else {
+        receipt
+    };
     let expects_attribution = bound_at_dispatch && !cross_command;
     let initial = lane(ExecutionVerifiers::configured(initially_enabled));
     assert!(matches!(
@@ -205,12 +237,17 @@ async fn routed_execution_receipt(
         .await
         .is_err());
     assert_eq!(current().await.unwrap().cursor, before.cursor);
+    let replay = if trace {
+        with_trace(receipt.clone(), "33333333-3333-4333-8333-333333333333")
+    } else {
+        receipt.clone()
+    };
     assert!(matches!(
         on.deliver_frame(
             identity,
             &target.id,
             &mut lease,
-            &receipt,
+            &replay,
             ReplayEffect::NoEffect
         )
         .await
