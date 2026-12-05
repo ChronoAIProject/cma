@@ -69,6 +69,14 @@ function toolItem(request, marker, directory, round) {
 
 function finishModelResponse(send, response, id, item) {
   send({ type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress" } });
+  if (item.type === "message") {
+    const part = item.content[0];
+    const identity = { item_id: item.id, output_index: 0, content_index: 0 };
+    send({ type: "response.content_part.added", ...identity, part: { ...part, text: "" } });
+    send({ type: "response.output_text.delta", ...identity, delta: part.text });
+    send({ type: "response.output_text.done", ...identity, text: part.text });
+    send({ type: "response.content_part.done", ...identity, part });
+  }
   send({ type: "response.output_item.done", output_index: 0, item });
   send({ type: "response.completed", response: { id, status: "completed", output: [item],
     usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } });
