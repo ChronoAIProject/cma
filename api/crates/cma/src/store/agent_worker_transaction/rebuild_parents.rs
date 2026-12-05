@@ -1,10 +1,6 @@
 //! Serialize a rebuilt publication against its freshly verified parent revisions.
+use super::startup_transaction::{self, Outcome};
 use super::*;
-use crate::store::sandbox_mongo::{
-    confirm_precommit_abort, is_transaction_write_conflict, start_transaction,
-    transient_retry_delay,
-};
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
@@ -24,41 +20,50 @@ pub(in crate::store) async fn startup_custody(
     {
         return Ok(None);
     }
-    let unavailable =
-        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-    const ATTEMPTS: usize = 3;
-    for attempt in 0..ATTEMPTS {
-        if attempt > 0 {
-            tokio::time::sleep(transient_retry_delay(attempt)).await;
+    let deadline = startup_transaction::cutoff((!recovery).then_some(claim.lease.deadline_at_ms));
+    let result = startup_transaction::run(
+        store,
+        &claim.lease.owner_member,
+        "startup_custody",
+        deadline,
+        3,
+        &(store, claim, renew, recovery),
+        |&(store, claim, renew, recovery), scope| {
+            Box::pin(async move {
+                let lease =
+                    read_or_renew_startup(store, claim, renew, recovery, scope.release()).await?;
+                let commit = lease.is_some() && renew.is_some();
+                Ok((lease, commit))
+            })
+        },
+    )
+    .await?;
+    match result {
+        Outcome::Settled(lease) => Ok(lease),
+        Outcome::Deadline => Ok(None),
+        Outcome::Exhausted(error) => Err(startup_transaction::unavailable(error)),
+        Outcome::Unknown(Some(lease), error) => {
+            // Match the postimage of the original renewal, including its receiver epoch.
+            let filter = doc! {
+                "_id": claim.agent.id.as_str(), "status": "starting",
+                "owner": claim.agent.owner.as_str(), "sandbox_id": claim.sandbox.id.as_str(),
+                "workspace_id": claim.workspace.id.as_str(), "worktree_id": claim.worktree.id.as_str(),
+                "op_lease": record_bson(&lease).map_err(startup_transaction::unavailable)?,
+                "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(startup_transaction::unavailable)?,
+                "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+            };
+            if startup_transaction::confirm_starting_postimage(store, filter).await?
+                && (store.agent_ownership.is_none()
+                    || layer2_core::agent_ownership::execution_authority()
+                        .is_some_and(|authority| authority.is_current()))
+            {
+                Ok(Some(lease))
+            } else {
+                Err(startup_transaction::unavailable(error))
+            }
         }
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        start_transaction(&mut session).await.map_err(unavailable)?;
-        let result = read_or_renew_startup(store, claim, renew, recovery, &mut session).await;
-        let lease = match result {
-            Ok(Some(lease)) if renew.is_some() => lease,
-            Err(GuardedWriteError::Mongo(error)) if is_transaction_write_conflict(&error) => {
-                // The next snapshot must still prove the original startup fence
-                // and receiver epoch before any renewal or runtime dispatch.
-                if confirm_precommit_abort(&mut session).await && attempt + 1 < ATTEMPTS {
-                    continue;
-                }
-                return Err(unavailable(error));
-            }
-            result => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return result.map_err(|error| match error {
-                    GuardedWriteError::Mongo(error) => unavailable(error),
-                    GuardedWriteError::Invalid(error) => SandboxStoreError::Corrupt(error),
-                });
-            }
-        };
-        return match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Some(lease)),
-            CommitOutcome::Retry(_) => Ok(None),
-            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
-        };
+        Outcome::Unknown(None, error) => Err(startup_transaction::unavailable(error)),
     }
-    unreachable!("the final startup custody attempt returns its result")
 }
 
 async fn read_or_renew_startup(

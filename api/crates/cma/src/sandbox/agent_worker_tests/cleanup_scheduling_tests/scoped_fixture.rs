@@ -45,7 +45,16 @@ impl ScopedDeleteFixture {
         const MEMBER: &str = "fixture-member";
         let name = format!("c5b_delete_{}", uuid::Uuid::new_v4().simple());
         let database = client.database(&name);
-        let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
+        MongoAgentOwnership::open(&client, &name).await.unwrap();
+        let store = Arc::new(
+            MongoSandboxStore::open(&client, &name)
+                .await
+                .unwrap()
+                .enable_agent_ownership_with_admission(MEMBER.into(), member_write_admission)
+                .await
+                .unwrap(),
+        );
+        let ownership = store.agent_ownership.as_ref().unwrap().clone();
         let coordinator = OwnershipCoordinator::register(
             ownership.clone(),
             Member {
@@ -60,14 +69,6 @@ impl ScopedDeleteFixture {
         )
         .await
         .unwrap();
-        let store = Arc::new(
-            MongoSandboxStore::open(&client, &name)
-                .await
-                .unwrap()
-                .enable_agent_ownership_with_admission(MEMBER.into(), member_write_admission)
-                .await
-                .unwrap(),
-        );
         let skills = Arc::new(EmptyAgentSkillResolver);
         let mut harness = if native_pool_home {
             Harness::with_store_native_pool_home(store.clone(), skills.clone(), 2).await

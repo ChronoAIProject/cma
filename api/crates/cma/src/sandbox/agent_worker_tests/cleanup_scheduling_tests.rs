@@ -24,6 +24,7 @@ use mongodb::{
 
 mod member_fence_contention;
 mod scoped_fixture;
+mod startup_member_permit;
 
 pub(super) struct ScopedDeleteFixture {
     pub(super) database: mongodb::Database,

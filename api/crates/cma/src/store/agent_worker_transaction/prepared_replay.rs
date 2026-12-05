@@ -28,49 +28,34 @@ pub(in crate::store) async fn publish_startup_ready(
             "invalid Agent startup proof",
         ));
     }
-    for attempt in 0..TRANSACTION_ATTEMPTS {
-        crate::store::contention::backoff(attempt).await;
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let mut scope = match TransactionScope::start(&mut session).await {
-            Ok(scope) => scope,
-            Err(error) if is_transient(&error) => continue,
-            Err(error) => return Err(unavailable(error)),
-        };
-        let result = apply_startup(store, claim, proof, appended_at, &mut scope).await;
-        let session = scope.release();
-        match result {
-            Ok(StartupOutcome::Committed) => (),
-            result => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                match result {
-                    Err(GuardedWriteError::Mongo(error))
-                        if is_transient(&error)
-                            && !error.contains_label(
-                                mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT,
-                            ) =>
-                    {
-                        continue
-                    }
-                    Err(GuardedWriteError::Mongo(error)) => return Err(unavailable(error)),
-                    Err(GuardedWriteError::Invalid(error)) => {
-                        return Err(SandboxStoreError::Corrupt(error))
-                    }
-                    Ok(outcome) => return Ok(outcome),
-                }
-            }
-        }
-        match commit_transaction(session).await {
-            CommitOutcome::Committed => return Ok(StartupOutcome::Committed),
-            CommitOutcome::Retry(_) => continue,
-            CommitOutcome::Unknown(error) => {
-                tracing::warn!(agent_id = %claim.agent.id, fence = claim.lease.op_fence,
-                    error = %error, "Reconciling Agent startup publication");
-                return Ok(reconcile_startup(store, claim, proof).await);
-            }
-            CommitOutcome::Failed(error) => return Err(unavailable(error)),
+    use super::startup_transaction::{self, Outcome};
+    let deadline = startup_transaction::cutoff(Some(claim.lease.deadline_at_ms));
+    let result = startup_transaction::run(
+        store,
+        &claim.lease.owner_member,
+        "startup_ready",
+        deadline,
+        TRANSACTION_ATTEMPTS,
+        &(store, claim, proof, appended_at),
+        |&(store, claim, proof, appended_at), mut scope| {
+            Box::pin(async move {
+                let outcome = apply_startup(store, claim, proof, appended_at, &mut scope).await?;
+                let commit = outcome == StartupOutcome::Committed;
+                Ok((outcome, commit))
+            })
+        },
+    )
+    .await?;
+    match result {
+        Outcome::Settled(outcome) => Ok(outcome),
+        Outcome::Deadline => Ok(StartupOutcome::Superseded),
+        Outcome::Exhausted(_) => Ok(StartupOutcome::KnownAborted),
+        Outcome::Unknown(_, error) => {
+            tracing::warn!(agent_id = %claim.agent.id, fence = claim.lease.op_fence,
+                error = %error, "Reconciling Agent startup publication");
+            Ok(reconcile_startup(store, claim, proof).await)
         }
     }
-    Ok(StartupOutcome::KnownAborted)
 }
 
 fn valid_ready_proof(claim: &AgentStartupClaim, proof: &AgentStartupReady) -> bool {
@@ -389,8 +374,4 @@ fn apply_error(error: ApplyError) -> GuardedWriteError {
 
 fn invalid(error: impl std::fmt::Display) -> GuardedWriteError {
     GuardedWriteError::Invalid(error.to_string())
-}
-
-fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
 }
