@@ -36,6 +36,7 @@ rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 webpki-roots = { workspace = true }
 cmaeg-core = { path = "../cmaeg-core", features = ["openapi"] }
+cmaeg-delivery = { path = "../cmaeg-delivery" }
 cmaeg-engine = { path = "../cmaeg-engine", features = ["openapi"] }
 cmaeg-execution = { path = "../cmaeg-execution" }
 cmaeg-http = { path = "../cmaeg-http" }
@@ -43,6 +44,7 @@ cmaeg-lark = { path = "../cmaeg-lark" }
 cmaeg-media = { path = "../cmaeg-media" }
 cmaeg-storage = { path = "../cmaeg-storage" }
 cmaeg-telegram = { path = "../cmaeg-telegram" }
+cmaeg-tools = { path = "../cmaeg-tools" }
 axum = { workspace = true }
 dashmap = { workspace = true }
 futures-util = { workspace = true }

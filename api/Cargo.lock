@@ -662,6 +662,7 @@ dependencies = [
  "cma-service-auth",
  "cma-service-migrations",
  "cmaeg-core",
+ "cmaeg-delivery",
  "cmaeg-engine",
  "cmaeg-execution",
  "cmaeg-github",
@@ -670,6 +671,7 @@ dependencies = [
  "cmaeg-media",
  "cmaeg-storage",
  "cmaeg-telegram",
+ "cmaeg-tools",
  "dashmap",
  "futures-util",
  "governor",
@@ -730,6 +732,16 @@ dependencies = [
  "time",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "cmaeg-delivery"
+version = "0.1.0"
+dependencies = [
+ "linkify",
+ "pulldown-cmark",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -822,6 +834,10 @@ dependencies = [
  "serde_json",
  "url",
 ]
+
+[[package]]
+name = "cmaeg-tools"
+version = "0.1.0"
 
 [[package]]
 name = "cmov"

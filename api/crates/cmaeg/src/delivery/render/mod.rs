@@ -1,7 +1,6 @@
 //! Platform rendering is separate from transport and send authority.
 pub mod custom;
 pub(crate) mod lark;
-mod links;
 mod relay;
 mod text;
 use crate::tools::Capabilities;
