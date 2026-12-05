@@ -3,16 +3,20 @@ use kube::api::{DeleteParams, DynamicObject, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
 
 use super::v2_claim::AbortedClaimAbsence;
-use super::{api_error, model, rejected, unavailable, AgentSandboxPools, Result, OWNER_LABEL};
+use super::{
+    api_error, model, rejected, unavailable, AgentSandboxPools, Result, DIGEST_ANNOTATION,
+    OWNER_LABEL,
+};
 use crate::AdapterError;
 
 impl AgentSandboxPools {
-    /// Refuse to retire an object this deployment does not own, or one whose
-    /// UID differs from the recorded binding.
+    /// Confirm the live definition matches the recorded retirement identity.
     pub(super) fn verify_retirement_ownership(
         &self,
         obj: &DynamicObject,
         expected_uid: Option<&str>,
+        expected_kind: &str,
+        config_sha256: &str,
     ) -> Result<()> {
         if obj.namespace().as_deref() != Some(&self.config.namespace)
             || obj.labels().get(OWNER_LABEL) != Some(&self.config.deployment)
@@ -25,6 +29,13 @@ impl AgentSandboxPools {
             if obj.uid().as_deref() != Some(uid) {
                 return Err(AdapterError::NativePoolBindingUidMismatch);
             }
+        }
+        if obj.types.as_ref().map(|types| types.kind.as_str()) != Some(expected_kind)
+            || obj.annotations().get(DIGEST_ANNOTATION).map(String::as_str) != Some(config_sha256)
+        {
+            return Err(rejected(
+                "warm pool retirement refused: definition kind or config digest does not match",
+            ));
         }
         Ok(())
     }

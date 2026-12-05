@@ -241,3 +241,38 @@ async fn retired_definition_exemption_cannot_hide_changed_member_policy_or_claim
         fixture.no_writes();
     }
 }
+
+#[tokio::test]
+async fn retired_definitions_do_not_allow_replacement_of_retained_home_objects() {
+    for part in ["claim", "member", "pvc"] {
+        let fixture = fixture(false).await;
+        upgrade(&fixture, &fixture.previous, &fixture.next)
+            .await
+            .unwrap();
+        remove_definitions(&fixture);
+        let pools = &fixture.fixture.client;
+        let origin = fixture.home.receipt.native_authority.as_deref().unwrap();
+        assert_eq!(
+            pools.recover_known_native_vct(origin).await.unwrap(),
+            Some(fixture.home.clone())
+        );
+
+        let path = match part {
+            "claim" => fixture.claim_path.as_str(),
+            "member" => MEMBER,
+            _ => crate::agent_sandbox::pool::home_tests::VOLUME,
+        };
+        let before = {
+            let mut state = fixture.fixture.state.lock().unwrap();
+            state.rows.get_mut(path).unwrap()["metadata"]["uid"] = json!("replacement");
+            state.calls.clear();
+            state.rows.clone()
+        };
+        assert!(
+            pools.recover_known_native_vct(origin).await.is_err(),
+            "{part}"
+        );
+        fixture.no_writes();
+        assert_eq!(fixture.fixture.state.lock().unwrap().rows, before);
+    }
+}

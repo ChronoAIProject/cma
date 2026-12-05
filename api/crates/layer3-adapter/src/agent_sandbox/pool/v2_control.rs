@@ -318,7 +318,12 @@ impl NativePoolControlV2 for AgentSandboxPools {
                 return Ok(PoolRemovalStatus::PendingPoolDeletion);
             }
             if let Some(pool) = self.pools.get_opt(&pool_name).await.map_err(api_error)? {
-                self.verify_retirement_ownership(&pool, expected_pool_uid)?;
+                self.verify_retirement_ownership(
+                    &pool,
+                    expected_pool_uid,
+                    "SandboxWarmPool",
+                    config_sha256,
+                )?;
                 if pool.metadata.deletion_timestamp.is_none() {
                     let params = foreground_delete_params(&pool)?;
                     match self.pools.delete(&pool_name, &params).await {
@@ -353,7 +358,12 @@ impl NativePoolControlV2 for AgentSandboxPools {
                 .await
                 .map_err(api_error)?
             {
-                self.verify_retirement_ownership(&template, expected_template_uid)?;
+                self.verify_retirement_ownership(
+                    &template,
+                    expected_template_uid,
+                    "SandboxTemplate",
+                    config_sha256,
+                )?;
                 if template.metadata.deletion_timestamp.is_none() {
                     let params = foreground_delete_params(&template)?;
                     match self.templates.delete(&template_name, &params).await {

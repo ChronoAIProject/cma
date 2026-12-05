@@ -367,6 +367,9 @@ mod static_netpol_tests;
 mod reflector_cache_tests;
 
 #[cfg(test)]
+mod retirement_witness_tests;
+
+#[cfg(test)]
 mod v2_claim_tests;
 
 #[cfg(test)]
