@@ -107,3 +107,4 @@ export function appearanceLabel(appearance: Appearance): string {
 }
 
 export const useAppearance = appearancePreference.useValue;
+export const useAppearanceSelection = appearancePreference.useSelection;

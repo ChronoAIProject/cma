@@ -4,10 +4,13 @@ import { pixelBrand } from '../assets/brand/pixel/identity';
 import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
 import { LandingCharacter } from './LandingCharacter';
 import { SignInLanding } from './SignInLanding';
+import { setAppearance } from '../theme/appearance';
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  setAppearance('light');
+  localStorage.removeItem('cma:appearance');
   document.body.removeAttribute('data-ds-dark-theme');
 });
 
@@ -18,10 +21,7 @@ describe('the signed-out landing', () => {
     expect(screen.getByText('An Agent with its own computer')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Get Started' })).toBeEnabled();
     expect(screen.getByText('Sign in with NyxID to open Agent Manager.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'See how it works' })).toHaveAttribute(
-      'href',
-      '#sign-in-landing-how',
-    );
+    expect(screen.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#how');
   });
 
   it('links the published terms beside the way in, and only when they exist', () => {
@@ -97,7 +97,7 @@ describe('the signed-out landing', () => {
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
       }));
-      document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark');
+      setAppearance(theme);
       const { container } = render(<SignInLanding onSignIn={vi.fn()} />);
       expect(screen.getByRole('img', { name: 'CMA' })).toHaveAttribute(
         'src',
@@ -136,7 +136,7 @@ describe('the signed-out landing', () => {
     expect(screen.queryByText('Click to start...')).not.toBeInTheDocument();
   });
 
-  it('starts sign-in only once after the fade and announces it', async () => {
+  it('announces sign-in once while keeping the destination in view', async () => {
     vi.useFakeTimers();
     const signIn = vi.fn().mockResolvedValue(undefined);
     render(<SignInLanding onSignIn={signIn} />);
@@ -144,6 +144,7 @@ describe('the signed-out landing', () => {
     fireEvent.click(start);
     fireEvent.click(start);
     expect(screen.getByRole('status')).toHaveTextContent('Opening NyxID sign-in…');
+    expect(screen.getByText('Sign in with NyxID to open Agent Manager.')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(200));
     expect(signIn).toHaveBeenCalledTimes(1);
     expect(signIn).toHaveBeenCalledWith();

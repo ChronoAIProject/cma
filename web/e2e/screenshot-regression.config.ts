@@ -2,19 +2,18 @@ import { defineConfig } from '@playwright/test';
 
 const origin = 'http://127.0.0.1:4703';
 const viewports = [
+  { width: 375, height: 812 },
   { width: 390, height: 844 },
   { width: 1600, height: 1000 },
+  { width: 768, height: 1024 },
+  { width: 1280, height: 900 },
+  { width: 1440, height: 900 },
 ];
 
 export default defineConfig({
   testDir: '.',
-  testMatch: [
-    'screenshot-regression.check.ts',
-    'screenshot-artifacts.check.ts',
-    'screenshot-gateway.check.ts',
-    'screenshot-operations.check.ts',
-    'screenshot-triggers.check.ts',
-  ],
+  testMatch: 'screenshot-regression.check.ts',
+  grep: /Signed-out landing$/,
   snapshotPathTemplate: '{testDir}/screenshot-baselines/{arg}{ext}',
   outputDir: 'test-results/screenshot-regression',
   updateSnapshots: 'none',

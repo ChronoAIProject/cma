@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 
-const fragment = '#sign-in-landing-how';
+const fragment = '#how';
 const destination = 'How it works';
 
 test('LOCAL opens a direct signed-out section link on a narrow screen after the session check', async ({
@@ -30,6 +30,9 @@ test('LOCAL opens a direct signed-out section link on a narrow screen after the 
   await expect(heading).toBeInViewport({ ratio: 1 });
   await expect(page).toHaveURL(`/${fragment}`);
   await page.reload();
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await page.goto('about:blank');
+  await page.goto('/#sign-in-landing-how');
   await expect(heading).toBeInViewport({ ratio: 1 });
 });
 
@@ -175,3 +178,60 @@ test('LOCAL landing sprites keep playing until motion is paused', async ({ page,
   await expect(sprites).toHaveCount(0);
   await expect(posters).toHaveCount(4);
 });
+
+for (const [width, theme] of [
+  [375, 'light'],
+  [1440, 'dark'],
+] as const) {
+  test(`LOCAL landing controls match the title-screen states at ${width}px in ${theme}`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+    if (theme === 'dark')
+      await page.addInitScript(() => localStorage.setItem('cma:appearance', 'dark'));
+    await new LocalStartup().route(page, baseURL!);
+    await page.route('**/auth/session', (route) =>
+      route.fulfill({ json: { authenticated: false } }),
+    );
+    await page.goto('/');
+    const landing = page.locator('.sign-in-landing');
+    await expect(landing).toHaveAttribute('data-landing-theme', theme);
+    await expect(landing).toHaveCSS('-webkit-font-smoothing', 'auto');
+    const themeButton = landing.getByRole('button', { name: /Switch to .* theme/ });
+    expect(await themeButton.locator('svg').boundingBox()).toMatchObject({ width: 18, height: 18 });
+    const themeFill = theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(23, 32, 25)';
+    const themeBounds = await themeButton.boundingBox();
+    await themeButton.hover();
+    await expect(themeButton).toHaveCSS('background-color', themeFill);
+    await page.mouse.down();
+    try {
+      expect(await themeButton.boundingBox()).toEqual(themeBounds);
+      await expect(themeButton).toHaveCSS('background-color', themeFill);
+    } finally {
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+    }
+
+    const start = landing.getByRole('button', { name: 'Get Started' });
+    await expect(start).toHaveCSS('line-height', 'normal');
+    const restingY = (await start.boundingBox())!.y;
+    const lime = 'rgb(200, 243, 76)';
+    await start.hover();
+    await expect(start).toHaveCSS('background-color', lime);
+    expect((await start.boundingBox())!.y - restingY).toBe(2);
+    await page.mouse.down();
+    try {
+      await expect(start).toHaveCSS('background-color', lime);
+      expect((await start.boundingBox())!.y - restingY).toBe(6);
+    } finally {
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+    }
+
+    const how = landing.getByRole('link', { name: 'See how it works' });
+    await how.hover();
+    await expect(how).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  });
+}
