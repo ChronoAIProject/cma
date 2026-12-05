@@ -328,7 +328,7 @@ impl MongoWarmPoolV2Store {
         let mut best_active: Option<(u8, u64, String)> = None;
         let mut best_preparing: Option<(u8, u64, String)> = None;
         let mut has_transitioning = false;
-        let mut max_retired_gen: Option<u64> = None;
+        let mut max_occupied_or_retired_gen: Option<u64> = None;
 
         while let Some(raw) = cursor.try_next().await? {
             let doc = decode_target(&raw)?;
@@ -338,12 +338,23 @@ impl MongoWarmPoolV2Store {
             if !cfg.spec.same_logical_shape(&plan.spec) || cfg.pod_policy != plan.pod_policy {
                 continue;
             }
+            let generation = cfg.spec.generation;
+            // Physical pool IDs omit the lane (pod_policy.rs:42), so count retired generations
+            // and other-lane LaneDefault rows across BOTH lanes before filtering live candidates.
+            if doc.target.status == WarmPoolStatus::Retired {
+                max_occupied_or_retired_gen = Some(
+                    max_occupied_or_retired_gen.map_or(generation, |m| m.max(generation)),
+                );
+                continue;
+            }
             if doc.target.mode == WarmPoolMode::LaneDefault
                 && doc.target.lane_machine != lane.is_machine()
             {
+                max_occupied_or_retired_gen = Some(
+                    max_occupied_or_retired_gen.map_or(generation, |m| m.max(generation)),
+                );
                 continue;
             }
-            let generation = cfg.spec.generation;
             let rank = if active_default_id.as_deref() == Some(doc.target.pool_id.as_str()) {
                 3_u8
             } else {
@@ -372,9 +383,7 @@ impl MongoWarmPoolV2Store {
                 WarmPoolStatus::Draining | WarmPoolStatus::Removing => {
                     has_transitioning = true;
                 }
-                WarmPoolStatus::Retired => {
-                    max_retired_gen = Some(max_retired_gen.map_or(generation, |m| m.max(generation)));
-                }
+                WarmPoolStatus::Retired => unreachable!("handled above"),
             }
         }
         if let Some((_, _, pool_id)) = best_active {
@@ -393,7 +402,7 @@ impl MongoWarmPoolV2Store {
             return Ok(WritablePoolShape::Transitioning);
         }
         Ok(WritablePoolShape::Absent {
-            next_generation: max_retired_gen.map_or(0, |g| g.saturating_add(1)),
+            next_generation: max_occupied_or_retired_gen.map_or(0, |g| g.saturating_add(1)),
         })
     }
 }

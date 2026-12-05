@@ -346,9 +346,15 @@ impl LaneReleaseController {
             }
             match self.store.pool_target(&selected.pool_id).await? {
                 None => break,
-                // WPv2 design §2 Retired row & admission.rs:148 (CreateNewGeneration):
-                // a retired tombstone is permanent and immutable; stage a fresh generation.
-                Some(record) if record.target.status == WarmPoolStatus::Retired => {
+                // Apply the stage transaction's mode, lane, and image checks BEFORE retirement
+                // status so an OnDemandCold, OperatorCustom, or other-lane target never collides
+                // or stalls staging on a shared physical pool ID.
+                Some(record)
+                    if record.target.status == WarmPoolStatus::Retired
+                        || record.target.mode != WarmPoolMode::LaneDefault
+                        || record.target.lane_machine != lane.lane.is_machine()
+                        || record.configuration.spec.image.uri != selected.image =>
+                {
                     if generation + 1 == MAX_RELEASE_GENERATIONS {
                         return Err(WarmPoolV2Error::Source(format!(
                             "exhausted pool generations for lane {}",
@@ -366,15 +372,6 @@ impl LaneReleaseController {
                     return Ok(LaneStep::Retiring {
                         pool_id: selected.pool_id.clone(),
                     });
-                }
-                Some(record) if record.target.mode != WarmPoolMode::LaneDefault => {
-                    if generation + 1 == MAX_RELEASE_GENERATIONS {
-                        return Err(WarmPoolV2Error::Source(format!(
-                            "exhausted pool generations for lane {}",
-                            lane.lane
-                        )));
-                    }
-                    continue;
                 }
                 Some(_) => break,
             }
