@@ -30,6 +30,7 @@ pub(crate) mod startup_schema;
 mod steps;
 mod turn_policy_index;
 pub(in crate::store) mod usage_projections;
+mod warm_pool_v2;
 use steps::Step;
 mod authority;
 mod ledger;
@@ -142,6 +143,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             startup_schema::ID
                 | atomic_lifecycle::MIGRATION_ID
                 | atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID
+                | warm_pool_v2::ID
         )
     ) {
         use tracing::instrument::WithSubscriber;
@@ -158,6 +160,8 @@ async fn execute(arguments: &[String]) -> Result<Value> {
         return async {
             if migration == Some(startup_schema::ID) {
                 startup_schema::execute(arguments).await
+            } else if migration == Some(warm_pool_v2::ID) {
+                warm_pool_v2::execute(arguments).await
             } else {
                 execute_lifecycle(arguments).await
             }
