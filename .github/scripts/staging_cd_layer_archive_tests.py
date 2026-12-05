@@ -313,9 +313,10 @@ class ProducerTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_run'", writer['if'])
         self.assertIn("github.event.workflow_run.path == '.github/workflows/staging-cd.yml'", writer['if'])
         self.assertTrue(writer['continue-on-error'])
-        self.assertTrue(any(s.get('name') == 'Reconstruct and seal qualified AM dependency stage'
-                            for s in writer['steps']))
         steps = writer['steps']
+        reconstruct = next(s for s in steps if s.get('name') == 'Reconstruct and seal qualified AM dependency stage')
+        self.assertEqual(reconstruct['env']['CD_AM_RESUMED_DEPENDENCY_ARCHIVE'],
+                         "${{ vars.CMA_AM_RESUMED_DEPENDENCY_ARCHIVE == 'true' && 'enabled' || '' }}")
         candidate = next(s for s in steps if s.get('id') == 'verify-am-candidate')
         reserve_step = next(s for s in steps if s.get('id') == 'reserve-layer-archive')
         self.assertEqual(candidate['if'], "matrix.component == 'am' && steps.layer-candidate.outputs.artifact != ''")

@@ -23,15 +23,28 @@ def read_replay(path, *, sealed):
             "Layer replay identity is unavailable")
     value = json.loads(path.read_text())
     fields = {"reservation", "mount_namespace", "archive_digest"} if sealed else {"reservation", "mount_namespace"}
-    require(isinstance(value, dict) and set(value) in (fields, fields | {"kind"}), "Layer replay identity differs")
+    require(isinstance(value, dict) and set(value) in
+            (fields, fields | {"kind"}, fields | {"kind", "producer"}), "Layer replay identity differs")
     validate_reservation(value["reservation"])
     if "kind" in value:
         require(value["kind"] == "am-dependencies" and value["reservation"]["component"] == "am",
                 "Layer replay kind differs")
+    if "producer" in value:
+        producer = value["producer"]
+        require(isinstance(producer, dict) and set(producer) == {"run_id", "run_attempt"}
+                and all(type(part) is int and part > 0 for part in producer.values()),
+                "Layer replay producer identity differs")
     mount = value["mount_namespace"]
     require(mount is None or isinstance(mount, str) and re.fullmatch(r"[a-f0-9]{32}", mount),
             "Layer replay mount identity differs")
     return value
+
+
+def matches_producer(value, component, run):
+    reservation = value["reservation"]
+    producer = value.get("producer", reservation)
+    return (reservation["component"], producer["run_id"], producer["run_attempt"]) == (
+        component, run["id"], run["run_attempt"])
 
 
 def seal_replay(path, archive):
@@ -70,8 +83,7 @@ def prove(root, archive, replay, env, *, builder=build):
     source = source_run(env)
     value = read_replay(replay, sealed=True)
     reservation = value["reservation"]
-    require((reservation["component"], reservation["run_id"], reservation["run_attempt"])
-            == (env["CD_COMPONENT"], source["id"], source["run_attempt"]), "Layer replay producer differs")
+    require(matches_producer(value, env["CD_COMPONENT"], source), "Layer replay producer differs")
     require(0 < archive.stat().st_size <= MAX_BYTES, "Layer archive exceeds its bound")
     with archive.open("rb") as stream:
         fingerprint = digest(stream)

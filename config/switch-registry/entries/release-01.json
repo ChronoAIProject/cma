@@ -1,6 +1,27 @@
 {
   "entries": [
     {
+      "id": "release:CMA_AM_RESUMED_DEPENDENCY_ARCHIVE",
+      "key": "CMA_AM_RESUMED_DEPENDENCY_ARCHIVE",
+      "service": "release",
+      "kind": "bool",
+      "default": {"dependent_rule": "workflow_expression"},
+      "definition": {"path": ".github/workflows/cache-retention.yml", "symbol": "retain_layers"},
+      "read_sites": [{"path": ".github/workflows/cache-retention.yml", "symbol": "retain_layers"}],
+      "owner_role": "release",
+      "lifecycle": "release",
+      "supported_environments": ["staging"],
+      "restart": "none",
+      "allowed_values": [false, true],
+      "dependencies": ["CMA_BOUNDED_LAYER_CACHE"],
+      "rollback_class": "restore_input",
+      "issues": [3358],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "workflow", "default_sources": [], "boundary": "release"},
+      "status": "active"
+    },
+    {
       "id": "release:CMA_ATTESTATION_CONFIG",
       "key": "CMA_ATTESTATION_CONFIG",
       "service": "release",
