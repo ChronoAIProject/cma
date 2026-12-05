@@ -20,6 +20,7 @@ fn check_ocf(fixture: &Fixture, process: &Path) -> Result<bool, String> {
 fn ocf_supervisor_discovery_and_proc_view() {
     let fixture = Fixture::new();
     let guest = library(1);
+    let guest_path = "/usr/local/bin/layer4-runtime";
     let loader_base_addr = 0x7f0000400000;
     let loader = "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
     let translator_path = "/opt/binfmt/ocf-translator";
@@ -31,15 +32,18 @@ fn ocf_supervisor_discovery_and_proc_view() {
         path: translator_path.as_bytes(),
         identity: translator_id,
     };
+    let guest_exe = line(0x420000, "r-xp", guest, guest_path);
+    let translator_exe = line(BASE, "r-xp", translator_id, translator_path);
+    let translator_header = line(BASE - 0x27000, "r--p", translator_id, translator_path);
     let maps = [
-        line(0x400000, "r--p", guest, "/usr/local/bin/layer4-runtime"),
-        line(0x420000, "r-xp", guest, "/usr/local/bin/layer4-runtime"),
+        line(0x400000, "r--p", guest, guest_path),
+        guest_exe.clone(),
         line(0x7f0000000000, "r-xp", library(11), LIBC),
         line(loader_base_addr, "r--p", library(30), loader),
         line(loader_base_addr + 0x1000, "r-xp", library(30), loader),
         unbacked((0x7f0000600000, 0x7f0000601000), "r-xp", ""),
-        line(BASE - 0x27000, "r--p", translator_id, translator_path),
-        line(BASE, "r-xp", translator_id, translator_path),
+        translator_header.clone(),
+        translator_exe.clone(),
         unbacked((BASE + 0x1000, BASE + 0x2000), "rw-p", ""),
         unbacked(CACHE, "rwxp", ""),
         unbacked((0xffffb7ff0000, 0xffffb7ff1000), "r-xp", "[vdso]"),
@@ -68,7 +72,7 @@ fn ocf_supervisor_discovery_and_proc_view() {
     std::os::unix::fs::symlink(&fixture.translator_path, proc_self.join("exe")).unwrap();
     let fixture_translator_str = String::from_utf8(fixture.translator.path.clone()).unwrap();
     let proc_maps = [
-        line(0x420000, "r-xp", guest, "/usr/local/bin/layer4-runtime"),
+        guest_exe.clone(),
         line(0x7f0000000000, "r-xp", library(11), LIBC),
         line(
             BASE,
@@ -108,7 +112,7 @@ fn ocf_supervisor_discovery_and_proc_view() {
         identity: library(30),
     };
     let native_maps = [
-        line(0x420000, "r-xp", guest, "/usr/local/bin/layer4-runtime"),
+        guest_exe.clone(),
         line(loader_base_addr, "r-xp", library(30), loader),
     ]
     .concat();
@@ -119,30 +123,17 @@ fn ocf_supervisor_discovery_and_proc_view() {
 
     // Reject missing own mapping, ambiguous third program, writable/deleted/memfd
     // mappings, and a translator mapped at or below the guest program.
+    let guest_deleted = line(0x420000, "r-xp", guest, &format!("{guest_path} (deleted)"));
+    let guest_writable = line(0x420000, "rwxp", guest, guest_path);
+    let translator_writable = line(BASE, "rwxp", translator_id, translator_path);
+    let early_header = line(0x300000, "r--p", translator_id, translator_path);
     for bad in [
-        maps.replace(&line(BASE, "r-xp", translator_id, translator_path), ""),
+        maps.replace(&translator_exe, ""),
         maps.clone() + &line(0x900000000000, "r-xp", library(3), "/opt/binfmt/other"),
-        maps.replace(
-            &line(BASE, "r-xp", translator_id, translator_path),
-            &line(BASE, "rwxp", translator_id, translator_path),
-        ),
-        maps.replace(
-            &line(0x420000, "r-xp", guest, "/usr/local/bin/layer4-runtime"),
-            &line(0x420000, "rwxp", guest, "/usr/local/bin/layer4-runtime"),
-        ),
-        maps.replace(
-            &line(0x420000, "r-xp", guest, "/usr/local/bin/layer4-runtime"),
-            &line(
-                0x420000,
-                "r-xp",
-                guest,
-                "/usr/local/bin/layer4-runtime (deleted)",
-            ),
-        ),
-        maps.replace(
-            &line(BASE - 0x27000, "r--p", translator_id, translator_path),
-            &line(0x300000, "r--p", translator_id, translator_path),
-        ),
+        maps.replace(&translator_exe, &translator_writable),
+        maps.replace(&guest_exe, &guest_writable),
+        maps.replace(&guest_exe, &guest_deleted),
+        maps.replace(&translator_header, &early_header),
     ] {
         assert_eq!(
             binfmt_translator(bad.as_bytes(), own, Some(loader_base_addr), None),
@@ -150,22 +141,105 @@ fn ocf_supervisor_discovery_and_proc_view() {
             "maps:\n{bad}"
         );
     }
-    let deleted_own = Image {
-        path: b"/opt/binfmt/ocf-translator (deleted)",
-        identity: translator_id,
-    };
+    for path in ["/opt/binfmt/ocf-translator (deleted)", "/memfd:translator"] {
+        let own = image(path, translator_id);
+        assert_eq!(
+            binfmt_translator(maps.as_bytes(), own, None, None),
+            Ok(None)
+        );
+    }
+}
+
+#[test]
+fn ocf_discovery_recovers_split_supervisor_executable_identity() {
+    let fixture = Fixture::new();
+    let guest = "/usr/local/bin/layer4-runtime";
+    let translator_path = std::str::from_utf8(&fixture.translator.path).unwrap();
+    let translator_id = fixture.translator.identity;
+    let header = BASE - 0x27000;
+    let loader = 0x7f0000400000;
+    let segment = |perms, path| line(BASE, perms, translator_id, path);
+    let executable = segment("r-xp", translator_path);
+    let header_map = line(header, "r--p", translator_id, translator_path);
+    let maps = [
+        line(0x420000, "r-xp", library(1), guest),
+        line(loader, "r-xp", library(30), "/usr/lib/ld-linux.so.2"),
+        header_map.clone(),
+        executable.clone(),
+        unbacked(CACHE, "rwxp", ""),
+    ]
+    .concat();
+    let split = image(guest, translator_id);
+    let guest_argv = Some(guest.as_bytes());
+    let discover =
+        |maps: &str, own, argv0| binfmt_translator(maps.as_bytes(), own, Some(loader), argv0);
+    let discovered = discover(&maps, split, guest_argv).unwrap();
+    let mut expected = ocf_translator(&fixture);
+    expected.base = header;
+    assert_eq!(discovered, Some(expected));
+
+    let discovered_host = host(discovered);
+    let relay_maps = fixture.guest_maps();
+    let relay = ocf_relay(&fixture, &relay_maps);
+    let prefixed = fixture.translated_relay(&relay_maps);
+    let altered = args(&["/usr/bin/python3", "-I", "-u", "-c", "pass"]);
+    let altered = fixture.process(&fixture.translator_path, &altered, &relay_maps);
+    let foreign_maps = line(0x200000, "r-xp", library(20), "/bin/bash") + &relay_maps;
+    let foreign = ocf_relay(&fixture, &foreign_maps);
+    assert_eq!(inspect(&relay, &discovered_host), Ok(true));
+    for process in [prefixed, altered, foreign] {
+        assert_eq!(inspect(&process, &discovered_host), Ok(false));
+    }
+
+    let wrong_argv = format!("/other-command\0{guest}\0");
+    let argv0 = wrong_argv.as_bytes().split(|byte| *byte == 0).next();
+    let (mut wrong_device, mut wrong_inode) = (translator_id, translator_id);
+    wrong_device.device.1 ^= 1;
+    wrong_inode.inode ^= 1;
+    for (own, argv0) in [
+        (split, None),
+        (split, Some(translator_path.as_bytes())),
+        (split, argv0),
+        (image("/other-command", translator_id), guest_argv),
+        (image(guest, wrong_device), guest_argv),
+        (image(guest, wrong_inode), guest_argv),
+    ] {
+        assert_eq!(discover(&maps, own, argv0), Ok(None));
+    }
+    let deleted = format!("{translator_path} (deleted)");
+    let early_header = line(0x400000, "r--p", translator_id, translator_path);
+    for bad_maps in [
+        maps.replace(&executable, ""),
+        maps.clone() + &line(BASE + 0x2000, "r-xp", translator_id, translator_path),
+        maps.clone() + &line(BASE + 0x2000, "r-xp", translator_id, "/usr/lib/alias.so"),
+        maps.replace(&executable, &segment("rwxp", translator_path)),
+        maps.replace(&executable, &segment("r-xp", &deleted)),
+        maps.replace(&executable, &segment("r-xp", "/memfd:translator")),
+        maps.replace(&executable, &segment("r-xp", "/usr/lib/translator.so")),
+        maps.clone() + &line(BASE + 0x2000, "r-xp", library(40), "/opt/other"),
+        maps.replace(&header_map, &early_header),
+    ] {
+        assert_eq!(
+            discover(&bad_maps, split, guest_argv),
+            Ok(None),
+            "{bad_maps}"
+        );
+    }
+    let same_path = segment("r-xp", guest);
+    let coherent = maps.replace(&executable, &same_path);
+    let mut expected = ocf_translator(&fixture);
+    expected.path = guest.as_bytes().to_vec();
+    assert_eq!(discover(&coherent, split, None), Ok(Some(expected)));
     assert_eq!(
-        binfmt_translator(maps.as_bytes(), deleted_own, None, None),
+        discover(&coherent.replace(&same_path, ""), split, None),
         Ok(None)
     );
-    let memfd_own = Image {
-        path: b"/memfd:translator",
-        identity: translator_id,
-    };
-    assert_eq!(
-        binfmt_translator(maps.as_bytes(), memfd_own, None, None),
-        Ok(None)
-    );
+    let parsed = maps::parse_maps(coherent.as_bytes()).unwrap();
+    assert!(maps::split_executable_image(&parsed, &parsed[0], split, None, guest_argv).is_none());
+
+    let with_translator_as_loader =
+        binfmt_translator(maps.as_bytes(), split, Some(header), guest_argv);
+    assert_eq!(with_translator_as_loader, Ok(None));
 }
 
 #[test]

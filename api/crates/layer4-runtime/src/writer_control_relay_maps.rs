@@ -95,7 +95,10 @@ fn classify_translator(
         };
         (path, identity, mode)
     } else {
-        let (path, identity) = ocf_translator(parsed, first, own, loader)?;
+        let (path, identity) = ocf_translator(parsed, first, own, loader).or_else(|| {
+            let translator = split_executable_image(parsed, first, own, loader, supervisor_argv0)?;
+            ocf_translator(parsed, first, translator, loader)
+        })?;
         (path, identity, TranslatorMode::PreservesArgv0)
     };
     let base = parsed
@@ -117,6 +120,36 @@ fn classify_translator(
         base,
         code_caches,
         mode,
+    })
+}
+
+// Some binfmt interpreters expose the guest path through readlink and the
+// translator identity through stat on the same proc entry.
+pub(super) fn split_executable_image<'a>(
+    parsed: &'a [MappedImage],
+    first: &MappedImage,
+    own: Image<'_>,
+    loader: Option<FileIdentity>,
+    supervisor_argv0: Option<&[u8]>,
+) -> Option<Image<'a>> {
+    if own.path != first.path || supervisor_argv0 != Some(first.path.as_slice()) {
+        return None;
+    }
+    let mut matches = parsed
+        .iter()
+        .filter(|image| image.executable() && image.is_file() && image.identity == own.identity);
+    let translator = matches.next()?;
+    if matches.next().is_some()
+        || !translator.is_read_only_file()
+        || translator.start <= first.start
+        || translator.path == first.path
+        || Some(own.identity) == loader
+    {
+        return None;
+    }
+    Some(Image {
+        path: &translator.path,
+        identity: own.identity,
     })
 }
 
