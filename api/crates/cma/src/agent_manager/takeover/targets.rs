@@ -41,10 +41,9 @@ impl ReceiverTarget {
     }
 
     /// The cold reader has pinned the original dispatch marker and native
-    /// attachment on the exact live Create row.
+    /// attachment on the exact live Create or Create rollback row.
     pub(super) fn cold_native_create(ctx: &OperationContext, sandbox: &Sandbox) -> Option<Self> {
         if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
             || sandbox.status != SandboxStatus::Provisioning
             || sandbox.operation_lease() != Some(&ctx.lease)
             || sandbox.id != ctx.sandbox_id
