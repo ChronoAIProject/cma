@@ -42,6 +42,7 @@ pub(crate) use agent_manager::AgentManagerReplicas;
 mod execution;
 mod gateway;
 mod home;
+mod nyxid;
 mod oauth_resource;
 mod profiles;
 mod public_streams;

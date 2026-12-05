@@ -13,6 +13,17 @@ const SNAPSHOT: &str = "CHRONO_USAGE_SNAPSHOT_CURSORS_ENABLED";
 const RETAINED: &str = "CHRONO_RETAINED_RUNTIME_TRANSITIONS_ENABLED";
 const RETAINED_OWNERS: &str = "CHRONO_RETAINED_RUNTIME_TRANSITION_OWNERS";
 const CREATION: &str = "CHRONO_SANDBOX_CREATION_OUTCOME_LOOKUP_ENABLED";
+const NYXID_DEFAULTS: &[(&str, &str)] = &[
+    ("CHRONO_AUTH_MODE", "provider"),
+    ("CHRONO_NYXID_BASE_URL", "https://identity.example"),
+    ("CHRONO_NYXID_PUBLIC_URL", "https://browser.example"),
+    ("CHRONO_NYXID_CLIENT_ID", "fixture-client"),
+    ("CHRONO_NYXID_CLIENT_SECRET", "fixture-secret"),
+    ("CHRONO_NYXID_SERVICE_ID", "cma-service"),
+    ("CHRONO_NYXID_PROXY_ISSUER", "https://issuer.example/tenant"),
+    ("CHRONO_NYXID_PROXY_JWKS_URL", "http://127.0.0.1:12345/jwks"),
+    ("CHRONO_NYXID_PROXY_AUDIENCE", "urn:cma:proxy"),
+];
 
 type Switch = (&'static str, fn(&Config) -> bool);
 
@@ -245,6 +256,7 @@ fn native(overrides: &[(&str, &str)]) -> Result<Config, String> {
         ("CHRONO_SANDBOX_CREATION_OUTCOME_EPOCH", epoch.as_str()),
         (CREATION_DAY, "20000"),
     ];
+    settings.extend_from_slice(NYXID_DEFAULTS);
     settings.extend_from_slice(overrides);
     native_config(Some(&catalog), &settings)
 }
@@ -255,10 +267,15 @@ fn backend_free(settings: &[(&str, &str)]) -> Result<Box<BackendFreeConfig>, Str
             .iter()
             .find(|(key, _)| *key == name)
             .map(|(_, value)| *value)
+            .or_else(|| {
+                NYXID_DEFAULTS
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| *value)
+            })
             .or(match name {
                 "CHRONO_SANDBOX_PROVIDER" => Some("none"),
                 "CHRONO_ENVIRONMENT" => Some("development"),
-                "CHRONO_AUTH_MODE" => Some("trusted"),
                 "CHRONO_MONGODB_URI" => Some("mongodb://localhost/cma"),
                 "CHRONO_DEPLOYMENT_ID" => Some("cma-test"),
                 "CHRONO_AUTH_ENCRYPTION_KEY" => {

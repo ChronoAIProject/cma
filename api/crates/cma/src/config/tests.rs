@@ -10,6 +10,10 @@ mod feature_bundle_extension;
 mod machine_pools;
 #[path = "../config_native_tests.rs"]
 mod native;
+#[path = "nyxid_compatibility_tests.rs"]
+mod nyxid_compatibility_tests;
+#[path = "nyxid_tests.rs"]
+mod nyxid_tests;
 #[path = "runtime_canary_tests.rs"]
 mod runtime_canaries;
 pub(crate) use runtime_canaries::{desktop_canary_config, retained_runtime_config};

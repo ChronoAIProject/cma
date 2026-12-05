@@ -24,12 +24,14 @@ impl StartupConfig {
         names: impl IntoIterator<Item = String>,
     ) -> Result<Self, String> {
         let mut lookup = feature_switches::with_bundle(lookup, names)?;
-        match runtime::RuntimeMode::from_lookup(&mut lookup)? {
+        let config = match runtime::RuntimeMode::from_lookup(&mut lookup)? {
             runtime::RuntimeMode::Execution(provider) => Config::with_provider(lookup, provider)
                 .map(|config| Self::Execution(Box::new(config))),
             runtime::RuntimeMode::BackendFree => BackendFreeConfig::from_lookup(lookup)
                 .map(|config| Self::BackendFree(Box::new(config))),
-        }
+        }?;
+        super::nyxid::validate(&config)?;
+        Ok(config)
     }
 }
 
