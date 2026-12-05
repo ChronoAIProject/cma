@@ -45,8 +45,9 @@ impl AgentCommandService {
     }
 
     /// Read the retained command once, then carry that immutable record through
-    /// current authorization and the final release fence. This is the lookup
-    /// used by the retained event-context route.
+    /// current authorization and the final release fence. This is deliberately
+    /// called only by the explicit rollout flag; the legacy path above remains
+    /// the default until production evidence accepts the optimization.
     pub async fn external_event_context_for_source_buffered(
         &self,
         context: &CallerContext,

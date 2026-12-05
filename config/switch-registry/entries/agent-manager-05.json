@@ -295,7 +295,7 @@
       "exposure": "protected",
       "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
       "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/feature_bundle_extension_tests.rs", "symbol": "startup_preserves_dependency_validation"}
+      "default_test": {"path": "api/crates/cma/src/config/feature_bundle_validation_tests.rs", "symbol": "startup_preserves_dependency_validation"}
     },
     {
       "id": "agent_manager:CHRONO_RUNTIME_CANARY_WRITE_ENABLED",

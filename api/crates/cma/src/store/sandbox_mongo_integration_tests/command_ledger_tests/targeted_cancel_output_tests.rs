@@ -30,7 +30,15 @@ async fn cancel_during_output(segmented: bool) {
     }
     let store = Arc::new(store);
     let (service, context) = public_service(&store, &agent).await;
-    let recorder = DurableAgentUpdateRecorder::new(store.clone());
+    let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+        store.clone(),
+        Arc::default(),
+        None,
+        false,
+        false,
+        None,
+        true,
+    );
     let mut assembly = AgentMessageAssembly::default();
     // First-text and delivery metadata may change on the opening chunk.
     append(&recorder, &agent, &mut assembly, "first").await;

@@ -13,7 +13,7 @@ pub(super) fn fold_message_chunk(
     chunk: &layer3_adapter::ContentChunk,
     prompt_evidence: bool,
     appended_at: &str,
-    publish_new_text_deltas: bool,
+    incremental_text: bool,
 ) -> Result<FoldedConversationUpdate, AgentConversationError> {
     active_turn(current)?;
     let layer3_adapter::ContentBlock::Text(text) = &chunk.content else {
@@ -39,7 +39,7 @@ pub(super) fn fold_message_chunk(
     observe_first_message(&mut agent, prompt_evidence, appended_at, &mut logs)?;
     observe_operation(&mut agent, prompt_evidence, false, appended_at, &mut logs)?;
     if next_assembly.content.len() > offset
-        && (next_assembly.text_published || (publish_new_text_deltas && offset == 0))
+        && (next_assembly.text_published || (incremental_text && offset == 0))
     {
         logs.push(AgentLogKind::AgentMessageDelta {
             offset: u32::try_from(offset).expect("message extent is bounded"),

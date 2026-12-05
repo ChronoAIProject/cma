@@ -37,6 +37,7 @@ impl FeatureFlags {
     ) -> Result<Self, String> {
         let tail = rollout_tail::read(lookup)?;
         let flags = Self {
+            binding_diagnostics: flag(lookup, "CHRONO_BINDING_DIAGNOSTICS_ENABLED")?,
             session_guidance_v4: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V4_ENABLED")?,
             session_guidance_v5: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V5_ENABLED")?,
             session_guidance_v6: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V6_ENABLED")?,
@@ -224,6 +225,7 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_AGENT_LOG_SCAN_COOPERATIVE_ENABLED",
             )?,
+            retained_context_lookup: flag(lookup, "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED")?,
             control_receipt_lookup: flag(lookup, "CHRONO_RESPONSE_CONTROL_RECEIPT_LOOKUP_ENABLED")?,
             read_only_input_receipts: flag(
                 lookup,
@@ -308,6 +310,8 @@ impl FeatureFlags {
             capacity_recovery_enabled: flag(lookup, "CHRONO_AGENT_CAPACITY_RECOVERY_ENABLED")?,
             segment_adoption_enabled: tail.segment_adoption_enabled,
             paged_response_events: tail.paged_response_events,
+            incremental_text: tail.incremental_text,
+            v2_ui_transport: tail.v2_ui_transport,
             trigger_command_admission: tail.trigger_command_admission,
             github_repository_preflight: tail.github_repository_preflight,
             github_connection_approval: tail.github_connection_approval,

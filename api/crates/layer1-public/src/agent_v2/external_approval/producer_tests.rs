@@ -176,8 +176,7 @@ async fn committed_approval_timeout_projects_the_same_order_in_snapshot_and_repl
             "https://identity.example.test/assistant/approvals"
         );
 
-        // The shared producer fixture covers timeout recovery of a retained message.
-        DurableAgentUpdateRecorder::for_legacy_message_tests(f.store.clone())
+        DurableAgentUpdateRecorder::new(f.store.clone())
             .record_update(
                 &id,
                 dispatch.runtime_generation,

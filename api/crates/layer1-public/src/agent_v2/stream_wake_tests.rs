@@ -5,12 +5,7 @@ use std::sync::atomic::Ordering;
 use tokio::time::Instant;
 
 async fn prepared(enabled: bool) -> (Following, Fixture, Arc<Probe>) {
-    let mut f = fixture(true, true).await;
-    // These tests measure live wakes for output that has no durable text delta.
-    f.state = f.state.with_updates(
-        layer2_core::sandbox::DurableAgentUpdateRecorder::for_legacy_message_tests(f.store.clone()),
-    );
-    let (mut open, f) = following_fixture(f).await;
+    let (mut open, f) = following().await;
     // The first accepted output commits prompt evidence. Measure the caught-up
     // steady state only after that durable transition and its live fragment.
     publish(&open, "fixture readiness").await;

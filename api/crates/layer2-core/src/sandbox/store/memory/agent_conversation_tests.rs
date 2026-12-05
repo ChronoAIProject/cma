@@ -38,7 +38,15 @@ async fn accepted_text_publishes_before_terminal_and_survives_recorder_replaceme
         let mutation = begin_turn(&store, agent);
         let agent = mutation.agent.clone();
         store.commit_agent_conversation(mutation).await.unwrap();
-        let recorder = DurableAgentUpdateRecorder::new(store.clone());
+        let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+            store.clone(),
+            Arc::default(),
+            None,
+            false,
+            false,
+            None,
+            true,
+        );
         let chunk = |text: &str| {
             ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from(text)).message_id(MessageId::new("answer")),
@@ -467,13 +475,12 @@ async fn failed_atomic_commits_preserve_the_aggregate_and_live_assembly() {
         Err(AgentConversationError::Corrupt(_))
     ));
     assert_eq!(assembly, assembly_before);
-    let expected_logs = usize::try_from(aggregate_before.conversation.last_seq + 1).unwrap();
     assert_eq!(
         store.get_agent(&working.id).await.unwrap(),
         Some(aggregate_before)
     );
     assert_eq!(
         store.agent_log(&working.id, 0, 200).await.unwrap().len(),
-        expected_logs
+        usize::try_from(working.conversation.last_seq + 1).unwrap()
     );
 }

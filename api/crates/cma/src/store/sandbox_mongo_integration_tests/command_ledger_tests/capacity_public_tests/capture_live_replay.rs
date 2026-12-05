@@ -164,11 +164,15 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
         .to_owned();
     let command_id = AgentCommandId(post.headers()["x-cma-command-id"].to_str().unwrap().into());
     let writer = fixture.dispatch(&command_id).await;
-    let recorder = if writer_on {
-        DurableAgentUpdateRecorder::new(writer.clone())
-    } else {
-        DurableAgentUpdateRecorder::for_legacy_message_tests(writer.clone())
-    };
+    let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+        writer.clone(),
+        Arc::default(),
+        None,
+        false,
+        false,
+        None,
+        writer_on,
+    );
     let mut assembly = AgentMessageAssembly::default();
 
     let mut opening = post.into_body().into_data_stream();

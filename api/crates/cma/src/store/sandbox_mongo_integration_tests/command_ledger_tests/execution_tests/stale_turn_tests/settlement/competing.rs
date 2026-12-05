@@ -1,10 +1,5 @@
 use super::*;
-use crate::store::{
-    agent_log_segments::{self as segments, publication, writer_gate as gate},
-    sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
-};
 use layer2_core::agent_ownership::{Authority, OwnershipStore};
-use layer2_core::sandbox::store::AgentLogPublicationIdentity;
 use layer3_adapter::{PromptResponse, TurnStopReason};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -410,60 +405,4 @@ pub(super) async fn budget_turn(
         .get_document("record")
         .unwrap()
         .clone()
-}
-
-pub(in crate::store) async fn adopt(
-    client: &Client,
-    name: &str,
-    store: &MongoSandboxStore,
-    agent: &Agent,
-) {
-    let db = client.database(name);
-    segments::schema::migrate(&db).await.unwrap();
-    crate::store::migrations::agent_log_source_keys::prepare_for_test(&db).await;
-    let mut session = client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    gate::replace(
-        &db,
-        gate::GateName::Segments,
-        0,
-        gate::Policy {
-            enabled: true,
-            agents: vec![agent.id.to_string()],
-            ..Default::default()
-        },
-        &mut session,
-    )
-    .await
-    .unwrap();
-    assert!(matches!(
-        commit_transaction(&mut session).await,
-        CommitOutcome::Committed
-    ));
-    let kind = AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::None,
-    };
-    store
-        .append_agent_log_keyed(
-            &agent.id,
-            &AgentLogPublicationIdentity {
-                key: "stale-turn-adoption".into(),
-                appended_at: layer2_core::now_rfc3339(),
-                fingerprint: publication::request_digest(&kind)
-                    .unwrap()
-                    .bytes
-                    .try_into()
-                    .unwrap(),
-            },
-            kind,
-        )
-        .await
-        .unwrap();
-    let row = store
-        .agents
-        .find_one(doc! {"_id": agent.id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.get_i64("document_schema_version").unwrap(), 2);
 }

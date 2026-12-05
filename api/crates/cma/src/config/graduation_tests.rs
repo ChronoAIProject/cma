@@ -183,6 +183,7 @@ fn observed(config: &Config) -> Vec<(&'static str, bool)> {
             "CHRONO_SANDBOX_NATIVE_CLAIM_GUARD_ENABLED",
             sandbox.native_claim_guard_enabled,
         ),
+        ("CHRONO_V2_UI_TRANSPORT_ENABLED", flags.v2_ui_transport),
     ]
 }
 
@@ -195,6 +196,7 @@ fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
             "CHRONO_COMMAND_RECONCILE_PACING_ENABLED",
             "CHRONO_OWNERSHIP_CLEANUP_PACING_ENABLED",
             "CHRONO_SANDBOX_NATIVE_CLAIM_GUARD_ENABLED",
+            "CHRONO_V2_UI_TRANSPORT_ENABLED",
         ]
     );
     for name in GRADUATED {

@@ -145,6 +145,7 @@ pub(super) async fn router_with_policy(
         database.stores.operations.clone(),
     );
     let flags = crate::config::FeatureFlags {
+        v2_ui_transport: true,
         ..Default::default()
     };
     let router = services

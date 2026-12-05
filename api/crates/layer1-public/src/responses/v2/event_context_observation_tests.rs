@@ -62,80 +62,99 @@ impl Capture {
 }
 
 #[tokio::test]
-async fn real_retained_reads_correlate_all_phases_on_the_buffered_path() {
-    let (app, _, _, principal) = super::super::binding_tests::fixture_for_owner(
-        layer2_core::sandbox::binding::BindingConversationState::Ready,
-        false,
-        "human",
-    )
-    .await;
-    let response = app.clone().oneshot(request("/api/v2/responses", &principal,
-        json!({"conversation":"conversation-external", "stream":true,"input":"Hello","event_context":context()})))
-        .await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    drop(response);
-    let capture = Capture::default();
-    let _guard = tracing::subscriber::set_default(capture.clone());
-    let hash = "b".repeat(64);
-    for (event, status) in [
-        ("event-1", StatusCode::OK),
-        ("missing", StatusCode::NOT_FOUND),
-    ] {
-        let path = format!("/api/v1/cmaeg/bindings/binding-responses/conversations/conversation-external/events/{event}");
-        let mut get = request(&path, &principal, Value::Null);
-        *get.method_mut() = Method::GET;
-        *get.body_mut() = Body::empty();
-        let entered = Arc::new(OnceLock::<Instant>::new());
-        get.extensions_mut().insert(entered.clone());
-        let response = ExternalContextObservation::from_hash(hash.clone().into())
-            .unwrap()
-            .scope(app.clone().oneshot(get))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), status);
-        assert!(entered.get().is_some());
-        assert_eq!(
-            capture.finished("handler")["status"],
-            status.as_u16().to_string()
-        );
-        assert_eq!(
-            capture.finished("retained_command_lookup")["outcome"],
-            if status == StatusCode::OK {
-                "completed"
-            } else {
-                "error"
-            }
-        );
-    }
-    let records = capture.0.lock().unwrap();
-    let phases: Vec<_> = records
-        .iter()
-        .filter(|r| r["outcome"] == "started")
-        .map(|r| r["phase"].as_str())
-        .collect();
-    let expected = [
-        "handler",
-        "total",
-        "retained_command_lookup",
-        "resource_authorization",
-        "final_release_fence",
-        "handler",
-        "total",
-        "retained_command_lookup",
-    ];
-    assert_eq!(phases, expected);
-    assert!(records.iter().all(|r| r["attempt_hash"] == hash));
-    let rendered = format!("{records:?}");
-    for private in [
-        "binding-responses",
-        "conversation-external",
-        "event-1",
-        "local-fixture",
-        "sealed-reference",
-        "Hello",
-        "owner-a",
-    ] {
-        assert!(!rendered.contains(private));
+async fn real_retained_reads_correlate_all_phases_and_preserve_legacy_and_buffered_paths() {
+    for buffered in [false, true] {
+        let (app, _, _, principal) =
+            super::super::binding_tests::fixture_for_owner_with_router_and_context(
+                layer2_core::sandbox::binding::BindingConversationState::Ready,
+                false,
+                "human",
+                None,
+                buffered,
+            )
+            .await;
+        let response = app.clone().oneshot(request("/api/v2/responses", &principal,
+            json!({"conversation":"conversation-external", "stream":true,"input":"Hello","event_context":context()})))
+            .await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        drop(response);
+        let capture = Capture::default();
+        let _guard = tracing::subscriber::set_default(capture.clone());
+        let hash = "b".repeat(64);
+        for (event, status) in [
+            ("event-1", StatusCode::OK),
+            ("missing", StatusCode::NOT_FOUND),
+        ] {
+            let path = format!("/api/v1/cmaeg/bindings/binding-responses/conversations/conversation-external/events/{event}");
+            let mut get = request(&path, &principal, Value::Null);
+            *get.method_mut() = Method::GET;
+            *get.body_mut() = Body::empty();
+            let entered = Arc::new(OnceLock::<Instant>::new());
+            get.extensions_mut().insert(entered.clone());
+            let response = ExternalContextObservation::from_hash(hash.clone().into())
+                .unwrap()
+                .scope(app.clone().oneshot(get))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+            assert!(entered.get().is_some());
+            assert_eq!(
+                capture.finished("handler")["status"],
+                status.as_u16().to_string()
+            );
+            assert_eq!(
+                capture.finished("retained_command_lookup")["outcome"],
+                if status == StatusCode::OK {
+                    "completed"
+                } else {
+                    "error"
+                }
+            );
+        }
+        let records = capture.0.lock().unwrap();
+        let phases: Vec<_> = records
+            .iter()
+            .filter(|r| r["outcome"] == "started")
+            .map(|r| r["phase"].as_str())
+            .collect();
+        let expected = if buffered {
+            vec![
+                "handler",
+                "total",
+                "retained_command_lookup",
+                "resource_authorization",
+                "final_release_fence",
+                "handler",
+                "total",
+                "retained_command_lookup",
+            ]
+        } else {
+            vec![
+                "handler",
+                "total",
+                "retained_command_lookup",
+                "resource_authorization",
+                "retained_command_recheck",
+                "final_release_fence",
+                "handler",
+                "total",
+                "retained_command_lookup",
+            ]
+        };
+        assert_eq!(phases, expected);
+        assert!(records.iter().all(|r| r["attempt_hash"] == hash));
+        let rendered = format!("{records:?}");
+        for private in [
+            "binding-responses",
+            "conversation-external",
+            "event-1",
+            "local-fixture",
+            "sealed-reference",
+            "Hello",
+            "owner-a",
+        ] {
+            assert!(!rendered.contains(private));
+        }
     }
 }
 

@@ -149,10 +149,7 @@ async fn empty_shared_tail_still_refuses_revocation_and_expired_membership() {
 }
 
 async fn following() -> (Following, Fixture) {
-    following_fixture(fixture(true, true).await).await
-}
-
-async fn following_fixture(f: Fixture) -> (Following, Fixture) {
+    let f = fixture(true, true).await;
     let auth = AuthenticatedResourceCaller {
         context: context("owner-a"),
         credential: None,

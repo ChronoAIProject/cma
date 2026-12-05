@@ -125,7 +125,15 @@ async fn exercise_workspace_removal(segmented: bool) {
     let turn = working.conversation.active_turn.expect("active turn");
     assert_eq!(working.status, AgentStatus::Working);
 
-    let recorder = DurableAgentUpdateRecorder::new(store.clone());
+    let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
+        store.clone(),
+        Arc::default(),
+        None,
+        false,
+        false,
+        None,
+        true,
+    );
     let recorded = recorder
         .record_update(
             &agent.id,

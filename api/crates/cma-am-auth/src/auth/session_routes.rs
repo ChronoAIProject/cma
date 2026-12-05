@@ -13,17 +13,12 @@ use layer2_core::{account_deletion::OwnerSessionAuthority, Authorization, Capabi
 
 use super::{profile::Profile, AuthState, AUTH_COOKIE};
 
-/// Installed by the router that serves replica binding diagnostics.
-#[derive(Clone, Copy)]
-pub struct BindingDiagnosticsAvailable;
-
 pub(super) async fn read(
     State(auth): State<Arc<AuthState>>,
     caller: Option<AuthenticatedCaller>,
     profile: Option<Extension<Profile>>,
     resource: Option<AuthenticatedResourceCaller>,
     authority: Option<Extension<OwnerSessionAuthority>>,
-    binding_diagnostics: Option<Extension<BindingDiagnosticsAvailable>>,
     headers: HeaderMap,
 ) -> Response {
     // Middleware already verified this request. A second resolution repeats
@@ -89,7 +84,7 @@ pub(super) async fn read(
                 body["service_authorization"] = true.into();
             }
             if !erasing
-                && binding_diagnostics.is_some()
+                && auth.binding_diagnostics_enabled
                 && caller.authorization.allows(Capability::ReadAllSandboxes)
             {
                 body["binding_diagnostics"] = true.into();
@@ -131,6 +126,13 @@ pub(super) async fn read(
 }
 
 impl AuthState {
+    pub fn with_binding_diagnostics(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("auth configured before sharing")
+            .binding_diagnostics_enabled = enabled;
+        self
+    }
+
     /// Publish the terms an owner must accept, readable before sign-in.
     pub fn with_legal_terms(
         mut self: Arc<Self>,
@@ -318,8 +320,8 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn binding_diagnostics_advertisement_requires_route_and_cross_owner_read() {
-        for available in [false, true] {
+    async fn binding_diagnostics_advertisement_requires_opt_in_and_cross_owner_read() {
+        for enabled in [false, true] {
             for capability in [
                 Capability::ReadAllSandboxes,
                 Capability::UseOwnSandboxes,
@@ -330,7 +332,8 @@ mod tests {
                         subject: "operator".into(),
                     },
                     None,
-                );
+                )
+                .with_binding_diagnostics(enabled);
                 let caller = layer2_core::Caller::new(
                     layer2_core::SubjectId::new("operator"),
                     Authorization::new([capability]),
@@ -341,7 +344,6 @@ mod tests {
                     None,
                     None,
                     None,
-                    available.then_some(Extension(BindingDiagnosticsAvailable)),
                     HeaderMap::new(),
                 )
                 .await;
@@ -352,7 +354,7 @@ mod tests {
                 let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(
                     value.get("binding_diagnostics"),
-                    (available && capability == Capability::ReadAllSandboxes)
+                    (enabled && capability == Capability::ReadAllSandboxes)
                         .then_some(&serde_json::Value::Bool(true))
                 );
             }

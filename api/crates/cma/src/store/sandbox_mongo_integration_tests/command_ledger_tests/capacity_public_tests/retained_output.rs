@@ -147,7 +147,7 @@ async fn retained_output_maximum_prefix_survives_reload_old_reader_and_home_loss
             .await
             .unwrap(),
     );
-    let prefix_recorder = DurableAgentUpdateRecorder::for_legacy_message_tests(store.clone());
+    let recorder = DurableAgentUpdateRecorder::new(store.clone());
     let text = format!("{}x", "界".repeat((1024 * 1024 - 1) / 3));
     let mut assembly = AgentMessageAssembly::default();
     let (acks, mut acknowledged) = tokio::sync::mpsc::channel(2);
@@ -158,7 +158,7 @@ async fn retained_output_maximum_prefix_survives_reload_old_reader_and_home_loss
         payload_sha256: "d".repeat(64),
     };
     crate::sandbox::record_update_for_test(
-        prefix_recorder.as_ref(),
+        recorder.as_ref(),
         &agent.id,
         1,
         &mut assembly,
@@ -177,7 +177,6 @@ async fn retained_output_maximum_prefix_survives_reload_old_reader_and_home_loss
     .await
     .unwrap();
     assert_eq!(acknowledged.recv().await.unwrap().cursor, 1);
-    let recorder = DurableAgentUpdateRecorder::new(store.clone());
     assert_eq!(
         crate::sandbox::record_update_for_test(
             recorder.as_ref(),

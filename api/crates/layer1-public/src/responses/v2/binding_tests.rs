@@ -8,28 +8,21 @@ use axum::{
 use layer2_core::profiles::{content_digest, AgentProvider, ProfileCapacityBounds};
 use layer2_core::sandbox::binding::*;
 use layer2_core::{
+    ids::{AgentCommandId, AgentResponseId},
     resource_access::*,
     sandbox::{
         agent_io::*,
-        store::{AgentStore, InMemorySandboxStore},
-        AgentStatus,
+        store::{AgentStore, InMemorySandboxStore, PageRequest, SandboxStore},
+        AgentListQuery, AgentStatus, OwnerSandboxQuery,
     },
     Caller, SubjectId,
 };
 use serde_json::{json, Value};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
 };
 use tower::ServiceExt;
-
-mod harness;
-use harness::fixture_with_conversation_state;
-pub(crate) use harness::{
-    fixture, fixture_for_owner, fixture_for_owner_with_fence_race,
-    fixture_for_owner_with_revocation_race, fixture_for_owner_with_router,
-    fixture_for_owner_with_unavailable_context, fixture_with_admission_race,
-};
 
 struct BindingAuthority {
     bindings: Arc<BindingAccessService>,
@@ -148,6 +141,16 @@ pub(crate) fn request(path: &str, principal: &BindingPrincipal, body: Value) -> 
         .insert(crate::DelegatedCredential::new("local-fixture".into()));
     request
 }
+
+mod harness;
+
+use harness::fixture_with_conversation_state;
+pub(crate) use harness::{
+    fixture, fixture_for_owner, fixture_for_owner_with_fence_race,
+    fixture_for_owner_with_revocation_race, fixture_for_owner_with_router,
+    fixture_for_owner_with_router_and_context, fixture_for_owner_with_unavailable_context,
+    fixture_with_admission_race,
+};
 
 #[tokio::test]
 async fn provisioning_conversation_is_retryable_then_admits_the_same_turn_once() {
