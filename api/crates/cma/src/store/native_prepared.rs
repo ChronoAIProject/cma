@@ -11,6 +11,7 @@ use mongodb::{Collection, IndexModel};
 
 mod admission;
 mod admission_health;
+mod admission_ready;
 mod adoption;
 mod agent_open_ready;
 pub(in crate::store) use agent_open_ready::open_ready_proof_revision;
@@ -132,6 +133,61 @@ fn core_document(record: &Record) -> Result<Document, SandboxStoreError> {
         value.insert("machine", true);
     }
     Ok(value)
+}
+
+impl NativePreparedPlan {
+    pub(crate) fn adopted_slot_document(
+        &self,
+        sandbox: &SandboxId,
+        authority: &super::warm_pools_v2::adapter_contract::DetachedHomeAuthority,
+        at: &str,
+    ) -> Result<Document, SandboxStoreError> {
+        let origin = authority
+            .home_receipt
+            .native_authority
+            .as_deref()
+            .ok_or_else(|| model::corrupt("detached prepared Home lacks provider authority"))?;
+        let claim = &origin.claim;
+        if authority.home_attachment.receipt != authority.home_receipt
+            || authority.home_attachment.request != claim.request.home
+            || authority.claim_uid != claim.uid
+            || authority.claim_name != claim.name
+            || authority.sandbox_uid != origin.sandbox_uid
+            || claim.sandbox_name.as_deref() != Some(authority.sandbox_name.as_str())
+            || authority.pvc_uid != origin.pvc_uid
+            || authority.pvc_name != authority.home_receipt.storage_reference
+            || authority.pool_id != claim.request.pool.config_sha256
+            || authority.image != claim.request.pool.spec.image.uri
+            || authority.image != self.warm.runtime_version
+            || claim.request.runtime_generation != 1
+        {
+            return Err(model::corrupt(
+                "detached prepared Home identity differs from its claim",
+            ));
+        }
+        let mut payload = WarmSandbox::new(self.warm.clone(), at.to_owned())?;
+        payload.id = sandbox.clone();
+        payload.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
+            request: authority.home_attachment.request.clone(),
+            receipt: Some(authority.home_receipt.clone()),
+            released: false,
+            native_pool: Some(Box::new(layer2_core::sandbox::SandboxNativePool {
+                request: claim.request.clone(),
+                claim: Some(claim.clone()),
+                cleanup: None,
+                cleaned: false,
+            })),
+        }));
+        let mut encoded = document(&Record {
+            plan: self.clone(),
+            payload,
+            ownership: None,
+        })?;
+        encoded.insert("lease_token", Bson::Null);
+        encoded.insert("lease_until", at);
+        encoded.insert("check_after", at);
+        Ok(encoded)
+    }
 }
 
 fn document(record: &Record) -> Result<Document, SandboxStoreError> {

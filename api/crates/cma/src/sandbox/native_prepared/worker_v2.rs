@@ -11,8 +11,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use layer2_core::{sandbox::WarmSandboxState, warm_pool::WarmPoolLane, SandboxId};
-use layer3_adapter::{HomeVolumePolicy, HomeVolumeRequest};
+use layer2_core::{sandbox::WarmSandboxState, warm_pool::WarmPoolLane, OutboxStatus, SandboxId};
+use layer3_adapter::HomeVolumeRequest;
 use tokio::{
     sync::watch,
     task::JoinHandle,
@@ -24,19 +24,16 @@ use crate::{
         relay::{PreparedPickup, WakeAfterCommit, WorkKind},
         shard_router::DispatchRouting,
     },
+    store::outbox_debts::GuardOutcome,
     store::warm_pools_v2::{
         adapter_contract::{
             ClaimAuthority, DetachedHomeAuthority, NativePoolControlV2Port, V2ClaimRequest,
         },
-        PreparedRefillGuardInput, WarmPoolV2Store,
+        ClaimGuardReceipt, PreparedRefillGuardInput, WarmPoolV2Store,
     },
     telemetry::evidence::Stamp,
     warm_pools_v2::metrics::{prepared_pass, prepared_read, PreparedPassCause},
 };
-
-#[path = "worker.rs"]
-mod reservations;
-pub(crate) use reservations::PreparedReservationRunner;
 
 /// Low-frequency safety tick replacing the legacy 2-second polling loop.
 pub(crate) const SAFETY_TICK_INTERVAL: Duration = Duration::from_secs(30);
@@ -58,16 +55,43 @@ pub(crate) trait PreparedBufferPort: Send + Sync {
         -> Result<Vec<PreparedSlotSummary>, String>;
 
     /// Mark a stale-image slot `Retiring` immediately on lane release cutover.
-    async fn mark_slot_retiring(&self, sandbox_id: &SandboxId, reason: &str) -> Result<(), String>;
-
-    /// Record a freshly claimed and adopted prepared slot ready for bootstrap.
-    async fn record_claimed_slot(
+    async fn mark_slot_retiring(
         &self,
         lane: WarmPoolLane,
+        active_image: &str,
         sandbox_id: &SandboxId,
-        image: &str,
-        authority: &DetachedHomeAuthority,
     ) -> Result<(), String>;
+
+    async fn reserve_home_request(
+        &self,
+        lane: WarmPoolLane,
+        image: &str,
+        sandbox: &SandboxId,
+    ) -> Result<HomeVolumeRequest, String>;
+
+    /// Publish the reservation and settle adoption under the same durable guard.
+    async fn commit_claimed_slot(
+        &self,
+        store: &dyn WarmPoolV2Store,
+        slot: PreparedSlotAdoption<'_>,
+    ) -> Result<Option<String>, String>;
+
+    /// Sync the admission plan and advance this lane's due reserved work.
+    async fn advance_lane(
+        &self,
+        lane: WarmPoolLane,
+        image: &str,
+        target: usize,
+    ) -> Result<(), String>;
+}
+
+pub(crate) struct PreparedSlotAdoption<'a> {
+    pub lane: WarmPoolLane,
+    pub sandbox_id: &'a SandboxId,
+    pub image: &'a str,
+    pub authority: &'a DetachedHomeAuthority,
+    pub claim: &'a ClaimGuardReceipt,
+    pub now_ms: i64,
 }
 
 /// Desired steady-state prepared buffer counts per lane.
@@ -111,7 +135,6 @@ pub(crate) struct NativePreparedWorkerV2 {
     buffer: Arc<dyn PreparedBufferPort>,
     routing: DispatchRouting,
     wake: WakeAfterCommit,
-    home_policy: HomeVolumePolicy,
     targets: PreparedBufferTargets,
     max_refills_per_pass: usize,
 }
@@ -123,7 +146,6 @@ impl NativePreparedWorkerV2 {
         buffer: Arc<dyn PreparedBufferPort>,
         routing: DispatchRouting,
         wake: WakeAfterCommit,
-        home_policy: HomeVolumePolicy,
         targets: PreparedBufferTargets,
     ) -> Self {
         Self {
@@ -132,7 +154,6 @@ impl NativePreparedWorkerV2 {
             buffer,
             routing,
             wake,
-            home_policy,
             targets,
             max_refills_per_pass: DEFAULT_MAX_REFILLS_PER_PASS,
         }
@@ -243,7 +264,12 @@ impl NativePreparedWorkerV2 {
             // Immediate cutover drain: retire only slots whose image differs from active_image.
             // Healthy slots matching active_image are never retired by age (zero 30m self-destruct).
             let mut matching_live = 0_usize;
+            let mut due_work = false;
             for slot in &slots {
+                if slot.state == WarmSandboxState::Retiring {
+                    due_work = true;
+                    continue;
+                }
                 if !matches!(
                     slot.state,
                     WarmSandboxState::Preparing
@@ -254,15 +280,29 @@ impl NativePreparedWorkerV2 {
                 }
                 if slot.image != active_image {
                     self.buffer
-                        .mark_slot_retiring(&slot.sandbox_id, "lane_release_cutover")
+                        .mark_slot_retiring(lane, active_image, &slot.sandbox_id)
                         .await?;
                     summary.drained_for_cutover += 1;
+                    due_work = true;
                 } else {
                     matching_live += 1;
+                    due_work |= slot.state != WarmSandboxState::Ready;
                 }
             }
 
-            if desired == 0 || matching_live >= desired {
+            let needs_refill = matching_live < desired;
+            if due_work
+                || needs_refill
+                || matches!(
+                    cause,
+                    PreparedPassCause::Startup | PreparedPassCause::Cutover
+                )
+            {
+                self.buffer
+                    .advance_lane(lane, active_image, desired)
+                    .await?;
+            }
+            if !needs_refill {
                 continue;
             }
             let deficit = (desired - matching_live).min(self.max_refills_per_pass);
@@ -271,6 +311,7 @@ impl NativePreparedWorkerV2 {
                 .active_default_pool_id
                 .as_deref()
                 .and_then(|pool_id| self.adapter.get_cached(pool_id))
+                .filter(|pool| pool.image == active_image)
                 .or_else(|| self.adapter.select_cached(active_image, Some(lane)));
             let Some(pool) = cached_pool else {
                 summary.skipped_no_pool += deficit;
@@ -315,11 +356,12 @@ impl NativePreparedWorkerV2 {
         template_name: &str,
         now_ms: i64,
     ) -> Result<bool, String> {
-        let sandbox_id = SandboxId(format!(
-            "prep-{}-{}",
-            lane.as_str(),
-            uuid::Uuid::new_v4().simple()
-        ));
+        let sandbox_id = SandboxId::generate();
+        let home_request = self
+            .buffer
+            .reserve_home_request(lane, active_image, &sandbox_id)
+            .await?;
+        home_request.validate().map_err(|error| error.to_string())?;
         let op_id = format!("prepared-refill:{}", sandbox_id.as_str());
         let receipt = self
             .store
@@ -334,13 +376,6 @@ impl NativePreparedWorkerV2 {
             .await
             .map_err(|error| error.to_string())?;
 
-        let home_request = HomeVolumeRequest {
-            volume_id: format!("home-{}", sandbox_id.as_str()),
-            sandbox_id: sandbox_id.as_str().to_owned(),
-            policy: self.home_policy.clone(),
-            scope: None,
-        };
-        home_request.validate().map_err(|error| error.to_string())?;
         let claim_req = V2ClaimRequest {
             sandbox_id: sandbox_id.as_str().to_owned(),
             pool_id: receipt.pool_id.clone(),
@@ -361,62 +396,65 @@ impl NativePreparedWorkerV2 {
 
         let authority = match self.adapter.claim_and_adopt_once(&claim_req).await {
             Ok(authority) => authority,
-            Err(error) => {
+            Err(_) => {
                 tracing::warn!(
                     sandbox_id = sandbox_id.as_str(),
                     pool_id = %receipt.pool_id,
-                    %error,
                     "prepared buffer v2 claim/adopt aborted; activating PoolClaimCleanup"
                 );
-                let _ = self
-                    .store
-                    .tx_activate_pool_claim_cleanup_on_abort(&receipt.debt_key, None, now_ms)
-                    .await;
-                self.wake.outbox_committed(sandbox_id.as_str());
+                self.activate_cleanup(&receipt, &sandbox_id, None, now_ms)
+                    .await?;
                 return Ok(false);
             }
         };
 
-        if let Err(error) = self
-            .buffer
-            .record_claimed_slot(lane, &sandbox_id, active_image, &authority)
-            .await
-        {
-            let _ = self
-                .store
-                .tx_activate_pool_claim_cleanup_on_abort(
-                    &receipt.debt_key,
-                    Some(authority.sandbox_name.as_str()),
-                    now_ms,
-                )
-                .await;
-            self.wake.outbox_committed(sandbox_id.as_str());
-            return Err(error);
-        }
-
+        let slot = PreparedSlotAdoption {
+            lane,
+            sandbox_id: &sandbox_id,
+            image: active_image,
+            authority: &authority,
+            claim: &receipt,
+            now_ms,
+        };
         match self
-            .store
-            .tx_commit_prepared_adoption(&receipt.claim_key, &receipt.debt_key, now_ms)
+            .buffer
+            .commit_claimed_slot(self.store.as_ref(), slot)
             .await
         {
             Ok(decremented_pool_id) => {
                 if let Some(pool_id) = decremented_pool_id {
                     self.wake.warm_pool_committed(&pool_id);
                 }
+                self.wake.lane_notify(WorkKind::PreparedBuffer).notify_one();
                 Ok(true)
             }
             Err(error) => {
-                let _ = self
-                    .store
-                    .tx_activate_pool_claim_cleanup_on_abort(
-                        &receipt.debt_key,
-                        Some(authority.sandbox_name.as_str()),
-                        now_ms,
-                    )
-                    .await;
-                self.wake.outbox_committed(sandbox_id.as_str());
+                self.activate_cleanup(&receipt, &sandbox_id, Some(&authority.sandbox_name), now_ms)
+                    .await?;
                 Err(error.to_string())
             }
+        }
+    }
+
+    async fn activate_cleanup(
+        &self,
+        receipt: &ClaimGuardReceipt,
+        sandbox_id: &SandboxId,
+        member: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(), String> {
+        match self
+            .store
+            .tx_activate_pool_claim_cleanup_on_abort(&receipt.debt_key, member, now_ms)
+            .await
+            .map_err(|error| error.to_string())?
+        {
+            GuardOutcome::Applied(OutboxStatus::Pending)
+            | GuardOutcome::Existing(OutboxStatus::Pending) => {
+                self.wake.outbox_committed(sandbox_id.as_str());
+                Ok(())
+            }
+            _ => Err("prepared claim cleanup is not pending".into()),
         }
     }
 }

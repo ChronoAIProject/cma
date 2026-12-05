@@ -31,6 +31,7 @@ pub(super) struct ApiState {
     pub calls: Vec<(String, String)>,
     pub assignments: Vec<RuntimeBootstrapRequest>,
     pub deletes: AtomicUsize,
+    pub enable_foreground_claim_cleanup: bool,
     version: u64,
     runtime: Arc<Mutex<Option<Arc<RealRuntimeProcess>>>>,
 }
@@ -206,6 +207,32 @@ async fn handle_k8s(State(ep): State<EndpointState>, req: Request<Body>) -> Resp
             }
             st.rows.insert(path.into(), row.clone());
             (200, row)
+        }
+        "DELETE" if st.enable_foreground_claim_cleanup && path.contains("/sandboxclaims/") => {
+            let Some(claim) = st.rows.get(path) else {
+                return (StatusCode::NOT_FOUND, Json(missing)).into_response();
+            };
+            assert_eq!(body["propagationPolicy"], "Foreground");
+            assert_eq!(body["preconditions"]["uid"], claim["metadata"]["uid"]);
+            assert_eq!(
+                body["preconditions"]["resourceVersion"],
+                claim["metadata"]["resourceVersion"]
+            );
+            let name = claim["metadata"]["name"].as_str().unwrap();
+            let member = &st.rows[MEMBER];
+            assert_eq!(member["metadata"]["ownerReferences"][0]["name"], name);
+            assert_eq!(
+                member["metadata"]["ownerReferences"][0]["uid"],
+                claim["metadata"]["uid"]
+            );
+            for path in [path, MEMBER, POD, VOLUME] {
+                assert!(st.rows.remove(path).is_some());
+            }
+            st.deletes.fetch_add(1, Ordering::SeqCst);
+            (
+                200,
+                json!({"apiVersion":"v1","kind":"Status","status":"Success","code":200}),
+            )
         }
         "DELETE" => {
             st.deletes.fetch_add(1, Ordering::SeqCst);

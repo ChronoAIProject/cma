@@ -1,0 +1,259 @@
+use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
+use cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES;
+
+use layer3_adapter::HomeVolumeRequest;
+
+use super::*;
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI"]
+fn predecessor_slot_recovers_its_open_guard_after_release_cutover() {
+    run_in_fixture_thread("wpv2-predecessor-guard", || {
+        retire_predecessor_after_cutover(false)
+    });
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI"]
+fn predecessor_slot_retires_its_adopted_home_after_release_cutover() {
+    run_in_fixture_thread("wpv2-predecessor-adopted", || {
+        retire_predecessor_after_cutover(true)
+    });
+}
+
+async fn retire_predecessor_after_cutover(adoption_committed: bool) {
+    let env = ColdAmEnv::start_with_legacy_pool(false).await;
+    let database = env.client_a.database(&env.db_name);
+    migrate_test_db(&database).await;
+    let store = env.am_a.store.clone();
+    let pools = Arc::new(MongoWarmPoolV2Store::for_sandbox_store(&store, "test"));
+    let controller = AgentSandboxClient::new(
+        env.am_a.k8s_endpoint.kube_client(),
+        k8s_config(),
+        CLUSTER_API_AUTHORITY,
+    )
+    .unwrap()
+    .warm_pools()
+    .clone();
+    let mut spec = NativePoolSpec {
+        cold_canary: false,
+        image: env.deployment.image.clone(),
+        cpu_millis: 1000,
+        memory_mib: 2048,
+        home: home_policy(),
+    };
+    let old = controller.plan(&spec).unwrap();
+    let image = &old.spec.image.uri;
+    let pool_id = &old.config_sha256;
+    let lane = WarmPoolLane::Agent;
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+    pools
+        .bootstrap_seed_lane_releases(Some(image), None, now)
+        .await
+        .unwrap();
+    let binding = publish_agent_release(&pools, &controller, &old, None, now).await;
+    let adapter = Arc::new(FixturePool {
+        controller: controller.clone(),
+        binding,
+        changed: watch::channel(0).0,
+        changed_home: false,
+    });
+    let sandbox = SandboxId(format!(
+        "prep-{}-{}",
+        lane.as_str(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let home_volume_request = HomeVolumeRequest {
+        volume_id: format!("home-{}", sandbox.as_str()),
+        sandbox_id: sandbox.as_str().into(),
+        policy: spec.home.clone(),
+        scope: None,
+    };
+    let expected_home = home_volume_request.clone();
+    let guarded = pools
+        .tx_select_pool_for_prepared_refill(&PreparedRefillGuardInput {
+            sandbox_id: sandbox.clone(),
+            op_id: format!("prepared-refill:{}", sandbox.as_str()),
+            op_fence: 1,
+            generation: 1,
+            pool_id: pool_id.clone(),
+            now_ms: now,
+        })
+        .await
+        .unwrap();
+    let authority = adapter
+        .claim_and_adopt_once(&V2ClaimRequest {
+            sandbox_id: sandbox.as_str().to_owned(),
+            pool_id: pool_id.clone(),
+            template_name: adapter.binding.template_name.clone(),
+            authority: ClaimAuthority {
+                pool_id: pool_id.clone(),
+                sandbox_id: sandbox.as_str().to_owned(),
+                fence: V2ClaimFence {
+                    op_id: guarded.op_id.clone(),
+                    op_fence: guarded.op_fence,
+                    claim_key: guarded.claim_key.clone(),
+                    claim_name: guarded.claim_name.clone(),
+                },
+            },
+            home_volume_request,
+            runtime_generation: 1,
+        })
+        .await
+        .unwrap();
+    assert_eq!(authority.home_attachment.request, expected_home);
+    let encoded = mongodb::bson::serialize_to_document(&authority).unwrap();
+    // Exact row written by the predecessor, which inserted before settling adoption.
+    env.collection
+        .insert_one(doc! {
+            "_id":sandbox.as_str(), "kind":"reservation", "state":"bootstrapping",
+            "image":image, "warm_pool_v2_detached_authority":&encoded,
+            "created_at_ms":now, "updated_at_ms":now,
+        })
+        .await
+        .unwrap();
+    if adoption_committed {
+        assert_eq!(
+            pools
+                .tx_commit_prepared_adoption(&guarded.claim_key, &guarded.debt_key, now)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(pool_id.as_str())
+        );
+    }
+    let debts = database.collection::<Document>(OUTBOX_DEBTS);
+    let original_filter = doc! {"_id":&guarded.debt_key};
+    let original = debts
+        .find_one(original_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        original.get_str("status").unwrap(),
+        if adoption_committed {
+            "settled"
+        } else {
+            "guard_pending"
+        }
+    );
+    if adoption_committed {
+        assert_eq!(
+            original
+                .get_document("settlement")
+                .unwrap()
+                .get_str("evidence_id")
+                .unwrap(),
+            POOL_CLAIM_ADOPTED_EVIDENCE
+        );
+    }
+
+    spec.image.uri = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let next = controller.plan(&spec).unwrap();
+    assert_ne!(next.config_sha256, *pool_id);
+    let seq = pools
+        .get_lane_release(lane)
+        .await
+        .unwrap()
+        .unwrap()
+        .release
+        .release_seq;
+    publish_agent_release(&pools, &controller, &next, Some(seq), now).await;
+
+    drop(pools);
+    let new_image = &next.spec.image.uri;
+    let follower = Arc::new(
+        env.am_b
+            .store
+            .as_ref()
+            .clone()
+            .with_released_runtime(Arc::new(layer3_adapter::PinnedReleasedRuntime::new(
+                new_image.clone(),
+                None,
+            ))),
+    );
+    let pools = Arc::new(MongoWarmPoolV2Store::for_sandbox_store(&follower, "test"));
+    let buffer = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
+        follower,
+        pools.clone(),
+        PreparedPlans::agent_fixture(native_plan(new_image)),
+        env.am_b.adapter.clone(),
+        "test",
+    ));
+    let (_router, routing, wake) = test_routing("member-b");
+    let worker = NativePreparedWorkerV2::new(
+        pools.clone(),
+        adapter.clone(),
+        buffer,
+        routing,
+        wake.clone(),
+        PreparedBufferTargets {
+            agent: 0,
+            machine: 0,
+        },
+    );
+    let shard = [lane.shard_id()];
+    let query =
+        doc! {"sandbox_id":sandbox.as_str(), "kind":"pool_claim_cleanup", "status":"pending"};
+    let retained_claims = if adoption_committed { 0 } else { 1 };
+    for cause in [PreparedPassCause::Startup, PreparedPassCause::Reflector] {
+        let summary = worker.reconcile_once(cause, &shard, now).await.unwrap();
+        assert_eq!(summary.refilled, 0);
+        assert_eq!(debts.count_documents(query.clone()).await.unwrap(), 1);
+        let row = env.majority_doc(sandbox.as_str()).await;
+        assert_eq!(row.get_str("state").unwrap(), "retiring");
+        assert_eq!(
+            row.get_document("warm_pool_v2_detached_authority").unwrap(),
+            &encoded
+        );
+        assert_eq!(
+            pools
+                .get_target(pool_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .target
+                .active_claims,
+            retained_claims
+        );
+    }
+    let leases = database.collection::<Document>(POOL_CLAIM_LEASES);
+    assert_eq!(
+        leases
+            .count_documents(doc! {"_id":&guarded.claim_key})
+            .await
+            .unwrap(),
+        retained_claims
+    );
+    let debt = debts.find_one(query).await.unwrap().unwrap();
+    assert_eq!(
+        debt.get_str("_id").unwrap() == guarded.debt_key,
+        !adoption_committed
+    );
+    let payload = debt.get_document("payload").unwrap();
+    assert_eq!(payload.get_str("claim_name").unwrap(), guarded.claim_name);
+    assert_eq!(payload.get_str("claim_key").unwrap(), guarded.claim_key);
+    assert_eq!(
+        payload.get_str("last_known_sandbox_name").unwrap(),
+        authority.sandbox_name
+    );
+    consume_cleanup(&env, &pools, pool_id, &debt, adapter, wake).await;
+
+    worker
+        .reconcile_once(PreparedPassCause::Reflector, &shard, now)
+        .await
+        .unwrap();
+    assert!(env
+        .collection
+        .find_one(doc! {"_id":sandbox.as_str()})
+        .await
+        .unwrap()
+        .is_none());
+    let final_guard = debts.find_one(original_filter).await.unwrap().unwrap();
+    if adoption_committed {
+        assert_eq!(final_guard, original);
+    } else {
+        assert_eq!(final_guard.get_str("status").unwrap(), "settled");
+    }
+    env.cleanup().await;
+}

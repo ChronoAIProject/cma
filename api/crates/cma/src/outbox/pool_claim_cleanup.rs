@@ -81,6 +81,31 @@ pub(super) enum PoolClaimCleanupOutcome {
 }
 
 impl PoolClaimCleanupEffects {
+    #[cfg(test)]
+    pub(crate) async fn execute_fixture_claim(
+        &self,
+        store: &OutboxDebtStore,
+        row: &crate::store::outbox_debts::DebtCandidate,
+        claim: &ClaimToken,
+        now_ms: i64,
+    ) -> bool {
+        let crate::store::outbox_debts::DebtPayload::PoolClaimCleanup(payload) = &row.payload
+        else {
+            panic!("expected pool cleanup");
+        };
+        assert!(claim.invalid().is_none());
+        match self
+            .execute(store, payload, row.origin.as_ref(), claim, &|| true, now_ms)
+            .await
+        {
+            PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable) => false,
+            PoolClaimCleanupOutcome::AlreadySettledInTx(WriteDisposition::Applied(
+                layer2_core::OutboxStatus::Settled,
+            )) => true,
+            outcome => panic!("unexpected cleanup outcome: {outcome:?}"),
+        }
+    }
+
     pub(super) async fn execute(
         &self,
         store: &OutboxDebtStore,

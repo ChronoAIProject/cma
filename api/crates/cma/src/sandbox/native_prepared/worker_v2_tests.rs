@@ -17,6 +17,7 @@ use layer2_core::{
 };
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
+    HomeVolumeRequest,
 };
 use metrics_exporter_prometheus::PrometheusBuilder;
 use tokio::{
@@ -25,7 +26,8 @@ use tokio::{
 };
 
 use super::{
-    NativePreparedWorkerV2, PreparedBufferPort, PreparedBufferTargets, PreparedSlotSummary,
+    NativePreparedWorkerV2, PreparedBufferPort, PreparedBufferTargets, PreparedSlotAdoption,
+    PreparedSlotSummary,
 };
 use crate::{
     agent_manager::{
@@ -55,6 +57,8 @@ struct MockStore {
     refill_calls: Mutex<usize>,
     adopt_calls: Mutex<usize>,
     abort_calls: Mutex<usize>,
+    stale_adoption: bool,
+    fail_cleanup_activation: bool,
 }
 
 impl MockStore {
@@ -64,6 +68,8 @@ impl MockStore {
             refill_calls: Mutex::new(0),
             adopt_calls: Mutex::new(0),
             abort_calls: Mutex::new(0),
+            stale_adoption: false,
+            fail_cleanup_activation: false,
         }
     }
 }
@@ -118,6 +124,9 @@ impl WarmPoolV2Store for MockStore {
         _: i64,
     ) -> Result<Option<String>, WarmPoolV2StoreError> {
         *self.adopt_calls.lock().unwrap() += 1;
+        if self.stale_adoption {
+            return Err(WarmPoolV2StoreError::StaleFence);
+        }
         Ok(Some("pool-agent-v1".into()))
     }
     async fn tx_activate_pool_claim_cleanup_on_abort(
@@ -127,6 +136,9 @@ impl WarmPoolV2Store for MockStore {
         _: i64,
     ) -> Result<GuardOutcome, WarmPoolV2StoreError> {
         *self.abort_calls.lock().unwrap() += 1;
+        if self.fail_cleanup_activation {
+            return Err(WarmPoolV2StoreError::Conflict("fixture_activate_cleanup"));
+        }
         Ok(GuardOutcome::Applied(OutboxStatus::Pending))
     }
     async fn tx_stage_lane_candidate(
@@ -349,11 +361,16 @@ impl PreparedBufferPort for MockBuffer {
         *self.reservation_queries.lock().unwrap() += 1;
         Ok(self.slots.lock().unwrap().clone())
     }
-    async fn mark_slot_retiring(&self, sandbox_id: &SandboxId, reason: &str) -> Result<(), String> {
+    async fn mark_slot_retiring(
+        &self,
+        _: WarmPoolLane,
+        _: &str,
+        sandbox_id: &SandboxId,
+    ) -> Result<(), String> {
         self.retired
             .lock()
             .unwrap()
-            .push((sandbox_id.clone(), reason.to_owned()));
+            .push((sandbox_id.clone(), "lane_release_cutover".into()));
         for slot in self.slots.lock().unwrap().iter_mut() {
             if &slot.sandbox_id == sandbox_id {
                 slot.state = WarmSandboxState::Retiring;
@@ -361,18 +378,38 @@ impl PreparedBufferPort for MockBuffer {
         }
         Ok(())
     }
-    async fn record_claimed_slot(
+    async fn reserve_home_request(
         &self,
         _: WarmPoolLane,
-        sandbox_id: &SandboxId,
-        image: &str,
-        _: &DetachedHomeAuthority,
-    ) -> Result<(), String> {
+        _: &str,
+        sandbox: &SandboxId,
+    ) -> Result<HomeVolumeRequest, String> {
+        Ok(HomeVolumeRequest {
+            volume_id: format!("home-{sandbox}"),
+            sandbox_id: sandbox.to_string(),
+            policy: test_policy(),
+            scope: None,
+        })
+    }
+
+    async fn commit_claimed_slot(
+        &self,
+        store: &dyn WarmPoolV2Store,
+        slot: PreparedSlotAdoption<'_>,
+    ) -> Result<Option<String>, String> {
+        let settled = store
+            .tx_commit_prepared_adoption(&slot.claim.claim_key, &slot.claim.debt_key, slot.now_ms)
+            .await
+            .map_err(|error| error.to_string())?;
         self.slots.lock().unwrap().push(PreparedSlotSummary {
-            sandbox_id: sandbox_id.clone(),
-            state: WarmSandboxState::Bootstrapping,
-            image: image.to_owned(),
+            sandbox_id: slot.sandbox_id.clone(),
+            state: WarmSandboxState::Preparing,
+            image: slot.image.to_owned(),
         });
+        Ok(settled)
+    }
+
+    async fn advance_lane(&self, _: WarmPoolLane, _: &str, _: usize) -> Result<(), String> {
         Ok(())
     }
 }
@@ -476,7 +513,6 @@ async fn idle_steady_state_produces_zero_churn_and_never_self_destructs_by_age()
         buffer.clone(),
         routing,
         wake,
-        test_policy(),
         PreparedBufferTargets {
             agent: 2,
             machine: 0,
@@ -519,7 +555,6 @@ async fn cutover_drains_old_image_immediately_and_refills_deficit_on_new_image()
         buffer.clone(),
         routing,
         wake,
-        test_policy(),
         PreparedBufferTargets {
             agent: 1,
             machine: 0,
@@ -563,7 +598,6 @@ async fn aborted_refill_activates_cleanup_and_pokes_outbox_without_adopting() {
         buffer,
         routing,
         wake,
-        test_policy(),
         PreparedBufferTargets {
             agent: 1,
             machine: 0,
@@ -583,6 +617,80 @@ async fn aborted_refill_activates_cleanup_and_pokes_outbox_without_adopting() {
     assert_eq!(*store.adopt_calls.lock().unwrap(), 0);
     assert_eq!(*store.abort_calls.lock().unwrap(), 1);
     assert!(outbox_notify.notified().now_or_never().is_some());
+}
+
+#[tokio::test]
+async fn stale_prepared_adoption_requests_cleanup_without_counting_a_slot() {
+    let image = "example.invalid/agent:v1";
+    let pool = "pool-agent-v1";
+    let (_router, routing, wake) = test_routing("member-a");
+    let outbox = wake.lane_notify(WorkKind::Outbox);
+    let mut guarded = MockStore::new(vec![lane_doc(image, pool)]);
+    guarded.stale_adoption = true;
+    let store = Arc::new(guarded);
+    let buffer = Arc::new(MockBuffer::new(Vec::new()));
+    let worker = NativePreparedWorkerV2::new(
+        store.clone(),
+        Arc::new(MockAdapter::new(Some(cached_pool(pool, image)))),
+        buffer.clone(),
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 1,
+            machine: 0,
+        },
+    );
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::Consumption,
+            &[WarmPoolLane::Agent.shard_id()],
+            3_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.refilled, 0);
+    assert_eq!(summary.aborted, 1);
+    assert_eq!(*store.adopt_calls.lock().unwrap(), 1);
+    assert_eq!(*store.abort_calls.lock().unwrap(), 1);
+    assert!(buffer.slots.lock().unwrap().is_empty());
+    assert!(outbox.notified().now_or_never().is_some());
+}
+
+#[tokio::test]
+async fn refill_aborts_propagate_activation_failure_without_an_outbox_wake() {
+    for fail_claim in [true, false] {
+        let image = "example.invalid/agent:v1";
+        let pool = "pool-agent-v1";
+        let (_router, routing, wake) = test_routing("member-a");
+        let outbox = wake.lane_notify(WorkKind::Outbox);
+        let mut guarded = MockStore::new(vec![lane_doc(image, pool)]);
+        guarded.stale_adoption = true;
+        guarded.fail_cleanup_activation = true;
+        let store = Arc::new(guarded);
+        let adapter = Arc::new(MockAdapter::new(Some(cached_pool(pool, image))));
+        *adapter.fail_claim.lock().unwrap() = fail_claim;
+        let buffer = Arc::new(MockBuffer::new(Vec::new()));
+        let worker = NativePreparedWorkerV2::new(
+            store.clone(),
+            adapter,
+            buffer.clone(),
+            routing,
+            wake,
+            PreparedBufferTargets {
+                agent: 1,
+                machine: 0,
+            },
+        );
+        let error = worker
+            .refill_one_slot(WarmPoolLane::Agent, image, pool, "template", 3_000)
+            .await
+            .unwrap_err();
+        assert!(error.contains("fixture_activate_cleanup"), "{error}");
+        assert_eq!(*store.abort_calls.lock().unwrap(), 1);
+        assert_eq!(*store.adopt_calls.lock().unwrap(), usize::from(!fail_claim));
+        assert!(buffer.slots.lock().unwrap().is_empty());
+        assert!(outbox.notified().now_or_never().is_none());
+    }
 }
 
 #[tokio::test]
@@ -608,7 +716,6 @@ async fn reservation_reads_count_only_the_reservation_queries_a_pass_issues() {
         idle.clone(),
         routing,
         wake,
-        test_policy(),
         targets,
     )
     .reconcile_once(PreparedPassCause::SafetyTick, &[shard], 1_000)
@@ -632,7 +739,6 @@ async fn reservation_reads_count_only_the_reservation_queries_a_pass_issues() {
         satisfied.clone(),
         routing,
         wake,
-        test_policy(),
         targets,
     )
     .reconcile_once(PreparedPassCause::Consumption, &[shard], 2_000)

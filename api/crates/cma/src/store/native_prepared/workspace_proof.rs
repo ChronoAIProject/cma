@@ -232,7 +232,6 @@ pub(crate) fn requests(
 }
 
 impl NativePreparedWorkspaceProof {
-    #[cfg(test)]
     pub(crate) fn initialized(
         record: &WarmSandbox,
         request: &InitializeWorkspaceRequest,
@@ -339,7 +338,6 @@ pub(super) fn read(
     Ok(Some(proof))
 }
 
-#[cfg(test)]
 pub(super) fn document(
     record: &Record,
     proof: Option<&NativePreparedWorkspaceProof>,

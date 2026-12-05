@@ -69,6 +69,16 @@ impl MongoSandboxStore {
             .await
     }
 
+    pub(crate) async fn claim_prepared_lane_work(
+        &self,
+        at: &str,
+        until: &str,
+        machine: bool,
+    ) -> Result<Option<NativePreparedClaim>, SandboxStoreError> {
+        self.claim_due_prepared_work(at, until, [false, false], Some(machine), None)
+            .await
+    }
+
     pub(crate) async fn claim_prepared_ready_health(
         &self,
         at: &str,
@@ -125,6 +135,10 @@ impl MongoSandboxStore {
                 doc! {"$ne":true}.into()
             };
             eligible.insert("machine", channel);
+            eligible.insert(
+                "record.payload.home.receipt.native_authority",
+                doc! {"$type":"object"},
+            );
         }
         // Keep indexed caller bounds as discovery hints, but an ahead caller
         // cannot steal server-live work or run a future scheduled probe.

@@ -20,14 +20,18 @@ mod guidance_revision_tests;
 mod installation_transfer_tests;
 mod machine_origin_tests;
 pub(super) mod machine_tests;
+#[cfg(feature = "qualification-hooks")]
+pub(crate) use machine_tests::assert_wp4_machine_create_image;
 mod model_tests;
 pub(crate) mod open_ready_fixture;
 #[path = "tests/private_profile.rs"]
 pub(super) mod private_profile;
+mod released_machine_create_tests;
 mod runtime_release_tests;
 mod target_tests;
 mod tool_enrollment_tests;
 mod workspace_proof_tests;
+mod wpv2_adopted_slot_tests;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 const LATER: &str = "2026-09-05T00:01:00Z";
@@ -344,6 +348,35 @@ fn ready_receiver_token(record: &Record) -> mongodb::bson::Document {
     }
 }
 
+/// Add a second Ready row and give it to another health attempt through the store.
+pub(crate) async fn hold_second_ready_for_health(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+) -> SandboxId {
+    let mut record = ready(Record {
+        payload: WarmSandbox::new(plan.warm.clone(), NOW.into()).unwrap(),
+        plan: plan.clone(),
+        ownership: None,
+    });
+    record.payload.updated_at = layer2_core::now_rfc3339();
+    let mut value = document(&record).unwrap();
+    value.insert("lease_until", NOW);
+    value.insert("lease_token", ready_receiver_token(&record));
+    value.insert("check_after", NOW);
+    store.native_prepared.insert_one(value).await.unwrap();
+    let claim = store
+        .claim_native_prepared_work_for(
+            &layer2_core::now_rfc3339(),
+            &lease_deadline(),
+            [true, false],
+        )
+        .await
+        .unwrap()
+        .expect("second Ready row should have a health lease");
+    assert_eq!(claim.record.id, record.payload.id);
+    claim.record.id
+}
+
 async fn admission(
     store: &MongoSandboxStore,
     plan: &NativePreparedPlan,
@@ -357,13 +390,14 @@ pub(crate) async fn admit_existing_prepared(
     store: &MongoSandboxStore,
     plan: &NativePreparedPlan,
 ) -> Sandbox {
-    use layer2_core::sandbox::store::SandboxAdmissionStore;
-
     open_ready_fixture::install_admission_routing(store);
     let request = admission(store, plan, "owner", "v2-production-adoption").await;
-    let SandboxAdmissionResult::Created(parent) = store.admit_sandbox(request).await.unwrap()
+    let SandboxAdmissionResult::Created(parent) = store
+        .commit_sandbox_admission_observing(request, layer2_core::now_rfc3339)
+        .await
+        .unwrap()
     else {
-        panic!("expected fresh sandbox admission");
+        panic!("expected fresh admission");
     };
     parent
 }

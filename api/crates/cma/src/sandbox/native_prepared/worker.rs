@@ -3,12 +3,15 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use layer2_core::sandbox::{SandboxStoreError, WarmSandboxState};
-use layer2_core::{now_rfc3339, rfc3339_at};
-use layer3_adapter::SandboxAdapter;
+use layer2_core::{now_rfc3339, rfc3339_at, SandboxId};
+use layer3_adapter::{HomeVolumeRequest, RuntimeProvisionRequest, SandboxAdapter};
 use tokio::time::MissedTickBehavior;
 
-use super::super as preparation;
-use crate::store::{native_prepared::NativePreparedClaim, MongoSandboxStore};
+use super as preparation;
+use crate::store::{
+    native_prepared::{NativePreparedClaim, NativePreparedPlan},
+    MongoSandboxStore,
+};
 
 pub(crate) struct PreparedReservationRunner {
     adapter: Arc<dyn SandboxAdapter>,
@@ -21,6 +24,36 @@ impl PreparedReservationRunner {
             adapter,
             deployment_id: deployment_id.into(),
         }
+    }
+
+    pub(crate) async fn reserve_home_request(
+        &self,
+        sandbox: &SandboxId,
+        plan: &NativePreparedPlan,
+    ) -> layer3_adapter::Result<HomeVolumeRequest> {
+        let mut spec = super::super::runtime_mapping::environment_spec(
+            sandbox,
+            &plan.warm_plan().profile,
+            &plan.warm_plan().reaches,
+            &self.deployment_id,
+        );
+        spec.runtime_image = Some(plan.warm_plan().runtime_version.clone());
+        let home = layer2_core::sandbox::SandboxHome::reserve(sandbox, plan.home_policy.clone())
+            .map_err(|error| super::rejected(&error.to_string()))?;
+        let scoped = self
+            .adapter
+            .reserve_home_request(&RuntimeProvisionRequest::new(1, spec), &home.request)
+            .await?;
+        if scoped.scope.is_none()
+            || scoped.sandbox_id != home.request.sandbox_id
+            || scoped.policy != home.request.policy
+            || scoped.volume_id != home.request.volume_id
+        {
+            return Err(super::rejected(
+                "prepared Home allocation authority differs from the plan",
+            ));
+        }
+        Ok(scoped)
     }
 
     pub(crate) async fn run_claim(
@@ -67,7 +100,7 @@ impl PreparedReservationRunner {
             }
         };
         let (next, proof, delay) =
-            preparation::complete_step(&claim.record, claim.workspace_proof.as_ref(), result);
+            super::complete_step(&claim.record, claim.workspace_proof.as_ref(), result);
         store
             .finish_native_prepared_work_with_proof(
                 &claim,

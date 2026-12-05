@@ -22,7 +22,7 @@ use mongodb::bson::{doc, Document};
 use mongodb::options::{CollectionOptions, ReadConcern, WriteConcern};
 use mongodb::{Client, Collection};
 
-use crate::sandbox::native_prepared::worker_v2::PreparedReservationRunner;
+use crate::sandbox::native_prepared::PreparedReservationRunner;
 use crate::store::native_prepared::{NativePreparedClaim, NativePreparedPlan, ReadyProofRequest};
 use crate::store::MongoSandboxStore;
 
@@ -39,11 +39,11 @@ pub(super) struct AmInstance {
     pub provider_transport: Arc<ProviderHostedControlTransport>,
     pub adapter: Arc<ObservingAdapter>,
     pub worker: PreparedReservationRunner,
-    _k8s_endpoint: K8sEndpoint,
+    pub(super) k8s_endpoint: K8sEndpoint,
 }
 
 pub(super) struct ColdAmEnv {
-    client_a: Client,
+    pub(super) client_a: Client,
     pub(super) db_name: String,
     pub collection: Collection<Document>,
     pub api: NativePoolApi,
@@ -54,6 +54,10 @@ pub(super) struct ColdAmEnv {
 
 impl ColdAmEnv {
     pub(super) async fn start() -> Self {
+        Self::start_with_legacy_pool(true).await
+    }
+
+    pub(super) async fn start_with_legacy_pool(legacy: bool) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
             .expect("CHRONO_TEST_MONGODB_URI must point at a disposable replica set");
         let db_name = format!("cma_p03_takeover_{}", uuid::Uuid::new_v4().simple());
@@ -73,26 +77,35 @@ impl ColdAmEnv {
 
         let api = NativePoolApi::new().await;
         let deployment = fixture_deployment();
+        let store_a = if legacy {
+            store_a
+        } else {
+            Arc::new(store_a.as_ref().clone().with_released_runtime(Arc::new(
+                layer3_adapter::PinnedReleasedRuntime::new(deployment.image.uri.clone(), None),
+            )))
+        };
         let am_a = build_am(store_a, &api, &deployment).await;
         let am_b = build_am(store_b, &api, &deployment).await;
 
-        let pool_client =
-            AgentSandboxClient::new(api.kube_client(), k8s_config(), CLUSTER_API_AUTHORITY)
+        if legacy {
+            let pool_client =
+                AgentSandboxClient::new(api.kube_client(), k8s_config(), CLUSTER_API_AUTHORITY)
+                    .unwrap();
+            pool_client
+                .warm_pools()
+                .configure(
+                    &NativePoolSpec {
+                        cold_canary: false,
+                        image: deployment.image.clone(),
+                        cpu_millis: 1000,
+                        memory_mib: 2048,
+                        home: home_policy(),
+                    },
+                    1,
+                )
+                .await
                 .unwrap();
-        pool_client
-            .warm_pools()
-            .configure(
-                &NativePoolSpec {
-                    cold_canary: false,
-                    image: deployment.image.clone(),
-                    cpu_millis: 1000,
-                    memory_mib: 2048,
-                    home: home_policy(),
-                },
-                1,
-            )
-            .await
-            .unwrap();
+        }
 
         Self {
             client_a,
@@ -293,7 +306,7 @@ async fn build_am(
         provider_transport,
         adapter,
         worker,
-        _k8s_endpoint: k8s_endpoint,
+        k8s_endpoint,
     }
 }
 

@@ -4,12 +4,9 @@ use layer2_core::profiles::{
     content_digest, AgentProfileContent, AgentProfileSnapshot, AgentProvider, ModelAccess,
     SandboxProfileSnapshot, WorkspaceLocation, WorkspaceProfileRef, WorkspaceProfileSnapshot,
 };
-#[cfg(test)]
 use layer2_core::profiles::{AgentProfileRef, SandboxProfileContent, WorkspaceProfileContent};
-#[cfg(test)]
 use layer2_core::sandbox::{ProvisioningExecution, WarmWorkspacePlan};
 use layer2_core::sandbox::{SandboxStoreError, WarmSandbox, WarmSandboxPlan, WarmSandboxState};
-#[cfg(test)]
 use layer2_core::{AgentProfileId, SandboxProfileId, WorkspaceProfileId};
 use layer2_core::{ServiceId, SubjectId};
 use layer3_adapter::HomeVolumePolicy;
@@ -53,7 +50,6 @@ pub(crate) struct NativePreparedPlan {
 }
 
 impl NativePreparedPlan {
-    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         mut sandbox: SandboxProfileContent,
@@ -121,12 +117,10 @@ impl NativePreparedPlan {
         Ok(plan)
     }
 
-    #[cfg(test)]
     pub(crate) fn warm_plan(&self) -> &WarmSandboxPlan {
         &self.warm
     }
 
-    #[cfg(test)]
     pub(crate) fn for_runtime(&self, image: &str) -> Result<Self, SandboxStoreError> {
         let mut plan = self.clone();
         if plan.warm.runtime_version != image {

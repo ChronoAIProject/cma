@@ -3,7 +3,6 @@ use std::time::Duration;
 
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
-#[cfg(test)]
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use layer3_adapter::agent_sandbox::{NativePoolClaim, NativePoolClaimRequest, NativePoolControl};
 use layer3_adapter::{AdapterError, RuntimeProvisionRequest, SandboxAdapter};
@@ -174,7 +173,6 @@ async fn observe_assignment(
     .map_err(|_| readiness.timeout())?
 }
 
-#[cfg(test)]
 pub(super) async fn next_cleanup(
     adapter: &dyn SandboxAdapter,
     current: &SandboxHome,

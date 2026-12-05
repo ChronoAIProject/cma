@@ -13,6 +13,8 @@ mod k8s_api;
 mod runtime_process;
 #[path = "native_prepared_cold_am_tests/transport.rs"]
 mod transport;
+#[path = "native_prepared_cold_am_tests/v2_ready_tests.rs"]
+mod v2_ready_tests;
 
 use std::future::Future;
 use std::pin::Pin;

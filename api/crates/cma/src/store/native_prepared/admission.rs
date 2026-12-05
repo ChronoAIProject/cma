@@ -56,9 +56,8 @@ pub(super) fn require_cold_workspace_pin(
 
 #[path = "cold_workspace.rs"]
 mod cold_workspace;
-#[path = "admission_ready.rs"]
-mod ready;
-use ready::{ready_candidate, Candidate, ReadyCandidate};
+use super::admission_ready::{ready_candidate, Candidate, ReadyCandidate};
+use super::ReadyProofRequest;
 #[path = "admission_transfer.rs"]
 mod transfer;
 pub(super) use transfer::publish_additional_workspaces;
@@ -271,7 +270,7 @@ pub(in crate::store) enum ClaimOutcome {
     Claimed { warm_receiver_fence: u64 },
     Miss(&'static str),
     Busy,
-    NeedsHealth(super::ReadyProofRequest),
+    NeedsHealth(ReadyProofRequest),
 }
 
 pub(in crate::store) async fn claim_ready(
@@ -455,7 +454,7 @@ pub(in crate::store) async fn claim_ready(
     })
 }
 
-fn domain(error: SandboxStoreError) -> AdmissionError {
+pub(super) fn domain(error: SandboxStoreError) -> AdmissionError {
     AdmissionError::Domain(error)
 }
 

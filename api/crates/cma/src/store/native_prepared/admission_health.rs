@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 use layer2_core::{now_rfc3339, rfc3339_at};
 
 use super::{MongoSandboxStore, ReadyProofRequest};
-use crate::sandbox::native_prepared::worker_v2::PreparedReservationRunner;
+use crate::sandbox::native_prepared::PreparedReservationRunner;
 
 impl MongoSandboxStore {
     pub(crate) fn install_prepared_ready_health(&self, runner: PreparedReservationRunner) -> bool {

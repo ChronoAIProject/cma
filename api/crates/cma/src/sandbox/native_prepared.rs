@@ -17,14 +17,17 @@ use layer3_adapter::{
 
 mod completion;
 mod hierarchy;
+pub(crate) mod plan;
 mod ready;
 mod retirement;
+mod worker;
 pub(crate) mod worker_v2;
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
 pub(super) use completion::complete_step;
 pub(crate) use hierarchy::prepared_worktree_branch;
 pub(super) use hierarchy::{prepared_create_request, verify_prepared_create_receipt};
 pub(crate) use retirement::retire_step;
+pub(crate) use worker::PreparedReservationRunner;
 
 /// The durable caller owns target bounds, leases, retries, and publication.
 /// This engine never allocates an owner credential or dispatches a prompt.
@@ -131,6 +134,13 @@ async fn prepare_step_inner(
     workspace_proof: &mut Option<NativePreparedWorkspaceProof>,
 ) -> layer3_adapter::Result<WarmSandbox> {
     validate_plan(record)?;
+    if record
+        .home
+        .as_ref()
+        .is_some_and(|home| &home.request.policy != home_policy)
+    {
+        return Err(rejected("prepared Home policy changed"));
+    }
     if !matches!(
         record.state,
         WarmSandboxState::Preparing | WarmSandboxState::Bootstrapping | WarmSandboxState::Ready
@@ -143,6 +153,7 @@ async fn prepare_step_inner(
     let mut spec = spec(record, deployment_id);
     if record.state == WarmSandboxState::Preparing {
         let home = match record.home.as_deref() {
+            #[cfg(test)]
             None => {
                 let home = SandboxHome::reserve(&record.id, home_policy.clone())
                     .map_err(|e| rejected(&e.to_string()))?;
@@ -164,6 +175,8 @@ async fn prepare_step_inner(
                 next.home = Some(Box::new(home));
                 return Ok(next);
             }
+            #[cfg(not(test))]
+            None => return Err(rejected("prepared v2 reservation has no detached Home")),
             Some(home) => home,
         };
         if home.native_pool.is_none() {

@@ -78,8 +78,6 @@ use collections::SANDBOX_COLLECTIONS;
 #[derive(Clone)]
 pub struct MongoSandboxStore {
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
-    pub(super) prepared_health:
-        Arc<OnceLock<crate::sandbox::native_prepared::worker_v2::PreparedReservationRunner>>,
     pub(crate) missing_runtime_stop_enabled: bool,
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,
@@ -192,6 +190,8 @@ pub struct MongoSandboxStore {
     pub(super) warm_home_policy: Option<layer3_adapter::HomeVolumePolicy>,
     /// Committed prepared consumptions for the lane's PreparedBuffer worker.
     pub(crate) prepared_consumptions: std::sync::Arc<super::native_prepared::PreparedConsumptions>,
+    pub(super) prepared_health:
+        Arc<OnceLock<crate::sandbox::native_prepared::PreparedReservationRunner>>,
     // Coalesced process-local hints; durable discovery owns recovery and authority.
     pub(crate) sandbox_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) access_admitted: std::sync::Arc<tokio::sync::Notify>,

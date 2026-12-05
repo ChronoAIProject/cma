@@ -18,8 +18,10 @@ use crate::{
     config::Config,
     outbox::pool_claim_cleanup::{NativePoolCleanupBridge, PoolClaimCleanupEffects},
     sandbox::{
-        native_prepared::worker_v2::{
-            NativePreparedWorkerV2, PreparedBufferTargets, PreparedReservationRunner,
+        native_prepared::{
+            plan::PreparedPlans,
+            worker_v2::{NativePreparedWorkerV2, PreparedBufferTargets},
+            PreparedReservationRunner,
         },
         provision_pool_v2::ProvisionPoolV2Deps,
         SandboxLifecycleComposition,
@@ -165,7 +167,7 @@ pub(super) fn attach(
         mongo_v2.clone();
     let permits: Arc<dyn crate::store::warm_pools_v2::mutation_permits::MutationPermitStore> =
         mongo_v2.clone();
-    let v2_store: Arc<dyn WarmPoolV2Store> = mongo_v2;
+    let v2_store: Arc<dyn WarmPoolV2Store> = mongo_v2.clone();
     let l3_control: Arc<dyn NativePoolControlV2> = pools.clone();
     let planner: Arc<dyn PoolPlanner> = pools;
     let wp2_adapter = Layer3WarmPoolBridge::new(l3_control.clone()).into_port();
@@ -239,17 +241,22 @@ pub(super) fn attach(
     );
     sandbox_lifecycle.install_warm_pool_v2(provision_deps);
 
+    let plans = PreparedPlans::new(config, &home_policy)?;
     if !stores
         .sandbox_model
         .install_prepared_ready_health(PreparedReservationRunner::new(
-            preparation,
+            preparation.clone(),
             &config.deployment_id,
         ))
     {
         return Err("prepared Ready health already configured".into());
     }
     let buffer_port = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
-        &stores.sandbox_model,
+        stores.sandbox_model.clone(),
+        mongo_v2.clone(),
+        plans,
+        preparation,
+        &config.deployment_id,
     ));
     // Committed prepared hits reach this lane's worker with their identity.
     if !stores
@@ -265,7 +272,6 @@ pub(super) fn attach(
         buffer_port,
         routing.clone(),
         wake.clone(),
-        home_policy,
         PreparedBufferTargets {
             agent: usize::from(config.runtime.native_prepared_target),
             machine: usize::from(config.runtime.native_machine_prepared_target),

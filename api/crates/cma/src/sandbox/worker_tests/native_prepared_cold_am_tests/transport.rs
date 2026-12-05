@@ -308,6 +308,7 @@ pub(super) struct ObservingAdapter {
     pub status_results: Mutex<Vec<layer3_adapter::Result<PreparedAgentStatus>>>,
     pub reconnect_calls: AtomicUsize,
     before_return_ok: Mutex<Option<Arc<Barrier>>>,
+    status_refusal: std::sync::atomic::AtomicBool,
 }
 
 impl ObservingAdapter {
@@ -317,7 +318,12 @@ impl ObservingAdapter {
             status_results: Mutex::new(Vec::new()),
             reconnect_calls: AtomicUsize::new(0),
             before_return_ok: Mutex::new(None),
+            status_refusal: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    pub(super) fn refuse_next_prepared_health(&self) {
+        self.status_refusal.store(true, Ordering::SeqCst);
     }
 
     pub(super) fn arm_hold_before_commit(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
@@ -394,7 +400,13 @@ impl SandboxAdapter for ObservingAdapter {
         handle: &RuntimeHandle,
         req: &PreparedAgentStatusRequest,
     ) -> layer3_adapter::Result<PreparedAgentStatus> {
-        let outcome = self.inner.prepared_agent_status(handle, req).await;
+        let outcome = if self.status_refusal.swap(false, Ordering::SeqCst) {
+            Err(layer3_adapter::AdapterError::Rejected(
+                "fixture health refusal".into(),
+            ))
+        } else {
+            self.inner.prepared_agent_status(handle, req).await
+        };
         self.status_results.lock().unwrap().push(outcome.clone());
         if outcome.is_ok() {
             let hold = self.before_return_ok.lock().unwrap().take();

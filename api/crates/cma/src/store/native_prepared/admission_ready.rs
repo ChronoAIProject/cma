@@ -1,7 +1,7 @@
 //! Select a Ready reservation and retain its last issued receiver fence.
-use super::{
-    domain, read, AdmissionError, ClaimOutcome, MongoSandboxStore, NativePreparedPlan, Record,
-};
+use super::ReadyProofRequest;
+use super::{admission::domain, read, ClaimOutcome, MongoSandboxStore, NativePreparedPlan, Record};
+use crate::store::sandbox_admission::AdmissionError;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::SandboxStoreError;
 use mongodb::bson::{doc, Bson, Document};
@@ -26,8 +26,8 @@ pub(super) async fn ready_candidate(
 ) -> Result<Candidate, AdmissionError> {
     let now = layer2_core::seconds_from_rfc3339(observed_at)
         .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
-    // Each class has a cap of two. Check both before declaring a busy miss:
-    // one health probe must not hide another exact, available reservation.
+    // Each class has a cap of two. Check both for fresh Ready proof or a
+    // reservation available for refresh before waiting on a held lease.
     let channel = if desired.machine() {
         Bson::Boolean(true)
     } else {
@@ -80,7 +80,8 @@ pub(super) async fn ready_candidate(
             continue;
         };
         if proof_expired {
-            stale.get_or_insert_with(|| super::ReadyProofRequest {
+            reason = "miss_stale_ready_proof";
+            stale.get_or_insert_with(|| ReadyProofRequest {
                 id: record.payload.id.clone(),
                 revision: record.payload.revision,
             });
@@ -93,7 +94,9 @@ pub(super) async fn ready_candidate(
             warm_receiver_fence,
         })));
     }
-    Ok(Candidate::Unavailable(if busy {
+    Ok(Candidate::Unavailable(if let Some(expected) = stale {
+        ClaimOutcome::NeedsHealth(expected)
+    } else if busy {
         ClaimOutcome::Busy
     } else if let Some(expected) = stale {
         ClaimOutcome::NeedsHealth(expected)

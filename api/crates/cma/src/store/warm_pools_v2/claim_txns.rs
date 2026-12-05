@@ -380,6 +380,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
+    #[cfg(test)]
     pub(super) async fn tx_commit_prepared_adoption_impl(
         &self,
         claim_key: &str,
@@ -398,7 +399,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
-    async fn detach_lease_and_clear_guard_in_session(
+    pub(super) async fn detach_lease_and_clear_guard_in_session(
         &self,
         tx: &mut ClientSession,
         claim_key: &str,

@@ -132,6 +132,7 @@ impl MongoSandboxStore {
             #[cfg(test)]
             warm_home_policy: None,
             prepared_consumptions: std::sync::Arc::default(),
+            prepared_health: std::sync::Arc::default(),
             sandbox_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             access_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             agent_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
