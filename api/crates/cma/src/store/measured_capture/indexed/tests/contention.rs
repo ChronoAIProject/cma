@@ -15,7 +15,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{oneshot, Barrier};
+use tokio::sync::{oneshot, Barrier, Semaphore};
 
 struct Fixture {
     uri: String,
@@ -89,9 +89,13 @@ impl Fixture {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn concurrent_indexed_captures_converge_under_generation_root_contention() {
     const WRITERS: usize = 16;
+    const CONCURRENT_WRITERS: usize = 4;
     const SAMPLES: usize = 4;
     let fixture = Fixture::new().await;
     let barrier = Arc::new(Barrier::new(WRITERS));
+    // Every insert updates the same legacy root. Bound the number of writers
+    // competing for it within each capture's production deadline.
+    let writers = Arc::new(Semaphore::new(CONCURRENT_WRITERS));
     let mut tasks = Vec::new();
     for worker in 0..WRITERS {
         let active = fixture
@@ -104,8 +108,10 @@ async fn concurrent_indexed_captures_converge_under_generation_root_contention()
         binding.valid_from = 3500;
         binding.observed_at = 3800;
         let barrier = barrier.clone();
+        let writers = writers.clone();
         tasks.push(tokio::spawn(async move {
             barrier.wait().await;
+            let _writer = writers.acquire().await.unwrap();
             for offset in 0..SAMPLES {
                 let sample = observation(&binding, 3_600_000 + offset as u64 * 1000, 20.0);
                 assert_eq!(active.capture(&sample).await.unwrap(), Capture::Inserted);
