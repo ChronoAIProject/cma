@@ -193,6 +193,35 @@ async fn the_list_projects_every_lifecycle_onto_the_released_admin_vocabulary() 
             "unavailable",
             None,
         ),
+        // §6.1: a zero target reads `disabled` before the provider drains.
+        (
+            7,
+            WarmPoolStatus::Active,
+            0,
+            Some((2, 2)),
+            None,
+            "disabled",
+            None,
+        ),
+        (
+            8,
+            WarmPoolStatus::Preparing,
+            0,
+            None,
+            None,
+            "disabled",
+            None,
+        ),
+        // A recorded failure is never masked by a Disable.
+        (
+            9,
+            WarmPoolStatus::Active,
+            0,
+            Some((2, 1)),
+            Some("quota"),
+            "unavailable",
+            None,
+        ),
     ] {
         let mut record = target(
             WarmPoolLane::Agent,
@@ -219,4 +248,44 @@ async fn the_list_projects_every_lifecycle_onto_the_released_admin_vocabulary() 
         assert_eq!(item.retirement_status.as_deref(), retirement, "{pool_id}");
     }
     assert_eq!(harness.control.state().reconciles, 0);
+}
+
+#[tokio::test]
+async fn a_disable_is_reported_disabled_in_its_accepted_response_before_the_provider_converges() {
+    let harness = Harness::new();
+    harness.store.seed_lane_releases(NOW).await.unwrap();
+    let record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::OperatorCustom,
+        WarmPoolStatus::Active,
+        1,
+        2,
+    );
+    let pool_id = record.target.pool_id.clone();
+    harness.control.provide(&pool_id, 2, 2);
+    harness.store.insert(record);
+    let admin = harness.admin();
+    let disable = ResizeWarmPoolBody {
+        expected_revision: harness.store.target(&pool_id).revision,
+        target_replicas: 0,
+    };
+
+    let accepted = admin
+        .resize_outcome(&operator(), Some("disable-1"), &pool_id, disable)
+        .await
+        .unwrap();
+    assert_eq!(accepted.status, AdminWriteStatus::Accepted202);
+    assert_eq!(accepted.pool.status, "disabled");
+    assert_eq!(accepted.pool.target_replicas, 0);
+    assert_eq!(accepted.pool.provider_target_replicas, Some(2));
+    assert_eq!(accepted.pool.retirement_status, None);
+
+    let list = admin.list(&operator()).await.unwrap();
+    let item = list.items.iter().find(|item| item.id == pool_id).unwrap();
+    assert_eq!(item.status, "disabled");
+    assert_eq!(item.retirement_status, None);
+    // The projection needs no provider call; the provider converges afterwards.
+    let control = harness.control.state();
+    assert_eq!(control.reconciles, 0);
+    assert_eq!(control.pools[&pool_id].desired, 2);
 }

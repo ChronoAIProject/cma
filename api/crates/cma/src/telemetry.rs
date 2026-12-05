@@ -103,7 +103,7 @@ fn configure_histograms(builder: PrometheusBuilder) -> Result<PrometheusBuilder,
             )
             .map_err(|error| error.to_string())?;
     }
-    Ok(builder)
+    crate::warm_pools_v2::metrics::configure_txn_buckets(builder)
 }
 
 pub(crate) fn timestamp() -> f64 {

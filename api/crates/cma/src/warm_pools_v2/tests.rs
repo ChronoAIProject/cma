@@ -1,9 +1,11 @@
 //! Warm Pool v2 controller contracts for the WP-3 rows of Tables 8.1–8.3.
 mod admin_tests;
 mod bridge_integration_tests;
+mod failpoint_tests;
 mod fake_admin;
 mod fake_store;
 mod fakes;
+mod metrics_tests;
 mod reconciler_tests;
 mod release_controller_tests;
 mod scheduler_tests;

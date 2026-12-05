@@ -273,19 +273,27 @@ impl WarmPoolTarget {
         }
     }
 
-    /// True when an active on-demand cold pool has no active claims and exceeded its idle TTL.
-    pub const fn is_cold_idle_expired(&self, now_ms: i64) -> bool {
+    /// When an active, unclaimed on-demand cold pool's idle TTL ends; `None` otherwise.
+    pub const fn cold_idle_deadline_ms(&self) -> Option<i64> {
         if !matches!(self.mode, WarmPoolMode::OnDemandCold)
             || !matches!(self.status, WarmPoolStatus::Active)
             || self.active_claims != 0
         {
-            return false;
+            return None;
         }
         let ttl = match self.idle_ttl_ms {
             Some(value) if value >= 0 => value,
             _ => DEFAULT_COLD_IDLE_TTL_MS,
         };
-        now_ms.saturating_sub(self.last_detached_at_ms) >= ttl
+        Some(self.last_detached_at_ms.saturating_add(ttl))
+    }
+
+    /// True when an active on-demand cold pool has no active claims and exceeded its idle TTL.
+    pub const fn is_cold_idle_expired(&self, now_ms: i64) -> bool {
+        match self.cold_idle_deadline_ms() {
+            Some(deadline) => now_ms >= deadline,
+            None => false,
+        }
     }
 }
 

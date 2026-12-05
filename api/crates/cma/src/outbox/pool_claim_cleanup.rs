@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use layer2_core::warm_pool::WarmPoolPoint;
 use layer3_adapter::AdapterError;
 
 use crate::{
@@ -112,6 +113,13 @@ impl PoolClaimCleanupEffects {
                 return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);
             }
         };
+        // FP4: a qualification build may hold the proven-absent claim before settling it.
+        crate::warm_pools_v2::failpoints::reach(
+            WarmPoolPoint::CleanupBeforeSettle,
+            &[payload.claim_key.as_str(), payload.sandbox_id.as_str()],
+            None,
+        )
+        .await;
         if !current() {
             return PoolClaimCleanupOutcome::CustodyLost;
         }

@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 
 use layer2_core::{
     operation_keys::ingress_payload_digest,
-    warm_pool::{WarmPoolLane, WarmPoolMode},
+    warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolPoint},
     SubjectId,
 };
 use layer3_adapter::{
@@ -24,7 +24,7 @@ use crate::{
         },
         EnsureColdTargetInput, Op1BClaimGuardInput, WarmPoolV2Store, WarmPoolV2StoreError,
     },
-    warm_pools_v2::cold::ColdPools,
+    warm_pools_v2::{cold::ColdPools, failpoints, metrics::timed_txn},
 };
 
 const DEFAULT_COLD_WAIT_BUDGET: Duration = Duration::from_secs(15);
@@ -152,11 +152,8 @@ pub(crate) async fn select_and_adopt_v2(
             allow_cold_fallback_activation: deps.allow_cold_fallback_activation,
             now_ms: now_ms(),
         };
-        let receipt = match deps
-            .store
-            .tx_select_pool_and_guard_claim(&guard_input)
-            .await
-        {
+        let select = deps.store.tx_select_pool_and_guard_claim(&guard_input);
+        let receipt = match timed_txn("select_guard", select).await {
             Ok(receipt) => receipt,
             Err(WarmPoolV2StoreError::NotWritable { .. }) if attempt + 1 < max_attempts => {
                 record_select_outcome("reroute_draining");
@@ -190,6 +187,13 @@ pub(crate) async fn select_and_adopt_v2(
             deps.wake.lane_committed(req.lane);
             deps.wake.warm_pool_committed(&receipt.pool_id);
         }
+        let selectors = [receipt.claim_key.as_str(), req.ctx.sandbox_id.as_str()];
+        failpoints::reach(
+            WarmPoolPoint::ClaimAfterTxn1,
+            &selectors,
+            Some(receipt.op_fence),
+        )
+        .await;
 
         let claim_req = V2ClaimRequest {
             claim_name: receipt.claim_name.clone(),
@@ -220,17 +224,20 @@ pub(crate) async fn select_and_adopt_v2(
             }
         };
 
-        match deps
-            .store
-            .tx_commit_adoption_and_detach(
-                &receipt.claim_key,
-                &receipt.debt_key,
-                &req.ctx,
-                &authority,
-                now_ms(),
-            )
-            .await
-        {
+        failpoints::reach(
+            WarmPoolPoint::AdoptBeforeTxn2,
+            &selectors,
+            Some(receipt.op_fence),
+        )
+        .await;
+        let commit = deps.store.tx_commit_adoption_and_detach(
+            &receipt.claim_key,
+            &receipt.debt_key,
+            &req.ctx,
+            &authority,
+            now_ms(),
+        );
+        match timed_txn("commit_adopt", commit).await {
             Ok(decremented_pool_id) => {
                 if let Some(pool_id) = decremented_pool_id {
                     deps.wake.warm_pool_committed(&pool_id);
@@ -350,7 +357,12 @@ async fn ensure_cold_target(
             owner_member: deps.owner_member.clone(),
             now_ms: now_ms(),
         };
-        match deps.store.tx_ensure_on_demand_cold_target(&input).await {
+        match timed_txn(
+            "ensure_cold",
+            deps.store.tx_ensure_on_demand_cold_target(&input),
+        )
+        .await
+        {
             Ok(doc) => return Ok(doc.target.pool_id),
             Err(WarmPoolV2StoreError::NotWritable { .. }) => continue,
             Err(WarmPoolV2StoreError::Invalid(reason)) => {
@@ -397,11 +409,12 @@ async fn activate_abort_cleanup(
     sandbox_id: &str,
     last_known_sandbox_name: Option<&str>,
 ) {
-    match deps
-        .store
-        .tx_activate_pool_claim_cleanup_on_abort(debt_key, last_known_sandbox_name, now_ms())
-        .await
-    {
+    let activate = deps.store.tx_activate_pool_claim_cleanup_on_abort(
+        debt_key,
+        last_known_sandbox_name,
+        now_ms(),
+    );
+    match timed_txn("activate_cleanup", activate).await {
         Ok(_) => deps.wake.outbox_committed(sandbox_id),
         Err(error) => tracing::warn!(
             debt_key,

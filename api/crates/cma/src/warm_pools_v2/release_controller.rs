@@ -8,10 +8,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use layer2_core::warm_pool::{
-    LaneCandidateRelease, LaneRelease, WarmPoolLane, WarmPoolStatus, DEFAULT_SUPERSEDED_COOLDOWN_MS,
+    LaneCandidateRelease, LaneRelease, WarmPoolLane, WarmPoolPoint, WarmPoolStatus,
+    DEFAULT_SUPERSEDED_COOLDOWN_MS,
 };
 use tokio::sync::{watch, Notify};
 
+use super::failpoints;
 use super::metrics;
 use super::ports::{
     now_ms, CandidateStage, LanePromotion, PoolControl, PoolStore, PoolWake, ShardOwnership,
@@ -204,6 +206,14 @@ impl LaneReleaseController {
             });
         }
         let fence = lane.op_lease.as_ref().map_or(0, |lease| lease.op_fence);
+        // FP6: a qualification build may hold a ready candidate before its promotion.
+        let selector = failpoints::lane_selector(lane.lane);
+        failpoints::reach(
+            WarmPoolPoint::LaneBeforePromote,
+            &[selector.as_str()],
+            Some(fence),
+        )
+        .await;
         let promotion = self
             .store
             .promote_lane_candidate(

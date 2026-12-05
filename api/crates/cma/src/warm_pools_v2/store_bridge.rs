@@ -12,6 +12,7 @@ use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolSpec};
 use layer3_adapter::{HomeVolumePolicy, SandboxCapacity};
 
 use super::admin_service::{CONFIGURE_ROUTE, RECONCILE_ROUTE, RESIZE_ROUTE};
+use super::metrics::timed_txn;
 use super::ports::{
     AdminAdmission, AdminPoolWrite, CandidateStage, ColdTargetRequest, LanePromotion, PoolPlanner,
     PoolStore, PoolTargetRecord, PoolTransition, WarmPoolV2Error,
@@ -118,7 +119,12 @@ impl PoolStore for WarmPoolV2StoreBridge {
             owner_member: stage.owner_member.to_owned(),
             now_ms: stage.now_ms,
         };
-        match self.store.tx_stage_lane_candidate(&input).await {
+        match timed_txn(
+            "stage_candidate",
+            self.store.tx_stage_lane_candidate(&input),
+        )
+        .await
+        {
             Ok(outcome) => {
                 tracing::debug!(
                     lane = %outcome.lane.release.lane,
@@ -173,7 +179,7 @@ impl PoolStore for WarmPoolV2StoreBridge {
             cooldown_ms,
             now_ms,
         };
-        match self.store.tx_promote_lane_candidate(&input).await {
+        match timed_txn("promote", self.store.tx_promote_lane_candidate(&input)).await {
             Ok(outcome) => {
                 let superseded_pool_id = outcome
                     .superseded_pool_id
@@ -204,8 +210,13 @@ impl PoolStore for WarmPoolV2StoreBridge {
         candidate_pool_id: &str,
         now_ms: i64,
     ) -> Result<bool, WarmPoolV2Error> {
-        self.store
-            .tx_abort_lane_candidate(lane, expected_release_seq, candidate_pool_id, now_ms)
+        let abort = self.store.tx_abort_lane_candidate(
+            lane,
+            expected_release_seq,
+            candidate_pool_id,
+            now_ms,
+        );
+        timed_txn("abort_candidate", abort)
             .await
             .map_err(map_store_err)
     }
@@ -217,8 +228,10 @@ impl PoolStore for WarmPoolV2StoreBridge {
         target_replicas: u32,
         now_ms: i64,
     ) -> Result<bool, WarmPoolV2Error> {
-        self.store
-            .tx_retarget_lane_default(lane, pool_id, target_replicas, now_ms)
+        let retarget = self
+            .store
+            .tx_retarget_lane_default(lane, pool_id, target_replicas, now_ms);
+        timed_txn("retarget_default", retarget)
             .await
             .map_err(map_store_err)
     }
@@ -272,9 +285,8 @@ impl PoolStore for WarmPoolV2StoreBridge {
             owner_member: request.owner_member.to_owned(),
             now_ms: request.now_ms,
         };
-        let doc = self
-            .store
-            .tx_ensure_on_demand_cold_target(&input)
+        let ensure = self.store.tx_ensure_on_demand_cold_target(&input);
+        let doc = timed_txn("ensure_cold", ensure)
             .await
             .map_err(map_store_err)?;
         self.project_target(doc)
@@ -302,9 +314,14 @@ impl PoolStore for WarmPoolV2StoreBridge {
             .op_lease
             .as_ref()
             .map_or_else(|| self.next_op_id("pool-op"), |lease| lease.op_id.clone());
-        match self
-            .store
-            .tx_reacquire_or_takeover_pool_op(pool_id, &op_id, op_kind, owner_member, now_ms)
+        let take = self.store.tx_reacquire_or_takeover_pool_op(
+            pool_id,
+            &op_id,
+            op_kind,
+            owner_member,
+            now_ms,
+        );
+        match timed_txn("take_pool_op", take)
             .await
             .map_err(map_store_err)?
         {
@@ -331,7 +348,12 @@ impl PoolStore for WarmPoolV2StoreBridge {
             retire_eligible_after_ms: edge.retire_eligible_after_ms,
             now_ms: edge.now_ms,
         };
-        match self.store.tx_transition_pool_status(&input).await {
+        match timed_txn(
+            "transition_pool",
+            self.store.tx_transition_pool_status(&input),
+        )
+        .await
+        {
             Ok(TransitionOutcome::Applied) => Ok(true),
             Ok(TransitionOutcome::StaleFence | TransitionOutcome::Superseded) => Ok(false),
             Err(
@@ -377,14 +399,13 @@ impl PoolStore for WarmPoolV2StoreBridge {
             settle_admin_op: None,
             now_ms,
         };
-        let outcome = self
-            .store
-            .tx_record_reconcile_observation(
-                pool_id,
-                lease.op_fence,
-                current.target.status,
-                &observation,
-            )
+        let record = self.store.tx_record_reconcile_observation(
+            pool_id,
+            lease.op_fence,
+            current.target.status,
+            &observation,
+        );
+        let outcome = timed_txn("record_reconcile", record)
             .await
             .map_err(map_store_err)?;
         Ok(outcome == TransitionOutcome::Applied)
@@ -424,9 +445,8 @@ impl PoolStore for WarmPoolV2StoreBridge {
             mode_override: Some(write.mode),
             now_ms: write.now_ms,
         };
-        match self
-            .store
-            .tx_admin_admit_pool_op(&req)
+        let admit = self.store.tx_admin_admit_pool_op(&req);
+        match timed_txn("admin_admit", admit)
             .await
             .map_err(map_store_err)?
         {

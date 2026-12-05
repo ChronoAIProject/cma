@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use layer1_public::rest::admin::warm_pools::WarmPoolAdministration;
 use layer2_core::warm_pool::{
-    pool_shard_id, PoolOpKind, WarmPoolLane, WarmPoolMode, WarmPoolStatus, SHARD_BUCKET_COUNT,
+    pool_shard_id, PoolOpKind, WarmPoolLane, WarmPoolMode, WarmPoolStatus,
+    DEFAULT_COLD_IDLE_TTL_MS, SHARD_BUCKET_COUNT,
 };
 use tokio::time::Instant;
 
@@ -168,4 +169,35 @@ async fn the_earliest_cooldown_wakes_the_scheduler_before_its_safety_sweep() {
         now + SAFETY_SWEEP
     );
     assert_eq!(next_deadline(NOW, Some(NOW - 1), now), now);
+}
+
+#[tokio::test]
+async fn an_idle_cold_pool_sets_the_next_due_time_to_its_ttl() {
+    let harness = Harness::new();
+    let mut record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::OnDemandCold,
+        WarmPoolStatus::Active,
+        9,
+        0,
+    );
+    record.target.last_detached_at_ms = NOW;
+    record.target.idle_ttl_ms = Some(DEFAULT_COLD_IDLE_TTL_MS);
+    harness.control.provide(&record.target.pool_id, 0, 0);
+    harness.store.insert(record);
+
+    let report = harness
+        .scheduler(harness.shards.clone())
+        .pass(NOW)
+        .await
+        .unwrap();
+    let ttl_end = NOW + DEFAULT_COLD_IDLE_TTL_MS;
+    assert_eq!(report.next_due_ms, Some(ttl_end));
+    // Ten seconds before the TTL ends the scheduler sleeps ten seconds, not a safety sweep.
+    let now = Instant::now();
+    assert_eq!(
+        next_deadline(ttl_end - 10_000, report.next_due_ms, now),
+        now + Duration::from_secs(10)
+    );
+    assert_eq!(harness.control.state().reconciles, 0);
 }

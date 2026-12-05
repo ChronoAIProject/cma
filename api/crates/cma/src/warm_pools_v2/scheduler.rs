@@ -2,8 +2,9 @@
 //!
 //! Each member reconciles only the targets whose `pool_shard_id` bucket it owns
 //! under the shared placement. Passes run on post-commit wakeups and provider
-//! cache changes; a bounded safety sweep and the earliest drain cooldown are
-//! the only timers, so a quiet deployment issues two indexed reads per sweep.
+//! cache changes; a bounded safety sweep and the earliest drain cooldown or
+//! cold idle TTL are the only timers, so a quiet deployment issues two indexed
+//! reads per sweep.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -101,7 +102,7 @@ impl ReconcileScheduler {
                 Ok(report) => {
                     for (pool_id, step) in &report.steps {
                         match step {
-                            Ok(PoolStep::Steady) => {}
+                            Ok(PoolStep::Steady | PoolStep::IdleUntil(_)) => {}
                             Ok(step) => {
                                 tracing::debug!(%pool_id, ?step, "warm pool target reconcile step");
                             }
@@ -117,7 +118,8 @@ impl ReconcileScheduler {
                     None
                 }
             };
-            let deadline = next_deadline(started_ms, next_due_ms, Instant::now());
+            // Read both clocks together so a long pass does not delay every revisit.
+            let deadline = next_deadline(now_ms(), next_due_ms, Instant::now());
             tokio::select! {
                 changed = stop.changed() => if changed.is_err() { break },
                 () = pool_wake.notified() => {}

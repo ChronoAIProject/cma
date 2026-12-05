@@ -6,9 +6,11 @@
 use std::sync::Arc;
 
 use layer2_core::warm_pool::{
-    validate_status_transition, LaneRelease, PoolOpKind, WarmPoolMode, WarmPoolStatus,
+    validate_status_transition, LaneRelease, PoolOpKind, WarmPoolMode, WarmPoolPoint,
+    WarmPoolStatus,
 };
 
+use super::failpoints;
 use super::metrics;
 use super::ports::{
     PoolControl, PoolControlError, PoolObservation, PoolReconcile, PoolRemoval, PoolStore,
@@ -34,6 +36,8 @@ pub(crate) enum PoolStep {
     Retired,
     /// Draining waits for its cooldown to end at this time.
     WaitingUntil(i64),
+    /// An idle on-demand cold pool asks to be revisited when its idle TTL ends.
+    IdleUntil(i64),
     /// Draining waits for in-flight claims or a lane reference to clear.
     WaitingForClaims,
     /// Physical removal is still in progress at the provider.
@@ -55,6 +59,7 @@ impl PoolStep {
             Self::Removing => "removing",
             Self::Retired => "retired",
             Self::WaitingUntil(_) => "waiting_cooldown",
+            Self::IdleUntil(_) => "idle_ttl",
             Self::WaitingForClaims => "waiting_claims",
             Self::WaitingForProvider => "waiting_provider",
             Self::Lost => "lost",
@@ -64,7 +69,7 @@ impl PoolStep {
     /// The time this target next needs attention without any other wakeup.
     pub(crate) fn retry_at_ms(&self) -> Option<i64> {
         match self {
-            Self::WaitingUntil(at) => Some(*at),
+            Self::WaitingUntil(at) | Self::IdleUntil(at) => Some(*at),
             _ => None,
         }
     }
@@ -189,12 +194,19 @@ impl PoolTargetReconciler {
                 .await;
         }
         if needs_converge(record, observation, target.target_replicas) {
+            if scale_to_zero_waits_for_claims(record, observation, target.target_replicas) {
+                return Ok(PoolStep::WaitingForClaims);
+            }
             let converged = self
                 .converge(record, false, PoolOpKind::ResizePool, member, now_ms)
                 .await?;
             return Ok(converged.into());
         }
-        Ok(PoolStep::Steady)
+        // PoolOp 3: revisit exactly when the idle TTL ends, not at the next safety sweep.
+        // An expired pool returned above, so the deadline is always in the future here.
+        Ok(target
+            .cold_idle_deadline_ms()
+            .map_or(PoolStep::Steady, PoolStep::IdleUntil))
     }
 
     async fn drain(
@@ -208,6 +220,9 @@ impl PoolTargetReconciler {
         let target = &record.target;
         // Stop spare creation first. A pool whose resources never existed is not created.
         if observation.is_some_and(|observed| observed.desired_replicas > 0) {
+            if scale_to_zero_waits_for_claims(record, observation, 0) {
+                return Ok(PoolStep::WaitingForClaims);
+            }
             let converged = self
                 .converge(record, true, PoolOpKind::DrainPool, member, now_ms)
                 .await?;
@@ -338,6 +353,18 @@ impl PoolTargetReconciler {
             op_fence: lease.op_fence,
             release_seq: held.target.release_seq,
         };
+        // FP5: a qualification build may hold the leased write here.
+        let candidate = failpoints::candidate_selector(&held);
+        let selectors: Vec<&str> = [Some(pool_id.as_str()), candidate.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        failpoints::reach(
+            WarmPoolPoint::ReconcileBeforeProviderWrite,
+            &selectors,
+            Some(lease.op_fence),
+        )
+        .await;
         let (binding, failure) = match self.control.reconcile(&request).await {
             Ok(binding) => (Some(binding), None),
             Err(PoolControlError::Superseded) => return Ok(Converge::Superseded),
@@ -387,6 +414,19 @@ impl PoolTargetReconciler {
         self.wake.pool_committed(&target.pool_id);
         Ok(step)
     }
+}
+
+/// §6.1: `replicas = 0` reaches the provider only after every in-flight claim settled,
+/// so a member committed by Txn-1 but not yet adopted is never scaled away. Creating a
+/// pool that has no provider replicas yet is never held back.
+pub(crate) fn scale_to_zero_waits_for_claims(
+    record: &PoolTargetRecord,
+    observation: Option<PoolObservation>,
+    replicas: u32,
+) -> bool {
+    replicas == 0
+        && record.target.active_claims != 0
+        && observation.is_some_and(|observed| observed.desired_replicas > 0)
 }
 
 /// True when the provider may differ from the durable target or an operation is pending.

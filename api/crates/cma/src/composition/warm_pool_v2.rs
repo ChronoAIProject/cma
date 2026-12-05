@@ -101,8 +101,18 @@ impl WarmPoolV2Composition {
     }
 }
 
+/// G11: an opted-in Warm Pool v2 composes on every replica or the process refuses
+/// to start; it never silently serves the legacy pools behind an enabled flag.
+fn refuse_if_enabled(enabled: bool, missing: &str) -> Result<(), String> {
+    if enabled {
+        return Err(format!("{ENABLE_ENV}=true requires {missing}"));
+    }
+    Ok(())
+}
+
 /// Assemble and attach Warm Pool v2 to admin routes and Op 1B sandbox lifecycle
-/// when explicitly opted in and an `agent-sandbox` pool client is available.
+/// when explicitly opted in. With the flag on, a missing `agent-sandbox` pool
+/// client or home policy fails startup instead of disabling v2.
 pub(super) fn attach(
     config: &Config,
     stores: &MongoStores,
@@ -112,6 +122,7 @@ pub(super) fn attach(
     admin: AdminState,
 ) -> Result<(AdminState, Option<WarmPoolV2Composition>), String> {
     let Some((pools, reflector)) = pools_bundle else {
+        refuse_if_enabled(enabled(), "the agent-sandbox provider")?;
         return Ok((admin, None));
     };
     let Some(home_policy) = config
@@ -120,6 +131,7 @@ pub(super) fn attach(
         .clone()
         .or_else(|| config.runtime.home_policy.clone())
     else {
+        refuse_if_enabled(enabled(), "an agent-sandbox home policy")?;
         return Ok((admin, None));
     };
 
@@ -240,4 +252,18 @@ pub(super) fn attach(
             cleanup_effects,
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{refuse_if_enabled, ENABLE_ENV};
+
+    #[test]
+    fn an_enabled_v2_without_its_provider_or_home_policy_refuses_to_start() {
+        for missing in ["the agent-sandbox provider", "an agent-sandbox home policy"] {
+            assert_eq!(refuse_if_enabled(false, missing), Ok(()));
+            let refused = refuse_if_enabled(true, missing).unwrap_err();
+            assert_eq!(refused, format!("{ENABLE_ENV}=true requires {missing}"));
+        }
+    }
 }

@@ -13,6 +13,35 @@ use super::super::reconciler::{PoolStep, PoolTargetReconciler};
 use super::fakes::{image, spec, target, FakePlanner, Harness, Wake, MEMBER};
 use super::{lane_buckets, NOW};
 
+fn set_claims(harness: &Harness, pool_id: &str, active_claims: u64) {
+    harness
+        .store
+        .state()
+        .targets
+        .get_mut(pool_id)
+        .unwrap()
+        .target
+        .active_claims = active_claims;
+}
+
+/// An active on-demand cold pool whose last claim detached at `detached_at_ms`.
+fn idle_cold_pool(harness: &Harness, detached_at_ms: i64, active_claims: u64) -> String {
+    let mut record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::OnDemandCold,
+        WarmPoolStatus::Active,
+        9,
+        0,
+    );
+    record.target.last_detached_at_ms = detached_at_ms;
+    record.target.idle_ttl_ms = Some(DEFAULT_COLD_IDLE_TTL_MS);
+    record.target.active_claims = active_claims;
+    let pool_id = record.target.pool_id.clone();
+    harness.control.provide(&pool_id, 0, 0);
+    harness.store.insert(record);
+    pool_id
+}
+
 async fn step(
     harness: &Harness,
     reconciler: &PoolTargetReconciler,
@@ -72,10 +101,9 @@ async fn an_on_demand_cold_pool_serves_then_drains_after_its_idle_ttl_and_retire
         .target
         .last_detached_at_ms = detached;
     let idle = detached + DEFAULT_COLD_IDLE_TTL_MS;
-    assert_eq!(
-        step(&harness, &reconciler, &pool_id, idle - 1_000).await,
-        PoolStep::Steady
-    );
+    let idle_step = step(&harness, &reconciler, &pool_id, idle - 1_000).await;
+    assert_eq!(idle_step, PoolStep::IdleUntil(idle));
+    assert_eq!(idle_step.retry_at_ms(), Some(idle));
     assert_eq!(
         step(&harness, &reconciler, &pool_id, idle + 1_000).await,
         PoolStep::Draining
@@ -300,4 +328,194 @@ async fn a_provider_failure_is_recorded_and_retried_under_the_same_lease() {
     assert!(settled.last_reconciliation_failure.is_none());
     assert!(settled.target.op_lease.is_none());
     assert_eq!(harness.control.state().pools[&pool_id].op_fence, fence);
+}
+
+#[tokio::test]
+async fn an_idle_cold_pool_asks_to_be_revisited_exactly_when_its_ttl_ends() {
+    let ttl_end = NOW + DEFAULT_COLD_IDLE_TTL_MS;
+    let harness = Harness::new();
+    let pool_id = idle_cold_pool(&harness, NOW, 0);
+    let reconciler = harness.reconciler();
+    for now_ms in [NOW + 1, ttl_end - 1] {
+        let idle = step(&harness, &reconciler, &pool_id, now_ms).await;
+        assert_eq!(idle, PoolStep::IdleUntil(ttl_end));
+        assert_eq!(idle.retry_at_ms(), Some(ttl_end));
+    }
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, ttl_end).await,
+        PoolStep::Draining
+    );
+    assert_eq!(
+        harness
+            .store
+            .target(&pool_id)
+            .target
+            .retire_eligible_after_ms,
+        Some(ttl_end)
+    );
+
+    // An in-flight claim holds the pool without a timer; its settle wakes the pool.
+    let claimed = Harness::new();
+    let claimed_pool = idle_cold_pool(&claimed, NOW, 1);
+    let held = step(
+        &claimed,
+        &claimed.reconciler(),
+        &claimed_pool,
+        NOW + 400_000,
+    )
+    .await;
+    assert_eq!(held, PoolStep::Steady);
+    assert_eq!(held.retry_at_ms(), None);
+
+    // A later detach only moves the deadline later.
+    let later = Harness::new();
+    let later_pool = idle_cold_pool(&later, NOW + 60_000, 0);
+    assert_eq!(
+        step(&later, &later.reconciler(), &later_pool, NOW + 1).await,
+        PoolStep::IdleUntil(ttl_end + 60_000)
+    );
+
+    // The timer costs no provider write.
+    for fixture in [&harness, &claimed, &later] {
+        assert_eq!(fixture.control.state().reconciles, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_disabled_pool_keeps_its_members_until_in_flight_claims_settle() {
+    let harness = Harness::new();
+    let mut record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::OperatorCustom,
+        WarmPoolStatus::Active,
+        1,
+        0,
+    );
+    record.target.active_claims = 2;
+    let pool_id = record.target.pool_id.clone();
+    harness.control.provide(&pool_id, 2, 2);
+    harness.store.insert(record);
+    let reconciler = harness.reconciler();
+    let writes = harness.store.state().writes;
+
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW).await,
+        PoolStep::WaitingForClaims
+    );
+    assert_eq!(harness.control.state().pools[&pool_id].desired, 2);
+    assert_eq!(harness.control.state().reconciles, 0);
+    assert_eq!(harness.store.state().writes, writes);
+
+    // An admitted Disable holds the operation lease; waiting neither takes nor moves it.
+    let admitted = harness
+        .store
+        .take_pool_op(&pool_id, PoolOpKind::ResizePool, "cma-admin", NOW)
+        .await
+        .unwrap()
+        .unwrap()
+        .target
+        .op_lease
+        .unwrap();
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW + 1_000).await,
+        PoolStep::WaitingForClaims
+    );
+    assert_eq!(
+        harness.store.target(&pool_id).target.op_lease,
+        Some(admitted.clone())
+    );
+    assert_eq!(harness.control.state().reconciles, 0);
+
+    // Claims settled: the expired lease is taken over and replicas = 0 is applied.
+    set_claims(&harness, &pool_id, 0);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW + 6_000).await,
+        PoolStep::Converged
+    );
+    let control = harness.control.state();
+    assert_eq!(control.pools[&pool_id].desired, 0);
+    assert_eq!(control.pools[&pool_id].op_fence, admitted.op_fence + 1);
+    assert_eq!(control.reconciles, 1);
+}
+
+#[tokio::test]
+async fn a_draining_pool_scales_to_zero_only_after_its_claims_settle() {
+    let harness = Harness::new();
+    let mut record = target(
+        WarmPoolLane::Machine,
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Draining,
+        1,
+        0,
+    );
+    record.target.retire_eligible_after_ms = Some(NOW);
+    record.target.active_claims = 1;
+    let pool_id = record.target.pool_id.clone();
+    harness.control.provide(&pool_id, 2, 2);
+    harness.store.insert(record);
+    let reconciler = harness.reconciler();
+
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW).await,
+        PoolStep::WaitingForClaims
+    );
+    assert_eq!(harness.control.state().pools[&pool_id].desired, 2);
+    assert_eq!(harness.control.state().reconciles, 0);
+
+    set_claims(&harness, &pool_id, 0);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW).await,
+        PoolStep::Converged
+    );
+    assert_eq!(harness.control.state().pools[&pool_id].desired, 0);
+    assert_eq!(
+        step(&harness, &reconciler, &pool_id, NOW + 1_000).await,
+        PoolStep::Removing
+    );
+}
+
+#[tokio::test]
+async fn creation_and_non_zero_resizes_are_never_held_by_in_flight_claims() {
+    // A cold pool is created while the claims that asked for it wait (8.1-3).
+    for status in [WarmPoolStatus::Preparing, WarmPoolStatus::Active] {
+        let harness = Harness::new();
+        let mut record = target(
+            WarmPoolLane::Agent,
+            WarmPoolMode::OnDemandCold,
+            status,
+            3,
+            0,
+        );
+        record.binding = None;
+        record.target.active_claims = 10;
+        let pool_id = record.target.pool_id.clone();
+        harness.store.insert(record);
+        assert_eq!(
+            step(&harness, &harness.reconciler(), &pool_id, NOW).await,
+            PoolStep::Converged,
+            "{status}"
+        );
+        let control = harness.control.state();
+        assert_eq!(control.pools[&pool_id].desired, 0, "{status}");
+        assert_eq!(control.reconciles, 1, "{status}");
+    }
+
+    // §6.1 names only replicas = 0; a resize down to 1 is applied at once.
+    let harness = Harness::new();
+    let mut record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::OperatorCustom,
+        WarmPoolStatus::Active,
+        4,
+        1,
+    );
+    record.target.active_claims = 2;
+    let pool_id = record.target.pool_id.clone();
+    harness.control.provide(&pool_id, 3, 3);
+    harness.store.insert(record);
+    assert_eq!(
+        step(&harness, &harness.reconciler(), &pool_id, NOW).await,
+        PoolStep::Converged
+    );
+    assert_eq!(harness.control.state().pools[&pool_id].desired, 1);
 }

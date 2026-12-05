@@ -336,6 +336,77 @@ fn warm_pool_target_validates_invariants_and_roundtrips_json() {
 }
 
 #[test]
+fn cold_idle_deadline_is_last_detach_plus_ttl_only_for_unclaimed_active_cold_pools() {
+    let pool_id = "pool-cold-alpha".to_owned();
+    let base = WarmPoolTarget {
+        pool_id: pool_id.clone(),
+        shard_id: pool_shard_id(&pool_id),
+        lane_machine: false,
+        mode: WarmPoolMode::OnDemandCold,
+        status: WarmPoolStatus::Active,
+        isolation_profile_sha256: VALID_PROFILE_SHA.to_owned(),
+        target_replicas: 0,
+        operator_replicas: None,
+        active_claims: 0,
+        release_seq: 1,
+        retire_eligible_after_ms: None,
+        last_detached_at_ms: 5_000,
+        idle_ttl_ms: None,
+        op_lease: None,
+    };
+    for mode in [
+        WarmPoolMode::LaneDefault,
+        WarmPoolMode::OperatorCustom,
+        WarmPoolMode::OnDemandCold,
+    ] {
+        for status in [
+            WarmPoolStatus::Preparing,
+            WarmPoolStatus::Active,
+            WarmPoolStatus::Draining,
+        ] {
+            for active_claims in [0, 1] {
+                let target = WarmPoolTarget {
+                    mode,
+                    status,
+                    active_claims,
+                    ..base.clone()
+                };
+                let eligible = mode == WarmPoolMode::OnDemandCold
+                    && status == WarmPoolStatus::Active
+                    && active_claims == 0;
+                assert_eq!(
+                    target.cold_idle_deadline_ms(),
+                    eligible.then_some(5_000 + DEFAULT_COLD_IDLE_TTL_MS),
+                    "{mode:?} {status} {active_claims}"
+                );
+                assert_eq!(target.is_cold_idle_expired(i64::MAX), eligible);
+            }
+        }
+    }
+
+    // One TTL authority: the predicate flips exactly at the deadline.
+    for (idle_ttl_ms, ttl) in [
+        (None, DEFAULT_COLD_IDLE_TTL_MS),
+        (Some(-1), DEFAULT_COLD_IDLE_TTL_MS),
+        (Some(5_000), 5_000),
+    ] {
+        let target = WarmPoolTarget {
+            idle_ttl_ms,
+            ..base.clone()
+        };
+        let deadline = target.cold_idle_deadline_ms().unwrap();
+        assert_eq!(deadline, 5_000 + ttl);
+        assert!(!target.is_cold_idle_expired(deadline - 1));
+        assert!(target.is_cold_idle_expired(deadline));
+    }
+    let saturated = WarmPoolTarget {
+        last_detached_at_ms: i64::MAX,
+        ..base
+    };
+    assert_eq!(saturated.cold_idle_deadline_ms(), Some(i64::MAX));
+}
+
+#[test]
 fn lane_release_enforces_monotonic_sequence_and_900s_candidate_deadline() {
     let lane = LaneRelease::bootstrap(WarmPoolLane::Machine);
     assert!(lane.validate().is_ok());
