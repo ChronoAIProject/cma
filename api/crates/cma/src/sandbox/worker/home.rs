@@ -116,30 +116,97 @@ impl SandboxWorker {
                         .await?
                 }
             };
-            request.native_canary_image = self
-                .dependencies
-                .store
-                .canary_runtime_image(&parent)
-                .await
-                .map_err(|_| retry(ctx))?;
-            require_sandbox_provider_placement(ctx)?;
-            let home = crate::sandbox::home_native::reserve(adapter, &request, home)
-                .await
-                .map_err(|error| provider_failure(ctx, error))?;
-            let release = match (&self.config.released, &request.released) {
-                (Some(source), Some(release))
-                    if requires_current_release && request.native_canary_image.is_none() =>
-                {
-                    if source.require_current(release).is_err() {
-                        source.refresh_after_stale().await;
-                        return Err(retry(ctx));
+            if let Some(v2) = self.warm_pool_v2.get() {
+                // Warm Pool v2 has no canary lane. Fence the release before the
+                // committed adoption, then pin the same release in the save.
+                let release = match (&self.config.released, &request.released) {
+                    (Some(source), Some(release)) if requires_current_release => {
+                        if source.require_current(release).is_err() {
+                            source.refresh_after_stale().await;
+                            return Err(retry(ctx));
+                        }
+                        Some(release)
                     }
-                    Some(release)
-                }
-                _ => None,
-            };
-            parent.lifecycle.home = Some(Box::new(home));
-            save_progress(store, ctx, &mut parent, release).await?;
+                    _ => None,
+                };
+                let image = request
+                    .spec
+                    .runtime_image
+                    .clone()
+                    .ok_or(PhaseBError::Fatal)?;
+                let lane = if request
+                    .released
+                    .as_ref()
+                    .and_then(|released| released.machine.as_deref())
+                    .is_some_and(|machine_img| machine_img == image)
+                {
+                    layer2_core::warm_pool::WarmPoolLane::Machine
+                } else {
+                    layer2_core::warm_pool::WarmPoolLane::Agent
+                };
+                let v2_req = crate::sandbox::provision_pool_v2::ProvisionPoolV2Request {
+                    ctx: ctx.clone(),
+                    owner_id: parent.owner.clone(),
+                    lane,
+                    image,
+                    isolation_profile_sha256: v2.default_isolation_profile_sha256.clone(),
+                    home_volume_request: home.request.clone(),
+                    custom_pool_id: None,
+                };
+                require_sandbox_provider_placement(ctx)?;
+                let outcome = crate::sandbox::provision_pool_v2::select_and_adopt_v2(v2, &v2_req)
+                    .await
+                    .map_err(|error| match error {
+                        crate::sandbox::provision_pool_v2::ProvisionPoolV2Error::CustodyLost => {
+                            PhaseBError::CustodyLost
+                        }
+                        crate::sandbox::provision_pool_v2::ProvisionPoolV2Error::Retryable(_) => {
+                            retry(ctx)
+                        }
+                        crate::sandbox::provision_pool_v2::ProvisionPoolV2Error::Fatal(_) => {
+                            PhaseBError::Fatal
+                        }
+                    })?;
+                tracing::debug!(
+                    sandbox_id = parent.id.as_str(),
+                    pool_id = %outcome.pool_id,
+                    promoted = outcome.promoted_from_preparing,
+                    k8s_sandbox = %outcome.authority.sandbox_name,
+                    "warm pool v2 Op 1B claim and adopt succeeded"
+                );
+                parent.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
+                    request: outcome.authority.home_attachment.request,
+                    receipt: Some(outcome.authority.home_receipt),
+                    released: false,
+                    native_pool: None,
+                }));
+                save_progress(store, ctx, &mut parent, release).await?;
+            } else {
+                request.native_canary_image = self
+                    .dependencies
+                    .store
+                    .canary_runtime_image(&parent)
+                    .await
+                    .map_err(|_| retry(ctx))?;
+                require_sandbox_provider_placement(ctx)?;
+                let home = crate::sandbox::home_native::reserve(adapter, &request, home)
+                    .await
+                    .map_err(|error| provider_failure(ctx, error))?;
+                let release = match (&self.config.released, &request.released) {
+                    (Some(source), Some(release))
+                        if requires_current_release && request.native_canary_image.is_none() =>
+                    {
+                        if source.require_current(release).is_err() {
+                            source.refresh_after_stale().await;
+                            return Err(retry(ctx));
+                        }
+                        Some(release)
+                    }
+                    _ => None,
+                };
+                parent.lifecycle.home = Some(Box::new(home));
+                save_progress(store, ctx, &mut parent, release).await?;
+            }
         }
         loop {
             if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {

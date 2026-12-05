@@ -61,6 +61,10 @@ pub(super) struct ProductionAdapters {
     pub owner_controls: layer3_adapter::owner_control::ControlRoutes,
     pub preparation: crate::sandbox::native_prepared::NativePreparedWorker,
     pub pool_admission: Option<Arc<MongoNativePoolAdmission>>,
+    pub agent_sandbox_pools: Option<(
+        Arc<layer3_adapter::agent_sandbox::AgentSandboxPools>,
+        layer3_adapter::agent_sandbox::PoolReflectorHandle,
+    )>,
 }
 
 pub(super) fn desktop_creation(
@@ -162,6 +166,7 @@ pub(super) async fn production_adapter(
         layer3_adapter::agent_sandbox::RuntimeCapacityAuthority::new(config.runtime.capacity)?;
     let mut native_homes = None;
     let mut pool_admission = None;
+    let mut agent_sandbox_pools = None;
     let separate_native = config.runtime.agent_sandbox_connection.is_some()
         || config
             .runtime
@@ -245,6 +250,14 @@ pub(super) async fn production_adapter(
                 native_homes = Some((homes, policy.clone()));
             }
         }
+        // The Watch shares the serving client, so it stays refused until the
+        // provider verification below sets `verified`.
+        let reflector = super::warm_pool_v2::enabled().then(|| {
+            layer3_adapter::agent_sandbox::PoolReflectorCache::spawn(
+                serving_client.clone(),
+                settings.clone(),
+            )
+        });
         let inventory = layer3_adapter::agent_sandbox::AgentSandboxClient::new_with_authority(
             connection.client,
             settings.clone(),
@@ -272,6 +285,14 @@ pub(super) async fn production_adapter(
         .map_err(|e| e.to_string())?
         .with_staging_startup_failure(config.staging_startup_failure.clone())
         .with_native_pool_admission(admission.clone());
+        let client = match reflector {
+            Some(handle) => {
+                let client = client.with_warm_pool_v2_reflector(Arc::new(handle.cache()));
+                agent_sandbox_pools = Some((Arc::new(client.warm_pools().clone()), handle));
+                client
+            }
+            None => client,
+        };
         pool_admission = Some(admission);
         let transport = ProviderHostedControlTransport::for_agent_sandbox_with_transport(
             client.clone(),
@@ -395,6 +416,7 @@ pub(super) async fn production_adapter(
         runtime_capacity,
         owner_controls,
         pool_admission,
+        agent_sandbox_pools,
         owned: Arc::new(adapter),
         preparation: crate::sandbox::native_prepared::NativePreparedWorker::new(
             store,

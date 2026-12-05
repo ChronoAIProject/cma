@@ -66,6 +66,11 @@ async fn seed_active_pool(
             ),
         },
         image: "example.invalid/runtime:v1".into(),
+        configuration: None,
+        binding: None,
+        revision: 1,
+        last_op_fence: 1,
+        pending_admin_settlement: None,
         observed_ready_replicas: 2,
         observed_spec_replicas: 2,
         last_reconciled_at_ms: Some(now),
@@ -133,7 +138,7 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
     let draining = store
         .tx_transition_pool_status(&PoolStatusTransitionInput {
             pool_id: "pool-a".into(),
-            expected_fence: 1,
+            expected_fence: Some(1),
             from: WarmPoolStatus::Active,
             to: WarmPoolStatus::Draining,
             retire_eligible_after_ms: Some(now),
@@ -148,7 +153,7 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
     let err = store
         .tx_transition_pool_status(&PoolStatusTransitionInput {
             pool_id: "pool-a".into(),
-            expected_fence: 1,
+            expected_fence: Some(1),
             from: WarmPoolStatus::Draining,
             to: WarmPoolStatus::Removing,
             retire_eligible_after_ms: None,
@@ -273,10 +278,12 @@ async fn tx_claim_guard_promotes_sole_bootstrap_preparing_default_when_enabled()
     store
         .tx_stage_lane_candidate(&StageLaneCandidateInput {
             lane: WarmPoolLane::Agent,
+            expected_release_seq: None,
             pool_id: "pool-boot-1".into(),
             target_image: "example.invalid/runtime:v1".into(),
             isolation_profile_sha256: profile_sha256(),
             target_replicas: 1,
+            configuration: None,
             op_id: "stage:boot-1".into(),
             owner_member: "member-a".into(),
             now_ms: now,
@@ -305,10 +312,12 @@ async fn tx_claim_guard_promotes_sole_bootstrap_preparing_default_when_enabled()
     let stage2 = store
         .tx_stage_lane_candidate(&StageLaneCandidateInput {
             lane: WarmPoolLane::Agent,
+            expected_release_seq: None,
             pool_id: "pool-boot-2".into(),
             target_image: "example.invalid/runtime:v2".into(),
             isolation_profile_sha256: profile_sha256(),
             target_replicas: 1,
+            configuration: None,
             op_id: "stage:boot-2".into(),
             owner_member: "member-a".into(),
             now_ms: now + 20,
@@ -318,7 +327,7 @@ async fn tx_claim_guard_promotes_sole_bootstrap_preparing_default_when_enabled()
     let promoted = store
         .tx_promote_lane_candidate(&PromoteLaneCandidateInput {
             lane: WarmPoolLane::Agent,
-            expected_lane_fence: stage2.lane.release.op_lease.unwrap().op_fence,
+            expected_lane_fence: Some(stage2.lane.release.op_lease.unwrap().op_fence),
             candidate_pool_id: "pool-boot-2".into(),
             candidate_release_seq: stage2.candidate_target.target.release_seq,
             cooldown_ms: 120_000,

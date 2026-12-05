@@ -148,8 +148,25 @@ impl NativePreparedWorkerV2 {
                 }
                 if let Some(view) = worker.routing.snapshot(Instant::now()) {
                     if let Some(scope) = view.work_scope() {
-                        if let Err(error) = worker.reconcile_once(scope.buckets, now_ms()).await {
-                            tracing::warn!(%error, "prepared buffer v2 reconcile deferred");
+                        match worker.reconcile_once(scope.buckets, now_ms()).await {
+                            Ok(summary)
+                                if summary.drained_for_cutover > 0
+                                    || summary.refilled > 0
+                                    || summary.aborted > 0
+                                    || summary.skipped_no_pool > 0 =>
+                            {
+                                tracing::debug!(
+                                    drained = summary.drained_for_cutover,
+                                    refilled = summary.refilled,
+                                    aborted = summary.aborted,
+                                    skipped_no_pool = summary.skipped_no_pool,
+                                    "prepared buffer v2 reconcile pass completed"
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(%error, "prepared buffer v2 reconcile deferred");
+                            }
                         }
                     }
                 }

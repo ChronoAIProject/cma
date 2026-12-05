@@ -3,11 +3,13 @@
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use layer2_core::{
     warm_pool::{
-        CandidatePromotionError, PoolOpLease, WarmPoolLane, WarmPoolStatus,
+        CandidatePromotionError, PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolStatus,
         WarmPoolTransitionError,
     },
     SandboxId, SubjectId,
 };
+use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolConfiguration};
+use serde::{Deserialize, Serialize};
 
 use super::documents::{AdminSettledOutcome, LaneReleaseDoc, WarmPoolTargetDoc};
 use crate::{
@@ -89,10 +91,13 @@ pub(crate) struct ClaimGuardReceipt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StageLaneCandidateInput {
     pub lane: WarmPoolLane,
+    /// Optional optimistic CAS on current `lane_releases.release_seq` (WP-3).
+    pub expected_release_seq: Option<u64>,
     pub pool_id: String,
     pub target_image: String,
     pub isolation_profile_sha256: String,
     pub target_replicas: u32,
+    pub configuration: Option<NativePoolConfiguration>,
     pub op_id: String,
     pub owner_member: String,
     pub now_ms: i64,
@@ -102,7 +107,7 @@ pub(crate) struct StageLaneCandidateInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PromoteLaneCandidateInput {
     pub lane: WarmPoolLane,
-    pub expected_lane_fence: u64,
+    pub expected_lane_fence: Option<u64>,
     pub candidate_pool_id: String,
     pub candidate_release_seq: u64,
     pub cooldown_ms: i64,
@@ -116,6 +121,7 @@ pub(crate) struct EnsureColdTargetInput {
     pub lane: WarmPoolLane,
     pub image: String,
     pub isolation_profile_sha256: String,
+    pub configuration: Option<NativePoolConfiguration>,
     pub idle_ttl_ms: Option<i64>,
     pub op_id: String,
     pub owner_member: String,
@@ -126,7 +132,8 @@ pub(crate) struct EnsureColdTargetInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PoolStatusTransitionInput {
     pub pool_id: String,
-    pub expected_fence: u64,
+    /// `Some(fence)` guards an in-flight leased transition; `None` guards an unleased transition.
+    pub expected_fence: Option<u64>,
     pub from: WarmPoolStatus,
     pub to: WarmPoolStatus,
     pub retire_eligible_after_ms: Option<i64>,
@@ -134,7 +141,7 @@ pub(crate) struct PoolStatusTransitionInput {
 }
 
 /// Coordinates to settle an admitted admin idempotency row in `operation_claims`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AdminOpSettlementKey {
     pub subject: String,
     pub route: String,
@@ -147,7 +154,9 @@ pub(crate) struct AdminOpSettlementKey {
 pub(crate) struct ReconcileObservation {
     pub observed_ready_replicas: u32,
     pub observed_spec_replicas: u32,
+    pub binding: Option<NativePoolBinding>,
     pub last_error: Option<String>,
+    pub clear_op_lease_on_success: bool,
     pub settle_admin_op: Option<AdminOpSettlementKey>,
     pub now_ms: i64,
 }
@@ -164,6 +173,7 @@ pub(crate) enum AdminPoolWriteKind {
     Resize {
         target_replicas: u32,
     },
+    Reconcile,
     Delete,
 }
 
@@ -172,11 +182,17 @@ pub(crate) enum AdminPoolWriteKind {
 pub(crate) struct AdminPoolWriteRequest {
     pub subject: String,
     pub route: String,
-    pub idempotency_key: String,
+    /// Absent only for unkeyed resize/reconcile calls that bypass `operation_claims`.
+    pub idempotency_key: Option<String>,
+    /// Optional caller-supplied `ingress_payload_digest` used verbatim for replay matching.
+    pub payload_digest_override: Option<String>,
     pub pool_id: String,
     pub op_id: String,
     pub owner_member: String,
     pub kind: AdminPoolWriteKind,
+    pub expected_revision: Option<u64>,
+    pub configuration: Option<NativePoolConfiguration>,
+    pub mode_override: Option<WarmPoolMode>,
     pub now_ms: i64,
 }
 
@@ -192,6 +208,8 @@ pub(crate) enum AdminAdmitOutcome {
         outcome: AdminSettledOutcome,
     },
     PayloadMismatch,
+    RevisionConflict,
+    NotFound,
     PoolNotWritable {
         status: WarmPoolStatus,
     },

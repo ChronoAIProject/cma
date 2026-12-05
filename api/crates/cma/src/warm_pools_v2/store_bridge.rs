@@ -1,0 +1,447 @@
+//! Thin store bridge adapting `WP-2`'s `WarmPoolV2Store` into `WP-3`'s `PoolStore`.
+
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+
+use async_trait::async_trait;
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use layer2_core::warm_pool::{LaneRelease, PoolOpKind, PoolOpLease, WarmPoolLane};
+use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolSpec};
+use layer3_adapter::{HomeVolumePolicy, SandboxCapacity};
+
+use super::admin_service::{CONFIGURE_ROUTE, RECONCILE_ROUTE, RESIZE_ROUTE};
+use super::ports::{
+    AdminAdmission, AdminPoolWrite, CandidateStage, ColdTargetRequest, LanePromotion, PoolPlanner,
+    PoolStore, PoolTargetRecord, PoolTransition, WarmPoolV2Error,
+};
+use crate::store::warm_pools_v2::{
+    AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, EnsureColdTargetInput,
+    OpLeaseTakeoverOutcome, PoolStatusTransitionInput, PromoteLaneCandidateInput,
+    ReconcileObservation, StageLaneCandidateInput, WarmPoolTargetDoc, WarmPoolV2Store,
+    WarmPoolV2StoreError,
+};
+
+const DELETE_ROUTE: &str = "admin.warm_pools.delete";
+
+/// Bridges `WP-2`'s `WarmPoolV2Store` into `WP-3`'s `PoolStore`.
+pub(crate) struct WarmPoolV2StoreBridge {
+    store: Arc<dyn WarmPoolV2Store>,
+    planner: Arc<dyn PoolPlanner>,
+    default_home: HomeVolumePolicy,
+    default_capacity: SandboxCapacity,
+    next_op: AtomicU64,
+}
+
+impl WarmPoolV2StoreBridge {
+    pub(crate) fn new(
+        store: Arc<dyn WarmPoolV2Store>,
+        planner: Arc<dyn PoolPlanner>,
+        default_home: HomeVolumePolicy,
+        default_capacity: SandboxCapacity,
+    ) -> Self {
+        Self {
+            store,
+            planner,
+            default_home,
+            default_capacity,
+            next_op: AtomicU64::new(0),
+        }
+    }
+
+    fn next_op_id(&self, prefix: &str) -> String {
+        let seq = self.next_op.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("{prefix}:{seq}")
+    }
+
+    fn project_target(&self, doc: WarmPoolTargetDoc) -> Result<PoolTargetRecord, WarmPoolV2Error> {
+        let configuration = match doc.configuration {
+            Some(config) => config,
+            None => {
+                let spec = NativePoolSpec {
+                    cold_canary: false,
+                    image: layer3_adapter::released_image(doc.image.clone()),
+                    cpu_millis: self.default_capacity.cpu_millis,
+                    memory_mib: self.default_capacity.memory_mib,
+                    home: self.default_home.clone(),
+                };
+                self.planner.plan(&spec)?.configuration
+            }
+        };
+        Ok(PoolTargetRecord {
+            target: doc.target,
+            configuration,
+            binding: doc.binding,
+            last_reconciliation_failure: doc.last_error,
+            revision: doc.revision,
+        })
+    }
+}
+
+fn map_store_err(error: WarmPoolV2StoreError) -> WarmPoolV2Error {
+    WarmPoolV2Error::Store(error.to_string())
+}
+
+#[async_trait]
+impl PoolStore for WarmPoolV2StoreBridge {
+    async fn seed_lane_releases(&self, now_ms: i64) -> Result<(), WarmPoolV2Error> {
+        self.store
+            .bootstrap_seed_lane_releases(None, None, now_ms)
+            .await
+            .map(|_| ())
+            .map_err(map_store_err)
+    }
+
+    async fn lane_releases(&self, shards: &[u16]) -> Result<Vec<LaneRelease>, WarmPoolV2Error> {
+        let docs = self
+            .store
+            .list_owned_lane_releases(shards)
+            .await
+            .map_err(map_store_err)?;
+        Ok(docs.into_iter().map(|doc| doc.release).collect())
+    }
+
+    async fn stage_lane_candidate(
+        &self,
+        stage: &CandidateStage<'_>,
+    ) -> Result<bool, WarmPoolV2Error> {
+        let input = StageLaneCandidateInput {
+            lane: stage.lane,
+            expected_release_seq: Some(stage.expected_release_seq),
+            pool_id: stage.candidate.pool_id.clone(),
+            target_image: stage.candidate.target_image.clone(),
+            isolation_profile_sha256: stage.isolation_profile_sha256.to_owned(),
+            target_replicas: stage.target_replicas,
+            configuration: Some(stage.configuration.clone()),
+            op_id: self.next_op_id("stage"),
+            owner_member: stage.owner_member.to_owned(),
+            now_ms: stage.now_ms,
+        };
+        match self.store.tx_stage_lane_candidate(&input).await {
+            Ok(outcome) => {
+                tracing::debug!(
+                    lane = %outcome.lane.release.lane,
+                    pool_id = %outcome.candidate_target.target.pool_id,
+                    preempted = ?outcome.preempted_pool_id,
+                    "warm pool v2 lane candidate staged"
+                );
+                Ok(true)
+            }
+            Err(
+                WarmPoolV2StoreError::Conflict("lane_release_seq_moved")
+                | WarmPoolV2StoreError::StaleFence
+                | WarmPoolV2StoreError::Superseded,
+            ) => Ok(false),
+            Err(error) => Err(map_store_err(error)),
+        }
+    }
+
+    async fn promote_lane_candidate(
+        &self,
+        lane: WarmPoolLane,
+        expected_release_seq: u64,
+        candidate_pool_id: &str,
+        expected_op_fence: u64,
+        cooldown_ms: i64,
+        now_ms: i64,
+    ) -> Result<LanePromotion, WarmPoolV2Error> {
+        let Some(lane_doc) = self
+            .store
+            .get_lane_release(lane)
+            .await
+            .map_err(map_store_err)?
+        else {
+            return Ok(LanePromotion::Stale);
+        };
+        if lane_doc.release.release_seq != expected_release_seq {
+            return Ok(LanePromotion::Stale);
+        }
+        let Some(candidate) = lane_doc
+            .release
+            .candidate
+            .as_ref()
+            .filter(|candidate| candidate.pool_id == candidate_pool_id)
+        else {
+            return Ok(LanePromotion::Stale);
+        };
+        let input = PromoteLaneCandidateInput {
+            lane,
+            expected_lane_fence: (expected_op_fence != 0).then_some(expected_op_fence),
+            candidate_pool_id: candidate_pool_id.to_owned(),
+            candidate_release_seq: candidate.release_seq,
+            cooldown_ms,
+            now_ms,
+        };
+        match self.store.tx_promote_lane_candidate(&input).await {
+            Ok(outcome) => {
+                let superseded_pool_id = outcome
+                    .superseded_pool_id
+                    .filter(|old| old != candidate_pool_id);
+                tracing::debug!(
+                    lane = %outcome.lane.release.lane,
+                    promoted = %outcome.promoted_pool_id,
+                    release_seq = outcome.lane.release.release_seq,
+                    superseded = ?superseded_pool_id,
+                    "warm pool v2 lane candidate promoted"
+                );
+                Ok(LanePromotion::Promoted { superseded_pool_id })
+            }
+            Err(
+                WarmPoolV2StoreError::StaleFence
+                | WarmPoolV2StoreError::Superseded
+                | WarmPoolV2StoreError::Promotion(_)
+                | WarmPoolV2StoreError::Conflict(_),
+            ) => Ok(LanePromotion::Stale),
+            Err(error) => Err(map_store_err(error)),
+        }
+    }
+
+    async fn abort_lane_candidate(
+        &self,
+        lane: WarmPoolLane,
+        expected_release_seq: u64,
+        candidate_pool_id: &str,
+        now_ms: i64,
+    ) -> Result<bool, WarmPoolV2Error> {
+        self.store
+            .tx_abort_lane_candidate(lane, expected_release_seq, candidate_pool_id, now_ms)
+            .await
+            .map_err(map_store_err)
+    }
+
+    async fn retarget_lane_default(
+        &self,
+        lane: WarmPoolLane,
+        pool_id: &str,
+        target_replicas: u32,
+        now_ms: i64,
+    ) -> Result<bool, WarmPoolV2Error> {
+        self.store
+            .tx_retarget_lane_default(lane, pool_id, target_replicas, now_ms)
+            .await
+            .map_err(map_store_err)
+    }
+
+    async fn pool_targets(&self, shards: &[u16]) -> Result<Vec<PoolTargetRecord>, WarmPoolV2Error> {
+        let docs = self
+            .store
+            .list_owned_non_retired_targets(shards)
+            .await
+            .map_err(map_store_err)?;
+        docs.into_iter()
+            .map(|doc| self.project_target(doc))
+            .collect()
+    }
+
+    async fn pool_target(
+        &self,
+        pool_id: &str,
+    ) -> Result<Option<PoolTargetRecord>, WarmPoolV2Error> {
+        self.store
+            .get_target(pool_id)
+            .await
+            .map_err(map_store_err)?
+            .map(|doc| self.project_target(doc))
+            .transpose()
+    }
+
+    async fn admin_pool_targets(&self) -> Result<Vec<PoolTargetRecord>, WarmPoolV2Error> {
+        let docs = self
+            .store
+            .list_targets_for_admin(None, false)
+            .await
+            .map_err(map_store_err)?;
+        docs.into_iter()
+            .map(|doc| self.project_target(doc))
+            .collect()
+    }
+
+    async fn ensure_cold_target(
+        &self,
+        request: &ColdTargetRequest<'_>,
+    ) -> Result<PoolTargetRecord, WarmPoolV2Error> {
+        let input = EnsureColdTargetInput {
+            pool_id: request.pool_id.to_owned(),
+            lane: request.lane,
+            image: request.configuration.spec.image.uri.clone(),
+            isolation_profile_sha256: request.isolation_profile_sha256.to_owned(),
+            configuration: Some(request.configuration.clone()),
+            idle_ttl_ms: Some(request.idle_ttl_ms),
+            op_id: self.next_op_id("cold"),
+            owner_member: request.owner_member.to_owned(),
+            now_ms: request.now_ms,
+        };
+        let doc = self
+            .store
+            .tx_ensure_on_demand_cold_target(&input)
+            .await
+            .map_err(map_store_err)?;
+        self.project_target(doc)
+    }
+
+    async fn take_pool_op(
+        &self,
+        pool_id: &str,
+        op_kind: PoolOpKind,
+        owner_member: &str,
+        now_ms: i64,
+    ) -> Result<Option<PoolTargetRecord>, WarmPoolV2Error> {
+        let Some(current) = self.store.get_target(pool_id).await.map_err(map_store_err)? else {
+            return Ok(None);
+        };
+        // Preserve incumbent op_id across renewal or takeover so any pending
+        // admin operation_claims entry settles when reconciliation converges.
+        let op_id = current
+            .target
+            .op_lease
+            .as_ref()
+            .map_or_else(|| self.next_op_id("pool-op"), |lease| lease.op_id.clone());
+        match self
+            .store
+            .tx_reacquire_or_takeover_pool_op(pool_id, &op_id, op_kind, owner_member, now_ms)
+            .await
+            .map_err(map_store_err)?
+        {
+            OpLeaseTakeoverOutcome::Acquired { lease } => {
+                let mut refreshed = self
+                    .store
+                    .get_target(pool_id)
+                    .await
+                    .map_err(map_store_err)?
+                    .unwrap_or(current);
+                refreshed.target.op_lease = Some(lease);
+                self.project_target(refreshed).map(Some)
+            }
+            OpLeaseTakeoverOutcome::NotDue | OpLeaseTakeoverOutcome::StaleOrTerminal => Ok(None),
+        }
+    }
+
+    async fn transition_pool(&self, edge: &PoolTransition<'_>) -> Result<bool, WarmPoolV2Error> {
+        let input = PoolStatusTransitionInput {
+            pool_id: edge.pool_id.to_owned(),
+            expected_fence: edge.expected_op_fence,
+            from: edge.from,
+            to: edge.to,
+            retire_eligible_after_ms: edge.retire_eligible_after_ms,
+            now_ms: edge.now_ms,
+        };
+        match self.store.tx_transition_pool_status(&input).await {
+            Ok(TransitionOutcome::Applied) => Ok(true),
+            Ok(TransitionOutcome::StaleFence | TransitionOutcome::Superseded) => Ok(false),
+            Err(
+                WarmPoolV2StoreError::Transition(_)
+                | WarmPoolV2StoreError::StaleFence
+                | WarmPoolV2StoreError::Superseded
+                | WarmPoolV2StoreError::NotFound,
+            ) => Ok(false),
+            Err(error) => Err(map_store_err(error)),
+        }
+    }
+
+    async fn record_reconcile(
+        &self,
+        pool_id: &str,
+        lease: &PoolOpLease,
+        binding: Option<&NativePoolBinding>,
+        failure: Option<&str>,
+        now_ms: i64,
+    ) -> Result<bool, WarmPoolV2Error> {
+        let Some(current) = self.store.get_target(pool_id).await.map_err(map_store_err)? else {
+            return Ok(false);
+        };
+        if current.target.op_lease.as_ref().is_none_or(|held| {
+            held.op_fence != lease.op_fence || held.op_id != lease.op_id
+        }) {
+            return Ok(false);
+        }
+        let observation = ReconcileObservation {
+            observed_ready_replicas: current.observed_ready_replicas,
+            observed_spec_replicas: current.target.target_replicas,
+            binding: binding.cloned(),
+            last_error: failure.map(str::to_owned),
+            clear_op_lease_on_success: failure.is_none(),
+            settle_admin_op: None,
+            now_ms,
+        };
+        let outcome = self
+            .store
+            .tx_record_reconcile_observation(
+                pool_id,
+                lease.op_fence,
+                current.target.status,
+                &observation,
+            )
+            .await
+            .map_err(map_store_err)?;
+        Ok(outcome == TransitionOutcome::Applied)
+    }
+
+    async fn admit_admin_write(
+        &self,
+        write: &AdminPoolWrite,
+    ) -> Result<AdminAdmission, WarmPoolV2Error> {
+        let kind = match write.route {
+            CONFIGURE_ROUTE => AdminPoolWriteKind::CreateOrUpdate {
+                image: write.configuration.spec.image.uri.clone(),
+                lane: write.lane,
+                target_replicas: write.target_replicas,
+                isolation_profile_sha256: write.isolation_profile_sha256.clone(),
+            },
+            RESIZE_ROUTE => AdminPoolWriteKind::Resize {
+                target_replicas: write.target_replicas,
+            },
+            RECONCILE_ROUTE => AdminPoolWriteKind::Reconcile,
+            DELETE_ROUTE => AdminPoolWriteKind::Delete,
+            _ => AdminPoolWriteKind::Resize {
+                target_replicas: write.target_replicas,
+            },
+        };
+        let req = AdminPoolWriteRequest {
+            subject: write.caller_subject.clone(),
+            route: write.route.to_owned(),
+            idempotency_key: write.idempotency_key.clone(),
+            payload_digest_override: Some(write.payload_digest.clone()),
+            pool_id: write.pool_id.clone(),
+            op_id: self.next_op_id("admin-op"),
+            owner_member: write.owner_member.clone(),
+            kind,
+            expected_revision: write.expected_revision,
+            configuration: Some(write.configuration.clone()),
+            mode_override: Some(write.mode),
+            now_ms: write.now_ms,
+        };
+        match self
+            .store
+            .tx_admin_admit_pool_op(&req)
+            .await
+            .map_err(map_store_err)?
+        {
+            AdminAdmitOutcome::Accepted { target, is_replay } => {
+                tracing::debug!(
+                    pool_id = %target.target.pool_id,
+                    is_replay,
+                    "warm pool v2 admin write admitted"
+                );
+                Ok(AdminAdmission::Accepted(self.project_target(target)?))
+            }
+            AdminAdmitOutcome::SettledReplay { target, outcome } => {
+                tracing::debug!(
+                    pool_id = %outcome.pool_id,
+                    status_code = outcome.status_code,
+                    status = %outcome.status,
+                    target_replicas = outcome.target_replicas,
+                    settled_at_ms = outcome.settled_at_ms,
+                    "warm pool v2 admin write settled replay"
+                );
+                Ok(AdminAdmission::Settled(self.project_target(target)?))
+            }
+            AdminAdmitOutcome::PayloadMismatch => Ok(AdminAdmission::PayloadMismatch),
+            AdminAdmitOutcome::RevisionConflict => Ok(AdminAdmission::RevisionConflict),
+            AdminAdmitOutcome::NotFound => Ok(AdminAdmission::NotFound),
+            AdminAdmitOutcome::PoolNotWritable { status } => {
+                Ok(AdminAdmission::NotWritable(status))
+            }
+        }
+    }
+}

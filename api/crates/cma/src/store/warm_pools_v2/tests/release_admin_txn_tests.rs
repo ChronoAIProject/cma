@@ -9,7 +9,7 @@ use mongodb::bson::{doc, Document};
 
 use super::{now_ms, open_migrated_test_db, profile_sha256};
 use crate::store::warm_pools_v2::{
-    AdminAdmitOutcome, AdminOpSettlementKey, AdminPoolWriteKind, AdminPoolWriteRequest,
+    types::AdminOpSettlementKey, AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest,
     EnsureColdTargetInput, OpLeaseTakeoverOutcome, PoolStatusTransitionInput,
     PromoteLaneCandidateInput, ReconcileObservation, StageLaneCandidateInput,
     WarmPoolV2Store as _, WarmPoolV2StoreError,
@@ -48,10 +48,12 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
     let s1 = store
         .tx_stage_lane_candidate(&StageLaneCandidateInput {
             lane: WarmPoolLane::Agent,
+            expected_release_seq: None,
             pool_id: "pool-v1".into(),
             target_image: "example.invalid/agent:v1".into(),
             isolation_profile_sha256: profile_sha256(),
             target_replicas: 2,
+            configuration: None,
             op_id: "stage:v1".into(),
             owner_member: "member-a".into(),
             now_ms: now + 20,
@@ -64,10 +66,12 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
     let s2 = store
         .tx_stage_lane_candidate(&StageLaneCandidateInput {
             lane: WarmPoolLane::Agent,
+            expected_release_seq: None,
             pool_id: "pool-v2".into(),
             target_image: "example.invalid/agent:v2".into(),
             isolation_profile_sha256: profile_sha256(),
             target_replicas: 3,
+            configuration: None,
             op_id: "stage:v2".into(),
             owner_member: "member-a".into(),
             now_ms: now + 30,
@@ -85,7 +89,7 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
     let promoted = store
         .tx_promote_lane_candidate(&PromoteLaneCandidateInput {
             lane: WarmPoolLane::Agent,
-            expected_lane_fence: lane_fence,
+            expected_lane_fence: Some(lane_fence),
             candidate_pool_id: "pool-v2".into(),
             candidate_release_seq: 2,
             cooldown_ms: DEFAULT_SUPERSEDED_COOLDOWN_MS,
@@ -108,10 +112,12 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
     let s3 = store
         .tx_stage_lane_candidate(&StageLaneCandidateInput {
             lane: WarmPoolLane::Agent,
+            expected_release_seq: None,
             pool_id: "pool-v3".into(),
             target_image: "example.invalid/agent:v3".into(),
             isolation_profile_sha256: profile_sha256(),
             target_replicas: 2,
+            configuration: None,
             op_id: "stage:v3".into(),
             owner_member: "member-a".into(),
             now_ms: now + 50,
@@ -161,7 +167,8 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
     let req = AdminPoolWriteRequest {
         subject: "admin:alice".into(),
         route: "PUT /admin/warm-pools/custom-1".into(),
-        idempotency_key: "idem-key-1".into(),
+        idempotency_key: Some("idem-key-1".into()),
+        payload_digest_override: None,
         pool_id: "custom-1".into(),
         op_id: "admin-op-1".into(),
         owner_member: "member-a".into(),
@@ -171,6 +178,9 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
             target_replicas: 4,
             isolation_profile_sha256: profile_sha256(),
         },
+        expected_revision: None,
+        configuration: None,
+        mode_override: None,
         now_ms: now,
     };
 
@@ -224,11 +234,13 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
             &ReconcileObservation {
                 observed_ready_replicas: 4,
                 observed_spec_replicas: 4,
+                binding: None,
                 last_error: None,
+                clear_op_lease_on_success: true,
                 settle_admin_op: Some(AdminOpSettlementKey {
                     subject: req.subject.clone(),
                     route: req.route.clone(),
-                    idempotency_key: req.idempotency_key.clone(),
+                    idempotency_key: req.idempotency_key.clone().unwrap(),
                     status_code: 200,
                 }),
                 now_ms: now + 100,
@@ -255,6 +267,7 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
             lane: WarmPoolLane::Agent,
             image: "example.invalid/cold:v1".into(),
             isolation_profile_sha256: profile_sha256(),
+            configuration: None,
             idle_ttl_ms: Some(300_000),
             op_id: "cold-op-1".into(),
             owner_member: "member-a".into(),
@@ -290,7 +303,7 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
             store
                 .tx_transition_pool_status(&PoolStatusTransitionInput {
                     pool_id: "cold-agent-1".into(),
-                    expected_fence: new_fence,
+                    expected_fence: Some(new_fence),
                     from,
                     to,
                     retire_eligible_after_ms: None,
@@ -315,6 +328,7 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
             lane: WarmPoolLane::Agent,
             image: "example.invalid/cold:v1".into(),
             isolation_profile_sha256: profile_sha256(),
+            configuration: None,
             idle_ttl_ms: None,
             op_id: "cold-op-2".into(),
             owner_member: "member-b".into(),

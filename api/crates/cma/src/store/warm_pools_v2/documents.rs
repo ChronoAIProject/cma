@@ -12,16 +12,30 @@ use layer2_core::{
         LANE_RELEASE_ACTIVE_STATUS,
     },
 };
+use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolConfiguration};
 use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 
-use super::WarmPoolV2StoreError;
+use super::{AdminOpSettlementKey, WarmPoolV2StoreError};
+
+/// Links an in-flight pool operation lease back to its pending `operation_claims` row
+/// so the reconciler settles the exact admin idempotency record on convergence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PendingAdminSettlement {
+    pub op_id: String,
+    pub key: AdminOpSettlementKey,
+}
 
 /// Durable representation of a `warm_pool_targets_v2` row with reconciler observation fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WarmPoolTargetDoc {
     pub target: WarmPoolTarget,
     pub image: String,
+    pub configuration: Option<NativePoolConfiguration>,
+    pub binding: Option<NativePoolBinding>,
+    pub revision: u64,
+    pub last_op_fence: u64,
+    pub pending_admin_settlement: Option<PendingAdminSettlement>,
     pub observed_ready_replicas: u32,
     pub observed_spec_replicas: u32,
     pub last_reconciled_at_ms: Option<i64>,
@@ -291,7 +305,7 @@ pub(super) fn decode_lane_release(raw: &Document) -> Result<LaneReleaseDoc, Warm
     })
 }
 
-pub(super) fn encode_target(row: &WarmPoolTargetDoc) -> Result<Document, WarmPoolV2StoreError> {
+pub(crate) fn encode_target(row: &WarmPoolTargetDoc) -> Result<Document, WarmPoolV2StoreError> {
     row.target
         .validate()
         .map_err(|_| WarmPoolV2StoreError::Invalid("warm_pool_target"))?;
@@ -302,7 +316,10 @@ pub(super) fn encode_target(row: &WarmPoolTargetDoc) -> Result<Document, WarmPoo
         Some(lease) => Bson::Document(encode_op_lease(lease)?),
         None => Bson::Null,
     };
-    Ok(doc! {
+    let last_op_fence = row
+        .last_op_fence
+        .max(row.target.op_lease.as_ref().map_or(0, |l| l.op_fence));
+    let mut doc = doc! {
         "_id": &row.target.pool_id,
         "shard_id": i64::from(row.target.shard_id),
         "lane_machine": row.target.lane_machine,
@@ -318,16 +335,33 @@ pub(super) fn encode_target(row: &WarmPoolTargetDoc) -> Result<Document, WarmPoo
         "last_detached_at_ms": row.target.last_detached_at_ms,
         "idle_ttl_ms": row.target.idle_ttl_ms.map(Bson::Int64).unwrap_or(Bson::Null),
         "op_lease": op_lease,
+        "revision": signed_u64(row.revision.max(1), "revision")?,
+        "last_op_fence": signed_u64(last_op_fence, "last_op_fence")?,
         "observed_ready_replicas": i64::from(row.observed_ready_replicas),
         "observed_spec_replicas": i64::from(row.observed_spec_replicas),
         "last_reconciled_at_ms": row.last_reconciled_at_ms.map(Bson::Int64).unwrap_or(Bson::Null),
         "last_error": row.last_error.as_deref().map(Bson::from).unwrap_or(Bson::Null),
         "created_at_ms": row.created_at_ms,
         "updated_at_ms": row.updated_at_ms,
-    })
+    };
+    if let Some(config) = &row.configuration {
+        doc.insert("configuration", encode_serde(config, "configuration")?);
+    }
+    if let Some(binding) = &row.binding {
+        doc.insert("binding", encode_serde(binding, "binding")?);
+    }
+    if let Some(pending) = &row.pending_admin_settlement {
+        doc.insert(
+            "pending_admin_settlement",
+            encode_serde(pending, "pending_admin_settlement")?,
+        );
+    }
+    Ok(doc)
 }
 
-pub(super) fn decode_target(raw: &Document) -> Result<WarmPoolTargetDoc, WarmPoolV2StoreError> {
+pub(crate) fn decode_target(raw: &Document) -> Result<WarmPoolTargetDoc, WarmPoolV2StoreError> {
+    let op_lease = decode_op_lease(raw)?;
+    let lease_fence = op_lease.as_ref().map_or(0, |l| l.op_fence);
     let target = WarmPoolTarget {
         pool_id: read_str(raw, "_id")?.to_owned(),
         shard_id: read_u16(raw, "shard_id")?,
@@ -344,7 +378,7 @@ pub(super) fn decode_target(raw: &Document) -> Result<WarmPoolTargetDoc, WarmPoo
         retire_eligible_after_ms: read_opt_i64(raw, "retire_eligible_after_ms")?,
         last_detached_at_ms: read_opt_i64(raw, "last_detached_at_ms")?.unwrap_or(0),
         idle_ttl_ms: read_opt_i64(raw, "idle_ttl_ms")?,
-        op_lease: decode_op_lease(raw)?,
+        op_lease,
     };
     target
         .validate()
@@ -353,9 +387,22 @@ pub(super) fn decode_target(raw: &Document) -> Result<WarmPoolTargetDoc, WarmPoo
     if image.trim().is_empty() {
         return Err(WarmPoolV2StoreError::Invalid("image"));
     }
+    let revision = read_opt_i64(raw, "revision")?
+        .map(|v| u64::try_from(v).map_err(|_| WarmPoolV2StoreError::Invalid("revision")))
+        .transpose()?
+        .unwrap_or(1);
+    let stored_last_fence = read_opt_i64(raw, "last_op_fence")?
+        .map(|v| u64::try_from(v).map_err(|_| WarmPoolV2StoreError::Invalid("last_op_fence")))
+        .transpose()?
+        .unwrap_or(0);
     Ok(WarmPoolTargetDoc {
         target,
         image,
+        configuration: decode_opt_serde(raw, "configuration")?,
+        binding: decode_opt_serde(raw, "binding")?,
+        revision,
+        last_op_fence: stored_last_fence.max(lease_fence),
+        pending_admin_settlement: decode_opt_serde(raw, "pending_admin_settlement")?,
         observed_ready_replicas: read_opt_u32(raw, "observed_ready_replicas")?.unwrap_or(0),
         observed_spec_replicas: read_opt_u32(raw, "observed_spec_replicas")?.unwrap_or(0),
         last_reconciled_at_ms: read_opt_i64(raw, "last_reconciled_at_ms")?,
@@ -363,6 +410,26 @@ pub(super) fn decode_target(raw: &Document) -> Result<WarmPoolTargetDoc, WarmPoo
         created_at_ms: read_opt_i64(raw, "created_at_ms")?.unwrap_or(0),
         updated_at_ms: read_opt_i64(raw, "updated_at_ms")?.unwrap_or(0),
     })
+}
+
+pub(super) fn encode_serde<T: Serialize>(
+    value: &T,
+    field: &'static str,
+) -> Result<Document, WarmPoolV2StoreError> {
+    mongodb::bson::serialize_to_document(value).map_err(|_| WarmPoolV2StoreError::Invalid(field))
+}
+
+fn decode_opt_serde<T: serde::de::DeserializeOwned>(
+    raw: &Document,
+    field: &'static str,
+) -> Result<Option<T>, WarmPoolV2StoreError> {
+    match raw.get(field) {
+        None | Some(Bson::Null) => Ok(None),
+        Some(Bson::Document(doc)) => mongodb::bson::deserialize_from_document(doc.clone())
+            .map(Some)
+            .map_err(|_| WarmPoolV2StoreError::Invalid(field)),
+        _ => Err(WarmPoolV2StoreError::Invalid(field)),
+    }
 }
 
 pub(super) fn encode_claim_lease(

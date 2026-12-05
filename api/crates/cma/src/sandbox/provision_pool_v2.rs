@@ -8,7 +8,10 @@ use layer2_core::{
     warm_pool::{WarmPoolLane, WarmPoolMode},
     SubjectId,
 };
-use layer3_adapter::{AdapterError, HomeVolumeRequest};
+use layer3_adapter::{
+    agent_sandbox::{unrestricted_isolation_profile_sha256, NativePoolSpec},
+    AdapterError, HomeVolumeRequest, SandboxCapacity,
+};
 use tokio::time::Instant;
 
 use crate::{
@@ -21,6 +24,7 @@ use crate::{
         },
         EnsureColdTargetInput, Op1BClaimGuardInput, WarmPoolV2Store, WarmPoolV2StoreError,
     },
+    warm_pools_v2::cold::ColdPools,
 };
 
 const DEFAULT_COLD_WAIT_BUDGET: Duration = Duration::from_secs(15);
@@ -38,6 +42,9 @@ pub(crate) struct ProvisionPoolV2Deps {
     pub allow_cold_fallback_activation: bool,
     pub cold_ready_wait_budget: Duration,
     pub max_reroute_attempts: usize,
+    pub default_isolation_profile_sha256: String,
+    pub default_capacity: SandboxCapacity,
+    pub cold_pools: Option<Arc<ColdPools>>,
 }
 
 impl ProvisionPoolV2Deps {
@@ -57,7 +64,22 @@ impl ProvisionPoolV2Deps {
             allow_cold_fallback_activation: false,
             cold_ready_wait_budget: DEFAULT_COLD_WAIT_BUDGET,
             max_reroute_attempts: DEFAULT_MAX_REROUTE_ATTEMPTS,
+            default_isolation_profile_sha256: unrestricted_isolation_profile_sha256(),
+            default_capacity: SandboxCapacity::default(),
+            cold_pools: None,
         }
+    }
+
+    pub(crate) fn with_cold_pools(
+        mut self,
+        cold_pools: Arc<ColdPools>,
+        isolation_profile_sha256: String,
+        capacity: SandboxCapacity,
+    ) -> Self {
+        self.cold_pools = Some(cold_pools);
+        self.default_isolation_profile_sha256 = isolation_profile_sha256;
+        self.default_capacity = capacity;
+        self
     }
 }
 
@@ -158,6 +180,12 @@ pub(crate) async fn select_and_adopt_v2(
             }
         };
 
+        tracing::debug!(
+            pool_id = %receipt.pool_id,
+            replayed = receipt.replayed,
+            promoted_from_preparing = receipt.promoted_from_preparing,
+            "warm pool v2 claim guard committed"
+        );
         if receipt.promoted_from_preparing {
             deps.wake.lane_committed(req.lane);
             deps.wake.warm_pool_committed(&receipt.pool_id);
@@ -248,6 +276,7 @@ async fn resolve_or_ensure_pool(
 ) -> Result<(CachedPoolView, &'static str), ProvisionPoolV2Error> {
     if let Some(pool_id) = req.custom_pool_id.as_deref() {
         if let Some(view) = deps.adapter.get_cached(pool_id) {
+            trace_cached_view(&view);
             return Ok((view, classify_cached_hit(&view)));
         }
         return Err(ProvisionPoolV2Error::Retryable(format!(
@@ -255,15 +284,46 @@ async fn resolve_or_ensure_pool(
         )));
     }
     if let Some(view) = deps.adapter.select_cached(&req.image, Some(req.lane)) {
+        trace_cached_view(&view);
         return Ok((view, classify_cached_hit(&view)));
     }
 
     // Cache miss -> PoolOp 3 on-demand zero-replica cold pool creation.
     record_select_outcome("cold_miss");
+    if let Some(cold) = &deps.cold_pools {
+        let spec = NativePoolSpec {
+            cold_canary: false,
+            image: layer3_adapter::released_image(req.image.clone()),
+            cpu_millis: deps.default_capacity.cpu_millis,
+            memory_mib: deps.default_capacity.memory_mib,
+            home: req.home_volume_request.policy.clone(),
+        };
+        let record = cold
+            .ensure(&spec, req.lane, &deps.owner_member, now_ms())
+            .await
+            .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?;
+        let active = cold
+            .await_active(
+                &record.target.pool_id,
+                Instant::now() + deps.cold_ready_wait_budget,
+            )
+            .await
+            .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?;
+        if !active {
+            return Err(ProvisionPoolV2Error::Retryable(format!(
+                "timed out waiting for cold pool `{}` to activate",
+                record.target.pool_id
+            )));
+        }
+        let view = wait_for_cached_pool(deps, &record.target.pool_id).await?;
+        trace_cached_view(&view);
+        return Ok((view, "cold_pool_created"));
+    }
     let cold_pool_id = ensure_cold_target(deps, req).await?;
     deps.wake.warm_pool_committed(&cold_pool_id);
 
     let view = wait_for_cached_pool(deps, &cold_pool_id).await?;
+    trace_cached_view(&view);
     Ok((view, "cold_pool_created"))
 }
 
@@ -284,6 +344,7 @@ async fn ensure_cold_target(
             lane: req.lane,
             image: req.image.clone(),
             isolation_profile_sha256: req.isolation_profile_sha256.clone(),
+            configuration: None,
             idle_ttl_ms: None,
             op_id: format!("cold-ensure:{}:{generation}", req.ctx.lease.op_id),
             owner_member: deps.owner_member.clone(),
@@ -349,6 +410,19 @@ async fn activate_abort_cleanup(
             "failed to activate PoolClaimCleanup on abort; recovery sweep will reconcile"
         ),
     }
+}
+
+fn trace_cached_view(view: &CachedPoolView) {
+    tracing::debug!(
+        pool_id = %view.pool_id,
+        image = %view.image,
+        lane = ?view.lane,
+        spec_replicas = view.spec_replicas,
+        ready_replicas = view.ready_replicas,
+        op_fence = view.op_fence,
+        observed_at_ms = view.observed_at_ms,
+        "selected cached warm pool v2 target"
+    );
 }
 
 fn classify_cached_hit(view: &CachedPoolView) -> &'static str {

@@ -22,11 +22,12 @@ use mongodb::{
 };
 
 use super::{
+    adapter_contract::DetachedHomeAuthority,
     documents::{
         decode_claim_lease, decode_lane_release, decode_target, encode_claim_lease,
         encode_lane_release, encode_target,
     },
-    DetachedHomeAuthority, LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolTargetDoc,
+    LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolTargetDoc,
 };
 use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget};
 
@@ -214,6 +215,11 @@ fn document_codecs_encode_strict_i64_and_active_lane_status() {
             op_lease: Some(lease),
         },
         image: "example.invalid/runtime:v1".into(),
+        configuration: None,
+        binding: None,
+        revision: 1,
+        last_op_fence: 1,
+        pending_admin_settlement: None,
         observed_ready_replicas: 3,
         observed_spec_replicas: 3,
         last_reconciled_at_ms: Some(1_000),

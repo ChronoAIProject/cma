@@ -210,7 +210,7 @@ impl ShardRouter {
     pub(crate) async fn run_membership_updates(
         &self,
         coordinator: &OwnershipCoordinator,
-        lanes: &[Arc<Notify>; 4],
+        lanes: &[Arc<Notify>],
         mut shutdown: watch::Receiver<bool>,
     ) {
         let mut updates = coordinator.subscribe_membership();

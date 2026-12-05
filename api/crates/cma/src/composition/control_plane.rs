@@ -182,11 +182,11 @@ impl ControlPlaneComposition {
         )?;
         let outbox = outbox.worker(&stores, routing.clone(), &shard_membership, &workers);
         let wake =
-            shard_membership.post_commit_wake(relay.as_ref(), routing, worker_holder.clone())?;
+            shard_membership.post_commit_wake(relay.as_ref(), routing.clone(), worker_holder.clone())?;
         let admin = runtime_inventory::admin_state(
             config.features,
             Arc::clone(&settings),
-            access::sandbox_operators(&stores, &activity, config.features, wake),
+            access::sandbox_operators(&stores, &activity, config.features, wake.clone()),
             Arc::clone(&activity),
             Arc::clone(&adapter),
         )
@@ -196,6 +196,14 @@ impl ControlPlaneComposition {
         .with_platform_spend(stores::platform_spend(&stores, &activity, &settings))
         .with_admission_ceilings(stores::admission_ceilings(&stores, config))
         .with_admission_control(stores::admission_control(&stores, config));
+        let (admin, warm_pool_v2) = warm_pool_v2::attach(
+            config,
+            &stores,
+            adapters.agent_sandbox_pools,
+            (&routing, &wake, &worker_holder),
+            &sandbox_lifecycle,
+            admin,
+        )?;
         let admin = runtime.attach_admin(admin, &stores);
         let (admin, binding_diagnostics) = binding_diagnostics::compose(
             config,
@@ -431,6 +439,7 @@ impl ControlPlaneComposition {
             sandbox_control_scheduler,
             sandbox_lifecycle,
             native_warm_pools,
+            warm_pool_v2,
             runtime_pointer: runtime.pointer,
             native_prepared: adapters.preparation,
             agent_access_worker: agent_access.worker,

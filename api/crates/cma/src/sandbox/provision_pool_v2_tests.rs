@@ -42,8 +42,7 @@ use crate::{
         warm_pools_v2::{
             adapter_contract::{
                 AbortedClaimAbsence, CachedPoolView, DetachedHomeAuthority,
-                NativePoolControlV2Port, PoolFenceMetadata, PoolReconcileSpec, PoolRemovalStatus,
-                V2ClaimRequest,
+                NativePoolControlV2Port, V2ClaimRequest,
             },
             AdminAdmitOutcome, AdminPoolWriteRequest, ClaimGuardReceipt, EnsureColdTargetInput,
             LanePromotionOutcome, LaneReleaseDoc, LaneStageOutcome, Op1BClaimGuardInput,
@@ -157,6 +156,24 @@ impl WarmPoolV2Store for FakeStore {
     ) -> Result<bool, WarmPoolV2StoreError> {
         unreachable!()
     }
+    async fn tx_abort_lane_candidate(
+        &self,
+        _: WarmPoolLane,
+        _: u64,
+        _: &str,
+        _: i64,
+    ) -> Result<bool, WarmPoolV2StoreError> {
+        unreachable!()
+    }
+    async fn tx_retarget_lane_default(
+        &self,
+        _: WarmPoolLane,
+        _: &str,
+        _: u32,
+        _: i64,
+    ) -> Result<bool, WarmPoolV2StoreError> {
+        unreachable!()
+    }
     async fn tx_ensure_on_demand_cold_target(
         &self,
         input: &EnsureColdTargetInput,
@@ -183,6 +200,11 @@ impl WarmPoolV2Store for FakeStore {
                 op_lease: None,
             },
             image: input.image.clone(),
+            configuration: input.configuration.clone(),
+            binding: None,
+            revision: 1,
+            last_op_fence: 0,
+            pending_admin_settlement: None,
             observed_ready_replicas: 0,
             observed_spec_replicas: 0,
             last_reconciled_at_ms: None,
@@ -296,28 +318,8 @@ impl NativePoolControlV2Port for FakeAdapter {
             .find(|p| p.pool_id == pool_id)
             .cloned()
     }
-    fn is_synced(&self) -> bool {
-        true
-    }
     fn watch_changed(&self) -> watch::Receiver<u64> {
         self.watch_tx.subscribe()
-    }
-    async fn ensure_pool(&self, _: &PoolReconcileSpec) -> layer3_adapter::Result<CachedPoolView> {
-        unreachable!()
-    }
-    async fn patch_pool_replicas(
-        &self,
-        _: &str,
-        _: u32,
-        _: &PoolFenceMetadata,
-    ) -> layer3_adapter::Result<()> {
-        unreachable!()
-    }
-    async fn delete_pool_and_confirm_absent(
-        &self,
-        _: &str,
-    ) -> layer3_adapter::Result<PoolRemovalStatus> {
-        unreachable!()
     }
     async fn claim_and_adopt_once(
         &self,
@@ -351,6 +353,7 @@ impl NativePoolControlV2Port for FakeAdapter {
     }
     async fn delete_aborted_claim_and_confirm_absent(
         &self,
+        _: &str,
         _: &str,
         _: Option<&str>,
     ) -> layer3_adapter::Result<AbortedClaimAbsence> {

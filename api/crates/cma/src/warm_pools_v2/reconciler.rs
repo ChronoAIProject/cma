@@ -115,6 +115,11 @@ impl PoolTargetReconciler {
         now_ms: i64,
     ) -> Result<PoolStep, WarmPoolV2Error> {
         let observation = self.control.observe(&record.target.pool_id);
+        tracing::trace!(
+            pool_id = %record.target.pool_id,
+            provider_op_fence = ?observation.and_then(|observed| observed.op_fence),
+            "evaluating warm pool v2 target"
+        );
         metrics::record_target(record, observation, now_ms);
         let step = match record.target.status {
             WarmPoolStatus::Preparing => self.prepare(record, observation, member, now_ms).await,

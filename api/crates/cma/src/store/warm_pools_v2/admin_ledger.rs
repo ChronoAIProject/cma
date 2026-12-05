@@ -1,21 +1,66 @@
 //! Helpers for 3-state admin idempotency ledger rows stored in `operation_claims`.
 
-use layer2_core::{
-    operation_keys::{ingress_payload_digest, DeterministicKeyTree},
-    sandbox::lifecycle::OpExecPhase,
-    warm_pool::{PoolOpKind, PoolOpLease},
-};
+use layer2_core::operation_keys::{ingress_payload_digest, DeterministicKeyTree};
 use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document},
     ClientSession, Collection,
 };
 
 use super::{
-    documents::{encode_preempt_lease_template, AdminSettledOutcome},
-    AdminOpSettlementKey, AdminPoolWriteKind, AdminPoolWriteRequest, WarmPoolV2StoreError,
+    documents::AdminSettledOutcome, AdminOpSettlementKey, AdminPoolWriteKind,
+    AdminPoolWriteRequest, WarmPoolV2StoreError,
 };
+use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 
 pub(super) const ADMIN_OUTCOME_RETENTION_MS: i64 = 86_400_000;
+
+pub(super) async fn insert_admin_claim_in_session(
+    operation_claims: &Collection<Document>,
+    tx: &mut ClientSession,
+    id_doc: &Document,
+    req: &AdminPoolWriteRequest,
+    fingerprint: &[u8; 32],
+    digest_hex: &str,
+    immediate_settled: Option<&AdminSettledOutcome>,
+) -> Result<(), WarmPoolV2StoreError> {
+    let (outcome_bson, admin_state, expires_at) = match immediate_settled {
+        Some(settled) => {
+            let bytes = serde_json::to_vec(settled)
+                .map_err(|_| WarmPoolV2StoreError::Invalid("settled_outcome_json"))?;
+            (
+                Bson::Binary(Binary {
+                    subtype: BinarySubtype::Generic,
+                    bytes,
+                }),
+                "settled",
+                Bson::DateTime(DateTime::from_millis(
+                    req.now_ms.saturating_add(ADMIN_OUTCOME_RETENTION_MS),
+                )),
+            )
+        }
+        None => (Bson::Null, "accepted", Bson::Null),
+    };
+    operation_claims
+        .insert_one(doc! {
+            "_id": id_doc.clone(),
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "claim_id": &req.op_id,
+            "fingerprint": Binary {
+                subtype: BinarySubtype::Generic,
+                bytes: fingerprint.to_vec(),
+            },
+            "payload_digest": digest_hex,
+            "outcome": outcome_bson,
+            "recovery_required": false,
+            "expires_at": expires_at,
+            "pool_id": &req.pool_id,
+            "admin_state": admin_state,
+            "created_at_ms": req.now_ms,
+        })
+        .session(tx)
+        .await?;
+    Ok(())
+}
 
 pub(super) async fn settle_admin_idempotency_in_session(
     operation_claims: &Collection<Document>,
@@ -81,6 +126,10 @@ pub(super) fn admin_payload_digest(
             "pool_id": req.pool_id,
             "target_replicas": target_replicas,
         }),
+        AdminPoolWriteKind::Reconcile => serde_json::json!({
+            "kind": "reconcile",
+            "pool_id": req.pool_id,
+        }),
         AdminPoolWriteKind::Delete => serde_json::json!({
             "kind": "delete",
             "pool_id": req.pool_id,
@@ -89,27 +138,6 @@ pub(super) fn admin_payload_digest(
     let bytes = serde_json::to_vec(&canonical)
         .map_err(|_| WarmPoolV2StoreError::Invalid("admin_payload_json"))?;
     Ok(ingress_payload_digest(&bytes))
-}
-
-pub(super) fn make_admin_lease_template(
-    op_id: &str,
-    op_kind: PoolOpKind,
-    owner_member: &str,
-    now_ms: i64,
-) -> Result<Document, WarmPoolV2StoreError> {
-    let lease_ms = i64::try_from(PoolOpLease::LEASE_DURATION.as_millis())
-        .map_err(|_| WarmPoolV2StoreError::Invalid("lease_duration"))?;
-    let budget_ms = i64::try_from(op_kind.hard_deadline().as_millis())
-        .map_err(|_| WarmPoolV2StoreError::Invalid("op_deadline"))?;
-    encode_preempt_lease_template(
-        op_id,
-        op_kind,
-        owner_member,
-        None,
-        now_ms.saturating_add(lease_ms),
-        now_ms.saturating_add(budget_ms),
-        OpExecPhase::Executing,
-    )
 }
 
 pub(super) fn hex_to_32_bytes(hex: &str) -> Result<[u8; 32], WarmPoolV2StoreError> {

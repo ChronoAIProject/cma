@@ -10,6 +10,9 @@ mod admin_ledger;
 mod admin_txns;
 mod claim_txns;
 pub(crate) mod documents;
+pub(crate) mod layer3_bridge;
+mod lease_ops;
+pub(crate) mod prepared_buffer;
 mod reconcile_txns;
 mod release_queries;
 mod release_txns;
@@ -38,16 +41,13 @@ use crate::{
     },
 };
 
-pub(crate) use adapter_contract::DetachedHomeAuthority;
-pub(crate) use documents::{
-    AdminSettledOutcome, LaneReleaseDoc, PoolClaimLeaseDoc, WarmPoolTargetDoc,
-};
+pub(crate) use documents::{LaneReleaseDoc, WarmPoolTargetDoc};
+use types::AdminOpSettlementKey;
 pub(crate) use types::{
-    AdminAdmitOutcome, AdminOpSettlementKey, AdminPoolWriteKind, AdminPoolWriteRequest,
-    ClaimGuardReceipt, EnsureColdTargetInput, LanePromotionOutcome, LaneStageOutcome,
-    Op1BClaimGuardInput, OpLeaseTakeoverOutcome, PoolStatusTransitionInput,
-    PreparedRefillGuardInput, PromoteLaneCandidateInput, ReconcileObservation,
-    StageLaneCandidateInput, WarmPoolV2StoreError,
+    AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, ClaimGuardReceipt,
+    EnsureColdTargetInput, LanePromotionOutcome, LaneStageOutcome, Op1BClaimGuardInput,
+    OpLeaseTakeoverOutcome, PoolStatusTransitionInput, PreparedRefillGuardInput,
+    PromoteLaneCandidateInput, ReconcileObservation, StageLaneCandidateInput, WarmPoolV2StoreError,
 };
 
 /// MongoDB-backed implementation of `WarmPoolV2Store`.
@@ -85,10 +85,12 @@ impl MongoWarmPoolV2Store {
         Self::new(&database, deployment_id)
     }
 
+    #[cfg(test)]
     pub(crate) fn outbox(&self) -> &OutboxDebtStore {
         &self.outbox
     }
 
+    #[cfg(test)]
     pub(crate) fn deployment_id(&self) -> &str {
         &self.deployment_id
     }
@@ -166,7 +168,7 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
         claim_key: &str,
         debt_key: &str,
         sandbox_ctx: &OperationContext,
-        authority: &DetachedHomeAuthority,
+        authority: &adapter_contract::DetachedHomeAuthority,
         now_ms: i64,
     ) -> Result<Option<String>, WarmPoolV2StoreError>;
 
@@ -194,11 +196,28 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
         input: &PromoteLaneCandidateInput,
     ) -> Result<LanePromotionOutcome, WarmPoolV2StoreError>;
 
+    #[cfg(test)]
     async fn tx_abort_expired_candidate(
         &self,
         lane: WarmPoolLane,
         expected_lane_fence: u64,
         candidate_pool_id: &str,
+        now_ms: i64,
+    ) -> Result<bool, WarmPoolV2StoreError>;
+
+    async fn tx_abort_lane_candidate(
+        &self,
+        lane: WarmPoolLane,
+        expected_release_seq: u64,
+        candidate_pool_id: &str,
+        now_ms: i64,
+    ) -> Result<bool, WarmPoolV2StoreError>;
+
+    async fn tx_retarget_lane_default(
+        &self,
+        lane: WarmPoolLane,
+        pool_id: &str,
+        target_replicas: u32,
         now_ms: i64,
     ) -> Result<bool, WarmPoolV2StoreError>;
 
@@ -292,7 +311,7 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
         claim_key: &str,
         debt_key: &str,
         sandbox_ctx: &OperationContext,
-        authority: &DetachedHomeAuthority,
+        authority: &adapter_contract::DetachedHomeAuthority,
         now_ms: i64,
     ) -> Result<Option<String>, WarmPoolV2StoreError> {
         self.tx_commit_adoption_and_detach_impl(claim_key, debt_key, sandbox_ctx, authority, now_ms)
@@ -333,6 +352,7 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
         self.tx_promote_lane_candidate_impl(input).await
     }
 
+    #[cfg(test)]
     async fn tx_abort_expired_candidate(
         &self,
         lane: WarmPoolLane,
@@ -341,6 +361,28 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
         now_ms: i64,
     ) -> Result<bool, WarmPoolV2StoreError> {
         self.tx_abort_expired_candidate_impl(lane, expected_lane_fence, candidate_pool_id, now_ms)
+            .await
+    }
+
+    async fn tx_abort_lane_candidate(
+        &self,
+        lane: WarmPoolLane,
+        expected_release_seq: u64,
+        candidate_pool_id: &str,
+        now_ms: i64,
+    ) -> Result<bool, WarmPoolV2StoreError> {
+        self.tx_abort_lane_candidate_impl(lane, expected_release_seq, candidate_pool_id, now_ms)
+            .await
+    }
+
+    async fn tx_retarget_lane_default(
+        &self,
+        lane: WarmPoolLane,
+        pool_id: &str,
+        target_replicas: u32,
+        now_ms: i64,
+    ) -> Result<bool, WarmPoolV2StoreError> {
+        self.tx_retarget_lane_default_impl(lane, pool_id, target_replicas, now_ms)
             .await
     }
 

@@ -105,6 +105,7 @@ pub(crate) struct SandboxLifecycleComposition {
     inline_lifecycle: Option<crate::agent_lifecycle::LifecycleDrain>,
     warmup: super::warmup::LegacyWarmSandboxCleanup,
     reconciliation: SandboxReconciler,
+    sandbox_worker: Arc<SandboxWorker>,
     sandbox: SandboxScheduler,
     retirement_wakes: Option<SandboxScheduler>,
     workspace: SandboxScheduler,
@@ -122,6 +123,13 @@ pub(crate) struct SandboxLifecycleComposition {
 impl SandboxLifecycleComposition {
     pub(crate) fn binding_diagnostics(&self) -> Arc<dyn crate::binding_diagnostics::LocalSource> {
         self.reconciliation.binding_diagnostics()
+    }
+
+    pub(crate) fn install_warm_pool_v2(
+        &self,
+        deps: Arc<super::provision_pool_v2::ProvisionPoolV2Deps>,
+    ) {
+        self.sandbox_worker.install_warm_pool_v2(deps);
     }
 
     pub(crate) fn register_inline_lifecycle(
@@ -396,6 +404,7 @@ impl SandboxLifecycleComposition {
             warmup,
             updates,
             reconciliation: reconciliation.with_revive_recovery_worker(sandbox_worker.clone()),
+            sandbox_worker: Arc::clone(&sandbox_worker),
             sandbox: SandboxScheduler::new(sandbox_worker, dependencies.routing.clone())
                 .with_admission_wake(sandbox_admitted),
             retirement_wakes: None,

@@ -1,7 +1,8 @@
 //! Transactional lane release candidate staging and atomic cutover promotion.
 
 use cma_am_mongo_primitives::guarded::{
-    preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
+    lifecycle_admission_filter, preempt_with_fence, transition_with_fence, PreemptionOutcome,
+    TransitionOutcome,
 };
 use layer2_core::{
     sandbox::lifecycle::OpExecPhase,
@@ -10,13 +11,14 @@ use layer2_core::{
         WarmPoolStatus, WarmPoolTarget, LANE_RELEASE_ACTIVE_STATUS, MAX_TARGET_REPLICAS,
     },
 };
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::{doc, Bson, Document};
 
 use super::{
     documents::{
         decode_lane_release, decode_target, encode_candidate, encode_preempt_lease_template,
         encode_target, signed_u64,
     },
+    lease_ops::install_monotonic_pool_lease,
     LanePromotionOutcome, LaneStageOutcome, MongoWarmPoolV2Store, PromoteLaneCandidateInput,
     StageLaneCandidateInput, WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
@@ -44,6 +46,13 @@ impl MongoWarmPoolV2Store {
                     .await?
                     .ok_or(WarmPoolV2StoreError::NotFound)?;
                 let current_lane = decode_lane_release(&raw_lane)?;
+                if let Some(expected_seq) = input.expected_release_seq {
+                    if current_lane.release.release_seq != expected_seq
+                        || current_lane.release.candidate.is_some()
+                    {
+                        return Err(WarmPoolV2StoreError::Conflict("lane_release_seq_moved"));
+                    }
+                }
                 let (staged_release, preempted_pool_id) = current_lane
                     .release
                     .stage_candidate(
@@ -113,32 +122,26 @@ impl MongoWarmPoolV2Store {
                     {
                         let old_doc = decode_target(&old_raw)?;
                         if old_doc.target.status == WarmPoolStatus::Preparing {
-                            let drain_budget = i64::try_from(
-                                PoolOpKind::DrainPool.hard_deadline().as_millis(),
-                            )
-                            .map_err(|_| WarmPoolV2StoreError::Invalid("drain_deadline"))?;
-                            let drain_lease = encode_preempt_lease_template(
-                                &format!("preempt:{}", input.op_id),
+                            let drain_lease = PoolOpLease::successor(
+                                old_doc.target.op_lease.as_ref(),
+                                format!("preempt:{}", input.op_id),
                                 PoolOpKind::DrainPool,
-                                &input.owner_member,
-                                None,
-                                input.now_ms.saturating_add(lease_ms),
-                                input.now_ms.saturating_add(drain_budget),
-                                OpExecPhase::Executing,
-                            )?;
-                            let _ = preempt_with_fence(
+                                input.owner_member.clone(),
+                                input.now_ms,
+                            )
+                            .ok_or(WarmPoolV2StoreError::Invalid("preempt_drain_lease"))?;
+                            let _ = install_monotonic_pool_lease(
                                 &self.targets,
                                 tx,
-                                old_pool_id,
+                                &old_doc,
                                 drain_lease,
                                 doc! {
-                                    "$set": {
-                                        "status": WarmPoolStatus::Draining.as_str(),
-                                        "target_replicas": 0_i64,
-                                        "retire_eligible_after_ms": input.now_ms,
-                                        "updated_at_ms": input.now_ms,
-                                    }
+                                    "status": WarmPoolStatus::Draining.as_str(),
+                                    "target_replicas": 0_i64,
+                                    "retire_eligible_after_ms": input.now_ms,
+                                    "updated_at_ms": input.now_ms,
                                 },
+                                true,
                             )
                             .await?;
                         }
@@ -169,6 +172,7 @@ impl MongoWarmPoolV2Store {
                         input.now_ms,
                     )
                     .ok_or(WarmPoolV2StoreError::Invalid("target_op_lease"))?;
+                    let target_fence = target_lease.op_fence;
                     let target_doc = WarmPoolTargetDoc {
                         target: WarmPoolTarget {
                             pool_id: input.pool_id.clone(),
@@ -187,6 +191,11 @@ impl MongoWarmPoolV2Store {
                             op_lease: Some(target_lease),
                         },
                         image: input.target_image.clone(),
+                        configuration: input.configuration.clone(),
+                        binding: None,
+                        revision: 1,
+                        last_op_fence: target_fence,
+                        pending_admin_settlement: None,
                         observed_ready_replicas: 0,
                         observed_spec_replicas: 0,
                         last_reconciled_at_ms: None,
@@ -254,27 +263,50 @@ impl MongoWarmPoolV2Store {
                     .ok_or(WarmPoolV2StoreError::Invalid("promoted_active_image"))?;
                 let next_seq = signed_u64(promoted_release.release_seq, "release_seq")?;
 
-                match transition_with_fence(
-                    &self.lane_releases,
-                    tx,
-                    input.lane.as_str(),
-                    input.expected_lane_fence,
-                    LANE_RELEASE_ACTIVE_STATUS,
-                    doc! {
-                        "$set": {
-                            "release_seq": next_seq,
-                            "active_image": active_image,
-                            "active_default_pool_id": &input.candidate_pool_id,
-                            "candidate": Bson::Null,
-                            "updated_at_ms": input.now_ms,
+                let lane_mutation = doc! {
+                    "$set": {
+                        "release_seq": next_seq,
+                        "active_image": active_image,
+                        "active_default_pool_id": &input.candidate_pool_id,
+                        "candidate": Bson::Null,
+                        "updated_at_ms": input.now_ms,
+                    }
+                };
+                match input.expected_lane_fence {
+                    Some(fence) => match transition_with_fence(
+                        &self.lane_releases,
+                        tx,
+                        input.lane.as_str(),
+                        fence,
+                        LANE_RELEASE_ACTIVE_STATUS,
+                        lane_mutation,
+                    )
+                    .await?
+                    {
+                        TransitionOutcome::Applied => {}
+                        TransitionOutcome::StaleFence => {
+                            return Err(WarmPoolV2StoreError::StaleFence);
+                        }
+                        TransitionOutcome::Superseded => {
+                            return Err(WarmPoolV2StoreError::Superseded);
                         }
                     },
-                )
-                .await?
-                {
-                    TransitionOutcome::Applied => {}
-                    TransitionOutcome::StaleFence => return Err(WarmPoolV2StoreError::StaleFence),
-                    TransitionOutcome::Superseded => return Err(WarmPoolV2StoreError::Superseded),
+                    None => {
+                        let filter = lifecycle_admission_filter(
+                            input.lane.as_str(),
+                            None,
+                            LANE_RELEASE_ACTIVE_STATUS,
+                            Document::new(),
+                        )?;
+                        let res = self
+                            .lane_releases
+                            .update_one(filter, lane_mutation)
+                            .session(&mut *tx)
+                            .await?;
+                        if res.matched_count != 1 {
+                            return Err(WarmPoolV2StoreError::Superseded);
+                        }
+                    }
                 }
 
                 // Promote candidate target Preparing -> Active (or keep Active idempotently).
@@ -347,9 +379,11 @@ impl MongoWarmPoolV2Store {
                                     doc! {
                                         "$set": {
                                             "status": WarmPoolStatus::Draining.as_str(),
+                                            "target_replicas": 0_i64,
                                             "retire_eligible_after_ms": eligible_after,
                                             "updated_at_ms": input.now_ms,
-                                        }
+                                        },
+                                        "$inc": { "revision": 1_i64 },
                                     },
                                 )
                                 .session(&mut *tx)

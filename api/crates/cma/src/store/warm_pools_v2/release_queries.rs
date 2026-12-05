@@ -1,14 +1,14 @@
-//! Lane release bootstrap seeding, expired candidate abort, and shard-scoped read queries.
+//! Lane release bootstrap seeding, candidate abort, default retargeting, and shard-scoped queries.
 
 use cma_am_mongo_primitives::guarded::{transition_with_fence, TransitionOutcome};
 use futures_util::TryStreamExt as _;
 use layer2_core::warm_pool::{
-    LaneRelease, WarmPoolLane, WarmPoolStatus, LANE_RELEASE_ACTIVE_STATUS,
+    LaneRelease, WarmPoolLane, WarmPoolStatus, LANE_RELEASE_ACTIVE_STATUS, MAX_TARGET_REPLICAS,
 };
 use mongodb::bson::{doc, Bson};
 
 use super::{
-    documents::{decode_lane_release, decode_target, encode_lane_release},
+    documents::{decode_lane_release, decode_target, encode_lane_release, signed_u64},
     LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolV2StoreError,
 };
 
@@ -52,11 +52,52 @@ impl MongoWarmPoolV2Store {
         Ok(results)
     }
 
+    #[cfg(test)]
     pub(super) async fn tx_abort_expired_candidate_impl(
         &self,
         lane: WarmPoolLane,
         expected_lane_fence: u64,
         candidate_pool_id: &str,
+        now_ms: i64,
+    ) -> Result<bool, WarmPoolV2StoreError> {
+        self.tx_abort_lane_candidate_inner(
+            lane,
+            None,
+            Some(expected_lane_fence),
+            candidate_pool_id,
+            true,
+            now_ms,
+        )
+        .await
+    }
+
+    /// Abort a staged candidate (for either 900s expiry or superseding release),
+    /// guarded by `expected_release_seq` (WP-3 `PoolStore::abort_lane_candidate`).
+    pub(super) async fn tx_abort_lane_candidate_impl(
+        &self,
+        lane: WarmPoolLane,
+        expected_release_seq: u64,
+        candidate_pool_id: &str,
+        now_ms: i64,
+    ) -> Result<bool, WarmPoolV2StoreError> {
+        self.tx_abort_lane_candidate_inner(
+            lane,
+            Some(expected_release_seq),
+            None,
+            candidate_pool_id,
+            false,
+            now_ms,
+        )
+        .await
+    }
+
+    async fn tx_abort_lane_candidate_inner(
+        &self,
+        lane: WarmPoolLane,
+        expected_release_seq: Option<u64>,
+        expected_lane_fence: Option<u64>,
+        candidate_pool_id: &str,
+        require_expired: bool,
         now_ms: i64,
     ) -> Result<bool, WarmPoolV2StoreError> {
         if candidate_pool_id.is_empty() {
@@ -72,31 +113,63 @@ impl MongoWarmPoolV2Store {
                     .await?
                     .ok_or(WarmPoolV2StoreError::NotFound)?;
                 let current_lane = decode_lane_release(&raw_lane)?;
+                if expected_release_seq
+                    .is_some_and(|seq| current_lane.release.release_seq != seq)
+                {
+                    return Ok(false);
+                }
                 let Some(candidate) = current_lane.release.candidate.as_ref() else {
                     return Ok(false);
                 };
-                if candidate.pool_id != candidate_pool_id || !candidate.is_expired(now_ms) {
+                if candidate.pool_id != candidate_pool_id
+                    || (require_expired && !candidate.is_expired(now_ms))
+                {
                     return Ok(false);
                 }
 
-                match transition_with_fence(
-                    &self.lane_releases,
-                    tx,
-                    lane.as_str(),
-                    expected_lane_fence,
-                    LANE_RELEASE_ACTIVE_STATUS,
-                    doc! {
-                        "$set": {
-                            "candidate": Bson::Null,
-                            "updated_at_ms": now_ms,
+                let lane_mutation = doc! {
+                    "$set": {
+                        "candidate": Bson::Null,
+                        "updated_at_ms": now_ms,
+                    }
+                };
+                if let Some(fence) = expected_lane_fence {
+                    match transition_with_fence(
+                        &self.lane_releases,
+                        tx,
+                        lane.as_str(),
+                        fence,
+                        LANE_RELEASE_ACTIVE_STATUS,
+                        lane_mutation,
+                    )
+                    .await?
+                    {
+                        TransitionOutcome::Applied => {}
+                        TransitionOutcome::StaleFence => {
+                            return Err(WarmPoolV2StoreError::StaleFence);
                         }
-                    },
-                )
-                .await?
-                {
-                    TransitionOutcome::Applied => {}
-                    TransitionOutcome::StaleFence => return Err(WarmPoolV2StoreError::StaleFence),
-                    TransitionOutcome::Superseded => return Err(WarmPoolV2StoreError::Superseded),
+                        TransitionOutcome::Superseded => {
+                            return Err(WarmPoolV2StoreError::Superseded);
+                        }
+                    }
+                } else {
+                    let seq_i64 = signed_u64(current_lane.release.release_seq, "release_seq")?;
+                    let res = self
+                        .lane_releases
+                        .update_one(
+                            doc! {
+                                "_id": lane.as_str(),
+                                "status": LANE_RELEASE_ACTIVE_STATUS,
+                                "release_seq": seq_i64,
+                                "candidate.pool_id": candidate_pool_id,
+                            },
+                            lane_mutation,
+                        )
+                        .session(&mut *tx)
+                        .await?;
+                    if res.matched_count != 1 {
+                        return Ok(false);
+                    }
                 }
 
                 if let Some(cand_raw) = self
@@ -106,21 +179,34 @@ impl MongoWarmPoolV2Store {
                     .await?
                 {
                     let cand_doc = decode_target(&cand_raw)?;
-                    if cand_doc.target.status == WarmPoolStatus::Preparing {
+                    if matches!(
+                        cand_doc.target.status,
+                        WarmPoolStatus::Preparing | WarmPoolStatus::Active
+                    ) {
+                        let max_fence = cand_doc.last_op_fence.max(
+                            cand_doc
+                                .target
+                                .op_lease
+                                .as_ref()
+                                .map_or(0, |l| l.op_fence),
+                        );
                         let _ = self
                             .targets
                             .update_one(
                                 doc! {
                                     "_id": candidate_pool_id,
-                                    "status": WarmPoolStatus::Preparing.as_str(),
+                                    "status": cand_doc.target.status.as_str(),
                                 },
                                 doc! {
                                     "$set": {
                                         "status": WarmPoolStatus::Draining.as_str(),
                                         "target_replicas": 0_i64,
                                         "retire_eligible_after_ms": now_ms,
+                                        "op_lease": Bson::Null,
+                                        "last_op_fence": signed_u64(max_fence, "last_op_fence")?,
                                         "updated_at_ms": now_ms,
-                                    }
+                                    },
+                                    "$inc": { "revision": 1_i64 },
                                 },
                             )
                             .session(&mut *tx)
@@ -128,6 +214,54 @@ impl MongoWarmPoolV2Store {
                     }
                 }
                 Ok(true)
+            })
+        })
+        .await
+    }
+
+    /// Update an active lane default pool's `target_replicas` in place (WP-3).
+    pub(super) async fn tx_retarget_lane_default_impl(
+        &self,
+        lane: WarmPoolLane,
+        pool_id: &str,
+        target_replicas: u32,
+        now_ms: i64,
+    ) -> Result<bool, WarmPoolV2StoreError> {
+        if pool_id.is_empty() || target_replicas > MAX_TARGET_REPLICAS {
+            return Err(WarmPoolV2StoreError::Invalid("retarget_lane_default_input"));
+        }
+        self.run_snapshot_tx(|tx| {
+            Box::pin(async move {
+                let Some(raw_lane) = self
+                    .lane_releases
+                    .find_one(doc! {
+                        "_id": lane.as_str(),
+                        "active_default_pool_id": pool_id,
+                    })
+                    .session(&mut *tx)
+                    .await?
+                else {
+                    return Ok(false);
+                };
+                let _ = decode_lane_release(&raw_lane)?;
+                let updated = self
+                    .targets
+                    .update_one(
+                        doc! {
+                            "_id": pool_id,
+                            "status": WarmPoolStatus::Active.as_str(),
+                        },
+                        doc! {
+                            "$set": {
+                                "target_replicas": i64::from(target_replicas),
+                                "updated_at_ms": now_ms,
+                            },
+                            "$inc": { "revision": 1_i64 },
+                        },
+                    )
+                    .session(&mut *tx)
+                    .await?;
+                Ok(updated.matched_count == 1)
             })
         })
         .await

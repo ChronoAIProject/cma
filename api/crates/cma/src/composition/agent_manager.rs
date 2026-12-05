@@ -55,6 +55,8 @@ pub(super) fn shard_routing(
             workspace_admitted.clone(),
             store.agent_admitted.clone(),
             Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
         ],
     };
     Ok(ShardRouting {
@@ -114,7 +116,7 @@ enum ShardSource {
 pub(super) struct ShardMembership {
     source: ShardSource,
     router: Arc<ShardRouter>,
-    wakes: [Arc<Notify>; 4],
+    wakes: [Arc<Notify>; 6],
 }
 
 impl ShardMembership {
@@ -124,7 +126,7 @@ impl ShardMembership {
 
     /// The local Outbox lane that commit wakes, relay pokes and placement changes notify.
     pub(super) fn outbox_wake(&self) -> Arc<Notify> {
-        let [_, _, _, outbox] = &self.wakes;
+        let [_, _, _, outbox, _, _] = &self.wakes;
         outbox.clone()
     }
 
@@ -136,8 +138,8 @@ impl ShardMembership {
     ) -> Result<WakeAfterCommit, String> {
         let lanes = self.wakes.clone();
         match relay {
-            Some(relay) => relay.install_wake_after_commit(routing, lanes),
-            None => Ok(WakeAfterCommit::standalone(routing, local, lanes)),
+            Some(relay) => relay.install_wake_after_commit_with_lanes(routing, lanes),
+            None => Ok(WakeAfterCommit::with_lanes(routing, local, lanes)),
         }
     }
 
@@ -402,7 +404,7 @@ mod outbox_mongo_tests {
         let wake = membership
             .post_commit_wake(None, routing.clone(), local.into())
             .unwrap();
-        let [_, _, _, outbox_wake] = membership.wakes.clone();
+        let [_, _, _, outbox_wake, _, _] = membership.wakes.clone();
         let workers = Workers::new();
         let activity = workers.get("outbox");
         let mut shutdown = ShutdownCoordinator::new();

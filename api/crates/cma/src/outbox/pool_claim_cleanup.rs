@@ -30,6 +30,7 @@ pub(crate) trait PoolClaimCleanupPort: Send + Sync {
     async fn delete_aborted_claim_and_confirm_absent(
         &self,
         claim_name: &str,
+        expected_claim_key: &str,
         last_known_sandbox_name: Option<&str>,
     ) -> layer3_adapter::Result<AbortedClaimAbsence>;
 }
@@ -50,10 +51,15 @@ impl PoolClaimCleanupPort for NativePoolCleanupBridge {
     async fn delete_aborted_claim_and_confirm_absent(
         &self,
         claim_name: &str,
+        expected_claim_key: &str,
         last_known_sandbox_name: Option<&str>,
     ) -> layer3_adapter::Result<AbortedClaimAbsence> {
         self.adapter
-            .delete_aborted_claim_and_confirm_absent(claim_name, last_known_sandbox_name)
+            .delete_aborted_claim_and_confirm_absent(
+                claim_name,
+                expected_claim_key,
+                last_known_sandbox_name,
+            )
             .await
     }
 }
@@ -89,6 +95,7 @@ impl PoolClaimCleanupEffects {
             .adapter
             .delete_aborted_claim_and_confirm_absent(
                 &payload.claim_name,
+                &payload.claim_key,
                 payload.last_known_sandbox_name.as_deref(),
             )
             .await

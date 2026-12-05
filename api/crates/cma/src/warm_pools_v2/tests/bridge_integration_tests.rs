@@ -1,0 +1,323 @@
+//! Cross-module integration tests uniting WP-1 (`MockNativePoolControlV2`),
+//! WP-2 (`Layer3WarmPoolBridge`, `NativePoolCleanupBridge`, `WakeAfterCommit`),
+//! and WP-3 (`Layer3PoolControlBridge`, `PoolTargetReconciler`, `PoolWake`).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::FutureExt as _;
+use layer2_core::{
+    agent_ownership::{
+        ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
+    },
+    operation_keys::DeterministicKeyTree,
+    warm_pool::{pool_shard_id, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget},
+};
+use layer3_adapter::{
+    agent_sandbox::{
+        MockNativePoolControlV2, NativePoolConfiguration, NativePoolPodPolicy, NativePoolSpec,
+    },
+    AdapterError, HomeVolumeRequest,
+};
+use tokio::{sync::Notify, time::Instant};
+
+use super::super::bridge::Layer3PoolControlBridge;
+use super::super::ports::{PoolControl, PoolControlError, PoolReconcile, PoolWake};
+use super::super::reconciler::{PoolStep, PoolTargetReconciler};
+use super::fake_store::{record_for, FakeStore};
+use super::fakes::{image, isolation, spec, FakeWake, MEMBER};
+use super::NOW;
+use crate::{
+    agent_manager::{
+        relay::{WakeAfterCommit, WorkKind},
+        shard_router::DispatchRouting,
+    },
+    outbox::pool_claim_cleanup::{NativePoolCleanupBridge, PoolClaimCleanupPort},
+    store::warm_pools_v2::{
+        adapter_contract::{
+            AbortedClaimAbsence, NativePoolControlV2Port, V2ClaimFence, V2ClaimRequest,
+        },
+        layer3_bridge::{normalize_k8s_claim_name, Layer3WarmPoolBridge},
+    },
+};
+
+fn real_spec(lane: WarmPoolLane, version: u32) -> NativePoolSpec {
+    let mut pool_spec = spec(&image(lane, version), 1000, 1024);
+    pool_spec.image = layer3_adapter::released_image(pool_spec.image.uri);
+    pool_spec
+}
+
+fn real_config(
+    namespace: &str,
+    deployment: &str,
+    pool_spec: NativePoolSpec,
+) -> NativePoolConfiguration {
+    let pod_policy = NativePoolPodPolicy {
+        runtime_class: None,
+        service_account: "cma-sandbox".into(),
+        image_pull_secrets: Vec::new(),
+        template_network_policy: None,
+        fs_group_change_policy: None,
+    };
+    let config_sha256 = layer3_adapter::provider_request_digest(&(
+        "native-pool-v1",
+        namespace,
+        deployment,
+        &pod_policy.runtime_class,
+        &pod_policy.service_account,
+        &pod_policy.image_pull_secrets,
+        &pool_spec,
+    ))
+    .unwrap();
+    NativePoolConfiguration {
+        spec: pool_spec,
+        pod_policy,
+        namespace: namespace.into(),
+        deployment: deployment.into(),
+        config_sha256,
+    }
+}
+
+#[tokio::test]
+async fn layer3_pool_control_bridge_reconciles_defends_aba_fence_and_retires_in_three_o1_steps() {
+    let mock = Arc::new(MockNativePoolControlV2::new("cma-test", "cma-test"));
+    let control: Arc<dyn PoolControl> = Arc::new(Layer3PoolControlBridge::new(mock.clone()));
+    let store = Arc::new(FakeStore::default());
+    let wake = Arc::new(FakeWake::default());
+    let reconciler = PoolTargetReconciler::new(store.clone(), control.clone(), wake);
+
+    let cfg = real_config("cma-test", "cma-test", real_spec(WarmPoolLane::Agent, 1));
+    let pool_id = cfg.config_sha256.clone();
+    store.insert(record_for(
+        WarmPoolTarget {
+            pool_id: pool_id.clone(),
+            shard_id: pool_shard_id(&pool_id),
+            lane_machine: false,
+            mode: WarmPoolMode::OperatorCustom,
+            status: WarmPoolStatus::Preparing,
+            isolation_profile_sha256: isolation(),
+            target_replicas: 2,
+            operator_replicas: Some(2),
+            active_claims: 0,
+            release_seq: 1,
+            retire_eligible_after_ms: None,
+            last_detached_at_ms: NOW,
+            idle_ttl_ms: None,
+            op_lease: None,
+        },
+        cfg.clone(),
+    ));
+
+    // Initial reconcile creates the pool at fence 1, then activates Preparing -> Active.
+    let step1 = reconciler
+        .reconcile(&store.target(&pool_id), &[], MEMBER, NOW)
+        .await
+        .unwrap();
+    assert_eq!(step1, PoolStep::Converged);
+    let step2 = reconciler
+        .reconcile(&store.target(&pool_id), &[], MEMBER, NOW + 10)
+        .await
+        .unwrap();
+    assert_eq!(step2, PoolStep::Activated);
+    assert_eq!(control.observe(&pool_id).unwrap().desired_replicas, 2);
+
+    // Resize to 4 advances fence to 2; a late replay with stale fence 1 is refused.
+    store.state().targets.get_mut(&pool_id).unwrap().target.target_replicas = 4;
+    let step3 = reconciler
+        .reconcile(&store.target(&pool_id), &[], MEMBER, NOW + 20)
+        .await
+        .unwrap();
+    assert_eq!(step3, PoolStep::Converged);
+    assert_eq!(control.observe(&pool_id).unwrap().op_fence, Some(2));
+
+    let stale = control
+        .reconcile(&PoolReconcile {
+            pool_id: pool_id.clone(),
+            configuration: cfg.clone(),
+            target_replicas: 2,
+            op_id: "stale-op".into(),
+            op_fence: 1,
+            release_seq: 1,
+        })
+        .await;
+    assert_eq!(stale, Err(PoolControlError::Superseded));
+
+    // Drain to 0, transition to Removing, and execute 3-step O(1) retirement with 0 LISTs.
+    {
+        let mut guard = store.state();
+        let rec = guard.targets.get_mut(&pool_id).unwrap();
+        rec.target.status = WarmPoolStatus::Draining;
+        rec.target.target_replicas = 0;
+        rec.target.retire_eligible_after_ms = Some(NOW + 30);
+    }
+    assert_eq!(
+        reconciler
+            .reconcile(&store.target(&pool_id), &[], MEMBER, NOW + 30)
+            .await
+            .unwrap(),
+        PoolStep::Converged
+    );
+    assert_eq!(
+        reconciler
+            .reconcile(&store.target(&pool_id), &[], MEMBER, NOW + 31)
+            .await
+            .unwrap(),
+        PoolStep::Removing
+    );
+    assert_eq!(
+        reconciler
+            .reconcile(&store.target(&pool_id), &[], MEMBER, NOW + 32)
+            .await
+            .unwrap(),
+        PoolStep::WaitingForProvider
+    );
+    assert_eq!(
+        reconciler
+            .reconcile(&store.target(&pool_id), &[], MEMBER, NOW + 33)
+            .await
+            .unwrap(),
+        PoolStep::WaitingForProvider
+    );
+    assert_eq!(
+        reconciler
+            .reconcile(&store.target(&pool_id), &[], MEMBER, NOW + 34)
+            .await
+            .unwrap(),
+        PoolStep::Retired
+    );
+    assert_eq!(store.target(&pool_id).target.status, WarmPoolStatus::Retired);
+    assert_eq!(mock.list_calls(), 0);
+}
+
+#[tokio::test]
+async fn layer3_warm_pool_bridge_normalizes_claim_name_and_enforces_claim_key_on_cleanup() {
+    let mock = Arc::new(MockNativePoolControlV2::new("cma-test", "cma-test"));
+    let wp3_control = Layer3PoolControlBridge::new(mock.clone());
+    let wp2_port: Arc<dyn NativePoolControlV2Port> =
+        Layer3WarmPoolBridge::new(mock.clone()).into_port();
+    let cleanup: Arc<dyn PoolClaimCleanupPort> = NativePoolCleanupBridge::new(wp2_port.clone());
+
+    let pool_spec = real_spec(WarmPoolLane::Agent, 2);
+    let cfg = real_config("cma-test", "cma-test", pool_spec.clone());
+    let binding = wp3_control
+        .reconcile(&PoolReconcile {
+            pool_id: cfg.config_sha256.clone(),
+            configuration: cfg.clone(),
+            target_replicas: 2,
+            op_id: "op-init".into(),
+            op_fence: 1,
+            release_seq: 1,
+        })
+        .await
+        .unwrap();
+
+    // Zero-HTTP cache select finds the newly reconciled pool.
+    let cached = wp2_port
+        .select_cached(&pool_spec.image.uri, Some(WarmPoolLane::Agent))
+        .expect("cached pool visible through Layer3WarmPoolBridge");
+    assert_eq!(cached.pool_id, cfg.config_sha256);
+    assert_eq!(cached.template_name, binding.template_name);
+
+    // WP-0/WP-2 bare 48-hex claim_name is normalized to cma-claim-<48-hex> for WP-1.
+    let bare_claim_name = DeterministicKeyTree::pool_claim_name("cma-test", "sbx-bridge-1", 1);
+    let claim_key = DeterministicKeyTree::pool_claim_lease_key("cma-test", "sbx-bridge-1", 1);
+    let full_claim_name = normalize_k8s_claim_name(&bare_claim_name);
+    assert!(full_claim_name.starts_with("cma-claim-"));
+
+    let authority = wp2_port
+        .claim_and_adopt_once(&V2ClaimRequest {
+            claim_name: bare_claim_name.clone(),
+            sandbox_id: "sbx-bridge-1".into(),
+            pool_id: cfg.config_sha256.clone(),
+            template_name: binding.template_name.clone(),
+            fence: V2ClaimFence {
+                pool_id: cfg.config_sha256.clone(),
+                op_id: "op-claim-1".into(),
+                op_fence: 1,
+                claim_key: claim_key.clone(),
+                sandbox_id: "sbx-bridge-1".into(),
+            },
+            home_volume_request: HomeVolumeRequest {
+                volume_id: "home-bridge-1".into(),
+                sandbox_id: "sbx-bridge-1".into(),
+                policy: pool_spec.home.clone(),
+                scope: None,
+            },
+            runtime_generation: 1,
+        })
+        .await
+        .unwrap();
+    assert_eq!(authority.claim_name, full_claim_name);
+    assert_eq!(authority.pool_id, cfg.config_sha256);
+
+    // Aborted-claim cleanup forwards expected_claim_key and fails closed on mismatch.
+    mock.set_claim_termination_polls(&full_claim_name, 1);
+    let wrong_key = "0".repeat(64);
+    assert!(matches!(
+        cleanup
+            .delete_aborted_claim_and_confirm_absent(&bare_claim_name, &wrong_key, None)
+            .await,
+        Err(AdapterError::Rejected(_))
+    ));
+    assert_eq!(
+        cleanup
+            .delete_aborted_claim_and_confirm_absent(&bare_claim_name, &claim_key, None)
+            .await
+            .unwrap(),
+        AbortedClaimAbsence::StillTerminating
+    );
+    assert!(matches!(
+        cleanup
+            .delete_aborted_claim_and_confirm_absent(&bare_claim_name, &claim_key, None)
+            .await
+            .unwrap(),
+        AbortedClaimAbsence::ConfirmedAbsent { .. }
+    ));
+    assert_eq!(mock.list_calls(), 0);
+}
+
+#[test]
+fn wake_after_commit_implements_pool_wake_for_warm_pool_and_prepared_buffer_lanes() {
+    let (router, routing) = DispatchRouting::standalone(MEMBER.into());
+    let started = Instant::now();
+    router
+        .replace_membership(
+            &MembershipUpdate::Confirmed(ConfirmedMembership {
+                sequence: 1,
+                routing_generation: 1,
+                membership: Membership {
+                    now_ms: 0,
+                    members: vec![Member {
+                        instance_id: MEMBER.into(),
+                        protocol: PROTOCOL_VERSION,
+                        relay_address: "http://fixture.invalid".into(),
+                        expires_at_ms: 60_000,
+                        draining: false,
+                        owned_agents: 0,
+                        max_owned_agents: 1,
+                    }],
+                },
+                sample_started_at: started,
+                valid_until: started + Duration::from_secs(60),
+            }),
+            started,
+        )
+        .unwrap();
+    let wake = WakeAfterCommit::with_lanes(
+        routing,
+        MEMBER.into(),
+        std::array::from_fn(|_| Arc::new(Notify::new())),
+    );
+    let warm_pool = wake.lane_notify(WorkKind::WarmPool);
+    let prepared = wake.lane_notify(WorkKind::PreparedBuffer);
+
+    PoolWake::pool_committed(&wake, "pool-1");
+    assert!(warm_pool.notified().now_or_never().is_some());
+    assert!(prepared.notified().now_or_never().is_none());
+
+    PoolWake::lane_committed(&wake, WarmPoolLane::Machine);
+    assert!(warm_pool.notified().now_or_never().is_some());
+
+    PoolWake::prepared_consumed(&wake, WarmPoolLane::Agent);
+    assert!(prepared.notified().now_or_never().is_some());
+}

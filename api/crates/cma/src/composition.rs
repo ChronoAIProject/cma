@@ -29,6 +29,7 @@ mod state;
 mod stores;
 mod suggestion_control;
 mod usage;
+mod warm_pool_v2;
 use crate::{
     auth::AuthState,
     config::Config,

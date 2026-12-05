@@ -329,8 +329,14 @@ impl LaneReleaseController {
         let provider_changed = self.control.changed();
         while !*stop.borrow() {
             for (lane, step) in self.pass(shards.as_ref(), now_ms()).await {
-                if let Err(error) = step {
-                    tracing::warn!(%lane, %error, "warm pool lane release pass failed");
+                match step {
+                    Ok(LaneStep::Current | LaneStep::Unconfigured) => {}
+                    Ok(step) => {
+                        tracing::debug!(%lane, ?step, "warm pool lane release pass completed");
+                    }
+                    Err(error) => {
+                        tracing::warn!(%lane, %error, "warm pool lane release pass failed");
+                    }
                 }
             }
             tokio::select! {

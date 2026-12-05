@@ -49,7 +49,7 @@ use crate::{
 
 struct ScriptedCleanupPort {
     responses: Mutex<Vec<layer3_adapter::Result<AbortedClaimAbsence>>>,
-    calls: Mutex<Vec<(String, Option<String>)>>,
+    calls: Mutex<Vec<(String, String, Option<String>)>>,
 }
 
 impl ScriptedCleanupPort {
@@ -60,7 +60,7 @@ impl ScriptedCleanupPort {
         }
     }
 
-    fn recorded_calls(&self) -> Vec<(String, Option<String>)> {
+    fn recorded_calls(&self) -> Vec<(String, String, Option<String>)> {
         self.calls.lock().unwrap().clone()
     }
 }
@@ -70,10 +70,12 @@ impl PoolClaimCleanupPort for ScriptedCleanupPort {
     async fn delete_aborted_claim_and_confirm_absent(
         &self,
         claim_name: &str,
+        expected_claim_key: &str,
         last_known_sandbox_name: Option<&str>,
     ) -> layer3_adapter::Result<AbortedClaimAbsence> {
         self.calls.lock().unwrap().push((
             claim_name.to_owned(),
+            expected_claim_key.to_owned(),
             last_known_sandbox_name.map(str::to_owned),
         ));
         let mut queue = self.responses.lock().unwrap();
@@ -184,6 +186,11 @@ async fn seed_active_pool(db: &Database, pool_id: &str, now_ms: i64) {
             ),
         },
         image: "example.invalid/runtime:v1".into(),
+        configuration: None,
+        binding: None,
+        revision: 1,
+        last_op_fence: 1,
+        pending_admin_settlement: None,
         observed_ready_replicas: 2,
         observed_spec_replicas: 2,
         last_reconciled_at_ms: Some(now_ms),
@@ -298,7 +305,10 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
         0
     );
     assert!(warm_pool_notify.notified().now_or_never().is_some());
-    assert_eq!(port.recorded_calls().len(), 2);
+    let calls = port.recorded_calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].1, receipt.claim_key);
+    assert_eq!(calls[1].1, receipt.claim_key);
 
     db.drop().await.unwrap();
 }

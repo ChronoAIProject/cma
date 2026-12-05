@@ -54,6 +54,7 @@ pub(crate) struct WakeAfterCommit {
     peer: Option<Arc<Peer>>,
 }
 
+#[cfg(test)]
 fn expand_lanes([sandbox, workspace, agent, outbox]: [Arc<Notify>; 4]) -> [Arc<Notify>; 6] {
     [
         sandbox,
@@ -109,6 +110,7 @@ pub(super) struct Hint {
 }
 
 impl WakeAfterCommit {
+    #[cfg(test)]
     pub(crate) fn standalone(
         routing: DispatchRouting,
         local: String,
@@ -202,6 +204,7 @@ impl WakeAfterCommit {
 }
 
 impl Relay {
+    #[cfg(test)]
     pub(crate) fn install_wake_after_commit(
         self: &Arc<Self>,
         routing: DispatchRouting,

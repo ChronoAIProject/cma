@@ -78,6 +78,7 @@ pub(crate) struct ControlPlaneComposition {
     pub sandbox_control_scheduler: crate::commands::SandboxControlScheduler,
     pub sandbox_lifecycle: SandboxLifecycleComposition,
     pub native_warm_pools: Arc<crate::warm_pools::NativeWarmPools>,
+    pub(super) warm_pool_v2: Option<warm_pool_v2::WarmPoolV2Composition>,
     pub runtime_pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
     pub native_prepared: crate::sandbox::native_prepared::NativePreparedWorker,
     pub agent_access_worker: crate::agent_access_worker::AgentAccessWorker,
@@ -102,6 +103,12 @@ impl ControlPlaneComposition {
         self.start_shard_membership(shutdown);
         if let Some(dispatcher) = self.creation_dispatcher.take() {
             dispatcher.resume_pending();
+        }
+        if let Some(v2) = self.warm_pool_v2.take() {
+            if let Some(outbox) = &mut self.outbox {
+                outbox.pool_claim_cleanup = Some(v2.cleanup_effects());
+            }
+            v2.spawn(shutdown);
         }
         Self::register_outbox_worker(&mut self.outbox, shutdown, OutboxWorker::spawn);
     }

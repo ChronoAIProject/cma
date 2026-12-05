@@ -328,12 +328,20 @@ pub(crate) struct SandboxWorker {
     lifecycle_renewal: std::sync::OnceLock<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     managed_maintenance: std::sync::OnceLock<credential_rotation::ManagedMaintenance>,
     credential_receiver: std::sync::OnceLock<scheduling::RegisteredCredentialReceiver>,
+    warm_pool_v2: std::sync::OnceLock<Arc<super::provision_pool_v2::ProvisionPoolV2Deps>>,
     dependencies: SandboxWorkerDependencies,
     config: SandboxWorkerConfig,
     funding: Arc<dyn SandboxFundingAdapter>,
 }
 
 impl SandboxWorker {
+    pub(crate) fn install_warm_pool_v2(
+        &self,
+        deps: Arc<super::provision_pool_v2::ProvisionPoolV2Deps>,
+    ) {
+        let _ = self.warm_pool_v2.set(deps);
+    }
+
     #[cfg(test)]
     pub fn new(dependencies: SandboxWorkerDependencies, config: SandboxWorkerConfig) -> Arc<Self> {
         Self::new_with_funding(
@@ -355,6 +363,7 @@ impl SandboxWorker {
             lifecycle_renewal: std::sync::OnceLock::new(),
             managed_maintenance: std::sync::OnceLock::new(),
             credential_receiver: std::sync::OnceLock::new(),
+            warm_pool_v2: std::sync::OnceLock::new(),
             dependencies,
             config,
             funding,

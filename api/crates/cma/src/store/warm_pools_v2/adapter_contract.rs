@@ -53,37 +53,6 @@ pub(crate) enum AbortedClaimAbsence {
     StillTerminating,
 }
 
-/// Physical removal proof required before a `Removing` pool transitions to `Retired`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PoolRemovalStatus {
-    InProgress {
-        remaining_pods: u32,
-        claim_count: u32,
-    },
-    ConfirmedAbsent {
-        evidence_id: String,
-    },
-}
-
-/// Fencing labels/annotations carried on pool ensure and scale mutations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct PoolFenceMetadata {
-    pub pool_id: String,
-    pub op_fence: u64,
-    pub image: String,
-    pub lane: Option<WarmPoolLane>,
-    pub mode: WarmPoolMode,
-}
-
-/// Desired K8s warm pool specification reconciled by WP-3.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PoolReconcileSpec {
-    pub pool_id: String,
-    pub image: String,
-    pub target_replicas: u32,
-    pub fence: PoolFenceMetadata,
-}
-
 /// Zero-HTTP snapshot served from the Layer-3 informer/reflector cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CachedPoolView {
@@ -98,7 +67,7 @@ pub(crate) struct CachedPoolView {
     pub observed_at_ms: i64,
 }
 
-/// Layer-3 port used by WP-2 (`provision_pool_v2`, `outbox`, `worker_v2`) and WP-3 reconcilers.
+/// Layer-3 hot-path and cleanup port used by WP-2 (`provision_pool_v2`, `outbox`, `worker_v2`).
 #[async_trait::async_trait]
 pub(crate) trait NativePoolControlV2Port: Send + Sync {
     /// Zero-HTTP cache lookup for a ready pool matching `image` and optional `lane`.
@@ -107,29 +76,8 @@ pub(crate) trait NativePoolControlV2Port: Send + Sync {
     /// Zero-HTTP cache lookup by exact `pool_id`.
     fn get_cached(&self, pool_id: &str) -> Option<CachedPoolView>;
 
-    /// Whether the underlying reflector has completed its initial list/sync.
-    fn is_synced(&self) -> bool;
-
     /// Monotonic generation watch notified whenever the pool cache observes an update.
     fn watch_changed(&self) -> watch::Receiver<u64>;
-
-    /// Idempotently ensure the template and warm pool object exist with fenced metadata.
-    async fn ensure_pool(&self, spec: &PoolReconcileSpec)
-        -> layer3_adapter::Result<CachedPoolView>;
-
-    /// Patch warm pool replica count under the caller's fence metadata.
-    async fn patch_pool_replicas(
-        &self,
-        pool_id: &str,
-        replicas: u32,
-        fence: &PoolFenceMetadata,
-    ) -> layer3_adapter::Result<()>;
-
-    /// Delete the pool object and confirm zero pods and claims remain before retiring.
-    async fn delete_pool_and_confirm_absent(
-        &self,
-        pool_id: &str,
-    ) -> layer3_adapter::Result<PoolRemovalStatus>;
 
     /// Create claim, wait for bound pod/sandbox, stamp detached ownership, and delete claim.
     async fn claim_and_adopt_once(
@@ -141,6 +89,7 @@ pub(crate) trait NativePoolControlV2Port: Send + Sync {
     async fn delete_aborted_claim_and_confirm_absent(
         &self,
         claim_name: &str,
+        expected_claim_key: &str,
         last_known_sandbox_name: Option<&str>,
     ) -> layer3_adapter::Result<AbortedClaimAbsence>;
 }

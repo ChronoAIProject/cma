@@ -1,22 +1,20 @@
 //! Reconciler pool-target transactions: cold ensure, guarded transitions, observations, takeover, and reads.
 
 use cma_am_mongo_primitives::guarded::{
-    preempt_with_fence, transition_with_fence, transition_with_fence_where, PreemptionOutcome,
-    TransitionOutcome,
+    check_fence, lifecycle_admission_filter, transition_with_fence, transition_with_fence_where,
+    FenceCheck, PreemptionOutcome, TransitionOutcome,
 };
 use futures_util::TryStreamExt as _;
-use layer2_core::{
-    sandbox::lifecycle::OpExecPhase,
-    warm_pool::{
-        pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolLane,
-        WarmPoolMode, WarmPoolStatus, WarmPoolTarget, DEFAULT_COLD_IDLE_TTL_MS,
-    },
+use layer2_core::warm_pool::{
+    pool_shard_id, validate_status_transition, PoolOpKind, PoolOpLease, WarmPoolLane,
+    WarmPoolMode, WarmPoolStatus, WarmPoolTarget, DEFAULT_COLD_IDLE_TTL_MS,
 };
 use mongodb::bson::{doc, Bson, Document};
 
 use super::{
     admin_ledger::settle_admin_idempotency_in_session,
-    documents::{decode_target, encode_preempt_lease_template, encode_target, AdminSettledOutcome},
+    documents::{decode_target, encode_serde, encode_target, signed_u64, AdminSettledOutcome},
+    lease_ops::{install_monotonic_pool_lease, renew_pool_lease_in_place},
     EnsureColdTargetInput, MongoWarmPoolV2Store, OpLeaseTakeoverOutcome,
     PoolStatusTransitionInput, ReconcileObservation, WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
@@ -60,6 +58,7 @@ impl MongoWarmPoolV2Store {
                     input.now_ms,
                 )
                 .ok_or(WarmPoolV2StoreError::Invalid("cold_pool_op_lease"))?;
+                let lease_fence = lease.op_fence;
                 let row = WarmPoolTargetDoc {
                     target: WarmPoolTarget {
                         pool_id: input.pool_id.clone(),
@@ -78,6 +77,11 @@ impl MongoWarmPoolV2Store {
                         op_lease: Some(lease),
                     },
                     image: input.image.clone(),
+                    configuration: input.configuration.clone(),
+                    binding: None,
+                    revision: 1,
+                    last_op_fence: lease_fence,
+                    pending_admin_settlement: None,
                     observed_ready_replicas: 0,
                     observed_spec_replicas: 0,
                     last_reconciled_at_ms: None,
@@ -137,17 +141,72 @@ impl MongoWarmPoolV2Store {
                 ) {
                     set_doc.insert("target_replicas", 0_i64);
                 }
+                let update = doc! {
+                    "$set": set_doc,
+                    "$inc": { "revision": 1_i64 },
+                };
 
-                Ok(transition_with_fence_where(
-                    &self.targets,
-                    tx,
-                    &input.pool_id,
-                    input.expected_fence,
-                    input.from.as_str(),
-                    predicate,
-                    doc! { "$set": set_doc },
-                )
-                .await?)
+                match input.expected_fence {
+                    Some(fence) if input.to == WarmPoolStatus::Retired => {
+                        let filter = lifecycle_admission_filter(
+                            &input.pool_id,
+                            Some(fence),
+                            input.from.as_str(),
+                            predicate,
+                        )?;
+                        let mut retired_update = update;
+                        let max_fence = current.last_op_fence.max(fence);
+                        if let Ok(set_fields) = retired_update.get_document_mut("$set") {
+                            set_fields.insert("op_lease", Bson::Null);
+                            set_fields.insert(
+                                "last_op_fence",
+                                signed_u64(max_fence, "last_op_fence")?,
+                            );
+                        }
+                        let res = self
+                            .targets
+                            .update_one(filter, retired_update)
+                            .session(&mut *tx)
+                            .await?;
+                        if res.matched_count == 1 {
+                            return Ok(TransitionOutcome::Applied);
+                        }
+                        Ok(match check_fence(&self.targets, tx, &input.pool_id, fence).await? {
+                            FenceCheck::StaleFence => TransitionOutcome::StaleFence,
+                            FenceCheck::Current | FenceCheck::Superseded => {
+                                TransitionOutcome::Superseded
+                            }
+                        })
+                    }
+                    Some(fence) => Ok(transition_with_fence_where(
+                        &self.targets,
+                        tx,
+                        &input.pool_id,
+                        fence,
+                        input.from.as_str(),
+                        predicate,
+                        update,
+                    )
+                    .await?),
+                    None => {
+                        let filter = lifecycle_admission_filter(
+                            &input.pool_id,
+                            None,
+                            input.from.as_str(),
+                            predicate,
+                        )?;
+                        let res = self
+                            .targets
+                            .update_one(filter, update)
+                            .session(&mut *tx)
+                            .await?;
+                        Ok(if res.matched_count == 1 {
+                            TransitionOutcome::Applied
+                        } else {
+                            TransitionOutcome::Superseded
+                        })
+                    }
+                }
             })
         })
         .await
@@ -166,41 +225,92 @@ impl MongoWarmPoolV2Store {
 
         self.run_snapshot_tx(|tx| {
             Box::pin(async move {
-                let outcome = transition_with_fence(
-                    &self.targets,
-                    tx,
-                    pool_id,
-                    expected_fence,
-                    expected_status.as_str(),
-                    doc! {
-                        "$set": {
-                            "observed_ready_replicas": i64::from(observation.observed_ready_replicas),
-                            "observed_spec_replicas": i64::from(observation.observed_spec_replicas),
-                            "last_reconciled_at_ms": observation.now_ms,
-                            "last_error": observation
-                                .last_error
-                                .as_deref()
-                                .map(Bson::from)
-                                .unwrap_or(Bson::Null),
-                            "updated_at_ms": observation.now_ms,
+                let Some(current_raw) = self
+                    .targets
+                    .find_one(doc! { "_id": pool_id })
+                    .session(&mut *tx)
+                    .await?
+                else {
+                    return Ok(TransitionOutcome::Superseded);
+                };
+                let current = decode_target(&current_raw)?;
+                let clear_lease =
+                    observation.last_error.is_none() && observation.clear_op_lease_on_success;
+
+                let mut set_doc = doc! {
+                    "observed_ready_replicas": i64::from(observation.observed_ready_replicas),
+                    "observed_spec_replicas": i64::from(observation.observed_spec_replicas),
+                    "last_reconciled_at_ms": observation.now_ms,
+                    "last_error": observation
+                        .last_error
+                        .as_deref()
+                        .map(Bson::from)
+                        .unwrap_or(Bson::Null),
+                    "updated_at_ms": observation.now_ms,
+                };
+                if let Some(binding) = &observation.binding {
+                    set_doc.insert("binding", encode_serde(binding, "binding")?);
+                }
+
+                let outcome = if clear_lease {
+                    let max_fence = current.last_op_fence.max(expected_fence);
+                    set_doc.insert("op_lease", Bson::Null);
+                    set_doc.insert("last_op_fence", signed_u64(max_fence, "last_op_fence")?);
+                    set_doc.insert("pending_admin_settlement", Bson::Null);
+                    let filter = lifecycle_admission_filter(
+                        pool_id,
+                        Some(expected_fence),
+                        expected_status.as_str(),
+                        Document::new(),
+                    )?;
+                    let res = self
+                        .targets
+                        .update_one(
+                            filter,
+                            doc! { "$set": set_doc, "$inc": { "revision": 1_i64 } },
+                        )
+                        .session(&mut *tx)
+                        .await?;
+                    if res.matched_count == 1 {
+                        TransitionOutcome::Applied
+                    } else {
+                        match check_fence(&self.targets, tx, pool_id, expected_fence).await? {
+                            FenceCheck::StaleFence => TransitionOutcome::StaleFence,
+                            FenceCheck::Current | FenceCheck::Superseded => {
+                                TransitionOutcome::Superseded
+                            }
                         }
-                    },
-                )
-                .await?;
+                    }
+                } else {
+                    transition_with_fence(
+                        &self.targets,
+                        tx,
+                        pool_id,
+                        expected_fence,
+                        expected_status.as_str(),
+                        doc! { "$set": set_doc },
+                    )
+                    .await?
+                };
+
                 if outcome == TransitionOutcome::Applied {
-                    if let Some(settle) = &observation.settle_admin_op {
-                        let updated_raw = self
-                            .targets
-                            .find_one(doc! { "_id": pool_id })
-                            .session(&mut *tx)
-                            .await?
-                            .ok_or(WarmPoolV2StoreError::NotFound)?;
-                        let updated = decode_target(&updated_raw)?;
+                    let settle_key = observation.settle_admin_op.as_ref().or_else(|| {
+                        if !clear_lease {
+                            return None;
+                        }
+                        let lease_op_id = current.target.op_lease.as_ref().map(|l| l.op_id.as_str());
+                        current
+                            .pending_admin_settlement
+                            .as_ref()
+                            .filter(|pending| lease_op_id == Some(pending.op_id.as_str()))
+                            .map(|pending| &pending.key)
+                    });
+                    if let Some(settle) = settle_key {
                         let settled = AdminSettledOutcome {
-                            pool_id: updated.target.pool_id,
+                            pool_id: current.target.pool_id,
                             status_code: settle.status_code,
-                            status: updated.target.status,
-                            target_replicas: updated.target.target_replicas,
+                            status: current.target.status,
+                            target_replicas: current.target.target_replicas,
                             settled_at_ms: observation.now_ms,
                         };
                         settle_admin_idempotency_in_session(
@@ -246,6 +356,27 @@ impl MongoWarmPoolV2Store {
                     return Ok(OpLeaseTakeoverOutcome::StaleOrTerminal);
                 }
 
+                if let Some(incumbent) = doc.target.op_lease.as_ref() {
+                    if now_ms < incumbent.lease_until_ms {
+                        if incumbent.owner_member != owner_member {
+                            return Ok(OpLeaseTakeoverOutcome::NotDue);
+                        }
+                        if let Some(renewed) = incumbent.renew(now_ms) {
+                            let ok =
+                                renew_pool_lease_in_place(&self.targets, tx, &doc, &renewed, now_ms)
+                                    .await?;
+                            return Ok(if ok {
+                                OpLeaseTakeoverOutcome::Acquired { lease: renewed }
+                            } else {
+                                OpLeaseTakeoverOutcome::StaleOrTerminal
+                            });
+                        }
+                        return Ok(OpLeaseTakeoverOutcome::Acquired {
+                            lease: incumbent.clone(),
+                        });
+                    }
+                }
+
                 let next_lease = match doc.target.op_lease.as_ref() {
                     None => PoolOpLease::successor(
                         None,
@@ -255,79 +386,44 @@ impl MongoWarmPoolV2Store {
                         now_ms,
                     )
                     .ok_or(WarmPoolV2StoreError::Invalid("pool_op_successor"))?,
-                    Some(incumbent) => {
-                        if now_ms < incumbent.lease_until_ms
-                            && incumbent.owner_member != owner_member
-                        {
-                            return Ok(OpLeaseTakeoverOutcome::NotDue);
-                        }
-                        if incumbent.op_id == op_id {
-                            if incumbent.owner_member == owner_member {
-                                if now_ms < incumbent.lease_until_ms {
-                                    incumbent
-                                        .renew(now_ms)
-                                        .ok_or(WarmPoolV2StoreError::Invalid("pool_op_renew"))?
-                                } else {
-                                    incumbent
-                                        .reacquire_expired(now_ms)
-                                        .ok_or(WarmPoolV2StoreError::Invalid("pool_op_reacquire"))?
-                                }
-                            } else {
-                                incumbent
-                                    .take_over(owner_member.to_owned(), now_ms)
-                                    .ok_or(WarmPoolV2StoreError::Invalid("pool_op_takeover"))?
-                            }
+                    Some(incumbent) if incumbent.op_id == op_id => {
+                        if incumbent.owner_member == owner_member {
+                            incumbent
+                                .reacquire_expired(now_ms)
+                                .ok_or(WarmPoolV2StoreError::Invalid("pool_op_reacquire"))?
                         } else {
-                            PoolOpLease::successor(
-                                Some(incumbent),
-                                op_id.to_owned(),
-                                op_kind,
-                                owner_member.to_owned(),
-                                now_ms,
-                            )
-                            .ok_or(WarmPoolV2StoreError::Invalid("pool_op_successor"))?
+                            incumbent
+                                .take_over(owner_member.to_owned(), now_ms)
+                                .ok_or(WarmPoolV2StoreError::Invalid("pool_op_takeover"))?
                         }
                     }
+                    Some(incumbent) => PoolOpLease::successor(
+                        Some(incumbent),
+                        op_id.to_owned(),
+                        op_kind,
+                        owner_member.to_owned(),
+                        now_ms,
+                    )
+                    .ok_or(WarmPoolV2StoreError::Invalid("pool_op_successor"))?,
                 };
 
-                let same_op = doc
-                    .target
-                    .op_lease
-                    .as_ref()
-                    .is_some_and(|incumbent| incumbent.op_id == op_id);
-                let admitted = same_op
-                    .then(|| next_lease.originating_fence())
-                    .or_else(|| {
-                        (next_lease.originating_fence() != next_lease.op_fence)
-                            .then_some(next_lease.originating_fence())
-                    });
-                let template = encode_preempt_lease_template(
-                    &next_lease.op_id,
-                    next_lease.op_kind,
-                    &next_lease.owner_member,
-                    admitted,
-                    next_lease.lease_until_ms,
-                    next_lease.deadline_at_ms,
-                    OpExecPhase::Executing,
-                )?;
-                match preempt_with_fence(
+                let (outcome, applied) = install_monotonic_pool_lease(
                     &self.targets,
                     tx,
-                    pool_id,
-                    template,
-                    doc! { "$set": { "updated_at_ms": now_ms } },
+                    &doc,
+                    next_lease,
+                    doc! { "updated_at_ms": now_ms },
+                    false,
                 )
-                .await?
-                {
-                    PreemptionOutcome::Applied { fence } => {
-                        let mut applied = next_lease;
-                        applied.op_fence = fence;
-                        Ok(OpLeaseTakeoverOutcome::Acquired { lease: applied })
+                .await?;
+                Ok(match outcome {
+                    PreemptionOutcome::Applied { .. } => {
+                        OpLeaseTakeoverOutcome::Acquired { lease: applied }
                     }
                     PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => {
-                        Ok(OpLeaseTakeoverOutcome::StaleOrTerminal)
+                        OpLeaseTakeoverOutcome::StaleOrTerminal
                     }
-                }
+                })
             })
         })
         .await

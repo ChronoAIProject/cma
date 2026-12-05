@@ -100,8 +100,14 @@ impl ReconcileScheduler {
             let next_due_ms = match self.pass(started_ms).await {
                 Ok(report) => {
                     for (pool_id, step) in &report.steps {
-                        if let Err(error) = step {
-                            tracing::warn!(%pool_id, %error, "warm pool target reconcile failed");
+                        match step {
+                            Ok(PoolStep::Steady) => {}
+                            Ok(step) => {
+                                tracing::debug!(%pool_id, ?step, "warm pool target reconcile step");
+                            }
+                            Err(error) => {
+                                tracing::warn!(%pool_id, %error, "warm pool target reconcile failed");
+                            }
                         }
                     }
                     report.next_due_ms

@@ -6,6 +6,7 @@
 //! wakeups and shard placement only through the seams in [`ports`].
 pub(crate) mod admin_service;
 mod admin_view;
+pub(crate) mod bridge;
 pub(crate) mod cold;
 mod metrics;
 pub(crate) mod ports;
@@ -14,6 +15,7 @@ pub(crate) mod release_controller;
 pub(crate) mod release_source;
 pub(crate) mod scheduler;
 pub(crate) mod startup;
+pub(crate) mod store_bridge;
 
 #[cfg(test)]
 mod tests;
