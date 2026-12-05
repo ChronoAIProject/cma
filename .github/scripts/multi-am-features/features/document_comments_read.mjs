@@ -64,7 +64,15 @@ export async function withCommentReadFixture({owner, reader, ingress, documentId
 
 export async function documentCommentsRead({page, ...context}) {
   const timeout = 15000;
-  await withCommentReadFixture(context, async ({document, comments}) => {
+  const recordedPrimary = new Set();
+  const recordFailure = async (stage, error) => {
+    // Both restoration scopes see the same primary; retain it once while
+    // keeping route and database restoration failures independently visible.
+    if (stage === 'primary' && recordedPrimary.has(error)) return;
+    await context.recordFailure?.(stage, error);
+    if (stage === 'primary') recordedPrimary.add(error);
+  };
+  await withCommentReadFixture({...context, recordFailure}, async ({document, comments}) => {
     const endpoint = '/api/v1/documents/' + document.id + '/comments';
     const origin = new URL(page.url()).origin;
     const matches = url => url.origin === origin && url.pathname === endpoint;
@@ -103,7 +111,7 @@ export async function documentCommentsRead({page, ...context}) {
       'comments_read_submission_control_visible');
     };
     await page.route(matches, onePerPage);
-    try {
+    await withRestoration(async () => {
       const first = await observe(() => page.getByRole('button', {name: 'Comments', exact: true}).click({timeout}));
       check(typeof first.next === 'string' && first.next.length > 0, 'comments_read_cursor_missing');
       await rendered(first.items);
@@ -112,8 +120,6 @@ export async function documentCommentsRead({page, ...context}) {
         'comments_read_cursor_repeated_or_unfinished');
       await rendered(comments);
       check(await more.count() === 0, 'comments_read_more_visible_after_end');
-    } finally {
-      await page.unroute(matches, onePerPage);
-    }
+    }, () => page.unroute(matches, onePerPage), recordFailure);
   });
 }

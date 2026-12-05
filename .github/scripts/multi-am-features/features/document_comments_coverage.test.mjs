@@ -35,7 +35,7 @@ function sourceClaims({mappings, browse, helper, suite, journey}) {
   assert.match(journey, /step\('features_before_restart', \(\) => featureHook\(/);
   assert.match(journey, /step\('features_after_restart', \(\) => featureHook\(/);
   for (const assertion of [
-    "await withCommentReadFixture(context, async ({document, comments}) =>",
+    "await withCommentReadFixture({...context, recordFailure}, async ({document, comments}) =>",
     "await observe({document, comments: receipts})",
     "await article.getByText(comment.author_subject, {exact: true}).waitFor({timeout})",
     "await article.getByText('Version ' + comment.document_revision, {exact: true}).waitFor({timeout})",
