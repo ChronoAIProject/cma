@@ -317,6 +317,7 @@ impl FeatureFlags {
             nyxid_proxy: tail.nyxid_proxy,
             nyxid_proxy_require_request_proof: tail.nyxid_proxy_require_request_proof,
             nyxid_proxy_replay_principal: tail.nyxid_proxy_replay_principal,
+            service_authorization: tail.service_authorization,
             silent_sign_in: tail.silent_sign_in,
             document_revocation_reserve: tail.document_revocation_reserve,
         };

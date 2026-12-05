@@ -288,7 +288,8 @@ impl Config {
             return Err("CHRONO_HOME_BACKUP_EXPIRY_ENABLED requires a qualified deletion provider; retention preparation cannot be enabled".into());
         }
         let home_backup = HomeBackupConfig::from_lookup(&mut lookup, features.home_backup_enabled)?;
-        let service_authorization = ServiceAuthorizationConfig::from_lookup(&mut lookup)?;
+        let service_authorization =
+            ServiceAuthorizationConfig::from_lookup(&mut lookup, features.service_authorization)?;
         let account_deletion_enabled = account_deletion::enabled(&mut lookup)?;
         let legal_terms = legal_terms::from_lookup(&mut lookup)?;
         let creation_outcomes = CreationOutcomesConfig::from_lookup(&mut lookup)?;

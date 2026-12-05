@@ -144,7 +144,10 @@ pub(super) fn authentication(
         .with_runtime_policy(config.runtime_policy())
         .with_binding_store(stores.sandbox_model.clone())
         .with_platform_spend(stores.sandbox_model.clone())
-        .with_service_authorization(config.service_authorization.as_ref())
+        .with_service_authorization(
+            config.features.service_authorization,
+            config.service_authorization.as_ref(),
+        )
         .with_proxy_replay_principal(config.features.nyxid_proxy_replay_principal)
         .with_account_deletion_enabled(config.account_deletion_enabled)
         .with_privacy_export_enabled(config.features.privacy_export_enabled)

@@ -63,21 +63,13 @@ pub(super) fn configured_without(key: &str) -> Result<Config, String> {
     configured_with_removed_key(&[], Some(key))
 }
 
-pub(super) fn configured_with_removed_key(
+fn configured_with_removed_key(
     overrides: &[(&str, &str)],
     removed_key: Option<&str>,
 ) -> Result<Config, String> {
     let secret = TemporaryEntry::file(format!("\n  {TEST_API_KEY}\t\n").as_bytes());
     let mut values = HashMap::from([
         ("CHRONO_AUTH_MODE".to_owned(), "trusted".to_owned()),
-        (
-            "CHRONO_SERVICE_AUTHORIZATION_ISSUER".to_owned(),
-            "https://issuer.example".to_owned(),
-        ),
-        (
-            "CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN".to_owned(),
-            "https://api.example".to_owned(),
-        ),
         (
             "CHRONO_MONGODB_URI".to_owned(),
             "mongodb://localhost/cma".to_owned(),

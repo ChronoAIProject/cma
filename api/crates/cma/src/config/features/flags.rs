@@ -111,6 +111,7 @@ pub(crate) struct FeatureFlags {
     pub nyxid_proxy_require_request_proof: bool,
     /// Gated writer for the stable proxy replay principal (reader floor landed first).
     pub nyxid_proxy_replay_principal: bool,
+    pub service_authorization: bool,
     pub silent_sign_in: bool,
     pub document_revocation_reserve: bool,
     pub document_quotas: bool,
