@@ -660,6 +660,9 @@ impl NativePoolControlV2Port for FixturePool {
         (pool_id == self.binding.config_sha256).then(|| CachedPoolView {
             pool_id: pool_id.into(),
             template_name: self.binding.template_name.clone(),
+            pool_uid: (!self.binding.uid.is_empty()).then(|| self.binding.uid.clone()),
+            template_uid: (!self.binding.template_uid.is_empty())
+                .then(|| self.binding.template_uid.clone()),
             image: self.binding.spec.image.uri.clone(),
             lane: Some(WarmPoolLane::Agent),
             mode: WarmPoolMode::LaneDefault,

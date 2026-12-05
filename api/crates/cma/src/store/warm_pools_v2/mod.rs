@@ -15,6 +15,7 @@ mod lease_ops;
 pub(crate) mod mutation_permits;
 pub(crate) mod prepared_buffer;
 mod prepared_predecessor;
+mod prepared_surplus;
 #[cfg(feature = "qualification-hooks")]
 mod qualification;
 mod reconcile_txns;

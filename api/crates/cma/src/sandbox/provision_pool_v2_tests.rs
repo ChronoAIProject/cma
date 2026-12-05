@@ -452,6 +452,8 @@ async fn warm_hit_selects_from_cache_and_adopts_with_zero_cold_ensure() {
     let adapter = Arc::new(FakeAdapter::new(vec![CachedPoolView {
         pool_id: "pool-warm-1".into(),
         template_name: "tpl-warm".into(),
+        pool_uid: None,
+        template_uid: None,
         image: "example.invalid/agent:v1".into(),
         lane: Some(WarmPoolLane::Agent),
         mode: WarmPoolMode::LaneDefault,
@@ -493,6 +495,8 @@ async fn cold_miss_ensures_target_and_waits_for_watch_notification() {
         publisher_adapter.publish_pool(CachedPoolView {
             pool_id: cold_id_clone,
             template_name: "tpl-cold".into(),
+            pool_uid: None,
+            template_uid: None,
             image: "example.invalid/custom:v9".into(),
             lane: Some(WarmPoolLane::Agent),
             mode: WarmPoolMode::OnDemandCold,
@@ -551,6 +555,8 @@ async fn every_create_selecting_a_cached_cold_pool_emits_its_definition_event() 
     let cold = CachedPoolView {
         pool_id: digest.clone(),
         template_name: "tpl-cold".into(),
+        pool_uid: None,
+        template_uid: None,
         image: "example.invalid/custom:v9".into(),
         lane: Some(WarmPoolLane::Agent),
         mode: WarmPoolMode::OnDemandCold,
@@ -623,6 +629,8 @@ async fn claim_and_adopt_once_ownership_conflict_activates_outbox_cleanup() {
     let adapter = Arc::new(FakeAdapter::new(vec![CachedPoolView {
         pool_id: "pool-warm-2".into(),
         template_name: "tpl-warm".into(),
+        pool_uid: None,
+        template_uid: None,
         image: "example.invalid/agent:v1".into(),
         lane: Some(WarmPoolLane::Agent),
         mode: WarmPoolMode::LaneDefault,
@@ -654,6 +662,8 @@ async fn claim_and_adopt_once_retry_keeps_custody_open() {
     let adapter = Arc::new(FakeAdapter::new(vec![CachedPoolView {
         pool_id: "pool-warm-2".into(),
         template_name: "tpl-warm".into(),
+        pool_uid: None,
+        template_uid: None,
         image: req.image.clone(),
         lane: Some(req.lane),
         mode: WarmPoolMode::LaneDefault,

@@ -131,6 +131,10 @@ impl Layer3WarmPoolBridge {
         CachedPoolView {
             pool_id: view.status.binding.config_sha256.clone(),
             template_name: view.status.binding.template_name.clone(),
+            pool_uid: (!view.status.binding.uid.is_empty())
+                .then(|| view.status.binding.uid.clone()),
+            template_uid: (!view.status.binding.template_uid.is_empty())
+                .then(|| view.status.binding.template_uid.clone()),
             image: view.status.binding.spec.image.uri.clone(),
             lane,
             mode,

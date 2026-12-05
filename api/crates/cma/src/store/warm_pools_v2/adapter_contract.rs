@@ -60,6 +60,8 @@ pub(crate) enum AbortedClaimAbsence {
 pub(crate) struct CachedPoolView {
     pub pool_id: String,
     pub template_name: String,
+    pub pool_uid: Option<String>,
+    pub template_uid: Option<String>,
     pub image: String,
     pub lane: Option<WarmPoolLane>,
     pub mode: WarmPoolMode,

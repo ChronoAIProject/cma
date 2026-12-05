@@ -16,10 +16,16 @@ use mongodb::{
 };
 
 use super::prepared_predecessor::{recover_predecessor, thin_reservation_filter};
+use super::prepared_surplus::{
+    extract_slot_identity, fence_lane_release_in_session, resolve_pool_identity_from_store,
+    retire_generation_mismatched_slots, retire_surplus_slots,
+};
 use super::{documents::signed_u64, MongoWarmPoolV2Store, WarmPoolV2Store, WarmPoolV2StoreError};
 use crate::sandbox::native_prepared::{
     plan::PreparedPlans,
-    worker_v2::{PreparedBufferPort, PreparedSlotAdoption, PreparedSlotSummary},
+    worker_v2::{
+        PreparedBufferPort, PreparedPoolIdentity, PreparedSlotAdoption, PreparedSlotSummary,
+    },
     PreparedReservationRunner,
 };
 use crate::store::sandbox_mongo::MongoSandboxStore;
@@ -50,7 +56,19 @@ impl MongoPreparedBufferPort {
         }
     }
 
-    fn current_release(
+    pub(super) fn native_prepared(&self) -> &Collection<Document> {
+        &self.native_prepared
+    }
+
+    pub(super) fn reservations(&self) -> &Arc<MongoSandboxStore> {
+        &self.reservations
+    }
+
+    pub(super) fn pools(&self) -> &Arc<MongoWarmPoolV2Store> {
+        &self.pools
+    }
+
+    pub(super) fn current_release(
         &self,
         lane: WarmPoolLane,
         image: &str,
@@ -79,11 +97,7 @@ impl MongoPreparedBufferPort {
             return Err("prepared lane target lacks a plan".into());
         }
         let value = mongodb::bson::serialize_to_bson(&plan).map_err(|error| error.to_string())?;
-        let id = if lane.is_machine() {
-            "machine-target"
-        } else {
-            "target"
-        };
+        let id = target_document_id(lane);
         let spec = doc! {"kind":"target", "target":target, "plan":value,
         "document_schema_version":crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION};
         if self
@@ -152,6 +166,10 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
                     sandbox_id: SandboxId(id.to_owned()),
                     state: WarmSandboxState::Retiring,
                     image: doc.get_str("image").unwrap_or_default().to_owned(),
+                    pool_id: None,
+                    template_name: None,
+                    pool_uid: None,
+                    template_uid: None,
                 });
                 continue;
             }
@@ -159,26 +177,55 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
                 continue;
             };
             let image = extract_slot_image(&doc).unwrap_or_default();
+            let ident = extract_slot_identity(&doc);
             slots.push(PreparedSlotSummary {
                 sandbox_id: SandboxId(id.to_owned()),
                 state,
                 image,
+                pool_id: ident.pool_id,
+                template_name: ident.template_name,
+                pool_uid: ident.pool_uid,
+                template_uid: ident.template_uid,
             });
         }
         Ok(slots)
     }
 
-    async fn mark_slot_retiring(
+    async fn resolve_pool_identity(
         &self,
         lane: WarmPoolLane,
         active_image: &str,
-        sandbox_id: &SandboxId,
+        release_seq: u64,
+        active_pool_id: &str,
+    ) -> Result<Option<PreparedPoolIdentity>, String> {
+        resolve_pool_identity_from_store(self, lane, active_image, release_seq, active_pool_id)
+            .await
+    }
+
+    async fn sync_target(
+        &self,
+        lane: WarmPoolLane,
+        active_image: &str,
+        target: usize,
     ) -> Result<(), String> {
-        let (release, lane) = self.current_release(lane, active_image)?;
+        self.sync_plan(lane, active_image, target).await
+    }
+
+    async fn mark_old_image_slot_retiring(
+        &self,
+        lane: WarmPoolLane,
+        active_image: &str,
+        identity: &PreparedPoolIdentity,
+        sandbox_id: &SandboxId,
+    ) -> Result<bool, String> {
+        let (release, released_lane) = self.current_release(lane, active_image)?;
         let filter = doc! {
             "_id": sandbox_id.as_str(),
-            "record.plan.warm.runtime_version": {"$ne":active_image},
-            "state": {"$in":["preparing","installing","ready"]},
+            "kind": "reservation",
+            "machine": lane_channel(lane),
+            "record.plan.warm.runtime_version": {"$ne": active_image},
+            "state": {"$in": ["preparing", "installing", "ready"]},
+            "record.ownership": Bson::Null,
         };
         let update = doc! {
             "$inc": {"revision": 1_i64, "record.payload.revision": 1_i64},
@@ -198,18 +245,47 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
                 let update = &update;
                 Box::pin(async move {
                     self.reservations
-                        .fence_released_admission(release, lane, &mut *session)
+                        .fence_released_admission(release, released_lane, &mut *session)
                         .await
                         .map_err(|_| WarmPoolV2StoreError::Conflict("prepared_release_changed"))?;
-                    self.native_prepared
+                    fence_lane_release_in_session(
+                        self,
+                        lane,
+                        active_image,
+                        identity,
+                        &mut *session,
+                    )
+                    .await?;
+                    let res = self
+                        .native_prepared
                         .update_one(filter.clone(), update.clone())
                         .session(session)
                         .await?;
-                    Ok(())
+                    Ok(res.matched_count == 1)
                 })
             })
             .await
             .map_err(|error| error.to_string())
+    }
+
+    async fn mark_generation_mismatched_slots_retiring(
+        &self,
+        lane: WarmPoolLane,
+        active_image: &str,
+        identity: &PreparedPoolIdentity,
+        desired: usize,
+    ) -> Result<usize, String> {
+        retire_generation_mismatched_slots(self, lane, active_image, identity, desired).await
+    }
+
+    async fn mark_excess_slots_retiring(
+        &self,
+        lane: WarmPoolLane,
+        active_image: &str,
+        identity: &PreparedPoolIdentity,
+        desired: usize,
+    ) -> Result<usize, String> {
+        retire_surplus_slots(self, lane, active_image, identity, desired).await
     }
 
     async fn reserve_home_request(
@@ -329,7 +405,15 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
         lane: WarmPoolLane,
         image: &str,
         target: usize,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
+        self.recover_thin_predecessors(lane).await?;
+        self.sync_plan(lane, image, target).await?;
+        self.run_lane_work_steps(lane).await
+    }
+}
+
+impl MongoPreparedBufferPort {
+    async fn recover_thin_predecessors(&self, lane: WarmPoolLane) -> Result<(), String> {
         let mut predecessor = thin_reservation_filter();
         predecessor.insert("machine", lane_channel(lane));
         let mut rows = self
@@ -347,9 +431,13 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
             .await
             .map_err(|error| error.to_string())?;
         }
-        self.sync_plan(lane, image, target).await?;
+        Ok(())
+    }
+
+    async fn run_lane_work_steps(&self, lane: WarmPoolLane) -> Result<bool, String> {
         // Each step acquires Mongo custody again and commits before the next effect.
         let machine = lane.is_machine();
+        let mut progressed = false;
         for _ in 0..12 {
             let at = now_rfc3339();
             let until = rfc3339_at(SystemTime::now() + Duration::from_secs(60));
@@ -365,12 +453,21 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
                 .run_claim(&self.reservations, claim)
                 .await
                 .map_err(|error| error.to_string())?;
+            progressed = true;
         }
-        Ok(())
+        Ok(progressed)
     }
 }
 
-fn lane_channel(lane: WarmPoolLane) -> Bson {
+pub(super) fn target_document_id(lane: WarmPoolLane) -> &'static str {
+    if lane.is_machine() {
+        "machine-target"
+    } else {
+        "target"
+    }
+}
+
+pub(super) fn lane_channel(lane: WarmPoolLane) -> Bson {
     if lane.is_machine() {
         Bson::Boolean(true)
     } else {

@@ -12,13 +12,16 @@
 use std::{sync::Arc, time::Duration};
 
 use layer2_core::{sandbox::WarmSandboxState, warm_pool::WarmPoolLane, OutboxStatus, SandboxId};
-use layer3_adapter::HomeVolumeRequest;
 use tokio::{
     sync::watch,
     task::JoinHandle,
     time::{Instant, MissedTickBehavior},
 };
 
+pub(crate) use super::worker_v2_port::{
+    PreparedBufferPort, PreparedBufferTargets, PreparedPoolIdentity, PreparedReconcileSummary,
+    PreparedSlotAdoption, PreparedSlotSummary,
+};
 use crate::{
     agent_manager::{
         relay::{PreparedPickup, WakeAfterCommit, WorkKind},
@@ -26,9 +29,7 @@ use crate::{
     },
     store::outbox_debts::GuardOutcome,
     store::warm_pools_v2::{
-        adapter_contract::{
-            ClaimAuthority, DetachedHomeAuthority, NativePoolControlV2Port, V2ClaimRequest,
-        },
+        adapter_contract::{ClaimAuthority, NativePoolControlV2Port, V2ClaimRequest},
         ClaimGuardReceipt, PreparedRefillGuardInput, WarmPoolV2Store,
     },
     telemetry::evidence::Stamp,
@@ -38,86 +39,6 @@ use crate::{
 /// Low-frequency safety tick replacing the legacy 2-second polling loop.
 pub(crate) const SAFETY_TICK_INTERVAL: Duration = Duration::from_secs(30);
 const DEFAULT_MAX_REFILLS_PER_PASS: usize = 4;
-
-/// Summary of a single non-terminal prepared sandbox slot in a lane buffer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PreparedSlotSummary {
-    pub sandbox_id: SandboxId,
-    pub state: WarmSandboxState,
-    pub image: String,
-}
-
-/// Durable prepared-buffer storage port invoked by `NativePreparedWorkerV2`.
-#[async_trait::async_trait]
-pub(crate) trait PreparedBufferPort: Send + Sync {
-    /// List active (`Preparing`, `Bootstrapping`, `Ready`) prepared slots for `lane`.
-    async fn list_lane_slots(&self, lane: WarmPoolLane)
-        -> Result<Vec<PreparedSlotSummary>, String>;
-
-    /// Mark a stale-image slot `Retiring` immediately on lane release cutover.
-    async fn mark_slot_retiring(
-        &self,
-        lane: WarmPoolLane,
-        active_image: &str,
-        sandbox_id: &SandboxId,
-    ) -> Result<(), String>;
-
-    async fn reserve_home_request(
-        &self,
-        lane: WarmPoolLane,
-        image: &str,
-        sandbox: &SandboxId,
-    ) -> Result<HomeVolumeRequest, String>;
-
-    /// Publish the reservation and settle adoption under the same durable guard.
-    async fn commit_claimed_slot(
-        &self,
-        store: &dyn WarmPoolV2Store,
-        slot: PreparedSlotAdoption<'_>,
-    ) -> Result<Option<String>, String>;
-
-    /// Sync the admission plan and advance this lane's due reserved work.
-    async fn advance_lane(
-        &self,
-        lane: WarmPoolLane,
-        image: &str,
-        target: usize,
-    ) -> Result<(), String>;
-}
-
-pub(crate) struct PreparedSlotAdoption<'a> {
-    pub lane: WarmPoolLane,
-    pub sandbox_id: &'a SandboxId,
-    pub image: &'a str,
-    pub authority: &'a DetachedHomeAuthority,
-    pub claim: &'a ClaimGuardReceipt,
-    pub now_ms: i64,
-}
-
-/// Desired steady-state prepared buffer counts per lane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PreparedBufferTargets {
-    pub agent: usize,
-    pub machine: usize,
-}
-
-impl PreparedBufferTargets {
-    pub(crate) const fn for_lane(self, lane: WarmPoolLane) -> usize {
-        match lane {
-            WarmPoolLane::Agent => self.agent,
-            WarmPoolLane::Machine => self.machine,
-        }
-    }
-}
-
-/// Counters emitted by one `reconcile_once` pass for observability and unit verification.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PreparedReconcileSummary {
-    pub drained_for_cutover: usize,
-    pub refilled: usize,
-    pub aborted: usize,
-    pub skipped_no_pool: usize,
-}
 
 /// What woke the worker for its next pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,12 +101,14 @@ impl NativePreparedWorkerV2 {
                         match worker.reconcile_once(cause, scope.buckets, now_ms()).await {
                             Ok(summary)
                                 if summary.drained_for_cutover > 0
+                                    || summary.drained_for_surplus > 0
                                     || summary.refilled > 0
                                     || summary.aborted > 0
                                     || summary.skipped_no_pool > 0 =>
                             {
                                 tracing::debug!(
                                     drained = summary.drained_for_cutover,
+                                    drained_surplus = summary.drained_for_surplus,
                                     refilled = summary.refilled,
                                     aborted = summary.aborted,
                                     skipped_no_pool = summary.skipped_no_pool,
@@ -257,12 +180,49 @@ impl NativePreparedWorkerV2 {
             let Some(active_image) = lane_doc.release.active_image.as_deref() else {
                 continue;
             };
+            let release_seq = lane_doc.release.release_seq;
+            let active_pool_id = lane_doc.release.active_default_pool_id.as_deref();
+            let cached_selected = active_pool_id
+                .and_then(|pool_id| self.adapter.get_cached(pool_id))
+                .filter(|pool| pool.image == active_image);
             // Only the reservation query counts; the lane-release read does not.
             prepared_read(cause);
             let slots = self.buffer.list_lane_slots(lane).await?;
 
-            // Immediate cutover drain: retire only slots whose image differs from active_image.
-            // Healthy slots matching active_image are never retired by age (zero 30m self-destruct).
+            let identity = if let Some(pool) = cached_selected.as_ref() {
+                PreparedPoolIdentity {
+                    release_seq,
+                    pool_id: Some(pool.pool_id.clone()),
+                    template_name: Some(pool.template_name.clone()),
+                    pool_uid: pool.pool_uid.clone(),
+                    template_uid: pool.template_uid.clone(),
+                }
+            } else if let Some(pid) = active_pool_id {
+                if slots.is_empty() {
+                    PreparedPoolIdentity {
+                        release_seq,
+                        pool_id: Some(pid.to_owned()),
+                        ..Default::default()
+                    }
+                } else {
+                    let Some(resolved) = self
+                        .buffer
+                        .resolve_pool_identity(lane, active_image, release_seq, pid)
+                        .await?
+                    else {
+                        continue;
+                    };
+                    resolved
+                }
+            } else {
+                PreparedPoolIdentity {
+                    release_seq,
+                    ..Default::default()
+                }
+            };
+
+            let mut old_image_slots = Vec::new();
+            let mut gen_mismatched_live = 0_usize;
             let mut matching_live = 0_usize;
             let mut due_work = false;
             for slot in &slots {
@@ -279,19 +239,26 @@ impl NativePreparedWorkerV2 {
                     continue;
                 }
                 if slot.image != active_image {
-                    self.buffer
-                        .mark_slot_retiring(lane, active_image, &slot.sandbox_id)
-                        .await?;
-                    summary.drained_for_cutover += 1;
+                    old_image_slots.push(slot.sandbox_id.clone());
                     due_work = true;
+                } else if !slot.matches_target(active_image, &identity) {
+                    gen_mismatched_live += 1;
+                    due_work |= slot.state != WarmSandboxState::Ready;
                 } else {
                     matching_live += 1;
                     due_work |= slot.state != WarmSandboxState::Ready;
                 }
             }
 
+            let has_old_image = !old_image_slots.is_empty();
+            let has_gen_mismatch = gen_mismatched_live > 0;
+            let has_surplus = matching_live > desired;
             let needs_refill = matching_live < desired;
-            if due_work
+            // Sync the durable target before any retirement or refill mutation.
+            if has_old_image
+                || has_gen_mismatch
+                || has_surplus
+                || due_work
                 || needs_refill
                 || matches!(
                     cause,
@@ -299,21 +266,69 @@ impl NativePreparedWorkerV2 {
                 )
             {
                 self.buffer
+                    .sync_target(lane, active_image, desired)
+                    .await?;
+            }
+            for sandbox_id in &old_image_slots {
+                if self
+                    .buffer
+                    .mark_old_image_slot_retiring(lane, active_image, &identity, sandbox_id)
+                    .await?
+                {
+                    summary.drained_for_cutover += 1;
+                    due_work = true;
+                }
+            }
+            if has_gen_mismatch {
+                let retired = self
+                    .buffer
+                    .mark_generation_mismatched_slots_retiring(
+                        lane,
+                        active_image,
+                        &identity,
+                        desired,
+                    )
+                    .await?;
+                summary.drained_for_cutover += retired;
+                gen_mismatched_live = gen_mismatched_live.saturating_sub(retired);
+                due_work |= retired > 0;
+            }
+            if has_surplus {
+                let retired = self
+                    .buffer
+                    .mark_excess_slots_retiring(lane, active_image, &identity, desired)
+                    .await?;
+                summary.drained_for_surplus += retired;
+                due_work |= retired > 0 || desired == 0;
+                matching_live = matching_live.saturating_sub(retired);
+            }
+            if due_work
+                || needs_refill
+                || matches!(
+                    cause,
+                    PreparedPassCause::Startup | PreparedPassCause::Cutover
+                )
+            {
+                let progressed = self
+                    .buffer
                     .advance_lane(lane, active_image, desired)
                     .await?;
+                if progressed && (matching_live > desired || gen_mismatched_live > 0) {
+                    self.wake.lane_notify(WorkKind::PreparedBuffer).notify_one();
+                }
             }
             if !needs_refill {
                 continue;
             }
             let deficit = (desired - matching_live).min(self.max_refills_per_pass);
-            let cached_pool = lane_doc
-                .release
-                .active_default_pool_id
-                .as_deref()
-                .and_then(|pool_id| self.adapter.get_cached(pool_id))
-                .filter(|pool| pool.image == active_image)
-                .or_else(|| self.adapter.select_cached(active_image, Some(lane)));
-            let Some(pool) = cached_pool else {
+            // When the lane pins an active_default_pool_id, defer refill on cache miss
+            // rather than falling back to another same-image pool.
+            let refill_pool = if active_pool_id.is_some() {
+                cached_selected
+            } else {
+                self.adapter.select_cached(active_image, Some(lane))
+            };
+            let Some(pool) = refill_pool else {
                 summary.skipped_no_pool += deficit;
                 continue;
             };

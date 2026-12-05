@@ -26,8 +26,8 @@ use tokio::{
 };
 
 use super::{
-    NativePreparedWorkerV2, PreparedBufferPort, PreparedBufferTargets, PreparedSlotAdoption,
-    PreparedSlotSummary,
+    NativePreparedWorkerV2, PreparedBufferPort, PreparedBufferTargets, PreparedPoolIdentity,
+    PreparedSlotAdoption, PreparedSlotSummary,
 };
 use crate::{
     agent_manager::{
@@ -343,6 +343,8 @@ struct MockBuffer {
     slots: Mutex<Vec<PreparedSlotSummary>>,
     retired: Mutex<Vec<(SandboxId, String)>>,
     reservation_queries: Mutex<usize>,
+    synced_targets: Mutex<Vec<usize>>,
+    advance_calls: Mutex<usize>,
 }
 
 impl MockBuffer {
@@ -351,6 +353,8 @@ impl MockBuffer {
             slots: Mutex::new(slots),
             retired: Mutex::new(Vec::new()),
             reservation_queries: Mutex::new(0),
+            synced_targets: Mutex::new(Vec::new()),
+            advance_calls: Mutex::new(0),
         }
     }
 }
@@ -361,22 +365,161 @@ impl PreparedBufferPort for MockBuffer {
         *self.reservation_queries.lock().unwrap() += 1;
         Ok(self.slots.lock().unwrap().clone())
     }
-    async fn mark_slot_retiring(
+    async fn resolve_pool_identity(
         &self,
         _: WarmPoolLane,
         _: &str,
+        release_seq: u64,
+        active_pool_id: &str,
+    ) -> Result<Option<PreparedPoolIdentity>, String> {
+        Ok(Some(PreparedPoolIdentity {
+            release_seq,
+            pool_id: Some(active_pool_id.to_owned()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
+        }))
+    }
+    async fn sync_target(&self, _: WarmPoolLane, _: &str, target: usize) -> Result<(), String> {
+        self.synced_targets.lock().unwrap().push(target);
+        Ok(())
+    }
+    async fn mark_old_image_slot_retiring(
+        &self,
+        _: WarmPoolLane,
+        active_image: &str,
+        _: &PreparedPoolIdentity,
         sandbox_id: &SandboxId,
-    ) -> Result<(), String> {
-        self.retired
-            .lock()
-            .unwrap()
-            .push((sandbox_id.clone(), "lane_release_cutover".into()));
+    ) -> Result<bool, String> {
+        assert!(
+            !self.synced_targets.lock().unwrap().is_empty(),
+            "target must sync before retirement"
+        );
+        let mut matched = false;
         for slot in self.slots.lock().unwrap().iter_mut() {
-            if &slot.sandbox_id == sandbox_id {
+            if &slot.sandbox_id == sandbox_id
+                && slot.image != active_image
+                && matches!(
+                    slot.state,
+                    WarmSandboxState::Preparing
+                        | WarmSandboxState::Bootstrapping
+                        | WarmSandboxState::Ready
+                )
+            {
                 slot.state = WarmSandboxState::Retiring;
+                matched = true;
             }
         }
-        Ok(())
+        if matched {
+            self.retired
+                .lock()
+                .unwrap()
+                .push((sandbox_id.clone(), "lane_release_cutover".into()));
+        }
+        Ok(matched)
+    }
+    async fn mark_generation_mismatched_slots_retiring(
+        &self,
+        _: WarmPoolLane,
+        active_image: &str,
+        identity: &PreparedPoolIdentity,
+        _: usize,
+    ) -> Result<usize, String> {
+        assert!(
+            !self.synced_targets.lock().unwrap().is_empty(),
+            "target must sync before generation-mismatch retirement"
+        );
+        let mut slots = self.slots.lock().unwrap();
+        let mut retired = 0_usize;
+        for slot in slots.iter_mut() {
+            if slot.state != WarmSandboxState::Ready || slot.image != active_image {
+                continue;
+            }
+            let mismatch = identity
+                .pool_id
+                .as_deref()
+                .is_some_and(|pid| slot.pool_id.as_deref() != Some(pid))
+                || identity
+                    .template_name
+                    .as_deref()
+                    .is_some_and(|tn| slot.template_name.as_deref() != Some(tn))
+                || identity
+                    .pool_uid
+                    .as_deref()
+                    .is_some_and(|puid| slot.pool_uid.as_deref() != Some(puid))
+                || identity
+                    .template_uid
+                    .as_deref()
+                    .is_some_and(|tuid| slot.template_uid.as_deref() != Some(tuid));
+            if mismatch {
+                slot.state = WarmSandboxState::Retiring;
+                self.retired.lock().unwrap().push((
+                    slot.sandbox_id.clone(),
+                    "lane_generation_changed".into(),
+                ));
+                retired += 1;
+            }
+        }
+        Ok(retired)
+    }
+    async fn mark_excess_slots_retiring(
+        &self,
+        _: WarmPoolLane,
+        active_image: &str,
+        identity: &PreparedPoolIdentity,
+        desired: usize,
+    ) -> Result<usize, String> {
+        assert!(
+            !self.synced_targets.lock().unwrap().is_empty(),
+            "target must sync before surplus retirement"
+        );
+        let mut slots = self.slots.lock().unwrap();
+        let mut matching: Vec<usize> = slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                matches!(
+                    s.state,
+                    WarmSandboxState::Preparing
+                        | WarmSandboxState::Bootstrapping
+                        | WarmSandboxState::Ready
+                ) && s.image == active_image
+                    && identity
+                        .pool_id
+                        .as_deref()
+                        .is_none_or(|pid| s.pool_id.as_deref() == Some(pid))
+                    && identity
+                        .template_name
+                        .as_deref()
+                        .is_none_or(|tn| s.template_name.as_deref() == Some(tn))
+                    && identity
+                        .pool_uid
+                        .as_deref()
+                        .is_none_or(|puid| s.pool_uid.as_deref() == Some(puid))
+                    && identity
+                        .template_uid
+                        .as_deref()
+                        .is_none_or(|tuid| s.template_uid.as_deref() == Some(tuid))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        matching.sort_by(|a, b| slots[*a].sandbox_id.0.cmp(&slots[*b].sandbox_id.0));
+        if matching.len() <= desired {
+            return Ok(0);
+        }
+        let mut retired = 0_usize;
+        for &idx in matching[desired..].iter().rev() {
+            if slots[idx].state != WarmSandboxState::Ready {
+                continue;
+            }
+            slots[idx].state = WarmSandboxState::Retiring;
+            self.retired.lock().unwrap().push((
+                slots[idx].sandbox_id.clone(),
+                "prepared_target_surplus".into(),
+            ));
+            retired += 1;
+        }
+        Ok(retired)
     }
     async fn reserve_home_request(
         &self,
@@ -405,12 +548,17 @@ impl PreparedBufferPort for MockBuffer {
             sandbox_id: slot.sandbox_id.clone(),
             state: WarmSandboxState::Preparing,
             image: slot.image.to_owned(),
+            pool_id: Some(slot.authority.pool_id.clone()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
         });
         Ok(settled)
     }
 
-    async fn advance_lane(&self, _: WarmPoolLane, _: &str, _: usize) -> Result<(), String> {
-        Ok(())
+    async fn advance_lane(&self, _: WarmPoolLane, _: &str, _: usize) -> Result<bool, String> {
+        *self.advance_calls.lock().unwrap() += 1;
+        Ok(false)
     }
 }
 
@@ -474,6 +622,8 @@ fn cached_pool(pool_id: &str, image: &str) -> CachedPoolView {
     CachedPoolView {
         pool_id: pool_id.to_owned(),
         template_name: "tpl-agent".into(),
+        pool_uid: Some("uid-agent".into()),
+        template_uid: Some("tuid-agent".into()),
         image: image.to_owned(),
         lane: Some(WarmPoolLane::Agent),
         mode: WarmPoolMode::LaneDefault,
@@ -500,11 +650,19 @@ async fn idle_steady_state_produces_zero_churn_and_never_self_destructs_by_age()
             sandbox_id: SandboxId("prep-ready-1".into()),
             state: WarmSandboxState::Ready,
             image: "example.invalid/agent:v1".into(),
+            pool_id: Some("pool-agent-v1".into()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
         },
         PreparedSlotSummary {
             sandbox_id: SandboxId("prep-ready-2".into()),
             state: WarmSandboxState::Ready,
             image: "example.invalid/agent:v1".into(),
+            pool_id: Some("pool-agent-v1".into()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
         },
     ]));
     let worker = NativePreparedWorkerV2::new(
@@ -548,6 +706,10 @@ async fn cutover_drains_old_image_immediately_and_refills_deficit_on_new_image()
         sandbox_id: SandboxId("prep-old-v1".into()),
         state: WarmSandboxState::Ready,
         image: "example.invalid/agent:v1".into(),
+        pool_id: Some("pool-agent-v1".into()),
+        template_name: Some("tpl-agent".into()),
+        pool_uid: Some("uid-agent".into()),
+        template_uid: Some("tuid-agent".into()),
     }]));
     let worker = NativePreparedWorkerV2::new(
         store.clone(),
@@ -729,6 +891,10 @@ async fn reservation_reads_count_only_the_reservation_queries_a_pass_issues() {
         sandbox_id: SandboxId("prep-ready-1".into()),
         state: WarmSandboxState::Ready,
         image: "example.invalid/agent:v1".into(),
+        pool_id: Some("pool-agent-v1".into()),
+        template_name: Some("tpl-agent".into()),
+        pool_uid: Some("uid-agent".into()),
+        template_uid: Some("tuid-agent".into()),
     }]));
     NativePreparedWorkerV2::new(
         Arc::new(MockStore::new(vec![lane_doc(
@@ -755,4 +921,293 @@ async fn reservation_reads_count_only_the_reservation_queries_a_pass_issues() {
     ] {
         assert!(scrape.contains(row), "{row}\n{scrape}");
     }
+}
+
+#[tokio::test]
+async fn scale_down_to_zero_syncs_target_retires_surplus_and_advances_work() {
+    let (_router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-agent-v1",
+    )]));
+    let adapter = Arc::new(MockAdapter::new(Some(cached_pool(
+        "pool-agent-v1",
+        "example.invalid/agent:v1",
+    ))));
+    let buffer = Arc::new(MockBuffer::new(vec![
+        PreparedSlotSummary {
+            sandbox_id: SandboxId("prep-ready-1".into()),
+            state: WarmSandboxState::Ready,
+            image: "example.invalid/agent:v1".into(),
+            pool_id: Some("pool-agent-v1".into()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
+        },
+        PreparedSlotSummary {
+            sandbox_id: SandboxId("prep-ready-2".into()),
+            state: WarmSandboxState::Ready,
+            image: "example.invalid/agent:v1".into(),
+            pool_id: Some("pool-agent-v1".into()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
+        },
+    ]));
+    let worker = NativePreparedWorkerV2::new(
+        store,
+        adapter,
+        buffer.clone(),
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 0,
+            machine: 0,
+        },
+    );
+
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::SafetyTick,
+            &[WarmPoolLane::Agent.shard_id()],
+            5_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.drained_for_cutover, 0);
+    assert_eq!(summary.drained_for_surplus, 2);
+    assert_eq!(summary.refilled, 0);
+    assert_eq!(*buffer.synced_targets.lock().unwrap(), vec![0]);
+    assert_eq!(*buffer.advance_calls.lock().unwrap(), 1);
+    let retired = buffer.retired.lock().unwrap();
+    assert_eq!(
+        *retired,
+        vec![
+            (
+                SandboxId("prep-ready-2".into()),
+                "prepared_target_surplus".into()
+            ),
+            (
+                SandboxId("prep-ready-1".into()),
+                "prepared_target_surplus".into()
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn partial_scale_down_retains_lowest_id_and_excludes_inflight_preparing() {
+    let (_router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-agent-v1",
+    )]));
+    let adapter = Arc::new(MockAdapter::new(Some(cached_pool(
+        "pool-agent-v1",
+        "example.invalid/agent:v1",
+    ))));
+    let buffer = Arc::new(MockBuffer::new(vec![
+        PreparedSlotSummary {
+            sandbox_id: SandboxId("prep-a".into()),
+            state: WarmSandboxState::Ready,
+            image: "example.invalid/agent:v1".into(),
+            pool_id: Some("pool-agent-v1".into()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
+        },
+        PreparedSlotSummary {
+            sandbox_id: SandboxId("prep-b".into()),
+            state: WarmSandboxState::Preparing,
+            image: "example.invalid/agent:v1".into(),
+            pool_id: Some("pool-agent-v1".into()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
+        },
+        PreparedSlotSummary {
+            sandbox_id: SandboxId("prep-c".into()),
+            state: WarmSandboxState::Ready,
+            image: "example.invalid/agent:v1".into(),
+            pool_id: Some("pool-agent-v1".into()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
+        },
+    ]));
+    let worker = NativePreparedWorkerV2::new(
+        store,
+        adapter,
+        buffer.clone(),
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 1,
+            machine: 0,
+        },
+    );
+
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::SafetyTick,
+            &[WarmPoolLane::Agent.shard_id()],
+            6_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.drained_for_surplus, 1);
+    assert_eq!(summary.drained_for_cutover, 0);
+    // Lowest ID `prep-a` retained, in-flight `prep-b` untouched, highest Ready `prep-c` retired.
+    assert_eq!(
+        *buffer.retired.lock().unwrap(),
+        vec![(
+            SandboxId("prep-c".into()),
+            "prepared_target_surplus".into()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn same_digest_generation_change_retires_old_pool_slot_and_refills_new_pool() {
+    let (_router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-agent-gen1",
+    )]));
+    let mut new_pool = cached_pool("pool-agent-gen1", "example.invalid/agent:v1");
+    new_pool.template_name = "tpl-agent-gen1".into();
+    new_pool.pool_uid = Some("uid-gen1".into());
+    new_pool.template_uid = Some("tuid-gen1".into());
+    let adapter = Arc::new(MockAdapter::new(Some(new_pool)));
+    let buffer = Arc::new(MockBuffer::new(vec![PreparedSlotSummary {
+        sandbox_id: SandboxId("prep-gen0".into()),
+        state: WarmSandboxState::Ready,
+        image: "example.invalid/agent:v1".into(),
+        pool_id: Some("pool-agent-gen0".into()),
+        template_name: Some("tpl-agent-gen0".into()),
+        pool_uid: Some("uid-gen0".into()),
+        template_uid: Some("tuid-gen0".into()),
+    }]));
+    let worker = NativePreparedWorkerV2::new(
+        store.clone(),
+        adapter,
+        buffer.clone(),
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 1,
+            machine: 0,
+        },
+    );
+
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::Cutover,
+            &[WarmPoolLane::Agent.shard_id()],
+            7_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.drained_for_cutover, 1);
+    assert_eq!(summary.drained_for_surplus, 0);
+    assert_eq!(summary.refilled, 1);
+    assert_eq!(
+        *buffer.retired.lock().unwrap(),
+        vec![(
+            SandboxId("prep-gen0".into()),
+            "lane_generation_changed".into()
+        )]
+    );
+    assert_eq!(*store.refill_calls.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn uid_only_replacement_at_target_zero_retires_stale_slot_after_target_sync() {
+    let (_router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-agent-v1",
+    )]));
+    let mut replaced = cached_pool("pool-agent-v1", "example.invalid/agent:v1");
+    replaced.pool_uid = Some("uid-new".into());
+    replaced.template_uid = Some("tuid-new".into());
+    let adapter = Arc::new(MockAdapter::new(Some(replaced)));
+    let buffer = Arc::new(MockBuffer::new(vec![PreparedSlotSummary {
+        sandbox_id: SandboxId("prep-stale-uid".into()),
+        state: WarmSandboxState::Ready,
+        image: "example.invalid/agent:v1".into(),
+        pool_id: Some("pool-agent-v1".into()),
+        template_name: Some("tpl-agent".into()),
+        pool_uid: Some("uid-old".into()),
+        template_uid: Some("tuid-old".into()),
+    }]));
+    let worker = NativePreparedWorkerV2::new(
+        store,
+        adapter,
+        buffer.clone(),
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 0,
+            machine: 0,
+        },
+    );
+
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::SafetyTick,
+            &[WarmPoolLane::Agent.shard_id()],
+            8_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.drained_for_cutover, 1);
+    assert_eq!(summary.drained_for_surplus, 0);
+    assert_eq!(*buffer.synced_targets.lock().unwrap(), vec![0]);
+    assert_eq!(*buffer.advance_calls.lock().unwrap(), 1);
+    assert_eq!(
+        *buffer.retired.lock().unwrap(),
+        vec![(
+            SandboxId("prep-stale-uid".into()),
+            "lane_generation_changed".into()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn selected_pool_cache_miss_defers_refill_without_picking_other_same_image_pool() {
+    let (_router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-selected-missing",
+    )]));
+    // Cache holds a different same-image pool; get_cached("pool-selected-missing") returns None.
+    let adapter = Arc::new(MockAdapter::new(Some(cached_pool(
+        "pool-other-same-image",
+        "example.invalid/agent:v1",
+    ))));
+    let buffer = Arc::new(MockBuffer::new(Vec::new()));
+    let worker = NativePreparedWorkerV2::new(
+        store.clone(),
+        adapter,
+        buffer,
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 1,
+            machine: 0,
+        },
+    );
+
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::Consumption,
+            &[WarmPoolLane::Agent.shard_id()],
+            9_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.refilled, 0);
+    assert_eq!(summary.skipped_no_pool, 1);
+    assert_eq!(*store.refill_calls.lock().unwrap(), 0);
 }
