@@ -241,7 +241,8 @@ export function RouteBoundary({
   const ready = useRef<HTMLTemplateElement>(null);
   const [attempt, setAttempt] = useState(0);
   const routeKey = routePath(route);
-  const active = observeArrival && navigation?.path === routeKey;
+  const committed = navigation?.path === routeKey;
+  const active = observeArrival && committed;
   useLayoutEffect(() => {
     if (active && managesTitle)
       document.title = route.kind === 'home' ? CMA_DOCUMENT_TITLE : `${title} · CMA`;
@@ -254,9 +255,7 @@ export function RouteBoundary({
         fallback={fallback ?? <RouteLoading label={routeLoadingLabel(route)} />}
         onRetry={() => setAttempt((count) => count + 1)}
       >
-        <DocumentTitleScope
-          visible={!navigation || managesTitle === false || (managesTitle === 'initial' && active)}
-        >
+        <DocumentTitleScope visible={!navigation || (managesTitle !== true && committed)}>
           {children}
         </DocumentTitleScope>
         <template ref={ready} />
