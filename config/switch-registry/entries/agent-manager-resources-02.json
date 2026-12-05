@@ -20,29 +20,31 @@
       "exposure": "protected",
       "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
       "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/admission_log.rs", "symbol": "release_stage_patches_preserve_independent_writer_and_recovery_controls"}
+      "default_test": {"path": "api/crates/cma/src/config/admission_log.rs", "symbol": "cohort_defaults_off_and_rejects_ambiguous_input"}
     },
     {
       "id": "agent_manager:CHRONO_AGENT_LOG_FLEET_PERCENT",
       "key": "CHRONO_AGENT_LOG_FLEET_PERCENT",
       "service": "agent_manager",
       "kind": "int",
-      "default": {"dependent_rule": "application_parser"},
-      "definition": {"path": "api/crates/cma/src/config/admission_log.rs", "symbol": "fleet_percent"},
-      "read_sites": [{"path": "api/crates/cma/src/config/admission_log.rs", "symbol": "fleet_percent"}],
+      "default": {"dependent_rule": "not_applicable"},
+      "definition": {"path": "api/crates/cma/src/config/admission_log.rs", "symbol": "FLEET"},
+      "read_sites": [],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],
       "restart": "service_rollout",
       "allowed_values": null,
       "dependencies": [],
-      "rollback_class": "restore_input",
+      "rollback_class": "metadata",
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
       "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/admission_log.rs", "symbol": "release_stage_patches_preserve_independent_writer_and_recovery_controls"}
+      "status": "retired",
+      "removed_revision": "76955c498a65a9f2c90cd489f51eacb4fdc4f549",
+      "removal_issue": 4836,
+      "test_sites": [{"path": "api/crates/cma/src/config/admission_log.rs", "symbol": "FLEET", "issue": 4836, "reason": "validation_only"}]
     },
     {
       "id": "agent_manager:CHRONO_AGENT_LOG_SCAN_COOPERATIVE_ENABLED",

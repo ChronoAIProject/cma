@@ -66,9 +66,7 @@ NOTICE
 .dockerignore
 ```
 
-Adding any other root-level file or directory is a CI failure. Explicit operator stage patches live in `.github/agent-log-stages/`; their approval
-packet is CMA Agent-log activation (private maintainer reference). They are
-operator inputs, not additional deployed resources or automatic CI actions.
+Adding any other root-level file or directory is a CI failure.
 
 Tooling config that would normally sit at root (`Cargo.toml`, `Cargo.lock`, `deny.toml`, `rust-toolchain.toml`, `package.json`, `tsconfig.json`, lockfiles) lives inside `api/`, `web/`, as appropriate.
 

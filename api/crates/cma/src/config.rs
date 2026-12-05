@@ -300,8 +300,6 @@ impl Config {
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
         let public_owner_sandbox_limit = public_owner_sandbox_limit::from_lookup(&mut lookup)?;
         let bounded_admission_agents = admission_log::from_lookup(&mut lookup)?;
-        let agent_log_fleet_percent =
-            admission_log::fleet_percent(&mut lookup, &bounded_admission_agents)?;
         let rate_limits = RateLimitConfig::from_lookup(&mut lookup)?;
         let trusted_proxies = TrustedProxyConfig::from_lookup(&mut lookup)?;
         let shell_settings::DatabaseSettings {
@@ -434,7 +432,8 @@ impl Config {
             agent_manager_replicas,
             task_experience: task_experience::from_lookup(&mut lookup)?,
             bounded_admission_agents,
-            agent_log_fleet_percent,
+            // The explicit cohort remains the sole startup opt-in for bounded admission.
+            agent_log_fleet_percent: 0,
             gateway: GatewayConfig::from_lookup(&mut lookup)?,
             usage_billing: UsageBillingConfig::from_lookup(&mut lookup)?,
             usage_capture: UsageCaptureConfig::from_lookup(&mut lookup)?,
