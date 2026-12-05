@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{HomeVolumeRequest, RuntimeImage};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// Physical identities frozen on the Claim and Sandbox before runtime admission.
 /// Legacy adoption also records this on the detached PVC; native VCT homes keep
@@ -35,14 +36,19 @@ impl NativePoolHomeOrigin {
         self.claim.request.validate()?;
         let pool = &self.claim.request.pool;
         let config_sha256 = policy_digest(namespace, controller, &pool.pod_policy, &pool.spec)?;
-        let claim_name = claim_name(
+        let legacy_claim_name = claim_name(
             controller,
             &request.sandbox_id,
             self.claim.request.runtime_generation,
         )?;
+        let expected_v2_claim_name = v2_claim_name(
+            controller,
+            &request.sandbox_id,
+            self.claim.request.runtime_generation,
+        );
         if &self.claim.request.home != request
             || pool.config_sha256 != config_sha256
-            || self.claim.name != claim_name
+            || (self.claim.name != legacy_claim_name && self.claim.name != expected_v2_claim_name)
             || self.claim.resource_version.is_empty()
             || [&self.claim.uid, &self.sandbox_uid, &self.pvc_uid]
                 .into_iter()
@@ -117,6 +123,23 @@ fn pool_digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<Str
 pub(super) fn claim_name(controller: &str, sandbox_id: &str, generation: u64) -> Result<String> {
     let digest = crate::provider_request_digest(&(controller, sandbox_id, generation))?;
     Ok(format!("cma-claim-{}", &digest[..48]))
+}
+
+/// Deterministic Warm Pool v2 `SandboxClaim` resource name (`cma-claim-<48-hex>`).
+///
+/// The 48-hex suffix is byte-for-byte identical to `WP-0`'s
+/// `layer2_core::operation_keys::DeterministicKeyTree::pool_claim_name`
+/// (length-framed SHA-256 with domain prefix `b"cma:v2:pool-claim:"`).
+pub fn v2_claim_name(deployment: &str, sandbox_id: &str, generation: u64) -> String {
+    let generation = generation.to_string();
+    let mut digest = Sha256::new();
+    digest.update(b"cma:v2:pool-claim:");
+    for part in [deployment, sandbox_id, generation.as_str()] {
+        digest.update((part.len() as u64).to_be_bytes());
+        digest.update(part.as_bytes());
+    }
+    let hex = format!("{:x}", digest.finalize());
+    format!("cma-claim-{}", &hex[..48])
 }
 
 #[cfg(test)]

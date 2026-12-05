@@ -31,8 +31,13 @@ pub(crate) use native_proof::NativeHomeRevision;
 mod binding_resources;
 mod management;
 mod model;
+mod model_verify;
 mod pod_policy;
+mod quantity;
+mod reflector_cache;
+mod reflector_watch;
 mod startup_observation;
+mod static_netpol;
 pub use pod_policy::NativeFsGroupChangePolicy;
 mod reconciliation;
 mod recovery;
@@ -42,6 +47,10 @@ mod runtime;
 mod sandbox_census;
 mod spare_inventory;
 mod target_fence;
+mod v2_claim;
+mod v2_cleanup;
+mod v2_control;
+mod v2_mock;
 pub use target_fence::NativePoolTarget;
 pub(crate) mod runtime_upgrade;
 
@@ -70,12 +79,25 @@ pub use dispatch_audit::{
     verify_native_pool_dispatch_result, NativePoolAuditMode, NativePoolAuditRequest,
     NativePoolDispatchMarker, DISPATCH_MARKER_ANNOTATION,
 };
-pub use home_origin::NativePoolHomeOrigin;
+pub use home_origin::{v2_claim_name, NativePoolHomeOrigin};
 pub use management::NativePoolConfiguration;
 pub use model::{
     NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolPodPolicy,
     NativePoolSpec, NativePoolStatus,
 };
+pub use reflector_cache::{
+    CachedPoolView, CachedStaticNetPol, PoolProjection, PoolReflectorCache, PoolReflectorHandle,
+    ReflectorHealth,
+};
+pub use static_netpol::{
+    isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
+    StaticNetworkPolicyReceipt, STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
+};
+pub use v2_claim::{AbortedClaimAbsence, DetachedHomeAuthority, V2ClaimFence, V2ClaimRequest};
+pub use v2_control::{
+    NativePoolControlV2, PoolFenceMetadata, PoolReconcileSpec, PoolRemovalStatus, WarmPoolAdapter,
+};
+pub use v2_mock::{MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault};
 pub(crate) const NATIVE_HOME_ANNOTATION: &str = "cma/native-home-origin";
 pub(crate) const NATIVE_HOME_REQUEST_LABEL: &str = "cma/home-request";
 pub(super) use model::contains as contains_spec;
@@ -92,6 +114,8 @@ const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 pub struct AgentSandboxPools {
     admission: Option<std::sync::Arc<dyn NativePoolAdmissionFence>>,
     create_scope: Option<crate::HomeVolumeScope>,
+    reflector: Option<std::sync::Arc<PoolReflectorCache>>,
+    static_network_policy_mode: bool,
     templates: Api<DynamicObject>,
     pools: Api<DynamicObject>,
     claims: Api<DynamicObject>,
@@ -101,6 +125,7 @@ pub struct AgentSandboxPools {
     members: Api<DynamicObject>,
     pods: Api<DynamicObject>,
     volumes: Api<k8s_openapi::api::core::v1::PersistentVolumeClaim>,
+    network_policies: Api<k8s_openapi::api::networking::v1::NetworkPolicy>,
     config: AgentSandboxConfig,
 }
 
@@ -119,6 +144,8 @@ impl AgentSandboxPools {
         Self {
             admission: None,
             create_scope: None,
+            reflector: None,
+            static_network_policy_mode: false,
             templates: extensions("SandboxTemplate", TEMPLATE_RESOURCE),
             pools: extensions("SandboxWarmPool", POOL_RESOURCE),
             claims: extensions("SandboxClaim", "sandboxclaims"),
@@ -155,6 +182,7 @@ impl AgentSandboxPools {
             ),
             pods: resource(client.clone(), &config.namespace, "", "v1", "Pod", "pods"),
             volumes: Api::namespaced(client.clone(), &config.namespace),
+            network_policies: Api::namespaced(client, &config.namespace),
             config,
         }
     }
@@ -162,6 +190,29 @@ impl AgentSandboxPools {
     pub(super) fn with_create_scope(mut self, scope: crate::HomeVolumeScope) -> Self {
         self.create_scope = Some(scope);
         self
+    }
+
+    /// Attach a Watch-backed `PoolReflectorCache` and enable Warm Pool v2 static
+    /// `NetworkPolicy` verification (0-HTTP hot path, 0 `SandboxTemplate` reads on `Op 7 Revive`).
+    pub fn with_reflector_cache(mut self, reflector: std::sync::Arc<PoolReflectorCache>) -> Self {
+        self.reflector = Some(reflector);
+        self.static_network_policy_mode = true;
+        self
+    }
+
+    pub(crate) fn set_reflector_cache(&mut self, reflector: std::sync::Arc<PoolReflectorCache>) {
+        self.reflector = Some(reflector);
+        self.static_network_policy_mode = true;
+    }
+
+    /// Enable or disable Warm Pool v2 static `NetworkPolicy` mode explicitly.
+    pub fn with_static_network_policy_mode(mut self, enabled: bool) -> Self {
+        self.static_network_policy_mode = enabled;
+        self
+    }
+
+    pub fn reflector(&self) -> Option<&std::sync::Arc<PoolReflectorCache>> {
+        self.reflector.as_ref()
     }
 
     /// Reconcile one immutable pool's replica target. The caller records its target
@@ -246,6 +297,9 @@ impl AgentSandboxPools {
         &self,
         binding: &NativePoolBinding,
     ) -> Result<()> {
+        if self.static_network_policy_mode {
+            return self.verify_static_network_policy(&binding.pod_policy).await;
+        }
         if binding.pod_policy.template_network_policy.is_some()
             || binding.pod_policy.fs_group_change_policy.is_some()
         {

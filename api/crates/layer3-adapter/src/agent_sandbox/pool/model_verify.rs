@@ -1,0 +1,111 @@
+//! Structural identity and spec verification for native warm-pool resources.
+use kube::{api::DynamicObject, ResourceExt};
+
+use super::quantity::{omitted_false_defaults, quantity_equal, quantity_field};
+use super::{rejected, Result};
+
+pub(super) fn verify(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
+    verify_identity(actual, desired)?;
+    verify_spec(actual, desired)
+}
+
+pub(super) fn verify_identity(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
+    if actual.name_any() != desired.name_any()
+        || actual.namespace() != desired.namespace()
+        || actual.types != desired.types
+        || actual.metadata.deletion_timestamp.is_some()
+        || actual.uid().as_deref().is_none_or(str::is_empty)
+        || actual
+            .resource_version()
+            .as_deref()
+            .is_none_or(str::is_empty)
+        || actual
+            .metadata
+            .owner_references
+            .as_ref()
+            .is_some_and(|owners| !owners.is_empty())
+        || desired
+            .labels()
+            .iter()
+            .any(|(k, v)| actual.labels().get(k) != Some(v))
+        || desired
+            .annotations()
+            .iter()
+            .any(|(k, v)| actual.annotations().get(k) != Some(v))
+    {
+        return Err(rejected("native pool resource identity does not match"));
+    }
+    Ok(())
+}
+
+pub(super) fn verify_spec(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
+    if network_policy_matches(&actual.data["spec"], &desired.data["spec"])
+        && contains(&actual.data["spec"], &desired.data["spec"])
+    {
+        return Ok(());
+    }
+    if desired
+        .types
+        .as_ref()
+        .is_some_and(|types| matches!(types.kind.as_str(), "SandboxTemplate" | "SandboxWarmPool"))
+    {
+        return Err(crate::AdapterError::NativePoolConfigurationDrift);
+    }
+    Err(rejected(
+        "native pool resource conflicts with its recorded configuration",
+    ))
+}
+
+fn network_policy_matches(actual: &serde_json::Value, desired: &serde_json::Value) -> bool {
+    match desired.get("networkPolicy") {
+        Some(policy) => {
+            actual.get("networkPolicy") == Some(policy)
+                && actual.get("networkPolicyManagement") == desired.get("networkPolicyManagement")
+        }
+        None => {
+            // Static-NetPol templates must never drift back into template-managed networking.
+            actual
+                .get("networkPolicy")
+                .is_none_or(serde_json::Value::is_null)
+                && actual
+                    .get("networkPolicyManagement")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("Managed")
+        }
+    }
+}
+
+// API defaults may add ordinary fields; all submitted values and array cardinality stay exact.
+pub(crate) fn contains(actual: &serde_json::Value, desired: &serde_json::Value) -> bool {
+    contains_field(actual, desired, None)
+}
+
+fn contains_field(
+    actual: &serde_json::Value,
+    desired: &serde_json::Value,
+    field: Option<&str>,
+) -> bool {
+    match desired {
+        serde_json::Value::Object(fields) => actual.as_object().is_some_and(|a| {
+            fields.iter().all(|(k, v)| {
+                a.get(k).map_or_else(
+                    || {
+                        v.as_array().is_some_and(Vec::is_empty)
+                            || v.as_bool() == Some(false) && omitted_false_defaults(k)
+                    },
+                    |x| contains_field(x, v, Some(k)),
+                )
+            })
+        }),
+        serde_json::Value::Array(values) => actual.as_array().is_some_and(|a| {
+            a.len() == values.len()
+                && a.iter()
+                    .zip(values)
+                    .all(|(x, v)| contains_field(x, v, field))
+        }),
+        serde_json::Value::String(expected) if quantity_field(field) => actual
+            .as_str()
+            .is_some_and(|found| quantity_equal(found, expected)),
+        _ => actual == desired,
+    }
+}

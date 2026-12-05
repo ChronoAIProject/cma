@@ -24,7 +24,7 @@ impl AgentSandboxPools {
         }
         self.verify_explicit_template_policy(&original.request.pool)
             .await?;
-        let desired_claim = model::claim(&self.config, &original.request)?;
+        let desired_claim = model::claim_for_receipt(&self.config, original)?;
         if original.name != desired_claim.name_any() {
             return Err(rejected("native claim receipt is invalid"));
         }
@@ -213,14 +213,44 @@ impl AgentSandboxPools {
             return Err(rejected("native Sandbox UID changed"));
         }
         let original_config = model::binding_config(&self.config, &origin.claim.request.pool);
-        let template = model::template(&original_config, &origin.claim.request.pool.spec)?;
-        let mut desired = model::sandbox_spec(&template, &origin.claim.request.pool);
-        if let Some(proof) =
-            super::runtime_upgrade::RuntimeUpgradeProof::from_member(member, origin)?
-        {
+        let template = if self.static_network_policy_mode {
+            model::template_v2(&original_config, &origin.claim.request.pool.spec)?
+        } else {
+            model::template(&original_config, &origin.claim.request.pool.spec)?
+        };
+        let mut desired = if self.static_network_policy_mode {
+            model::sandbox_spec_v2(&template)
+        } else {
+            model::sandbox_spec(&template, &origin.claim.request.pool)
+        };
+        let proof = super::runtime_upgrade::RuntimeUpgradeProof::from_member(member, origin)?;
+        if let Some(proof) = &proof {
             super::runtime_upgrade::replace_image(&mut desired, proof.image())?;
         }
-        if model::contains(&member.data["spec"], &desired) {
+        // In static-NetPol mode, pre-v2 paused Sandboxes still carry the legacy
+        // template-ref-hash label until their first Op 7 Revive re-stamps cma.io/netpol-profile.
+        let matches_desired = if model::contains(&member.data["spec"], &desired) {
+            true
+        } else if self.static_network_policy_mode
+            && origin
+                .claim
+                .request
+                .pool
+                .pod_policy
+                .template_network_policy
+                .is_some()
+        {
+            let legacy_template =
+                model::template(&original_config, &origin.claim.request.pool.spec)?;
+            let mut legacy = model::sandbox_spec(&legacy_template, &origin.claim.request.pool);
+            if let Some(proof) = &proof {
+                super::runtime_upgrade::replace_image(&mut legacy, proof.image())?;
+            }
+            model::contains(&member.data["spec"], &legacy)
+        } else {
+            false
+        };
+        if matches_desired {
             if member.data["spec"]["podTemplate"]["spec"]
                 .get("volumes")
                 .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))

@@ -68,6 +68,15 @@ fn parse_pool_definition(
     base: &AgentSandboxConfig,
     pool: &DynamicObject,
 ) -> Result<(AgentSandboxConfig, NativePoolSpec, DynamicObject)> {
+    let (config, spec) = decode_pool_definition(base, pool)?;
+    let desired = model::template(&config, &spec)?;
+    Ok((config, spec, desired))
+}
+
+pub(super) fn decode_pool_definition(
+    base: &AgentSandboxConfig,
+    pool: &DynamicObject,
+) -> Result<(AgentSandboxConfig, NativePoolSpec)> {
     let encoded = pool
         .annotations()
         .get(DEFINITION_ANNOTATION)
@@ -83,8 +92,44 @@ fn parse_pool_definition(
         template_fs_group_change_policy: definition.pod_policy.fs_group_change_policy,
         ..base.clone()
     };
-    let desired = model::template(&config, &definition.spec)?;
-    Ok((config, definition.spec, desired))
+    Ok((config, definition.spec))
+}
+
+/// Pure in-memory pool/template verification used by `PoolReflectorCache` (0 HTTP calls).
+/// Accepts Warm Pool v2 static-NetPol templates as well as historical templates during rollout.
+pub(super) fn verify_cached_pool(
+    base: &AgentSandboxConfig,
+    pool: &DynamicObject,
+    template: Option<&DynamicObject>,
+) -> Result<NativePoolStatus> {
+    let (config, spec) = decode_pool_definition(base, pool)?;
+    let desired_v2 = model::template_v2(&config, &spec)?;
+    let Some(template) = template else {
+        return Err(crate::AdapterError::NativePoolDefinitionAbsent {
+            pool: false,
+            template: true,
+        });
+    };
+    let mut normalized_pool = pool.clone();
+    normalized_pool.metadata.deletion_timestamp = None;
+    let mut normalized_template = template.clone();
+    normalized_template.metadata.deletion_timestamp = None;
+    let desired_template = if model::verify(&normalized_template, &desired_v2).is_ok() {
+        desired_v2
+    } else {
+        let legacy = model::template(&config, &spec)?;
+        model::verify(&normalized_template, &legacy)?;
+        legacy
+    };
+    let desired_pool = model::pool(&config, &spec, &normalized_template, target(pool)?)?;
+    model::verify_identity(&normalized_pool, &desired_pool)?;
+    AgentSandboxPools::verify_pool_specs(
+        &normalized_template,
+        &desired_template,
+        &normalized_pool,
+        &desired_pool,
+    )?;
+    status(binding(&config, &spec, &normalized_template, pool)?, pool)
 }
 
 fn verify_discovered(

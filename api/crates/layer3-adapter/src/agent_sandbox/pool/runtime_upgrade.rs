@@ -249,13 +249,14 @@ impl super::AgentSandboxPools {
         }
         let proof = RuntimeUpgradeProof::from_member(member, origin)?;
         let pool = &origin.claim.request.pool;
-        let mut spec = super::model::sandbox_spec(
-            &super::model::template(
-                &super::model::binding_config(&self.config, pool),
-                &pool.spec,
-            )?,
-            pool,
-        );
+        let pool_config = super::model::binding_config(&self.config, pool);
+        let mut spec = if self.static_network_policy_mode {
+            let template = super::model::template_v2(&pool_config, &pool.spec)?;
+            super::model::sandbox_spec_v2(&template)
+        } else {
+            let template = super::model::template(&pool_config, &pool.spec)?;
+            super::model::sandbox_spec(&template, pool)
+        };
         let image = if let Some(proof) = &proof {
             proof.validate_request(request)?;
             replace_image(&mut spec, proof.image())?;
@@ -306,13 +307,14 @@ impl super::AgentSandboxPools {
         origin: &NativePoolHomeOrigin,
     ) -> Result<bool> {
         if !origin.claim.request.home.policy.is_native_vct()
-            || origin
-                .claim
-                .request
-                .pool
-                .pod_policy
-                .template_network_policy
-                .is_some()
+            || (!self.static_network_policy_mode
+                && origin
+                    .claim
+                    .request
+                    .pool
+                    .pod_policy
+                    .template_network_policy
+                    .is_some())
             || RuntimeUpgradeProof::from_member(member, origin)?.is_none()
         {
             return Ok(false);

@@ -86,7 +86,10 @@ impl AgentSandboxPools {
     /// Read-only recovery. Never recreate a claim to discover what to retire.
     pub async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup> {
         original.validate()?;
-        let desired = model::claim(&self.config, &original.request)?;
+        let desired = match &original.claim {
+            Some(recorded) => model::claim_for_receipt(&self.config, recorded)?,
+            None => model::claim(&self.config, &original.request)?,
+        };
         let mut next = original.clone();
         if let Some(recorded) = &original.claim {
             if recorded.name != desired.name_any() || !super::super::model::dns_label(&recorded.uid)
@@ -237,7 +240,10 @@ impl AgentSandboxPools {
                 "native cleanup discovered another member",
             ));
         }
-        let desired = model::claim(&self.config, &original.request)?;
+        let desired = match &original.claim {
+            Some(recorded) => model::claim_for_receipt(&self.config, recorded)?,
+            None => model::claim(&self.config, &original.request)?,
+        };
         if self
             .claims
             .get_opt(&desired.name_any())

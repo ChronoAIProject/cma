@@ -238,6 +238,9 @@ impl AgentSandboxPools {
     /// Return a complete, bounded inventory. Readiness is useful only when the
     /// controller has observed the exact generation; it is not a reservation.
     pub async fn inventory(&self) -> Result<Vec<NativePoolStatus>> {
+        if let Some(cache) = self.reflector.as_deref().filter(|c| c.is_synced()) {
+            return Ok(cache.inventory_cached());
+        }
         let mut params = ListParams::default()
             .labels(&format!("{OWNER_LABEL}={}", self.config.deployment))
             .limit(100);
@@ -289,6 +292,10 @@ impl AgentSandboxPools {
     /// policy. The caller must persist this binding before creating a claim.
     pub async fn select(&self, spec: &NativePoolSpec) -> Result<Option<NativePoolBinding>> {
         spec.validate()?;
+        if let Some(cache) = self.reflector.as_deref().filter(|c| c.is_synced()) {
+            let digest = model::digest(&self.config, spec)?;
+            return Ok(cache.select_cached(&digest));
+        }
         let policy = NativePoolPodPolicy::from(&self.config);
         let selected = self.inventory().await?.into_iter().find(|status| {
             status.binding.spec == *spec

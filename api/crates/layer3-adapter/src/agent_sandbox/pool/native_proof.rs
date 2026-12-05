@@ -83,7 +83,7 @@ impl AgentSandboxPools {
                 .ok_or_else(|| unavailable("native Sandbox no longer exists"))?;
             return Ok((member, current_revision, true));
         }
-        let desired = model::claim(&self.config, &origin.claim.request)?;
+        let desired = model::claim_for_receipt(&self.config, &origin.claim)?;
         claims::verify_claim(&claim, &desired)?;
         if origin.claim.name != desired.name_any()
             || claim.uid().as_deref() != Some(&origin.claim.uid)

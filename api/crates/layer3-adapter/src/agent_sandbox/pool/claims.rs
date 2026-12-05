@@ -183,7 +183,7 @@ impl AgentSandboxPools {
         &self,
         original: &NativePoolClaim,
     ) -> Result<(NativePoolClaim, DynamicObject)> {
-        let desired = model::claim(&self.config, &original.request)?;
+        let desired = model::claim_for_receipt(&self.config, original)?;
         if original.name != desired.name_any() || !super::super::model::dns_label(&original.uid) {
             return Err(rejected("native claim receipt is invalid"));
         }
@@ -216,7 +216,7 @@ impl AgentSandboxPools {
         original: &NativePoolClaim,
         guard: Option<&ClaimRollbackGuard<'_>>,
     ) -> Result<()> {
-        let desired = model::claim(&self.config, &original.request)?;
+        let desired = model::claim_for_receipt(&self.config, original)?;
         if original.name != desired.name_any() || !super::super::model::dns_label(&original.uid) {
             return Err(rejected("native claim receipt is invalid"));
         }

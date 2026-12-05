@@ -49,6 +49,29 @@ impl NativeTemplateNetworkPolicy {
         serde_json::from_str(raw).map_err(|_| rejected("invalid native Template network policy"))
     }
 
+    pub(crate) fn from_rules(
+        ingress: Vec<NetworkPolicyIngressRule>,
+        egress: Vec<NetworkPolicyEgressRule>,
+    ) -> Result<Self> {
+        let policy = Self { ingress, egress };
+        policy.validate()?;
+        Ok(policy)
+    }
+
+    pub(crate) fn ingress(&self) -> &[NetworkPolicyIngressRule] {
+        &self.ingress
+    }
+
+    pub(crate) fn egress(&self) -> &[NetworkPolicyEgressRule] {
+        &self.egress
+    }
+
+    /// Canonical 64-character lowercase hex digest identifying this static isolation profile.
+    pub fn isolation_profile_sha256(&self) -> Result<String> {
+        self.validate()?;
+        crate::provider_request_digest(&("cma-static-netpol-v1", self))
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         let invalid = || rejected("invalid or oversized native Template network policy");
         if self.ingress.len() > 64

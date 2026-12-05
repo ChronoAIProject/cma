@@ -126,8 +126,13 @@ impl AgentSandboxPools {
         };
         validate_request(&self.config.deployment, origin, home, request, image)?;
         let config = model::binding_config(&self.config, &origin.claim.request.pool);
-        let template = model::template(&config, &origin.claim.request.pool.spec)?;
-        let mut spec = model::sandbox_spec(&template, &origin.claim.request.pool);
+        let mut spec = if self.static_network_policy_mode {
+            let template = model::template_v2(&config, &origin.claim.request.pool.spec)?;
+            model::sandbox_spec_v2(&template)
+        } else {
+            let template = model::template(&config, &origin.claim.request.pool.spec)?;
+            model::sandbox_spec(&template, &origin.claim.request.pool)
+        };
         if !origin.claim.request.home.policy.is_native_vct() {
             spec["volumeClaimTemplates"] = json!([]);
             spec["podTemplate"]["spec"]["volumes"] = super::home::explicit_volumes(origin)?;

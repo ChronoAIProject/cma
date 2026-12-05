@@ -3,10 +3,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub(super) use super::home_origin::{digest, recorded_digest};
+pub(crate) use super::model_verify::contains;
+pub(super) use super::model_verify::{verify, verify_identity, verify_spec};
 pub(super) use super::pod_policy::policy_digest;
 pub use super::pod_policy::NativePoolPodPolicy;
 use super::{rejected, AgentSandboxConfig, Result, API_VERSION, DIGEST_ANNOTATION, OWNER_LABEL};
 use crate::{HomeVolumePolicy, HomeVolumeRequest, RuntimeImage};
+
+pub(super) const POOL_OP_FENCE_ANNOTATION: &str = "cma/pool-op-fence";
+pub(super) const CLAIM_OP_ID_ANNOTATION: &str = "cma/op-id";
+pub(super) const CLAIM_OP_FENCE_ANNOTATION: &str = "cma/op-fence";
+pub(super) const CLAIM_KEY_ANNOTATION: &str = "cma/pool-claim-key";
 
 /// A native pool is defined by an immutable image, resources and initialized disk.
 /// User-facing profiles and tenant runtime configuration never enter its template.
@@ -162,9 +169,35 @@ pub(super) fn template(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
 ) -> Result<DynamicObject> {
+    template_inner(config, spec, false)
+}
+
+/// Warm Pool v2 `SandboxTemplate` decoupled from controller-managed `NetworkPolicy`.
+/// Stamps `cma.io/netpol-profile` on `podTemplate.metadata.labels` so Pods bind to the
+/// deployment-scoped static `NetworkPolicy` that outlives any superseded template.
+pub(super) fn template_v2(
+    config: &AgentSandboxConfig,
+    spec: &NativePoolSpec,
+) -> Result<DynamicObject> {
+    template_inner(config, spec, true)
+}
+
+fn template_inner(
+    config: &AgentSandboxConfig,
+    spec: &NativePoolSpec,
+    static_netpol: bool,
+) -> Result<DynamicObject> {
     let hash = recorded_digest(config, spec)?;
     let name = format!("cma-template-{}", &hash[..48]);
     let labels = json!({OWNER_LABEL:config.deployment,"cma/pool-config":&hash[..52]});
+    let mut pod_labels = labels.clone();
+    if static_netpol {
+        if let Some(policy) = &config.template_network_policy {
+            let sha = super::static_netpol::isolation_profile_sha256(policy)?;
+            pod_labels[super::static_netpol::STATIC_NETPOL_LABEL] =
+                json!(super::static_netpol::profile_label_value(&sha)?);
+        }
+    }
     let mounts: Vec<_> = [
         (spec.home.mount_path("/home/cma"), "home"),
         ("/var/lib/cma-runtime", "state"),
@@ -181,7 +214,7 @@ pub(super) fn template(
     let resources =
         json!({"cpu":format!("{}m",spec.cpu_millis),"memory":format!("{}Mi",spec.memory_mib)});
     let mut pod = json!({
-        "metadata":{"labels":labels},"spec":{
+        "metadata":{"labels":pod_labels},"spec":{
             "automountServiceAccountToken":false,"serviceAccountName":config.service_account,
             "restartPolicy":"Always","imagePullSecrets":pulls,
             "hostNetwork":false,"hostPID":false,"hostIPC":false,"shareProcessNamespace":false,
@@ -239,10 +272,12 @@ pub(super) fn template(
             "volumeMounts":[{"name":"home","mountPath":"/mnt/cma-home","readOnly":false}]
         }]);
     }
-    if let Some(policy) = &config.template_network_policy {
-        template["spec"]["networkPolicyManagement"] = json!("Managed");
-        template["spec"]["networkPolicy"] = serde_json::to_value(policy)
-            .map_err(|_| rejected("invalid native Template network policy"))?;
+    if !static_netpol {
+        if let Some(policy) = &config.template_network_policy {
+            template["spec"]["networkPolicyManagement"] = json!("Managed");
+            template["spec"]["networkPolicy"] = serde_json::to_value(policy)
+                .map_err(|_| rejected("invalid native Template network policy"))?;
+        }
     }
     decode(template)
 }
@@ -253,6 +288,17 @@ pub(super) fn sandbox_spec(
     template: &DynamicObject,
     binding: &NativePoolBinding,
 ) -> serde_json::Value {
+    let mut spec = sandbox_spec_v2(template);
+    if binding.pod_policy.template_network_policy.is_some() {
+        spec["podTemplate"]["metadata"]["labels"]["agents.x-k8s.io/sandbox-template-ref-hash"] =
+            json!(super::super::pods::name_hash(&binding.template_name));
+    }
+    spec
+}
+
+/// Warm Pool v2 Sandbox spec projection: strips template-only fields and retains
+/// `cma.io/netpol-profile` without injecting `sandbox-template-ref-hash`.
+pub(super) fn sandbox_spec_v2(template: &DynamicObject) -> serde_json::Value {
     let mut spec = template.data["spec"].clone();
     for key in [
         "volumeClaimTemplatesPolicy",
@@ -260,10 +306,6 @@ pub(super) fn sandbox_spec(
         "networkPolicy",
     ] {
         spec.as_object_mut().unwrap().remove(key);
-    }
-    if binding.pod_policy.template_network_policy.is_some() {
-        spec["podTemplate"]["metadata"]["labels"]["agents.x-k8s.io/sandbox-template-ref-hash"] =
-            json!(super::super::pods::name_hash(&binding.template_name));
     }
     spec
 }
@@ -274,21 +316,52 @@ pub(super) fn pool(
     template: &DynamicObject,
     replicas: u32,
 ) -> Result<DynamicObject> {
+    pool_inner(config, spec, template, replicas, None)
+}
+
+pub(super) fn pool_with_fence(
+    config: &AgentSandboxConfig,
+    spec: &NativePoolSpec,
+    template: &DynamicObject,
+    replicas: u32,
+    op_fence: u64,
+) -> Result<DynamicObject> {
+    pool_inner(config, spec, template, replicas, Some(op_fence))
+}
+
+fn pool_inner(
+    config: &AgentSandboxConfig,
+    spec: &NativePoolSpec,
+    template: &DynamicObject,
+    replicas: u32,
+    op_fence: Option<u64>,
+) -> Result<DynamicObject> {
     if replicas > 1000 {
         return Err(rejected("native warm pool target exceeds its bound"));
     }
     let hash = recorded_digest(config, spec)?;
+    let mut annotations = json!({
+        DIGEST_ANNOTATION: hash,
+        "cma/pool-template-uid": template.uid(),
+        super::DEFINITION_ANNOTATION: super::management::definition(config, spec)?,
+    });
+    if let Some(fence) = op_fence {
+        annotations[POOL_OP_FENCE_ANNOTATION] = json!(fence.to_string());
+    }
     decode(json!({"apiVersion":API_VERSION,"kind":"SandboxWarmPool",
         "metadata":{"name":pool_name(&hash),"namespace":config.namespace,
             "labels":{OWNER_LABEL:config.deployment},
-            "annotations":{DIGEST_ANNOTATION:hash,"cma/pool-template-uid":template.uid(),
-                super::DEFINITION_ANNOTATION:super::management::definition(config,spec)?}},
+            "annotations":annotations},
         "spec":{"replicas":replicas,"sandboxTemplateRef":{"name":template.name_any()},
             "updateStrategy":{"type":"OnReplenish"}}}))
 }
 
 pub(super) fn pool_name(digest: &str) -> String {
     format!("cma-pool-{}", &digest[..48])
+}
+
+pub(super) fn template_name(digest: &str) -> String {
+    format!("cma-template-{}", &digest[..48])
 }
 
 pub(in crate::agent_sandbox) fn claim(
@@ -298,22 +371,61 @@ pub(in crate::agent_sandbox) fn claim(
     claim_named(config, request, &request.home.sandbox_id)
 }
 
+/// Build the expected `SandboxClaim` for an already-persisted receipt, accepting either
+/// the legacy v1 claim name or the deterministic Warm Pool v2 claim name.
+pub(super) fn claim_for_receipt(
+    config: &AgentSandboxConfig,
+    receipt: &NativePoolClaim,
+) -> Result<DynamicObject> {
+    let mut desired = claim(config, &receipt.request)?;
+    let v2_name = super::home_origin::v2_claim_name(
+        &config.deployment,
+        &receipt.request.home.sandbox_id,
+        receipt.request.runtime_generation,
+    );
+    if receipt.name == v2_name {
+        desired.metadata.name = Some(v2_name);
+    }
+    Ok(desired)
+}
+
+/// Build a Warm Pool v2 fenced `SandboxClaim` carrying deterministic `op_id`, `op_fence`,
+/// and `claim_key` annotations for idempotent creation and quiescence cleanup.
+pub(super) fn claim_v2(
+    config: &AgentSandboxConfig,
+    request: &NativePoolClaimRequest,
+    fence: &super::v2_claim::V2ClaimFence,
+) -> Result<DynamicObject> {
+    validate_claim_binding(config, request)?;
+    let expected_name = super::home_origin::v2_claim_name(
+        &config.deployment,
+        &request.home.sandbox_id,
+        request.runtime_generation,
+    );
+    if fence.claim_name != expected_name {
+        return Err(rejected(
+            "native v2 claim name does not match deterministic claim key",
+        ));
+    }
+    decode(json!({"apiVersion":API_VERSION,"kind":"SandboxClaim",
+        "metadata":{"name":fence.claim_name,"namespace":config.namespace,
+            "labels":{OWNER_LABEL:config.deployment},
+            "annotations":{
+                DIGEST_ANNOTATION:crate::provider_request_digest(request)?,
+                "cma/pool-claim-request":serde_json::to_string(request).map_err(|_|rejected("invalid pool claim request"))?,
+                CLAIM_OP_ID_ANNOTATION:fence.op_id,
+                CLAIM_OP_FENCE_ANNOTATION:fence.op_fence.to_string(),
+                CLAIM_KEY_ANNOTATION:fence.claim_key,
+            }},
+        "spec":{"warmPoolRef":{"name":request.pool.name}}}))
+}
+
 pub(super) fn claim_named(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
     sandbox_id: &str,
 ) -> Result<DynamicObject> {
-    request.validate()?;
-    let original_config = binding_config(config, &request.pool);
-    if request.pool.config_sha256 != recorded_digest(&original_config, &request.pool.spec)?
-        || request.pool.name != format!("cma-pool-{}", &request.pool.config_sha256[..48])
-        || request.pool.template_name
-            != format!("cma-template-{}", &request.pool.config_sha256[..48])
-    {
-        return Err(rejected(
-            "native pool binding belongs to another configuration",
-        ));
-    }
+    validate_claim_binding(config, request)?;
     let name =
         super::home_origin::claim_name(&config.deployment, sandbox_id, request.runtime_generation)?;
     decode(json!({"apiVersion":API_VERSION,"kind":"SandboxClaim",
@@ -322,6 +434,23 @@ pub(super) fn claim_named(
                 "cma/pool-claim-request":serde_json::to_string(request).map_err(|_|rejected("invalid pool claim request"))?}},
         // env or claim-level VCTs bypass upstream warm allocation. Neither belongs here.
         "spec":{"warmPoolRef":{"name":request.pool.name}}}))
+}
+
+fn validate_claim_binding(
+    config: &AgentSandboxConfig,
+    request: &NativePoolClaimRequest,
+) -> Result<()> {
+    request.validate()?;
+    let original_config = binding_config(config, &request.pool);
+    if request.pool.config_sha256 != recorded_digest(&original_config, &request.pool.spec)?
+        || request.pool.name != pool_name(&request.pool.config_sha256)
+        || request.pool.template_name != template_name(&request.pool.config_sha256)
+    {
+        return Err(rejected(
+            "native pool binding belongs to another configuration",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn binding_config(
@@ -338,156 +467,6 @@ pub(super) fn binding_config(
         template_fs_group_change_policy: binding.pod_policy.fs_group_change_policy,
         ..current.clone()
     }
-}
-
-pub(super) fn verify(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
-    verify_identity(actual, desired)?;
-    verify_spec(actual, desired)
-}
-
-pub(super) fn verify_identity(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
-    if actual.name_any() != desired.name_any()
-        || actual.namespace() != desired.namespace()
-        || actual.types != desired.types
-        || actual.metadata.deletion_timestamp.is_some()
-        || actual.uid().as_deref().is_none_or(str::is_empty)
-        || actual
-            .resource_version()
-            .as_deref()
-            .is_none_or(str::is_empty)
-        || actual
-            .metadata
-            .owner_references
-            .as_ref()
-            .is_some_and(|owners| !owners.is_empty())
-        || desired
-            .labels()
-            .iter()
-            .any(|(k, v)| actual.labels().get(k) != Some(v))
-        || desired
-            .annotations()
-            .iter()
-            .any(|(k, v)| actual.annotations().get(k) != Some(v))
-    {
-        return Err(rejected("native pool resource identity does not match"));
-    }
-    Ok(())
-}
-
-pub(super) fn verify_spec(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
-    if network_policy_matches(&actual.data["spec"], &desired.data["spec"])
-        && contains(&actual.data["spec"], &desired.data["spec"])
-    {
-        return Ok(());
-    }
-    if desired
-        .types
-        .as_ref()
-        .is_some_and(|types| matches!(types.kind.as_str(), "SandboxTemplate" | "SandboxWarmPool"))
-    {
-        return Err(crate::AdapterError::NativePoolConfigurationDrift);
-    }
-    Err(rejected(
-        "native pool resource conflicts with its recorded configuration",
-    ))
-}
-
-fn network_policy_matches(actual: &serde_json::Value, desired: &serde_json::Value) -> bool {
-    desired.get("networkPolicy").is_none_or(|policy| {
-        actual.get("networkPolicy") == Some(policy)
-            && actual.get("networkPolicyManagement") == desired.get("networkPolicyManagement")
-    })
-}
-
-// API defaults may add ordinary fields; all submitted values and array cardinality stay exact.
-pub(crate) fn contains(actual: &serde_json::Value, desired: &serde_json::Value) -> bool {
-    contains_field(actual, desired, None)
-}
-
-fn contains_field(
-    actual: &serde_json::Value,
-    desired: &serde_json::Value,
-    field: Option<&str>,
-) -> bool {
-    match desired {
-        serde_json::Value::Object(fields) => actual.as_object().is_some_and(|a| {
-            fields.iter().all(|(k, v)| {
-                a.get(k).map_or_else(
-                    || {
-                        v.as_array().is_some_and(Vec::is_empty)
-                            || v.as_bool() == Some(false) && omitted_false_defaults(k)
-                    },
-                    |x| contains_field(x, v, Some(k)),
-                )
-            })
-        }),
-        serde_json::Value::Array(values) => actual.as_array().is_some_and(|a| {
-            a.len() == values.len()
-                && a.iter()
-                    .zip(values)
-                    .all(|(x, v)| contains_field(x, v, field))
-        }),
-        serde_json::Value::String(expected) if quantity_field(field) => actual
-            .as_str()
-            .is_some_and(|found| quantity_equal(found, expected)),
-        _ => actual == desired,
-    }
-}
-
-/// The Kubernetes API server stores equivalent resource quantities in a
-/// canonical form. For example, `1000m` becomes `1` and `1024Mi` becomes
-/// `1Gi`. These are the only string fields for which CMA accepts equivalent
-/// representations; identity-bearing strings remain exact.
-fn quantity_field(field: Option<&str>) -> bool {
-    matches!(field, Some("cpu" | "memory" | "storage"))
-}
-
-fn omitted_false_defaults(field: &str) -> bool {
-    matches!(
-        field,
-        "hostNetwork" | "hostPID" | "hostIPC" | "shareProcessNamespace" | "privileged" | "readOnly"
-    )
-}
-
-fn quantity_equal(found: &str, expected: &str) -> bool {
-    let Some(found) = parse_quantity(found) else {
-        return false;
-    };
-    let Some(expected) = parse_quantity(expected) else {
-        return false;
-    };
-    let scale = found.abs().max(expected.abs()).max(1.0);
-    (found - expected).abs() <= scale * 1e-12
-}
-
-fn parse_quantity(value: &str) -> Option<f64> {
-    let split = value
-        .char_indices()
-        .find(|(_, ch)| !ch.is_ascii_digit() && *ch != '.' && *ch != '+' && *ch != '-')
-        .map(|(index, _)| index)
-        .unwrap_or(value.len());
-    let (number, suffix) = value.split_at(split);
-    let number = number.parse::<f64>().ok()?;
-    let multiplier = match suffix {
-        "" => 1.0,
-        "n" => 1e-9,
-        "u" => 1e-6,
-        "m" => 1e-3,
-        "k" => 1e3,
-        "M" => 1e6,
-        "G" => 1e9,
-        "T" => 1e12,
-        "P" => 1e15,
-        "E" => 1e18,
-        "Ki" => 1024.0,
-        "Mi" => 1024.0 * 1024.0,
-        "Gi" => 1024.0 * 1024.0 * 1024.0,
-        "Ti" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
-        "Pi" => 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0,
-        "Ei" => 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0,
-        _ => return None,
-    };
-    Some(number * multiplier)
 }
 
 fn decode(value: serde_json::Value) -> Result<DynamicObject> {
