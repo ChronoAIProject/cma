@@ -18,6 +18,8 @@ pub(crate) struct Options {
 }
 
 pub(crate) fn startup_options(arguments: &[String]) -> Option<Result<Options, &'static str>> {
+    // `cma --wpv2-qual-ctl <command>` relays one Warm Pool v2 failpoint command and exits.
+    crate::warm_pools_v2::qual_ctl::relay_if_requested(arguments);
     if !arguments
         .iter()
         .any(|argument| matches!(argument.as_str(), PLAN | SOCKET))

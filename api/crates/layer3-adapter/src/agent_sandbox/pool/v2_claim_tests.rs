@@ -257,7 +257,20 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
         },
         bind_timeout: Duration::from_secs(3),
     };
+    #[cfg(feature = "qualification-hooks")]
+    {
+        let _ = crate::warm_pool_qualification::install_claim_created_hook(std::sync::Arc::new(
+            ClaimRecorder,
+        ));
+    }
     let authority = fixture.client.claim_and_adopt_once(&req).await.unwrap();
+    // FP2 observed the verified Claim before adoption, with its fence.
+    #[cfg(feature = "qualification-hooks")]
+    {
+        let created = CLAIMS_CREATED.lock().unwrap();
+        let expected = (claim_key.clone(), req.claim.home.sandbox_id.clone(), 2);
+        assert!(created.contains(&expected), "{created:?}");
+    }
     binder.await.unwrap();
     assert!(authority.sandbox_ready);
     assert_eq!(authority.origin.claim.name, claim_name);
@@ -474,4 +487,23 @@ async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_life
         PoolRemovalStatus::Removed
     );
     assert_eq!(mock.list_calls(), 0);
+}
+
+#[cfg(feature = "qualification-hooks")]
+static CLAIMS_CREATED: std::sync::Mutex<Vec<(String, String, u64)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(feature = "qualification-hooks")]
+struct ClaimRecorder;
+
+#[cfg(feature = "qualification-hooks")]
+#[async_trait::async_trait]
+impl crate::warm_pool_qualification::ClaimCreatedHook for ClaimRecorder {
+    async fn claim_created(&self, claim_key: &str, sandbox_id: &str, op_fence: u64) {
+        CLAIMS_CREATED.lock().unwrap().push((
+            claim_key.to_owned(),
+            sandbox_id.to_owned(),
+            op_fence,
+        ));
+    }
 }

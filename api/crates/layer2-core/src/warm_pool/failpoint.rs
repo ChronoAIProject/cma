@@ -1,15 +1,15 @@
 //! Named Warm Pool v2 qualification boundaries.
 //!
 //! A qualification build may hold one operation at one of these boundaries to
-//! prove crash and race recovery. Default builds never hold. The claim boundary
-//! between the provider Claim and its adoption lies inside one provider call and
-//! is not offered until that call exposes it.
+//! prove crash and race recovery. Default builds never hold.
 
 /// One boundary in the claim, cleanup, reconcile or lane release path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WarmPoolPoint {
     /// FP1: Txn-1 committed the claim lease; the provider Claim is not created yet.
     ClaimAfterTxn1,
+    /// FP2: the provider Claim exists and is verified; adoption has not started.
+    ClaimAfterClaimCreate,
     /// FP3: the runtime is adopted; Txn-2 has not committed or detached it yet.
     AdoptBeforeTxn2,
     /// FP4: the aborted claim is proven absent; its settlement has not committed.
@@ -21,8 +21,9 @@ pub enum WarmPoolPoint {
 }
 
 impl WarmPoolPoint {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ClaimAfterTxn1,
+        Self::ClaimAfterClaimCreate,
         Self::AdoptBeforeTxn2,
         Self::CleanupBeforeSettle,
         Self::ReconcileBeforeProviderWrite,
@@ -33,6 +34,7 @@ impl WarmPoolPoint {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ClaimAfterTxn1 => "wp.claim.after_txn1",
+            Self::ClaimAfterClaimCreate => "wp.claim.after_claim_create",
             Self::AdoptBeforeTxn2 => "wp.adopt.before_txn2",
             Self::CleanupBeforeSettle => "wp.cleanup.before_settle",
             Self::ReconcileBeforeProviderWrite => "wp.reconcile.before_provider_write",
@@ -60,6 +62,7 @@ mod tests {
             names,
             [
                 "wp.claim.after_txn1",
+                "wp.claim.after_claim_create",
                 "wp.adopt.before_txn2",
                 "wp.cleanup.before_settle",
                 "wp.reconcile.before_provider_write",
@@ -69,7 +72,7 @@ mod tests {
         for point in WarmPoolPoint::ALL {
             assert_eq!(WarmPoolPoint::parse(point.as_str()), Some(point));
         }
-        assert_eq!(WarmPoolPoint::parse("wp.claim.after_claim_create"), None);
+        assert_eq!(WarmPoolPoint::parse("wp.claim.after_claim"), None);
         assert_eq!(WarmPoolPoint::parse(""), None);
     }
 }

@@ -433,6 +433,8 @@ fn test_request(image: &str) -> ProvisionPoolV2Request {
             scope: None,
         },
         custom_pool_id: None,
+        #[cfg(feature = "qualification-hooks")]
+        sandbox_name: "prov-1".into(),
     }
 }
 

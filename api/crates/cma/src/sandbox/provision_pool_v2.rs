@@ -93,6 +93,9 @@ pub(crate) struct ProvisionPoolV2Request {
     pub isolation_profile_sha256: String,
     pub home_volume_request: HomeVolumeRequest,
     pub custom_pool_id: Option<String>,
+    /// Qualification correlates an Op 1B Idempotency-Key through the Sandbox name.
+    #[cfg(feature = "qualification-hooks")]
+    pub sandbox_name: String,
 }
 
 /// Successful Op 1B claim-and-adopt result with detached storage/runtime authority.
@@ -187,13 +190,15 @@ pub(crate) async fn select_and_adopt_v2(
             deps.wake.lane_committed(req.lane);
             deps.wake.warm_pool_committed(&receipt.pool_id);
         }
+        #[cfg(feature = "qualification-hooks")]
+        let selectors = [
+            receipt.claim_key.as_str(),
+            req.ctx.sandbox_id.as_str(),
+            req.sandbox_name.as_str(),
+        ];
+        #[cfg(not(feature = "qualification-hooks"))]
         let selectors = [receipt.claim_key.as_str(), req.ctx.sandbox_id.as_str()];
-        failpoints::reach(
-            WarmPoolPoint::ClaimAfterTxn1,
-            &selectors,
-            Some(receipt.op_fence),
-        )
-        .await;
+        failpoints::after_txn1(&*deps.store, &guard_input, &selectors, receipt.op_fence).await;
 
         let claim_req = V2ClaimRequest {
             claim_name: receipt.claim_name.clone(),

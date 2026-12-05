@@ -11,6 +11,8 @@ pub(crate) mod cold;
 pub(crate) mod failpoints;
 pub(crate) mod metrics;
 pub(crate) mod ports;
+#[cfg(feature = "qualification-hooks")]
+pub(crate) mod qual_ctl;
 pub(crate) mod reconciler;
 pub(crate) mod release_controller;
 pub(crate) mod release_source;

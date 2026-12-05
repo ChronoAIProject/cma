@@ -121,6 +121,16 @@ impl AgentSandboxPools {
             },
         };
         verify_v2_claim(&created_or_existing, &desired, &req.fence.claim_key)?;
+        // FP2: qualification builds may hold the verified Claim before adoption.
+        #[cfg(feature = "qualification-hooks")]
+        {
+            crate::warm_pool_qualification::claim_created(
+                &req.fence.claim_key,
+                &req.claim.home.sandbox_id,
+                req.fence.op_fence,
+            )
+            .await;
+        }
 
         let (current, claim_obj) = match claims::receipt(&req.claim, &created_or_existing)? {
             receipt if receipt.sandbox_name.is_some() => (receipt, created_or_existing),

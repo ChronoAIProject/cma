@@ -90,6 +90,12 @@ impl WarmPoolV2Composition {
             "native_prepared_v2",
             self.prepared_worker.spawn(shutdown.subscribe()),
         );
+        // Qualification builds serve FP1–FP6 only when CHRONO_WPV2_QUAL_SOCKET is set.
+        #[cfg(feature = "qualification-hooks")]
+        if let Some(control) = crate::warm_pools_v2::qual_ctl::spawn_from_env(shutdown.subscribe())
+        {
+            shutdown.push("warm_pool_v2_qual_ctl", control);
+        }
     }
 }
 

@@ -152,6 +152,8 @@ impl SandboxWorker {
                     isolation_profile_sha256: v2.default_isolation_profile_sha256.clone(),
                     home_volume_request: home.request.clone(),
                     custom_pool_id: None,
+                    #[cfg(feature = "qualification-hooks")]
+                    sandbox_name: parent.name.clone(),
                 };
                 require_sandbox_provider_placement(ctx)?;
                 let outcome = crate::sandbox::provision_pool_v2::select_and_adopt_v2(v2, &v2_req)

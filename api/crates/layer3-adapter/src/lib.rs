@@ -83,6 +83,8 @@ mod runtime_status;
 pub use github_repository_scope::{GithubRepositoryScope, GithubRepositoryScopeNeed};
 pub mod runtime_versions;
 mod tool_proxy;
+#[cfg(feature = "qualification-hooks")]
+pub mod warm_pool_qualification;
 mod workspace;
 pub mod workspace_prepare_observation;
 mod workspace_removal;
