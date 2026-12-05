@@ -28,6 +28,8 @@ pub(crate) mod canary_admission;
 pub(crate) mod canary_key;
 mod startup;
 pub(crate) use canary_admission::CanaryProfiles;
+pub(super) use custody::seal_child_admission;
+pub(crate) use custody::LifecycleTakeover;
 #[cfg(test)]
 mod operator_stop_tests;
 pub(super) mod released;
@@ -38,8 +40,8 @@ pub(crate) const COLLECTION: &str = "agent_lifecycle_operations";
 const OWNER_KEY_INDEX: &str = "agent_lifecycle_owner_key";
 // Renewable claims advance a durable fence on every acquisition. A
 // crashed worker becomes eligible for periodic discovery after this bound.
-const LEASE: Duration = Duration::from_secs(90);
-pub(crate) const HEARTBEAT: Duration = Duration::from_secs(20);
+const LEASE: Duration = Duration::from_secs(5);
+pub(crate) const HEARTBEAT: Duration = Duration::from_secs(1);
 pub(crate) const DISCOVERY_BATCH: usize = 16;
 const MAX_EVENTS: i32 = 32;
 
@@ -261,69 +263,6 @@ impl MongoAgentLifecycleStore {
             .database(&self.operations.namespace().db)
     }
 
-    /// Claim queued work or an expired worker, including legacy records whose
-    /// phase-ready event incorrectly overwrote the global running status.
-    pub(crate) async fn claim(&self, id: &str) -> Result<Option<LifecycleRecord>, StoreError> {
-        self.claim_matching(id, doc! {
-            "$or": [
-                { "status": "queued", "$expr": due_or_unset("retry_at") },
-                { "status": { "$in": ["running", "ready"] }, "$expr": due_or_unset("lease_expires_at") },
-            ],
-        }).await
-    }
-
-    pub(crate) async fn claim_connection_wait(
-        &self,
-        id: &str,
-    ) -> Result<Option<LifecycleRecord>, StoreError> {
-        self.claim_matching(
-            id,
-            doc! {
-                "status": "waiting_for_connection", "$expr": due_or_unset("retry_at"),
-            },
-        )
-        .await
-    }
-
-    async fn claim_matching(
-        &self,
-        id: &str,
-        mut filter: mongodb::bson::Document,
-    ) -> Result<Option<LifecycleRecord>, StoreError> {
-        filter.insert("_id", id);
-        filter.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
-        // Resolve both eligibility and the granted duration where the CAS runs.
-        // A delayed request must never acquire using its sender's old clock.
-        let holder = std::process::id().to_string();
-        let update = vec![
-            doc! { "$set": {
-                "attempts": { "$add": [{ "$ifNull": ["$attempts", 0_i64] }, 1_i64] },
-                "op_lease": {
-                    "holder": &holder,
-                    "op_fence": { "$add": [{ "$max": [
-                        { "$ifNull": ["$op_lease.op_fence", 0_i64] },
-                        { "$ifNull": ["$attempts", 0_i64] },
-                    ] }, 1_i64] },
-                },
-            } },
-            doc! {
-                "$set": {
-                    "status": "running",
-                    "updated_at": "$$NOW",
-                    "lease_expires_at": { "$add": ["$$NOW", LEASE.as_millis() as i64] },
-                    "lease_token": { "$concat": ["claim:", &holder, ":", { "$toString": "$op_lease.op_fence" }] },
-                    "connection": Bson::Null,
-                    "retry_at": Bson::Null,
-                },
-            },
-        ];
-        self.operations
-            .find_one_and_update(filter, update)
-            .return_document(ReturnDocument::After)
-            .await
-            .map_err(driver)
-    }
-
     pub(crate) async fn pending(&self) -> Result<Vec<String>, StoreError> {
         self.discover(pending_filter(
             DateTime::from_system_time(SystemTime::now()),
@@ -399,11 +338,14 @@ mod progress_tests;
 
 impl LifecycleRecord {
     pub(crate) fn lease(&self) -> Result<LifecycleLease, StoreError> {
+        let token = self
+            .lease_token
+            .as_deref()
+            .filter(|token| self.matches_token(token))
+            .ok_or_else(|| StoreError::Malformed("claimed lifecycle has invalid custody".into()))?;
         Ok(LifecycleLease {
             id: self.id.clone(),
-            token: self.lease_token.clone().ok_or_else(|| {
-                StoreError::Malformed("claimed lifecycle has no lease token".into())
-            })?,
+            token: token.to_owned(),
         })
     }
 

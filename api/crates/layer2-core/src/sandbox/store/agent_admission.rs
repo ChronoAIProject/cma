@@ -456,6 +456,16 @@ pub trait AgentAdmissionStore: Send + Sync {
         ))
     }
 
+    async fn admit_claimed_lifecycle_agent(
+        &self,
+        _admission: AgentAdmission,
+        _token: String,
+    ) -> Result<AgentAdmissionResult, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "claimed Agent admission is unsupported".into(),
+        ))
+    }
+
     async fn admit_agent(
         &self,
         admission: AgentAdmission,

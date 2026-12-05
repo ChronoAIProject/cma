@@ -270,6 +270,7 @@ async fn bootstrap_facade_concurrent_workspace_reservation_reuses_exact_profile_
             &profile,
             &f.workspace_profile,
             &f.record.id,
+            None,
         )
     };
     let (first, second) = tokio::join!(reserve(), reserve());
@@ -306,6 +307,7 @@ async fn bootstrap_facade_rejects_foreign_and_mismatched_recorded_hierarchy() {
                 &profile,
                 &f.workspace_profile,
                 &f.record.id,
+                None,
             )
             .await,
         Err(AgentLifecycleProvisioningError::Conflict(_))
@@ -318,6 +320,7 @@ async fn bootstrap_facade_rejects_foreign_and_mismatched_recorded_hierarchy() {
                 &profile,
                 &f.workspace_profile,
                 "different-operation",
+                None,
             )
             .await,
         Err(AgentLifecycleProvisioningError::Conflict(_))

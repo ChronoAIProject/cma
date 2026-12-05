@@ -18,7 +18,17 @@ impl MongoSandboxStore {
             reuse_existing,
             catalogue,
             initiation,
+            None,
         ))
+    }
+
+    pub(super) fn admit_claimed_agent(
+        &self,
+        admission: AgentAdmission,
+        token: String,
+    ) -> impl std::future::Future<Output = Result<AgentAdmissionResult, SandboxStoreError>> + '_
+    {
+        Box::pin(self.admit_agent_with_reuse_inner(admission, false, true, None, Some(token)))
     }
 
     async fn admit_agent_with_reuse_inner(
@@ -27,11 +37,18 @@ impl MongoSandboxStore {
         reuse_existing: bool,
         catalogue: bool,
         initiation: Option<layer2_core::trigger_domain::LaunchInitiation>,
+        lifecycle_token: Option<String>,
     ) -> Result<AgentAdmissionResult, SandboxStoreError> {
         let span = tracing::debug_span!("agent_admission");
         let trigger_initiation = initiation.is_some();
         let result = self
-            .commit_agent_admission(admission, reuse_existing, catalogue, initiation)
+            .commit_agent_admission(
+                admission,
+                reuse_existing,
+                catalogue,
+                initiation,
+                lifecycle_token,
+            )
             .instrument(span.clone())
             .await;
         let outcome = match &result {
@@ -56,6 +73,7 @@ impl MongoSandboxStore {
         reuse_existing: bool,
         catalogue: bool,
         initiation: Option<layer2_core::trigger_domain::LaunchInitiation>,
+        lifecycle_token: Option<String>,
     ) -> impl std::future::Future<Output = Result<AgentAdmissionResult, SandboxStoreError>> + '_
     {
         Box::pin(self.commit_agent_admission_inner(
@@ -63,6 +81,7 @@ impl MongoSandboxStore {
             reuse_existing,
             catalogue,
             initiation,
+            lifecycle_token,
         ))
     }
 
@@ -72,6 +91,7 @@ impl MongoSandboxStore {
         reuse_existing: bool,
         catalogue: bool,
         initiation: Option<layer2_core::trigger_domain::LaunchInitiation>,
+        lifecycle_token: Option<String>,
     ) -> Result<AgentAdmissionResult, SandboxStoreError> {
         let mut last_transient = None;
         let mut retries = retry::AdmissionRetries::new();
@@ -100,6 +120,7 @@ impl MongoSandboxStore {
                 reuse_existing,
                 catalogue,
                 initiation.as_ref(),
+                lifecycle_token.as_deref(),
                 &mut scope,
             ))
             .await;

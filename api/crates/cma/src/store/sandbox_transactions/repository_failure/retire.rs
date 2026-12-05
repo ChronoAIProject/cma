@@ -168,19 +168,18 @@ pub(in crate::store) async fn finish_repository_retirement(
     // cannot lose the original error or resume provisioning this operation.
     let changed = operations
         .update_one(
-            doc! {
-                "_id": operation_id,
-                "owner": sandbox.owner.as_str(),
-                "sandbox_id": operation.sandbox_id.as_deref(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "status": &operation.status,
-            },
+            doc! { "$and": [
+                operation.claim_snapshot_filter(),
+                { "_id": operation_id, "owner": sandbox.owner.as_str(),
+                  "sandbox_id": operation.sandbox_id.as_deref(),
+                  "document_schema_version": DOCUMENT_SCHEMA_VERSION },
+            ] },
             doc! { "$set": {
                 "status": "failed", "phase": "failed", "error": failure,
                 "sandbox_id": sandbox.id.as_str(), "agent_id": agent_id,
                 "connection": Bson::Null, "lease_token": Bson::Null, "lease_expires_at": Bson::Null,
                 "updated_at": DateTime::now(),
-            }},
+            }, "$unset": { "op_lease.holder": "", "op_lease.member_bound": "" } },
         )
         .session(session)
         .await

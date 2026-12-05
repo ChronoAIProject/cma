@@ -157,6 +157,24 @@ where
     if let Some(sandbox) = replay_in_transaction(store, admission, session).await? {
         return Ok(AdmissionReceipt::Existing(sandbox));
     }
+    if let (SandboxOrigin::Lifecycle { operation_id }, Some(token)) =
+        (&admission.sandbox.origin, admission.lifecycle_lease())
+    {
+        if !super::agent_lifecycle_operations::seal_child_admission(
+            &database,
+            owner,
+            operation_id,
+            token,
+            session,
+        )
+        .await
+        .map_err(AdmissionError::Driver)?
+        {
+            return Err(AdmissionError::Domain(
+                SandboxStoreError::SandboxOriginConflict,
+            ));
+        }
+    }
     if super::account_deletions::erasing_in_session(&database, &admission.sandbox.owner, session)
         .await
         .map_err(AdmissionError::Driver)?
@@ -299,7 +317,14 @@ where
     {
         crate::store::fresh_machine_origin::bind(&database, &sandbox, lease, session)
             .await
-            .map_err(AdmissionError::Driver)?;
+            .map_err(|error| match error {
+                super::sandbox_events::TransactionEventError::Domain(error) => {
+                    AdmissionError::Domain(error)
+                }
+                super::sandbox_events::TransactionEventError::Driver(error) => {
+                    AdmissionError::Driver(error)
+                }
+            })?;
     }
     let event = SandboxEvent {
         sandbox_id: sandbox.id.clone(),

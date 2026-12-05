@@ -1,6 +1,6 @@
 //! Periodic bounded discovery and cancellable, renewable worker claims.
 use super::*;
-use crate::store::HEARTBEAT;
+use crate::store::{LifecycleRecord, LifecycleTakeover, HEARTBEAT};
 use layer1_public::rest::{creation_outcomes::RefusalCode, AgentLifecycleFailure};
 use layer2_core::sandbox::store::CreationFence;
 
@@ -96,17 +96,29 @@ impl InlineAgentLifecycle {
     pub(crate) fn resume_pending(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         let wake = Arc::clone(&self.creation_wake);
+        let takeover_wake = Arc::clone(&self.takeover_wake);
         if !self.tasks.spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(3));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                tokio::select! {
-                    _ = tick.tick() => {},
-                    _ = wake.notified() => {},
-                }
+                let owner_change = tokio::select! {
+                    _ = takeover_wake.notified() => true,
+                    _ = tick.tick() => false,
+                    _ = wake.notified() => false,
+                };
                 let Some(this) = weak.upgrade() else {
                     return;
                 };
+                if owner_change {
+                    match this.lost_lifecycle_claims().await {
+                        Ok(claims) => {
+                            for claim in claims {
+                                this.spawn_claimed_worker(claim.id.clone(), false, Some(claim));
+                            }
+                        }
+                        Err(error) => tracing::error!(%error, "Cannot discover Agent lifecycle takeover candidates"),
+                    }
+                }
                 match this.operations.pending().await {
                     Ok(ids) => {
                         for id in ids {
@@ -120,7 +132,7 @@ impl InlineAgentLifecycle {
                 match this.operations.pending_connection_waits().await {
                     Ok(ids) => {
                         for id in ids {
-                            this.spawn_claimed_worker(id, true);
+                            this.spawn_claimed_worker(id, true, None);
                         }
                     }
                     Err(error) => tracing::error!(%error, "cannot discover connection waits"),
@@ -160,10 +172,15 @@ impl InlineAgentLifecycle {
     }
 
     pub(super) fn spawn_worker(&self, operation_id: String) {
-        self.spawn_claimed_worker(operation_id, false);
+        self.spawn_claimed_worker(operation_id, false, None);
     }
 
-    fn spawn_claimed_worker(&self, operation_id: String, connection_wait: bool) {
+    fn spawn_claimed_worker(
+        &self,
+        operation_id: String,
+        connection_wait: bool,
+        takeover: Option<LifecycleTakeover>,
+    ) {
         let Some(this) = self.self_ref.get().and_then(Weak::upgrade) else {
             return;
         };
@@ -172,11 +189,7 @@ impl InlineAgentLifecycle {
         };
         if !self.tasks.spawn(async move {
             let _slot = slot;
-            let result = if connection_wait {
-                this.recheck_connection(&operation_id).await
-            } else {
-                this.run_worker(&operation_id).await
-            };
+            let result = this.run_claimed(&operation_id, connection_wait, takeover.as_ref()).await;
             if let Err(error) = result {
                 tracing::error!(operation = %operation_id, error = %error, "Agent lifecycle worker lost storage or claim; discovery will retry");
             }
@@ -185,35 +198,47 @@ impl InlineAgentLifecycle {
         }
     }
 
+    #[cfg(test)]
     pub(super) async fn run_worker(
         &self,
         operation_id: &str,
     ) -> Result<(), layer2_core::StoreError> {
-        self.run_claimed(operation_id, false).await
+        self.run_claimed(operation_id, false, None).await
     }
 
+    #[cfg(test)]
     pub(super) async fn recheck_connection(
         &self,
         operation_id: &str,
     ) -> Result<(), layer2_core::StoreError> {
         // The worker rechecks repository and Sandbox connection authority
         // through the normal preparation path before allocating anything.
-        self.run_claimed(operation_id, true).await
+        self.run_claimed(operation_id, true, None).await
     }
 
     async fn run_claimed(
         &self,
         operation_id: &str,
         connection_wait: bool,
+        takeover: Option<&LifecycleTakeover>,
     ) -> Result<(), layer2_core::StoreError> {
-        let record = if connection_wait {
-            self.operations.claim_connection_wait(operation_id).await?
+        let record = if let Some(previous) = takeover {
+            self.take_over_lifecycle(previous).await?
         } else {
-            self.operations.claim(operation_id).await?
+            self.operations
+                .claim_for_member(operation_id, self.lifecycle_member()?, connection_wait)
+                .await?
         };
-        let Some(record) = record else {
-            return Ok(());
-        };
+        match record {
+            Some(record) => self.run_owned_lifecycle(record).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn run_owned_lifecycle(
+        &self,
+        record: LifecycleRecord,
+    ) -> Result<(), layer2_core::StoreError> {
         let lease = record.lease()?;
         let creation_fence = record.creation_fence.clone().map(|mut fence| {
             fence.lifecycle_lease = Some((lease.id.clone(), lease.token.clone()));
@@ -303,7 +328,7 @@ impl InlineAgentLifecycle {
             tokio::select! {
                 biased;
                 _ = heartbeat.tick() => {
-                    tokio::time::timeout(Duration::from_secs(5), self.operations.renew(&lease))
+                    tokio::time::timeout(Duration::from_secs(2), self.operations.renew(&lease))
                         .await
                         .map_err(|_| layer2_core::StoreError::Unavailable("lifecycle lease renewal timed out".into()))??;
                 },

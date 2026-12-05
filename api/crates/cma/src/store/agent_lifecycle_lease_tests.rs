@@ -83,7 +83,7 @@ async fn independent_lifecycle_claimants_share_server_authority_and_retry_deadli
     let claim = a.or(b).unwrap();
     let after = f.now().await.timestamp_millis();
     let expiry = claim.lease_expires_at.unwrap().timestamp_millis();
-    assert!((before + 90_000..=after + 90_000).contains(&expiry));
+    assert!((before + 5_000..=after + 5_000).contains(&expiry));
     let lease = claim.lease().unwrap();
     f.first.mark_sandbox(&lease, "sandbox").await.unwrap();
     f.first.renew(&lease).await.unwrap();
@@ -243,7 +243,7 @@ async fn lifecycle_renewal_restores_server_duration_and_refuses_malformed_dates(
         .unwrap()
         .get_datetime("lease_expires_at")
         .unwrap();
-    assert!((before + 90_000..=after + 90_000).contains(&renewed.timestamp_millis()));
+    assert!((before + 5_000..=after + 5_000).contains(&renewed.timestamp_millis()));
     assert!(
         renewed < later,
         "retain the existing finite-duration renewal contract"
@@ -266,4 +266,186 @@ async fn lifecycle_renewal_restores_server_duration_and_refuses_malformed_dates(
         assert!(f.second.claim(&f.id).await.unwrap().is_none());
     }
     f.db.drop().await.unwrap();
+}
+
+const KILLED_HOLDER: &str = "fixture-terminated-am";
+const SUCCESSOR: &str = "fixture-successor-am";
+
+async fn active_takeover_fixture() -> (Fixture, LifecycleLease, LifecycleTakeover) {
+    let f = Fixture::new().await;
+    let record = f
+        .first
+        .claim_for_member(&f.id, KILLED_HOLDER, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let shard = layer2_core::sandbox_shard_id("sandbox");
+    let lease = record.lease().unwrap();
+    f.first.mark_sandbox(&lease, "sandbox").await.unwrap();
+    f.first.mark_agent(&lease, "agent").await.unwrap();
+    f.first
+        .record_progress(&lease, "key_scope_ready", "running", "Preparing key")
+        .await
+        .unwrap();
+    // Override the fallback deadline to prove these tests exercise early loss
+    // and do not accidentally succeed through server-clock expiry.
+    let future = DateTime::from_millis(f.now().await.timestamp_millis() + 120_000);
+    f.set(doc! { "lease_expires_at": future }).await;
+    assert!(f
+        .second
+        .claim_for_member(&f.id, SUCCESSOR, false)
+        .await
+        .unwrap()
+        .is_none());
+    let members =
+        f.db.collection::<Document>(crate::store::agent_ownership::MEMBERS);
+    members
+        .insert_one(doc! {
+            "_id": KILLED_HOLDER, "expires_at": DateTime::from_millis(0),
+        })
+        .await
+        .unwrap();
+    assert!(f
+        .second
+        .discover_lost_claims(vec![SUCCESSOR.into()], &[shard], false)
+        .await
+        .unwrap()
+        .is_empty());
+    members
+        .update_one(
+            doc! { "_id": KILLED_HOLDER },
+            doc! { "$set": { "terminated_by_incarnation": "fixture-replacement-am" } },
+        )
+        .await
+        .unwrap();
+    let mut recovered = f
+        .second
+        .discover_lost_claims(vec![SUCCESSOR.into()], &[], false)
+        .await
+        .unwrap();
+    assert!(
+        recovered.is_empty(),
+        "a foreign shard must not discover the operation"
+    );
+    recovered = f
+        .second
+        .discover_lost_claims(vec![SUCCESSOR.into()], &[shard], false)
+        .await
+        .unwrap();
+    assert_eq!(recovered.len(), 1);
+    let candidate = recovered.pop().unwrap();
+    assert_eq!(candidate.id, f.id);
+    assert_eq!(candidate.holder, KILLED_HOLDER);
+    assert_eq!(candidate.shard_id, Some(shard));
+    (f, lease, candidate)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn terminated_am_takeover_advances_fence_and_preserves_the_original_operation() {
+    let (f, old, candidate) = active_takeover_fixture().await;
+    let (winner, contender) = tokio::join!(
+        f.second.take_over_verified_lifecycle(&candidate, SUCCESSOR),
+        f.first
+            .take_over_verified_lifecycle(&candidate, "fixture-contender-am"),
+    );
+    let (winner, contender) = (winner.unwrap(), contender.unwrap());
+    assert_ne!(winner.is_some(), contender.is_some());
+    let resumed = winner.or(contender).unwrap();
+    let token = resumed.lease().unwrap().token;
+    let (_, old_fence) =
+        super::super::creation_outcomes::publication::claim_identity(&old.token).unwrap();
+    let (_, new_fence) =
+        super::super::creation_outcomes::publication::claim_identity(&token).unwrap();
+    assert_eq!(new_fence, old_fence + 1);
+    assert_eq!(resumed.id, f.id);
+    assert_eq!(resumed.phase, "key_scope_ready");
+    assert_eq!(resumed.sandbox_id.as_deref(), Some("sandbox"));
+    assert_eq!(resumed.agent_id.as_deref(), Some("agent"));
+    assert_eq!(resumed.events.len(), 1);
+    assert_eq!(f.rows().count_documents(doc! {}).await.unwrap(), 1);
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn terminated_am_cannot_publish_progress_or_an_outcome_after_takeover() {
+    let (f, old, candidate) = active_takeover_fixture().await;
+    let new = f
+        .second
+        .take_over_verified_lifecycle(&candidate, SUCCESSOR)
+        .await
+        .unwrap()
+        .unwrap()
+        .lease()
+        .unwrap();
+    assert!(f
+        .first
+        .record_progress(&old, "agent_startup", "ready", "stale")
+        .await
+        .is_err());
+    assert!(f.first.mark_agent(&old, "incorrect-agent").await.is_err());
+    assert!(f.first.succeed(&old, "incorrect-agent").await.is_err());
+    let mut session = f.db.client().start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut session)
+        .await
+        .unwrap();
+    assert!(
+        !seal_child_admission(&f.db, "owner", &f.id, &old.token, &mut session)
+            .await
+            .unwrap()
+    );
+    assert!(
+        seal_child_admission(&f.db, "owner", &f.id, &new.token, &mut session)
+            .await
+            .unwrap()
+    );
+    session.abort_transaction().await.unwrap();
+    f.second.succeed(&new, "agent").await.unwrap();
+    let row = f
+        .rows()
+        .find_one(doc! { "_id": &f.id })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("agent_id").unwrap(), "agent");
+    assert_eq!(row.get_str("status").unwrap(), "succeeded");
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn terminated_am_cannot_renew_the_replaced_claim() {
+    let (f, old, candidate) = active_takeover_fixture().await;
+    let new = f
+        .second
+        .take_over_verified_lifecycle(&candidate, SUCCESSOR)
+        .await
+        .unwrap()
+        .unwrap()
+        .lease()
+        .unwrap();
+    let filter = doc! { "_id": &f.id };
+    let before = f.rows().find_one(filter.clone()).await.unwrap().unwrap();
+    assert!(f.first.renew(&old).await.is_err());
+    assert_eq!(f.rows().find_one(filter).await.unwrap().unwrap(), before);
+    f.second.renew(&new).await.unwrap();
+    f.db.drop().await.unwrap();
+}
+
+#[test]
+fn lifecycle_token_carries_incarnation_and_signed_fence() {
+    use super::super::creation_outcomes::publication::claim_identity;
+    assert_eq!(
+        claim_identity("claim:fixture-deployment:fixture-incarnation:2"),
+        Some(("fixture-deployment:fixture-incarnation", 2))
+    );
+    for malformed in [
+        "claim::2",
+        "claim:holder:0",
+        "claim:holder:-1",
+        "claim:holder:9223372036854775808",
+    ] {
+        assert_eq!(claim_identity(malformed), None);
+    }
 }

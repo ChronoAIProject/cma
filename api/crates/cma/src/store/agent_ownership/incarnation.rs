@@ -240,3 +240,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+/// Only an exact process-incarnation termination marker can preempt a live
+/// operation lease. Membership expiry alone leaves the fallback lease in force.
+pub(in crate::store) fn terminated_incarnation_filter() -> mongodb::bson::Document {
+    mongodb::bson::doc! {
+        "terminated_by_incarnation": { "$type": "string", "$ne": "" },
+        "expires_at": { "$type": "date" },
+        "$expr": { "$lte": ["$expires_at", "$$NOW"] },
+    }
+}

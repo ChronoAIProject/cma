@@ -62,14 +62,25 @@ impl WorkspaceAdmissionStore for MongoSandboxStore {
         &self,
         admission: WorkspaceAdmission,
     ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
-        self.commit_workspace_admission(admission, false).await
+        self.commit_workspace_admission(admission, false, None)
+            .await
     }
 
     async fn admit_catalogue_workspace(
         &self,
         admission: WorkspaceAdmission,
     ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
-        self.commit_workspace_admission(admission, true).await
+        self.commit_workspace_admission(admission, true, None).await
+    }
+
+    async fn admit_claimed_lifecycle_workspace(
+        &self,
+        admission: WorkspaceAdmission,
+        operation: &str,
+        token: &str,
+    ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
+        self.commit_workspace_admission(admission, true, Some((operation, token)))
+            .await
     }
 
     async fn begin_workspace_prepare_recovery(
@@ -96,6 +107,7 @@ async fn apply_admission(
     store: &MongoSandboxStore,
     admission: &WorkspaceAdmission,
     catalogue: bool,
+    lifecycle: Option<(&str, &str)>,
     session: &mut mongodb::ClientSession,
 ) -> Result<AdmissionReceipt, ApplyError> {
     store
@@ -185,6 +197,36 @@ async fn apply_admission(
                     SandboxStoreError::WorkspaceOriginConflict,
                 ))
             };
+        }
+    }
+    if let Some((operation, token)) = lifecycle {
+        let origin_matches = match &candidate.origin {
+            WorkspaceOrigin::Lifecycle { operation_id } => operation_id == operation,
+            WorkspaceOrigin::SandboxProfile { index: 0 } => matches!(
+                &sandbox.origin, layer2_core::sandbox::SandboxOrigin::Lifecycle { operation_id }
+                if operation_id == operation
+            ),
+            _ => false,
+        };
+        if !origin_matches {
+            return Err(ApplyError::Domain(
+                SandboxStoreError::WorkspaceOriginConflict,
+            ));
+        }
+        let database = store.client.database(&store.sandboxes.namespace().db);
+        if !super::agent_lifecycle_operations::seal_child_admission(
+            &database,
+            candidate.owner.as_str(),
+            operation,
+            token,
+            session,
+        )
+        .await
+        .map_err(ApplyError::Driver)?
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
+                "Workspace admission lost its Agent lifecycle claim".into(),
+            )));
         }
     }
     if catalogue {

@@ -27,25 +27,46 @@ pub(super) async fn bind(
     sandbox: &Sandbox,
     lease: &str,
     session: &mut ClientSession,
-) -> mongodb::error::Result<()> {
+) -> Result<(), TransactionEventError> {
     let SandboxOrigin::Lifecycle { operation_id } = &sandbox.origin else {
         return Ok(());
     };
-    database
-        .collection::<LifecycleRecord>(COLLECTION)
+    let operations = database.collection::<Document>(COLLECTION);
+    let mut claim = super::creation_outcomes::publication::live_claim(operation_id, lease);
+    claim.insert("owner", sandbox.owner.as_str());
+    let row = operations
+        .find_one(claim.clone())
+        .projection(doc! { "fresh_machine_origin": 1 })
+        .session(&mut *session)
+        .await
+        .map_err(Driver)?
+        .ok_or(Domain(SandboxStoreError::Conflict))?;
+    let Some(marker) = row.get("fresh_machine_origin") else {
+        return Ok(());
+    };
+    let marker: Admission = mongodb::bson::deserialize_from_bson(marker.clone())
+        .map_err(|error| corrupt(error.to_string()))?;
+    match marker {
+        Admission::Bound { sandbox_id } if sandbox_id == sandbox.id.as_str() => return Ok(()),
+        Admission::Bound { .. } => return Err(Domain(SandboxStoreError::Conflict)),
+        Admission::Admitted => {}
+    }
+    claim.extend(doc! { "sandbox_id": Bson::Null, "fresh_machine_origin.state": "admitted" });
+    let result = operations
         .update_one(
-            doc! {
-                "_id": operation_id, "owner": sandbox.owner.as_str(),
-                "status": "running", "lease_token": lease, "sandbox_id": null,
-                "fresh_machine_origin.state": "admitted",
-            },
+            claim,
             doc! {"$set": {"fresh_machine_origin": {
                 "state": "bound", "sandbox_id": sandbox.id.as_str(),
             }}},
         )
-        .session(&mut *session)
-        .await?;
-    Ok(())
+        .session(session)
+        .await
+        .map_err(Driver)?;
+    if result.matched_count == 1 {
+        Ok(())
+    } else {
+        Err(Domain(SandboxStoreError::Conflict))
+    }
 }
 
 /// Attach original Machine evidence after the same transaction stages the
@@ -175,7 +196,10 @@ pub(in crate::store) async fn activate(
         .await
         .map_err(Driver)?;
     let consumed = operations
-        .update_one(filter, doc! {"$unset": {"fresh_machine_origin": ""}})
+        .update_one(
+            doc! { "$and": [filter, row.claim_snapshot_filter()] },
+            doc! {"$unset": {"fresh_machine_origin": ""}},
+        )
         .session(&mut *session)
         .await
         .map_err(Driver)?;

@@ -44,7 +44,11 @@ impl<'session> TransactionScope<'session> {
             return Ok(Ok(result));
         }
         for admission in pinned {
-            match Box::pin(apply_catalogue(store, admission, false, true, None, self)).await {
+            match Box::pin(apply_catalogue(
+                store, admission, false, true, None, None, self,
+            ))
+            .await
+            {
                 Ok(_) => {}
                 Err(AdmissionError::Driver(error)) => return Err(ApplyError::Driver(error)),
                 Err(AdmissionError::Domain(error)) => return Ok(Err(error)),

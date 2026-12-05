@@ -128,6 +128,7 @@ impl InlineAgentLifecycle {
                 &input.request.profile.clone().unwrap_or_default(),
                 input.behavior,
             )?;
+            self.confirm_profile_claim(&input.lease).await?;
             let revision = self
                 .profiles
                 .create_agent_for_owner(
@@ -143,7 +144,7 @@ impl InlineAgentLifecycle {
             // transactional admission preserves one Agent/worktree per origin.
             let agent = self
                 .agents
-                .create_for_lifecycle_with_preparation(
+                .create_lifecycle_agent(
                     caller,
                     input.actor.as_ref(),
                     &workspace.id,
@@ -162,6 +163,7 @@ impl InlineAgentLifecycle {
                         purpose: validation::first_message_purpose(&input.request),
                         desktop: input.request.desktop,
                     },
+                    self.child_admission_token(&input.lease),
                 )
                 .await
                 .map_err(|error| contextual_error(error, workspace.id.as_str()))?;
