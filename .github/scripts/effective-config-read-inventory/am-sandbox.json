@@ -37,6 +37,7 @@
   "api/crates/cma/src/sandbox/funding/nyxid/token_tests.rs": [["test","macro_read","4a403acf9cda8f4863a1ea410d1908a4fb80a13990f2e3775aba5c6416402538",1],["test","macro_read","6e518c9bad9dfe946804145866b09322ac3312fd293efc95f8976ca6d9809cab",1]],
   "api/crates/cma/src/sandbox/funding/tests/mongo.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",2]],
   "api/crates/cma/src/sandbox/funding/tests/mongo/missing_tests.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
+  "api/crates/cma/src/sandbox/funding/tests/mongo/owner_evidence.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/sandbox/funding/tests/mongo/runtime_controls.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",2]],
   "api/crates/cma/src/sandbox/native_prepared/worker.rs": [["runtime","loader_import","7938f111673325bc7f26fdd9e7ea489449234187538405bd303b7375fb8aa238",1]],
   "api/crates/cma/src/sandbox/worker_tests/installing_publication_tests.rs": [["test","env_read","e0dfebe0a23d4e17eab9787d4f51ef938146ba82f73674899bbe4f374a5b9458",1]],
