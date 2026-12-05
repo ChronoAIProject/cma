@@ -141,6 +141,8 @@ pub enum SandboxServiceError {
     SandboxOriginConflict,
     #[error("sandbox is not in a deletable state")]
     InvalidState,
+    #[error("sandbox retirement is waiting for cleanup")]
+    RetirementCleanupInProgress,
     #[error("sandbox service access request is invalid")]
     InvalidServiceAccess,
     #[error("new service access requires a fully paused sandbox")]
@@ -171,6 +173,7 @@ impl SandboxServiceError {
             Self::InvalidOrigin => "invalid_sandbox_origin",
             Self::SandboxOriginConflict => "sandbox_origin_conflict",
             Self::InvalidState => "sandbox_invalid_state",
+            Self::RetirementCleanupInProgress => "sandbox_retirement_cleanup_in_progress",
             Self::InvalidServiceAccess => "invalid_sandbox_service_access",
             Self::ServiceAccessRequiresPause => "sandbox_service_access_requires_pause",
             Self::Corrupt(_) => "stored_sandbox_corrupt",
@@ -386,6 +389,9 @@ impl SandboxService {
                         "sandbox changed while retirement was requested".into(),
                     ))
                 }
+            }
+            Err(SandboxStoreError::LifecycleBusy { .. }) => {
+                Err(SandboxServiceError::RetirementCleanupInProgress)
             }
             Err(error) => Err(store_error(error)),
         }

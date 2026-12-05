@@ -1,4 +1,8 @@
-use axum::{http::StatusCode, response::IntoResponse, response::Response};
+use axum::{
+    http::{header, HeaderValue, StatusCode},
+    response::IntoResponse,
+    response::Response,
+};
 use layer2_core::sandbox::{
     HierarchyReadError, SandboxLifecycleBlocker, SandboxLifecycleCommandError, SandboxServiceError,
     WorkspaceServiceError,
@@ -34,6 +38,7 @@ pub(crate) enum HierarchyProblem {
     Budget(layer2_core::budget::BudgetError),
     SandboxLifecycleUnavailable(&'static str),
     SandboxLifecycleBusy(SandboxLifecycleBlocker),
+    RetirementCleanupInProgress,
 }
 
 impl HierarchyProblem {
@@ -77,6 +82,7 @@ impl HierarchyProblem {
             SandboxServiceError::SandboxOriginConflict => Self::Conflict("sandbox_origin_conflict"),
             SandboxServiceError::InvalidOrigin => Self::Invalid("invalid_sandbox_origin"),
             SandboxServiceError::InvalidState => Self::Conflict("sandbox_invalid_state"),
+            SandboxServiceError::RetirementCleanupInProgress => Self::RetirementCleanupInProgress,
             SandboxServiceError::InvalidServiceAccess => {
                 Self::Invalid("invalid_sandbox_service_access")
             }
@@ -180,6 +186,7 @@ impl HierarchyProblem {
 
 impl IntoResponse for HierarchyProblem {
     fn into_response(self) -> Response {
+        let retry = matches!(self, Self::RetirementCleanupInProgress);
         let (status, slug, detail, code, fields) = match self {
             Self::AdmissionPaused => return super::admission_problem::paused(),
             Self::ResourceAccess(error) => {
@@ -320,6 +327,15 @@ impl IntoResponse for HierarchyProblem {
                 "sandbox_lifecycle_busy".to_owned(),
                 vec![("reason", serde_json::json!(reason))],
             ),
+            Self::RetirementCleanupInProgress => (
+                StatusCode::CONFLICT,
+                "sandbox-retirement-cleanup-in-progress",
+                "The Sandbox is completing cleanup. Retry shortly with a new Idempotency-Key.",
+                SandboxServiceError::RetirementCleanupInProgress
+                    .code()
+                    .to_owned(),
+                vec![],
+            ),
         };
         let mut body = problem_document(status, slug, detail, &code);
         if let Some(object) = body.as_object_mut() {
@@ -329,7 +345,13 @@ impl IntoResponse for HierarchyProblem {
                     .map(|(name, value)| (name.to_owned(), value)),
             );
         }
-        problem_response(status, body)
+        let mut response = problem_response(status, body);
+        if retry {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+        }
+        response
     }
 }
 
@@ -354,6 +376,19 @@ fn not_found(resource: &'static str) -> ProblemParts {
 #[cfg(test)]
 mod global_admission_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn retirement_cleanup_returns_a_retryable_conflict() {
+        let response = HierarchyProblem::sandbox(SandboxServiceError::RetirementCleanupInProgress)
+            .into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["code"], "sandbox_retirement_cleanup_in_progress");
+    }
 
     #[tokio::test]
     async fn platform_refusals_of_new_resources_share_the_budget_problem() {

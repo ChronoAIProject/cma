@@ -3,14 +3,15 @@ use crate::sandbox::native_retire::{
     original_home_targets, original_native_runtime_id, retirement_home_payload_covers,
 };
 use crate::store::outbox_debts::{
-    decode_migrated_credential, CredentialTarget, DebtPayload, HomeReleaseTarget, Origin,
+    decode_migrated_credential, verify_stored_identity, CredentialTarget, DebtPayload,
+    HomeReleaseTarget, Origin, PoolClaimCleanupPayload,
 };
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{SandboxEventKind, WorkspaceStatus};
-use layer2_core::CompensationDebtKind;
 use layer2_core::WorkspaceId;
+use layer2_core::{CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::Bson;
 use mongodb::Collection;
 use std::collections::BTreeSet;
@@ -108,6 +109,53 @@ pub(super) async fn inherited_reference(
 
 pub(super) fn child_error(error: impl std::fmt::Display) -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+}
+
+pub(super) async fn pool_claim_cleanup_pending(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    row: &Document,
+    retire: &Origin,
+    fence: u64,
+) -> Result<bool, ApplyError> {
+    let invalid = || child_error("retirement predecessor pool claim cleanup is inconsistent");
+    verify_stored_identity(row).map_err(child_error)?;
+    let op_id = row.get_str("op_id").map_err(child_error)?;
+    let payload: PoolClaimCleanupPayload = mongodb::bson::deserialize_from_document(
+        row.get_document("payload").map_err(child_error)?.clone(),
+    )
+    .map_err(child_error)?;
+    let claim_key =
+        DeterministicKeyTree::new(retire.sandbox_id.as_str(), op_id, fence).pool_claim_lease_key();
+    if row.get_str("resource_kind").ok() != Some("sandbox")
+        || payload.sandbox_id != retire.sandbox_id.as_str()
+        || payload.claim_key != claim_key.as_str()
+        || (payload.is_prepared_refill
+            && retire.owner_id.as_str() != layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID)
+        || [
+            Some(payload.pool_id.as_str()),
+            Some(payload.claim_name.as_str()),
+            payload.last_known_sandbox_name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|value| value.trim().is_empty() || value.chars().any(char::is_control))
+    {
+        return Err(invalid());
+    }
+    if row.get_str("status").map_err(child_error)? == OutboxStatus::Settled.as_str() {
+        if store
+            .outbox_debts()
+            .reference_settled(tx, row, None)
+            .await
+            .map_err(super::debt_writer_error)?
+        {
+            return Ok(false);
+        }
+    } else if !row.contains_key("settlement") {
+        return Ok(true);
+    }
+    Err(invalid())
 }
 
 pub(in crate::store) fn slot_release_origin(
@@ -353,7 +401,7 @@ impl HistoricalObligations {
         let payload = row.get_document("payload").map_err(child_error)?;
         match kind {
             CompensationDebtKind::HomeStorageRelease => self.homes.push(payload.clone()),
-            CompensationDebtKind::ChannelUnbind => {}
+            CompensationDebtKind::ChannelUnbind | CompensationDebtKind::PoolClaimCleanup => {}
             CompensationDebtKind::CredentialRevoke => {
                 if row.contains_key("resource_kind") {
                     let targets: Vec<CredentialTarget> = mongodb::bson::deserialize_from_bson(
@@ -380,11 +428,6 @@ impl HistoricalObligations {
                     self.original_mint |= unobserved || mint.is_some();
                 }
                 self.credential.extend(mint);
-            }
-            CompensationDebtKind::PoolClaimCleanup => {
-                return Err(child_error(
-                    "pool claim cleanup debt requires warm pool v2 retirement support",
-                ));
             }
         }
         Ok(())

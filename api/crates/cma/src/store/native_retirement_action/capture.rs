@@ -192,6 +192,7 @@ pub(in crate::store) async fn retirement_inventory(
     let mut inventory = RetirementInventory::default();
     let mut historical = super::transaction::HistoricalObligations::default();
     let mut prepared_predecessor = false;
+    let mut pool_claim_cleanup_pending = false;
     // Only a debt from the original lease-less U4 release identifies the
     // exact historical inventory. Its key IDs carry no provider identity.
     let migrated_release = (parent.get_bool("owner_slot_released").ok() == Some(true)
@@ -235,17 +236,26 @@ pub(in crate::store) async fn retirement_inventory(
             prepared_predecessor = prepared;
             continue;
         }
-        historical.record(&row, kind, migrated_release == Some(fence))?;
         match kind {
             CredentialRevoke => inventory.prior_credential.push(reference),
             ChannelUnbind => inventory.prior_channel.push(reference),
             HomeStorageRelease => inventory.prior_home.push(reference),
             CompensationDebtKind::PoolClaimCleanup => {
-                return Err(invalid(
-                    "pool claim cleanup debt requires warm pool v2 retirement support",
-                ));
+                pool_claim_cleanup_pending |=
+                    super::transaction::pool_claim_cleanup_pending(store, tx, &row, retire, fence)
+                        .await?;
+                continue;
             }
         }
+        historical.record(&row, kind, migrated_release == Some(fence))?;
+    }
+    if pool_claim_cleanup_pending {
+        return Err(RetirementApplyError::Domain(
+            SandboxStoreError::LifecycleBusy {
+                status: sandbox.status,
+                reason: layer2_core::sandbox::SandboxLifecycleBlocker::WorkInProgress,
+            },
+        ));
     }
 
     let issuance = database

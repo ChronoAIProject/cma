@@ -7,6 +7,7 @@ mod child_settlement;
 mod credential_custody;
 mod fixtures;
 mod migrated_mint;
+mod pool_claim_cleanup;
 mod startup;
 
 fn origin() -> Origin {
