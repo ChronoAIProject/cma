@@ -157,13 +157,14 @@ impl SandboxWorker {
                     lane,
                     image,
                     isolation_profile_sha256: v2.default_isolation_profile_sha256.clone(),
-                    home_volume_request: home.request,
+                    home_volume_request: home.request.clone(),
                     custom_pool_id: None,
                     #[cfg(feature = "qualification-hooks")]
                     sandbox_name: parent.name.clone(),
                 };
                 require_sandbox_provider_placement(ctx)?;
-                let outcome = crate::sandbox::provision_pool_v2::select_and_adopt_v2(v2, &v2_req)
+                let outcome = v2_req
+                    .adopt_matching_pool(v2, adapter, request.spec.capacity)
                     .await
                     .map_err(|error| {
                         tracing::warn!(
@@ -179,21 +180,37 @@ impl SandboxWorker {
                             ProvisionPoolV2Error::Fatal(_) => PhaseBError::Fatal,
                         }
                     })?;
-                tracing::debug!(
-                    sandbox_id = parent.id.as_str(),
-                    pool_id = %outcome.pool_id,
-                    promoted = outcome.promoted_from_preparing,
-                    k8s_sandbox = %outcome.authority.sandbox_name,
-                    "warm pool v2 Op 1B claim and adopt succeeded"
-                );
-                parent.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
-                    request: outcome.authority.home_attachment.request,
-                    receipt: Some(outcome.authority.home_receipt),
-                    released: false,
-                    native_pool: None,
-                }));
-                save_progress(store, ctx, &mut parent, release).await?;
-            } else {
+                if let Some(outcome) = outcome {
+                    tracing::debug!(
+                        sandbox_id = parent.id.as_str(),
+                        pool_id = %outcome.pool_id,
+                        promoted = outcome.promoted_from_preparing,
+                        k8s_sandbox = %outcome.authority.sandbox_name,
+                        "warm pool v2 Op 1B claim and adopt succeeded"
+                    );
+                    parent.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
+                        request: outcome.authority.home_attachment.request,
+                        receipt: Some(outcome.authority.home_receipt),
+                        released: false,
+                        native_pool: None,
+                    }));
+                    save_progress(store, ctx, &mut parent, release).await?;
+                } else {
+                    let pools =
+                        crate::store::warm_pools_v2::MongoWarmPoolV2Store::for_sandbox_store(
+                            store,
+                            &self.config.deployment_id,
+                        );
+                    if pools
+                        .has_create_claim(parent.id.as_str())
+                        .await
+                        .map_err(|_| retry(ctx))?
+                    {
+                        return Err(retry(ctx));
+                    }
+                }
+            }
+            if parent.lifecycle.home.is_none() {
                 request.native_canary_image = self
                     .dependencies
                     .store
