@@ -27,6 +27,17 @@ pub(super) struct TransactionIdentity {
 }
 
 impl<'session> TransactionScope<'session> {
+    pub(in crate::store) async fn start_agent_control(
+        session: &'session mut ClientSession,
+    ) -> Result<Self, crate::store::sandbox_mongo::TransactionStartError> {
+        use crate::store::sandbox_mongo::{start_transaction_with_phase, WorkFenceAbort};
+        start_transaction_with_phase(session, WorkFenceAbort::ConfirmWriteConflict).await?;
+        Ok(Self {
+            identity: TransactionIdentity::new(session.id().clone()),
+            session,
+        })
+    }
+
     /// Own a fresh snapshot/majority transaction, borrowing the caller session
     /// exclusively until release. There is deliberately no adopt constructor.
     pub(in crate::store) async fn start(

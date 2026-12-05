@@ -63,11 +63,15 @@ pub(super) struct AdmittedTransaction {
 
 impl AdmittedTransaction {
     pub(super) fn new(permit: MemberPermit, session: &ClientSession) -> Self {
+        Self::with_permit(Some(permit), session)
+    }
+
+    pub(super) fn with_permit(permit: Option<MemberPermit>, session: &ClientSession) -> Self {
         Self {
             session_id: session.id().clone(),
             guard: KillOnDrop {
                 armed: Some((session.client(), session.id().clone())),
-                permit: Some(permit),
+                permit,
             },
         }
     }

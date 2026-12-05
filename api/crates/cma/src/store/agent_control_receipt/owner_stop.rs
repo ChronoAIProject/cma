@@ -267,7 +267,6 @@ pub(in crate::store) fn settlement_predicate(
             {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
             {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["int", "long"]]},
             {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
         ]},
     })
 }

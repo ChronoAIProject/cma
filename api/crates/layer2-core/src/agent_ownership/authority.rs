@@ -170,7 +170,8 @@ impl Authority {
         observed
     }
 
-    pub(super) fn established_deadline(&self) -> Option<Instant> {
+    /// The current local custody cutoff for bounding an already-admitted effect.
+    pub fn established_deadline(&self) -> Option<Instant> {
         self.observe_validity().deadline()
     }
 

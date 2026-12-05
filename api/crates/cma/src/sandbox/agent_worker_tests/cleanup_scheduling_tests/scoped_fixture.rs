@@ -22,20 +22,25 @@ impl ScopedDeleteFixture {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
             .expect("C5b requires a disposable MongoDB replica set");
         let client = Client::with_uri_str(&uri).await.unwrap();
-        Self::with_client_home(client, wrap, native_pool_home).await
+        Self::with_client_home(client, wrap, native_pool_home, false).await
     }
 
     pub(in crate::sandbox::agent_worker_tests) async fn with_client(
         client: Client,
         wrap: Option<WrapBackend>,
     ) -> Self {
-        Self::with_client_home(client, wrap, false).await
+        Self::with_client_home(client, wrap, false, false).await
+    }
+
+    pub(super) async fn with_member_write_admission(client: Client) -> Self {
+        Self::with_client_home(client, None, false, true).await
     }
 
     async fn with_client_home(
         client: Client,
         wrap: Option<WrapBackend>,
         native_pool_home: bool,
+        member_write_admission: bool,
     ) -> Self {
         const MEMBER: &str = "fixture-member";
         let name = format!("c5b_delete_{}", uuid::Uuid::new_v4().simple());
@@ -59,7 +64,7 @@ impl ScopedDeleteFixture {
             MongoSandboxStore::open(&client, &name)
                 .await
                 .unwrap()
-                .enable_agent_ownership(MEMBER.into())
+                .enable_agent_ownership_with_admission(MEMBER.into(), member_write_admission)
                 .await
                 .unwrap(),
         );

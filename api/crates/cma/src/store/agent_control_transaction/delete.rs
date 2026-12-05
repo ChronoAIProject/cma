@@ -1,5 +1,7 @@
 //! Settle an exact Agent Delete under caller-owned custody.
 
+use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
+
 use super::{
     restart_publication::{self, PublicationError, RecordedRestart},
     *,
@@ -55,51 +57,51 @@ impl MongoSandboxStore {
         response: &PurgeAgentSlotResponse,
         at: &str,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
-        let mut tx = self
-            .client
-            .start_session()
-            .await
-            .map_err(unavailable_store)?;
-        let mut scope = TransactionScope::start(&mut tx)
-            .await
-            .map_err(unavailable_store)?;
-        let result = self
-            .settle_child_delete(
-                &mut scope,
-                &AgentControlTarget::from(agent),
+        let completion = self
+            .run_agent_control_transaction(
+                &agent.id,
                 lease,
-                ChildDeleteFinality::Purged { request, response },
-                at,
+                Stage::Delete,
+                (self, agent, lease, request, response, at),
+                |&(store, agent, lease, request, response, at), mut scope| {
+                    Box::pin(async move {
+                        let result = store
+                            .settle_child_delete(
+                                &mut scope,
+                                &AgentControlTarget::from(agent),
+                                lease,
+                                ChildDeleteFinality::Purged { request, response },
+                                at,
+                            )
+                            .await;
+                        let history = match result {
+                            Ok((TransitionOutcome::Applied, Some(history))) => history,
+                            Ok((result, None)) if result != TransitionOutcome::Applied => {
+                                return Ok(Body::Unchanged(result));
+                            }
+                            Ok(_) => return Err(SandboxStoreError::SequenceConflict.into()),
+                            Err(TransactionLogError::Domain(error)) => return Err(error.into()),
+                            Err(TransactionLogError::Driver(error)) => {
+                                return Err(BodyError::from(error))
+                            }
+                        };
+                        store
+                            .fence_agent_effect_transaction(&agent.id, scope.release())
+                            .await?;
+                        Ok(Body::Write(history))
+                    })
+                },
             )
-            .await;
-        let history = match result {
-            Ok((TransitionOutcome::Applied, Some(history))) => history,
-            Ok((result, None)) if result != TransitionOutcome::Applied => {
-                tx.abort_guarded().await.map_err(unavailable_store)?;
-                return Ok(result);
-            }
-            Ok(_) => {
-                tx.abort_guarded().await.map_err(unavailable_store)?;
-                return Err(SandboxStoreError::SequenceConflict);
-            }
-            Err(error) => {
-                tx.abort_guarded().await.map_err(unavailable_store)?;
-                return Err(log_error(error));
-            }
-        };
-        if let Err(error) = self
-            .fence_agent_effect_transaction(&agent.id, &mut tx)
-            .await
-        {
-            tx.abort_guarded().await.map_err(unavailable_store)?;
-            return Err(error.into_store());
-        }
-        match commit_transaction(&mut tx).await {
-            CommitOutcome::Committed => Ok(TransitionOutcome::Applied),
-            CommitOutcome::Unknown(error) => {
-                let operation_time = tx
-                    .operation_time()
-                    .ok_or_else(|| unavailable_store(error))?;
+            .await?;
+        match completion {
+            Completion::Unchanged(result) => Ok(result),
+            Completion::Committed(_) => Ok(TransitionOutcome::Applied),
+            Completion::Unknown {
+                write: history,
+                error,
+                operation_time,
+            } => {
+                let operation_time = operation_time.ok_or_else(|| unavailable_store(error))?;
                 let finality = record_bson(response).map_err(SandboxStoreError::Corrupt)?;
                 if read_settled_agent_delete(
                     self,
@@ -117,9 +119,6 @@ impl MongoSandboxStore {
                         "Delete settlement has no exact durable acknowledgement".into(),
                     ))
                 }
-            }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                Err(unavailable_store(error))
             }
         }
     }

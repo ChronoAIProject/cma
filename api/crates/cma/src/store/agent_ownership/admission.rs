@@ -114,9 +114,9 @@ impl MongoAgentOwnership {
         };
         let started = Instant::now();
         let mut timing = AdmissionTiming::start(member, operation, started, deadline);
-        let mut permit = gate
-            .acquire(deadline, operation != "publish_connection")
-            .await;
+        let maintenance = operation != "publish_connection"
+            && !super::super::agent_control_attempt::is_effect_operation(operation);
+        let mut permit = gate.acquire(deadline, maintenance).await;
         if let Ok(permit) = &mut permit {
             if let Some(timing) = &mut timing {
                 timing.acquired(Instant::now());

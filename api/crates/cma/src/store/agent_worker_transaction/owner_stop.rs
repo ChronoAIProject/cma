@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
 use layer2_core::sandbox::AgentLogKind;
 
 fn interrupts_turn(mutation: &AgentWorkMutation) -> bool {
@@ -122,196 +122,223 @@ impl MongoSandboxStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let mut tx = self
-            .client
-            .start_session()
-            .await
-            .map_err(scoped_unavailable)?;
-        let mut scope = TransactionScope::start(&mut tx)
-            .await
-            .map_err(scoped_unavailable)?;
-        match scope
-            .check_lifecycle_fence(&self.agents, agent.id.as_str(), lease.op_fence)
-            .await
-            .map_err(scoped_unavailable)?
-        {
-            FenceCheck::StaleFence => return Ok(TransitionOutcome::StaleFence),
-            FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
-            FenceCheck::Current => {}
-        }
-        let current = scope
-            .control_snapshot(self, &AgentControlTarget::from(agent))
-            .await
-            .map_err(stop_lineage_error)?;
-        if current.agent != *agent
-            || current.sandbox.revision != parents.sandbox_revision
-            || current.workspace.revision != parents.workspace_revision
-            || current.worktree.revision != parents.worktree_revision
-            || !matches_retained_runtime(
-                &current.sandbox,
-                &AgentRuntimeLineage {
-                    sandbox_id: agent.sandbox_id.clone(),
-                    generation: provenance.runtime.generation,
-                    boot_id: provenance.runtime.boot_id.clone(),
-                    home_identity: provenance.runtime.home_identity.clone(),
-                },
-            )
-        {
-            return Ok(TransitionOutcome::Superseded);
-        }
-        let mut stopped = current.agent.clone();
-        stopped.status = AgentStatus::Stopped;
-        stopped.stop_reason = stopped.requested_stop_reason.take();
-        stopped.stopped_at = Some(completed_at.clone());
-        stopped.updated_at.clone_from(&completed_at);
-        stopped.work.settle(completed_at.clone());
-        stopped.hydrate_operation_fence(lease.op_fence);
-        stopped.revision = stopped
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        stopped.conversation.last_seq = agent
-            .conversation
-            .last_seq
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        let logs = [AgentLogEntry {
-            agent_id: agent.id.clone(),
-            seq: stopped.conversation.last_seq,
-            appended_at: completed_at.clone(),
-            kind: AgentLogKind::Stopped {
-                reason: reason.as_str().into(),
-            },
-        }];
-        let mut fields = agent_replacement_fields(&stopped)?;
-        crate::store::agent_conversation_store::carry_checkpoint_fields(
-            &current.row,
-            agent,
-            &stopped,
-            &mut fields,
-        )?;
-        let revision =
-            signed(stopped.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?;
-        let fence =
-            signed(lease.op_fence, "Stop operation fence").map_err(SandboxStoreError::Corrupt)?;
-        let settled = doc! {
-            "operation_id": &lease.op_id,
-            "op_fence": fence,
-            "observation_generation": revision,
-        };
-        fields.insert("agent_settled_operation", &settled);
-        let finality = record_bson(acknowledgement).map_err(SandboxStoreError::Corrupt)?;
-        fields.insert("agent_stop_finality", &finality);
-        let has_conversation = agent.conversation.conversation_id.is_some();
-        let retain_owner_acknowledgement = has_conversation && *reason == AgentStopReason::Owner;
-        if retain_owner_acknowledgement {
-            fields.extend(
-                OwnerStopAcknowledgement::from_effect(
+        let completion = self
+            .run_agent_control_transaction(
+                &agent.id,
+                lease,
+                Stage::OwnerStop,
+                (
+                    self,
                     agent,
                     lease,
                     acknowledgement,
-                    completed_at.clone(),
-                )?
-                .settlement_fields()?,
-            );
-        }
-        let sequence = signed(agent.conversation.last_seq, "Agent log sequence")
-            .map_err(SandboxStoreError::Corrupt)?;
-        let mut predicate = settlement_predicate(agent, lease).map_err(scoped_unavailable)?;
-        if !has_conversation {
-            predicate.insert(
-                "op_lease",
-                record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-            );
-        }
-        predicate.insert("last_seq", sequence);
-        predicate.insert("record.conversation.last_seq", sequence);
-        let filter = lifecycle_admission_filter(
-            agent.id.as_str(),
-            Some(lease.op_fence),
-            AgentStatus::Stopping.as_str(),
-            predicate,
-        )
-        .map_err(scoped_unavailable)?;
-        if scope
-            .find_projected(&self.agents, filter.clone(), doc! {"_id": 1})
-            .await
-            .map_err(scoped_unavailable)?
-            .is_none()
-        {
-            return Ok(TransitionOutcome::Superseded);
-        }
-        let operation = PublicationIdentity {
-            key: lease
-                .effect_keys(agent.id.as_str())
-                .supervisor_operation_key("publish_owner_stop")
-                .to_string(),
-            fingerprint: request_digest(acknowledgement)?,
-            appended_at: completed_at,
-        };
-        let history = restart_publication::record_in_scope(
-            self,
-            &mut scope,
-            &current.row,
-            PublicationInput {
-                operation: &operation,
-                current: agent,
-                next: &stopped,
-                logs: &logs,
-                capacity: AppendCapacity::StopOrFailure,
-                result_digest: result_digest(&finality)?,
-            },
-            AggregateUpdate { fields, filter },
-        )
-        .await;
-        let tx = scope.release();
-        match history {
-            Ok(Some(_)) => {}
-            Ok(None) => return Err(SandboxStoreError::SequenceConflict),
-            Err(PublicationError::LegacyConflict) => {
-                tx.abort_guarded().await.map_err(scoped_unavailable)?;
-                return Ok(TransitionOutcome::Superseded);
-            }
-            Err(error) => {
-                return Err(match error.into_log() {
-                    TransactionLogError::Domain(error) => error,
-                    TransactionLogError::Driver(error) => scoped_unavailable(error),
-                });
-            }
-        }
-        self.fence_agent_effect_transaction(&agent.id, tx)
-            .await
-            .map_err(crate::store::agent_ownership::FenceError::into_store)?;
-        fence_control_lineage(self, &current, &lease.op_id, tx)
-            .await
-            .map_err(stop_lineage_error)?;
-        if !retain_owner_acknowledgement {
-            let outcome = transition_with_fence_where(
-                &self.agents,
-                tx,
-                agent.id.as_str(),
-                lease.op_fence,
-                AgentStatus::Stopped.as_str(),
-                doc! {"revision": revision, "agent_settled_operation": &settled},
-                doc! {"$unset": {(OWNER_STOP_ACKNOWLEDGEMENT): ""}},
+                    parents,
+                    &completed_at,
+                    reason,
+                    provenance,
+                    response,
+                ),
+                |&(
+                    store,
+                    agent,
+                    lease,
+                    acknowledgement,
+                    parents,
+                    completed_at,
+                    reason,
+                    provenance,
+                    response,
+                ),
+                 mut scope| {
+                    Box::pin(async move {
+                        match scope
+                            .check_lifecycle_fence(&store.agents, agent.id.as_str(), lease.op_fence)
+                            .await?
+                        {
+                            FenceCheck::StaleFence => {
+                                return Ok(Body::Unchanged(TransitionOutcome::StaleFence))
+                            }
+                            FenceCheck::Superseded => {
+                                return Ok(Body::Unchanged(TransitionOutcome::Superseded))
+                            }
+                            FenceCheck::Current => {}
+                        }
+                        let current = scope
+                            .control_snapshot(store, &AgentControlTarget::from(agent))
+                            .await
+                            .map_err(stop_lineage_error)?;
+                        if current.agent != *agent
+                            || current.sandbox.revision != parents.sandbox_revision
+                            || current.workspace.revision != parents.workspace_revision
+                            || current.worktree.revision != parents.worktree_revision
+                            || !matches_retained_runtime(
+                                &current.sandbox,
+                                &AgentRuntimeLineage {
+                                    sandbox_id: agent.sandbox_id.clone(),
+                                    generation: provenance.runtime.generation,
+                                    boot_id: provenance.runtime.boot_id.clone(),
+                                    home_identity: provenance.runtime.home_identity.clone(),
+                                },
+                            )
+                        {
+                            return Ok(Body::Unchanged(TransitionOutcome::Superseded));
+                        }
+                        let mut stopped = current.agent.clone();
+                        stopped.status = AgentStatus::Stopped;
+                        stopped.stop_reason = stopped.requested_stop_reason.take();
+                        stopped.stopped_at = Some(completed_at.clone());
+                        stopped.updated_at.clone_from(&completed_at);
+                        stopped.work.settle(completed_at.clone());
+                        stopped.hydrate_operation_fence(lease.op_fence);
+                        stopped.revision = stopped
+                            .revision
+                            .checked_add(1)
+                            .ok_or(SandboxStoreError::Conflict)?;
+                        stopped.conversation.last_seq = agent
+                            .conversation
+                            .last_seq
+                            .checked_add(1)
+                            .ok_or(SandboxStoreError::SequenceConflict)?;
+                        let logs = [AgentLogEntry {
+                            agent_id: agent.id.clone(),
+                            seq: stopped.conversation.last_seq,
+                            appended_at: completed_at.clone(),
+                            kind: AgentLogKind::Stopped {
+                                reason: reason.as_str().into(),
+                            },
+                        }];
+                        let mut fields = agent_replacement_fields(&stopped)?;
+                        crate::store::agent_conversation_store::carry_checkpoint_fields(
+                            &current.row,
+                            agent,
+                            &stopped,
+                            &mut fields,
+                        )?;
+                        let revision = signed(stopped.revision, "Agent revision")
+                            .map_err(SandboxStoreError::Corrupt)?;
+                        let fence = signed(lease.op_fence, "Stop operation fence")
+                            .map_err(SandboxStoreError::Corrupt)?;
+                        let settled = doc! {
+                            "operation_id": &lease.op_id,
+                            "op_fence": fence,
+                            "observation_generation": revision,
+                        };
+                        fields.insert("agent_settled_operation", &settled);
+                        let finality =
+                            record_bson(acknowledgement).map_err(SandboxStoreError::Corrupt)?;
+                        fields.insert("agent_stop_finality", &finality);
+                        let has_conversation = agent.conversation.conversation_id.is_some();
+                        let retain_owner_acknowledgement =
+                            has_conversation && *reason == AgentStopReason::Owner;
+                        if retain_owner_acknowledgement {
+                            fields.extend(
+                                OwnerStopAcknowledgement::from_effect(
+                                    agent,
+                                    lease,
+                                    acknowledgement,
+                                    completed_at.clone(),
+                                )?
+                                .settlement_fields()?,
+                            );
+                        }
+                        let sequence = signed(agent.conversation.last_seq, "Agent log sequence")
+                            .map_err(SandboxStoreError::Corrupt)?;
+                        let mut predicate = settlement_predicate(agent, lease)?;
+                        if !has_conversation {
+                            predicate.insert(
+                                "op_lease",
+                                record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
+                            );
+                        }
+                        predicate.insert("last_seq", sequence);
+                        predicate.insert("record.conversation.last_seq", sequence);
+                        let filter = lifecycle_admission_filter(
+                            agent.id.as_str(),
+                            Some(lease.op_fence),
+                            AgentStatus::Stopping.as_str(),
+                            predicate,
+                        )?;
+                        if scope
+                            .find_projected(&store.agents, filter.clone(), doc! {"_id": 1})
+                            .await?
+                            .is_none()
+                        {
+                            return Ok(Body::Unchanged(TransitionOutcome::Superseded));
+                        }
+                        let operation = PublicationIdentity {
+                            key: lease
+                                .effect_keys(agent.id.as_str())
+                                .supervisor_operation_key("publish_owner_stop")
+                                .to_string(),
+                            fingerprint: request_digest(acknowledgement)?,
+                            appended_at: completed_at.clone(),
+                        };
+                        let history = restart_publication::record_in_scope(
+                            store,
+                            &mut scope,
+                            &current.row,
+                            PublicationInput {
+                                operation: &operation,
+                                current: agent,
+                                next: &stopped,
+                                logs: &logs,
+                                capacity: AppendCapacity::StopOrFailure,
+                                result_digest: result_digest(&finality)?,
+                            },
+                            AggregateUpdate { fields, filter },
+                        )
+                        .await;
+                        let tx = scope.release();
+                        match history {
+                            Ok(Some(_)) => {}
+                            Ok(None) => return Err(SandboxStoreError::SequenceConflict.into()),
+                            Err(PublicationError::LegacyConflict) => {
+                                return Ok(Body::Unchanged(TransitionOutcome::Superseded));
+                            }
+                            Err(error) => {
+                                return Err(match error.into_log() {
+                                    TransactionLogError::Domain(error) => error.into(),
+                                    TransactionLogError::Driver(error) => BodyError::from(error),
+                                });
+                            }
+                        }
+                        store.fence_agent_effect_transaction(&agent.id, tx).await?;
+                        fence_control_lineage(store, &current, &lease.op_id, tx)
+                            .await
+                            .map_err(stop_lineage_error)?;
+                        if !retain_owner_acknowledgement {
+                            let outcome = transition_with_fence_where(
+                                &store.agents,
+                                tx,
+                                agent.id.as_str(),
+                                lease.op_fence,
+                                AgentStatus::Stopped.as_str(),
+                                doc! {"revision": revision, "agent_settled_operation": &settled},
+                                doc! {"$unset": {(OWNER_STOP_ACKNOWLEDGEMENT): ""}},
+                            )
+                            .await?;
+                            if outcome != TransitionOutcome::Applied {
+                                return Ok(Body::Unchanged(outcome));
+                            }
+                        }
+                        let companions = store
+                            .finish_stop_companions_body(tx, &current, &stopped.updated_at)
+                            .await?;
+                        if companions != TransitionOutcome::Applied {
+                            return Ok(Body::Unchanged(companions));
+                        }
+                        Ok(Body::Write((settled, finality, stopped)))
+                    })
+                },
             )
-            .await
-            .map_err(scoped_unavailable)?;
-            if outcome != TransitionOutcome::Applied {
-                tx.abort_guarded().await.map_err(scoped_unavailable)?;
-                return Ok(outcome);
-            }
-        }
-        let companions = self
-            .finish_stop_companions(tx, &current, &stopped.updated_at)
             .await?;
-        if companions != TransitionOutcome::Applied {
-            tx.abort_guarded().await.map_err(scoped_unavailable)?;
-            return Ok(companions);
-        }
-        match commit_transaction(tx).await {
-            CommitOutcome::Committed => Ok(TransitionOutcome::Applied),
-            CommitOutcome::Unknown(_) => {
+        match completion {
+            Completion::Unchanged(result) => Ok(result),
+            Completion::Committed(_) => Ok(TransitionOutcome::Applied),
+            Completion::Unknown {
+                write: (settled, finality, stopped),
+                ..
+            } => {
                 let row = self
                     .agents
                     .find_one(doc! {
@@ -337,9 +364,6 @@ impl MongoSandboxStore {
                     "Stop settlement has no exact durable acknowledgement".into(),
                 ))
             }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                Err(scoped_unavailable(error))
-            }
         }
     }
 
@@ -351,6 +375,17 @@ impl MongoSandboxStore {
         snapshot: &crate::store::agent_control_lineage::ControlSnapshot,
         at: &str,
     ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+        self.finish_stop_companions_body(tx, snapshot, at)
+            .await
+            .map_err(BodyError::into_store)
+    }
+
+    async fn finish_stop_companions_body(
+        &self,
+        tx: &mut mongodb::ClientSession,
+        snapshot: &crate::store::agent_control_lineage::ControlSnapshot,
+        at: &str,
+    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, BodyError> {
         use cma_am_mongo_primitives::guarded::{
             preempt_with_fence, PreemptionOutcome, TransitionOutcome,
         };
@@ -369,8 +404,7 @@ impl MongoSandboxStore {
                 doc! {},
                 doc! {"$set": fields},
             )
-            .await
-            .map_err(scoped_unavailable)?;
+            .await?;
             if !matches!(outcome, PreemptionOutcome::Applied { .. }) {
                 return Ok(TransitionOutcome::Superseded);
             }
@@ -388,23 +422,21 @@ impl MongoSandboxStore {
         )
         .await
         .map_err(|error| match error {
-            crate::store::sandbox_events::TransactionEventError::Domain(error) => error,
+            crate::store::sandbox_events::TransactionEventError::Domain(error) => error.into(),
             crate::store::sandbox_events::TransactionEventError::Driver(error) => {
-                scoped_unavailable(error)
+                BodyError::from(error)
             }
         })?;
         Ok(TransitionOutcome::Applied)
     }
 }
 
-fn stop_lineage_error(
-    error: crate::store::agent_control_lineage::LineageError,
-) -> SandboxStoreError {
+fn stop_lineage_error(error: crate::store::agent_control_lineage::LineageError) -> BodyError {
     use crate::store::agent_control_lineage::LineageError;
     match error {
-        LineageError::Driver(error) => scoped_unavailable(error),
-        LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
-        LineageError::Domain(_) => SandboxStoreError::Conflict,
+        LineageError::Driver(error) => error.into(),
+        LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail).into(),
+        LineageError::Domain(_) => SandboxStoreError::Conflict.into(),
     }
 }
 

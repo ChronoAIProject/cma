@@ -1,5 +1,6 @@
 pub(in crate::store) use super::super::restart_cancel::read_rollback_stop_evidence;
 use super::*;
+use crate::store::agent_control_attempt::{Body, Completion, Stage};
 use crate::store::{
     agent_control_lineage::matches_retained_runtime,
     agent_control_receipt::read_owner_stop_acknowledgement, agent_log_segments::capture,
@@ -86,89 +87,106 @@ impl MongoSandboxStore {
             return Err(SandboxStoreError::Conflict);
         }
         let provenance = request.provenance.ok_or(SandboxStoreError::Conflict)?;
-        let mut tx = self.client.start_session().await.map_err(fail)?;
-        start_transaction(&mut tx).await.map_err(fail)?;
-        if check_fence(&self.agents, &mut tx, agent.id.as_str(), lease.op_fence)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            != FenceCheck::Current
-        {
-            tx.abort_guarded().await.map_err(fail)?;
-            return Ok(None);
-        }
-        self.fence_agent_effect_transaction(&agent.id, &mut tx)
-            .await
-            .map_err(crate::store::agent_ownership::FenceError::into_store)?;
-        let revision =
-            signed(agent.revision, "Restart Agent revision").map_err(SandboxStoreError::Corrupt)?;
-        let lease_record = record_bson(lease).map_err(SandboxStoreError::Corrupt)?;
-        let custody = doc! {
-            "_id": agent.id.as_str(), "revision": revision, "status": "restarting",
-            "owner": agent.owner.as_str(), "op_lease": &lease_record,
-            "$expr": {"$and": [
-                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-            ]},
-        };
-        let Some(row) = self
-            .agents
-            .find_one(custody.clone())
-            .session(&mut tx)
-            .await
-            .map_err(fail)?
-        else {
-            tx.abort_guarded().await.map_err(fail)?;
-            return Ok(None);
-        };
-        let existing = row.get(PINNED_RESTART_DISPATCH);
-        let mut pinned = match existing {
-            Some(value) => {
-                mongodb::bson::deserialize_from_bson::<PinnedRestartDispatch>(value.clone())
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-            }
-            None => PinnedRestartDispatch {
-                operation_id: lease.op_id.clone(),
-                write_fence: lease.op_fence,
-                payload_sha256: layer2_core::profiles::content_digest(&request.request)
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-                payload: request.request,
-                provenance: provenance.clone(),
-                attachment,
-                stream_id: None,
-            },
-        };
-        if pinned.provenance != provenance || !pinned.matches(agent, lease) {
-            tx.abort_guarded().await.map_err(fail)?;
-            return Err(SandboxStoreError::Conflict);
-        }
-        pinned.write_fence = lease.op_fence;
-        // Restart opens a new conversation incarnation with a fresh output stream.
-        // Clear predecessor streams also held by dispatches pinned before this change.
-        pinned.stream_id = None;
-        let stored = record_bson(&pinned).map_err(SandboxStoreError::Corrupt)?;
-        let mut predicate: Document = custody.clone();
-        predicate.remove("_id");
-        predicate.remove("status");
-        let result = transition_with_fence_where(
-            &self.agents,
-            &mut tx,
-            agent.id.as_str(),
-            lease.op_fence,
-            "restarting",
-            predicate,
-            doc! {"$set": {
-                (PINNED_RESTART_DISPATCH): &stored,
-            }},
-        )
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        if result != TransitionOutcome::Applied {
-            tx.abort_guarded().await.map_err(fail)?;
-            return Ok(None);
-        }
-        match commit_transaction(&mut tx).await {
-            CommitOutcome::Committed => Ok(Some(pinned)),
-            CommitOutcome::Unknown(error) => {
+        let completion = self
+            .run_agent_control_transaction(
+                &agent.id,
+                lease,
+                Stage::RestartDispatch,
+                (
+                    self,
+                    agent,
+                    lease,
+                    &request.request,
+                    &attachment,
+                    &provenance,
+                ),
+                |&(store, agent, lease, request, attachment, provenance), scope| {
+                    Box::pin(async move {
+                        let tx = scope.release();
+                        if check_fence(&store.agents, tx, agent.id.as_str(), lease.op_fence).await?
+                            != FenceCheck::Current
+                        {
+                            return Ok(Body::Unchanged(None));
+                        }
+                        store.fence_agent_effect_transaction(&agent.id, tx).await?;
+                        let revision = signed(agent.revision, "Restart Agent revision")
+                            .map_err(SandboxStoreError::Corrupt)?;
+                        let lease_record =
+                            record_bson(lease).map_err(SandboxStoreError::Corrupt)?;
+                        let custody = doc! {
+                            "_id": agent.id.as_str(), "revision": revision, "status": "restarting",
+                            "owner": agent.owner.as_str(), "op_lease": &lease_record,
+                            "$expr": {"$and": [
+                                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                                {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+                            ]},
+                        };
+                        let Some(row) = store
+                            .agents
+                            .find_one(custody.clone())
+                            .session(&mut *tx)
+                            .await?
+                        else {
+                            return Ok(Body::Unchanged(None));
+                        };
+                        let existing = row.get(PINNED_RESTART_DISPATCH);
+                        let mut pinned = match existing {
+                            Some(value) => mongodb::bson::deserialize_from_bson::<
+                                PinnedRestartDispatch,
+                            >(value.clone())
+                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+                            None => PinnedRestartDispatch {
+                                operation_id: lease.op_id.clone(),
+                                write_fence: lease.op_fence,
+                                payload_sha256: layer2_core::profiles::content_digest(&request)
+                                    .map_err(|error| {
+                                        SandboxStoreError::Corrupt(error.to_string())
+                                    })?,
+                                payload: request.clone(),
+                                provenance: provenance.clone(),
+                                attachment: attachment.clone(),
+                                stream_id: None,
+                            },
+                        };
+                        if pinned.provenance != *provenance || !pinned.matches(agent, lease) {
+                            return Err(SandboxStoreError::Conflict.into());
+                        }
+                        pinned.write_fence = lease.op_fence;
+                        // Restart opens a new conversation incarnation with a fresh output stream.
+                        // Clear predecessor streams also held by dispatches pinned before this change.
+                        pinned.stream_id = None;
+                        let stored = record_bson(&pinned).map_err(SandboxStoreError::Corrupt)?;
+                        let mut predicate: Document = custody.clone();
+                        predicate.remove("_id");
+                        predicate.remove("status");
+                        let result = transition_with_fence_where(
+                            &store.agents,
+                            tx,
+                            agent.id.as_str(),
+                            lease.op_fence,
+                            "restarting",
+                            predicate,
+                            doc! {"$set": {
+                                (PINNED_RESTART_DISPATCH): &stored,
+                            }},
+                        )
+                        .await?;
+                        if result != TransitionOutcome::Applied {
+                            return Ok(Body::Unchanged(None));
+                        }
+                        Ok(Body::Write((pinned, custody, stored)))
+                    })
+                },
+            )
+            .await?;
+        match completion {
+            Completion::Unchanged(result) => Ok(result),
+            Completion::Committed((pinned, _, _)) => Ok(Some(pinned)),
+            Completion::Unknown {
+                write: (pinned, custody, stored),
+                error,
+                ..
+            } => {
                 let mut filter = custody;
                 filter.insert(PINNED_RESTART_DISPATCH, stored);
                 if self
@@ -185,7 +203,6 @@ impl MongoSandboxStore {
                     Err(fail(error))
                 }
             }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(fail(error)),
         }
     }
 }

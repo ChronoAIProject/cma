@@ -17,8 +17,8 @@ use super::agent_control_receipt::{ControlOperation, ControlRequest};
 use super::agent_log_integrity::carry_integrity_for_revision;
 use super::agents::agent_replacement_fields;
 use super::sandbox_mongo::{
-    commit_transaction, is_transient, signed, start_transaction, wait_for_reconciliation,
-    CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
+    commit_transaction, is_transient, signed, wait_for_reconciliation, CommitOutcome,
+    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
 const CONTROL_ATTEMPTS: usize = 8;

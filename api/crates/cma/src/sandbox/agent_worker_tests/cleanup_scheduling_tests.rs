@@ -22,6 +22,7 @@ use mongodb::{
     Client,
 };
 
+mod member_fence_contention;
 mod scoped_fixture;
 
 pub(super) struct ScopedDeleteFixture {
