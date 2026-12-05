@@ -244,14 +244,9 @@ async fn verify_uncertain_route(
         use crate::store::runtime_routing::MongoRuntimeRouting;
         use layer3_adapter::hosted::RuntimeRoutingStore as _;
         wait_for_injection(&admin, "failCommand", &snapshot).await;
-        let routing = MongoRuntimeRouting::open_with_default_pool_holds(
-            db,
-            "fixture",
-            false,
-            Default::default(),
-        )
-        .await
-        .unwrap();
+        let routing = MongoRuntimeRouting::open_prepared(db, "fixture", false)
+            .await
+            .unwrap();
         assert!(routing.select(id, 1, false).await.unwrap());
         assert!(routes.find_one(route.clone()).await.unwrap().is_some());
         hold_guard().await

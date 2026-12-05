@@ -5,16 +5,14 @@ impl MongoRuntimeRouting {
         db: &Database,
         deployment: &str,
     ) -> Result<bool, String> {
-        Self::for_database(db, deployment, Arc::default())
-            .initialized()
-            .await
+        Self::for_database(db, deployment).initialized().await
     }
 
     pub(crate) async fn prepare_native_cutover(
         db: &Database,
         deployment: &str,
     ) -> Result<(), String> {
-        let store = Self::for_database(db, deployment, Arc::default());
+        let store = Self::for_database(db, deployment);
         if store.initialized().await? {
             return Ok(());
         }
@@ -38,7 +36,7 @@ impl MongoRuntimeRouting {
         db: &Database,
         deployment: &str,
     ) -> Result<(), String> {
-        Self::for_database(db, deployment, Arc::default())
+        Self::for_database(db, deployment)
             .reconcile_retained_rows(false, None)
             .await
     }

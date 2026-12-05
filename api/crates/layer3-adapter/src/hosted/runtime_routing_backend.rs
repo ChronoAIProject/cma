@@ -285,7 +285,6 @@ super::super::adapter::routing_hosted_backend! {
             .await
     }
     async fn supports_journaled_create(&self, request: &ProviderSandboxRequest) -> Result<bool> {
-        self.routing.require_allocation_image(&request.image.uri)?;
         let identity = crate::hosted::provider_request_identity(request)?;
         let Some(provider) = self.routing.preview(
             &identity.sandbox_id, identity.generation, self.allocate_agent_sandbox,

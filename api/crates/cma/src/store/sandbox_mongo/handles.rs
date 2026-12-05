@@ -121,7 +121,6 @@ impl MongoSandboxStore {
             #[cfg(test)]
             warm_runtime_version: None,
             managed_runtime_version: None,
-            default_pool_holds: Default::default(),
             runtime_image_origin_enabled: false,
             fresh_machine_image_origin_enabled: false,
             managed_machine_updates: Default::default(),
@@ -163,6 +162,32 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn new_work_uses_the_published_release_with_the_bootstrap_pin_as_fallback() {
+        let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+        let store = MongoSandboxStore::audit_handles(&client, "released_runtime_fixture")
+            .with_managed_runtime_version("bootstrap-agent".into());
+        assert_eq!(
+            store.managed_agent_release().as_deref(),
+            Some("bootstrap-agent")
+        );
+
+        let stores = store.with_released_runtime(std::sync::Arc::new(
+            layer3_adapter::PinnedReleasedRuntime::new(
+                "released-agent",
+                Some("released-machine".into()),
+            ),
+        ));
+        assert_eq!(
+            stores.managed_agent_release().as_deref(),
+            Some("released-agent")
+        );
+        assert_eq!(
+            stores.released_runtime().machine.as_deref(),
+            Some("released-machine")
+        );
+    }
+
+    #[tokio::test]
     async fn sandbox_admission_routing_is_shared_across_store_clones() {
         let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
         let store = MongoSandboxStore::audit_handles(&client, "sandbox_admission_routing_fixture");
@@ -187,5 +212,53 @@ mod tests {
             original,
             clone.sandbox_admission_routing().unwrap()
         ));
+    }
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retained_update_selects_the_published_agent_instead_of_the_old_pin() {
+        use layer2_core::sandbox::{
+            store::SandboxStore as _, RuntimeBinding, SandboxRuntimeUpdateService,
+        };
+        use std::sync::Arc;
+
+        let (client, name, store) =
+            crate::store::sandbox_maintenance::mongo_integration_tests::database().await;
+        let old_pin = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+        let retained_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+        let published = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
+        let mut retained = crate::store::sandbox_admission_mongo_integration_tests::sandbox(
+            "sbx_retained_release",
+            "fixture-owner",
+        );
+        retained.runtime = Some(RuntimeBinding {
+            runtime_id: "agent-sandbox:retained:uid".into(),
+            runtime_version: retained_image,
+            provision_generation: Some(1),
+            boot_id: None,
+            bound_at: retained.updated_at.clone(),
+        });
+        let store = store.with_managed_runtime_version(old_pin.clone());
+        let before = SandboxRuntimeUpdateService::new(Arc::new(store.clone()), old_pin.clone());
+        assert_eq!(
+            store.managed_agent_release().as_deref(),
+            Some(old_pin.as_str())
+        );
+        assert!(before.target_is_qualified(&retained, &old_pin));
+
+        let store = store.with_released_runtime(Arc::new(
+            layer3_adapter::PinnedReleasedRuntime::new(published.clone(), None),
+        ));
+        assert_eq!(
+            store.managed_agent_release().as_deref(),
+            Some(published.as_str())
+        );
+        assert_eq!(
+            store.managed_runtime_for_release(&retained, &store.released_runtime()),
+            Some((
+                layer2_core::released_runtime::ReleasedLane::Agent,
+                published.as_str()
+            ))
+        );
+        client.database(&name).drop().await.unwrap();
     }
 }

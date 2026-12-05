@@ -3,10 +3,6 @@ use super::*;
 /// Persistence port for the provider chosen before a runtime creation request.
 #[async_trait::async_trait]
 pub trait RuntimeRoutingStore: Send + Sync {
-    fn require_allocation_image(&self, _image: &str) -> Result<()> {
-        Ok(())
-    }
-
     /// Inspect the currently eligible route without recording a new selection.
     async fn preview(
         &self,
@@ -70,7 +66,6 @@ impl RuntimeBackends {
         &self,
         request: &ProviderSandboxRequest,
     ) -> Result<bool> {
-        self.routing.require_allocation_image(&request.image.uri)?;
         let identity = crate::hosted::deployment::provider_request_identity(request)?;
         self.routing
             .select(

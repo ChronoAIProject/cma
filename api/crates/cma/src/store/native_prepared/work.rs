@@ -65,16 +65,7 @@ impl MongoSandboxStore {
         until: &str,
         ready_classes: [bool; 2],
     ) -> Result<Option<NativePreparedClaim>, SandboxStoreError> {
-        let lane = match (
-            self.default_pool_holds.lane(false),
-            self.default_pool_holds.lane(true),
-        ) {
-            (true, true) => return Ok(None),
-            (true, false) => Some(true),
-            (false, true) => Some(false),
-            (false, false) => None,
-        };
-        self.claim_due_prepared_work(at, until, ready_classes, lane, None)
+        self.claim_due_prepared_work(at, until, ready_classes, None, None)
             .await
     }
 

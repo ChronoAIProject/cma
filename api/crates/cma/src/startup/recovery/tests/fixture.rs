@@ -253,14 +253,9 @@ impl Fixture {
                         .await
                         .unwrap();
                 } else {
-                    let routing = MongoRuntimeRouting::open_with_default_pool_holds(
-                        &actor,
-                        "fixture",
-                        false,
-                        Default::default(),
-                    )
-                    .await
-                    .unwrap();
+                    let routing = MongoRuntimeRouting::open_prepared(&actor, "fixture", false)
+                        .await
+                        .unwrap();
                     let error = routing.select(id, 1, false).await.unwrap_err();
                     assert!(error.to_string().contains("generation has been superseded"));
                 }

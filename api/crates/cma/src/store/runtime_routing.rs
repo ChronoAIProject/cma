@@ -8,7 +8,7 @@ use mongodb::{
 };
 use std::{sync::Arc, time::Duration};
 
-use crate::{startup::Dependency, store::default_pool_holds::DefaultPoolHolds};
+use crate::startup::Dependency;
 
 use super::{
     sandbox_mongo::{
@@ -36,7 +36,6 @@ pub(crate) struct MongoRuntimeRouting {
     sandboxes: Collection<Document>,
     deployment: String,
     legacy_backfill_pending: bool,
-    default_pool_holds: Arc<DefaultPoolHolds>,
 }
 impl MongoRuntimeRouting {
     #[cfg(test)]
@@ -51,20 +50,17 @@ impl MongoRuntimeRouting {
         if allocate_new {
             Self::prepare_native_cutover(db, deployment).await?;
         }
-        let store =
-            Self::open_with_default_pool_holds(db, deployment, allocate_new, Arc::default())
-                .await?;
+        let store = Self::open_prepared(db, deployment, allocate_new).await?;
         store.reconcile_retained(allocate_new, None).await?;
         Ok(store)
     }
 
-    pub(crate) async fn open_with_default_pool_holds(
+    pub(crate) async fn open_prepared(
         db: &Database,
         deployment: &str,
         allocate_new: bool,
-        default_pool_holds: Arc<DefaultPoolHolds>,
     ) -> Result<Arc<Self>, String> {
-        let mut store = Self::for_database(db, deployment, default_pool_holds);
+        let mut store = Self::for_database(db, deployment);
         let initialized = store.initialized().await?;
         if allocate_new && !initialized {
             return Err(LEGACY_CHOICE_REQUIRED.into());
@@ -77,17 +73,12 @@ impl MongoRuntimeRouting {
         super::schema::ensure_collections(db, &[COLLECTION]).await
     }
 
-    fn for_database(
-        db: &Database,
-        deployment: &str,
-        default_pool_holds: Arc<DefaultPoolHolds>,
-    ) -> Self {
+    fn for_database(db: &Database, deployment: &str) -> Self {
         Self {
             rows: super::durability::majority_collection(db, COLLECTION),
             sandboxes: super::durability::majority_collection(db, "sandboxes"),
             deployment: deployment.into(),
             legacy_backfill_pending: false,
-            default_pool_holds,
         }
     }
 
@@ -137,7 +128,7 @@ impl MongoRuntimeRouting {
                         super::transaction_barrier::bind(&mut options, &database);
                         let client = Client::with_options(options)
                             .map_err(|_| "runtime routing database unavailable")?;
-                        let routing = Self::for_database(&client.database(&database), &deployment, Arc::default());
+                        let routing = Self::for_database(&client.database(&database), &deployment);
                         routing.reconcile_retained(allocate_new, Some(RECONCILE_INTERVAL)).await
                     };
                     match attempt.await {
@@ -389,15 +380,6 @@ impl MongoRuntimeRouting {
 }
 #[async_trait::async_trait]
 impl RuntimeRoutingStore for MongoRuntimeRouting {
-    fn require_allocation_image(&self, image: &str) -> layer3_adapter::Result<()> {
-        if self.default_pool_holds.image(image) {
-            return Err(AdapterError::Unavailable(
-                "runtime allocation is held because the configured image conflicts with durable pool authority".into(),
-            ));
-        }
-        Ok(())
-    }
-
     async fn preview(
         &self,
         sandbox: &str,

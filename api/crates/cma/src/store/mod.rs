@@ -328,7 +328,6 @@ mod legacy_reuse_lifecycle;
 mod legacy_sandbox;
 pub(crate) mod runtime_routing;
 
-pub(crate) mod default_pool_holds;
 pub(crate) mod released_runtimes;
 pub(crate) mod warm_pools_v2;
 

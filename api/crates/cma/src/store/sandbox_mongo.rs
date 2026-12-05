@@ -178,7 +178,6 @@ pub struct MongoSandboxStore {
     #[cfg(test)]
     pub(super) warm_runtime_version: Option<String>,
     pub(super) managed_runtime_version: Option<String>,
-    pub(crate) default_pool_holds: std::sync::Arc<super::default_pool_holds::DefaultPoolHolds>,
     pub(crate) runtime_image_origin_enabled: bool,
     pub(crate) fresh_machine_image_origin_enabled: bool,
     pub(crate) managed_machine_updates: crate::config::ManagedMachineUpdates,
@@ -256,11 +255,10 @@ impl MongoSandboxStore {
 
     /// The current agent-lane release for new managed work.
     pub(crate) fn managed_agent_release(&self) -> Option<String> {
-        let release = match &self.released {
+        match &self.released {
             Some(released) => Some(released.snapshot().agent),
             None => self.managed_runtime_version.clone(),
-        };
-        release.filter(|image| !self.default_pool_holds.image(image))
+        }
     }
 
     pub(crate) fn with_agent_control_write_coordination(mut self, enabled: bool) -> Self {
