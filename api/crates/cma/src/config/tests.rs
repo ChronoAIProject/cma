@@ -12,8 +12,6 @@ mod feature_bundle_retirement;
 mod machine_pools;
 #[path = "../config_native_tests.rs"]
 mod native;
-#[path = "retired_service_authorization_tests.rs"]
-mod retired_service_authorization;
 #[path = "runtime_canary_tests.rs"]
 mod runtime_canaries;
 pub(crate) use runtime_canaries::{desktop_canary_config, retained_runtime_config};

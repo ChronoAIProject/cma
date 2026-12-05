@@ -327,20 +327,60 @@ fn secrets_and_unsafe_network_configuration_fail_closed() {
 #[test]
 fn provider_mode_requires_all_identity_configuration() {
     assert!(configured(&[("CHRONO_AUTH_MODE", "provider")]).is_err());
-    let config = configured(&[
-        ("CHRONO_AUTH_MODE", "provider"),
-        ("CHRONO_NYXID_BASE_URL", "https://identity.example"),
-        ("CHRONO_NYXID_PUBLIC_URL", "https://nyx.example"),
-        ("CHRONO_NYXID_CLIENT_ID", "client"),
-        ("CHRONO_NYXID_CLIENT_SECRET", "never-print-me"),
-    ])
-    .unwrap();
+    let config = configured(&provider_settings()).unwrap();
     assert_eq!(config.auth_mode_name(), "provider");
     assert_eq!(
         config.nyxid_public_url.as_deref(),
         Some("https://nyx.example")
     );
     assert!(!format!("{config:?}").contains("never-print-me"));
+}
+
+fn provider_settings() -> [(&'static str, &'static str); 5] {
+    [
+        ("CHRONO_AUTH_MODE", "provider"),
+        ("CHRONO_NYXID_BASE_URL", "https://identity.example"),
+        ("CHRONO_NYXID_PUBLIC_URL", "https://nyx.example"),
+        ("CHRONO_NYXID_CLIENT_ID", "client"),
+        ("CHRONO_NYXID_CLIENT_SECRET", "never-print-me"),
+    ]
+}
+
+#[test]
+fn provider_startup_requires_service_authorization_pins_only_when_enabled() {
+    const SWITCH: &str = "CHRONO_SERVICE_AUTHORIZATION_ENABLED";
+    const ISSUER: &str = "CHRONO_SERVICE_AUTHORIZATION_ISSUER";
+    const API_ORIGIN: &str = "CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN";
+
+    let mut settings = provider_settings().to_vec();
+    let default = configured(&settings).unwrap();
+    assert!(!default.features.service_authorization);
+    assert!(default.service_authorization.is_none());
+
+    settings.push((SWITCH, "false"));
+    let disabled = configured(&settings).unwrap();
+    assert!(!disabled.features.service_authorization);
+    assert!(disabled.service_authorization.is_none());
+
+    settings.pop();
+    settings.push((SWITCH, "true"));
+    assert_eq!(
+        configured(&settings).unwrap_err(),
+        format!("{ISSUER} is required when service authorization is enabled")
+    );
+
+    settings.push((ISSUER, "https://issuer.example"));
+    assert_eq!(
+        configured(&settings).unwrap_err(),
+        format!("{API_ORIGIN} is required when service authorization is enabled")
+    );
+
+    settings.push((API_ORIGIN, "https://api.example"));
+    let enabled = configured(&settings).unwrap();
+    assert!(enabled.features.service_authorization);
+    let pins = enabled.service_authorization.unwrap();
+    assert_eq!(pins.issuer.as_str(), "https://issuer.example/");
+    assert_eq!(pins.api_origin.as_str(), "https://api.example/");
 }
 
 #[test]

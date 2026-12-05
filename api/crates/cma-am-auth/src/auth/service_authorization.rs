@@ -201,9 +201,10 @@ impl AuthState {
 
     pub fn with_service_authorization(
         mut self: Arc<Self>,
+        enabled: bool,
         config: Option<&crate::service_config::ServiceAuthorizationConfig>,
     ) -> Arc<Self> {
-        if matches!(self.mode, AuthMode::Provider { .. }) {
+        if enabled && matches!(self.mode, AuthMode::Provider { .. }) {
             let provider: Arc<dyn GrantAuthority> = config
                 .and_then(|config| nyxid::Nyxid::new(&self, config))
                 .map(|provider| Arc::new(provider) as Arc<dyn GrantAuthority>)
