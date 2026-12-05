@@ -271,12 +271,12 @@ fn template_inner(
             "volumeMounts":[{"name":"home","mountPath":"/mnt/cma-home","readOnly":false}]
         }]);
     }
-    if !static_netpol {
-        if let Some(policy) = &config.template_network_policy {
-            template["spec"]["networkPolicyManagement"] = json!("Managed");
-            template["spec"]["networkPolicy"] = serde_json::to_value(policy)
-                .map_err(|_| rejected("invalid native Template network policy"))?;
-        }
+    if static_netpol {
+        template["spec"]["networkPolicyManagement"] = json!("Unmanaged");
+    } else if let Some(policy) = &config.template_network_policy {
+        template["spec"]["networkPolicyManagement"] = json!("Managed");
+        template["spec"]["networkPolicy"] = serde_json::to_value(policy)
+            .map_err(|_| rejected("invalid native Template network policy"))?;
     }
     decode(template)
 }

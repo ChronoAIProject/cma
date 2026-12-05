@@ -191,11 +191,9 @@ async fn retired_template_leaves_static_netpol_intact_and_op7_revive_succeeds_wi
         .await
         .unwrap();
 
-    // Verify template_v2 has NO managed NetPol and stamps cma.io/netpol-profile on podTemplate.
+    // Opt out of controller-managed networking and retain the static policy selector.
     let template_row = fixture.row("sandboxtemplates", &status.binding.template_name);
-    assert!(template_row["spec"]
-        .get("networkPolicyManagement")
-        .is_none());
+    assert_eq!(template_row["spec"]["networkPolicyManagement"], "Unmanaged");
     assert!(template_row["spec"].get("networkPolicy").is_none());
     assert_eq!(
         template_row["spec"]["podTemplate"]["metadata"]["labels"][STATIC_NETPOL_LABEL],
