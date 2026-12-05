@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Channel } from './ChannelEditor';
 import { ChannelOutboundMessage } from './ChannelOutboundMessage';
+import type { ChannelSelection } from './channelTopology';
 import {
   outboundRecoveryKey,
   outboundStorageKey,
@@ -161,6 +162,58 @@ it('isolates previous receipts across owners and channel records and keeps reads
       (call) => call[1]?.method === 'GET' && String(call[0]).endsWith('/delivery'),
     ),
   ).toBe(true);
+});
+
+it('shows a retained receipt on its producer and keeps channel recovery when the producer is removed', () => {
+  storeOutboundIntent(outboundStorageKey('alice', 'record'), {
+    draft: intent.draft,
+    receipt: { delivery_id: 'delivery', route_id: 'route', status: 'cancelled', delivery: null },
+    uncertain: false,
+  });
+  const current = {
+    ...channel,
+    definition: {
+      ...channel.definition,
+      sources: [
+        ...channel.definition.sources,
+        { type: 'nyxid_relay', platform: 'whatsapp', route_ids: ['other-route'] },
+      ],
+    },
+  };
+  const inspector = (selection: ChannelSelection, selectedChannel = current) => (
+    <RelayCapabilitiesContext
+      value={
+        { status: 'ready', authoring: { outbound_messages_writes_enabled: true } } as RelayDiscovery
+      }
+    >
+      <ChannelOutboundMessage
+        owner="alice"
+        channel={selectedChannel}
+        selection={selection}
+        denied={vi.fn()}
+      />
+    </RelayCapabilitiesContext>
+  );
+  const { rerender } = render(inspector({ kind: 'producer', index: 0 }));
+  expect(screen.getByText('Old draft')).toBeVisible();
+  expect(screen.getByText('Cancelled before sending.')).toBeVisible();
+
+  for (const index of [1, 2]) {
+    rerender(inspector({ kind: 'producer', index }));
+    expect(screen.queryByRole('region', { name: 'Send to saved destination' })).toBeNull();
+  }
+
+  rerender(
+    inspector(
+      { kind: 'channel' },
+      {
+        ...current,
+        definition: { ...current.definition, sources: current.definition.sources.slice(1) },
+      },
+    ),
+  );
+  expect(screen.getByText('Old draft')).toBeVisible();
+  expect(screen.getByText('Cancelled before sending.')).toBeVisible();
 });
 
 it('refuses another archive while the bounded slot is occupied and preserves both receipts', async () => {
