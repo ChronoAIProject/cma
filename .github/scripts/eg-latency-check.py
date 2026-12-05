@@ -17,6 +17,9 @@ REPORTS = ("cmaeg-latency.txt", "cmaeg-latency-console.txt")
 
 
 def invoke(command, cwd):
+    env = os.environ.copy()
+    env["CARGO_INCREMENTAL"] = "0"
+    env.pop("CMA_NEXTEST_REUSE", None)
     child = None
     interrupted = 0
     deadline = None
@@ -36,7 +39,7 @@ def invoke(command, cwd):
                 for number in (signal.SIGINT, signal.SIGTERM)}
     try:
         child = subprocess.Popen(command, cwd=cwd, start_new_session=True,
-                                 env=dict(os.environ, CARGO_INCREMENTAL="0"))
+                                 env=env)
         if interrupted:
             forward(interrupted, None)
         while True:
@@ -68,9 +71,14 @@ def main():
     for name in REPORTS:
         (target / name).unlink(missing_ok=True)
     started = datetime.now(timezone.utc).isoformat()
-    args = ["run", "--run-ignored", "only", "-E", SELECTION, "--success-output", "final"]
-    returncode, interrupted = invoke(
-        ["bash", str(ROOT / ".github/scripts/backend-nextest.sh"), *args], api)
+    args = [
+        "nextest", "run", "--release", "--locked",
+        "--package", "cmaeg", "--test", "latency_budget",
+        "--run-ignored", "only", "-E", SELECTION,
+        "--test-threads", "1", "--no-tests", "fail",
+        "--success-output", "final",
+    ]
+    returncode, interrupted = invoke(["cargo", *args], api)
     test_exit = returncode if returncode >= 0 else 128 - returncode
     gate_exit = 128 + interrupted if interrupted else test_exit
     reports = {}
@@ -85,6 +93,7 @@ def main():
             if gate_exit == 0:
                 gate_exit = 1
     result = {
+        "profile": "release",
         "checkout": checkout,
         "workflow_run_id": os.environ.get("GITHUB_RUN_ID"),
         "workflow_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
