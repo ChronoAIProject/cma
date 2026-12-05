@@ -674,6 +674,7 @@ dependencies = [
  "cmaeg-storage",
  "cmaeg-telegram",
  "cmaeg-tools",
+ "cmaeg-whatsapp",
  "dashmap",
  "futures-util",
  "governor",
@@ -863,6 +864,18 @@ dependencies = [
 [[package]]
 name = "cmaeg-tools"
 version = "0.1.0"
+
+[[package]]
+name = "cmaeg-whatsapp"
+version = "0.1.0"
+dependencies = [
+ "cmaeg-core",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "time",
+]
 
 [[package]]
 name = "cmov"

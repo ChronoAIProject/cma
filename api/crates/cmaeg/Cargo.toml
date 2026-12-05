@@ -47,6 +47,7 @@ cmaeg-media = { path = "../cmaeg-media" }
 cmaeg-storage = { path = "../cmaeg-storage" }
 cmaeg-telegram = { path = "../cmaeg-telegram" }
 cmaeg-tools = { path = "../cmaeg-tools" }
+cmaeg-whatsapp = { path = "../cmaeg-whatsapp" }
 axum = { workspace = true }
 dashmap = { workspace = true }
 futures-util = { workspace = true }

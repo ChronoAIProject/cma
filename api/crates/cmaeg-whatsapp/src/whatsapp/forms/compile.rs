@@ -7,21 +7,21 @@ use cmaeg_core::message::{
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
-pub(crate) struct Compiled {
+pub struct Compiled {
     pub json: Value,
     pub digest: String,
     pub body: String,
     pub rendering: RenderingReport,
 }
 
-pub(crate) fn requested(message: &OutboundMessage) -> bool {
+pub fn requested(message: &OutboundMessage) -> bool {
     message
         .blocks
         .iter()
         .any(|b| matches!(b, Block::Form { .. }))
 }
 
-pub(crate) fn schema(message: &OutboundMessage) -> Result<(usize, &str, &[FormField]), Error> {
+pub fn schema(message: &OutboundMessage) -> Result<(usize, &str, &[FormField]), Error> {
     message.validate().map_err(|_| Error::Invalid)?;
     if message.thread_reply
         || message.reply_to.is_some()
@@ -67,7 +67,7 @@ pub(crate) fn schema(message: &OutboundMessage) -> Result<(usize, &str, &[FormFi
     form.ok_or(Error::Invalid)
 }
 
-pub(crate) fn compile(message: &OutboundMessage) -> Result<Compiled, Error> {
+pub fn compile(message: &OutboundMessage) -> Result<Compiled, Error> {
     let (index, _, fields) = schema(message)?;
     let mut body = Vec::new();
     if let Some(text) = &message.text {
