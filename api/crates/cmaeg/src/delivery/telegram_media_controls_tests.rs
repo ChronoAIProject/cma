@@ -15,18 +15,6 @@ use serde_json::json;
 use std::sync::Arc;
 
 #[tokio::test]
-async fn telegram_media_controls_default_off_refuses_without_records_or_platform_write() {
-    let mut f = Fixture::new(false).await;
-    f.sender.relay = f.sender.relay.with_telegram_media_controls(false);
-    assert!(matches!(
-        f.send(&message(false, 4)).await.delivery,
-        DeliveryOutcome::Unsupported
-    ));
-    assert!(f.platform.calls().is_empty());
-    assert!(f.records.memory.rows.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn telegram_media_controls_one_upload_contains_caption_and_keyboard_without_retaining_bytes()
 {
     for named in [false, true] {
@@ -78,14 +66,12 @@ async fn telegram_media_controls_one_upload_contains_caption_and_keyboard_withou
 #[tokio::test]
 async fn telegram_media_controls_callback_retries_keep_original_owner_and_consume_once() {
     for named in [false, true] {
-        let mut f = Fixture::new(named).await;
+        let f = Fixture::new(named).await;
         let receipt = f.send(&message(true, 4)).await;
         assert!(matches!(
             receipt.delivery,
             DeliveryOutcome::Confirmed { .. }
         ));
-        // Turning issuance off does not disable callbacks for already sent cards.
-        f.sender.relay = f.sender.relay.with_telegram_media_controls(false);
         let data = f.locator();
         let mut click = f.activity.clone();
         click.event_id = "telegram:77:callback-1".parse().unwrap();
@@ -350,7 +336,7 @@ async fn telegram_media_controls_revalidates_destination_and_uses_current_same_b
 }
 
 #[tokio::test]
-async fn telegram_media_controls_update_is_explicitly_refused_without_text_edit_or_card_fencing() {
+async fn telegram_media_controls_reject_a_native_media_patch_without_mutating_the_card() {
     let f = Fixture::new(false).await;
     let reference = f
         .send(&message(false, 4))
@@ -367,7 +353,9 @@ async fn telegram_media_controls_update_is_explicitly_refused_without_text_edit_
         first_send_done: false,
         gate: &Ungated,
     };
-    let update = serde_json::from_value(json!({"text":"Updated caption"})).unwrap();
+    let update =
+        serde_json::from_value(json!({"native_media_update":{"caption":"Updated caption"}}))
+            .unwrap();
     let result = f.sender.native_update(&ctx, &reference, &update).await.0;
     assert!(matches!(result.delivery, DeliveryOutcome::Rejected { .. }));
     assert_eq!(f.platform.calls().len(), 1);

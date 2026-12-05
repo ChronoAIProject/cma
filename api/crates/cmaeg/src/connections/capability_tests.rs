@@ -273,21 +273,12 @@ async fn capability_and_owned_connection_discovery_require_authentication() {
 }
 
 #[tokio::test]
-async fn telegram_general_capability_requires_its_gate_and_all_topic_prerequisites() {
+async fn telegram_topic_capabilities_require_durable_admission_and_persistent_fences() {
     let fixture = Fixture::new().await;
-    assert!(
-        !fixture
-            .service()
-            .management
-            .native_telegram_general_topic_lifecycle_enabled
-    );
-    for bits in 0..8 {
+    for (durable, topics_ready) in [(false, false), (true, false), (true, true)] {
         let mut service = fixture.service();
-        service
-            .management
-            .native_telegram_general_topic_lifecycle_enabled = bits & 1 != 0;
-        service.management.native_telegram_topic_lifecycle_enabled = bits & 2 != 0;
-        service.management.native_telegram_durable_admission_enabled = bits & 4 != 0;
+        service.management.native_telegram_topics_ready = topics_ready;
+        service.management.native_telegram_durable_admission_enabled = durable;
         let response =
             crate::http::connections::capabilities(State(service), owner("alice", false)).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -295,13 +286,16 @@ async fn telegram_general_capability_requires_its_gate_and_all_topic_prerequisit
             .await
             .unwrap();
         let value: Value = serde_json::from_slice(&bytes).unwrap();
+        for capability in [
+            "native_telegram_general_topic_lifecycle_enabled",
+            "native_telegram_topic_lifecycle_enabled",
+            "native_telegram_topic_creation_enabled",
+        ] {
+            assert_eq!(value["relay_authoring"][capability], topics_ready);
+        }
         assert_eq!(
-            value["relay_authoring"]["native_telegram_general_topic_lifecycle_enabled"],
-            bits == 7
-        );
-        assert_eq!(
-            value["relay_authoring"]["native_telegram_topic_lifecycle_enabled"],
-            bits & 6 == 6
+            value["relay_authoring"]["native_telegram_message_events_enabled"],
+            durable
         );
     }
 }

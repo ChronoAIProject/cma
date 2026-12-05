@@ -40,7 +40,6 @@ async fn native_whatsapp_media_control_discovery_requires_all_private_owner_gate
         ] {
             app.state.native_whatsapp_interactions_enabled = native;
             app.state.consumer_interactions_enabled = consumers;
-            app.state.native_telegram_media_controls_enabled = true;
             app.state.native_discord_media_controls_enabled = true;
             app.state.whatsapp_interactions_enabled = true;
             let response = context(&app).await;

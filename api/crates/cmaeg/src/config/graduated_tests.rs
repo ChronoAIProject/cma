@@ -1,5 +1,12 @@
 use super::*;
-use std::{ffi::OsStr, process::Command};
+use std::ffi::OsStr;
+
+#[path = "graduated_probe.rs"]
+mod environment;
+use environment::probe_with_env;
+
+#[path = "retired_telegram_tests.rs"]
+mod retired_telegram;
 
 #[path = "retired_lark_tests.rs"]
 mod retired_lark_tests;
@@ -58,7 +65,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 24);
+    assert_eq!(GRADUATED.len(), 16);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -362,41 +369,14 @@ fn probe(
     overrides: &[(&str, &str)],
     mode: &str,
 ) {
-    probe_with_env(label, base, secret_names, overrides.iter().copied(), mode);
-}
-
-fn probe_with_env<'a, V: AsRef<OsStr>>(
-    label: &str,
-    base: &[(&str, &str)],
-    secret_names: &[&str],
-    overrides: impl IntoIterator<Item = (&'a str, V)>,
-    mode: &str,
-) {
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    command
-        .args([
-            "config::graduated::tests::environment_probe",
-            "--exact",
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env_clear();
-    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
-        command.env("LLVM_PROFILE_FILE", profile);
-    }
-    let output = command
-        .envs(base.iter().copied())
-        .envs(secrets(secret_names))
-        .envs(overrides)
-        .env(PROBE, mode)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains(PROBED),
-        "{label}: {stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
+    probe_with_env(
+        label,
+        base,
+        secret_names,
+        overrides
+            .iter()
+            .map(|&(key, value)| (key, OsStr::new(value))),
+        mode,
     );
 }
 
@@ -470,6 +450,10 @@ fn environment_probe() {
         "on" => check(&[]),
         "retired-routing" => observed_settings::check_retired_routing_inputs(),
         "retired-whatsapp" => observed_settings::check_retired_whatsapp_inputs(),
+        "telegram-attestation-off" => {
+            check(&[]);
+            assert!(!crate::config::telegram_message_effects_from_env().unwrap());
+        }
         "off" => check(&names().collect::<Vec<_>>()),
         // The child is single-threaded, so it may change its own environment.
         "each" => {
