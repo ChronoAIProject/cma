@@ -204,8 +204,16 @@ for (const theme of ['light', 'dark'] as const) {
             await picker.click();
             await page.getByRole('option', { name: mode.label, exact: true }).click();
           }
-          await expect(chart.getByRole('img', { name: mode.ariaLabel })).toBeVisible();
+          const plot = chart.getByRole('img', { name: mode.ariaLabel });
+          await expect(plot).toBeVisible();
           await assertLabelsInsideSvg(dialog, chart);
+          const bar = plot.locator('.recharts-bar-rectangle path').first();
+          await picker.focus();
+          await bar.hover();
+          await expect(plot.locator('.recharts-tooltip-wrapper')).toBeVisible();
+          await bar.click();
+          await expect(picker, `${mode.label} bar click preserves focus`).toBeFocused();
+          await expect(plot.locator('.recharts-tooltip-wrapper')).toBeVisible();
         }
 
         const disclosure = chart.locator('summary', { hasText: 'View allocation chart data' });
