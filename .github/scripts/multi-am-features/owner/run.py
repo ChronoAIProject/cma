@@ -1,19 +1,11 @@
 #!/usr/bin/env python3
 """Run17 real AM, Mongo, native-runtime and held-provider fixture."""
-import argparse
 import hashlib
-import hmac
-import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import re
 import secrets
-import signal
-import socket
 import ssl
-import subprocess
 import threading
 import time
 import urllib.error
@@ -21,6 +13,8 @@ import urllib.parse
 import urllib.request
 
 from common import Client, require_feature_fixture, utc, write
+from control_server import serve
+from manager_readiness import wait_am, repairPreparedForward
 from configuration_log import configuration_dispatch, configuration_log
 from document_quota import initialize_document_quota
 from file_fixture import seed_oversize_file
@@ -29,6 +23,7 @@ import legacy_manifests as old
 from identity import ADMIN
 from login import login
 from prepared_runtime import prepared_runtime_evidence
+from provider_client import provider
 from provenance_progress import initialize_progress, provenance_backfill
 from publication_evidence import (access_proposal_abort, artifact_publication_abort, artifact_publication_race,
                                   prepared_schema_barrier, prepared_schema_race,
@@ -53,6 +48,10 @@ def validate_runtime_sources(ready):
     return sources
 
 class Fixture:
+    provider = provider
+    wait_am = wait_am
+    repairPreparedForward = repairPreparedForward
+    serve = serve
     configurationLog = configuration_log
     configurationDispatch = configuration_dispatch
     publicationEvidence = publication_evidence
@@ -191,38 +190,10 @@ class Fixture:
         self.client.wait(lambda:all(v['ready'] for v in self.topology()['ams'].values()),60,'two_members_not_ready')
         self.record('two_am_shared_database_ready',topology=self.topology())
 
-    def wait_am(self, am, renew=False):
-        name='am-'+am+'-0'
-        def pod_ready():
-            raw=self.client.k(['get','pod',name,'-o','json','--ignore-not-found'])
-            if not raw.strip():return None
-            p=json.loads(raw)
-            if p.get('status',{}).get('phase')=='Failed':raise RuntimeError('am_failed_'+am)
-            return p if any(c.get('type')=='Ready' and c.get('status')=='True' for c in p.get('status',{}).get('conditions',[])) else None
-        self.client.wait(pod_ready,150,'am_pod_not_ready_'+am)
-        self.origins[am]=self.client.forward(name,8080,renew=renew)
-        def ready():
-            try:
-                if self.client.http(self.origins[am],'GET','/ready')[0]==200:return True
-            except (OSError,urllib.error.URLError):pass
-            pod=self.client.kjson(['get','pod',name,'-o','json'])
-            if pod.get('status',{}).get('phase')=='Failed':raise RuntimeError('am_exited_before_ready_'+am)
-            return False
-        self.client.wait(ready,150,'am_not_ready_'+am)
 
     def topology(self, **_):
         raise NotImplementedError('fixture topology must verify ConfigMap bindings')
 
-    def repairPreparedForward(self, am):
-        require_feature_fixture(self, kind='prepared')
-        if am not in ('a', 'b'):
-            raise ValueError('prepared_forward_manager_required')
-        name = 'am-' + am + '-0'
-        child, origin = self.client.forwards[(name, 8080)]
-        was_running = child.poll() is None
-        if self.client.forward(name, 8080, renew=True) != origin:
-            raise RuntimeError('prepared_forward_origin_changed')
-        return {'outcome': 'renewed_running' if was_running else 'reopened'}
 
     def ownerOf(self, agentId=None, agent_id=None, **_):
         identity=agentId or agent_id
@@ -367,22 +338,6 @@ class Fixture:
         self.record('am_restored',am=am,pod=self.topology()['ams'][am])
         return {'ready':True,'origin':self.origins[am]}
 
-    def provider(self, method, path, body=None):
-        raw=json.dumps(body).encode() if body is not None else None
-        port=urllib.parse.urlsplit(self.provider_origin).port
-        connection=http.client.HTTPSConnection('provider.localhost.direct',port,context=self.tls,timeout=10)
-        # Pin the owned loopback forwarding socket while preserving real SNI,
-        # hostname verification and the default public CA root set.
-        connection.sock=self.tls.wrap_socket(socket.create_connection(('127.0.0.1',port),timeout=10),
-            server_hostname='provider.localhost.direct')
-        try:
-            connection.request(method,path,body=raw,headers={'Content-Type':'application/json',
-                'Authorization':'Bearer '+self.secret['provider_control']})
-            response=connection.getresponse();data=response.read(1024*1024+1)
-            if len(data)>1024*1024:raise RuntimeError('provider_output_bound')
-            if response.status!=200:raise RuntimeError('provider_http_'+str(response.status))
-            return json.loads(data)
-        finally:connection.close()
 
     def provider_observation(self, operation, **values):
         path=self.output/'provider-observations.private.jsonl'
@@ -451,43 +406,6 @@ class Fixture:
                 matches += 1
         return {'matches': matches}
 
-    def serve(self):
-        fixture=self
-        class Handler(BaseHTTPRequestHandler):
-            def setup(self):
-                super().setup()
-                self.connection.settimeout(5)
-            def log_message(self,*_):pass
-            def do_POST(self):
-                try:
-                    if not hmac.compare_digest(self.headers.get('Authorization',''),'Bearer '+fixture.control_token):
-                        raise ValueError('control_unauthorized')
-                    size=int(self.headers.get('Content-Length','0'))
-                    if not 0<=size<=8192:raise ValueError('control_body_bound')
-                    body=json.loads(self.rfile.read(size))
-                    name=self.path.strip('/')
-                    allowed=['topology','runtimeFor','ownerOf','killAm','restoreAm','prepareTurn',
-                             'releaseTurn','oracle','captureFailure','titleEffects','titleIntent','skillEffects',
-                             'drainOwner','restartDrained','peerWriteEvidence','preparedReady','preparedEvidence','preparedRuntimeEvidence',
-                             'observeScale','observeNeverReady','liveOwnerLease','lifecycleSnapshot',
-                             'organizationMembership','configurationLog','configurationDispatch','publicationEvidence',
-                             'retirementPurge','retirementTitleDeferral','removeRuntimePod','artifactPublicationAbort','artifactPublicationRace','preparedSchemaBarrier',
-                             'preparedSchemaRace','preparedSchemaRefusals','writerPublicationAbort','writerPublicationEvidence',
-                             'runtimeLossPublicationAbort','runtimeLossEvidence','runtimeInventoryAuthority',
-                             'shareRedemptionPublicationAbort','accessProposalAbort','provenanceBackfill','seedOversizeFile',
-                             'attachmentIdentity','repairPreparedForward']
-                    if name not in allowed:raise ValueError('control_route')
-                    value=getattr(fixture,name)(**body); status=200
-                except Exception as exc:
-                    value={'error':type(exc).__name__+':'+str(exc)};status=500
-                    fixture.record('adapter_error',route=self.path,error=value['error'])
-                raw=json.dumps(value).encode()
-                self.send_response(status);self.send_header('Content-Type','application/json')
-                self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
-        self.server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
-        self.server.daemon_threads=False
-        self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
-        return 'http://127.0.0.1:'+str(self.server.server_port)
 
     def captureFailure(self, reason=None, operationId=None, **_):
         destination=self.output/('diagnosis-'+str(time.time_ns()))

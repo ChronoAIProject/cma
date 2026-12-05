@@ -8,6 +8,7 @@ function progressControl(adapter, lineage) {
     try {
       return await adapter.provenanceBackfill({action, ...lineage, ...fields});
     } catch (cause) {
+      if (/^provenance_progress_[a-z0-9_]{1,72}$/.test(cause?.message ?? '')) throw cause;
       throw new Error(`provenance_progress_control_${action}_failed`, {cause});
     }
   };
@@ -36,23 +37,26 @@ export async function provenanceKnownAbort({adapter, api, record, recordFailure}
   await withRestoration(async () => {
     armed = await control('arm');
     check(armed?.armed === true && armed.configured === true, 'provenance_progress_not_armed');
-    const held = await poll(() => control('sample'), value => /^[a-f0-9]{64}$/.test(value?.transaction_sha256 ?? ''),
+    const held = await poll(() => control('sample'), value => Array.isArray(value?.claims) && value.claims.length > 0,
       {timeout: 20000, interval: 150, code: 'provenance_progress_claim_not_held'});
-    digest = held.transaction_sha256;
-    check(/^[a-f0-9]{64}$/.test(held.commit_transaction_sha256 ?? ''), 'provenance_progress_claim_not_bound');
+    const {claims} = held;
+    check(claims.length <= 2 && new Set(claims.map(row => row.transaction_sha256)).size === claims.length
+      && claims.every(row => /^[a-f0-9]{64}$/.test(row.transaction_sha256 ?? '')
+        && /^[a-f0-9]{64}$/.test(row.operation_sha256 ?? '')), 'provenance_progress_claim_not_bound');
     const {body: updated} = await api.router.dispatch(agentId, am => {
       check(am === ingress, 'provenance_progress_owner_changed');
       return patch(am, baseline.revision, prompt);
     });
     check(updated?.system_prompt === prompt && updated.revision === baseline.revision + 1
       && updated.prompt_pending === false, 'provenance_progress_peer_write_unbound');
-    check((await control('sample'))?.transaction_sha256 === digest,
+    check(equal((await control('sample'))?.claims, claims),
       'provenance_progress_peer_write_outside_transaction');
-    const transaction = held.commit_transaction_sha256;
-    check((await control('release', {transaction}))?.released === true,
+    check((await control('release', {claims}))?.released === true,
       'provenance_progress_claim_not_released');
-    await poll(() => control('verify', {transaction}), value => value?.aborted === true,
+    const verified = await poll(() => control('verify', {claims}), value => value?.aborted === true,
       {timeout: 12000, interval: 150, code: 'provenance_progress_abort_transaction_unproven'});
+    digest = claims.find(row => row.transaction_sha256 === verified.transaction_sha256)?.operation_sha256;
+    check(digest, 'provenance_progress_abort_transaction_unbound');
     const completed = await poll(() => control('observe'), value => value?.recorded === true
       && value.sweep_finished === true, {timeout: 25000, interval: 250, code: 'provenance_progress_not_recorded_once'});
     check(Number.isSafeInteger(completed.agent_revision) && completed.agent_revision > armed.agent_revision,
