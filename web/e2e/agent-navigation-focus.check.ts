@@ -2,11 +2,64 @@ import { expect, test, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalDocuments, documentId } from './documents.fixture';
 import { ADMIN_CAPABILITIES } from './operations-a11y-copy.fixture';
+import { LocalUsageMetrics } from './usage-metrics.fixture';
 
 async function layout(page: Page, width: number, theme: 'light' | 'dark') {
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
   await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+}
+
+for (const width of [390, 1440]) {
+  test(`LOCAL Usage Escape restores the Agent title after viewing Files at ${width}px`, async ({
+    page,
+    baseURL,
+  }) => {
+    const boundary = new LocalStartup();
+    const title = 'Example Agent';
+    boundary.agent = { ...boundary.agent, title };
+    boundary.workspace = {
+      ...boundary.workspace,
+      agents: boundary.workspace.agents.map((agent) =>
+        agent.id === boundary.agent.id ? { ...agent, title } : agent,
+      ),
+    };
+    const path = `/agents/${boundary.agent.id}`;
+    await boundary.route(page, baseURL!);
+    await new LocalUsageMetrics().route(page);
+    await layout(page, width, 'light');
+    await page.goto(path);
+    await expect(page).toHaveTitle(`${title} · CMA`);
+
+    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).press('Enter');
+    const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+    const files = computer.getByRole('tab', { name: 'Files', exact: true });
+    await files.press('Enter');
+    await expect(files).toHaveAttribute('aria-selected', 'true');
+    await expect(computer.getByRole('button', { name: 'Refresh files' })).toBeVisible();
+    if (width === 390) {
+      await computer.getByRole('button', { name: 'Close computer', exact: true }).press('Enter');
+      await expect(computer).toBeHidden();
+      await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
+    }
+
+    const account = page.getByRole('button', { name: /Account menu for/ });
+    await account.press('Enter');
+    await page.getByRole('menuitem', { name: 'Usage', exact: true }).press('Enter');
+    const usage = page.getByRole('dialog', { name: 'Your usage' });
+    await expect(usage).toBeVisible();
+    await expect(page).toHaveTitle('Your usage · CMA');
+    await page.keyboard.press('Escape');
+    await expect(usage).toBeHidden();
+    await expect(page).toHaveURL(new URL(path, baseURL).href);
+    await expect(account).toBeFocused();
+    await expect(page.getByRole('main')).toHaveCount(1);
+    await expect(page.getByRole('treeitem', { selected: true })).toHaveCount(1);
+    if (width !== 390) await expect(files).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveTitle(`${title} · CMA`);
+    expect(boundary.writes).toEqual([]);
+    expect(boundary.errors).toEqual([]);
+  });
 }
 
 for (const width of [390, 1600]) {
