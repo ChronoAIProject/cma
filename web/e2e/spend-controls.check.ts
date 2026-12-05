@@ -8,7 +8,9 @@ import type { PlatformSettings } from '@cma/client';
 async function fixture(
   page: Page,
   baseURL: string,
-  availability: { value?: boolean; request?: boolean; budget?: unknown } = { value: true },
+  availability: { value?: boolean; request?: boolean; budget?: unknown; zones?: string[] } = {
+    value: true,
+  },
 ) {
   let available = availability.value;
   let requestAvailable = availability.request;
@@ -94,6 +96,7 @@ async function fixture(
         settings,
         model_budget_writes_available: available,
         model_request_budget_writes_available: requestAvailable,
+        owner_day_timezones: availability.zones,
         setting_changes: {
           spend_controls: {
             actor_reference: 'fixture-admin',
@@ -225,6 +228,23 @@ test('LOCAL admin spend save, disable and exact-number validation', async ({ pag
   });
   expect(local.boundary.writes).toEqual([]);
   expect(local.boundary.errors).toEqual([]);
+});
+
+test('LOCAL owner policy preserves a server-advertised timezone', async ({ page, baseURL }) => {
+  const policy = { ...testBudget.default_policy!, day_timezone: 'posixrules' };
+  const local = await fixture(page, baseURL!, {
+    value: true,
+    budget: { ...testBudget, default_policy: policy },
+    zones: ['UTC', 'Etc/Unknown', 'posixrules'],
+  });
+  await openSettingsEditors(page);
+  await page.getByLabel('Per-turn cap (accounting units)', { exact: true }).fill('80');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Settings saved at revision 5.')).toBeVisible();
+  expect(local.writes[0]?.settings.model_budget).toMatchObject({
+    default_policy: { ...policy, turn_limit: 80 },
+  });
+  expect(local.writes[0]).not.toHaveProperty('owner_day_timezones');
 });
 
 test('LOCAL conflicts require review and server validation errors retain the draft', async ({

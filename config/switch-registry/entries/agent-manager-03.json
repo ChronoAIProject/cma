@@ -297,6 +297,27 @@
       "status": "active"
     },
     {
+      "id": "agent_manager:CHRONO_OWNER_DAY_TIMEZONE_CATALOG_ENABLED",
+      "key": "CHRONO_OWNER_DAY_TIMEZONE_CATALOG_ENABLED",
+      "service": "agent_manager",
+      "kind": "bool",
+      "default": {"literal": false},
+      "definition": {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"},
+      "read_sites": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"}, {"path": "api/crates/cma/src/config/shell_settings.rs", "symbol": "from_lookup"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [5888],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "rust", "default_sources": ["am-flag"], "boundary": "read"},
+      "status": "active"
+    },
+    {
       "id": "agent_manager:CHRONO_MODEL_REQUEST_BUDGET_WRITES_ENABLED",
       "key": "CHRONO_MODEL_REQUEST_BUDGET_WRITES_ENABLED",
       "service": "agent_manager",

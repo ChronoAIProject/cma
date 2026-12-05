@@ -37,6 +37,7 @@ mod request_rollout_tests;
 mod rollout_tests;
 #[cfg(test)]
 mod tests;
+pub(crate) mod timezone;
 
 /// Exact accounting units. Their valuation is configured privately by an operator.
 /// There is deliberately no built-in price, allowance or currency conversion.
@@ -70,8 +71,7 @@ impl BudgetPolicy {
             || !(1..=300).contains(&self.usage_timeout_seconds)
             || self.max_calls_per_turn == 0
             || self.max_calls_per_turn > u64::from(u32::MAX)
-            || self.day_timezone.len() > 128
-            || jiff::tz::TimeZone::get(&self.day_timezone).is_err()
+            || timezone::resolve(&self.day_timezone).is_none()
         {
             return Err(BudgetError::InvalidPolicy);
         }
@@ -113,8 +113,7 @@ impl BudgetPolicy {
     }
 
     fn zoned(&self, now: u64) -> Result<jiff::Zoned, BudgetError> {
-        let zone =
-            jiff::tz::TimeZone::get(&self.day_timezone).map_err(|_| BudgetError::Unavailable)?;
+        let zone = timezone::resolve(&self.day_timezone).ok_or(BudgetError::Unavailable)?;
         Ok(
             jiff::Timestamp::from_second(i64::try_from(now).map_err(|_| BudgetError::Unavailable)?)
                 .map_err(|_| BudgetError::Unavailable)?

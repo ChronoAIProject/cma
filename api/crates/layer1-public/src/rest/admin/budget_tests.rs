@@ -190,11 +190,21 @@ fn budget_fixture_with_gates(
     request_writes_enabled: bool,
     store: Arc<MemorySettings>,
 ) -> BudgetFixture {
+    budget_fixture_with_catalogue(writes_enabled, request_writes_enabled, false, store)
+}
+
+fn budget_fixture_with_catalogue(
+    writes_enabled: bool,
+    request_writes_enabled: bool,
+    catalogue_enabled: bool,
+    store: Arc<MemorySettings>,
+) -> BudgetFixture {
     let activity = Arc::new(MemoryActivity::default());
     let activity_service = ActivityService::new(activity.clone());
     let settings = Arc::new(
         PlatformSettingsService::new(store, activity_service.clone())
             .with_model_budget_writes_enabled(writes_enabled)
+            .with_owner_day_timezone_catalog_enabled(catalogue_enabled)
             .with_model_request_budget_writes_enabled(request_writes_enabled),
     );
     let sandboxes = Arc::new(InMemorySandboxStore::default());

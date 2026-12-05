@@ -63,6 +63,7 @@ pub(crate) async fn compose(
     let settings = Arc::new(
         PlatformSettingsService::new(stores.settings.clone(), activity.clone())
             .with_model_budget_writes_enabled(config.model_budget_writes)
+            .with_owner_day_timezone_catalog_enabled(config.owner_day_timezone_catalog_enabled)
             .with_model_request_budget_writes_enabled(config.model_request_budget_writes)
             .with_platform_spend_writes_enabled(config.platform_spend_writes),
     );

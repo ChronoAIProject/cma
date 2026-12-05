@@ -23,6 +23,8 @@ pub(crate) struct SettingsView {
     model_request_budget_writes_available: bool,
     platform_spend_writes_available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    owner_day_timezones: Option<&'static [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     setting_changes: Option<BTreeMap<String, SettingChangeView>>,
 }
 
@@ -39,6 +41,7 @@ impl SettingsView {
             model_budget_writes_available: service.model_budget_writes_enabled(),
             model_request_budget_writes_available: service.model_request_budget_writes_enabled(),
             platform_spend_writes_available: service.platform_spend_writes_enabled(),
+            owner_day_timezones: service.owner_day_timezones(),
             setting_changes: allowed.then(|| {
                 value
                     .changes

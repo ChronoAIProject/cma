@@ -5,6 +5,7 @@ export type SpendAvailability = Pick<
   | 'model_budget_writes_available'
   | 'model_request_budget_writes_available'
   | 'platform_spend_writes_available'
+  | 'owner_day_timezones'
 >;
 
 export function spendAvailability(availability: SpendAvailability, budget: unknown) {

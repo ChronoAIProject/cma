@@ -1,4 +1,6 @@
-// Names from jiff-tzdb 0.1.9 (IANA 2026e), pinned in api/Cargo.lock.
+import { ownerDayTimezoneKey } from '../api-client/admin/settings';
+
+// Older servers omit the live catalogue. This fallback is pinned to jiff-tzdb 0.1.9.
 // Refresh with that dependency; Etc/Unknown is a Jiff special case.
 const timezones = new Set(
   `Africa/Abidjan Africa/Accra Africa/Addis_Ababa Africa/Algiers Africa/Asmara Africa/Asmera
@@ -115,9 +117,9 @@ W-SU WET Zulu Etc/Unknown`
     .map((name) => name.toLowerCase()),
 );
 
-export function validDayTimezone(value: string): boolean {
-  return (
-    new TextEncoder().encode(value).length <= 128 &&
-    timezones.has(value.replace(/[A-Z]/g, (letter) => letter.toLowerCase()))
-  );
+export function validDayTimezone(
+  value: string,
+  catalogue: ReadonlySet<string> = timezones,
+): boolean {
+  return new TextEncoder().encode(value).length <= 128 && catalogue.has(ownerDayTimezoneKey(value));
 }

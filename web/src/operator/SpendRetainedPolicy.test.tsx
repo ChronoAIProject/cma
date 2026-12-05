@@ -28,6 +28,7 @@ function transport(budget: unknown, foundation?: boolean, request?: boolean) {
   };
   const writes: { expected_revision: number; settings: StoredPlatformSettings['settings'] }[] = [];
   let refuse = false;
+  let ownerDayTimezones: unknown;
   const sdk = createClient({
     baseUrl: 'https://fixture.example.test',
     fetch: async (_input, init) => {
@@ -51,12 +52,15 @@ function transport(budget: unknown, foundation?: boolean, request?: boolean) {
           },
         };
       }
-      return Response.json(current);
+      return Response.json({ ...current, owner_day_timezones: ownerDayTimezones });
     },
   });
   return {
     client: createOperatorClient(sdk),
     writes,
+    timezones: (value: unknown) => {
+      ownerDayTimezones = value;
+    },
     gates: (foundation?: boolean, request?: boolean) => {
       current = {
         ...current,
@@ -69,6 +73,23 @@ function transport(budget: unknown, foundation?: boolean, request?: boolean) {
     },
   };
 }
+
+it('blocks budget edits when a refresh returns malformed timezone metadata', async () => {
+  const local = transport(testBudget, true, false);
+  local.timezones(['UTC', 'Etc/Unknown', 'Asia/Singapore']);
+  render(<PlatformSettings client={local.client} />);
+  await openSettingsEditors();
+  expect(amount()).toBeEnabled();
+  local.timezones(['UTC', 1]);
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh settings availability' }));
+  await waitFor(() => expect(amount()).toBeDisabled());
+  expect(save()).toBeDisabled();
+  expect(local.writes).toEqual([]);
+
+  local.timezones(['UTC', 'Etc/Unknown', 'Asia/Singapore']);
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh settings availability' }));
+  await waitFor(() => expect(amount()).toBeEnabled());
+});
 
 for (const enabled of [false, true]) {
   it.each([
