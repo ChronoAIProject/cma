@@ -1,0 +1,109 @@
+//! On-demand cold pools for custom image or resource shapes (`PoolOp 3`).
+//!
+//! A creation that names a shape no warm pool serves records a zero-replica
+//! cold target, wakes the target's shard owner and waits, within its own
+//! deadline, for the provider to observe the pool and the owner to activate
+//! it. The pool drains itself after its idle TTL.
+use std::sync::Arc;
+use std::time::Duration;
+
+use layer2_core::warm_pool::{WarmPoolLane, WarmPoolStatus, DEFAULT_COLD_IDLE_TTL_MS};
+use layer3_adapter::agent_sandbox::NativePoolSpec;
+use tokio::time::Instant;
+
+use super::ports::{
+    ColdTargetRequest, PoolControl, PoolPlanner, PoolStore, PoolTargetRecord, PoolWake,
+    WarmPoolV2Error,
+};
+use super::wait_for;
+
+/// Re-read the durable status at this interval once the provider observes the pool.
+const ACTIVATION_RECHECK: Duration = Duration::from_millis(250);
+
+pub(crate) struct ColdPools {
+    store: Arc<dyn PoolStore>,
+    control: Arc<dyn PoolControl>,
+    planner: Arc<dyn PoolPlanner>,
+    wake: Arc<dyn PoolWake>,
+}
+
+impl ColdPools {
+    pub(crate) fn new(
+        store: Arc<dyn PoolStore>,
+        control: Arc<dyn PoolControl>,
+        planner: Arc<dyn PoolPlanner>,
+        wake: Arc<dyn PoolWake>,
+    ) -> Self {
+        Self {
+            store,
+            control,
+            planner,
+            wake,
+        }
+    }
+
+    /// Record the shape's cold target and wake its owner unless it already serves.
+    pub(crate) async fn ensure(
+        &self,
+        spec: &NativePoolSpec,
+        lane: WarmPoolLane,
+        member: &str,
+        now_ms: i64,
+    ) -> Result<PoolTargetRecord, WarmPoolV2Error> {
+        let planned = self.planner.plan(spec)?;
+        let record = self
+            .store
+            .ensure_cold_target(&ColdTargetRequest {
+                pool_id: &planned.configuration.config_sha256,
+                lane,
+                configuration: &planned.configuration,
+                isolation_profile_sha256: &planned.isolation_profile_sha256,
+                idle_ttl_ms: DEFAULT_COLD_IDLE_TTL_MS,
+                owner_member: member,
+                now_ms,
+            })
+            .await?;
+        if record.target.status != WarmPoolStatus::Active {
+            self.wake.pool_committed(&record.target.pool_id);
+        }
+        Ok(record)
+    }
+
+    /// Wait until the pool is active and observed, or `deadline` passes.
+    pub(crate) async fn await_active(
+        &self,
+        pool_id: &str,
+        deadline: Instant,
+    ) -> Result<bool, WarmPoolV2Error> {
+        let changed = self.control.changed();
+        loop {
+            let observed = self
+                .control
+                .observe(pool_id)
+                .is_some_and(|observed| observed.observed && !observed.deleting);
+            if observed {
+                let active = self
+                    .store
+                    .pool_target(pool_id)
+                    .await?
+                    .is_some_and(|record| record.target.status == WarmPoolStatus::Active);
+                if active {
+                    return Ok(true);
+                }
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            // Activation is a durable edge with no provider event; recheck it briefly.
+            let wake_at = if observed {
+                deadline.min(Instant::now() + ACTIVATION_RECHECK)
+            } else {
+                deadline
+            };
+            tokio::select! {
+                () = wait_for(changed.as_deref()) => {}
+                () = tokio::time::sleep_until(wake_at) => {}
+            }
+        }
+    }
+}

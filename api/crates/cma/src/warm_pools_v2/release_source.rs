@@ -1,0 +1,133 @@
+//! One desired release per lane, read strictly outside storage transactions.
+//!
+//! The process's released-runtime authority (pointer following or fixed pins)
+//! names each lane's image; the deployment's lane defaults supply resources,
+//! home policy and the fixed warm target. Both lanes resolve through the same
+//! code path.
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use layer2_core::warm_pool::{LaneRelease, WarmPoolLane, MAX_TARGET_REPLICAS};
+use layer3_adapter::agent_sandbox::{NativePoolConfiguration, NativePoolSpec};
+use layer3_adapter::{HomeVolumePolicy, ReleasedRuntimeSource, SandboxCapacity};
+use tokio::sync::Notify;
+
+use super::ports::{PoolPlanner, WarmPoolV2Error};
+
+/// The release a lane should serve, planned into its exact pool identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DesiredLaneRelease {
+    pub(crate) lane: WarmPoolLane,
+    pub(crate) image: String,
+    /// The lane's fixed warm target before any operator override.
+    pub(crate) target_replicas: u32,
+    pub(crate) configuration: NativePoolConfiguration,
+    /// `configuration.config_sha256`, the pool's durable identity.
+    pub(crate) pool_id: String,
+    pub(crate) isolation_profile_sha256: String,
+}
+
+impl DesiredLaneRelease {
+    /// An operator target recorded on the lane outranks the fixed default.
+    pub(crate) fn effective_replicas(&self, lane: &LaneRelease) -> u32 {
+        lane.active_operator_replicas
+            .unwrap_or(self.target_replicas)
+            .min(MAX_TARGET_REPLICAS)
+    }
+}
+
+#[async_trait]
+pub(crate) trait ReleaseDesiredSource: Send + Sync {
+    /// The lane's desired release, or `None` when this deployment serves no such lane.
+    /// Never called while a storage session is open.
+    async fn desired_for_lane(
+        &self,
+        lane: WarmPoolLane,
+    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error>;
+
+    /// Notified when the released runtime may have changed.
+    fn changed(&self) -> Arc<Notify>;
+}
+
+/// Resources, home policy and fixed warm target the deployment sets for a lane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LaneDefaults {
+    pub(crate) capacity: SandboxCapacity,
+    pub(crate) home: HomeVolumePolicy,
+    pub(crate) replicas: u32,
+}
+
+/// Desired releases from the shared released-runtime authority.
+pub(crate) struct ReleasedRuntimeDesiredSource {
+    released: Arc<dyn ReleasedRuntimeSource>,
+    planner: Arc<dyn PoolPlanner>,
+    agent: LaneDefaults,
+    machine: Option<LaneDefaults>,
+    changed: Arc<Notify>,
+}
+
+impl ReleasedRuntimeDesiredSource {
+    pub(crate) fn new(
+        released: Arc<dyn ReleasedRuntimeSource>,
+        planner: Arc<dyn PoolPlanner>,
+        agent: LaneDefaults,
+        machine: Option<LaneDefaults>,
+    ) -> Self {
+        Self {
+            released,
+            planner,
+            agent,
+            machine,
+            changed: Arc::new(Notify::new()),
+        }
+    }
+
+    fn defaults(&self, lane: WarmPoolLane) -> Option<&LaneDefaults> {
+        match lane {
+            WarmPoolLane::Agent => Some(&self.agent),
+            WarmPoolLane::Machine => self.machine.as_ref(),
+        }
+    }
+}
+
+#[async_trait]
+impl ReleaseDesiredSource for ReleasedRuntimeDesiredSource {
+    async fn desired_for_lane(
+        &self,
+        lane: WarmPoolLane,
+    ) -> Result<Option<DesiredLaneRelease>, WarmPoolV2Error> {
+        let snapshot = self.released.snapshot();
+        let image = match lane {
+            WarmPoolLane::Agent => Some(snapshot.agent),
+            WarmPoolLane::Machine => snapshot.machine,
+        };
+        let (Some(image), Some(defaults)) = (image, self.defaults(lane)) else {
+            return Ok(None);
+        };
+        if image.is_empty() {
+            return Err(WarmPoolV2Error::Source(format!(
+                "the {lane} lane has an empty released image"
+            )));
+        }
+        let spec = NativePoolSpec {
+            cold_canary: false,
+            image: layer3_adapter::released_image(image.clone()),
+            cpu_millis: defaults.capacity.cpu_millis,
+            memory_mib: defaults.capacity.memory_mib,
+            home: defaults.home.clone(),
+        };
+        let planned = self.planner.plan(&spec)?;
+        Ok(Some(DesiredLaneRelease {
+            lane,
+            image,
+            target_replicas: defaults.replicas.min(MAX_TARGET_REPLICAS),
+            pool_id: planned.configuration.config_sha256.clone(),
+            configuration: planned.configuration,
+            isolation_profile_sha256: planned.isolation_profile_sha256,
+        }))
+    }
+
+    fn changed(&self) -> Arc<Notify> {
+        self.changed.clone()
+    }
+}

@@ -2,7 +2,6 @@
 // Tests drive raw driver sessions to construct the faults the guarded
 // terminal commands defend against (#3288).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
-
 // Avoid libc allocator retention and contention across async worker threads.
 #[global_allocator]
 static GLOBAL_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -69,6 +68,7 @@ mod telemetry;
 mod trigger;
 mod usage_billing;
 mod warm_pools;
+mod warm_pools_v2;
 mod worker_supervision;
 
 use std::sync::Arc;
