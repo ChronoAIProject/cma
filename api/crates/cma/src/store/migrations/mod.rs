@@ -25,6 +25,7 @@ pub(in crate::store) mod measured_batches;
 pub(in crate::store) mod measured_custody;
 pub(in crate::store) mod measured_index;
 pub(in crate::store) mod opening_index;
+mod outbox_owner_index;
 mod sandbox_usage_capture;
 pub(crate) mod startup_schema;
 mod steps;
@@ -143,6 +144,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             startup_schema::ID
                 | atomic_lifecycle::MIGRATION_ID
                 | atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID
+                | outbox_owner_index::ID
                 | warm_pool_v2::ID
         )
     ) {
@@ -160,6 +162,8 @@ async fn execute(arguments: &[String]) -> Result<Value> {
         return async {
             if migration == Some(startup_schema::ID) {
                 startup_schema::execute(arguments).await
+            } else if migration == Some(outbox_owner_index::ID) {
+                outbox_owner_index::execute(arguments).await
             } else if migration == Some(warm_pool_v2::ID) {
                 warm_pool_v2::execute(arguments).await
             } else {
