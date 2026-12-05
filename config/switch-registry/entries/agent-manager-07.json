@@ -89,7 +89,7 @@
       "key": "CHRONO_TASK_AUDIT_SELECTION",
       "service": "agent_manager",
       "kind": "policy",
-      "default": {"dependent_rule": "application_parser"},
+      "default": {"literal": null},
       "definition": {"path": "api/crates/cma/src/config/task_audit.rs", "symbol": "from_lookup"},
       "read_sites": [{"path": "api/crates/cma/src/config/task_audit.rs", "symbol": "from_lookup"}],
       "owner_role": "application",
@@ -102,7 +102,7 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "protected",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
+      "read_contract": {"origin": "rust", "default_sources": ["parser-null"], "boundary": "read"},
       "status": "active",
       "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "task_audit_selection_is_wired_into_process_configuration"}
     },
