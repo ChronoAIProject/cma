@@ -213,13 +213,12 @@ pub(super) fn launch_repair_target(
         .as_ref()
         .ok_or(SandboxStoreError::Conflict)?;
     let attachment = home.attachment().ok_or(SandboxStoreError::Conflict)?;
-    let claim = match (
-        home.native_pool.as_deref(),
-        attachment.receipt.native_authority.as_deref(),
-    ) {
-        (None, None) => None,
-        (Some(pool), Some(authority)) if !pool.cleaned && pool.cleanup.is_none() => {
-            let claim = pool.claim.as_ref().ok_or(SandboxStoreError::Conflict)?;
+    let claim = match attachment.receipt.native_authority.as_deref() {
+        None if home.native_pool.is_none() => None,
+        Some(authority) => {
+            let claim = home
+                .retained_native_claim()
+                .ok_or(SandboxStoreError::Conflict)?;
             let generation = sandbox
                 .runtime
                 .as_ref()

@@ -235,6 +235,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
     })?;
+    super::warm_pools_v2::detached_home::validate_row(document, &sandbox)?;
     let revision =
         signed(sandbox.revision, "sandbox revision").map_err(SandboxStoreError::Corrupt)?;
     let status = record_bson(&sandbox.status).map_err(SandboxStoreError::Corrupt)?;

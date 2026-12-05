@@ -424,9 +424,11 @@ impl SandboxReconciler {
             ReconciliationHomeReservation::Held => return Ok(true),
             ReconciliationHomeReservation::Present(home)
                 if !home.released
-                    && home.native_pool.as_ref().is_some_and(|native| {
+                    && (home.native_pool.as_ref().is_some_and(|native| {
                         !native.cleaned && native.request == claim.request
-                    }) =>
+                    }) || home
+                        .retained_native_claim()
+                        .is_some_and(|retained| retained == claim)) =>
             {
                 return Ok(true)
             }

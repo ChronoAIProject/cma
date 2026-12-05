@@ -61,8 +61,7 @@ pub(super) async fn commit(
         .lifecycle
         .home
         .as_deref()
-        .and_then(|home| home.native_pool.as_deref())
-        .and_then(|native| native.claim.as_ref())
+        .and_then(|home| home.retained_native_claim())
         .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     let generation = mutation
         .sandbox

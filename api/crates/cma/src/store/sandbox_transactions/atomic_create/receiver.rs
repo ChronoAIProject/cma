@@ -2,12 +2,10 @@ use super::{
     cold_allocation_dispatch_forms, cold_home_dispatch, sandbox_phase_filter, MongoSandboxStore,
     OperationContext, Sandbox, SandboxStoreError, ALLOCATION_DISPATCH, HOME_DISPATCH,
 };
-use crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority;
+use crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use mongodb::bson::{self, Bson, Document};
+use mongodb::bson::{Bson, Document};
 use mongodb::options::ReadConcern;
-
-const DETACHED_AUTHORITY: &str = "warm_pool_v2_detached_authority";
 
 impl MongoSandboxStore {
     pub(crate) async fn read_executing_cold_create_receiver(
@@ -112,38 +110,9 @@ fn qualify_cold_receiver(
         };
     }
     if detached {
-        let authority: DetachedHomeAuthority = bson::deserialize_from_document(
-            row.get_document(DETACHED_AUTHORITY)
-                .map_err(|_| invalid_detached_authority())?
-                .clone(),
-        )
-        .map_err(|_| invalid_detached_authority())?;
-        let claim = &origin.claim;
-        if home.native_pool.is_some()
-            || authority.home_attachment.request != home.request
-            || &authority.home_attachment.receipt != receipt
-            || &authority.home_receipt != receipt
-            || claim.request.runtime_generation != ctx.runtime_generation
-            || claim.request.validate().is_err()
-            || claim.name.is_empty()
-            || claim.uid.is_empty()
-            || claim.resource_version.is_empty()
-            || origin.sandbox_uid.is_empty()
-            || authority.claim_name != claim.name
-            || authority.claim_uid != claim.uid
-            || claim.sandbox_name.as_deref() != Some(authority.sandbox_name.as_str())
-            || authority.sandbox_uid != origin.sandbox_uid
-            || authority.pvc_name != receipt.storage_reference
-            || authority.pvc_uid != origin.pvc_uid
-            || authority.pool_id != claim.request.pool.config_sha256
-            || authority.image != claim.request.pool.spec.image.uri
-            || authority.image != binding.runtime_version
-            || binding.runtime_id
-                != format!(
-                    "agent-sandbox:{}:{}",
-                    authority.sandbox_name, origin.sandbox_uid
-                )
-        {
+        // read_sandbox joined the persisted detached authority to the Home and
+        // runtime. Cold Create must still use the original allocation generation.
+        if origin.claim.request.runtime_generation != ctx.runtime_generation {
             return Err(invalid_detached_authority());
         }
         return Ok(Some(parent));
@@ -178,9 +147,10 @@ mod tests {
     use crate::store::sandbox_mongo_integration_tests::{
         native_home_fixture::native_home, sandbox,
     };
+    use crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority;
     use cma_am_mongo_primitives::guarded::TransitionOutcome;
     use layer2_core::sandbox::{RuntimeBinding, SandboxStatus};
-    use mongodb::bson::{doc, DateTime};
+    use mongodb::bson::{self, doc, DateTime};
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

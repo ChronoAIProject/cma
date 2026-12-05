@@ -258,9 +258,7 @@ fn admission_fields(
         .home
         .as_ref()
         .filter(|home| !home.released && home.receipt.is_some())
-        .and_then(|home| home.native_pool.as_ref())
-        .filter(|native| !native.cleaned && native.cleanup.is_none())
-        .and_then(|native| native.claim.as_ref())
+        .and_then(|home| home.retained_native_claim())
         .ok_or_else(conflict)?;
     let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
     fields.extend(doc! {

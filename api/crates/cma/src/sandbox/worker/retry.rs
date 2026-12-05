@@ -173,7 +173,6 @@ impl SandboxWorker {
 
 fn initial_native_home(sandbox: &Sandbox) -> Option<&layer2_core::sandbox::SandboxHome> {
     let home = sandbox.lifecycle.home.as_deref()?;
-    let native = home.native_pool.as_deref()?;
     (is_provisioning_execution(sandbox)
         && sandbox.runtime.is_none()
         && sandbox.lifecycle.suspended_runtime.is_none()
@@ -187,10 +186,7 @@ fn initial_native_home(sandbox: &Sandbox) -> Option<&layer2_core::sandbox::Sandb
         && !sandbox.credential.delivered
         && sandbox.credential.pending.is_none()
         && sandbox.credential.current.is_none()
-        && native.claim.is_some()
-        && !native.cleaned
-        && native.cleanup.is_none()
-        && !home.released
+        && home.retained_native_claim().is_some()
         && home.request.policy.is_native_vct()
         && home.validate(&sandbox.id).is_ok())
     .then_some(home)

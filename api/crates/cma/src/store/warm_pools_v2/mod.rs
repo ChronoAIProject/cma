@@ -8,6 +8,7 @@ pub(crate) mod adapter_contract;
 mod admin_ledger;
 mod admin_txns;
 mod claim_txns;
+pub(crate) mod detached_home;
 pub(crate) mod documents;
 pub(crate) mod layer3_bridge;
 mod lease_ops;

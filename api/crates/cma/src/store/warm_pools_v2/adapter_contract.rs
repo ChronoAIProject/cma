@@ -32,6 +32,7 @@ pub(crate) struct V2ClaimRequest {
 
 /// Detached native runtime and storage authority returned by `claim_and_adopt_once`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct DetachedHomeAuthority {
     pub claim_name: String,
     pub claim_uid: String,

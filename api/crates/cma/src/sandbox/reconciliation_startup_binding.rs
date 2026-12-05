@@ -289,8 +289,7 @@ impl SandboxReconciler {
                             .lifecycle
                             .home
                             .as_ref()
-                            .and_then(|home| home.native_pool.as_ref())
-                            .is_some_and(|pool| pool.claim.is_some()))
+                            .is_some_and(|home| home.retained_native_claim().is_some()))
                         || (self.startup_native_home_hold_enabled
                             && failure == Some(transient::StartupFailure::NativeHomeIdentity)) =>
                 {

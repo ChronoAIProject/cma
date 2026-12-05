@@ -85,14 +85,12 @@ fn prepared_rollback(ctx: &OperationContext, parent: &Sandbox) -> Option<CreateA
         return None;
     };
     let binding = parent.runtime.as_ref()?;
-    let native = parent.lifecycle.home.as_deref()?.native_pool.as_deref()?;
-    let claim = native.claim.as_ref()?;
+    let claim = parent.lifecycle.home.as_deref()?.retained_native_claim()?;
     if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
         || ctx.sandbox_id != parent.id
         || *allocation_id != DeterministicKeyTree::runtime_allocation_name(parent.id.as_str())
         || claim.uid != version.uid
         || claim.resource_version != version.resource_version
-        || claim.request != native.request
         || claim.request.runtime_generation != ctx.runtime_generation
         || binding.provision_generation != Some(ctx.runtime_generation)
         || binding.boot_id.is_none()
@@ -113,7 +111,7 @@ fn prepared_rollback(ctx: &OperationContext, parent: &Sandbox) -> Option<CreateA
         action_key: ctx.quiescence_key().to_string(),
         original_runtime: Some(RuntimeHandle(binding.runtime_id.clone())),
         native_claim: Some(Box::new(CreateAllocationClaim {
-            request: native.request.clone(),
+            request: claim.request.clone(),
             recorded: Some(claim.clone()),
         })),
     })
@@ -123,7 +121,7 @@ fn prepared_rollback(ctx: &OperationContext, parent: &Sandbox) -> Option<CreateA
 /// must name exactly the assigned Claim and the bound member.
 fn admitted_member(parent: &Sandbox) -> Option<NativePoolMember> {
     let home = parent.lifecycle.home.as_deref()?;
-    let claim = home.native_pool.as_deref()?.claim.as_ref()?;
+    let claim = home.retained_native_claim()?;
     let origin = home.receipt.as_ref()?.native_authority.as_deref()?;
     let name = claim.sandbox_name.clone()?;
     if origin.claim.uid != claim.uid

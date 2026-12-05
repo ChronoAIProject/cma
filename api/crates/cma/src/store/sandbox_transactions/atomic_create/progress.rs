@@ -158,6 +158,7 @@ impl MongoSandboxStore {
                 {"$eq": ["$record.lifecycle.home.request", {"$literal": encoded}]},
                 {"$in": [{"$type": "$record.lifecycle.home.receipt"}, ["missing", "null"]]},
                 {"$in": [{"$type": "$record.lifecycle.home.native_pool"}, ["missing", "null"]]},
+                {"$eq": [{"$type": "$warm_pool_v2_detached_authority"}, "missing"]},
                 {"$eq": [{"$ifNull": ["$record.lifecycle.home.released", false]}, false]},
             ]}},
         )

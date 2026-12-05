@@ -383,9 +383,7 @@ pub(super) fn retained_operation_fields(
         .home
         .as_ref()
         .filter(|home| !home.released && home.receipt.is_some())
-        .and_then(|home| home.native_pool.as_ref())
-        .filter(|native| !native.cleaned && native.cleanup.is_none())
-        .and_then(|native| native.claim.as_ref())
+        .and_then(|home| home.retained_native_claim())
         .ok_or_else(conflict)?;
     let shard_id = i32::from(layer2_core::sandbox_shard_id(next.id.as_str()));
     if row
