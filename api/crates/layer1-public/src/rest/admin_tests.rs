@@ -394,6 +394,9 @@ async fn send(
 #[path = "admin/warm_pools_tests.rs"]
 mod warm_pool_tests;
 
+#[path = "admin/warm_pools_outcome_tests.rs"]
+mod warm_pool_outcome_tests;
+
 #[path = "admin/runtime_update_tests.rs"]
 mod runtime_update_tests;
 

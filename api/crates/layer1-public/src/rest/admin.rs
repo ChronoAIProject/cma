@@ -209,6 +209,10 @@ pub(crate) enum CollectionProblem {
     Conflict,
     NotFound,
     Unavailable,
+    /// An Idempotency-Key replayed with a different request.
+    IdempotencyKeyReused,
+    /// A retired warm pool refuses further writes.
+    Gone,
 }
 
 impl From<CoreError> for CollectionProblem {
@@ -278,6 +282,18 @@ impl IntoResponse for CollectionProblem {
                 "operator-service-unavailable",
                 "An operator dependency could not complete this request.",
                 "operator_service_unavailable",
+            ),
+            Self::IdempotencyKeyReused => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "idempotency-key-reused",
+                "This Idempotency-Key was already used with a different request.",
+                "idempotency_key_reused",
+            ),
+            Self::Gone => (
+                StatusCode::GONE,
+                "warm-pool-gone",
+                "This warm pool was retired and accepts no further changes.",
+                "warm_pool_gone",
             ),
             Self::NotAnOperator => unreachable!("handled above"),
         };
