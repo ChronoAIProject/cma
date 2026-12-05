@@ -143,8 +143,8 @@ pub(super) fn telegram_topics(
         })
 }
 
-/// Typing is an explicit, short-lived native write, separately activated for rollout.
-pub(super) fn native_typing(
+/// Compose typing behind the operator's default-on native typing switch.
+pub(crate) fn native_typing(
     config: &Config,
     state: &ManagementState,
 ) -> Result<Option<Arc<crate::tools::NativeTyping>>, crate::ConfigError> {

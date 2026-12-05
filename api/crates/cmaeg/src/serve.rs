@@ -484,6 +484,8 @@ pub(crate) use record_client_impl::record_client;
 
 #[path = "serve_source_settings.rs"]
 mod source_settings;
+#[cfg(test)]
+pub(crate) use source_settings::native_typing;
 
 #[path = "serve_public_routes.rs"]
 mod public_routes;

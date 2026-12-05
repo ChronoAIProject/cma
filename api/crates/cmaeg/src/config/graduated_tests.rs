@@ -4,6 +4,8 @@ use std::{ffi::OsStr, process::Command};
 #[path = "retired_lark_tests.rs"]
 mod retired_lark_tests;
 
+#[path = "native_output_compatibility_tests.rs"]
+mod native_output_compatibility;
 #[path = "graduated_observed.rs"]
 mod observed_settings;
 use observed_settings::{check, RETIRED_DISCORD_SWITCHES};
@@ -471,6 +473,8 @@ fn environment_probe() {
         "retired-routing" => observed_settings::check_retired_routing_inputs(),
         "retired-whatsapp" => observed_settings::check_retired_whatsapp_inputs(),
         "off" => check(&names().collect::<Vec<_>>()),
+        "native-typing-on" => native_output_compatibility::check_typing(true),
+        "native-typing-off" => native_output_compatibility::check_typing(false),
         // The child is single-threaded, so it may change its own environment.
         "each" => {
             check(&[]);
