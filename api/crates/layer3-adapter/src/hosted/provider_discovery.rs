@@ -10,13 +10,22 @@ pub(super) struct AttachmentMutation {
 
 impl ProviderHostedControlTransport {
     pub(super) async fn endpoint(&self, handle: &RuntimeHandle) -> crate::Result<RuntimeEndpoint> {
+        self.endpoint_for(handle, native_pool::NativeHttpLane::Control)
+            .await
+    }
+
+    pub(super) async fn endpoint_for(
+        &self,
+        handle: &RuntimeHandle,
+        lane: native_pool::NativeHttpLane,
+    ) -> crate::Result<RuntimeEndpoint> {
         match &self.client {
             RuntimeDiscovery::Provider(client) => {
                 let advertised = client.endpoint(handle.as_str(), SUPERVISOR_PORT).await?;
                 RuntimeEndpoint::parse(client.base_url(), &advertised.endpoint)
             }
             RuntimeDiscovery::AgentSandbox(client) => {
-                let (identity, cached) = self.native_endpoint_state(handle).await;
+                let (identity, cached) = self.native_endpoint_state_for(handle, lane).await;
                 let hint = match self.native_transport {
                     NativeRuntimeTransport::Direct => None,
                     // Initial status is pinned to the acknowledged incarnation.

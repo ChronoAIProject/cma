@@ -67,6 +67,7 @@ pub(super) async fn serve_runtime(
             state.hold_ownership_response.load(Ordering::SeqCst)
         } else {
             state.hold_response.load(Ordering::SeqCst)
+                || (is_open_complete(&request) && state.hold_open_response.load(Ordering::SeqCst))
         } {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }

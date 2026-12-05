@@ -8,7 +8,7 @@ impl ProviderHostedControlTransport {
         &self,
         handle: &RuntimeHandle,
     ) -> tokio::io::DuplexStream {
-        self.seed_native_connection(handle, native_pool::NativeHttpLane::Control)
+        self.seed_native_connection(handle, native_pool::NativeHttpLane::Status)
             .await
             .0
     }

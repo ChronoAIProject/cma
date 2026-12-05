@@ -315,16 +315,16 @@ impl ProviderHostedControlTransport {
                     _driver: AbortOnDrop(driver),
                 });
             }
-            lease.current().await?;
-            if lane == native_pool::NativeHttpLane::CloseAgent {
-                // A close can wait for an earlier close on this connection. Its
-                // negotiated owner must still be current at the send boundary.
-                crate::owner_protocol::current_authority()
-                    .ok_or_else(native_pool::retired)?
-                    .check()
-                    .await?;
-                lease.current().await?;
+            // A queued request must revalidate its scoped owner before sending.
+            use native_pool::NativeHttpLane::{CloseAgent, Status};
+            if matches!(lane, CloseAgent | Status) {
+                match crate::owner_protocol::current_authority() {
+                    Some(authority) => authority.check().await?,
+                    None if lane == CloseAgent => return Err(native_pool::retired()),
+                    None => {}
+                }
             }
+            lease.current().await?;
             Ok(lease)
         };
         let lease = tokio::select! { biased;

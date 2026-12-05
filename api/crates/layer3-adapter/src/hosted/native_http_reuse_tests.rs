@@ -1,6 +1,9 @@
 use super::*;
 use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
 
+#[path = "native_status_overlap_tests.rs"]
+mod status_overlap_tests;
+
 #[tokio::test]
 async fn native_http_bounds_idle_sessions_without_exhausting_request_stream_permits() {
     let fixture = fixture().await;
@@ -137,7 +140,7 @@ fn start_resources(fixture: &Fixture) -> tokio::task::JoinHandle<crate::Result<R
 }
 
 #[tokio::test]
-async fn native_http_reuses_one_exec_for_status_mutation_and_history_with_fresh_pod_reads() {
+async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_reads() {
     let fixture = fixture().await;
     let status = RequestFrame::RuntimeStatus(crate::RuntimeStatusRequest {
         sandbox_id: "sandbox-one".into(),
@@ -150,7 +153,7 @@ async fn native_http_reuses_one_exec_for_status_mutation_and_history_with_fresh_
         open_complete(&fixture).await.unwrap(),
         HostedMutationReceipt::OpenComplete(_)
     ));
-    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 4);
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 6);
     assert_eq!(
         fixture
             .transport
@@ -159,8 +162,8 @@ async fn native_http_reuses_one_exec_for_status_mutation_and_history_with_fresh_
             .unwrap(),
         b"{\"history\":[]}"
     );
-    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 5);
-    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 7);
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
     let endpoint = fixture.endpoint().await;
     let mut socket = fixture
         .transport
@@ -172,7 +175,7 @@ async fn native_http_reuses_one_exec_for_status_mutation_and_history_with_fresh_
         socket.next().await.unwrap().unwrap(),
         Message::Binary(vec![1, 2, 3])
     );
-    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 3);
     drop(socket);
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
@@ -440,7 +443,11 @@ async fn status_capability_opt_in_is_present_on_new_and_reused_native_http() {
         .await
         .unwrap();
     let endpoint = fixture.endpoint().await;
-    let slot = fixture.transport.native_slot(&endpoint).await.unwrap();
+    let slot = fixture
+        .transport
+        .native_slot_for(&endpoint, native_pool::NativeHttpLane::Status)
+        .await
+        .unwrap();
     let lease = fixture
         .transport
         .native_checkout(&endpoint, slot)
