@@ -21,6 +21,7 @@ async fn a_reserved_retry_keeps_parent_revision_fences_after_loss_observation() 
     *store.loss_race.lock().unwrap() = Some(newer.clone());
     let output = Output::default();
     let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
         .without_time()
         .with_ansi(false)
         .with_writer(output.clone())

@@ -8,6 +8,14 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 
 use super::BackgroundBudget;
+use layer3_adapter::diagnostic_log::{Outcome, Window};
+
+static LOG: Window = Window::new();
+const LONG_PENDING: Duration = Duration::from_secs(10);
+
+pub(crate) fn emit_diagnostics() {
+    LOG.emit("background work");
+}
 
 const BUSY_DELAY: Duration = Duration::from_millis(250);
 const MAX_RETRY: Duration = Duration::from_secs(60);
@@ -18,6 +26,7 @@ struct Progress {
     failures: u32,
     pending_since: Option<Instant>,
     completed: u64,
+    observed_issue: bool,
 }
 
 #[derive(Clone)]
@@ -47,6 +56,7 @@ impl BackgroundWork {
                 failures: 0,
                 pending_since: None,
                 completed: 0,
+                observed_issue: false,
             })),
         }
     }
@@ -169,9 +179,19 @@ struct Attempt {
 impl Attempt {
     fn finish(&mut self, reason: &'static str) {
         let mut progress = self.work.progress.lock().unwrap();
-        let pending_ms = progress
+        let pending = progress
             .pending_since
-            .map_or(0, |since| since.elapsed().as_millis() as u64);
+            .map_or(Duration::ZERO, |since| since.elapsed());
+        let outcome = match reason {
+            "complete" if progress.observed_issue => Outcome::Recovered,
+            "complete" | "yielded" if pending >= LONG_PENDING => Outcome::Slow,
+            "complete" | "yielded" => Outcome::Healthy,
+            "deadline" => Outcome::Timeout,
+            "cancelled" => Outcome::Cancelled,
+            _ => Outcome::Failed,
+        };
+        progress.observed_issue = reason != "complete"
+            && (progress.observed_issue || !matches!(outcome, Outcome::Healthy));
         let delay = if reason == "complete" {
             progress.failures = 0;
             progress.pending_since = None;
@@ -194,18 +214,28 @@ impl Attempt {
             metrics::gauge!("cma_background_completion_timestamp_seconds", "work" => self.work.name).set(crate::telemetry::timestamp());
         }
         self.finished = true;
-        tracing::info!(
-            work = self.work.name,
-            reason,
-            elapsed_ms = self.started.elapsed().as_millis() as u64,
-            pending_ms,
-            completed = progress.completed,
-            retry_ms = progress
-                .next
-                .saturating_duration_since(Instant::now())
-                .as_millis() as u64,
-            "background work attempt completed"
-        );
+        let completed = progress.completed;
+        let retry_ms = progress
+            .next
+            .saturating_duration_since(Instant::now())
+            .as_millis() as u64;
+        drop(progress);
+        let elapsed = self.started.elapsed();
+        let work = self.work.name;
+        macro_rules! log {
+            ($level:expr) => {
+                tracing::event!(parent: None, $level,
+                    work, reason, elapsed_ms = elapsed.as_millis() as u64,
+                    pending_ms = pending.as_millis() as u64, completed, retry_ms,
+                    "background work attempt completed")
+            };
+        }
+        match LOG.record([work, reason, ""], elapsed.max(pending), outcome) {
+            Some(tracing::Level::DEBUG) => log!(tracing::Level::DEBUG),
+            Some(tracing::Level::INFO) => log!(tracing::Level::INFO),
+            Some(_) => log!(tracing::Level::WARN),
+            None => {}
+        }
     }
 }
 

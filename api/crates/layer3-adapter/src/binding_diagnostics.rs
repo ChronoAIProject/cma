@@ -1,7 +1,14 @@
 //! Fixed, identity-free diagnostics scoped to one bounded binding attempt.
 //! These observations never carry proof, retry effects, or detach pending I/O.
+use crate::diagnostic_log::{self, Window, SLOW};
 use std::future::Future;
 use tokio::time::Instant;
+
+static LOG: Window = Window::new();
+
+pub fn emit_diagnostics() {
+    LOG.emit("sandbox binding stages");
+}
 
 tokio::task_local! { static DEADLINE: Instant; }
 
@@ -94,11 +101,32 @@ impl Drop for Timing {
                 Outcome::Cancelled
             }
         });
-        tracing::info!(parent: None,
-            stage = self.stage.name(), outcome = outcome.name(),
-            elapsed_ms = self.started.elapsed().as_millis() as u64,
-            "sandbox binding stage completed"
-        );
+        use diagnostic_log::Outcome as LogOutcome;
+        let elapsed = self.started.elapsed();
+        let kind = match outcome {
+            Outcome::Deadline => LogOutcome::Timeout,
+            Outcome::Cancelled => LogOutcome::Cancelled,
+            Outcome::Refused
+            | Outcome::Unavailable
+            | Outcome::Capacity
+            | Outcome::Conflict
+            | Outcome::Corrupt
+            | Outcome::Failed => LogOutcome::Failed,
+            _ if elapsed >= SLOW => LogOutcome::Slow,
+            _ => LogOutcome::Healthy,
+        };
+        let stage = self.stage.name();
+        let outcome = outcome.name();
+        let elapsed_ms = elapsed.as_millis() as u64;
+        metrics::histogram!("cma_adapter_binding_stage_seconds", "stage" => stage, "outcome" => outcome)
+            .record(elapsed.as_secs_f64());
+        match LOG.record([stage, outcome, ""], elapsed, kind) {
+            Some(tracing::Level::DEBUG) => tracing::debug!(parent: None,
+                stage, outcome, elapsed_ms, "sandbox binding stage completed"),
+            Some(_) => tracing::warn!(parent: None,
+                stage, outcome, elapsed_ms, "sandbox binding stage completed"),
+            None => {}
+        }
     }
 }
 

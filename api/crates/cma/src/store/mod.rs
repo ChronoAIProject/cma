@@ -169,6 +169,7 @@ fn mongo_request_unavailable(
     layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string())
 }
 mod mongo_diagnostics;
+pub(crate) use mongo_diagnostics::emit_diagnostics as emit_mongo_diagnostics;
 pub(crate) mod pending_launch_homes;
 #[cfg(test)]
 pub(crate) mod test_visibility;

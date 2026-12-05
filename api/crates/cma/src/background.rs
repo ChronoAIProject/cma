@@ -5,6 +5,7 @@ use axum::{extract::Request, middleware::Next, response::Response};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 mod work;
+pub(crate) use work::emit_diagnostics;
 pub(crate) use work::BackgroundWork;
 mod reservation;
 use reservation::Reservation;

@@ -1,5 +1,12 @@
 use layer2_core::diagnostic_context::DiagnosticContext;
-use std::sync::Arc;
+use layer3_adapter::diagnostic_log::{Outcome, Window, SLOW};
+use std::{sync::Arc, time::Duration};
+
+static ATTEMPTS: Window = Window::new();
+
+pub(crate) fn emit_diagnostics() {
+    ATTEMPTS.emit("readiness attempts");
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Stamp {
@@ -111,11 +118,34 @@ impl Record {
                 phase_elapsed_us,
                 operation,
             } => {
-                tracing::info!(target: "readiness_diagnostic", parent: None,
-                    process_hash=process, observed_unix_us=stamp.unix_us, process_monotonic_us=stamp.mono_us,
-                    event_sequence=stamp.sequence, check_sequence=check, operation_sequence=operation,
-                    event, outcome, cancelled=matches!(outcome, "deadline" | "cancelled"), phase, elapsed_us, budget_us, deadline_us, wake_lag_us, deadline_overshoot_us=overshoot_us,
-                    phase_elapsed_us, queue_delay_us, "Readiness attempt evidence");
+                let elapsed = Duration::from_micros(elapsed_us);
+                let kind = match outcome {
+                    "pending" => Outcome::Healthy,
+                    "ready" if elapsed >= SLOW => Outcome::Slow,
+                    "ready" => Outcome::Healthy,
+                    "deadline" => Outcome::Timeout,
+                    "cancelled" => Outcome::Cancelled,
+                    _ => Outcome::Failed,
+                };
+                macro_rules! log {
+                    ($level:expr) => {
+                        tracing::event!(target: "readiness_diagnostic", parent: None, $level,
+                            process_hash=process, observed_unix_us=stamp.unix_us, process_monotonic_us=stamp.mono_us,
+                            event_sequence=stamp.sequence, check_sequence=check, operation_sequence=operation,
+                            event, outcome, cancelled=matches!(outcome, "deadline" | "cancelled"), phase, elapsed_us, budget_us, deadline_us, wake_lag_us, deadline_overshoot_us=overshoot_us,
+                            phase_elapsed_us, queue_delay_us, "Readiness attempt evidence")
+                    };
+                }
+                let level = if event == "started" {
+                    Some(tracing::Level::DEBUG)
+                } else {
+                    ATTEMPTS.record([phase, outcome, ""], elapsed, kind)
+                };
+                match level {
+                    Some(tracing::Level::DEBUG) => log!(tracing::Level::DEBUG),
+                    Some(_) => log!(tracing::Level::WARN),
+                    None => {}
+                }
             }
             Self::Response {
                 stamp,

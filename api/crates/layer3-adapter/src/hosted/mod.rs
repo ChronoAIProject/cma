@@ -159,3 +159,8 @@ pub struct RuntimeRecoveryCommand {
     pub(crate) args: Vec<String>,
     pub(crate) input: Vec<u8>,
 }
+
+/// Publish process-local transport diagnostics from the serving process timer.
+pub fn emit_http_checkout_diagnostics() {
+    provider_transport::emit_http_checkout_diagnostics();
+}

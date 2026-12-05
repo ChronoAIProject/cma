@@ -123,3 +123,22 @@ fn close_evidence_keeps_ambiguity_and_failures_without_inventing_revocation() {
         );
     }
 }
+
+#[test]
+fn minute_log_uses_poll_deltas_and_keeps_failed_polls() {
+    let now = Instant::now();
+    let mut window = PollWindow::default();
+    assert_eq!(window.sample(now, [0; 3]), None);
+    assert_eq!(
+        window.sample(now + Duration::from_secs(59), [50, 4, 1]),
+        None
+    );
+    assert_eq!(
+        window.sample(now + Duration::from_secs(60), [55, 6, 2]),
+        Some([55, 6, 2])
+    );
+    assert_eq!(
+        window.sample(now + Duration::from_secs(120), [55, 9, 3]),
+        Some([0, 3, 1])
+    );
+}

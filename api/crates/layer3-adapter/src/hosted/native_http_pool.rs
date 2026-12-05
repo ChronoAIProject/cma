@@ -307,7 +307,6 @@ impl ProviderHostedControlTransport {
         endpoint: &RuntimeEndpoint,
         slot: Arc<NativeHttpSlot>,
     ) -> crate::Result<NativeLease> {
-        let waiting = std::time::Instant::now();
         let mut observation = slot.telemetry.waiting(slot.lane);
         let mut checkout = crate::binding_diagnostics::measure(
             crate::binding_diagnostics::Stage::TransportWait,
@@ -317,7 +316,6 @@ impl ProviderHostedControlTransport {
         .await;
         slot.cached.lock().unwrap().take();
         let busy = observation.acquired();
-        let wait_ms = u64::try_from(waiting.elapsed().as_millis()).unwrap_or(u64::MAX);
         slot.idle_timer.lock().unwrap().take();
         let lease = NativeLease {
             connection: checkout.take(),
@@ -340,17 +338,6 @@ impl ProviderHostedControlTransport {
         } else {
             Outcome::Fresh
         });
-        // Retain only bounded identity/timing metadata, never requests, headers,
-        // tokens or runtime responses. Suppress uncontended sub-millisecond reuse.
-        if wait_ms > 0 || !reused_connection {
-            tracing::info!(
-                runtime_id = lease.handle.as_str(),
-                lane = ?lease.slot.lane,
-                wait_ms,
-                reused_connection,
-                "Native runtime HTTP connection checked out"
-            );
-        }
         Ok(lease)
     }
 
