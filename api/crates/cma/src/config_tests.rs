@@ -54,10 +54,7 @@ fn retained_defaults_and_runtime_values_form_a_complete_configuration() {
 
 #[test]
 fn task_audit_selection_is_wired_into_process_configuration() {
-    let selection = configured(&[]).unwrap().task_audit.unwrap();
-    assert_eq!(selection.from, "2026-11-24T16:00:00Z");
-    assert_eq!(selection.to, None);
-    assert_eq!(selection.overdue_seconds, 3600);
+    assert!(configured(&[]).unwrap().task_audit.is_none());
 
     let setting = "CHRONO_TASK_AUDIT_SELECTION";
     let override_json =

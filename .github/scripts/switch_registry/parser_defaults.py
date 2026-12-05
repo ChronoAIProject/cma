@@ -228,18 +228,25 @@ def linked_defaults(trees):
                 default=False,
             )
 
-    path = am + "config/activity.rs"
-    tree = by_path.get(path)
-    if tree is not None:
-        parser = local_parsers(tree).get("gateway_audit_subject")
-        if (
-            parser is not None
-            and 'letSome(subject)=lookup("CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT")?else{returnOk(None);};'
-            in compact(parser)
-        ):
+    for file, name, key, binding in (
+        (
+            "activity.rs",
+            "gateway_audit_subject",
+            "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT",
+            "subject",
+        ),
+        ("task_audit.rs", "from_lookup", "CHRONO_TASK_AUDIT_SELECTION", "value"),
+    ):
+        path = am + "config/" + file
+        tree = by_path.get(path)
+        if tree is None:
+            continue
+        parser = local_parsers(tree).get(name)
+        absent = f'letSome({binding})=lookup("{key}")?else{{returnOk(None);}};'
+        if parser is not None and absent in compact(parser):
             yield Read(
-                "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT",
-                Site(path, "gateway_audit_subject"),
+                key,
+                Site(path, name),
                 parser.start_point.row + 1,
                 "parser-null",
             )
