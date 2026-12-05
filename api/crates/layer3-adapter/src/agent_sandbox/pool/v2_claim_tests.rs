@@ -40,6 +40,74 @@ fn v2_claim_name_matches_wp0_deterministic_key_tree_golden_vector() {
 }
 
 #[tokio::test]
+async fn legacy_member_shape_requires_a_historical_claim_receipt() {
+    let mut fixture = Fixture::new().await;
+    fixture.client.config.template_network_policy =
+        Some(super::network_policy_tests::policy("10.254.0.0/16"));
+    let s = v2_spec();
+    let config = &fixture.client.config;
+    let legacy = model::template(config, &s).unwrap();
+    let mut v2 = model::template_v2(config, &s).unwrap();
+    v2.metadata.uid = Some("template-uid".into());
+    let mut pool = model::pool(config, &s, &v2, 1).unwrap();
+    pool.metadata.uid = Some("pool-uid".into());
+    let binding = super::management::binding(config, &s, &v2, &pool).unwrap();
+    let req = request(binding);
+    let legacy_spec = model::sandbox_spec(&legacy, &req.pool);
+    let current_spec = model::sandbox_spec_v2(&v2);
+    let claim_name = super::home_origin::claim_name(
+        &config.deployment,
+        &req.home.sandbox_id,
+        req.runtime_generation,
+    )
+    .unwrap();
+    let mut origin = super::NativePoolHomeOrigin::new(
+        super::NativePoolClaim {
+            request: req,
+            name: claim_name,
+            uid: "claim-uid".into(),
+            resource_version: "1".into(),
+            sandbox_name: Some("warm-member".into()),
+        },
+        "member-uid".into(),
+        "pvc-uid".into(),
+    );
+    let pools = fixture.client.clone().with_static_network_policy_mode(true);
+    let member = |spec, origin: &super::NativePoolHomeOrigin| {
+        serde_json::from_value(json!({
+            "apiVersion": super::API_VERSION,
+            "kind": "Sandbox",
+            "metadata": {
+                "name": "warm-member",
+                "uid": "member-uid",
+                "annotations": {
+                    (super::NATIVE_HOME_ANNOTATION): serde_json::to_string(origin).unwrap(),
+                },
+            },
+            "spec": spec,
+        }))
+        .unwrap()
+    };
+    assert!(pools
+        .member_spec(&member(legacy_spec.clone(), &origin), &origin, false)
+        .unwrap());
+
+    origin.claim.name = v2_claim_name(
+        &config.deployment,
+        &origin.claim.request.home.sandbox_id,
+        origin.claim.request.runtime_generation,
+    );
+    assert!(matches!(
+        pools.member_spec(&member(legacy_spec, &origin), &origin, false),
+        Err(AdapterError::AdmittedSandboxSpecDrift)
+    ));
+    assert!(pools
+        .member_spec(&member(current_spec, &origin), &origin, false)
+        .unwrap());
+    assert!(fixture.state.lock().unwrap().calls.is_empty());
+}
+
+#[tokio::test]
 async fn reconcile_v2_rejects_stale_aba_fence_with_zero_patches_and_handles_412_retryably() {
     let fixture = Fixture::new().await;
     let s = v2_spec();

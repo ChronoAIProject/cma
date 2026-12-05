@@ -255,15 +255,35 @@ async fn retired_template_leaves_static_netpol_intact_and_op7_revive_succeeds_wi
         state.rows.insert(MEMBER.into(), member);
         state.rows.insert(VOLUME.into(), volume);
     }
-    let detached = fixture
-        .client
-        .claim_and_adopt_once(&V2ClaimRequest {
-            claim: claim_req,
-            fence,
-            bind_timeout: Duration::from_secs(2),
-        })
-        .await
-        .unwrap();
+    let request = V2ClaimRequest {
+        claim: claim_req,
+        fence,
+        bind_timeout: Duration::from_secs(2),
+    };
+    let historical_template = model::template(&fixture.client.config, &spec).unwrap();
+    let historical_member = model::sandbox_spec(&historical_template, &status.binding);
+    let current_member = fixture.row("sandboxes", "warm-member")["spec"].clone();
+    fixture.edit("sandboxes", "warm-member", |row| {
+        row["spec"] = historical_member;
+    });
+    fixture.state.lock().unwrap().calls.clear();
+    assert!(matches!(
+        fixture.client.claim_and_adopt_once(&request).await,
+        Err(crate::AdapterError::Rejected(_))
+    ));
+    {
+        let state = fixture.state.lock().unwrap();
+        assert!(state
+            .calls
+            .iter()
+            .all(|(call, _)| !call.starts_with("PATCH ") && !call.starts_with("DELETE ")));
+        assert!(state.list_queries.is_empty());
+    }
+    fixture.edit("sandboxes", "warm-member", |row| {
+        row["spec"] = current_member;
+    });
+
+    let detached = fixture.client.claim_and_adopt_once(&request).await.unwrap();
     assert_eq!(
         detached.isolation_profile_sha256.as_deref(),
         Some(sha.as_str())

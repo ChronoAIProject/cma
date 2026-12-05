@@ -232,6 +232,12 @@ impl AgentSandboxPools {
         let matches_desired = if model::contains(&member.data["spec"], &desired) {
             true
         } else if self.static_network_policy_mode
+            && origin.claim.name
+                == super::home_origin::claim_name(
+                    &self.config.deployment,
+                    &origin.claim.request.home.sandbox_id,
+                    origin.claim.request.runtime_generation,
+                )?
             && origin
                 .claim
                 .request
