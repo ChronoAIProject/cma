@@ -3,9 +3,10 @@
 //! fault injection through `MockNativePoolControlV2`.
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::fixture::{prefix, Fixture};
+use super::fixture_watch::WatchScript;
 use super::home_tests::{MEMBER, VOLUME};
 use super::tests::{request, spec};
 use super::{
@@ -244,6 +245,142 @@ async fn claim_and_adopt_once_revalidates_and_retries_status_conflicts() {
 #[tokio::test]
 async fn claim_and_adopt_once_replays_either_partial_home_annotation() {
     check_claim_and_adopt_once(false, true).await;
+}
+
+#[tokio::test]
+async fn claim_and_adopt_once_rejects_sandbox_controlled_by_foreign_claim_uid() {
+    let fixture = Fixture::new().await;
+    let (req, mut claim) = ownership_test_claim(&fixture);
+    claim["status"] = json!({"sandbox": {"name": "warm-member"}});
+    let claim_collection = format!("{}/sandboxclaims", prefix());
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state
+            .write_replies
+            .push_back((format!("POST {claim_collection}"), 201, claim));
+        state.rows.insert(
+            MEMBER.into(),
+            json!({
+                "apiVersion": super::API_VERSION,
+                "kind": "Sandbox",
+                "metadata": {
+                    "name": "warm-member",
+                    "namespace": "cma-test",
+                    "uid": "member-uid",
+                    "resourceVersion": "50",
+                    "ownerReferences": [{
+                        "apiVersion": super::API_VERSION,
+                        "kind": "SandboxClaim",
+                        "name": req.fence.claim_name,
+                        "uid": "foreign-claim-uid",
+                        "controller": true
+                    }]
+                }
+            }),
+        );
+    }
+
+    assert_eq!(
+        fixture.client.claim_and_adopt_once(&req).await.unwrap_err(),
+        AdapterError::OperationIdentityConflict(
+            "native v2 Sandbox is controlled by a different Claim UID".into()
+        )
+    );
+    let state = fixture.state.lock().unwrap();
+    assert!(state
+        .calls
+        .iter()
+        .any(|(call, _)| call == &format!("GET {MEMBER}")));
+    assert!(state
+        .calls
+        .iter()
+        .all(|(call, _)| !call.starts_with("PATCH ")));
+}
+
+#[tokio::test]
+async fn claim_and_adopt_once_rejects_claim_uid_replaced_during_binding() {
+    let claim_collection = format!("{}/sandboxclaims", prefix());
+    for observed_on_watch in [true, false] {
+        let fixture = Fixture::new().await;
+        let (req, initial) = ownership_test_claim(&fixture);
+        let claim_path = format!("{claim_collection}/{}", req.fence.claim_name);
+        let mut replacement = initial.clone();
+        replacement["metadata"]["uid"] = json!("replacement-claim-uid");
+        replacement["metadata"]["resourceVersion"] = json!("12");
+        replacement["status"] = json!({"sandbox": {"name": "warm-member"}});
+        {
+            let mut state = fixture.state.lock().unwrap();
+            state.write_replies.push_back((
+                format!("POST {claim_collection}"),
+                201,
+                initial.clone(),
+            ));
+            let event = if observed_on_watch {
+                json!({"type": "ADDED", "object": replacement})
+            } else {
+                state
+                    .read_replies
+                    .push_back((claim_path.clone(), 200, replacement));
+                json!({"type": "DELETED", "object": initial})
+            };
+            state
+                .watch
+                .push_script(&claim_collection, WatchScript::Events(vec![event]));
+        }
+
+        assert_eq!(
+            fixture.client.claim_and_adopt_once(&req).await.unwrap_err(),
+            AdapterError::OperationIdentityConflict(
+                "native v2 Claim UID changed while waiting for binding".into()
+            ),
+            "observed on watch: {observed_on_watch}"
+        );
+        let state = fixture.state.lock().unwrap();
+        assert!(state
+            .calls
+            .iter()
+            .any(|(call, _)| call == &format!("WATCH {claim_collection}")));
+        assert_eq!(
+            state
+                .calls
+                .iter()
+                .any(|(call, _)| call == &format!("GET {claim_path}")),
+            !observed_on_watch
+        );
+        assert!(state
+            .calls
+            .iter()
+            .all(|(call, _)| { call != &format!("GET {MEMBER}") && !call.starts_with("PATCH ") }));
+    }
+}
+
+fn ownership_test_claim(fixture: &Fixture) -> (V2ClaimRequest, Value) {
+    let config = &fixture.client.config;
+    let spec = v2_spec();
+    let mut template = model::template_v2(config, &spec).unwrap();
+    template.metadata.uid = Some("template-uid".into());
+    let mut pool = model::pool(config, &spec, &template, 1).unwrap();
+    pool.metadata.uid = Some("pool-uid".into());
+    let claim = request(super::management::binding(config, &spec, &template, &pool).unwrap());
+    let claim_name = v2_claim_name(
+        &config.deployment,
+        &claim.home.sandbox_id,
+        claim.runtime_generation,
+    );
+    let req = V2ClaimRequest {
+        claim,
+        fence: V2ClaimFence {
+            op_id: "op-claim".into(),
+            op_fence: 1,
+            claim_key: "b".repeat(64),
+            claim_name,
+        },
+        bind_timeout: Duration::from_secs(3),
+    };
+    let mut initial = model::claim_v2(config, &req.claim, &req.fence).unwrap();
+    initial.metadata.uid = Some("initial-claim-uid".into());
+    initial.metadata.resource_version = Some("11".into());
+    (req, serde_json::to_value(initial).unwrap())
 }
 
 async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation: bool) {

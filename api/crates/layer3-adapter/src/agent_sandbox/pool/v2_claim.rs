@@ -170,7 +170,7 @@ impl AgentSandboxPools {
             self.volumes.get(&volume_name)
         );
         let member = member_res.map_err(api_error)?;
-        self.member_owned(&member, &current)?;
+        self.verify_v2_member_owner(&member, &current)?;
         let volume = volume_res.map_err(api_error)?;
 
         let observed_origin = NativePoolHomeOrigin::new(
@@ -248,7 +248,7 @@ impl AgentSandboxPools {
             &origin,
             HomeAnnotationTarget::Sandbox,
             |member| {
-                self.member_owned(member, &current)?;
+                self.verify_v2_member_owner(member, &current)?;
                 static_view.member_spec(member, &origin, false)?;
                 Ok(())
             },
@@ -278,6 +278,30 @@ impl AgentSandboxPools {
         })
     }
 
+    fn verify_v2_member_owner(
+        &self,
+        member: &DynamicObject,
+        claim: &NativePoolClaim,
+    ) -> Result<()> {
+        let references = member
+            .metadata
+            .owner_references
+            .as_deref()
+            .unwrap_or_default();
+        if references.iter().any(|owner| {
+            owner.api_version == super::API_VERSION
+                && owner.kind == "SandboxClaim"
+                && owner.controller == Some(true)
+                && !owner.uid.is_empty()
+                && owner.uid != claim.uid
+        }) {
+            return Err(home_authority_conflict(
+                "native v2 Sandbox is controlled by a different Claim UID",
+            ));
+        }
+        self.member_owned(member, claim)
+    }
+
     async fn wait_claim_assigned(
         &self,
         request: &NativePoolClaimRequest,
@@ -305,11 +329,7 @@ impl AgentSandboxPools {
                         while let Some(item) = stream.next().await {
                             match item {
                                 Ok(WatchEvent::Added(obj) | WatchEvent::Modified(obj)) => {
-                                    if obj.uid().as_deref() != Some(expected_uid.as_str()) {
-                                        return Err(rejected(
-                                            "native v2 claim UID changed while waiting for binding",
-                                        ));
-                                    }
+                                    verify_binding_uid(&obj, &expected_uid)?;
                                     verify_v2_claim(&obj, desired, expected_claim_key)?;
                                     if let Some(rv) =
                                         obj.resource_version().filter(|v| !v.is_empty())
@@ -321,11 +341,8 @@ impl AgentSandboxPools {
                                         return Ok((receipt, obj));
                                     }
                                 }
-                                Ok(WatchEvent::Deleted(_)) => {
-                                    return Err(unavailable(
-                                        "native v2 claim deleted before Sandbox assignment",
-                                    ));
-                                }
+                                // Re-read by name to distinguish absence from a confirmed replacement.
+                                Ok(WatchEvent::Deleted(_)) => break,
                                 Ok(WatchEvent::Bookmark(bm)) => {
                                     if !bm.metadata.resource_version.is_empty() {
                                         last_rv = bm.metadata.resource_version;
@@ -351,9 +368,7 @@ impl AgentSandboxPools {
                 else {
                     return Err(unavailable("native v2 claim disappeared before binding"));
                 };
-                if current.uid().as_deref() != Some(expected_uid.as_str()) {
-                    return Err(rejected("native v2 claim UID changed during wait"));
-                }
+                verify_binding_uid(&current, &expected_uid)?;
                 verify_v2_claim(&current, desired, expected_claim_key)?;
                 if let Some(rv) = current.resource_version().filter(|v| !v.is_empty()) {
                     last_rv = rv;
@@ -369,6 +384,18 @@ impl AgentSandboxPools {
         tokio::time::timeout(bind_timeout, wait_fut)
             .await
             .map_err(|_| unavailable("native v2 claim timed out waiting for Sandbox assignment"))?
+    }
+}
+
+fn verify_binding_uid(claim: &DynamicObject, expected_uid: &str) -> Result<()> {
+    match claim.metadata.uid.as_deref().filter(|uid| !uid.is_empty()) {
+        Some(uid) if uid == expected_uid => Ok(()),
+        Some(_) => Err(home_authority_conflict(
+            "native v2 Claim UID changed while waiting for binding",
+        )),
+        None => Err(rejected(
+            "native v2 claim UID missing while waiting for binding",
+        )),
     }
 }
 
