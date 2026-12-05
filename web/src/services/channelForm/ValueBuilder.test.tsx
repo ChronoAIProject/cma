@@ -2,6 +2,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
+import { useChannelForm } from './formState';
+import { newChannelDraft, object } from './model';
 import { ValueBuilder } from './ValueBuilder';
 
 function setup(initial: unknown) {
@@ -99,6 +101,48 @@ it('keeps the second object’s pending field name and adds wanted after removin
   fireEvent.click(within(group('qa_items 1')).getByRole('button', { name: 'Add field' }));
   expect(field('wanted')).toHaveValue('');
   expect(changed).toHaveBeenLastCalledWith({ qa_items: [{ keep_second: '', wanted: '' }] });
+});
+
+it('preserves the surviving object’s pending field through a channel form edit', () => {
+  const initial = newChannelDraft('fixture-owner');
+  const restored = {
+    fields: {
+      ...initial,
+      profile: {
+        ...object(initial.profile),
+        environment: { qa_items: [{}, { keep_second: 'marker' }] },
+      },
+    },
+    open: true,
+    privateFields: false,
+  };
+  function Editor() {
+    const { draft, edit } = useChannelForm(undefined, 'fixture-owner', restored);
+    const profile = object(draft.profile);
+    return (
+      <ValueBuilder
+        label="Environment values"
+        value={profile.environment}
+        onChange={(environment) =>
+          edit('draft', { ...draft, profile: { ...profile, environment } })
+        }
+      />
+    );
+  }
+  render(<Editor />);
+  enter('qa_items 1 field name', 'discarded');
+  enter('qa_items 2 field name', 'wanted');
+  expect(field('qa_items 2 field name')).toHaveValue('wanted');
+
+  removeFirstObject();
+
+  expect(field('keep_second')).toHaveValue('marker');
+  const pending = field('qa_items 1 field name');
+  expect(pending).toHaveValue('wanted');
+  expect(screen.queryByDisplayValue('discarded')).not.toBeInTheDocument();
+  fireEvent.click(within(group('qa_items 1')).getByRole('button', { name: 'Add field' }));
+  expect(field('wanted')).toBeVisible();
+  expect(pending).toHaveValue('');
 });
 
 it.each(['object', 'list'] as const)(
