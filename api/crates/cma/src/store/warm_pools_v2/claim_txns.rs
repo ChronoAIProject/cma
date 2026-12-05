@@ -1,7 +1,10 @@
 //! Transactional claim admission (Txn-1), adoption/detach (Txn-2), and abort activation.
 
+#[path = "claim_custody.rs"]
+mod claim_custody;
+
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence, FenceCheck, TransitionOutcome,
+    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
@@ -26,23 +29,19 @@ use super::{
     WarmPoolV2StoreError,
 };
 use crate::sandbox::worker::fenced_timeout::OperationContext;
-use crate::store::{
-    outbox_debts::{DebtResource, GuardOutcome, Origin, PoolClaimCleanupPayload},
-    sandbox_admission::atomic_create::cold_allocation_dispatch,
-};
+use crate::store::outbox_debts::{DebtResource, GuardOutcome, Origin, PoolClaimCleanupPayload};
+use claim_custody::{cold_claim_fence, ClaimCustody};
 
 impl MongoWarmPoolV2Store {
     pub(super) async fn tx_select_pool_and_guard_claim_impl(
         &self,
         input: &Op1BClaimGuardInput,
     ) -> Result<ClaimGuardReceipt, WarmPoolV2StoreError> {
-        // Exact alv2 B2 cold allocation fence validation before touching Mongo.
-        cold_allocation_dispatch(&input.ctx)
-            .map_err(|_| WarmPoolV2StoreError::Invalid("cold_allocation_dispatch"))?;
+        // K1's B2 allocation fence, built before touching Mongo, also validates the shape.
+        let fence = cold_claim_fence(&input.ctx)?;
         if input.pool_id.is_empty() || input.owner_id.as_str().is_empty() {
             return Err(WarmPoolV2StoreError::Invalid("op1b_claim_guard_input"));
         }
-        let expected_fence = signed_u64(input.ctx.lease.op_fence, "op_fence")?;
         let claim_key = input.ctx.keys().pool_claim_lease_key().to_string();
         let claim_name = DeterministicKeyTree::pool_claim_name(
             &self.deployment_id,
@@ -60,21 +59,14 @@ impl MongoWarmPoolV2Store {
         let claim_key_ref = claim_key.as_str();
         let claim_name_ref = claim_name.as_str();
         let origin_ref = &origin;
+        let fence_ref = &fence;
 
         self.run_snapshot_tx(|tx| {
             Box::pin(async move {
-                // Verify live Sandbox op_lease fence + server-clock deadline ($$NOW < deadline_at_ms).
+                // The executing Create, its recorded dispatch and its server deadline still hold.
                 let sandbox_row = self
                     .sandboxes
-                    .find_one(doc! {
-                        "_id": input.ctx.sandbox_id.as_str(),
-                        "status": "provisioning",
-                        "op_lease.op_id": &input.ctx.lease.op_id,
-                        "op_lease.op_fence": expected_fence,
-                        "$expr": {
-                            "$gt": ["$op_lease.deadline_at_ms", { "$toLong": "$$NOW" }],
-                        },
-                    })
+                    .find_one(fence_ref.clone())
                     .projection(doc! { "_id": 1, "owner": 1 })
                     .session(&mut *tx)
                     .await?;
@@ -186,13 +178,13 @@ impl MongoWarmPoolV2Store {
         };
 
         // Idempotent replay: an existing lease under the same claim_key never double-increments active_claims.
-        if let Some(existing_raw) = self
+        let existing_raw = self
             .claim_leases
             .find_one(doc! { "_id": params.claim_key })
             .session(&mut *tx)
-            .await?
-        {
-            let existing = decode_claim_lease(&existing_raw)?;
+            .await?;
+        if let Some(existing_raw) = &existing_raw {
+            let existing = decode_claim_lease(existing_raw)?;
             if existing.lease.pool_id != params.pool_id
                 || existing.lease.sandbox_id != params.origin.sandbox_id.as_str()
                 || existing.lease.claim_name != params.claim_name
@@ -201,20 +193,19 @@ impl MongoWarmPoolV2Store {
                     "pool_claim_lease_replay_mismatch",
                 ));
             }
-            let (debt_key, _) = self
-                .outbox
-                .insert_pool_claim_guard(tx, params.origin, &payload, params.now_ms)
-                .await?;
-            return Ok(ClaimGuardReceipt {
-                claim_key: params.claim_key.to_owned(),
-                claim_name: params.claim_name.to_owned(),
-                pool_id: params.pool_id.to_owned(),
-                debt_key,
-                op_id: params.origin.op_id.clone(),
-                op_fence: params.origin.op_fence,
-                replayed: true,
-                promoted_from_preparing: false,
-            });
+        }
+        // The cleanup guard is the claim's custody record. Write or read it before any
+        // lease or target write; an aborted transaction discards a new guard.
+        let (debt_key, guard) = self
+            .outbox
+            .insert_pool_claim_guard(tx, params.origin, &payload, params.now_ms)
+            .await?;
+        if self
+            .claim_custody(tx, &debt_key, &guard, existing_raw.is_some())
+            .await?
+            == ClaimCustody::Replay
+        {
+            return Ok(params.receipt(debt_key, true, false));
         }
 
         let target_raw = self
@@ -339,21 +330,8 @@ impl MongoWarmPoolV2Store {
             .insert_one(lease_doc)
             .session(&mut *tx)
             .await?;
-        let (debt_key, _) = self
-            .outbox
-            .insert_pool_claim_guard(tx, params.origin, &payload, params.now_ms)
-            .await?;
 
-        Ok(ClaimGuardReceipt {
-            claim_key: params.claim_key.to_owned(),
-            claim_name: params.claim_name.to_owned(),
-            pool_id: params.pool_id.to_owned(),
-            debt_key,
-            op_id: params.origin.op_id.clone(),
-            op_fence: params.origin.op_fence,
-            replayed: false,
-            promoted_from_preparing,
-        })
+        Ok(params.receipt(debt_key, false, promoted_from_preparing))
     }
 
     pub(super) async fn tx_commit_adoption_and_detach_impl(
@@ -370,15 +348,19 @@ impl MongoWarmPoolV2Store {
         let authority_doc = mongodb::bson::serialize_to_document(authority)
             .map_err(|_| WarmPoolV2StoreError::Invalid("detached_home_authority"))?;
         let authority_ref = &authority_doc;
+        // After K1 fences rollback, adoption refuses and PoolClaimCleanup keeps the claim.
+        let fence = cold_claim_fence(sandbox_ctx)?;
+        let fence_ref = &fence;
 
         self.run_snapshot_tx(|tx| {
             Box::pin(async move {
-                match transition_with_fence(
+                match transition_with_fence_where(
                     &self.sandboxes,
                     tx,
                     sandbox_ctx.sandbox_id.as_str(),
                     sandbox_ctx.lease.op_fence,
                     "provisioning",
+                    fence_ref.clone(),
                     doc! {
                         "$set": {
                             "warm_pool_v2_detached_authority": authority_ref.clone(),
@@ -494,4 +476,19 @@ struct GuardClaimParams<'a> {
     is_prepared_refill: bool,
     allow_cold_fallback_activation: bool,
     now_ms: i64,
+}
+
+impl GuardClaimParams<'_> {
+    fn receipt(&self, debt_key: String, replayed: bool, promoted: bool) -> ClaimGuardReceipt {
+        ClaimGuardReceipt {
+            claim_key: self.claim_key.to_owned(),
+            claim_name: self.claim_name.to_owned(),
+            pool_id: self.pool_id.to_owned(),
+            debt_key,
+            op_id: self.origin.op_id.clone(),
+            op_fence: self.origin.op_fence,
+            replayed,
+            promoted_from_preparing: promoted,
+        }
+    }
 }

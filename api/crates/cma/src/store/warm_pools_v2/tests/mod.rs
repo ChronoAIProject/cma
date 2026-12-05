@@ -1,5 +1,6 @@
 //! Unit and live-MongoDB 8.0.13 transactional test suites for `store::warm_pools_v2`.
 
+mod claim_custody_tests;
 mod claim_txn_tests;
 mod release_admin_txn_tests;
 
@@ -32,6 +33,7 @@ use super::{
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
+use crate::store::sandbox_admission::atomic_create::cold_allocation_dispatch;
 
 pub(super) fn profile_sha256() -> String {
     "a".repeat(64)
@@ -104,6 +106,8 @@ pub(super) fn synthetic_op_ctx(
     )
     .unwrap();
     lease.deadline_at_ms = deadline_at_ms;
+    // The B2 fence requires a live lease. A heartbeat would renew it in production.
+    lease.lease_until_ms = deadline_at_ms;
     OperationContext {
         sandbox_id: SandboxId(sandbox_id.to_owned()),
         resource: OperationResource::Sandbox,
@@ -119,21 +123,39 @@ pub(super) fn synthetic_op_ctx(
     }
 }
 
+/// Insert the executing cold Create row after its plain K1 allocation dispatch.
 pub(super) async fn insert_provisioning_sandbox(
     db: &Database,
     ctx: &OperationContext,
     owner: &str,
 ) {
-    let lease_doc = mongodb::bson::serialize_to_document(&ctx.lease).unwrap();
+    let marker = cold_allocation_dispatch(ctx).unwrap();
     db.collection::<Document>("sandboxes")
-        .insert_one(doc! {
-            "_id": ctx.sandbox_id.as_str(),
-            "owner": owner,
-            "status": "provisioning",
-            "op_lease": lease_doc,
-        })
+        .insert_one(provisioning_row(ctx, owner, Some(marker)))
         .await
         .unwrap();
+}
+
+/// The fields K1's B2 allocation fence reads, with an optional dispatch marker.
+pub(super) fn provisioning_row(
+    ctx: &OperationContext,
+    owner: &str,
+    marker: Option<Document>,
+) -> Document {
+    let mut row = doc! {
+        "_id": ctx.sandbox_id.as_str(),
+        "shard_id": i32::from(layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str())),
+        "owner": owner,
+        "status": "provisioning",
+        "op_lease": mongodb::bson::serialize_to_document(&ctx.lease).unwrap(),
+        "owner_epoch": i64::try_from(ctx.owner_epoch).unwrap(),
+        "runtime_generation": i64::try_from(ctx.runtime_generation).unwrap(),
+        "op_quiescence_target": mongodb::bson::serialize_to_bson(&ctx.quiescence_target).unwrap(),
+    };
+    if let Some(marker) = marker {
+        row.insert("op_create_allocation_dispatch", marker);
+    }
+    row
 }
 
 pub(super) fn synthetic_detached_authority(
