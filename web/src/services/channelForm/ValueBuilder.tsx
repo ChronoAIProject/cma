@@ -37,7 +37,12 @@ export function ValueBuilder({
   const addButton = useRef<HTMLButtonElement>(null);
   const exiting = usePresenceExiting();
   const items: readonly unknown[] = Array.isArray(value) ? value : noItems;
-  const list = useEditableList(items, onChange);
+  // The channel form clones JSON values when applying edits.
+  const list = useEditableList(
+    items,
+    onChange,
+    (left, right) => JSON.stringify(left) === JSON.stringify(right),
+  );
   const type = kind(value);
   const { itemRef } = useFocusRecovery({
     rootRef,
