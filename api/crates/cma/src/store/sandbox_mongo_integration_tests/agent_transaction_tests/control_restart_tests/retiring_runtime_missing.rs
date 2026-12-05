@@ -14,12 +14,12 @@ use crate::store::{
     },
     sandbox_mongo_integration_tests::native_home_fixture::native_home,
 };
-use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
     AgentRestartTeardownProof, AgentRestartTeardownPublication, AgentWorkPublicationLineage,
     AgentWorkPublicationParents, SandboxTransaction, SandboxTransactionStore,
 };
 use layer2_core::sandbox::AgentOperationService;
+use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::{
     AdapterError, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore,
@@ -190,10 +190,12 @@ async fn exercise_missing_native(segmented: bool, from_paused: bool) {
             .save_sandbox(paused.revision, retiring_suspended.clone())
             .await
             .unwrap();
-        assert!(worker
-            .run_one(&scheduled.id, now + Duration::from_secs(30))
-            .await
-            .unwrap());
+        // The Paused attempt includes elapsed work when scheduling its retry.
+        let retry_at = SystemTime::UNIX_EPOCH
+            + Duration::from_secs(
+                seconds_from_rfc3339(&still_starting.work.ready_at).expect("persisted retry time"),
+            );
+        assert!(worker.run_one(&scheduled.id, retry_at).await.unwrap());
         assert_eq!(
             store
                 .get_agent(&scheduled.id)
