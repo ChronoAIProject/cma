@@ -149,7 +149,8 @@ impl MongoWarmPoolV2Store {
                     }
                 }
 
-                // Refuse to revive a terminal tombstone or overwrite a draining/removing target.
+                // Refuse to revive a terminal tombstone, overwrite a draining/removing target,
+                // or stage a generation occupied by an OnDemandCold/OperatorCustom/other-lane pool.
                 if let Some(existing_raw) = self
                     .targets
                     .find_one(doc! { "_id": &input.pool_id })
@@ -166,6 +167,12 @@ impl MongoWarmPoolV2Store {
                         return Err(WarmPoolV2StoreError::NotWritable {
                             status: existing.target.status,
                         });
+                    }
+                    if existing.target.mode != WarmPoolMode::LaneDefault
+                        || existing.target.lane_machine != input.lane.is_machine()
+                        || existing.image != input.target_image
+                    {
+                        return Err(WarmPoolV2StoreError::Conflict("target_mode_collision"));
                     }
                 } else {
                     let target_lease = PoolOpLease::successor(
@@ -321,7 +328,8 @@ impl MongoWarmPoolV2Store {
                         }
                     }
 
-                    // Promote candidate target Preparing -> Active (or keep Active idempotently).
+                    // Promote candidate target Preparing -> Active (or keep Active idempotently),
+                    // strictly requiring a matching LaneDefault target on this lane and image.
                     let cand_raw = self
                         .targets
                         .find_one(doc! { "_id": &input.candidate_pool_id })
@@ -329,6 +337,12 @@ impl MongoWarmPoolV2Store {
                         .await?
                         .ok_or(WarmPoolV2StoreError::NotFound)?;
                     let cand_doc = decode_target(&cand_raw)?;
+                    if cand_doc.target.mode != WarmPoolMode::LaneDefault
+                        || cand_doc.target.lane_machine != input.lane.is_machine()
+                        || cand_doc.image != active_image
+                    {
+                        return Err(WarmPoolV2StoreError::Conflict("candidate_not_lane_default"));
+                    }
                     if cand_doc.target.status != WarmPoolStatus::Active {
                         validate_status_transition(
                             cand_doc.target.status,
@@ -341,6 +355,8 @@ impl MongoWarmPoolV2Store {
                                 doc! {
                                     "_id": &input.candidate_pool_id,
                                     "status": cand_doc.target.status.as_str(),
+                                    "mode": WarmPoolMode::LaneDefault.as_str(),
+                                    "lane_machine": input.lane.is_machine(),
                                 },
                                 doc! {
                                     "$set": {

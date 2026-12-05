@@ -1,4 +1,5 @@
-//! Confirms provider objects are gone after an aborted warm-pool claim without LIST calls.
+//! Confirms provider objects are gone after an aborted warm-pool claim, using direct GETs
+//! with a Claim-UID member lookup fallback when status.sandbox.name is not yet published.
 //!
 //! Checkpoints Claim UID, assigned Sandbox name/UID, and PVC UID BEFORE issuing
 //! any Foreground DELETE, validates every ownerReference UID before deleting or

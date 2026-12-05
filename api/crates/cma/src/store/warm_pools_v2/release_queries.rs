@@ -3,14 +3,29 @@
 use cma_am_mongo_primitives::guarded::{transition_with_fence, TransitionOutcome};
 use futures_util::TryStreamExt as _;
 use layer2_core::warm_pool::{
-    LaneRelease, WarmPoolLane, WarmPoolStatus, LANE_RELEASE_ACTIVE_STATUS, MAX_TARGET_REPLICAS,
+    LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, LANE_RELEASE_ACTIVE_STATUS,
+    MAX_TARGET_REPLICAS,
 };
+use layer3_adapter::agent_sandbox::NativePoolConfiguration;
 use mongodb::bson::{doc, Bson};
 
 use super::{
     documents::{decode_lane_release, decode_target, encode_lane_release, signed_u64},
     LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolV2StoreError,
 };
+
+/// Durable WPv2 resolution for a direct Sandbox Create shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WritablePoolShape {
+    /// A non-retired writable WPv2 target already exists for this exact logical shape.
+    Live { pool_id: String, active: bool },
+    /// A matching generation is currently Draining or Removing; caller must retry instead of
+    /// falling back to a retired native pool definition.
+    Transitioning,
+    /// No live or transitioning WPv2 target exists; `next_generation > 0` indicates earlier
+    /// generations retired and must never be recreated in Kubernetes.
+    Absent { next_generation: u64 },
+}
 
 impl MongoWarmPoolV2Store {
     /// Idempotently seed both `agent` and `machine` `lane_releases` documents without DDL.
@@ -293,5 +308,92 @@ impl MongoWarmPoolV2Store {
             return Ok(None);
         };
         Ok(Some(decode_lane_release(&raw)?))
+    }
+
+    /// Resolve the authoritative writable WPv2 target (or next non-retired generation) for a
+    /// direct Create's exact shape so retired generations are never selected or recreated.
+    pub(super) async fn resolve_writable_pool_for_shape_impl(
+        &self,
+        lane: WarmPoolLane,
+        plan: &NativePoolConfiguration,
+    ) -> Result<WritablePoolShape, WarmPoolV2StoreError> {
+        let active_default_id = self
+            .get_lane_release_impl(lane)
+            .await?
+            .and_then(|doc| doc.release.active_default_pool_id);
+        let mut cursor = self
+            .targets
+            .find(doc! { "image": &plan.spec.image.uri })
+            .await?;
+        let mut best_active: Option<(u8, u64, String)> = None;
+        let mut best_preparing: Option<(u8, u64, String)> = None;
+        let mut has_transitioning = false;
+        let mut max_retired_gen: Option<u64> = None;
+
+        while let Some(raw) = cursor.try_next().await? {
+            let doc = decode_target(&raw)?;
+            let Some(cfg) = doc.configuration.as_ref() else {
+                continue;
+            };
+            if !cfg.spec.same_logical_shape(&plan.spec) || cfg.pod_policy != plan.pod_policy {
+                continue;
+            }
+            if doc.target.mode == WarmPoolMode::LaneDefault
+                && doc.target.lane_machine != lane.is_machine()
+            {
+                continue;
+            }
+            let generation = cfg.spec.generation;
+            let rank = if active_default_id.as_deref() == Some(doc.target.pool_id.as_str()) {
+                3_u8
+            } else {
+                match doc.target.mode {
+                    WarmPoolMode::LaneDefault => 2,
+                    WarmPoolMode::OperatorCustom => 1,
+                    WarmPoolMode::OnDemandCold => 0,
+                }
+            };
+            match doc.target.status {
+                WarmPoolStatus::Active => {
+                    let cand = (rank, generation, doc.target.pool_id);
+                    if best_active.as_ref().is_none_or(|b| (cand.0, cand.1) > (b.0, b.1)) {
+                        best_active = Some(cand);
+                    }
+                }
+                WarmPoolStatus::Preparing => {
+                    let cand = (rank, generation, doc.target.pool_id);
+                    if best_preparing
+                        .as_ref()
+                        .is_none_or(|b| (cand.0, cand.1) > (b.0, b.1))
+                    {
+                        best_preparing = Some(cand);
+                    }
+                }
+                WarmPoolStatus::Draining | WarmPoolStatus::Removing => {
+                    has_transitioning = true;
+                }
+                WarmPoolStatus::Retired => {
+                    max_retired_gen = Some(max_retired_gen.map_or(generation, |m| m.max(generation)));
+                }
+            }
+        }
+        if let Some((_, _, pool_id)) = best_active {
+            return Ok(WritablePoolShape::Live {
+                pool_id,
+                active: true,
+            });
+        }
+        if let Some((_, _, pool_id)) = best_preparing {
+            return Ok(WritablePoolShape::Live {
+                pool_id,
+                active: false,
+            });
+        }
+        if has_transitioning {
+            return Ok(WritablePoolShape::Transitioning);
+        }
+        Ok(WritablePoolShape::Absent {
+            next_generation: max_retired_gen.map_or(0, |g| g.saturating_add(1)),
+        })
     }
 }

@@ -116,6 +116,67 @@ impl ProvisionPoolV2Request {
         let Some(pool_control) = pool_control else {
             return Ok(None);
         };
+        let plan = pool_control
+            .plan(&NativePoolSpec {
+                cold_canary: false, generation: 0,
+                image: layer3_adapter::released_image(self.image.clone()),
+                cpu_millis: capacity.cpu_millis,
+                memory_mib: capacity.memory_mib,
+                home: self.home_volume_request.policy.clone(),
+            })
+            .map_err(|error| ProvisionPoolV2Error::Fatal(error.to_string()))?;
+        use crate::store::warm_pools_v2::WritablePoolShape;
+        match deps
+            .store
+            .resolve_writable_pool_for_shape(self.lane, &plan)
+            .await
+            .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?
+        {
+            WritablePoolShape::Live { pool_id, .. } => {
+                if deps.adapter.get_cached(&pool_id).is_none() {
+                    return Err(ProvisionPoolV2Error::Retryable(format!(
+                        "writable warm pool `{pool_id}` not yet observed in reflector cache"
+                    )));
+                }
+                self.custom_pool_id = Some(pool_id);
+                return select_and_adopt_v2(deps, &self).await.map(Some);
+            }
+            WritablePoolShape::Transitioning => {
+                return Err(ProvisionPoolV2Error::Retryable(
+                    "warm pool generation for requested shape is draining/removing".into(),
+                ));
+            }
+            WritablePoolShape::Absent { next_generation } if next_generation > 0 => {
+                // Earlier generation(s) retired in WPv2: never fall back to native gen-0 creation.
+                let Some(cold) = &deps.cold_pools else {
+                    return Err(ProvisionPoolV2Error::Retryable(
+                        "retired warm pool generation awaits WPv2 replacement".into(),
+                    ));
+                };
+                let next_spec = plan.spec.with_generation(next_generation);
+                let record = cold
+                    .ensure(&next_spec, self.lane, &deps.owner_member, now_ms())
+                    .await
+                    .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?;
+                if !cold
+                    .await_active(
+                        &record.target.pool_id,
+                        Instant::now() + deps.cold_ready_wait_budget,
+                    )
+                    .await
+                    .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?
+                {
+                    return Err(ProvisionPoolV2Error::Retryable(format!(
+                        "timed out waiting for replacement cold pool `{}`",
+                        record.target.pool_id
+                    )));
+                }
+                let _ = wait_for_cached_pool(deps, &self, &record.target.pool_id).await?;
+                self.custom_pool_id = Some(record.target.pool_id);
+                return select_and_adopt_v2(deps, &self).await.map(Some);
+            }
+            WritablePoolShape::Absent { .. } => {}
+        }
         let selected = cached_create_pool(
             deps.adapter.as_ref(),
             pool_control,

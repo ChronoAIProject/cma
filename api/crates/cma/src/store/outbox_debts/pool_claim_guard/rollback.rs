@@ -257,14 +257,12 @@ impl OutboxDebtStore {
         }
         // Bare 404 (no Claim UID observed): settle ONLY if durable send finality
         // proves the original Claim POST cannot land.
+        // Outbox debt rows store `op_id` and `op_fence` at the top level (identity.rs:109).
         let origin_op_id = row
-            .get_document("origin")
+            .get_str("op_id")
             .ok()
-            .and_then(|o| o.get_str("op_id").ok());
-        let origin_fence = row
-            .get_document("origin")
-            .ok()
-            .and_then(|o| o.get_i64("op_fence").ok());
+            .filter(|id| !id.is_empty());
+        let origin_fence = row.get_i64("op_fence").ok().filter(|f| *f > 0);
         let still_executing = parent.get_str("status").ok() == Some("provisioning")
             && parent.get_document("op_lease").ok().is_some_and(|lease| {
                 lease.get_str("phase").ok() == Some("executing")
@@ -280,7 +278,22 @@ impl OutboxDebtStore {
         if claim_post.and_then(|cp| cp.get_bool("refused").ok()) == Some(true) {
             return Ok(true);
         }
+        let guard_matches = parent
+            .get_document(V2_CLAIM_GUARD)
+            .ok()
+            .and_then(|g| decode::<V2ClaimGuardRecord>(g).ok())
+            .is_some_and(|guard| {
+                guard.debt_key == claim.debt_key
+                    && guard.claim_key == payload.claim_key
+                    && guard.pool_id == payload.pool_id
+                    && normalize_k8s_claim_name(&guard.claim_name) == k8s_claim
+                    && origin_op_id.is_some_and(|id| guard.op_id == id)
+                    && origin_fence
+                        .and_then(|f| u64::try_from(f).ok())
+                        .is_some_and(|f| guard.origin_fence == f)
+            });
         let journaled_unsent = claim_post.is_none()
+            && guard_matches
             && parent
                 .get_document("op_create_allocation_dispatch")
                 .ok()
@@ -288,12 +301,7 @@ impl OutboxDebtStore {
                     d.get_i32("provider_post_version").ok() == Some(1)
                         && origin_op_id.is_some_and(|id| d.get_str("op_id").ok() == Some(id))
                         && origin_fence.is_some_and(|f| d.get_i64("origin_fence").ok() == Some(f))
-                })
-            && parent
-                .get_document(V2_CLAIM_GUARD)
-                .ok()
-                .and_then(|g| g.get_str("debt_key").ok())
-                == Some(claim.debt_key.as_str());
+                });
         if !journaled_unsent {
             return Ok(false);
         }

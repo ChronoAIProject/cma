@@ -49,9 +49,11 @@ pub(crate) fn cached_create_pool(
         memory_mib: capacity.memory_mib,
         home: home.clone(),
     })?;
+    // Prefer matching across all live generations (highest ready generation wins) before
+    // falling back to direct gen-0 lookup for test doubles that only implement get_cached.
     Ok(cache
-        .get_cached(&plan.config_sha256)
-        .or_else(|| cache.select_cached_matching(&plan.spec, &plan.pod_policy)))
+        .select_cached_matching(&plan.spec, &plan.pod_policy)
+        .or_else(|| cache.get_cached(&plan.config_sha256)))
 }
 
 /// Normalizes a 48-hex `DeterministicKeyTree::pool_claim_name` (or an already
@@ -154,7 +156,7 @@ impl Drop for Layer3WarmPoolBridge {
 impl NativePoolControlV2Port for Layer3WarmPoolBridge {
     fn select_cached(&self, image: &str, lane: Option<WarmPoolLane>) -> Option<CachedPoolView> {
         let inventory = self.inner.inventory_cached()?;
-        let mut fallback = None;
+        let mut best: Option<((bool, u64), CachedPoolView)> = None;
         for status in inventory {
             if status.binding.spec.image.uri != image {
                 continue;
@@ -165,16 +167,13 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
             if view.is_terminating() {
                 continue;
             }
-            let mode = infer_mode(&view);
-            let projected = self.project_cached_view(&view, lane, mode);
-            if status.has_ready_spare() {
-                return Some(projected);
-            }
-            if fallback.is_none() {
-                fallback = Some(projected);
+            let rank = (status.has_ready_spare(), status.binding.spec.generation);
+            if best.as_ref().is_none_or(|(b, _)| rank > *b) {
+                let mode = infer_mode(&view);
+                best = Some((rank, self.project_cached_view(&view, lane, mode)));
             }
         }
-        fallback
+        best.map(|(_, view)| view)
     }
     fn get_cached(&self, pool_id: &str) -> Option<CachedPoolView> {
         let view = self.inner.get_cached_pool(pool_id)?;
@@ -191,7 +190,7 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
         pod_policy: &layer3_adapter::agent_sandbox::NativePoolPodPolicy,
     ) -> Option<CachedPoolView> {
         let inventory = self.inner.inventory_cached()?;
-        let mut fallback = None;
+        let mut best: Option<((bool, u64), CachedPoolView)> = None;
         for status in inventory {
             if !status.binding.spec.same_logical_shape(spec)
                 || &status.binding.pod_policy != pod_policy
@@ -204,16 +203,13 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
             if view.is_terminating() {
                 continue;
             }
-            let mode = infer_mode(&view);
-            let projected = self.project_cached_view(&view, None, mode);
-            if status.has_ready_spare() {
-                return Some(projected);
-            }
-            if fallback.is_none() {
-                fallback = Some(projected);
+            let rank = (status.has_ready_spare(), status.binding.spec.generation);
+            if best.as_ref().is_none_or(|(b, _)| rank > *b) {
+                let mode = infer_mode(&view);
+                best = Some((rank, self.project_cached_view(&view, None, mode)));
             }
         }
-        fallback
+        best.map(|(_, view)| view)
     }
 
     fn watch_changed(&self) -> watch::Receiver<u64> {

@@ -41,6 +41,7 @@ use crate::{
 };
 
 pub(crate) use documents::{LaneReleaseDoc, WarmPoolTargetDoc};
+pub(crate) use release_queries::WritablePoolShape;
 use types::AdminOpSettlementKey;
 pub(crate) use types::{
     AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, ClaimGuardReceipt,
@@ -227,6 +228,14 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
         lane: Option<WarmPoolLane>,
         include_retired: bool,
     ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError>;
+
+    async fn resolve_writable_pool_for_shape(
+        &self,
+        _lane: WarmPoolLane,
+        _plan: &layer3_adapter::agent_sandbox::NativePoolConfiguration,
+    ) -> Result<WritablePoolShape, WarmPoolV2StoreError> {
+        Ok(WritablePoolShape::Absent { next_generation: 0 })
+    }
 }
 
 #[async_trait::async_trait]
@@ -420,6 +429,14 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
     ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
         self.list_targets_for_admin_impl(lane, include_retired)
             .await
+    }
+
+    async fn resolve_writable_pool_for_shape(
+        &self,
+        lane: WarmPoolLane,
+        plan: &layer3_adapter::agent_sandbox::NativePoolConfiguration,
+    ) -> Result<WritablePoolShape, WarmPoolV2StoreError> {
+        self.resolve_writable_pool_for_shape_impl(lane, plan).await
     }
 }
 
