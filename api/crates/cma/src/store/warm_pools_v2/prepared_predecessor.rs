@@ -79,7 +79,10 @@ pub(super) async fn recover_predecessor(
         claim_name: raw_claim,
         sandbox_id: id.to_string(),
         is_prepared_refill: true,
+        claim_uid: Some(authority.claim_uid),
         last_known_sandbox_name: Some(authority.sandbox_name),
+        last_known_sandbox_uid: Some(authority.sandbox_uid),
+        last_known_pvc_uid: Some(authority.pvc_uid),
     };
     let evidence = format!("k8s-claim-absent:{}", authority.claim_name);
     let exact = doc! {

@@ -108,6 +108,10 @@ impl Inbound<'_> {
             _ => false,
         };
         if !sender_is_live {
+            // The cluster HMAC already verified this peer. Prompt an immediate
+            // membership refresh so a newly restarted incarnation is discovered
+            // without waiting out the heartbeat interval.
+            relay.coordinator.request_membership_refresh();
             return Err(StatusCode::FORBIDDEN);
         }
         let Some(view) = self.wake.routing.snapshot(now) else {

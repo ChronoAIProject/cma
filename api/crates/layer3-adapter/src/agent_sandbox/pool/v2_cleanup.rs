@@ -1,13 +1,19 @@
 //! Confirms provider objects are gone after an aborted warm-pool claim without LIST calls.
+//!
+//! Checkpoints Claim UID, assigned Sandbox name/UID, and PVC UID BEFORE issuing
+//! any Foreground DELETE, validates every ownerReference UID before deleting or
+//! certifying absence, and requires absence of Claim, original Sandbox, Pod, and PVC.
 use kube::api::{DeleteParams, DynamicObject, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
 
-use super::v2_claim::AbortedClaimAbsence;
+use super::v2_claim::{AbortedClaimAbsence, AbortedClaimCheckpoint};
 use super::{
     api_error, model, rejected, unavailable, AgentSandboxPools, Result, DIGEST_ANNOTATION,
     OWNER_LABEL,
 };
 use crate::AdapterError;
+
+const SANDBOX_API_VERSION: &str = "agents.x-k8s.io/v1beta1";
 
 impl AgentSandboxPools {
     /// Confirm the live definition matches the recorded retirement identity.
@@ -40,21 +46,26 @@ impl AgentSandboxPools {
         Ok(())
     }
 
-    /// Confirms provider objects are gone after a failed or aborted claim without LIST calls.
-    ///
-    /// Issues `Foreground` DELETE with UID+RV preconditions and returns `ConfirmedAbsent` ONLY
-    /// once `SandboxClaim` (and any supplied `last_known_sandbox_name` member/PVC) are 404.
+    /// Checkpoint Claim/descendant identities before DELETE and prove physical
+    /// absence of Claim, original Sandbox, Pod, and PVC without LIST calls.
     pub async fn delete_aborted_claim_and_confirm_absent(
         &self,
         claim_name: &str,
         expected_claim_key: &str,
-        last_known_sandbox_name: Option<&str>,
+        recorded: &AbortedClaimCheckpoint,
     ) -> Result<AbortedClaimAbsence> {
         if !super::super::model::dns_label(claim_name)
             || !crate::provider_finality::digest(expected_claim_key)
         {
             return Err(rejected("invalid aborted claim cleanup parameters"));
         }
+        if let Some(name) = recorded.sandbox_name.as_deref() {
+            if !super::super::model::dns_label(name) {
+                return Err(rejected("invalid sandbox_name in aborted claim checkpoint"));
+            }
+        }
+        let mut next = recorded.clone();
+
         if let Some(claim) = self.claims.get_opt(claim_name).await.map_err(api_error)? {
             if claim.namespace().as_deref() != Some(&self.config.namespace)
                 || claim.labels().get(OWNER_LABEL) != Some(&self.config.deployment)
@@ -67,6 +78,32 @@ impl AgentSandboxPools {
                 return Err(rejected(
                     "aborted claim cleanup refused: foreign or mismatched claim key",
                 ));
+            }
+            let claim_uid = require_uid(&claim, "SandboxClaim")?;
+            merge_uid(&mut next.claim_uid, &claim_uid, "SandboxClaim")?;
+            let observed_sbx = claim
+                .data
+                .pointer("/status/sandbox/name")
+                .and_then(|v| v.as_str())
+                .filter(|v| !v.is_empty());
+            if let Some(sbx) = observed_sbx {
+                if !super::super::model::dns_label(sbx) {
+                    return Err(rejected("invalid assigned Sandbox name on aborted Claim"));
+                }
+                if next.sandbox_name.as_deref().is_some_and(|exp| exp != sbx) {
+                    return Err(rejected(
+                        "aborted claim cleanup refused: assigned Sandbox name changed",
+                    ));
+                }
+                next.sandbox_name = Some(sbx.to_owned());
+            }
+            if let Some(sbx) = next.sandbox_name.clone() {
+                self.observe_descendants_for_checkpoint(claim_name, &claim_uid, &sbx, &mut next)
+                    .await?;
+            }
+            // Persist newly discovered Claim/descendant identities BEFORE issuing DELETE.
+            if &next != recorded {
+                return Ok(AbortedClaimAbsence::NeedsCheckpoint(next));
             }
             if claim.metadata.deletion_timestamp.is_none() {
                 let params = foreground_delete_params(&claim)?;
@@ -85,33 +122,61 @@ impl AgentSandboxPools {
             }
         }
 
-        if let Some(sbx) = last_known_sandbox_name.filter(|s| !s.is_empty()) {
-            if !super::super::model::dns_label(sbx) {
-                return Err(rejected(
-                    "invalid last_known_sandbox_name for claim cleanup",
-                ));
-            }
-            let volume_name = format!("home-{sbx}");
-            let (member_res, volume_res) = tokio::join!(
-                self.members.get_opt(sbx),
-                self.volumes.get_opt(&volume_name)
-            );
-            if let Some(member) = member_res.map_err(api_error)? {
-                let owned_by_claim = member
-                    .metadata
-                    .owner_references
+        let target_sbx = next
+            .sandbox_name
+            .clone()
+            .unwrap_or_else(|| claim_name.to_owned());
+        let target_sbx = target_sbx.as_str();
+        if !super::super::model::dns_label(target_sbx) {
+            return Err(rejected("invalid target Sandbox name for claim cleanup"));
+        }
+        let volume_name = format!("home-{target_sbx}");
+        let (member_res, pod_res, volume_res) = tokio::join!(
+            self.members.get_opt(target_sbx),
+            self.pods.get_opt(target_sbx),
+            self.volumes.get_opt(&volume_name)
+        );
+        let member = member_res.map_err(api_error)?;
+        let pod = pod_res.map_err(api_error)?;
+        let volume = volume_res.map_err(api_error)?;
+
+        let mut active_member_uid = next.sandbox_uid.clone();
+        if let Some(member) = member {
+            if let Some(owner_uid) = owner_ref_uid(&member, super::API_VERSION, "SandboxClaim", claim_name) {
+                let claim_matches = next
+                    .claim_uid
                     .as_deref()
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|o| {
-                        o.api_version == super::API_VERSION
-                            && o.kind == "SandboxClaim"
-                            && o.name == claim_name
-                    });
-                if owned_by_claim {
+                    .is_none_or(|expected| expected == owner_uid);
+                let member_uid = require_uid(&member, "Sandbox")?;
+                let member_matches = next
+                    .sandbox_uid
+                    .as_deref()
+                    .is_none_or(|expected| expected == member_uid);
+                if claim_matches && member_matches {
+                    if next.claim_uid.is_none() {
+                        next.claim_uid = Some(owner_uid.to_owned());
+                    }
+                    if next.sandbox_name.is_none() {
+                        next.sandbox_name = Some(target_sbx.to_owned());
+                    }
+                    if next.sandbox_uid.is_none() {
+                        next.sandbox_uid = Some(member_uid.clone());
+                    }
+                    active_member_uid = Some(member_uid.clone());
+                    if let Some(vol) = volume.as_ref() {
+                        if owner_ref_uid_pvc(vol, SANDBOX_API_VERSION, "Sandbox", target_sbx)
+                            == Some(member_uid.as_str())
+                        {
+                            let pvc_uid = require_uid_pvc(vol)?;
+                            merge_uid(&mut next.pvc_uid, &pvc_uid, "PersistentVolumeClaim")?;
+                        }
+                    }
+                    if &next != recorded {
+                        return Ok(AbortedClaimAbsence::NeedsCheckpoint(next));
+                    }
                     if member.metadata.deletion_timestamp.is_none() {
                         let params = foreground_delete_params(&member)?;
-                        match self.members.delete(sbx, &params).await {
+                        match self.members.delete(target_sbx, &params).await {
                             Ok(_) => return Ok(AbortedClaimAbsence::StillTerminating),
                             Err(kube::Error::Api(err)) if err.code == 404 => {}
                             Err(kube::Error::Api(err)) if err.code == 412 => {
@@ -126,26 +191,176 @@ impl AgentSandboxPools {
                     }
                 }
             }
-            if let Some(volume) = volume_res.map_err(api_error)? {
-                let owned_by_sbx = volume
-                    .metadata
-                    .owner_references
+        }
+
+        if let Some(pod) = pod {
+            if let Some(owner_uid) = owner_ref_uid(&pod, SANDBOX_API_VERSION, "Sandbox", target_sbx) {
+                let matches = match active_member_uid.as_deref() {
+                    Some(expected) => expected == owner_uid,
+                    None => pod.labels().get(OWNER_LABEL) == Some(&self.config.deployment),
+                };
+                if matches {
+                    if next.sandbox_name.is_none() {
+                        next.sandbox_name = Some(target_sbx.to_owned());
+                    }
+                    if next.sandbox_uid.is_none() {
+                        next.sandbox_uid = Some(owner_uid.to_owned());
+                        return Ok(AbortedClaimAbsence::NeedsCheckpoint(next));
+                    }
+                    if pod.metadata.deletion_timestamp.is_none() {
+                        let params = foreground_delete_params(&pod)?;
+                        match self.pods.delete(target_sbx, &params).await {
+                            Ok(_) => return Ok(AbortedClaimAbsence::StillTerminating),
+                            Err(kube::Error::Api(err)) if err.code == 404 => {}
+                            Err(kube::Error::Api(err)) if err.code == 412 => {
+                                return Err(unavailable(
+                                    "Kubernetes precondition failed deleting aborted Pod",
+                                ));
+                            }
+                            Err(err) => return Err(api_error(err)),
+                        }
+                    } else {
+                        return Ok(AbortedClaimAbsence::StillTerminating);
+                    }
+                }
+            }
+        }
+
+        if let Some(volume) = volume {
+            if let Some(owner_uid) =
+                owner_ref_uid_pvc(&volume, SANDBOX_API_VERSION, "Sandbox", target_sbx)
+            {
+                let vol_uid = require_uid_pvc(&volume)?;
+                let member_matches = match active_member_uid.as_deref() {
+                    Some(expected) => expected == owner_uid,
+                    None => next.claim_uid.is_some(),
+                };
+                let pvc_matches = next
+                    .pvc_uid
                     .as_deref()
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|o| {
-                        o.api_version == "agents.x-k8s.io/v1beta1"
-                            && o.kind == "Sandbox"
-                            && o.name == sbx
-                    });
-                if owned_by_sbx {
+                    .is_none_or(|expected| expected == vol_uid);
+                if member_matches && pvc_matches {
+                    if next.sandbox_uid.is_none() {
+                        next.sandbox_uid = Some(owner_uid.to_owned());
+                    }
+                    if next.pvc_uid.is_none() {
+                        next.pvc_uid = Some(vol_uid);
+                    }
+                    if &next != recorded {
+                        return Ok(AbortedClaimAbsence::NeedsCheckpoint(next));
+                    }
                     return Ok(AbortedClaimAbsence::StillTerminating);
                 }
             }
         }
 
-        Ok(AbortedClaimAbsence::ConfirmedAbsent)
+        Ok(AbortedClaimAbsence::ConfirmedAbsent {
+            observed_claim_uid: next.claim_uid,
+        })
     }
+
+    async fn observe_descendants_for_checkpoint(
+        &self,
+        claim_name: &str,
+        claim_uid: &str,
+        sbx: &str,
+        next: &mut AbortedClaimCheckpoint,
+    ) -> Result<()> {
+        let volume_name = format!("home-{sbx}");
+        let (member_res, volume_res) = tokio::join!(
+            self.members.get_opt(sbx),
+            self.volumes.get_opt(&volume_name)
+        );
+        let member = member_res.map_err(api_error)?;
+        let volume = volume_res.map_err(api_error)?;
+        if let Some(member) = member {
+            if owner_ref_uid(&member, super::API_VERSION, "SandboxClaim", claim_name)
+                == Some(claim_uid)
+            {
+                let member_uid = require_uid(&member, "Sandbox")?;
+                merge_uid(&mut next.sandbox_uid, &member_uid, "Sandbox")?;
+                if let Some(vol) = volume {
+                    if owner_ref_uid_pvc(&vol, SANDBOX_API_VERSION, "Sandbox", sbx)
+                        == Some(member_uid.as_str())
+                    {
+                        let pvc_uid = require_uid_pvc(&vol)?;
+                        merge_uid(&mut next.pvc_uid, &pvc_uid, "PersistentVolumeClaim")?;
+                    }
+                }
+            }
+        } else if let (Some(vol), Some(expected_sbx_uid)) = (volume, next.sandbox_uid.as_deref()) {
+            if owner_ref_uid_pvc(&vol, SANDBOX_API_VERSION, "Sandbox", sbx)
+                == Some(expected_sbx_uid)
+            {
+                let pvc_uid = require_uid_pvc(&vol)?;
+                merge_uid(&mut next.pvc_uid, &pvc_uid, "PersistentVolumeClaim")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn require_uid(obj: &DynamicObject, kind: &str) -> Result<String> {
+    obj.uid()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| rejected(&format!("Kubernetes {kind} UID missing")))
+}
+
+fn require_uid_pvc(pvc: &k8s_openapi::api::core::v1::PersistentVolumeClaim) -> Result<String> {
+    pvc.uid()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| rejected("Kubernetes PersistentVolumeClaim UID missing"))
+}
+
+fn merge_uid(slot: &mut Option<String>, observed: &str, kind: &str) -> Result<()> {
+    match slot.as_deref() {
+        Some(existing) if existing != observed => {
+            Err(rejected(&format!("aborted {kind} UID mismatch")))
+        }
+        Some(_) => Ok(()),
+        None => {
+            *slot = Some(observed.to_owned());
+            Ok(())
+        }
+    }
+}
+
+fn owner_ref_uid<'a>(
+    obj: &'a DynamicObject,
+    api_version: &str,
+    kind: &str,
+    name: &str,
+) -> Option<&'a str> {
+    obj.metadata
+        .owner_references
+        .as_deref()?
+        .iter()
+        .find(|o| {
+            o.api_version == api_version
+                && o.kind == kind
+                && o.name == name
+                && !o.uid.is_empty()
+        })
+        .map(|o| o.uid.as_str())
+}
+
+fn owner_ref_uid_pvc<'a>(
+    pvc: &'a k8s_openapi::api::core::v1::PersistentVolumeClaim,
+    api_version: &str,
+    kind: &str,
+    name: &str,
+) -> Option<&'a str> {
+    pvc.metadata
+        .owner_references
+        .as_deref()?
+        .iter()
+        .find(|o| {
+            o.api_version == api_version
+                && o.kind == kind
+                && o.name == name
+                && !o.uid.is_empty()
+        })
+        .map(|o| o.uid.as_str())
 }
 
 pub(super) fn foreground_delete_params(obj: &DynamicObject) -> Result<DeleteParams> {

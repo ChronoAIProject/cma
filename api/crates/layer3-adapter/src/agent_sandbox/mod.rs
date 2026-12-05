@@ -66,7 +66,8 @@ pub use network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{
     isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
-    v2_claim_name, AbortedClaimAbsence, CachedPoolView, CachedStaticNetPol, DetachedHomeAuthority,
+    v2_claim_name, AbortedClaimAbsence, AbortedClaimCheckpoint, CachedPoolView, CachedStaticNetPol,
+    DetachedHomeAuthority,
     MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault, NativePoolControlV2,
     PoolFenceMetadata, PoolProjection, PoolReconcileSpec, PoolReflectorCache, PoolReflectorHandle,
     PoolRemovalStatus, ReflectorHealth, StaticNetworkPolicyReceipt, V2ClaimFence, V2ClaimRequest,

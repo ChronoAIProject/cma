@@ -332,26 +332,27 @@ async fn layer3_warm_pool_bridge_normalizes_claim_name_and_enforces_claim_key_on
     // Aborted-claim cleanup forwards expected_claim_key and fails closed on mismatch.
     mock.set_claim_termination_polls(&full_claim_name, 1);
     let wrong_key = "0".repeat(64);
+    let empty_cp = layer3_adapter::agent_sandbox::AbortedClaimCheckpoint::default();
     assert!(matches!(
         cleanup
-            .delete_aborted_claim_and_confirm_absent(&bare_claim_name, &wrong_key, None)
+            .delete_aborted_claim_and_confirm_absent(&bare_claim_name, &wrong_key, &empty_cp)
             .await,
         Err(AdapterError::Rejected(_))
     ));
     assert_eq!(
         cleanup
-            .delete_aborted_claim_and_confirm_absent(&bare_claim_name, &claim_key, None)
+            .delete_aborted_claim_and_confirm_absent(&bare_claim_name, &claim_key, &empty_cp)
             .await
             .unwrap(),
         AbortedClaimAbsence::StillTerminating
     );
     assert!(matches!(
         cleanup
-            .delete_aborted_claim_and_confirm_absent(&bare_claim_name, &claim_key, None)
+            .delete_aborted_claim_and_confirm_absent(&bare_claim_name, &claim_key, &empty_cp)
             .await
             .unwrap(),
         AbortedClaimAbsence::ConfirmedAbsent { evidence_id }
-            if evidence_id == format!("k8s-claim-absent:{full_claim_name}")
+            if evidence_id.starts_with(&format!("k8s-claim-absent:{full_claim_name}"))
     ));
     assert_eq!(mock.list_calls(), 0);
 }

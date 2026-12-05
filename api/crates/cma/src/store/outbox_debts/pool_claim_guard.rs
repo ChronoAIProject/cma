@@ -17,6 +17,10 @@ use crate::store::{
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
+use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
+
+mod rollback;
+pub(crate) use rollback::RollbackClaimGuardState;
 
 pub(crate) const POOL_CLAIM_ADOPTED_EVIDENCE: &str = "pool_claim_adopted";
 
@@ -29,10 +33,25 @@ pub(crate) struct PoolClaimCleanupPayload {
     pub sandbox_id: String,
     pub is_prepared_refill: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_known_sandbox_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_known_sandbox_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_known_pvc_uid: Option<String>,
 }
 
 impl PoolClaimCleanupPayload {
+    pub(crate) fn checkpoint(&self) -> AbortedClaimCheckpoint {
+        AbortedClaimCheckpoint {
+            claim_uid: self.claim_uid.clone(),
+            sandbox_name: self.last_known_sandbox_name.clone(),
+            sandbox_uid: self.last_known_sandbox_uid.clone(),
+            pvc_uid: self.last_known_pvc_uid.clone(),
+        }
+    }
+
     pub(super) fn validate(&self, origin: &Origin) -> Result<(), WriterError> {
         if !matches!(origin.resource, DebtResource::Sandbox(_)) {
             return Err(WriterError::Invalid(
@@ -55,8 +74,16 @@ impl PoolClaimCleanupPayload {
                 "prepared refill must use system owner",
             ));
         }
-        if let Some(name) = &self.last_known_sandbox_name {
-            nonempty(name)?;
+        for value in [
+            &self.claim_uid,
+            &self.last_known_sandbox_name,
+            &self.last_known_sandbox_uid,
+            &self.last_known_pvc_uid,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            nonempty(value)?;
         }
         Ok(())
     }

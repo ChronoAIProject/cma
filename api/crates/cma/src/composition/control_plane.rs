@@ -180,6 +180,11 @@ impl ControlPlaneComposition {
             routing.clone(),
             worker_holder.clone(),
         )?;
+        stores
+            .sandbox_model
+            .install_post_commit_wake(wake.clone())
+            .map_err(|error| error.to_string())?;
+        wake.spawn_startup_peer_refresh();
         let admin = runtime_inventory::admin_state(
             config.features,
             Arc::clone(&settings),

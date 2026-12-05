@@ -70,7 +70,10 @@ pub use static_netpol::{
     isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
     StaticNetworkPolicyReceipt, STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
 };
-pub use v2_claim::{AbortedClaimAbsence, DetachedHomeAuthority, V2ClaimFence, V2ClaimRequest};
+pub use v2_claim::{
+    AbortedClaimAbsence, AbortedClaimCheckpoint, DetachedHomeAuthority, V2ClaimFence,
+    V2ClaimRequest,
+};
 pub use v2_control::{
     NativePoolControlV2, PoolFenceMetadata, PoolReconcileSpec, PoolRemovalStatus,
 };

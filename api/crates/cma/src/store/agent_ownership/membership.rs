@@ -107,27 +107,66 @@ impl MongoAgentOwnership {
         }
         // Registration is single-use. An ambiguous response requires a fresh
         // process identity; a later restart cannot revive the old incarnation.
-        let expires_at = self
+        let now_ms = self
             .server_now_with(|error| {
                 // This read is before any registration write. An unavailable
                 // insert or heartbeat may have committed and is left unclassified.
                 crate::startup::observe_mongo_startup_error(&error);
                 unavailable(error)
             })
-            .await?
+            .await?;
+        let expires_at = now_ms
             .checked_add(DEFAULT_LEASE_MS as i64)
             .ok_or_else(|| invalid("membership time overflow"))?;
-        self.members
-            .insert_one(doc! {
-                "_id": &member.instance_id, "document_schema_version": 1_i64,
-                "protocol": i64::from(member.protocol),
-                "relay_address": &member.relay_address,
-                "draining": false, "owned_agents": 0_i64,
-                "max_owned_agents": i64::from(member.max_owned_agents),
-                "expires_at": mongodb::bson::DateTime::from_millis(expires_at),
-            })
-            .await
-            .map_err(unavailable)?;
+        let incarnation = super::incarnation::claim_process_incarnation(&member.instance_id);
+        let mut row = doc! {
+            "_id": &member.instance_id, "document_schema_version": 1_i64,
+            "protocol": i64::from(member.protocol),
+            "relay_address": &member.relay_address,
+            "draining": false, "owned_agents": 0_i64,
+            "max_owned_agents": i64::from(member.max_owned_agents),
+            "expires_at": mongodb::bson::DateTime::from_millis(expires_at),
+        };
+        if let super::incarnation::IncarnationClaim::Acquired(ref claim) = incarnation {
+            row.insert("pod_uid", &claim.pod_uid);
+            row.insert("container_incarnation", &claim.container_incarnation);
+        }
+        self.members.insert_one(row).await.map_err(unavailable)?;
+        // Only when the kernel lock and pod mountinfo prove the exact prior
+        // container incarnation terminated, conditionally expire that single member.
+        if let super::incarnation::IncarnationClaim::Acquired(claim) = incarnation {
+            if let Some(prior) = claim.prior {
+                let superseded = self
+                    .members
+                    .update_one(
+                        doc! {
+                            "_id": &prior.instance_id,
+                            "pod_uid": &claim.pod_uid,
+                            "container_incarnation": &prior.container_incarnation,
+                            "terminated_by_incarnation": { "$exists": false },
+                        },
+                        doc! {
+                            "$set": {
+                                "expires_at": mongodb::bson::DateTime::from_millis(now_ms.saturating_sub(1)),
+                                "draining": true,
+                                "terminated_by_incarnation": &member.instance_id,
+                            }
+                        },
+                    )
+                    .await
+                    .map_err(unavailable)?;
+                if superseded.modified_count == 1 {
+                    tracing::info!(
+                        instance_id = %member.instance_id,
+                        prior_instance_id = %prior.instance_id,
+                        pod_uid = %claim.pod_uid,
+                        prior_incarnation = %prior.container_incarnation,
+                        current_incarnation = %claim.container_incarnation,
+                        "superseded proved-terminated prior AM container incarnation"
+                    );
+                }
+            }
+        }
         let membership = self.current_membership().await?;
         if !membership.members.iter().any(|row| {
             row.instance_id == member.instance_id && !row.draining && row.is_live(membership.now_ms)

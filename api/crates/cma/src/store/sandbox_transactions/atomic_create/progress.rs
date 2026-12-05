@@ -103,6 +103,8 @@ impl MongoSandboxStore {
                         origin,
                     ]},
                     {"$eq": [{"$type": dispatch}, "missing"]},
+                    {"$eq": [{"$type": "$warm_pool_v2_claim_guard"}, "missing"]},
+                    {"$eq": [{"$type": "$warm_pool_v2_detached_authority"}, "missing"]},
                     {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
                     {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
                 ]}},

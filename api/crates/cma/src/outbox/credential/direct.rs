@@ -45,9 +45,9 @@ const MAX_CREDENTIAL_ID_BYTES: usize = 128;
 /// (`CredentialSettlement::Receipts`).
 pub(crate) const DIRECT_MINT_QUIESCENCE_MS: i64 = 20_000;
 
-#[derive(serde::Serialize)]
+#[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-enum DirectDisposition {
+pub(super) enum DirectDisposition {
     Revoked,
     Absent,
 }
@@ -152,6 +152,8 @@ impl QuiescenceClock for NoQuiescenceClock {
     }
 }
 
+pub(super) type AttemptRevocations = std::collections::BTreeMap<(String, String), DirectDisposition>;
+
 pub(super) struct DirectContext<'a> {
     pub owner: &'a SubjectId,
     pub provider_identity: &'a str,
@@ -166,6 +168,7 @@ impl CredentialRetirement<'_> {
     pub(super) async fn revoke_directly(
         &self,
         context: DirectContext<'_>,
+        attempt_revoked: &mut AttemptRevocations,
         clock: &dyn QuiescenceClock,
         is_current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<DirectOutcome, CredentialFailure> {
@@ -204,7 +207,9 @@ impl CredentialRetirement<'_> {
                     }
                     None => None,
                 };
-                let revoked = self.revoke_issued(mint_op_id, grant, is_current).await?;
+                let revoked = self
+                    .revoke_issued(provider_identity, mint_op_id, grant, attempt_revoked, is_current)
+                    .await?;
                 let mut watch = None;
                 if revoked.is_empty() {
                     if let (Some(quiescence), Some(pre_read_ms)) = (mint_quiescence, pre_read_ms) {
@@ -238,7 +243,9 @@ impl CredentialRetirement<'_> {
             CredentialTarget::Key {
                 provider_key_id, ..
             } => {
-                let disposition = self.revoke_key(provider_key_id, grant, is_current).await?;
+                let disposition = self
+                    .revoke_key(provider_identity, provider_key_id, grant, attempt_revoked, is_current)
+                    .await?;
                 (
                     serde_json::to_vec(&(
                         "direct_revocation",
@@ -264,8 +271,10 @@ impl CredentialRetirement<'_> {
     /// gone answers 404; the final listing decides.
     async fn revoke_issued(
         &self,
+        provider_identity: &str,
         operation: &str,
         grant: &SecretValue,
+        attempt_revoked: &mut AttemptRevocations,
         is_current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<Vec<String>, CredentialFailure> {
         use CredentialFailure::{CustodyLost, Retry};
@@ -275,10 +284,16 @@ impl CredentialRetirement<'_> {
             if !is_current() {
                 return Err(CustodyLost);
             }
-            match self.issuer.revoke(key, grant.expose()).await {
-                Ok(()) | Err(KeyIssuerError::Refused(404)) => {}
-                Err(error) => return Err(issuer_failure(error)),
+            let dedup_key = (provider_identity.to_owned(), key.clone());
+            if attempt_revoked.contains_key(&dedup_key) {
+                continue;
             }
+            let disposition = match self.issuer.revoke(key, grant.expose()).await {
+                Ok(()) => DirectDisposition::Revoked,
+                Err(KeyIssuerError::Refused(404)) => DirectDisposition::Absent,
+                Err(error) => return Err(issuer_failure(error)),
+            };
+            attempt_revoked.insert(dedup_key, disposition);
         }
         if !is_current() {
             return Err(CustodyLost);
@@ -292,18 +307,27 @@ impl CredentialRetirement<'_> {
     /// Delete one exact key, then settle only from the owner's raw inventory.
     async fn revoke_key(
         &self,
+        provider_identity: &str,
         key: &str,
         grant: &SecretValue,
+        attempt_revoked: &mut AttemptRevocations,
         is_current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<DirectDisposition, CredentialFailure> {
         use CredentialFailure::{CustodyLost, Retry};
 
-        let disposition = match self.issuer.revoke(key, grant.expose()).await {
-            Ok(()) => DirectDisposition::Revoked,
-            // A replay after the original deletion, or a key the provider no
-            // longer holds active for this owner.
-            Err(KeyIssuerError::Refused(404 | 409)) => DirectDisposition::Absent,
-            Err(error) => return Err(issuer_failure(error)),
+        let dedup_key = (provider_identity.to_owned(), key.to_owned());
+        let disposition = if let Some(&prior) = attempt_revoked.get(&dedup_key) {
+            prior
+        } else {
+            let disposition = match self.issuer.revoke(key, grant.expose()).await {
+                Ok(()) => DirectDisposition::Revoked,
+                // A replay after the original deletion, or a key the provider no
+                // longer holds active for this owner.
+                Err(KeyIssuerError::Refused(404 | 409)) => DirectDisposition::Absent,
+                Err(error) => return Err(issuer_failure(error)),
+            };
+            attempt_revoked.insert(dedup_key, disposition);
+            disposition
         };
         if !is_current() {
             return Err(CustodyLost);

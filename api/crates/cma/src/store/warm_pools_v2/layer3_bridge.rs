@@ -14,10 +14,10 @@ use std::{
 use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode};
 use layer3_adapter::{
     agent_sandbox::{
-        AbortedClaimAbsence as L3AbortedClaimAbsence, CachedPoolView as L3CachedPoolView,
-        DetachedHomeAuthority as L3DetachedHomeAuthority, NativePoolBinding,
-        NativePoolClaimRequest, NativePoolControl, NativePoolControlV2, NativePoolSpec,
-        V2ClaimRequest as L3V2ClaimRequest,
+        AbortedClaimAbsence as L3AbortedClaimAbsence, AbortedClaimCheckpoint,
+        CachedPoolView as L3CachedPoolView, DetachedHomeAuthority as L3DetachedHomeAuthority,
+        NativePoolBinding, NativePoolClaimRequest, NativePoolControl, NativePoolControlV2,
+        NativePoolSpec, V2ClaimRequest as L3V2ClaimRequest,
     },
     AdapterError, HomeVolumePolicy, SandboxCapacity,
 };
@@ -223,22 +223,25 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
         &self,
         claim_name: &str,
         expected_claim_key: &str,
-        last_known_sandbox_name: Option<&str>,
+        checkpoint: &AbortedClaimCheckpoint,
     ) -> layer3_adapter::Result<AbortedClaimAbsence> {
         let k8s_claim_name = normalize_k8s_claim_name(claim_name);
         match self
             .inner
-            .delete_aborted_claim_and_confirm_absent(
-                &k8s_claim_name,
-                expected_claim_key,
-                last_known_sandbox_name,
-            )
+            .delete_aborted_claim_and_confirm_absent(&k8s_claim_name, expected_claim_key, checkpoint)
             .await?
         {
-            L3AbortedClaimAbsence::ConfirmedAbsent => Ok(AbortedClaimAbsence::ConfirmedAbsent {
-                evidence_id: format!("k8s-claim-absent:{k8s_claim_name}"),
-            }),
+            L3AbortedClaimAbsence::ConfirmedAbsent { observed_claim_uid } => {
+                let evidence_id = match observed_claim_uid.filter(|uid| !uid.is_empty()) {
+                    Some(uid) => format!("k8s-claim-absent:{k8s_claim_name}:uid:{uid}"),
+                    None => format!("k8s-claim-absent:{k8s_claim_name}"),
+                };
+                Ok(AbortedClaimAbsence::ConfirmedAbsent { evidence_id })
+            }
             L3AbortedClaimAbsence::StillTerminating => Ok(AbortedClaimAbsence::StillTerminating),
+            L3AbortedClaimAbsence::NeedsCheckpoint(next) => {
+                Ok(AbortedClaimAbsence::NeedsCheckpoint(next))
+            }
         }
     }
 }

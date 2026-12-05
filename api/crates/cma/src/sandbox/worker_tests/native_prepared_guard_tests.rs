@@ -393,6 +393,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
                 }
             }),
             observed_home: None,
+            detached_home: None,
             claim_cleanup: checkpoint.clone(),
         };
         let parent_row = database.collection::<Document>("sandboxes");

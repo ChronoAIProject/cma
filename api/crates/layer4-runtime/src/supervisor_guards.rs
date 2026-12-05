@@ -136,6 +136,7 @@ impl Supervisor {
         Ok(WorktreeTarget { workspace, name })
     }
 
+    #[cfg(test)]
     pub(crate) async fn dispatch_mutation<P, R>(
         &self,
         fence: u64,
@@ -152,6 +153,7 @@ impl Supervisor {
             .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn dispatch_mutation_checked<P, R>(
         &self,
         fence: u64,
@@ -165,28 +167,42 @@ impl Supervisor {
         P: Send,
         R: DeserializeOwned + Serialize + Send,
     {
+        let sessions: Vec<&OwnerSession> = session.into_iter().collect();
+        self.dispatch_mutation_with_sessions(fence, mutation, payload, &sessions, effect, checks)
+            .await
+    }
+
+    pub(crate) async fn dispatch_mutation_with_sessions<P, R>(
+        &self,
+        fence: u64,
+        mutation: Mutation,
+        payload: P,
+        sessions: &[&OwnerSession],
+        effect: MutationExecutor<P, R>,
+        checks: Option<MutationChecks<P, R>>,
+    ) -> Fenced<R>
+    where
+        P: Send,
+        R: DeserializeOwned + Serialize + Send,
+    {
         // Keep concurrent requests from driving a Started effect twice.
-        let owner = match session {
-            Some(session) => Some(session.permit().await?),
-            None => None,
-        };
+        // Validate every session before waiting, release precheck permits
+        // so renewals and ownership confirmation are not blocked while queued,
+        // then reacquire and hold all live permits under operation_gate.
+        for session in sessions {
+            session.permit().await?;
+        }
         let _operation = self.operation_gate.lock().await;
-        if owner
-            .as_ref()
-            .and_then(|permit| permit.deadline())
-            .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
-        {
-            return Err(RuntimeError::rejected(
-                "manager_ownership_stale",
-                "transport ownership expired while waiting for dispatch",
-            ));
+        let mut permits = Vec::with_capacity(sessions.len());
+        for session in sessions {
+            permits.push(session.permit().await?);
         }
         let result = self
             .dispatch_admitted(fence, mutation, payload, effect, checks)
             .await;
         drop(_operation);
-        drop(owner);
-        if let Some(session) = session {
+        drop(permits);
+        for session in sessions {
             session.permit().await?;
         }
         result
@@ -221,6 +237,7 @@ impl Supervisor {
             Ok(MutationEntry::New) => false,
             Ok(MutationEntry::Started) => true,
             Ok(MutationEntry::Settled(outcome)) => {
+                crate::supervisor::mark_mutation_replayed();
                 let receipt = mutation_receipt(outcome)?;
                 if let Some(checks) = &checks {
                     (checks.on_replay)(self, &permit, &receipt).await?;

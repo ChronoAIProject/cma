@@ -58,7 +58,7 @@ impl From<IssuanceWriteError> for CredentialCustodyError {
     }
 }
 
-pub(super) fn decode(row: Document) -> Result<CredentialIssuance, CredentialCustodyError> {
+pub(in crate::store) fn decode(row: Document) -> Result<CredentialIssuance, CredentialCustodyError> {
     if row.get_i64("document_schema_version").ok() != Some(1) {
         return Err(corrupt());
     }

@@ -6,7 +6,8 @@
 
 use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode};
 use layer3_adapter::{
-    agent_sandbox::V2ClaimFence, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest,
+    agent_sandbox::{AbortedClaimCheckpoint, V2ClaimFence},
+    HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -51,6 +52,7 @@ pub(crate) struct DetachedHomeAuthority {
 pub(crate) enum AbortedClaimAbsence {
     ConfirmedAbsent { evidence_id: String },
     StillTerminating,
+    NeedsCheckpoint(AbortedClaimCheckpoint),
 }
 
 /// Zero-HTTP snapshot served from the Layer-3 informer/reflector cache.
@@ -90,6 +92,6 @@ pub(crate) trait NativePoolControlV2Port: Send + Sync {
         &self,
         claim_name: &str,
         expected_claim_key: &str,
-        last_known_sandbox_name: Option<&str>,
+        checkpoint: &AbortedClaimCheckpoint,
     ) -> layer3_adapter::Result<AbortedClaimAbsence>;
 }

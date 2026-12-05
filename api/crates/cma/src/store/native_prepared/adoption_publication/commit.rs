@@ -165,8 +165,9 @@ impl MongoSandboxStore {
             // stays byte-identical for replay.
             self.clear_publication_session(ctx, &recorded).await;
             if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
-                self.sandbox_admitted.notify_one();
+                self.notify_sandbox_admitted(&parent.id);
                 if matches!(lineage, CreateSuccessLineage::Prepared(_)) || !pinned.is_empty() {
+                    self.agent_parent_ready.notify_waiters();
                     self.agent_admitted.notify_one();
                     self.notify_agent_command_admitted();
                 }

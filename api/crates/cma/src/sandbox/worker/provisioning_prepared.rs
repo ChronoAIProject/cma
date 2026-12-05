@@ -19,10 +19,10 @@ use crate::store::MongoSandboxStore;
 
 /// Custody of the cleanup checkpoint, bound to the one provider request it
 /// was issued for and to the current placement.
-struct PreparedCleanupJournal {
-    store: MongoSandboxStore,
-    ctx: OperationContext,
-    rollback: CreateAllocationRollback,
+pub(super) struct PreparedCleanupJournal {
+    pub(super) store: MongoSandboxStore,
+    pub(super) ctx: OperationContext,
+    pub(super) rollback: CreateAllocationRollback,
 }
 
 fn custody_lost() -> AdapterError {

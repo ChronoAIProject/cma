@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use layer2_core::warm_pool::{WarmPoolHolder, WarmPoolPoint};
-use layer3_adapter::AdapterError;
+use layer3_adapter::{agent_sandbox::AbortedClaimCheckpoint, AdapterError};
 
 use crate::{
     agent_manager::relay::WakeAfterCommit,
@@ -32,7 +32,7 @@ pub(crate) trait PoolClaimCleanupPort: Send + Sync {
         &self,
         claim_name: &str,
         expected_claim_key: &str,
-        last_known_sandbox_name: Option<&str>,
+        checkpoint: &AbortedClaimCheckpoint,
     ) -> layer3_adapter::Result<AbortedClaimAbsence>;
 }
 
@@ -53,14 +53,10 @@ impl PoolClaimCleanupPort for NativePoolCleanupBridge {
         &self,
         claim_name: &str,
         expected_claim_key: &str,
-        last_known_sandbox_name: Option<&str>,
+        checkpoint: &AbortedClaimCheckpoint,
     ) -> layer3_adapter::Result<AbortedClaimAbsence> {
         self.adapter
-            .delete_aborted_claim_and_confirm_absent(
-                claim_name,
-                expected_claim_key,
-                last_known_sandbox_name,
-            )
+            .delete_aborted_claim_and_confirm_absent(claim_name, expected_claim_key, checkpoint)
             .await
     }
 }
@@ -118,16 +114,41 @@ impl PoolClaimCleanupEffects {
         if !current() {
             return PoolClaimCleanupOutcome::CustodyLost;
         }
+        let checkpoint = payload.checkpoint();
         let evidence_id = match self
             .adapter
             .delete_aborted_claim_and_confirm_absent(
                 &payload.claim_name,
                 &payload.claim_key,
-                payload.last_known_sandbox_name.as_deref(),
+                &checkpoint,
             )
             .await
         {
             Ok(AbortedClaimAbsence::ConfirmedAbsent { evidence_id }) => evidence_id,
+            // Persist observed Claim and descendant UIDs BEFORE allowing deletion.
+            Ok(AbortedClaimAbsence::NeedsCheckpoint(next)) => {
+                if !current() {
+                    return PoolClaimCleanupOutcome::CustodyLost;
+                }
+                match store.checkpoint_pool_claim_cleanup(claim, &next).await {
+                    Ok(true) | Err(WriterError::Mongo(_)) => {
+                        return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);
+                    }
+                    Ok(false) => {
+                        return PoolClaimCleanupOutcome::AlreadySettledInTx(
+                            WriteDisposition::Superseded,
+                        );
+                    }
+                    Err(WriterError::Invalid(_)) => {
+                        return PoolClaimCleanupOutcome::Permanent(AttemptError::InvalidPayload);
+                    }
+                    Err(_) => {
+                        return PoolClaimCleanupOutcome::AlreadySettledInTx(
+                            WriteDisposition::Superseded,
+                        );
+                    }
+                }
+            }
             // Keep the claim counted until termination completes.
             Ok(AbortedClaimAbsence::StillTerminating) => {
                 return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);

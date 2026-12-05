@@ -78,6 +78,7 @@ use collections::SANDBOX_COLLECTIONS;
 #[derive(Clone)]
 pub struct MongoSandboxStore {
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
+    sandbox_post_commit_wake: Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
     pub(crate) missing_runtime_stop_enabled: bool,
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,
@@ -214,6 +215,29 @@ impl MongoSandboxStore {
 
     pub(crate) fn sandbox_admission_routing(&self) -> Option<&DispatchRouting> {
         self.sandbox_admission_routing.get()
+    }
+
+    pub(crate) fn install_post_commit_wake(
+        &self,
+        wake: crate::agent_manager::relay::WakeAfterCommit,
+    ) -> Result<(), &'static str> {
+        self.sandbox_post_commit_wake
+            .set(wake)
+            .map_err(|_| "Sandbox post-commit wake is already installed")
+    }
+
+    pub(crate) fn notify_sandbox_admitted(&self, sandbox_id: &layer2_core::SandboxId) {
+        if let Some(wake) = self.sandbox_post_commit_wake.get() {
+            wake.committed(sandbox_id, crate::agent_manager::relay::WorkKind::Sandbox);
+        } else {
+            self.sandbox_admitted.notify_one();
+        }
+    }
+
+    pub(crate) fn notify_outbox_committed(&self, sandbox_id: &layer2_core::SandboxId) {
+        if let Some(wake) = self.sandbox_post_commit_wake.get() {
+            wake.outbox_committed(sandbox_id.as_str());
+        }
     }
 
     #[cfg(test)]

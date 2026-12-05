@@ -103,6 +103,28 @@ impl Supervisor {
     }
 }
 
+tokio::task_local! {
+    static MUTATION_REPLAYED: std::sync::atomic::AtomicBool;
+}
+
+pub(crate) fn mark_mutation_replayed() {
+    let _ = MUTATION_REPLAYED.try_with(|flag| {
+        flag.store(true, std::sync::atomic::Ordering::Release);
+    });
+}
+
+pub(crate) async fn scope_mutation_replay<F: std::future::Future>(future: F) -> (F::Output, bool) {
+    MUTATION_REPLAYED
+        .scope(std::sync::atomic::AtomicBool::new(false), async move {
+            let output = future.await;
+            let replayed = MUTATION_REPLAYED.with(|flag| {
+                flag.load(std::sync::atomic::Ordering::Acquire)
+            });
+            (output, replayed)
+        })
+        .await
+}
+
 pub(crate) struct MutationObservation {
     action: &'static str,
     operation_digest: String,
@@ -116,6 +138,7 @@ pub(crate) struct MutationObservation {
     originating_fence: Option<u64>,
     pub(crate) presented_owner_epoch: Option<u64>,
     pub(crate) confirmed_owner_epoch: Option<u64>,
+    pub(crate) replayed: bool,
     started_at: std::time::Instant,
     dispatcher: tracing::Dispatch,
     recorded: bool,
@@ -152,6 +175,7 @@ impl MutationObservation {
             originating_fence: provenance.map(|value| value.originating_fence),
             presented_owner_epoch: None,
             confirmed_owner_epoch: None,
+            replayed: false,
             started_at: std::time::Instant::now(),
             dispatcher: tracing::dispatcher::get_default(Clone::clone),
             recorded: false,
@@ -214,6 +238,7 @@ impl MutationObservation {
                 confirmed_owner_epoch = self.confirmed_owner_epoch,
                 outcome_kind,
                 outcome,
+                replayed = self.replayed,
                 outcome_digest = outcome_digest.as_deref(),
                 duration_ms = elapsed.as_millis() as u64,
                 duration_us = elapsed.as_micros() as u64,

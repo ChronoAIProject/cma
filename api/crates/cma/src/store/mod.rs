@@ -244,6 +244,7 @@ pub(crate) use sandbox_transactions::atomic_update::{
     ImageUpdateReopenChanges, ImageUpdateTargetFinality,
 };
 pub(crate) use sandbox_transactions::receiver_incarnation;
+pub(crate) use sandbox_transactions::OwnedLeaseRenewal;
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;

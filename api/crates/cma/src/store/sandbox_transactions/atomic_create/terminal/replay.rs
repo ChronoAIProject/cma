@@ -1,13 +1,16 @@
 //! Read the terminal rollback under its persisted operation and receipt.
 use super::{
-    unavailable, ClientSession, Confirmed, Document, MajorOpKind, MongoSandboxStore, SandboxStatus,
+    cold_home_dispatch, unavailable, ClientSession, Confirmed, Document, MajorOpKind,
+    MongoSandboxStore, SandboxStatus, HOME_DISPATCH,
 };
 use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority;
+use crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, OpExecPhase},
-    SandboxStoreError,
+    Sandbox, SandboxHome, SandboxStoreError,
 };
-use layer3_adapter::agent_sandbox::NativePoolCleanup;
+use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeReceipt};
 use mongodb::{
     bson::{self, doc, Bson},
     options::ReadConcern,
@@ -141,19 +144,153 @@ pub(super) async fn settled(
     }
 }
 
+pub(super) fn bind_rollback_home(
+    failed: &mut Sandbox,
+    kind: MajorOpKind,
+    observed_home: Option<HomeVolumeReceipt>,
+    detached_home: Option<&DetachedHomeAuthority>,
+    claim_cleanup: Option<&NativePoolCleanup>,
+) -> Result<(), SandboxStoreError> {
+    if let Some(detached) = detached_home {
+        if kind != MajorOpKind::ProvisionSandbox || observed_home.is_some() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let origin = detached
+            .home_receipt
+            .native_authority
+            .as_deref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        match failed.lifecycle.home.as_deref_mut() {
+            None => {
+                failed.lifecycle.home = Some(Box::new(SandboxHome {
+                    request: detached.home_attachment.request.clone(),
+                    receipt: Some(detached.home_receipt.clone()),
+                    released: false,
+                    native_pool: None,
+                }));
+            }
+            Some(home)
+                if !home.released && home.native_pool.is_none() && home.receipt.is_none() =>
+            {
+                if home.request != detached.home_attachment.request {
+                    return Err(SandboxStoreError::Conflict);
+                }
+                home.bind(detached.home_receipt.clone())
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            }
+            Some(home)
+                if !home.released
+                    && home.native_pool.is_none()
+                    && home.receipt.as_ref() == Some(&detached.home_receipt) => {}
+            Some(_) => return Err(SandboxStoreError::Conflict),
+        }
+        let cleanup = claim_cleanup.ok_or(SandboxStoreError::Conflict)?;
+        if cleanup.claim.as_ref() != Some(&origin.claim)
+            || !cleanup
+                .members
+                .iter()
+                .any(|m| m.name == detached.sandbox_name && m.uid == origin.sandbox_uid)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        return Ok(());
+    }
+    let unreconciled_home = failed
+        .lifecycle
+        .home
+        .as_deref_mut()
+        .filter(|home| !home.released && home.receipt.is_none() && home.native_pool.is_none());
+    match (unreconciled_home, observed_home) {
+        (Some(home), Some(receipt)) => home
+            .bind(receipt)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+        (Some(home), None) => home.released = true,
+        (None, Some(_)) => return Err(SandboxStoreError::Conflict),
+        (None, None) => {}
+    }
+    if let Some(cleanup) = claim_cleanup {
+        let native = failed
+            .lifecycle
+            .home
+            .as_deref_mut()
+            .and_then(|home| home.native_pool.as_deref_mut())
+            .filter(|native| cleanup.request == native.request)
+            .ok_or(SandboxStoreError::Conflict)?;
+        native.cleanup = Some(cleanup.clone());
+    }
+    Ok(())
+}
+
+pub(super) fn verify_rollback_home(
+    persisted: &Document,
+    parent: &Sandbox,
+    failed: &Sandbox,
+    ctx: &OperationContext,
+    detached_home: Option<&DetachedHomeAuthority>,
+) -> Result<(), SandboxStoreError> {
+    if let Some(raw) = persisted.get(DETACHED_AUTHORITY) {
+        let Some(expected) = detached_home else {
+            return Err(SandboxStoreError::Conflict);
+        };
+        let Bson::Document(doc) = raw else {
+            return Err(SandboxStoreError::Conflict);
+        };
+        let actual: DetachedHomeAuthority = bson::deserialize_from_document(doc.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if actual != *expected
+            || persisted.contains_key(HOME_DISPATCH)
+            || failed.lifecycle.home.as_deref().is_none_or(|home| {
+                home.released
+                    || home.native_pool.is_some()
+                    || home.receipt.as_ref() != Some(&expected.home_receipt)
+            })
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        return Ok(());
+    }
+    if detached_home.is_some() {
+        return Err(SandboxStoreError::Conflict);
+    }
+    if let Some(home) = parent
+        .lifecycle
+        .home
+        .as_deref()
+        .filter(|home| !home.released && home.receipt.is_none() && home.native_pool.is_none())
+    {
+        let pending = failed
+            .lifecycle
+            .home
+            .as_deref()
+            .is_some_and(|home| !home.released);
+        let expected = cold_home_dispatch(ctx, &home.request)?;
+        if (pending && persisted.get_document(HOME_DISPATCH).ok() != Some(&expected))
+            || (!pending && persisted.contains_key(HOME_DISPATCH))
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+    }
+    if parent.lifecycle.home.is_none() && persisted.contains_key(HOME_DISPATCH) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
 pub(super) fn validate_cleanup<'a>(
     row: &'a Document,
     kind: MajorOpKind,
     cleanup: Option<&NativePoolCleanup>,
 ) -> Result<Option<(&'static str, &'a Document)>, SandboxStoreError> {
+    let detached_v2 =
+        kind == MajorOpKind::ProvisionSandbox && row.contains_key(DETACHED_AUTHORITY);
     let Some(cleanup) = cleanup else {
-        return if kind == MajorOpKind::ClaimPreparedSandbox {
+        return if kind == MajorOpKind::ClaimPreparedSandbox || detached_v2 {
             Err(SandboxStoreError::Conflict)
         } else {
             Ok(None)
         };
     };
-    let (path, recorded) = if kind == MajorOpKind::ClaimPreparedSandbox {
+    let (path, recorded) = if kind == MajorOpKind::ClaimPreparedSandbox || detached_v2 {
         let path = crate::store::native_prepared::PREPARED_CLAIM_CLEANUP;
         (path, row.get_document(path))
     } else {

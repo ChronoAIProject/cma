@@ -114,46 +114,33 @@ where
     // The task retains the observation and permit if the HTTP waiter disconnects.
     // Dropping an unfinished observation records an interruption even without a waiter.
     let result = tokio::spawn(async move {
-        let result = STARTUP_ACCESS_TOOL
-            .scope(request.startup_access_tool, async {
-                // Hold the unowned Agent permit through Sandbox-authorized
-                // adoption so Agent confirmation cannot race the mutation.
-                let _prepared_slot_permit = match &owner {
-                    MutationOwner::PreparedSlot { slot, .. } => Some(
-                        supervisor
-                            .manager_ownership
-                            .session(slot, None)
-                            .await?
-                            .permit()
-                            .await?,
-                    ),
+        let (result, replayed) = crate::supervisor::scope_mutation_replay(
+            STARTUP_ACCESS_TOOL.scope(request.startup_access_tool, async {
+                // Validate both precheck permits before operation_gate and
+                // reacquire both live under operation_gate inside dispatch.
+                let prepared_slot = match &owner {
+                    MutationOwner::PreparedSlot { slot, .. } => {
+                        Some(supervisor.manager_ownership.session(slot, None).await?)
+                    }
                     _ => None,
                 };
                 let session = owner.session(&supervisor).await?;
+                let mut sessions = Vec::with_capacity(2);
+                if let Some(slot) = prepared_slot.as_ref() {
+                    sessions.push(slot);
+                }
+                sessions.push(&session);
                 observation.confirmed_owner_epoch = observation.presented_owner_epoch;
                 let payload = request.request;
-                let session = Some(&session);
-                match checks {
-                    Some(checks) => {
-                        supervisor
-                            .dispatch_mutation_checked(
-                                fence,
-                                mutation,
-                                payload,
-                                session,
-                                effect,
-                                Some(checks),
-                            )
-                            .await
-                    }
-                    None => {
-                        supervisor
-                            .dispatch_mutation(fence, mutation, payload, session, effect)
-                            .await
-                    }
-                }
-            })
-            .await;
+                supervisor
+                    .dispatch_mutation_with_sessions(
+                        fence, mutation, payload, &sessions, effect, checks,
+                    )
+                    .await
+            }),
+        )
+        .await;
+        observation.replayed = replayed;
         observation.record(&result);
         result
     })

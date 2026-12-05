@@ -21,6 +21,7 @@ mod binding_diagnostics;
 mod effects;
 pub(in crate::store) use effects::WORK_EPOCH;
 mod failure;
+mod incarnation;
 mod lifecycle_renewal;
 mod membership;
 mod records;
@@ -32,7 +33,7 @@ pub(super) use records::member_from;
 use records::{owner_from, token_filter};
 pub(crate) use startup::active_member;
 
-pub(super) const MEMBERS: &str = "cma_agent_manager_members";
+pub(in crate::store) const MEMBERS: &str = "cma_agent_manager_members";
 pub(super) const OWNERS: &str = "cma_agent_manager_owners";
 
 #[derive(Clone)]

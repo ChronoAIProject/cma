@@ -66,7 +66,10 @@ impl AgentSandboxPools {
         mut record: RecordedAllocationPost,
         bound_runtime: Option<&crate::RuntimeHandle>,
     ) -> Result<Option<CreateAllocationFinality>> {
-        let desired = model::claim(&self.config, &target.request)?;
+        let desired = match target.recorded.as_ref() {
+            Some(recorded) => model::claim_for_receipt(&self.config, recorded)?,
+            None => model::claim(&self.config, &target.request)?,
+        };
         self.validate_create_claim(rollback, target, home_scope, &record, &desired)?;
         if record.refused {
             return self
@@ -245,7 +248,7 @@ impl AgentSandboxPools {
         let recorded = target.recorded.as_ref().ok_or_else(invalid)?;
         let bound = rollback.original_runtime.as_ref().ok_or_else(invalid)?;
         let (member_name, member_uid) = parse_handle(bound)?;
-        let desired = model::claim(&self.config, &target.request)?;
+        let desired = model::claim_for_receipt(&self.config, recorded)?;
         if recorded.request != target.request
             || recorded.name != desired.name_any()
             || recorded.sandbox_name.as_deref() != Some(member_name)

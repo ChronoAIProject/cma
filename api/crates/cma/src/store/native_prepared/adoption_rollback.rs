@@ -29,6 +29,28 @@ fn authority(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
     )
 }
 
+fn cleanup_authority(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
+    if ctx.lease.phase != OpExecPhase::FencingRollback {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let phase = crate::store::work_schema::sandbox_phase_filter(
+        "provisioning",
+        ctx,
+        OpExecPhase::FencingRollback,
+        true,
+    )?;
+    match ctx.lease.op_kind {
+        MajorOpKind::ClaimPreparedSandbox => Ok(phase),
+        MajorOpKind::ProvisionSandbox => Ok(doc! {
+            "$and": [
+                phase,
+                { crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY: { "$type": "object" } },
+            ]
+        }),
+        _ => Err(SandboxStoreError::Conflict),
+    }
+}
+
 fn corrupt(error: impl ToString) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
 }
@@ -80,13 +102,51 @@ impl MongoSandboxStore {
         Ok(Some((parent, prepared_create_lineage(record)?, checkpoint)))
     }
 
+    /// Read a cold Create's detached WPv2 claim authority under its Phase R fence.
+    pub(crate) async fn read_detached_v2_create_rollback(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<
+        Option<(
+            Sandbox,
+            crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority,
+            Option<NativePoolCleanup>,
+        )>,
+        SandboxStoreError,
+    > {
+        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
+            || ctx.lease.phase != OpExecPhase::FencingRollback
+        {
+            return Ok(None);
+        }
+        let filter = cleanup_authority(ctx)?;
+        let Some(row) = self
+            .sandboxes
+            .find_one(filter)
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(None);
+        };
+        let parent = crate::store::sandboxes::read_sandbox(&row)?;
+        crate::store::warm_pools_v2::detached_home::validate_row(&row, &parent)?;
+        let detached_doc = row
+            .get_document(crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY)
+            .map_err(corrupt)?;
+        let detached: crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority =
+            mongodb::bson::deserialize_from_document(detached_doc.clone()).map_err(corrupt)?;
+        let checkpoint = prepared_checkpoint(&row)?;
+        Ok(Some((parent, detached, checkpoint)))
+    }
+
     /// `None` once the original Phase R authority no longer holds.
     pub(crate) async fn prepared_claim_cleanup(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<Option<NativePoolCleanup>>, SandboxStoreError> {
         self.sandboxes
-            .find_one(authority(ctx)?)
+            .find_one(cleanup_authority(ctx)?)
             .read_concern(ReadConcern::majority())
             .await
             .map_err(unavailable)?
@@ -112,7 +172,7 @@ impl MongoSandboxStore {
         let result = self
             .sandboxes
             .update_one(
-                doc! {"$and": [authority(ctx)?, recorded]},
+                doc! {"$and": [cleanup_authority(ctx)?, recorded]},
                 doc! {"$set": {PREPARED_CLAIM_CLEANUP: encode(next)?}},
             )
             .write_concern(WriteConcern::majority())

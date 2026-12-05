@@ -21,10 +21,10 @@ pub(super) async fn read_provider_replay(
 ) -> Result<Option<ProviderReplay>, SandboxStoreError> {
     match claim.lease.op_kind {
         MajorOpKind::ProvisionSandbox if claim.lease.phase == OpExecPhase::FencingRollback => {
-            Ok(store
-                .has_journaled_cold_allocation(claim)
-                .await?
-                .then_some(ProviderReplay::CreateRollback))
+            let has_rollback = store.has_journaled_cold_allocation(claim).await?
+                || store.read_detached_v2_create_rollback(claim).await?.is_some()
+                || store.read_v2_claim_guard_for_rollback(claim).await?.is_some();
+            Ok(has_rollback.then_some(ProviderReplay::CreateRollback))
         }
         // A prepared Create's Phase R fences its original Claim at the
         // provider; the runtime that missed its deadline cannot be required

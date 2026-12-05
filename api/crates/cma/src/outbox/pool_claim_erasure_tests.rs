@@ -195,7 +195,10 @@ fn assert_user_debt(row: &Document, receipt: &ClaimGuardReceipt, status: &str, n
             claim_name: receipt.claim_name.clone(),
             sandbox_id: USER_SANDBOX.to_owned(),
             is_prepared_refill: false,
+            claim_uid: None,
             last_known_sandbox_name: name.map(str::to_owned),
+            last_known_sandbox_uid: None,
+            last_known_pvc_uid: None,
         }
     );
 }

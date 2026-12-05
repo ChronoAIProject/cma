@@ -199,6 +199,7 @@ async fn deliver_targets(
     let mut receipts = Vec::with_capacity(context.targets.len());
     let mut watch_targets = Vec::new();
     let mut deferred: Option<(i64, Option<i64>)> = None;
+    let mut attempt_revoked = std::collections::BTreeMap::new();
     for target in context.targets {
         let key = effect_key_for(&digest(target)?);
         let mint_quiescence = match (retirement.settlement, target) {
@@ -221,6 +222,7 @@ async fn deliver_targets(
                     qualified: context.qualified,
                     mint_quiescence,
                 },
+                &mut attempt_revoked,
                 clock,
                 current,
             )
@@ -309,6 +311,7 @@ impl CredentialRetirement<'_> {
         effect_key: Option<&DerivedOpKey>,
         is_current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<String, CredentialFailure> {
+        let mut attempt_revoked = std::collections::BTreeMap::new();
         match self
             .retire_with(
                 RetireRequest {
@@ -318,6 +321,7 @@ impl CredentialRetirement<'_> {
                     qualified: None,
                     mint_quiescence: None,
                 },
+                &mut attempt_revoked,
                 &NoQuiescenceClock,
                 is_current,
             )
@@ -335,6 +339,7 @@ impl CredentialRetirement<'_> {
     async fn retire_with(
         &self,
         request: RetireRequest<'_>,
+        attempt_revoked: &mut direct::AttemptRevocations,
         clock: &dyn QuiescenceClock,
         is_current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<RetireOutcome, CredentialFailure> {
@@ -456,6 +461,7 @@ impl CredentialRetirement<'_> {
                         grant: &grant,
                         mint_quiescence,
                     },
+                    attempt_revoked,
                     clock,
                     is_current,
                 )

@@ -73,12 +73,12 @@ impl PoolClaimCleanupPort for ScriptedCleanupPort {
         &self,
         claim_name: &str,
         expected_claim_key: &str,
-        last_known_sandbox_name: Option<&str>,
+        checkpoint: &layer3_adapter::agent_sandbox::AbortedClaimCheckpoint,
     ) -> layer3_adapter::Result<AbortedClaimAbsence> {
         self.calls.lock().unwrap().push((
             claim_name.to_owned(),
             expected_claim_key.to_owned(),
-            last_known_sandbox_name.map(str::to_owned),
+            checkpoint.sandbox_name.clone(),
         ));
         let mut queue = self.responses.lock().unwrap();
         if queue.is_empty() {
@@ -395,7 +395,10 @@ async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_syste
                 claim_name: "2".repeat(48),
                 sandbox_id: "prep-sys-1".into(),
                 is_prepared_refill: true,
+                claim_uid: None,
                 last_known_sandbox_name: None,
+                last_known_sandbox_uid: None,
+                last_known_pvc_uid: None,
             },
             now,
         )
@@ -432,7 +435,10 @@ async fn d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_syste
                 claim_name: "4".repeat(48),
                 sandbox_id: "sbx-user-1".into(),
                 is_prepared_refill: false,
+                claim_uid: None,
                 last_known_sandbox_name: None,
+                last_known_sandbox_uid: None,
+                last_known_pvc_uid: None,
             },
             now,
         )

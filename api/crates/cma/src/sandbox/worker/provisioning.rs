@@ -30,7 +30,10 @@ impl SandboxWorker {
         if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox {
             return Ok(None);
         }
-        if store.has_journaled_cold_allocation(ctx).await? {
+        if store.has_journaled_cold_allocation(ctx).await?
+            || store.read_detached_v2_create_rollback(ctx).await?.is_some()
+            || store.read_v2_claim_guard_for_rollback(ctx).await?.is_some()
+        {
             if !self.fence_dispatched_create(store, ctx).await? {
                 return Ok(None);
             }
@@ -67,6 +70,17 @@ impl SandboxWorker {
         if store.confirm_unsent_journaled_create(ctx).await? {
             return Ok(true);
         }
+        if let Some((parent, detached, _)) = store.read_detached_v2_create_rollback(ctx).await? {
+            return self
+                .fence_detached_v2_create(store, ctx, &parent, &detached)
+                .await;
+        }
+        if let Some(guard_rollback) = store.read_v2_claim_guard_for_rollback(ctx).await? {
+            return Ok(store
+                .fence_v2_claim_guard_rollback(ctx, &guard_rollback)
+                .await?
+                && super::require_sandbox_provider_placement(ctx).is_ok());
+        }
         let Some((parent, _)) = store.read_rollback_create(ctx).await? else {
             return Ok(false);
         };
@@ -81,6 +95,87 @@ impl SandboxWorker {
             })?;
         Ok(finality.is_some_and(|proof| proof.matches(&rollback))
             && super::require_sandbox_provider_placement(ctx).is_ok())
+    }
+
+    async fn fence_detached_v2_create(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        parent: &layer2_core::sandbox::Sandbox,
+        detached: &crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority,
+    ) -> Result<bool, ExecError> {
+        let Some(origin) = detached.home_receipt.native_authority.as_deref() else {
+            return Ok(false);
+        };
+        let claim = &origin.claim;
+        let member = layer3_adapter::agent_sandbox::NativePoolMember::new(
+            detached.sandbox_name.clone(),
+            detached.sandbox_uid.clone(),
+            Some(detached.pvc_uid.clone()),
+        );
+        let rollback = CreateAllocationRollback {
+            allocation: layer3_adapter::create_allocation::CreateAllocation {
+                sandbox_id: ctx.sandbox_id.to_string(),
+                allocation_id: layer2_core::DeterministicKeyTree::runtime_allocation_name(
+                    parent.id.as_str(),
+                ),
+                operation_id: ctx.lease.op_id.clone(),
+                originating_fence: ctx.lease.originating_fence(),
+                runtime_generation: ctx.runtime_generation,
+            },
+            owner_member: ctx.lease.owner_member.clone(),
+            owner_epoch: ctx.owner_epoch,
+            write_fence: ctx.lease.op_fence,
+            action_key: ctx.quiescence_key().to_string(),
+            original_runtime: Some(layer3_adapter::RuntimeHandle(format!(
+                "agent-sandbox:{}:{}",
+                detached.sandbox_name, detached.sandbox_uid
+            ))),
+            native_claim: Some(Box::new(CreateAllocationClaim {
+                request: claim.request.clone(),
+                recorded: Some(claim.clone()),
+            })),
+        };
+        let unavailable =
+            |_| SandboxStoreError::Unavailable("Create provider finality is unavailable".into());
+        let Some(pools) = self
+            .dependencies
+            .adapter
+            .native_pools_for_home(&detached.home_attachment.request)
+            .map_err(unavailable)?
+        else {
+            return Ok(false);
+        };
+        let journal = prepared::PreparedCleanupJournal {
+            store: store.clone(),
+            ctx: ctx.clone(),
+            rollback: rollback.clone(),
+        };
+        let finality = pools
+            .finalize_prepared_claim(&rollback, &member, &journal)
+            .await
+            .map_err(unavailable)?;
+        let Some(confirmed) = finality
+            .filter(|proof| proof.matches(&rollback))
+            .and_then(|proof| proof.claim_cleanup().cloned())
+        else {
+            return Ok(false);
+        };
+        if super::require_sandbox_provider_placement(ctx).is_err() {
+            return Ok(false);
+        }
+        let Some((current, held, checkpoint)) =
+            store.read_detached_v2_create_rollback(ctx).await?
+        else {
+            return Ok(false);
+        };
+        Ok(current.revision == parent.revision
+            && held == *detached
+            && checkpoint.as_ref() == Some(&confirmed)
+            && confirmed
+                .members
+                .iter()
+                .any(|seen| seen.name == member.name && seen.uid == member.uid))
     }
 
     /// Qualify the storage allocation after the provider has fenced compute.
@@ -119,47 +214,75 @@ impl SandboxWorker {
         let Some((parent, home_dispatched)) = store.read_rollback_create(ctx).await? else {
             return Ok(None);
         };
+        let detached_v2 = if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
+            store.read_detached_v2_create_rollback(ctx).await?
+        } else {
+            None
+        };
+        let (detached_home, detached_cleanup) = match detached_v2 {
+            Some((detached_parent, detached, Some(confirmed))) => {
+                if detached_parent.revision != parent.revision
+                    || detached
+                        .home_receipt
+                        .native_authority
+                        .as_deref()
+                        .is_none_or(|origin| {
+                            confirmed.claim.as_ref() != Some(&origin.claim)
+                                || !confirmed.members.iter().any(|m| {
+                                    m.name == detached.sandbox_name && m.uid == origin.sandbox_uid
+                                })
+                        })
+                {
+                    return Ok(None);
+                }
+                (Some(detached), Some(confirmed))
+            }
+            Some(_) => return Ok(None),
+            None => (None, None),
+        };
         let mut observed_home = None;
-        if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
-            home_dispatched
-                && !home.released
-                && home.native_pool.is_none()
-                && home.receipt.is_none()
-        }) {
-            let volume = self.dependencies.adapter.home_volumes().ok_or_else(|| {
-                SandboxStoreError::Unavailable("original home authority is unavailable".into())
-            })?;
-            if home
-                .request
-                .scope
-                .as_ref()
-                .is_none_or(|scope| !volume.accepts_scope(scope))
-            {
-                return Err(SandboxStoreError::Conflict.into());
+        if detached_home.is_none() {
+            if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
+                home_dispatched
+                    && !home.released
+                    && home.native_pool.is_none()
+                    && home.receipt.is_none()
+            }) {
+                let volume = self.dependencies.adapter.home_volumes().ok_or_else(|| {
+                    SandboxStoreError::Unavailable("original home authority is unavailable".into())
+                })?;
+                if home
+                    .request
+                    .scope
+                    .as_ref()
+                    .is_none_or(|scope| !volume.accepts_scope(scope))
+                {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
+                let inventory = volume
+                    .inventory()
+                    .await
+                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                let mut matches = inventory.into_iter().filter(|attachment| {
+                    attachment.request.sandbox_id == home.request.sandbox_id
+                        && attachment.request.volume_id == home.request.volume_id
+                });
+                let Some(attachment) = matches.next() else {
+                    return Ok(None);
+                };
+                if attachment.request != home.request || matches.next().is_some() {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
+                attachment
+                    .receipt
+                    .validate_for(&home.request)
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                observed_home = Some(attachment.receipt);
             }
-            let inventory = volume
-                .inventory()
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-            let mut matches = inventory.into_iter().filter(|attachment| {
-                attachment.request.sandbox_id == home.request.sandbox_id
-                    && attachment.request.volume_id == home.request.volume_id
-            });
-            let Some(attachment) = matches.next() else {
-                return Ok(None);
-            };
-            if attachment.request != home.request || matches.next().is_some() {
-                return Err(SandboxStoreError::Conflict.into());
-            }
-            attachment
-                .receipt
-                .validate_for(&home.request)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            observed_home = Some(attachment.receipt);
         }
-        // Only the reservation path writes a provider POST cleanup checkpoint
-        // back into the Home. WPv2 detaches its already assigned Claim instead.
-        let claim_cleanup = if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox
+        let claim_cleanup = if let Some(confirmed) = detached_cleanup {
+            Some(confirmed)
+        } else if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox
             && parent
                 .lifecycle
                 .home
@@ -200,6 +323,7 @@ impl SandboxWorker {
                 parent,
                 startup,
                 observed_home,
+                detached_home,
                 claim_cleanup,
             },
         )))

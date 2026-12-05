@@ -116,6 +116,7 @@ impl MongoSandboxStore {
             parent,
             startup,
             observed_home,
+            detached_home,
             claim_cleanup,
         } = receipt;
         let parent = &parent;
@@ -128,28 +129,13 @@ impl MongoSandboxStore {
         let committed_at = create_publication_at(self, ctx, at).await?;
         let at = committed_at.as_str();
         let mut failed = parent.clone();
-        let unreconciled_home =
-            failed.lifecycle.home.as_deref_mut().filter(|home| {
-                !home.released && home.receipt.is_none() && home.native_pool.is_none()
-            });
-        match (unreconciled_home, observed_home) {
-            (Some(home), Some(receipt)) => home
-                .bind(receipt)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-            (Some(home), None) => home.released = true,
-            (None, Some(_)) => return Err(SandboxStoreError::Conflict),
-            (None, None) => {}
-        }
-        if let Some(cleanup) = &claim_cleanup {
-            let native = failed
-                .lifecycle
-                .home
-                .as_deref_mut()
-                .and_then(|home| home.native_pool.as_deref_mut())
-                .filter(|native| cleanup.request == native.request)
-                .ok_or(SandboxStoreError::Conflict)?;
-            native.cleanup = Some(cleanup.clone());
-        }
+        replay::bind_rollback_home(
+            &mut failed,
+            ctx.lease.op_kind,
+            observed_home,
+            detached_home.as_ref(),
+            claim_cleanup.as_ref(),
+        )?;
         failed.runtime = None;
         settle_create_work(&mut failed, at);
         let (class, detail) = match cause {
@@ -218,6 +204,9 @@ impl MongoSandboxStore {
         )
         .await?
         {
+            if matches!(settled, Confirmed::Applied(()) | Confirmed::Replayed(())) {
+                self.notify_outbox_committed(&parent.id);
+            }
             return Ok(settled);
         }
         start_transaction(&mut session).await.map_err(unavailable)?;
@@ -257,25 +246,8 @@ impl MongoSandboxStore {
             crate::sandbox::worker::native_create::SettledCreateRollbackDigest::record(
                 &parent.id, &canonical, &persisted,
             );
-            if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
-                !home.released && home.receipt.is_none() && home.native_pool.is_none()
-            }) {
-                let pending = failed
-                    .lifecycle
-                    .home
-                    .as_deref()
-                    .is_some_and(|home| !home.released);
-                let expected =
-                    cold_home_dispatch(ctx, &home.request).map_err(ApplyError::Domain)?;
-                if (pending && persisted.get_document(HOME_DISPATCH).ok() != Some(&expected))
-                    || (!pending && persisted.contains_key(HOME_DISPATCH))
-                {
-                    return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-                }
-            }
-            if parent.lifecycle.home.is_none() && persisted.contains_key(HOME_DISPATCH) {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-            }
+            replay::verify_rollback_home(&persisted, parent, &failed, ctx, detached_home.as_ref())
+                .map_err(ApplyError::Domain)?;
             if let Some(startup) = startup.as_ref() {
                 fail_create_startup(
                     self,
@@ -316,12 +288,19 @@ impl MongoSandboxStore {
         .await;
         if !matches!(result, Ok(Confirmed::Applied(()))) {
             session.abort_guarded().await.map_err(unavailable)?;
-            return commit_error(result);
+            let outcome = commit_error(result)?;
+            if matches!(outcome, Confirmed::Replayed(())) {
+                self.notify_outbox_committed(&parent.id);
+            }
+            return Ok(outcome);
         }
         match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Confirmed::Applied(())),
+            CommitOutcome::Committed => {
+                self.notify_outbox_committed(&parent.id);
+                Ok(Confirmed::Applied(()))
+            }
             CommitOutcome::Unknown(error) => {
-                replay::confirm_unknown(
+                let confirmed = replay::confirm_unknown(
                     self,
                     &session,
                     &ctx.lease,
@@ -329,7 +308,11 @@ impl MongoSandboxStore {
                     claim_cleanup.as_ref(),
                     error,
                 )
-                .await
+                .await?;
+                if matches!(confirmed, Confirmed::Applied(()) | Confirmed::Replayed(())) {
+                    self.notify_outbox_committed(&parent.id);
+                }
+                Ok(confirmed)
             }
             CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
         }

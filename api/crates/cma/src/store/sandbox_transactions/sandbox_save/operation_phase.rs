@@ -26,13 +26,16 @@ pub(crate) struct MongoSandboxPhases<'a> {
     pub(in crate::store::sandbox_transactions) status: &'static str,
 }
 
-struct RollbackMarker {
-    cause: RollbackCause,
+pub(in crate::store::sandbox_transactions) struct RollbackMarker {
+    pub(in crate::store::sandbox_transactions) cause: RollbackCause,
     failure: Option<bson::Bson>,
 }
 
 impl RollbackMarker {
-    fn qualify(self, phase: Document) -> Result<Document, SandboxStoreError> {
+    pub(in crate::store::sandbox_transactions) fn qualify(
+        self,
+        phase: Document,
+    ) -> Result<Document, SandboxStoreError> {
         let Some(failure) = self.failure else {
             return Ok(phase);
         };
@@ -218,7 +221,7 @@ impl MongoSandboxPhases<'_> {
             .await
     }
 
-    async fn write_rollback_marker(
+    pub(in crate::store::sandbox_transactions) async fn write_rollback_marker(
         &self,
         ctx: &OperationContext,
         session: &mut ClientSession,

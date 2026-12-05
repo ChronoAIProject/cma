@@ -6,6 +6,7 @@ use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandbox
 use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
+use crate::store::OwnedLeaseRenewal;
 
 impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
@@ -34,9 +35,10 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         let phases = self
             .store
             .sandbox_phases(persisted_sandbox_status(incumbent.lease.op_kind)?.as_str());
-        let available = incumbent.lease.lease_until_ms <= phases.server_time_ms().await?;
+        let now_ms = phases.server_time_ms().await?;
+        let available = incumbent.lease.lease_until_ms <= now_ms;
         let current_member = incumbent.lease.owner_member == scope.member_instance_id;
-        if (!available && !current_member) || !placement_accepts(routing, candidate) {
+        if !placement_accepts(routing, candidate) {
             return Ok(None);
         }
         let mut claim = if available {
@@ -53,6 +55,32 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             {
                 Confirmed::Applied(claim) | Confirmed::Replayed(claim) => claim,
                 Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
+            }
+        } else if !current_member {
+            if !phases
+                .is_member_terminated(&incumbent.lease.owner_member)
+                .await?
+            {
+                return Ok(None);
+            }
+            let epoch = incumbent.owner_epoch.checked_add(1).ok_or(
+                SandboxStoreError::InvalidTransaction("receiver owner epoch is exhausted"),
+            )?;
+            match phases
+                .claim_terminated_owner_operation(&incumbent, scope.member_instance_id, epoch)
+                .await?
+            {
+                Confirmed::Applied(claim) | Confirmed::Replayed(claim) => claim,
+                Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
+            }
+        } else if incumbent.lease.lease_until_ms.saturating_sub(now_ms)
+            < i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000)
+                .unwrap_or(2_000)
+        {
+            match phases.renew_owned_operation_lease(&incumbent).await? {
+                OwnedLeaseRenewal::Renewed(updated) => *updated,
+                OwnedLeaseRenewal::AtDeadline => incumbent,
+                OwnedLeaseRenewal::Mismatch => return Ok(None),
             }
         } else {
             incumbent
@@ -78,6 +106,30 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 .await?;
             if persisted.as_ref() != Some(&claim) {
                 return Ok(None);
+            }
+        }
+        // After takeover of a prepared Create whose predecessor left credential
+        // issuance in Unknown, enter FencingRollback immediately (acceptance
+        // wins if it committed first; a live owner keeps its in-flight path).
+        if claim.lease.op_kind == MajorOpKind::ClaimPreparedSandbox
+            && claim.lease.phase == OpExecPhase::Executing
+            && claim.lease.op_fence > claim.lease.originating_fence()
+        {
+            if !placement_accepts(routing, candidate) {
+                return Ok(None);
+            }
+            if matches!(
+                phases.mark_lost_prepared_issuance_rollback(&claim).await?,
+                Confirmed::Applied(_) | Confirmed::Replayed(_)
+            ) {
+                claim.lease.phase = OpExecPhase::FencingRollback;
+                let persisted = self
+                    .store
+                    .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
+                    .await?;
+                if persisted.as_ref() != Some(&claim) {
+                    return Ok(None);
+                }
             }
         }
         if !matches!(
@@ -159,7 +211,85 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 (view.valid_until(), None, None)
             }
             None => {
-                if !placement_accepts(routing, candidate) {
+                // Immediately before receiver challenge, verify the minimum of
+                // operation expiry, placement validity, and hard deadline. Refresh
+                // whichever renewable authority limits the 1,000 ms receiver check
+                // and reread the exact committed operation before challenging.
+                let min_ms = i64::try_from(
+                    layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000,
+                )
+                .unwrap_or(2_000);
+                let lease_floor_ms =
+                    i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS)
+                        .unwrap_or(1_000);
+                let Some(mut view) = routing.snapshot(Instant::now()) else {
+                    return Ok(None);
+                };
+                if !view.work_scope().is_some_and(|s| s.accepts(candidate)) {
+                    return Ok(None);
+                }
+                let server_now_ms = phases.server_time_ms().await?;
+                let op_remaining_ms = claim.lease.lease_until_ms.saturating_sub(server_now_ms);
+                let hard_remaining_ms = if claim.lease.phase == OpExecPhase::Executing {
+                    claim.lease.deadline_at_ms.saturating_sub(server_now_ms)
+                } else {
+                    i64::MAX
+                };
+                let placement_remaining_ms = i64::try_from(
+                    view.valid_until()
+                        .saturating_duration_since(Instant::now())
+                        .as_millis(),
+                )
+                .unwrap_or(i64::MAX);
+                if hard_remaining_ms <= lease_floor_ms {
+                    return Ok(None);
+                }
+                let mut refreshed = false;
+                if op_remaining_ms < min_ms {
+                    match phases.renew_owned_operation_lease(&claim).await? {
+                        OwnedLeaseRenewal::Renewed(updated) => {
+                            claim = *updated;
+                            refreshed = true;
+                        }
+                        OwnedLeaseRenewal::AtDeadline => {}
+                        OwnedLeaseRenewal::Mismatch => return Ok(None),
+                    }
+                }
+                if placement_remaining_ms < min_ms {
+                    let prev_until = view.valid_until();
+                    if routing.refresh_placement_view().await {
+                        for _ in 0..5 {
+                            tokio::task::yield_now().await;
+                            let Some(next_view) = routing.snapshot(Instant::now()) else {
+                                return Ok(None);
+                            };
+                            if !next_view.work_scope().is_some_and(|s| s.accepts(candidate)) {
+                                return Ok(None);
+                            }
+                            view = next_view;
+                            if view.valid_until() > prev_until {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                        refreshed = true;
+                    }
+                }
+                if refreshed {
+                    let persisted = self
+                        .store
+                        .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
+                        .await?;
+                    if persisted.as_ref() != Some(&claim)
+                        || !matches!(
+                            phases.confirm_claim(&claim).await?,
+                            Confirmed::Applied(()) | Confirmed::Replayed(())
+                        )
+                        || !placement_accepts(routing, candidate)
+                    {
+                        return Ok(None);
+                    }
+                } else if !placement_accepts(routing, candidate) {
                     return Ok(None);
                 }
                 let Some(authority) = self.custody.confirm_operation(scope, &claim).await? else {

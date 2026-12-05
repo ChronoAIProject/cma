@@ -5,7 +5,7 @@ pub(super) mod custody;
 #[cfg(test)]
 mod fixtures;
 pub(super) mod issuance;
-mod issuance_record;
+pub(in crate::store) mod issuance_record;
 #[cfg(test)]
 mod provided_tests;
 pub(super) mod purge;
@@ -25,7 +25,7 @@ use super::durability::majority_collection;
 use super::encryption::{AuthCipher, AuthEncryptionKey, CipherEnvelope};
 use super::schema::{ensure_collections, DOCUMENT_SCHEMA_VERSION};
 
-pub(super) const SANDBOX_CREDENTIALS: &str = "sandbox_credentials";
+pub(in crate::store) const SANDBOX_CREDENTIALS: &str = "sandbox_credentials";
 pub(super) const SANDBOX_CREDENTIAL_REVOCATIONS: &str = "sandbox_credential_revocations";
 const CREDENTIAL_KIND: &str = "sandbox-credential";
 
@@ -261,7 +261,7 @@ impl MongoSandboxCredentialStore {
     }
 }
 
-fn credential_id(sandbox_id: &SandboxId, generation: u64) -> String {
+pub(in crate::store) fn credential_id(sandbox_id: &SandboxId, generation: u64) -> String {
     format!("{}:{generation:020}", sandbox_id.as_str())
 }
 

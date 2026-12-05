@@ -6,10 +6,13 @@
 //! neither Txn-1 nor Txn-2 can commit, and the claim stays with its
 //! `PoolClaimCleanup` guard until cleanup proves it absent.
 
+use cma_am_mongo_primitives::guarded::{
+    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+};
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
-use layer2_core::{sandbox::lifecycle::OpExecPhase, OutboxStatus};
+use layer2_core::{sandbox::lifecycle::OpExecPhase, OutboxStatus, SubjectId};
 use mongodb::{
-    bson::{doc, Document},
+    bson::{self, doc, Document},
     ClientSession,
 };
 
@@ -17,7 +20,10 @@ use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::{
     outbox_debts::{InsertOutcome, POOL_CLAIM_ADOPTED_EVIDENCE},
     sandbox_admission::atomic_create::cold_allocation_dispatch_forms,
-    warm_pools_v2::{MongoWarmPoolV2Store, WarmPoolV2StoreError},
+    warm_pools_v2::{
+        detached_home::{V2ClaimGuardRecord, V2_CLAIM_GUARD},
+        MongoWarmPoolV2Store, WarmPoolV2StoreError,
+    },
     work_schema::sandbox_phase_filter,
 };
 
@@ -46,6 +52,63 @@ pub(super) enum ClaimCustody {
 }
 
 impl MongoWarmPoolV2Store {
+    /// Take a fenced write on the parent Sandbox inside Txn-1 so a concurrent
+    /// Phase R rollback cannot miss or race an authorized v2 Claim guard.
+    pub(super) async fn record_claim_guard_on_sandbox(
+        &self,
+        tx: &mut ClientSession,
+        ctx: &OperationContext,
+        owner_id: &SubjectId,
+        fence: &Document,
+        guard: &V2ClaimGuardRecord,
+    ) -> Result<(), WarmPoolV2StoreError> {
+        let guard_doc = bson::serialize_to_document(guard)
+            .map_err(|_| WarmPoolV2StoreError::Invalid("v2_claim_guard_record"))?;
+        let predicate = doc! {
+            "$and": [
+                fence.clone(),
+                doc! {
+                    "owner": owner_id.as_str(),
+                    "$expr": {
+                        "$or": [
+                            { "$eq": [{ "$type": format!("${V2_CLAIM_GUARD}") }, "missing"] },
+                            { "$eq": [format!("${V2_CLAIM_GUARD}"), { "$literal": &guard_doc }] },
+                        ]
+                    },
+                },
+            ]
+        };
+        match transition_with_fence_where(
+            &self.sandboxes,
+            tx,
+            ctx.sandbox_id.as_str(),
+            ctx.lease.op_fence,
+            "provisioning",
+            predicate,
+            doc! { "$set": { V2_CLAIM_GUARD: guard_doc } },
+        )
+        .await?
+        {
+            TransitionOutcome::Applied => Ok(()),
+            TransitionOutcome::StaleFence => Err(WarmPoolV2StoreError::StaleFence),
+            TransitionOutcome::Superseded => {
+                match check_fence(
+                    &self.sandboxes,
+                    tx,
+                    ctx.sandbox_id.as_str(),
+                    ctx.lease.op_fence,
+                )
+                .await?
+                {
+                    FenceCheck::StaleFence => Err(WarmPoolV2StoreError::StaleFence),
+                    FenceCheck::Current | FenceCheck::Superseded => {
+                        Err(WarmPoolV2StoreError::Superseded)
+                    }
+                }
+            }
+        }
+    }
+
     /// Allow a claim POST only while `PoolClaimCleanup` can still remove the claim.
     ///
     /// Adoption hands the claim to the Sandbox's detached authority, so a

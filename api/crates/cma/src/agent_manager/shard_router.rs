@@ -323,6 +323,11 @@ impl DispatchRouting {
         };
         dispatch_current(updates, now, || coordinator.is_ready(), select)
     }
+
+    pub(crate) async fn refresh_placement_view(&self) -> bool {
+        let DispatchMembership::Coordinator { coordinator, .. } = &self.source else { return false; };
+        coordinator.refresh_membership_view().await.is_ok()
+    }
 }
 
 fn dispatch_current<T>(

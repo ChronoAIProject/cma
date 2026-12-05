@@ -15,6 +15,7 @@ impl MongoSandboxStore {
         let database = client.database(name);
         Self {
             sandbox_admission_routing: Default::default(),
+            sandbox_post_commit_wake: Default::default(),
             missing_runtime_stop_enabled: false,
             creation_writer_epoch: None,
             usage_capture: None,

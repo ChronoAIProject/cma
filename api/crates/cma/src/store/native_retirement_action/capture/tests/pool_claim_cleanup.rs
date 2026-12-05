@@ -85,7 +85,10 @@ async fn retirement_waits_for_pool_claim_cleanup_and_preserves_its_receipt() {
         claim_name: native.claim.name.clone(),
         sandbox_id: parent.id.to_string(),
         is_prepared_refill: false,
+        claim_uid: None,
         last_known_sandbox_name: None,
+        last_known_sandbox_uid: None,
+        last_known_pvc_uid: None,
     };
     let debts = database.collection::<Document>("outbox_debts");
     let writer = store.outbox_debts();

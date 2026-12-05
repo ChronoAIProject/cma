@@ -16,7 +16,9 @@ use serde_json::json;
 use tokio::sync::Notify;
 
 use super::reflector_cache::{CachedPoolView, PoolReflectorCache};
-use super::v2_claim::{AbortedClaimAbsence, DetachedHomeAuthority, V2ClaimRequest};
+use super::v2_claim::{
+    AbortedClaimAbsence, AbortedClaimCheckpoint, DetachedHomeAuthority, V2ClaimRequest,
+};
 use super::v2_cleanup::foreground_delete_params;
 use super::v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 use super::{
@@ -95,7 +97,7 @@ pub trait NativePoolControlV2: Send + Sync {
         &self,
         claim_name: &str,
         expected_claim_key: &str,
-        last_known_sandbox_name: Option<&str>,
+        checkpoint: &AbortedClaimCheckpoint,
     ) -> Result<AbortedClaimAbsence>;
 
     // --- PoolOp 5: O(1) Zero-LIST Pool & Template Removal ---
@@ -278,13 +280,13 @@ impl NativePoolControlV2 for AgentSandboxPools {
         &self,
         claim_name: &str,
         expected_claim_key: &str,
-        last_known_sandbox_name: Option<&str>,
+        checkpoint: &AbortedClaimCheckpoint,
     ) -> Result<AbortedClaimAbsence> {
         AgentSandboxPools::delete_aborted_claim_and_confirm_absent(
             self,
             claim_name,
             expected_claim_key,
-            last_known_sandbox_name,
+            checkpoint,
         )
         .await
     }

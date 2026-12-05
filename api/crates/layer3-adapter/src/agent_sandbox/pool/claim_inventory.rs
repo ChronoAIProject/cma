@@ -48,8 +48,12 @@ impl InventoryCursor<NativePoolClaim> for Cursor {
                 .map_err(|_| rejected("native claim allocation request is invalid"))?;
             let mut claim = claim.clone();
             claim.metadata.deletion_timestamp = None;
-            claims::verify_claim(&claim, &model::claim(&self.pools.config, &request)?)?;
-            items.push(claims::receipt(&request, &claim)?);
+            let receipt = claims::receipt(&request, &claim)?;
+            claims::verify_claim(
+                &claim,
+                &model::claim_for_receipt(&self.pools.config, &receipt)?,
+            )?;
+            items.push(receipt);
         }
         let complete = self.pages.accept(&page)?;
         self.items.extend(items);

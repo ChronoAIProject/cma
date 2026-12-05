@@ -10,7 +10,8 @@ use super::fixture_watch::WatchScript;
 use super::home_tests::{MEMBER, VOLUME};
 use super::tests::{request, spec};
 use super::{
-    model, v2_claim_name, AbortedClaimAbsence, MockNativePoolControlV2, MockWarmPoolFault,
+    model, v2_claim_name, AbortedClaimAbsence, AbortedClaimCheckpoint, MockNativePoolControlV2,
+    MockWarmPoolFault,
     NativePoolControlV2, NativePoolPodPolicy, NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec,
     PoolReconcileTrace, PoolRemovalStatus, PoolWriteDecision, V2ClaimFence, V2ClaimRequest,
 };
@@ -681,9 +682,36 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
 
     // Foreign claim_key MUST be refused on replay and on aborted cleanup!
     let wrong_key = "c".repeat(64);
+    let empty_cp = AbortedClaimCheckpoint::default();
     assert!(fixture
         .client
-        .delete_aborted_claim_and_confirm_absent(&claim_name, &wrong_key, Some("warm-member"))
+        .delete_aborted_claim_and_confirm_absent(&claim_name, &wrong_key, &empty_cp)
+        .await
+        .is_err());
+
+    // Checkpoint-before-DELETE: first call discovers Claim UID, Sandbox name/UID, and PVC UID
+    // WITHOUT deleting any K8s resource yet!
+    let checkpoint = match fixture
+        .client
+        .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, &empty_cp)
+        .await
+        .unwrap()
+    {
+        AbortedClaimAbsence::NeedsCheckpoint(cp) => cp,
+        other => panic!("expected NeedsCheckpoint before DELETE, got {other:?}"),
+    };
+    assert_eq!(checkpoint.claim_uid.as_deref(), Some(authority.origin.claim.uid.as_str()));
+    assert_eq!(checkpoint.sandbox_name.as_deref(), Some("warm-member"));
+    assert_eq!(checkpoint.sandbox_uid.as_deref(), Some("member-uid"));
+    assert_eq!(checkpoint.pvc_uid.as_deref(), Some("pvc-uid"));
+    assert!(fixture.state.lock().unwrap().rows.contains_key(&claim_path));
+
+    // Mismatched Claim UID MUST be refused!
+    let mut bad_uid = checkpoint.clone();
+    bad_uid.claim_uid = Some("wrong-claim-uid".into());
+    assert!(fixture
+        .client
+        .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, &bad_uid)
         .await
         .is_err());
 
@@ -697,7 +725,7 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
     assert!(matches!(
         fixture
             .client
-            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, Some("warm-member"))
+            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, &checkpoint)
             .await,
         Err(AdapterError::Unavailable(_))
     ));
@@ -705,7 +733,7 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
     assert_eq!(
         fixture
             .client
-            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, Some("warm-member"))
+            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, &checkpoint)
             .await
             .unwrap(),
         AbortedClaimAbsence::StillTerminating
@@ -714,7 +742,7 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
     assert_eq!(
         fixture
             .client
-            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, Some("warm-member"))
+            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, &checkpoint)
             .await
             .unwrap(),
         AbortedClaimAbsence::StillTerminating
@@ -723,7 +751,7 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
     assert_eq!(
         fixture
             .client
-            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, Some("warm-member"))
+            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, &checkpoint)
             .await
             .unwrap(),
         AbortedClaimAbsence::StillTerminating
@@ -733,10 +761,12 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
     assert_eq!(
         fixture
             .client
-            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, Some("warm-member"))
+            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, &checkpoint)
             .await
             .unwrap(),
-        AbortedClaimAbsence::ConfirmedAbsent
+        AbortedClaimAbsence::ConfirmedAbsent {
+            observed_claim_uid: checkpoint.claim_uid.clone(),
+        }
     );
     assert!(fixture.state.lock().unwrap().list_queries.is_empty());
 }
@@ -845,18 +875,19 @@ async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_life
         .unwrap();
     assert!(auth.sandbox_ready);
     mock.set_claim_termination_polls(&claim_name, 1);
+    let empty_cp = AbortedClaimCheckpoint::default();
     assert_eq!(
-        mock.delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, None)
+        mock.delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, &empty_cp)
             .await
             .unwrap(),
         AbortedClaimAbsence::StillTerminating
     );
-    assert_eq!(
-        mock.delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, None)
+    assert!(matches!(
+        mock.delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, &empty_cp)
             .await
             .unwrap(),
-        AbortedClaimAbsence::ConfirmedAbsent
-    );
+        AbortedClaimAbsence::ConfirmedAbsent { .. }
+    ));
 
     assert_eq!(
         mock.retire_pool_v2(

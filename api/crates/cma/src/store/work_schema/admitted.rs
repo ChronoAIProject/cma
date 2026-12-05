@@ -100,18 +100,19 @@ impl MongoSandboxStore {
                 next: None,
             });
         }
+        let mut ownership = vec![
+            doc! { "op_lease.owner_member": scope.member_instance_id },
+            doc! { "op_lease.lease_until_ms": { "$lte": now_ms } },
+        ];
+        if let Ok(dead) = crate::store::sandbox_transactions::MongoSandboxPhases::terminated_candidate_owners(self, scope, now_ms).await {
+            if !dead.is_empty() { ownership.push(doc! { "op_lease.owner_member": { "$in": dead } }); }
+        }
         let mut predicates = vec![
             doc! { "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() } },
             doc! { "status": { "$in": ["provisioning", "pausing", "reviving", "rotating"] } },
             doc! { "op_lease.phase": { "$in": ["executing", "fencing_rollback"] } },
-            doc! { "$or": [
-                { "op_retry_at_ms": null },
-                { "op_retry_at_ms": { "$lte": now_ms } },
-            ] },
-            doc! { "$or": [
-                { "op_lease.owner_member": scope.member_instance_id },
-                { "op_lease.lease_until_ms": { "$lte": now_ms } },
-            ] },
+            doc! { "$or": [{ "op_retry_at_ms": null }, { "op_retry_at_ms": { "$lte": now_ms } }] },
+            doc! { "$or": ownership },
         ];
         if let Some(cursor) = after {
             predicates.push(doc! { "$or": [

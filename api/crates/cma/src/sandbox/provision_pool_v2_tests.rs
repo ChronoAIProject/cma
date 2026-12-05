@@ -358,7 +358,7 @@ impl NativePoolControlV2Port for FakeAdapter {
         &self,
         _: &str,
         _: &str,
-        _: Option<&str>,
+        _: &layer3_adapter::agent_sandbox::AbortedClaimCheckpoint,
     ) -> layer3_adapter::Result<AbortedClaimAbsence> {
         unreachable!()
     }

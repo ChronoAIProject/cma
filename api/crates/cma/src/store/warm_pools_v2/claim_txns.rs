@@ -3,16 +3,14 @@
 #[path = "claim_custody.rs"]
 mod claim_custody;
 
-use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
-};
+use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
     warm_pool::{
         admit, PoolClaimLease, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest,
         WarmPoolAdmissionState, WarmPoolMode, WarmPoolStatus, SYSTEM_WARM_POOL_OWNER_ID,
     },
-    SubjectId,
+    CompensationDebtKind, SubjectId,
 };
 use mongodb::{
     bson::{doc, Bson},
@@ -56,40 +54,33 @@ impl MongoWarmPoolV2Store {
             op_fence: input.ctx.lease.originating_fence(),
             write_fence: input.ctx.lease.op_fence,
         };
+        let guard_record = super::detached_home::V2ClaimGuardRecord {
+            debt_key: origin.debt_key(CompensationDebtKind::PoolClaimCleanup),
+            claim_key: claim_key.clone(),
+            claim_name: claim_name.clone(),
+            pool_id: input.pool_id.clone(),
+            op_id: input.ctx.lease.op_id.clone(),
+            origin_fence: input.ctx.lease.originating_fence(),
+            runtime_generation: input.ctx.runtime_generation,
+        };
         let claim_key_ref = claim_key.as_str();
         let claim_name_ref = claim_name.as_str();
         let origin_ref = &origin;
         let fence_ref = &fence;
+        let guard_record_ref = &guard_record;
 
         self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
-                // The executing Create, its recorded dispatch and its server deadline still hold.
-                let sandbox_row = self
-                    .sandboxes
-                    .find_one(fence_ref.clone())
-                    .projection(doc! { "_id": 1, "owner": 1 })
-                    .session(&mut *tx)
-                    .await?;
-                let Some(sandbox_row) = sandbox_row else {
-                    return Err(
-                        match check_fence(
-                            &self.sandboxes,
-                            tx,
-                            input.ctx.sandbox_id.as_str(),
-                            input.ctx.lease.op_fence,
-                        )
-                        .await?
-                        {
-                            FenceCheck::StaleFence => WarmPoolV2StoreError::StaleFence,
-                            FenceCheck::Current | FenceCheck::Superseded => {
-                                WarmPoolV2StoreError::Superseded
-                            }
-                        },
-                    );
-                };
-                if sandbox_row.get_str("owner").ok() != Some(input.owner_id.as_str()) {
-                    return Err(WarmPoolV2StoreError::Invalid("sandbox_owner_mismatch"));
-                }
+                // Take a fenced write on the parent Sandbox in Txn-1 so rollback
+                // serializes against this claim guard and observes it durably.
+                self.record_claim_guard_on_sandbox(
+                    tx,
+                    &input.ctx,
+                    &input.owner_id,
+                    fence_ref,
+                    guard_record_ref,
+                )
+                .await?;
 
                 self.guard_claim_in_session(
                     tx,
@@ -174,7 +165,10 @@ impl MongoWarmPoolV2Store {
             claim_name: params.claim_name.to_owned(),
             sandbox_id: params.origin.sandbox_id.as_str().to_owned(),
             is_prepared_refill: params.is_prepared_refill,
+            claim_uid: None,
             last_known_sandbox_name: None,
+            last_known_sandbox_uid: None,
+            last_known_pvc_uid: None,
         };
 
         // Idempotent replay: an existing lease under the same claim_key never double-increments active_claims.

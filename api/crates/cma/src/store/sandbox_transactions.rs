@@ -40,6 +40,7 @@ mod validation;
 mod workspace_ready;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
+pub(crate) use commit::OwnedLeaseRenewal;
 use validation::validate_transaction;
 
 impl MongoSandboxStore {

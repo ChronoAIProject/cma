@@ -84,7 +84,10 @@ impl SandboxAdmissionStore for MongoSandboxStore {
         let result = self.commit_sandbox_admission(admission).await?;
         // Includes durable replays and positively reconciled ambiguous commits.
         // A failed or cancelled admission leaves periodic discovery to recover.
-        self.sandbox_admitted.notify_one();
+        let sandbox_id = match &result {
+            SandboxAdmissionResult::Created(s) | SandboxAdmissionResult::Existing(s) => &s.id,
+        };
+        self.notify_sandbox_admitted(sandbox_id);
         Ok(result)
     }
 
@@ -93,7 +96,10 @@ impl SandboxAdmissionStore for MongoSandboxStore {
         admission: SandboxAdmission,
     ) -> Result<SandboxAdmissionResult, SandboxStoreError> {
         let result = self.commit_catalogue_sandbox_admission(admission).await?;
-        self.sandbox_admitted.notify_one();
+        let sandbox_id = match &result {
+            SandboxAdmissionResult::Created(s) | SandboxAdmissionResult::Existing(s) => &s.id,
+        };
+        self.notify_sandbox_admitted(sandbox_id);
         Ok(result)
     }
 }

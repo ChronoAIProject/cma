@@ -1,15 +1,28 @@
 use super::*;
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, OperationContext, RollbackCause,
+};
 use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
 use cma_am_mongo_primitives::guarded::{
     check_fence, preempt_with_fence, FenceCheck, PreemptionOutcome,
 };
-use mongodb::bson;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use mongodb::bson::{self, Document};
+use mongodb::options::{ReadConcern, ReadPreference, WriteConcern};
 
 use super::super::atomic_retire::guard_error;
 use super::super::sandbox_save::operation_phase::{
-    abort_attempt, finish_readback, unavailable, MongoSandboxPhases,
+    abort_attempt, finish_readback, unavailable, MongoSandboxPhases, PhaseWrite,
 };
+
+mod takeover_guards;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OwnedLeaseRenewal {
+    Renewed(Box<OperationContext>),
+    AtDeadline,
+    Mismatch,
+}
 
 impl MongoSandboxPhases<'_> {
     pub(crate) async fn server_time_ms(&self) -> Result<i64, SandboxStoreError> {
@@ -32,6 +45,156 @@ impl MongoSandboxPhases<'_> {
         ctx: &OperationContext,
         member: &str,
         epoch: u64,
+    ) -> Result<Confirmed<OperationContext>, SandboxStoreError> {
+        self.claim_operation_with_policy(ctx, member, epoch, true)
+            .await
+    }
+
+    /// Take over an in-flight operation immediately when the predecessor AM
+    /// incarnation is durably proved terminated under the same Pod UID.
+    pub(crate) async fn claim_terminated_owner_operation(
+        &self,
+        ctx: &OperationContext,
+        member: &str,
+        epoch: u64,
+    ) -> Result<Confirmed<OperationContext>, SandboxStoreError> {
+        if member == ctx.lease.owner_member {
+            return Ok(Confirmed::Superseded);
+        }
+        self.claim_operation_with_policy(ctx, member, epoch, false)
+            .await
+    }
+
+    pub(crate) async fn is_member_terminated(
+        &self,
+        member_id: &str,
+    ) -> Result<bool, SandboxStoreError> {
+        if member_id.is_empty() {
+            return Ok(false);
+        }
+        let members = self
+            .store
+            .client
+            .database(&self.store.sandboxes.namespace().db)
+            .collection::<Document>(crate::store::agent_ownership::MEMBERS);
+        let row = members
+            .find_one(doc! {
+                "_id": member_id,
+                "terminated_by_incarnation": { "$type": "string", "$ne": "" },
+                "$expr": { "$lte": ["$expires_at", "$$NOW"] },
+            })
+            .projection(doc! { "_id": 1 })
+            .selection_criteria(ReadPreference::Primary.into())
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(unavailable)?;
+        Ok(row.is_some())
+    }
+
+    /// Extend the local owner's still-live operation lease without bumping fence
+    /// or epoch, and accept readback ONLY for the exact same operation, member,
+    /// epoch, write fence, and phase with the proved renewal.
+    pub(crate) async fn renew_owned_operation_lease(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<OwnedLeaseRenewal, SandboxStoreError> {
+        let now = self.server_time_ms().await?;
+        let Some(mut renewed) = ctx.lease.renew(now) else {
+            return Ok(OwnedLeaseRenewal::Mismatch);
+        };
+        if ctx.lease.phase == OpExecPhase::Executing {
+            renewed.lease_until_ms = renewed.lease_until_ms.min(ctx.lease.deadline_at_ms);
+        }
+        if renewed.lease_until_ms <= ctx.lease.lease_until_ms {
+            return Ok(OwnedLeaseRenewal::AtDeadline);
+        }
+        let mut filter = self.filters(ctx, ctx.lease.phase, true)?;
+        filter.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
+        let updated = self
+            .store
+            .sandboxes
+            .update_one(
+                filter,
+                doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } },
+            )
+            .write_concern(WriteConcern::majority())
+            .await
+            .map_err(unavailable)?;
+        if updated.matched_count != 1 {
+            return Ok(OwnedLeaseRenewal::Mismatch);
+        }
+        let shard = layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str());
+        let Some(readback) = self
+            .store
+            .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
+            .await?
+        else {
+            return Ok(OwnedLeaseRenewal::Mismatch);
+        };
+        let mut expected = ctx.clone();
+        expected.lease.lease_until_ms = readback.lease.lease_until_ms;
+        if readback != expected || readback.lease.lease_until_ms < renewed.lease_until_ms {
+            return Ok(OwnedLeaseRenewal::Mismatch);
+        }
+        Ok(OwnedLeaseRenewal::Renewed(Box::new(readback)))
+    }
+
+    /// After takeover of `ClaimPreparedSandbox`, atomically enter `FencingRollback`
+    /// if the predecessor left `sandbox_credential_issuance` in `Unknown` with no
+    /// accepted credential material (an unresolved mint secret can never be
+    /// recovered; if acceptance won the race, leave Executing intact to replay it).
+    pub(crate) async fn mark_lost_prepared_issuance_rollback(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
+        if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+            || ctx.lease.op_fence <= ctx.lease.originating_fence()
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        match self
+            .run_phase_write(ctx, TransactionPhase::Rollback, |phases, ctx, session| {
+                Box::pin(phases.apply_lost_prepared_issuance_rollback(ctx, session))
+            })
+            .await?
+        {
+            PhaseWrite::Known(result) => Ok(match result {
+                Confirmed::Applied(marker) => Confirmed::Applied(marker.cause),
+                Confirmed::Replayed(marker) => Confirmed::Replayed(marker.cause),
+                Confirmed::StaleFence => Confirmed::StaleFence,
+                Confirmed::Superseded => Confirmed::Superseded,
+            }),
+            PhaseWrite::Unknown {
+                session,
+                error,
+                applied,
+                measurement,
+            } => {
+                let result = async {
+                    let predicate = applied.qualify(self.filters(
+                        ctx,
+                        OpExecPhase::FencingRollback,
+                        true,
+                    )?)?;
+                    let row = self
+                        .store
+                        .read_sandbox_operation_commit(&session, predicate, error)
+                        .await?;
+                    Ok(Confirmed::Replayed(Self::cause(&row)?))
+                }
+                .await;
+                finish_readback(measurement, result)
+            }
+        }
+    }
+
+    async fn claim_operation_with_policy(
+        &self,
+        ctx: &OperationContext,
+        member: &str,
+        epoch: u64,
+        require_expired: bool,
     ) -> Result<Confirmed<OperationContext>, SandboxStoreError> {
         let incumbent = member == ctx.lease.owner_member;
         if member.is_empty()
@@ -64,7 +227,7 @@ impl MongoSandboxPhases<'_> {
                 return Err(unavailable(error));
             }
             let successor = match self
-                .claim_expired_in_session(ctx, member, epoch, now, &mut session)
+                .claim_in_session(ctx, member, epoch, now, require_expired, &mut session)
                 .await
             {
                 Ok(Confirmed::Applied(successor)) => successor,
@@ -125,15 +288,36 @@ impl MongoSandboxPhases<'_> {
         ))
     }
 
-    async fn claim_expired_in_session(
+    async fn claim_in_session(
         &self,
         previous: &OperationContext,
         member: &str,
         epoch: u64,
         now: i64,
+        require_expired: bool,
         session: &mut mongodb::ClientSession,
     ) -> Result<Confirmed<OperationContext>, ApplyError> {
         let collection = &self.store.sandboxes;
+        if !require_expired {
+            let members = self
+                .store
+                .client
+                .database(&self.store.sandboxes.namespace().db)
+                .collection::<Document>(crate::store::agent_ownership::MEMBERS);
+            let dead = members
+                .find_one(doc! {
+                    "_id": &previous.lease.owner_member,
+                    "terminated_by_incarnation": { "$type": "string", "$ne": "" },
+                    "$expr": { "$lte": ["$expires_at", "$$NOW"] },
+                })
+                .projection(doc! { "_id": 1 })
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?;
+            if dead.is_none() {
+                return Ok(Confirmed::Superseded);
+            }
+        }
         match check_fence(
             collection,
             session,
@@ -150,12 +334,16 @@ impl MongoSandboxPhases<'_> {
         let mut filter = self
             .filters(previous, previous.lease.phase, false)
             .map_err(ApplyError::Domain)?;
-        filter.insert(
-            "op_lease.lease_until_ms",
-            doc! {
-                "$eq": previous.lease.lease_until_ms, "$lte": now
-            },
-        );
+        if require_expired {
+            filter.insert(
+                "op_lease.lease_until_ms",
+                doc! {
+                    "$eq": previous.lease.lease_until_ms, "$lte": now
+                },
+            );
+        } else {
+            filter.insert("op_lease.lease_until_ms", previous.lease.lease_until_ms);
+        }
         filter.insert(
             "$or",
             vec![

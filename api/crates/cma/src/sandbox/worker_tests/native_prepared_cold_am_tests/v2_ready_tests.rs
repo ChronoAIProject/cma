@@ -715,19 +715,26 @@ impl NativePoolControlV2Port for FixturePool {
         &self,
         name: &str,
         key: &str,
-        member: Option<&str>,
+        checkpoint: &layer3_adapter::agent_sandbox::AbortedClaimCheckpoint,
     ) -> layer3_adapter::Result<AbortedClaimAbsence> {
         let name = crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name(name);
         use layer3_adapter::agent_sandbox::AbortedClaimAbsence as ProviderAbsence;
         match self
             .controller
-            .delete_aborted_claim_and_confirm_absent(&name, key, member)
+            .delete_aborted_claim_and_confirm_absent(&name, key, checkpoint)
             .await?
         {
             ProviderAbsence::StillTerminating => Ok(AbortedClaimAbsence::StillTerminating),
-            ProviderAbsence::ConfirmedAbsent => Ok(AbortedClaimAbsence::ConfirmedAbsent {
-                evidence_id: format!("k8s-claim-absent:{name}"),
-            }),
+            ProviderAbsence::NeedsCheckpoint(next) => {
+                Ok(AbortedClaimAbsence::NeedsCheckpoint(next))
+            }
+            ProviderAbsence::ConfirmedAbsent { observed_claim_uid } => {
+                let evidence_id = match observed_claim_uid.filter(|u| !u.is_empty()) {
+                    Some(uid) => format!("k8s-claim-absent:{name}:uid:{uid}"),
+                    None => format!("k8s-claim-absent:{name}"),
+                };
+                Ok(AbortedClaimAbsence::ConfirmedAbsent { evidence_id })
+            }
         }
     }
 }

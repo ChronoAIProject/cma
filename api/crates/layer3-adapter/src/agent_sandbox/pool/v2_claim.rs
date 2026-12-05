@@ -73,14 +73,32 @@ pub struct DetachedHomeAuthority {
     pub sandbox_ready: bool,
 }
 
+/// Durable identity checkpoint recorded BEFORE deleting an aborted Claim so a
+/// subsequent 404 cannot lose the assigned Sandbox, Pod, or PVC identities.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AbortedClaimCheckpoint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pvc_uid: Option<String>,
+}
+
 /// The `PoolClaimCleanup` outbox worker requires this proof of provider object absence
 /// before deleting the claim lease and decrementing `active_claims`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AbortedClaimAbsence {
-    /// Confirmed 404 on `SandboxClaim` (and any known owned `Sandbox` / `PVC`).
-    ConfirmedAbsent,
+    /// Confirmed 404 on `SandboxClaim` and every checkpointed descendant (`Sandbox`, `Pod`, `PVC`).
+    ConfirmedAbsent {
+        observed_claim_uid: Option<String>,
+    },
     /// `Foreground` deletion issued or still terminating; caller MUST retry and NOT decrement.
     StillTerminating,
+    /// Caller MUST durably persist this checkpoint BEFORE re-invoking deletion.
+    NeedsCheckpoint(AbortedClaimCheckpoint),
 }
 
 impl AgentSandboxPools {
@@ -112,19 +130,44 @@ impl AgentSandboxPools {
             .await?;
 
         let desired = model::claim_v2(&self.config, &req.claim, &req.fence)?;
-        let created_or_existing = match self.claims.create(&PostParams::default(), &desired).await {
-            Ok(obj) => obj,
-            Err(error) => match self
-                .claims
-                .get_opt(&req.fence.claim_name)
-                .await
-                .map_err(api_error)?
-            {
-                Some(existing) => existing,
-                None => return Err(api_error(error)),
-            },
+        let recorded = match req.claim.home.scope.as_ref() {
+            Some(scope) => super::super::allocation_dispatch::recorded_post(
+                &req.claim.home.sandbox_id,
+                req.claim.runtime_generation,
+                scope,
+                crate::create_allocation::AllocationResource::Claim,
+                &desired,
+            )?,
+            None => None,
         };
-        verify_v2_claim(&created_or_existing, &desired, &req.fence.claim_key)?;
+        let created_or_existing = match recorded {
+            Some(post) => {
+                super::super::allocation_dispatch::create(
+                    &self.claims,
+                    &desired,
+                    post,
+                    async |desired| super::super::allocation_dispatch::send_once(&self.claims, desired).await,
+                    |actual, desired| verify_v2_claim(actual, desired, &req.fence.claim_key),
+                )
+                .await?
+            }
+            None => {
+                let obj = match self.claims.create(&PostParams::default(), &desired).await {
+                    Ok(obj) => obj,
+                    Err(error) => match self
+                        .claims
+                        .get_opt(&req.fence.claim_name)
+                        .await
+                        .map_err(api_error)?
+                    {
+                        Some(existing) => existing,
+                        None => return Err(api_error(error)),
+                    },
+                };
+                verify_v2_claim(&obj, &desired, &req.fence.claim_key)?;
+                obj
+            }
+        };
         // FP2: qualification builds may hold the verified Claim before adoption.
         #[cfg(feature = "qualification-hooks")]
         {
