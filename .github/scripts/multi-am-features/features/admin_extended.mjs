@@ -1,6 +1,7 @@
 // Additional local-only assertions. Extends the frozen core module without
 // changing owner fixture code or the image. Invoked by the same sole parent.
 import {AdminMatrix} from './admin_matrix.mjs';
+import {allocatedUsage} from './allocated_usage.mjs';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {performance} from 'node:perf_hooks';
 import {reportOwnerPages} from './report_owner_pages.mjs';
@@ -197,6 +198,11 @@ export class ExtendedAdminMatrix extends AdminMatrix {
       const fallback=await fixture.verifyUnlistedUiFallback();
       check(fallback?.real_ui===true && fallback.report_complete===true && fallback.unlisted_scope===true,'unlisted_ui_report_not_proven');
     });
+  }
+
+  async reads(iteration, verifyRuntimeInventory) {
+    await super.reads(iteration, verifyRuntimeInventory);
+    await allocatedUsage(this, iteration);
   }
 
   async runExtended({iterations=3,groups=[],fixtures={}}={}) {
