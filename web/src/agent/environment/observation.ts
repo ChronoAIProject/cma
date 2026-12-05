@@ -17,7 +17,7 @@ export class AgentComputerObservation {
       readonly agentId?: string;
       readonly authEpoch?: number;
     },
-    private readonly openTerminal?: () => void,
+    private readonly openTerminal?: (opener?: HTMLButtonElement) => void,
     private readonly closeComputer?: () => void,
   ) {}
   readonly fileNavigation = new FileNavigationMemory();
@@ -65,9 +65,9 @@ export class AgentComputerObservation {
       this.terminalListeners.delete(listener);
     };
   };
-  readonly selectTerminal = (id: string) => {
+  readonly selectTerminal = (id: string, opener?: HTMLButtonElement) => {
     this.terminal = { id, revision: (this.terminal?.revision ?? 0) + 1 };
-    this.openTerminal?.();
+    this.openTerminal?.(opener);
     for (const listener of this.terminalListeners) listener();
   };
   publish(toolCalls: readonly ToolCall[] | undefined, activeRunId?: string, historyLoaded = true) {
