@@ -388,6 +388,18 @@ mod fixture;
 mod fixture_exec;
 
 #[cfg(test)]
+mod fixture_watch;
+
+#[cfg(test)]
+mod static_netpol_tests;
+
+#[cfg(test)]
+mod reflector_cache_tests;
+
+#[cfg(test)]
+mod v2_claim_tests;
+
+#[cfg(test)]
 mod home_tests;
 
 #[cfg(test)]

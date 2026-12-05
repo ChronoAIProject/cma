@@ -34,7 +34,14 @@ pub(super) struct State {
     pub relay_requests: usize,
     pub relay_first_marker: Option<tokio::time::Instant>,
     pub response_gates: VecDeque<ResponseGate>,
+    pub watch: super::fixture_watch::WatchHub,
     version: u64,
+}
+
+impl State {
+    pub(super) fn version_string(&self) -> String {
+        self.version.to_string()
+    }
 }
 
 #[derive(Clone)]
@@ -125,6 +132,14 @@ impl Fixture {
                 let mut line = head.lines().next().unwrap().split_whitespace();
                 let method = line.next().unwrap();
                 let path = line.next().unwrap();
+                if method == "GET" && path.contains("watch=true") {
+                    let state = owned.clone();
+                    let req_path = path.to_owned();
+                    tokio::spawn(async move {
+                        super::fixture_watch::serve_watch(socket, state, req_path).await;
+                    });
+                    continue;
+                }
                 let body = if length == 0 {
                     Value::Null
                 } else {
@@ -366,6 +381,9 @@ pub(super) fn respond(
                 200,
                 json!({"apiVersion":"v1","kind":"PersistentVolumeClaimList","metadata":{"resourceVersion":state.version.to_string()},"items":items}),
             )
+        }
+        "GET" if path == super::fixture_watch::NETPOL_PREFIX => {
+            super::fixture_watch::list_network_policies(&mut state, path, &url)
         }
         "GET" => state
             .rows

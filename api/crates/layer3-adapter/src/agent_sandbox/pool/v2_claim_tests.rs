@@ -1,0 +1,464 @@
+//! Contract & chaos tests for Warm Pool v2 `claim_and_adopt_once`, `retire_pool_v2`,
+//! `reconcile_pool_target_v2` ABA fence defense, physical-quiescence cleanup, and
+//! `MockNativePoolControlV2` fault injection (Tables 8.1–8.3).
+use std::time::Duration;
+
+use serde_json::json;
+
+use super::fixture::{prefix, Fixture};
+use super::home_tests::{MEMBER, VOLUME};
+use super::tests::{request, spec};
+use super::{
+    model, v2_claim_name, AbortedClaimAbsence, MockNativePoolControlV2, MockWarmPoolFault,
+    NativePoolControlV2, NativePoolPodPolicy, NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec,
+    PoolRemovalStatus, V2ClaimFence, V2ClaimRequest,
+};
+use crate::{AdapterError, HomeVolumeMode};
+
+fn v2_spec() -> NativePoolSpec {
+    let mut s = spec();
+    s.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
+    s.home.template_name.clear();
+    s.home.template_generation.clear();
+    s.image.labels.insert(
+        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        "2".into(),
+    );
+    s
+}
+
+#[test]
+fn v2_claim_name_matches_wp0_deterministic_key_tree_golden_vector() {
+    // Golden SHA-256 vector from layer2-core::operation_keys_tests::pool_claim_lease_and_name_are_deterministic_and_framed.
+    assert_eq!(
+        v2_claim_name("staging", "sandbox-a", 3),
+        "cma-claim-93f2ec69ec0a81d30ba2e319c30b82f2757efe77ab29c5ea"
+    );
+    // Framed boundaries prevent concatenation ambiguity across deployment & sandbox_id.
+    assert_ne!(
+        v2_claim_name("a:b", "c", 1),
+        v2_claim_name("a", "b:c", 1)
+    );
+    assert_ne!(
+        v2_claim_name("ab", "c", 1),
+        v2_claim_name("a", "bc", 1)
+    );
+}
+
+#[tokio::test]
+async fn reconcile_v2_rejects_stale_aba_fence_with_zero_patches_and_handles_412_retryably() {
+    let fixture = Fixture::new().await;
+    let s = v2_spec();
+    let pod_policy = NativePoolPodPolicy::from(&fixture.client.config);
+    let config_sha256 = model::digest(&fixture.client.config, &s).unwrap();
+
+    // Create pool at fence 6 with 4 replicas.
+    let status = fixture
+        .client
+        .reconcile_pool_target_v2(&PoolReconcileSpec {
+            config_sha256: config_sha256.clone(),
+            spec: s.clone(),
+            pod_policy: pod_policy.clone(),
+            target_replicas: 4,
+            fence: PoolFenceMetadata {
+                op_id: "op-6".into(),
+                op_fence: 6,
+                release_seq: 2,
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(status.desired_replicas, 4);
+
+    // Identical replay at fence 6, replicas 4 emits 0 PATCHes!
+    let before_replay = fixture.state.lock().unwrap().calls.len();
+    let replayed = fixture
+        .client
+        .reconcile_pool_target_v2(&PoolReconcileSpec {
+            config_sha256: config_sha256.clone(),
+            spec: s.clone(),
+            pod_policy: pod_policy.clone(),
+            target_replicas: 4,
+            fence: PoolFenceMetadata {
+                op_id: "op-6".into(),
+                op_fence: 6,
+                release_seq: 2,
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(replayed.desired_replicas, 4);
+    assert!(!fixture.state.lock().unwrap().calls[before_replay..]
+        .iter()
+        .any(|(c, _)| c.starts_with("PATCH ")));
+
+    // Stale ABA packet at fence 5 attempting to overwrite replicas to 2 MUST fail with 0 PATCHes!
+    let before_stale = fixture.state.lock().unwrap().calls.len();
+    let err = fixture
+        .client
+        .reconcile_pool_target_v2(&PoolReconcileSpec {
+            config_sha256: config_sha256.clone(),
+            spec: s.clone(),
+            pod_policy: pod_policy.clone(),
+            target_replicas: 2,
+            fence: PoolFenceMetadata {
+                op_id: "op-5-stale".into(),
+                op_fence: 5,
+                release_seq: 1,
+            },
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err, AdapterError::NativePoolTargetSuperseded);
+    assert!(!fixture.state.lock().unwrap().calls[before_stale..]
+        .iter()
+        .any(|(c, _)| c.starts_with("PATCH ")));
+
+    // Conflict (409) on valid fence 7 maps cleanly to retryable Unavailable.
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .conflict
+        .push(format!("PATCH {}/sandboxwarmpools/{}", prefix(), status.binding.name));
+    let conflict_err = fixture
+        .client
+        .reconcile_pool_target_v2(&PoolReconcileSpec {
+            config_sha256,
+            spec: s,
+            pod_policy,
+            target_replicas: 3,
+            fence: PoolFenceMetadata {
+                op_id: "op-7".into(),
+                op_fence: 7,
+                release_seq: 3,
+            },
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(conflict_err, AdapterError::Unavailable(_)));
+}
+
+#[tokio::test]
+async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently() {
+    let fixture = Fixture::new().await;
+    let s = v2_spec();
+    let pod_policy = NativePoolPodPolicy::from(&fixture.client.config);
+    let config_sha256 = model::digest(&fixture.client.config, &s).unwrap();
+    let status = fixture
+        .client
+        .reconcile_pool_target_v2(&PoolReconcileSpec {
+            config_sha256: config_sha256.clone(),
+            spec: s.clone(),
+            pod_policy,
+            target_replicas: 1,
+            fence: PoolFenceMetadata {
+                op_id: "op-1".into(),
+                op_fence: 1,
+                release_seq: 1,
+            },
+        })
+        .await
+        .unwrap();
+
+    // Fresh claim with runtime-contract="3" MUST be rejected before any K8s HTTP call.
+    let mut bad_binding = status.binding.clone();
+    bad_binding
+        .spec
+        .image
+        .labels
+        .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+    let bad_req = request(bad_binding);
+    let claim_name = v2_claim_name(
+        &fixture.client.config.deployment,
+        &bad_req.home.sandbox_id,
+        bad_req.runtime_generation,
+    );
+    let claim_key = "b".repeat(64);
+    let before_bad = fixture.state.lock().unwrap().calls.len();
+    assert!(matches!(
+        fixture
+            .client
+            .claim_and_adopt_once(&V2ClaimRequest {
+                claim: bad_req,
+                fence: V2ClaimFence {
+                    op_id: "op-bad".into(),
+                    op_fence: 1,
+                    claim_key: claim_key.clone(),
+                    claim_name: claim_name.clone(),
+                },
+                bind_timeout: Duration::from_secs(1),
+            })
+            .await,
+        Err(AdapterError::RuntimeContractMismatch(_))
+    ));
+    assert_eq!(fixture.state.lock().unwrap().calls.len(), before_bad);
+
+    // Prepare Sandbox + PVC and spawn background upstream ClaimController binding after claim POST.
+    let claim_req = request(status.binding.clone());
+    let template_row = fixture.row("sandboxtemplates", &status.binding.template_name);
+    let mut blueprint =
+        model::sandbox_spec_v2(&serde_json::from_value(template_row).unwrap());
+    blueprint["operatingMode"] = json!("Running");
+    let mut volume = blueprint["volumeClaimTemplates"][0].clone();
+    volume["apiVersion"] = json!("v1");
+    volume["kind"] = json!("PersistentVolumeClaim");
+    volume["metadata"]["name"] = json!("home-warm-member");
+    volume["metadata"]["namespace"] = json!("cma-test");
+    volume["metadata"]["uid"] = json!("pvc-uid");
+    volume["metadata"]["resourceVersion"] = json!("51");
+    volume["metadata"]["ownerReferences"] = json!([{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"warm-member","uid":"member-uid","controller":true,"blockOwnerDeletion":true}]);
+
+    let claim_path = format!("{}/sandboxclaims/{claim_name}", prefix());
+    let state_bg = fixture.state.clone();
+    let claim_name_bg = claim_name.clone();
+    let claim_path_bg = claim_path.clone();
+    let binder = tokio::spawn(async move {
+        loop {
+            let ready = {
+                let mut locked = state_bg.lock().unwrap();
+                if let Some(claim_uid) = locked
+                    .rows
+                    .get(&claim_path_bg)
+                    .and_then(|r| r["metadata"]["uid"].as_str())
+                    .map(str::to_owned)
+                {
+                    let member = json!({
+                        "apiVersion": "agents.x-k8s.io/v1beta1",
+                        "kind": "Sandbox",
+                        "metadata": {
+                            "name": "warm-member",
+                            "namespace": "cma-test",
+                            "uid": "member-uid",
+                            "resourceVersion": "50",
+                            "generation": 1,
+                            "ownerReferences": [{"apiVersion": super::API_VERSION, "kind": "SandboxClaim", "name": claim_name_bg, "uid": claim_uid, "controller": true, "blockOwnerDeletion": true}]
+                        },
+                        "spec": blueprint,
+                        "status": {"conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}]}
+                    });
+                    locked.rows.insert(MEMBER.into(), member);
+                    locked.rows.insert(VOLUME.into(), volume);
+                    locked.rows.get_mut(&claim_path_bg).unwrap()["status"] =
+                        json!({"sandbox": {"name": "warm-member"}});
+                    locked.watch.notify.notify_waiters();
+                    true
+                } else {
+                    false
+                }
+            };
+            if ready {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+
+    fixture.state.lock().unwrap().calls.clear();
+    let req = V2ClaimRequest {
+        claim: claim_req,
+        fence: V2ClaimFence {
+            op_id: "op-claim-2".into(),
+            op_fence: 2,
+            claim_key: claim_key.clone(),
+            claim_name: claim_name.clone(),
+        },
+        bind_timeout: Duration::from_secs(3),
+    };
+    let authority = fixture.client.claim_and_adopt_once(&req).await.unwrap();
+    binder.await.unwrap();
+    assert!(authority.sandbox_ready);
+    assert_eq!(authority.origin.claim.name, claim_name);
+    assert_eq!(authority.origin.claim.sandbox_name.as_deref(), Some("warm-member"));
+
+    // Assert strict single-pass HTTP budget: <= 6 HTTP calls, 0 LISTs, 0 Template/Pool GETs!
+    let calls = fixture.state.lock().unwrap().calls.clone();
+    assert!(calls.len() <= 6, "expected <= 6 calls, got {calls:?}");
+    assert!(!calls
+        .iter()
+        .any(|(c, _)| c.contains("sandboxtemplates") || c.contains("sandboxwarmpools")));
+    assert!(!calls.iter().any(|(c, _)| c == &format!("GET {}/sandboxclaims", prefix())));
+
+    // Idempotent 409 replay after takeover reuses exact claim with 0 PATCHes!
+    fixture.state.lock().unwrap().calls.clear();
+    let replayed = fixture.client.claim_and_adopt_once(&req).await.unwrap();
+    assert_eq!(replayed.origin, authority.origin);
+    assert!(!fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .any(|(c, _)| c.starts_with("PATCH ")));
+
+    // Foreign claim_key MUST be refused on replay and on aborted cleanup!
+    let wrong_key = "c".repeat(64);
+    assert!(fixture
+        .client
+        .delete_aborted_claim_and_confirm_absent(&claim_name, &wrong_key, Some("warm-member"))
+        .await
+        .is_err());
+
+    // Physical quiescence cleanup: Foreground DELETE -> StillTerminating -> 404 -> ConfirmedAbsent!
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .precondition_failed
+        .push(format!("DELETE {claim_path}"));
+    assert!(matches!(
+        fixture
+            .client
+            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, Some("warm-member"))
+            .await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    // Next call issues Foreground DELETE (Claim removed by fixture -> StillTerminating first!).
+    assert_eq!(
+        fixture
+            .client
+            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, Some("warm-member"))
+            .await
+            .unwrap(),
+        AbortedClaimAbsence::StillTerminating
+    );
+    // Sandbox member still exists -> DELETE issued -> StillTerminating!
+    assert_eq!(
+        fixture
+            .client
+            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, Some("warm-member"))
+            .await
+            .unwrap(),
+        AbortedClaimAbsence::StillTerminating
+    );
+    // Owned PVC still exists after Claim + Sandbox are 404 -> StillTerminating (Guardrail 3)!
+    assert_eq!(
+        fixture
+            .client
+            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, Some("warm-member"))
+            .await
+            .unwrap(),
+        AbortedClaimAbsence::StillTerminating
+    );
+    // Remove PVC (simulating GC completion) -> ConfirmedAbsent with 0 LISTs!
+    fixture.state.lock().unwrap().rows.remove(VOLUME);
+    assert_eq!(
+        fixture
+            .client
+            .delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, Some("warm-member"))
+            .await
+            .unwrap(),
+        AbortedClaimAbsence::ConfirmedAbsent
+    );
+    assert!(fixture.state.lock().unwrap().list_queries.is_empty());
+}
+
+#[tokio::test]
+async fn mock_adapter_supports_delayed_convergence_fault_injection_and_full_lifecycle() {
+    let mock = MockNativePoolControlV2::new("cma-test", "staging");
+    let mut cfg = super::super::tests::config();
+    cfg.deployment = "staging".into();
+    let s = v2_spec();
+    let pod_policy = NativePoolPodPolicy::from(&cfg);
+    let config_sha256 = model::digest(&cfg, &s).unwrap();
+    let req = PoolReconcileSpec {
+        config_sha256: config_sha256.clone(),
+        spec: s,
+        pod_policy,
+        target_replicas: 2,
+        fence: PoolFenceMetadata {
+            op_id: "op-1".into(),
+            op_fence: 2,
+            release_seq: 1,
+        },
+    };
+
+    // Delayed convergence -> select_cached stays None until readiness advances.
+    mock.inject_reconcile_fault(MockWarmPoolFault::DelayedConvergence {
+        ready_replicas: 0,
+        observed: false,
+    });
+    let st = mock.reconcile_pool_target_v2(&req).await.unwrap();
+    assert!(!st.observed);
+    assert!(mock.select_cached(&config_sha256).is_none());
+
+    mock.set_pool_readiness(&config_sha256, 2, true);
+    let binding = mock.select_cached(&config_sha256).unwrap();
+
+    // Fault queue: 409, 412, WatchDisconnect, PartialApply, SupersededFence.
+    mock.inject_reconcile_fault(MockWarmPoolFault::Http409Conflict);
+    assert!(matches!(
+        mock.reconcile_pool_target_v2(&req).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    mock.inject_reconcile_fault(MockWarmPoolFault::Http412PreconditionFailed);
+    assert!(matches!(
+        mock.reconcile_pool_target_v2(&req).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    mock.inject_reconcile_fault(MockWarmPoolFault::WatchDisconnect);
+    assert!(mock.reconcile_pool_target_v2(&req).await.is_err());
+    assert_eq!(mock.watch_disconnect_count(), 1);
+    mock.inject_reconcile_fault(MockWarmPoolFault::PartialApply);
+    assert!(mock.reconcile_pool_target_v2(&req).await.is_err());
+
+    // Stale fence rejected automatically by mock watermark.
+    let mut stale = req.clone();
+    stale.fence.op_fence = 1;
+    assert_eq!(
+        mock.reconcile_pool_target_v2(&stale).await.unwrap_err(),
+        AdapterError::NativePoolTargetSuperseded
+    );
+
+    // Claim + delayed cleanup + 3-step retirement.
+    let claim_req = request(binding.clone());
+    let claim_name = v2_claim_name("staging", &claim_req.home.sandbox_id, claim_req.runtime_generation);
+    let claim_key = "d".repeat(64);
+    let auth = mock
+        .claim_and_adopt_once(&V2ClaimRequest {
+            claim: claim_req,
+            fence: V2ClaimFence {
+                op_id: "op-c".into(),
+                op_fence: 1,
+                claim_key: claim_key.clone(),
+                claim_name: claim_name.clone(),
+            },
+            bind_timeout: Duration::from_secs(1),
+        })
+        .await
+        .unwrap();
+    assert!(auth.sandbox_ready);
+    mock.set_claim_termination_polls(&claim_name, 1);
+    assert_eq!(
+        mock.delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, None)
+            .await
+            .unwrap(),
+        AbortedClaimAbsence::StillTerminating
+    );
+    assert_eq!(
+        mock.delete_aborted_claim_and_confirm_absent(&claim_name, &claim_key, None)
+            .await
+            .unwrap(),
+        AbortedClaimAbsence::ConfirmedAbsent
+    );
+
+    assert_eq!(
+        mock.retire_pool_v2(&config_sha256, Some(&binding.uid), Some(&binding.template_uid))
+            .await
+            .unwrap(),
+        PoolRemovalStatus::PendingPoolDeletion
+    );
+    assert_eq!(
+        mock.retire_pool_v2(&config_sha256, Some(&binding.uid), Some(&binding.template_uid))
+            .await
+            .unwrap(),
+        PoolRemovalStatus::PendingTemplateDeletion
+    );
+    assert_eq!(
+        mock.retire_pool_v2(&config_sha256, Some(&binding.uid), Some(&binding.template_uid))
+            .await
+            .unwrap(),
+        PoolRemovalStatus::Removed
+    );
+    assert_eq!(mock.list_calls(), 0);
+}
