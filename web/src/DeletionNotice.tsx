@@ -27,7 +27,7 @@ export function DeletionNotice({
   const count = requests.length;
   if (count === 0) return null;
   return (
-    <section className="deletion-summary" aria-label="Deletion request">
+    <section className="deletion-summary deletion-summary--aggregate" aria-label="Deletion request">
       <p role="status">
         {unconfirmed === 0
           ? `Deleting ${count} ${resource}${count === 1 ? '' : 's'}`
