@@ -44,6 +44,94 @@ async function routeDeletions(page: Page, fixture: LocalAgentV2) {
   });
 }
 
+test('LOCAL the Environments deletion notice keeps whole words and reachable actions', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalStartup();
+  const sandboxIds = Array.from({ length: 6 }, (_, index) => `sbx_notice_${index}`);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await fixture.route(page, baseURL!);
+  await page.addInitScript((ids) => {
+    for (const sandboxId of ids)
+      localStorage.setItem(
+        `cma:deletion-requests:local-owner:${sandboxId}`,
+        JSON.stringify({
+          key: sandboxId,
+          accepted: true,
+          action: { kind: 'delete_sandbox', sandboxId },
+        }),
+      );
+  }, sandboxIds);
+  const sandboxes = sandboxIds.map((id) => ({
+    ...fixture.sandbox,
+    id,
+    name: id,
+    status: 'retiring',
+    workspaces: [],
+    workspace_count: 0,
+    agent_count: 0,
+    worktree_count: 0,
+  }));
+  await page.route('**/api/v1/sandboxes**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (route.request().method() !== 'GET') return route.fallback();
+    if (pathname === '/api/v1/sandboxes') return route.fulfill({ json: { items: sandboxes } });
+    const sandbox = sandboxes.find(({ id }) => pathname === `/api/v1/sandboxes/${id}`);
+    if (sandbox) return route.fulfill({ json: sandbox });
+    return route.fallback();
+  });
+  await page.goto('/');
+  await page
+    .getByLabel('Navigation view')
+    .getByRole('button', { name: 'Environments', exact: true })
+    .click();
+  const notice = page.getByRole('region', { name: 'Deletion request', exact: true });
+  const status = notice.getByRole('status');
+  const view = notice.getByRole('button', { name: 'View status', exact: true });
+  const dismiss = notice.getByRole('button', { name: 'Dismiss deletion notice', exact: true });
+  await expect(status).toHaveText('Deleting 6 environments');
+  await page.evaluate(() => document.fonts.ready);
+  const lines = () =>
+    status.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return Array.from(range.getClientRects(), ({ bottom }) => bottom);
+    });
+  await expect.poll(lines).toHaveLength(1);
+  const statusLine = (await lines())[0]!;
+  expect((await view.boundingBox())!.y - statusLine).toBeGreaterThanOrEqual(7);
+  const assertFits = async () => {
+    const bounds = (await notice.boundingBox())!;
+    for (const control of [status, view, dismiss]) {
+      const box = (await control.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(bounds.x + 15);
+      expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width - 15);
+    }
+  };
+  await assertFits();
+  await view.press('Enter');
+  const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
+  await expect(progress.getByRole('listitem')).toHaveCount(6);
+  await page.keyboard.press('Escape');
+  await expect(view).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dismiss).toBeFocused();
+
+  const resize = page.getByRole('separator', { name: 'Resize navigation' });
+  for (const key of ['End', 'Home']) {
+    await resize.press(key);
+    await assertFits();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const navigation = page.getByRole('button', { name: 'Show navigation', exact: true });
+  if (await navigation.isVisible()) await navigation.click();
+  await expect(status).toBeVisible();
+  await assertFits();
+  expect(fixture.writes).toEqual([]);
+});
+
 for (const [width, theme] of [
   [1440, 'light'],
   [390, 'dark'],
