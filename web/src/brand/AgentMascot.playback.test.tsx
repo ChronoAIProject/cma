@@ -4,6 +4,7 @@ import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
 import { AgentMascot } from './AgentMascot';
 import type { AgentVisualAction } from './agentVisual';
 import { agentMascotAssets } from './agentMascotAssets';
+import type { MascotPlayback } from './useMascotFrame';
 
 afterEach(() => {
   cleanup();
@@ -12,7 +13,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture(maxDurationMs?: number, artwork?: 'ready' | 'idea' | 'working' | 'love') {
+function fixture(
+  maxDurationMs?: number,
+  artwork?: 'ready' | 'idea' | 'working' | 'love',
+  clock?: MascotPlayback['clock'],
+) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const media = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal('matchMedia', () => media);
@@ -31,7 +36,7 @@ function fixture(maxDurationMs?: number, artwork?: 'ready' | 'idea' | 'working' 
   const scope = {};
   const element = (
     action: AgentVisualAction,
-    playback = { scope, enabled: true, maxDurationMs },
+    playback = { scope, enabled: true, maxDurationMs, clock },
   ) => (
     <AgentMascot
       visual={{ action, label: action }}
@@ -44,7 +49,7 @@ function fixture(maxDurationMs?: number, artwork?: 'ready' | 'idea' | 'working' 
   return {
     scope,
     show: (action: AgentVisualAction, current = scope, enabled = true) =>
-      view.rerender(element(action, { scope: current, enabled, maxDurationMs })),
+      view.rerender(element(action, { scope: current, enabled, maxDurationMs, clock })),
     intersect: (...values: boolean[]) =>
       act(() => visibility(values.map((isIntersecting) => ({ isIntersecting })))),
     motion: (matches: boolean) =>
@@ -218,6 +223,20 @@ it('bounds decorative playback across viewport pauses and settles on a static po
   advance(5000);
   expect(player.sprite()).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps the landing phase through an offscreen interval without scheduling frames', () => {
+  const player = fixture(undefined, 'ready', 'continuous');
+  player.show('ready');
+  player.intersect(true);
+  advance(200);
+  expect(player.sprite()?.style.transform).toBe('translateX(0px)');
+  player.intersect(false);
+  expect(player.sprite()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  advance(1490);
+  player.intersect(true);
+  expect(player.sprite()?.style.transform).toBe('translateX(-48px)');
 });
 
 it('holds the landing Ready frame and continues looping after four seconds', () => {

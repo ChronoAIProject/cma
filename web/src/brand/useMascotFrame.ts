@@ -7,6 +7,8 @@ export interface MascotPlayback {
   readonly enabled?: boolean;
   /** Bound automatically playing decorative artwork. */
   readonly maxDurationMs?: number;
+  /** Keep the animation phase while offscreen without scheduling offscreen frames. */
+  readonly clock?: 'continuous';
 }
 
 export function useMascotFrame(
@@ -19,9 +21,10 @@ export function useMascotFrame(
   const scope = playback?.scope;
   const enabled = playback?.enabled === true;
   const maxDurationMs = playback?.maxDurationMs;
+  const clock = playback?.clock;
   const run = useMemo(
-    () => ({ scope, action, enabled, maxDurationMs, phaseMs }),
-    [scope, action, enabled, maxDurationMs, phaseMs],
+    () => ({ scope, action, enabled, maxDurationMs, phaseMs, clock }),
+    [scope, action, enabled, maxDurationMs, phaseMs, clock],
   );
   const [sample, setSample] = useState<{ run: typeof run; frame?: number }>();
   const intersection = useRef(false);
@@ -80,6 +83,7 @@ export function useMascotFrame(
       oneShot ? Math.min(4000, cycle) : Number.POSITIVE_INFINITY,
       run.maxDurationMs ?? Number.POSITIVE_INFINITY,
     );
+    const epoch = performance.now();
     let elapsed = 0;
     let started: number | undefined;
     let timer: number | undefined;
@@ -88,7 +92,10 @@ export function useMascotFrame(
       if (disposed) return;
       window.clearTimeout(timer);
       const now = performance.now();
-      const time = elapsed + (started === undefined ? 0 : now - started);
+      const time =
+        run.clock === 'continuous'
+          ? now - epoch
+          : elapsed + (started === undefined ? 0 : now - started);
       if (!visible() || time >= limit) {
         elapsed =
           oneShot && love ? limit : Number.isFinite(limit) ? Math.min(time, limit) : time % cycle;

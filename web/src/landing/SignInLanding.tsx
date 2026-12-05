@@ -4,14 +4,15 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { AgentMascot, useBrandTheme } from '../brand/AgentMascot';
 import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
 import { pixelBrand } from '../assets/brand/pixel/identity';
-import { setAppearance } from '../theme/appearance';
+import { useAppearanceSelection } from '../theme/appearance';
 import { Button } from '../ui/Button';
 import { LegalNotice, LegalDocumentLink } from '../auth/LegalNotice';
 import type { LegalTerms } from '../auth/types';
 import '../styles/landing-palette.css';
 import './SignInLanding.css';
 
-const HOW_SECTION_ID = 'sign-in-landing-how';
+const HOW_SECTION_ID = 'how';
+const LEGACY_HOW_HREF = '#sign-in-landing-how';
 const HOW_HREF = `#${HOW_SECTION_ID}`;
 const LANDING_PLAYBACK_SCOPE = {};
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
@@ -34,8 +35,17 @@ const STEPS = [
   },
 ] as const;
 
-function LandingHeader() {
-  const theme = useBrandTheme();
+type LandingTheme = 'light' | 'dark';
+
+function LandingHeader({
+  theme,
+  mainId,
+  onThemeChange,
+}: {
+  readonly theme: LandingTheme;
+  readonly mainId: string;
+  readonly onThemeChange: (theme: LandingTheme) => void;
+}) {
   const next = theme === 'dark' ? 'light' : 'dark';
   return (
     <header className="sign-in-landing__header">
@@ -52,25 +62,32 @@ function LandingHeader() {
           </a>
           <span className="sign-in-landing__product">ChronoAI Managed Agent</span>
         </div>
+        <a className="sign-in-landing__skip sr-only" href={`#${mainId}`}>
+          Skip to main content
+        </a>
         <nav className="sign-in-landing__nav" aria-label="Landing">
           <a href={HOW_HREF}>How it works</a>
           <Button
             variant="outline"
             placement="sign-in-landing__theme"
             aria-label={`Switch to ${next} theme`}
-            onClick={() => setAppearance(next)}
-            icon={
-              <svg viewBox="0 0 9 9" fill="currentColor" shapeRendering="crispEdges">
-                <path
-                  d={
-                    theme === 'light'
-                      ? 'M3 3h3v3H3zM4 0h1v1H4zM4 8h1v1H4zM0 4h1v1H0zM8 4h1v1H8zM1 1h1v1H1zM7 1h1v1H7zM1 7h1v1H1zM7 7h1v1H7z'
-                      : 'M3 1h3v1H3zM2 2h2v1H2zM1 3h2v2H1zM1 5h3v1H1zM7 5h1v1H7zM2 6h6v1H2zM3 7h4v1H3z'
-                  }
-                />
-              </svg>
-            }
-          />
+            onClick={() => onThemeChange(next)}
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 9 9"
+              fill="currentColor"
+              shapeRendering="crispEdges"
+            >
+              <path
+                d={
+                  theme === 'light'
+                    ? 'M3 3h3v3H3zM4 0h1v1H4zM4 8h1v1H4zM0 4h1v1H0zM8 4h1v1H8zM1 1h1v1H1zM7 1h1v1H7zM1 7h1v1H1zM7 7h1v1H7z'
+                    : 'M3 1h3v1H3zM2 2h2v1H2zM1 3h2v2H1zM1 5h3v1H1zM7 5h1v1H7zM2 6h6v1H2zM3 7h4v1H3z'
+                }
+              />
+            </svg>
+          </Button>
         </nav>
       </div>
     </header>
@@ -89,7 +106,13 @@ function titleSize() {
   return window.matchMedia?.(compactTitleQuery).matches ? 128 : 192;
 }
 
-function TitleMascot({ playing }: { readonly playing: boolean }) {
+function TitleMascot({
+  theme,
+  playing,
+}: {
+  readonly theme: LandingTheme;
+  readonly playing: boolean;
+}) {
   const size = useSyncExternalStore(subscribeTitleSize, titleSize);
   return (
     <div className="sign-in-landing__brand">
@@ -98,8 +121,9 @@ function TitleMascot({ playing }: { readonly playing: boolean }) {
           visual={{ action: 'ready', label: 'Ready' }}
           size={size}
           artwork={landingMascotAssets.ready}
+          appearance={theme}
           decorative
-          playback={{ scope: LANDING_PLAYBACK_SCOPE, enabled: playing }}
+          playback={{ scope: LANDING_PLAYBACK_SCOPE, enabled: playing, clock: 'continuous' }}
         />
       </span>
     </div>
@@ -109,9 +133,11 @@ function TitleMascot({ playing }: { readonly playing: boolean }) {
 function StageArt({
   stage,
   step,
+  theme,
   playing,
 }: {
   readonly stage: number;
+  readonly theme: LandingTheme;
   readonly playing: boolean;
   readonly step: (typeof STEPS)[number];
 }) {
@@ -128,8 +154,9 @@ function StageArt({
           visual={{ action: step.action, label: step.title }}
           size={128}
           artwork={landingMascotAssets[step.action]}
+          appearance={theme}
           decorative
-          playback={{ scope: LANDING_PLAYBACK_SCOPE, enabled: playing }}
+          playback={{ scope: LANDING_PLAYBACK_SCOPE, enabled: playing, clock: 'continuous' }}
         />
       </span>
     </div>
@@ -146,6 +173,10 @@ export function SignInLanding({
   readonly destination?: 'Agent Manager' | 'Event Gateway' | 'Consumers';
 }) {
   const [playing, setPlaying] = useState(true);
+  const [themeOverride, setThemeOverride] = useState<LandingTheme>();
+  const selection = useAppearanceSelection();
+  const brandTheme = useBrandTheme();
+  const theme = themeOverride ?? (selection === 'system' ? brandTheme : (selection ?? 'light'));
   const [phase, setPhase] = useState<'ready' | 'entering' | 'failed'>('ready');
   const busy = phase === 'entering';
   const pending = useRef(false);
@@ -156,7 +187,7 @@ export function SignInLanding({
 
   useLayoutEffect(() => {
     // A delayed session check can mount the heading after native fragment scrolling.
-    if (window.location.hash === HOW_HREF) {
+    if ([HOW_HREF, LEGACY_HOW_HREF].includes(window.location.hash)) {
       howHeading.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
   }, []);
@@ -186,11 +217,8 @@ export function SignInLanding({
   }, [busy]);
 
   return (
-    <div className="sign-in-landing">
-      <a className="sign-in-landing__skip sr-only" href={`#${mainId}`}>
-        Skip to main content
-      </a>
-      <LandingHeader />
+    <div className="sign-in-landing" data-landing-theme={theme}>
+      <LandingHeader theme={theme} mainId={mainId} onThemeChange={setThemeOverride} />
       <main className="sign-in-landing__layout" id={mainId} tabIndex={-1}>
         <section className="sign-in-landing__hero" aria-labelledby={titleId}>
           <div className="sign-in-landing__clouds" aria-hidden="true">
@@ -204,7 +232,7 @@ export function SignInLanding({
               </svg>
             ))}
           </div>
-          <TitleMascot playing={playing} />
+          <TitleMascot theme={theme} playing={playing} />
           <Button
             placement="sign-in-landing__motion"
             aria-label={playing ? 'Pause mascot animation' : 'Play mascot animation'}
@@ -224,7 +252,7 @@ export function SignInLanding({
               variant="primary"
               placement="sign-in-landing__start"
               onClick={activate}
-              disabled={busy}
+              aria-disabled={busy || undefined}
             >
               Get Started
               <svg
@@ -249,10 +277,11 @@ export function SignInLanding({
             </a>
           </div>
           <div className="sign-in-landing__notes">
-            <AsyncStatus as="p" live="polite">
-              {busy ? 'Opening NyxID sign-in…' : `Sign in with NyxID to open ${destination}.`}
-            </AsyncStatus>
+            <p>Sign in with NyxID to open {destination}.</p>
             {legalTerms === undefined ? null : <LegalNotice terms={legalTerms} />}
+            <AsyncStatus as="span" live="polite" className="sr-only">
+              {busy ? 'Opening NyxID sign-in…' : ''}
+            </AsyncStatus>
           </div>
           <Presence>
             {phase === 'failed' ? (
@@ -272,7 +301,7 @@ export function SignInLanding({
           <ol className="sign-in-landing__grid" role="list">
             {STEPS.map((step, index) => (
               <li key={step.action} className="sign-in-landing__card">
-                <StageArt stage={index + 1} step={step} playing={playing} />
+                <StageArt stage={index + 1} step={step} theme={theme} playing={playing} />
                 <div className="sign-in-landing__step-copy">
                   <h3>{step.title}</h3>
                   <p>{step.body}</p>
