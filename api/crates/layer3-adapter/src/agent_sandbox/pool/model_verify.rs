@@ -69,17 +69,16 @@ fn network_policy_matches(actual: &serde_json::Value, desired: &serde_json::Valu
             {
                 return false;
             }
-            let actual_mgmt = actual
-                .get("networkPolicyManagement")
-                .and_then(serde_json::Value::as_str);
-            match desired
-                .get("networkPolicyManagement")
-                .and_then(serde_json::Value::as_str)
-            {
-                // Static-NetPol (WPv2) templates require explicit management match and must never drift to Managed.
-                Some(expected) => actual_mgmt == Some(expected),
+            match desired.get("networkPolicyManagement") {
+                // Static-NetPol (WPv2) templates require exact raw JSON match and must never drift.
+                Some(expected) => actual.get("networkPolicyManagement") == Some(expected),
                 // Legacy cold templates omit networkPolicyManagement; K8s SandboxTemplate CRD defaults it to Managed.
-                None => actual_mgmt.is_none_or(|mode| mode == "Managed"),
+                // Reject any non-string or unexpected value (e.g. false, null, "Unmanaged").
+                None => match actual.get("networkPolicyManagement") {
+                    None => true,
+                    Some(serde_json::Value::String(mode)) => mode == "Managed",
+                    Some(_) => false,
+                },
             }
         }
     }

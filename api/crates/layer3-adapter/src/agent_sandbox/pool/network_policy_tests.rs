@@ -309,9 +309,18 @@ fn cold_template_accepts_crd_default_managed_while_v2_unmanaged_rejects_managed(
     actual_unexpected_unmanaged.data["spec"]["networkPolicyManagement"] = json!("Unmanaged");
     assert!(model::verify_spec(&actual_unexpected_unmanaged, &desired_cold).is_err());
 
+    for invalid in [json!(false), json!(null), json!(123)] {
+        let mut actual_invalid = desired_cold.clone();
+        actual_invalid.data["spec"]["networkPolicyManagement"] = invalid;
+        assert!(model::verify_spec(&actual_invalid, &desired_cold).is_err());
+    }
+
     let desired_v2 = model::template_v2(&config, &spec).unwrap();
     let mut drifted_v2 = desired_v2.clone();
     drifted_v2.data["spec"]["networkPolicyManagement"] = json!("Managed");
     assert!(model::verify_spec(&drifted_v2, &desired_v2).is_err());
+    let mut drifted_v2_non_string = desired_v2.clone();
+    drifted_v2_non_string.data["spec"]["networkPolicyManagement"] = json!(false);
+    assert!(model::verify_spec(&drifted_v2_non_string, &desired_v2).is_err());
     model::verify_spec(&desired_v2, &desired_v2).unwrap();
 }
