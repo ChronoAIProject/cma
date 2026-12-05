@@ -25,6 +25,7 @@ interface AgentMascotProps {
   readonly playback?: MascotPlayback;
   readonly decorative?: boolean;
   readonly artwork?: MascotArtwork;
+  readonly appearance?: 'light' | 'dark';
 }
 
 function resolvedTheme() {
@@ -95,8 +96,10 @@ export function AgentMascot({
   playback,
   decorative,
   artwork,
+  appearance,
 }: AgentMascotProps) {
-  const theme = useBrandTheme();
+  const brandTheme = useBrandTheme();
+  const theme = appearance ?? brandTheme;
   const slot = useRef<HTMLSpanElement>(null);
   useImperativeHandle(ref, () => slot.current!, []);
   const motion = agentMascotAssets[visual.action];

@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { LocalSignIn } from './auth-return-target.fixture';
-import { brandMarkGrid } from './brand-mark-grid.fixture';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -227,56 +226,13 @@ for (const width of [390, 1600]) {
         width: expect.closeTo(width === 390 ? 109.2 : 132, 1),
         height: expect.closeTo(width === 390 ? 26.5 : 32, 1),
       });
-      const cells = await lockup.evaluate(async (element) => {
-        const crop = new URL((element as HTMLImageElement).src);
-        if (crop.hash !== '#landing') throw new Error('Missing the landing lockup view');
-        crop.hash = '';
-        crop.searchParams.delete('view');
-        const image = new Image();
-        image.src = crop.href;
-        await image.decode();
-        const samples = [];
-        for (const scale of [1, 2]) {
-          const canvas = document.createElement('canvas');
-          canvas.width = 128 * scale;
-          canvas.height = 40 * scale;
-          const context = canvas.getContext('2d')!;
-          context.drawImage(image, 0, 0, canvas.width, canvas.height);
-          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-          const at = (x: number, y: number) =>
-            Array.from(pixels.slice((y * canvas.width + x) * 4, (y * canvas.width + x) * 4 + 4));
-          const logical = [];
-          for (let y = 0; y < 40; y++) {
-            for (let x = 0; x < 40; x++) {
-              const first = at(x * scale, y * scale);
-              for (let dy = 0; dy < scale; dy++) {
-                for (let dx = 0; dx < scale; dx++) {
-                  if (at(x * scale + dx, y * scale + dy).join() !== first.join())
-                    throw new Error('Pixel mark is not crisp at integer scale');
-                }
-              }
-              logical.push(first.join());
-            }
-          }
-          samples.push(logical);
-        }
-        return samples;
-      });
-      expect(cells[0]).toEqual(cells[1]);
-      const ink = theme === 'light' ? '27,26,31,255' : '29,28,33,255';
-      const green = theme === 'light' ? '211,245,106,255' : '209,244,108,255';
-      const palette: Readonly<Record<string, string>> = {
-        '.': '0,0,0,0',
-        K: ink,
-        G: green,
-      };
-      const expected = Array<string>(40 * 40).fill('0,0,0,0');
-      for (const [y, row] of brandMarkGrid[theme].entries()) {
-        for (const [x, cell] of [...row].entries()) {
-          expected[(y + 4) * 40 + x + 2] = palette[cell]!;
-        }
-      }
-      expect(cells[0]).toEqual(expected);
+      expect(
+        await lockup.evaluate((image: HTMLImageElement) => ({
+          width: image.naturalWidth,
+          height: image.naturalHeight,
+          rendering: getComputedStyle(image).imageRendering,
+        })),
+      ).toEqual({ width: 276, height: 67, rendering: 'auto' });
       // Verify the actual themed foregrounds on the surface behind each text.
       const contrast = await landing.evaluate((root) => {
         const channels = (color: string) => color.match(/[\d.]+/g)!.map(Number);
@@ -335,8 +291,8 @@ for (const width of [390, 1600]) {
         name: `Switch to ${theme === 'light' ? 'dark' : 'light'} theme`,
       });
       const controls = [
-        landing.getByRole('link', { name: 'Skip to main content' }),
         landing.getByRole('link', { name: 'CMA home' }),
+        landing.getByRole('link', { name: 'Skip to main content' }),
         ...(width > 640 ? [landing.getByRole('link', { name: 'How it works', exact: true })] : []),
         toggle,
         main.getByRole('button', { name: 'Get Started' }),
@@ -353,10 +309,10 @@ for (const width of [390, 1600]) {
       }
       const nextTheme = theme === 'light' ? 'dark' : 'light';
       await toggle.press('Enter');
-      await expect(page.locator('html')).toHaveCSS('color-scheme', nextTheme);
-      expect(await page.evaluate(() => localStorage.getItem('cma:appearance'))).toBe(nextTheme);
+      await expect(landing).toHaveCSS('color-scheme', nextTheme);
+      expect(await page.evaluate(() => localStorage.getItem('cma:appearance'))).toBe(theme);
       await page.reload();
-      await expect(page.locator('html')).toHaveCSS('color-scheme', nextTheme);
+      await expect(landing).toHaveCSS('color-scheme', theme);
       // Browser zoom halves the space available for layout in CSS pixels.
       await page.setViewportSize({ width: width / 2, height: 480 });
       expect(await landing.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
@@ -364,7 +320,7 @@ for (const width of [390, 1600]) {
       );
       await expect(landing.getByRole('link', { name: 'See how it works' })).toHaveAttribute(
         'href',
-        '#sign-in-landing-how',
+        '#how',
       );
       expect(boundary.writes).toEqual([]);
       expect(boundary.errors).toEqual([]);

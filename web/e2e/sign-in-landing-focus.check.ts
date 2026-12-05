@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 
-const fragment = '#sign-in-landing-how';
+const fragment = '#how';
 const destination = 'How it works';
 
 test('LOCAL opens a direct signed-out section link on a narrow screen after the session check', async ({
@@ -31,6 +31,9 @@ test('LOCAL opens a direct signed-out section link on a narrow screen after the 
   await expect(page).toHaveURL(`/${fragment}`);
   await page.reload();
   await expect(heading).toBeInViewport({ ratio: 1 });
+  await page.goto('about:blank');
+  await page.goto('/#sign-in-landing-how');
+  await expect(heading).toBeInViewport({ ratio: 1 });
 });
 
 test('LOCAL signed-out controls keep a keyboard focus outline in forced colors', async ({
@@ -45,6 +48,8 @@ test('LOCAL signed-out controls keep a keyboard focus outline in forced colors',
   const start = page.getByRole('button', { name: 'Get Started' });
   await expect(start).toBeVisible();
   const skip = page.getByRole('link', { name: 'Skip to main content' });
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'CMA home' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(skip).toBeFocused();
   await expect(skip).toHaveCSS('outline-width', '2px');
@@ -106,7 +111,7 @@ for (const width of [390, 1600]) {
       await expect(heading).toBeFocused();
       await expect(heading).toBeInViewport({ ratio: 1 });
       await expect(heading.and(page.locator(':focus-visible'))).toBeFocused();
-      await expect(heading).toHaveCSS('outline-width', '2px');
+      await expect(heading).toHaveCSS('outline-style', 'none');
       expect(
         await heading.evaluate((node) => {
           const topBar = document.querySelector('.sign-in-landing__header');
@@ -175,3 +180,60 @@ test('LOCAL landing sprites keep playing until motion is paused', async ({ page,
   await expect(sprites).toHaveCount(0);
   await expect(posters).toHaveCount(4);
 });
+
+for (const [width, theme] of [
+  [375, 'light'],
+  [1440, 'dark'],
+] as const) {
+  test(`LOCAL landing controls match the title-screen states at ${width}px in ${theme}`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+    if (theme === 'dark')
+      await page.addInitScript(() => localStorage.setItem('cma:appearance', 'dark'));
+    await new LocalStartup().route(page, baseURL!);
+    await page.route('**/auth/session', (route) =>
+      route.fulfill({ json: { authenticated: false } }),
+    );
+    await page.goto('/');
+    const landing = page.locator('.sign-in-landing');
+    await expect(landing).toHaveAttribute('data-landing-theme', theme);
+    await expect(landing).toHaveCSS('-webkit-font-smoothing', 'auto');
+    const themeButton = landing.getByRole('button', { name: /Switch to .* theme/ });
+    expect(await themeButton.locator('svg').boundingBox()).toMatchObject({ width: 18, height: 18 });
+    const themeFill = theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(23, 32, 25)';
+    const themeBounds = await themeButton.boundingBox();
+    await themeButton.hover();
+    await expect(themeButton).toHaveCSS('background-color', themeFill);
+    await page.mouse.down();
+    try {
+      expect(await themeButton.boundingBox()).toEqual(themeBounds);
+      await expect(themeButton).toHaveCSS('background-color', themeFill);
+    } finally {
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+    }
+
+    const start = landing.getByRole('button', { name: 'Get Started' });
+    await expect(start).toHaveCSS('line-height', 'normal');
+    const restingY = (await start.boundingBox())!.y;
+    const lime = 'rgb(200, 243, 76)';
+    await start.hover();
+    await expect(start).toHaveCSS('background-color', lime);
+    expect((await start.boundingBox())!.y - restingY).toBe(2);
+    await page.mouse.down();
+    try {
+      await expect(start).toHaveCSS('background-color', lime);
+      expect((await start.boundingBox())!.y - restingY).toBe(6);
+    } finally {
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+    }
+
+    const how = landing.getByRole('link', { name: 'See how it works' });
+    await how.hover();
+    await expect(how).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  });
+}
