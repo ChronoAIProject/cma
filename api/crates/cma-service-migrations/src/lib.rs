@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 mod effects;
 mod ledger;
+pub mod mongodb_authority;
 mod reconcile;
 mod schema;
 mod startup;

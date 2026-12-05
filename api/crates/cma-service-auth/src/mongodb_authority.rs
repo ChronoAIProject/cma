@@ -1,7 +1,6 @@
 //! Database credential policy is explicit. Shared-schema deployments retain
 //! service-owned collections but do not claim database account isolation.
 use mongodb::bson::Document;
-use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MongoAuthorityMode {
@@ -36,52 +35,7 @@ pub fn verify_shared_schema(
     database: &str,
     required_role: &Document,
 ) -> Result<(), &'static str> {
-    const INVALID: &str = "shared-schema MongoDB credential lacks the required database authority";
-    let info = status.get_document("authInfo").map_err(|_| INVALID)?;
-    if info
-        .get_array("authenticatedUsers")
-        .map_err(|_| INVALID)?
-        .len()
-        != 1
-    {
-        return Err(INVALID);
-    }
-    let mut grants = BTreeMap::<String, BTreeSet<String>>::new();
-    for grant in info
-        .get_array("authenticatedUserPrivileges")
-        .map_err(|_| INVALID)?
-    {
-        let grant = grant.as_document().ok_or(INVALID)?;
-        let resource = grant.get_document("resource").map_err(|_| INVALID)?;
-        if resource.len() != 2 || resource.get_str("db").ok() != Some(database) {
-            return Err(INVALID);
-        }
-        let collection = resource.get_str("collection").map_err(|_| INVALID)?;
-        for action in grant.get_array("actions").map_err(|_| INVALID)? {
-            grants
-                .entry(collection.into())
-                .or_default()
-                .insert(action.as_str().ok_or(INVALID)?.into());
-        }
-    }
-    for grant in required_role.get_array("privileges").map_err(|_| INVALID)? {
-        let grant = grant.as_document().ok_or(INVALID)?;
-        let resource = grant.get_document("resource").map_err(|_| INVALID)?;
-        if resource.len() != 2 || resource.get_str("db").ok() != Some(database) {
-            return Err(INVALID);
-        }
-        let collection = resource.get_str("collection").map_err(|_| INVALID)?;
-        for action in grant.get_array("actions").map_err(|_| INVALID)? {
-            let action = action.as_str().ok_or(INVALID)?;
-            if ![collection, ""]
-                .iter()
-                .any(|name| grants.get(*name).is_some_and(|set| set.contains(action)))
-            {
-                return Err(INVALID);
-            }
-        }
-    }
-    Ok(())
+    cma_service_migrations::mongodb_authority::verify_shared_schema(status, database, required_role)
 }
 
 #[cfg(test)]

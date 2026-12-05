@@ -7,6 +7,8 @@ use super::session::SessionLimits;
 mod create;
 mod mongo;
 pub mod schema;
+pub use crate::records::schema_console::StoreError;
+use crate::records::schema_console::{SERVER_TIMEOUT, TIMEOUT};
 pub use mongo::MongoSessionBackend;
 
 /// A snapshot taken at Mongo's clock, never at a process-local `Instant`.
@@ -30,22 +32,6 @@ pub struct Evicted {
     pub id: String,
     pub payload: Vec<u8>,
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StoreError {
-    Unavailable,
-    Invalid,
-}
-
-impl std::fmt::Display for StoreError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Unavailable => "console session storage unavailable",
-            Self::Invalid => "invalid console session storage input",
-        })
-    }
-}
-impl std::error::Error for StoreError {}
 
 /// A completed load is an authority observation, including for cached handles.
 /// Errors never permit fallback to local state. An uncertain CAS must be
@@ -89,9 +75,7 @@ pub trait SessionBackend: Send + Sync {
 
 const MAX_PAYLOAD: usize = 65_536;
 const MAX_SESSIONS: usize = 100_000;
-const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 const ADMISSION_MARGIN_MS: i64 = 30_000 + TIMEOUT.as_millis() as i64;
-const SERVER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn identifier(value: &str) -> bool {
     (value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))

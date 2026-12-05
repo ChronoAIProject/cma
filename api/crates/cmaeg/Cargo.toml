@@ -40,6 +40,7 @@ cmaeg-engine = { path = "../cmaeg-engine", features = ["openapi"] }
 cmaeg-execution = { path = "../cmaeg-execution" }
 cmaeg-http = { path = "../cmaeg-http" }
 cmaeg-media = { path = "../cmaeg-media" }
+cmaeg-storage = { path = "../cmaeg-storage" }
 cmaeg-telegram = { path = "../cmaeg-telegram" }
 axum = { workspace = true }
 dashmap = { workspace = true }
