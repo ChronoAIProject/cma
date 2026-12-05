@@ -1,11 +1,12 @@
 import { useBootstrapRead } from '../data/bootstrapRead';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Launch, TriggerPreview } from '@cma/client';
 import { Alert } from '../ui/Alert';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconCopyOutline16 } from '../ui/icons';
 import type { StatusTone } from '../vocabulary/status';
@@ -35,6 +36,20 @@ export function Progress({
   const read = useBootstrapRead();
   const progress = useRecordedProgress(client, id);
   const record = progress.record;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const retryHadFocus = useRef(false);
+  const firstReadRetry = useCallback((button: HTMLButtonElement | null) => {
+    if (button === null) return;
+    // Check before React removes the button and the browser drops its focus.
+    return () => {
+      retryHadFocus.current = button.ownerDocument.activeElement === button;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (record === undefined || !retryHadFocus.current) return;
+    retryHadFocus.current = false;
+    focusWhenUnclaimed(heading.current);
+  }, [record]);
   const [preview, setPreview] = useState<TriggerPreview>();
   const [copyStatus, setCopyStatus] = useState<string>();
   useEffect(() => {
@@ -88,7 +103,11 @@ export function Progress({
         ) : (
           <Alert
             tone="error"
-            actions={<Button onClick={progress.refresh}>{publicCopy.retry}</Button>}
+            actions={
+              <Button ref={firstReadRetry} onClick={progress.refresh}>
+                {publicCopy.retry}
+              </Button>
+            }
           >
             {progress.error}
           </Alert>
@@ -108,7 +127,9 @@ export function Progress({
   };
   return (
     <section className="public-progress">
-      <h1>{publicCopy.title}</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        {publicCopy.title}
+      </h1>
       <Badge tone={tone} live>
         {summary}
       </Badge>
