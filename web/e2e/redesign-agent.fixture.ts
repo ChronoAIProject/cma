@@ -19,35 +19,61 @@ export async function stoppedClock(page: Page) {
     Math.random = () => 0;
   });
 }
-type DesktopDiscoveryWindow = Window & {
-  desktopDiscovery: { available: boolean; reads: number };
+type DesktopReadsWindow = Window & {
+  desktopFixture: { available: boolean; discoveryReads: number; sandboxReads: number };
 };
 
-export async function clockedDesktopDiscovery(page: Page, path: string) {
-  await page.addInitScript((path) => {
-    const state = { available: false, reads: 0 };
-    (window as unknown as DesktopDiscoveryWindow).desktopDiscovery = state;
-    const fetch = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-      const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-      if (url.origin !== location.origin || url.pathname !== path || method !== 'GET')
+export async function clockedDesktopReads(
+  page: Page,
+  desktopPath: string,
+  sandbox: LocalAgentV2['boundary']['sandbox'],
+) {
+  await page.addInitScript(
+    ({ desktopPath, sandbox }) => {
+      const sandboxPath = '/api/v1/sandboxes/' + sandbox.id;
+      const state = { available: false, discoveryReads: 0, sandboxReads: 0 };
+      (window as unknown as DesktopReadsWindow).desktopFixture = state;
+      const fetch = window.fetch.bind(window);
+      function json(value: unknown, status = 200) {
+        const headers = new Headers({ 'Content-Type': 'application/json' });
+        if (status === 503) headers.set('Retry-After', '1');
+        // Keep body delivery in JavaScript while virtual time crosses request deadlines.
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(value)));
+            controller.close();
+          },
+        });
+        return new Response(stream, { status, headers });
+      }
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+        const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+        if (url.origin === location.origin && method === 'GET') {
+          if (url.pathname === sandboxPath) {
+            state.sandboxReads++;
+            return json(sandbox);
+          }
+          if (url.pathname === desktopPath) {
+            state.discoveryReads++;
+            return state.available
+              ? json({ websocket_url: desktopPath + '/ws' })
+              : json({ code: 'desktop_runtime_unavailable', detail: 'Synthetic unavailable' }, 503);
+          }
+        }
         return fetch(input, init);
-      state.reads++;
-      return state.available
-        ? Response.json({ websocket_url: path + '/ws' })
-        : Response.json(
-            { code: 'desktop_runtime_unavailable', detail: 'Synthetic unavailable' },
-            { status: 503, headers: { 'Retry-After': '1' } },
-          );
-    };
-  }, path);
+      };
+    },
+    { desktopPath, sandbox },
+  );
   return {
-    reads: () =>
-      page.evaluate(() => (window as unknown as DesktopDiscoveryWindow).desktopDiscovery.reads),
+    discoveryReads: () =>
+      page.evaluate(() => (window as unknown as DesktopReadsWindow).desktopFixture.discoveryReads),
+    sandboxReads: () =>
+      page.evaluate(() => (window as unknown as DesktopReadsWindow).desktopFixture.sandboxReads),
     makeAvailable: () =>
       page.evaluate(() => {
-        (window as unknown as DesktopDiscoveryWindow).desktopDiscovery.available = true;
+        (window as unknown as DesktopReadsWindow).desktopFixture.available = true;
       }),
   };
 }
