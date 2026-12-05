@@ -54,6 +54,8 @@ for (const width of [390, 1600]) {
             return route.fulfill({ status: 201, json: receipt(id, 'prepared') });
           }
           const id = path.slice(base.length + 1).split('/')[0]!;
+          if (id === 'expired-delivery' && method === 'DELETE')
+            return route.fulfill({ json: receipt(id, 'cancelled') });
           if (id === 'expired-delivery' && method === 'POST' && path.endsWith('/send'))
             return route.fulfill({ status: 410, json: { detail: 'outbound_preparation_expired' } });
           if (
@@ -80,7 +82,20 @@ for (const width of [390, 1600]) {
           if (path.endsWith('/activity/stream'))
             return route.fulfill({ contentType: 'text/event-stream', body: ': no activity\n\n' });
           if (path.endsWith('/v1/channels'))
-            return route.fulfill({ json: { items: [teamChannel], next_cursor: null } });
+            return route.fulfill({
+              json: {
+                items: [
+                  {
+                    ...teamChannel,
+                    definition: {
+                      ...teamChannel.definition,
+                      sources: teamChannel.definition.sources.slice(0, 2),
+                    },
+                  },
+                ],
+                next_cursor: null,
+              },
+            });
         }
         boundary.unexpected.push(`${method} ${path}`);
         return route.fulfill({ status: 404, json: { detail: 'Unexpected local request' } });
@@ -292,6 +307,44 @@ for (const width of [390, 1600]) {
       expect(journals.find((item) => item.key.endsWith(':previous'))?.saved.intent.draft.key).toBe(
         calls[0]?.key,
       );
+      await composer.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(composer.getByText('Cancelled before sending.')).toBeVisible();
+      await page
+        .getByRole('dialog', { name: 'Telegram' })
+        .getByRole('button', { name: 'Close' })
+        .click();
+      await page.getByRole('button', { name: 'Add producer', exact: true }).click();
+      const newProducer = page.getByRole('dialog', { name: 'New producer' });
+      await expect(
+        newProducer.getByText(
+          'Configure and save this producer before checking its delivery settings.',
+        ),
+      ).toBeVisible();
+      const producerType = newProducer.getByRole('button', {
+        name: 'Producer 3 connection type',
+        exact: true,
+      });
+      await producerType.click();
+      await page.getByRole('option', { name: 'Custom event', exact: true }).click();
+      await expect(producerType).toHaveText('Custom event');
+      await expect(
+        newProducer.getByRole('button', { name: 'Send message', exact: true }),
+      ).toHaveCount(0);
+      await expect(composer).toHaveCount(0);
+      await newProducer.getByRole('button', { name: 'Close' }).click();
+      const map = page.getByRole('region', { name: 'Delivery map' });
+      await map.getByRole('button', { name: 'Producer: WhatsApp, NyxID relay' }).click();
+      await expect(composer).toHaveCount(0);
+      await page
+        .getByRole('dialog', { name: 'WhatsApp' })
+        .getByRole('button', { name: 'Close' })
+        .click();
+      await map.getByRole('button', { name: 'Producer: Telegram, NyxID relay' }).click();
+      await expect(composer.getByText('Cancelled before sending.')).toBeVisible();
+      await expect(composer.getByText('Synthetic expiring message')).toBeVisible();
+      await expect(previous).toContainText('Synthetic original message');
+      expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: `${base}/expired-delivery` });
+      expect(calls).toHaveLength(10);
       expect(boundary.errors).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
     });

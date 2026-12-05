@@ -20,7 +20,7 @@ import {
   type OutboundMediaDraft,
 } from './outboundMedia';
 
-import { useOutboundJournal } from './outboundJournal';
+import { useOutboundJournal, type OutboundIntent } from './outboundJournal';
 import { outboundSeparateMessageEnabled, outboundStatus } from './outboundStatus';
 import { PreviousOutboundDelivery } from './PreviousOutboundDelivery';
 
@@ -41,7 +41,18 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
   const configureRoutes = useContext(OpenProducerConfiguration);
   const capabilities = useRelayCapabilities();
   const journal = useOutboundJournal(owner, channel.record_id);
-  const { draft, receipt, uncertain = false, preparationExpired = false } = journal.intent ?? {};
+  const source =
+    selection.kind === 'producer' ? object(channel.definition.sources[selection.index]) : {};
+  const relay = source.type === 'nyxid_relay';
+  const sourceId = `relay_${text(source.platform)}`;
+  // The channel view also recovers deliveries after their producer is removed.
+  const visibleIntent = (intent?: OutboundIntent) =>
+    selection.kind === 'channel' || (relay && intent?.draft.body.source_id === sourceId)
+      ? intent
+      : undefined;
+  const intent = visibleIntent(journal.intent);
+  const previous = visibleIntent(journal.previous);
+  const { draft, receipt, uncertain = false, preparationExpired = false } = intent ?? {};
   const status = receipt ? outboundStatus(receipt, uncertain, preparationExpired) : undefined;
   const [acknowledged, setAcknowledged] = useState(false);
   const [message, setMessage] = useState('');
@@ -63,16 +74,14 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
       focusElement(statusElement.current);
   }, [pending, status?.message]);
   useEffect(() => () => active.current?.abort(), []);
-  const source =
-    selection.kind === 'producer' ? object(channel.definition.sources[selection.index]) : {};
   const routes = list(source.route_ids).filter(
     (value): value is string => typeof value === 'string' && value.trim().length > 0,
   );
   const selectedRoute = routes.includes(route) ? route : (routes[0] ?? '');
   const base = outboundPath(channel.channel_id);
   const enabled = capabilities.authoring?.outbound_messages_writes_enabled === true;
-  const relay = source.type === 'nyxid_relay';
-  const canCompose = enabled && relay && routes.length > 0;
+  const canStart = enabled && relay && (!journal.intent || Boolean(intent));
+  const canCompose = canStart && routes.length > 0;
   const mediaEnabled =
     capabilities.authoring?.native_media_writes_enabled === true &&
     ['telegram', 'lark', 'feishu', 'discord', 'whatsapp'].includes(
@@ -105,7 +114,7 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
     const captured = draft ?? {
       key: crypto.randomUUID(),
       body: {
-        source_id: `relay_${text(source.platform)}`,
+        source_id: sourceId,
         route_id: selectedRoute,
         message: composeOutboundMessage(message, media),
       },
@@ -177,7 +186,7 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
     }
   }
   const available = Boolean(
-    receipt || draft || journal.previous || journal.recoveryError || (enabled && relay),
+    intent || previous || canStart || (selection.kind === 'channel' && journal.recoveryError),
   );
   useEffect(() => {
     onAvailability?.(available);
@@ -196,7 +205,7 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
         Send through a saved NyxID conversation that permits initiated messages. Review the message
         before sending it.
       </p>
-      {!receipt && !draft && enabled && relay && !routes.length ? (
+      {!draft && canStart && !routes.length ? (
         <div>
           <p>No saved destinations. Add a NyxID route ID to this producer and save it.</p>
           {configureRoutes ? <Button onClick={configureRoutes}>Configure routes</Button> : null}
@@ -309,10 +318,10 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
         <p className="channel-field-hint">Delivery reference: {receipt.delivery_id}</p>
       ) : null}
       {journal.recoveryError ? <Alert tone="warning">{journal.recoveryError}</Alert> : null}
-      {journal.previous ? (
+      {previous ? (
         <PreviousOutboundDelivery
           base={base}
-          intent={journal.previous}
+          intent={previous}
           retain={journal.retainPrevious}
           denied={denied}
         />
