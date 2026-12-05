@@ -136,6 +136,7 @@ fn allowed(method: &Method, path: &str) -> bool {
             method == Method::POST
         }
         ["", "v1", "channels", value, "activity"]
+        | ["", "v1", "channels", value, "activity", "history"]
         | ["", "v1", "channels", value, "activity", "stream"]
             if id(value) =>
         {
