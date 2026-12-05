@@ -261,11 +261,13 @@ async fn completed() -> (crate::AgentConversationState, layer2_core::sandbox::Ag
         },
         AgentLogKind::UsageUpdated {
             input_tokens: 999,
+            cached_input_tokens: None,
             output_tokens: 500,
             context_used: 17,
             context_window: Some(200_000),
             turn_sequence: Some(3),
             turn_input_tokens: 10,
+            turn_cached_input_tokens: None,
             turn_output_tokens: 7,
         },
         AgentLogKind::TurnCompleted { turn_sequence: 3 },

@@ -13,7 +13,7 @@ fn metadata(fields: Value) -> Value {
 fn usage(turn: &str) -> Value {
     frame(
         json!({"sessionUpdate":"usage_update","_meta":{"cma":{"usageSnapshot":{
-            "turnId":turn,"inputTokens":1,"outputTokens":2,"lastInputTokens":3,
+            "turnId":turn,"inputTokens":1,"cachedInputTokens":1,"outputTokens":2,"lastInputTokens":3,"lastCachedInputTokens":0,
             "lastOutputTokens":4,"contextUsed":5,"contextWindow":6,"countersReset":true
         }}}}),
     )
@@ -58,8 +58,10 @@ fn borrowed_selection_preserves_metadata_usage_and_malformed_extension_behavior(
     for key in [
         "turnId",
         "inputTokens",
+        "cachedInputTokens",
         "outputTokens",
         "lastInputTokens",
+        "lastCachedInputTokens",
         "lastOutputTokens",
         "contextUsed",
     ] {

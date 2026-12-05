@@ -34,12 +34,24 @@ pub(super) fn observation(value: &Value) -> Option<ConversationUpdate> {
         }));
     }
     let usage = extension.get("usageSnapshot")?;
+    let turn = usage.get("turnId")?.as_str()?;
+    let mut counters = usage_counters(usage)?;
+    counters.turn_id = turn.to_owned();
+    Some(ConversationUpdate::Usage(counters))
+}
+
+pub(super) fn usage_counters(usage: &Value) -> Option<ConversationUsage> {
     let count = |key: &str| usage.get(key).and_then(Value::as_u64);
-    Some(ConversationUpdate::Usage(ConversationUsage {
-        turn_id: usage.get("turnId")?.as_str()?.to_owned(),
-        input_tokens: count("inputTokens")?,
+    let input_tokens = count("inputTokens")?;
+    let last_input_tokens = count("lastInputTokens")?;
+    Some(ConversationUsage {
+        turn_id: String::new(),
+        input_tokens,
+        cached_input_tokens: count("cachedInputTokens").filter(|cached| *cached <= input_tokens),
         output_tokens: count("outputTokens")?,
-        last_input_tokens: count("lastInputTokens")?,
+        last_input_tokens,
+        last_cached_input_tokens: count("lastCachedInputTokens")
+            .filter(|cached| *cached <= last_input_tokens),
         last_output_tokens: count("lastOutputTokens")?,
         context_used: count("contextUsed")?,
         context_window: usage.get("contextWindow").and_then(Value::as_u64),
@@ -47,7 +59,7 @@ pub(super) fn observation(value: &Value) -> Option<ConversationUpdate> {
             .get("countersReset")
             .and_then(Value::as_bool)
             .unwrap_or(false),
-    }))
+    })
 }
 
 #[cfg(test)]

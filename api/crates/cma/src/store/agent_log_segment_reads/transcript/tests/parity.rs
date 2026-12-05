@@ -136,6 +136,7 @@ async fn serialized_transcript_title_usage_parity_for_terminals_metadata_steerin
             usage: if generation == 1 {
                 AgentUsage {
                     input_tokens: 8,
+                    cached_input_tokens: None,
                     output_tokens: 13,
                     context_used: 21,
                     context_window: Some(200),
@@ -144,6 +145,7 @@ async fn serialized_transcript_title_usage_parity_for_terminals_metadata_steerin
             } else {
                 AgentUsage {
                     input_tokens: 10,
+                    cached_input_tokens: None,
                     output_tokens: 16,
                     context_used: 5,
                     context_window: Some(100),

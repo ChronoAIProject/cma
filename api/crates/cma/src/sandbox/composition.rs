@@ -71,6 +71,7 @@ pub(crate) struct SandboxLifecycleConfig {
     pub bounded_live_fragments: bool,
     pub quiet_output: Option<layer2_core::sandbox::AgentOutputCoalescePolicy>,
     pub incremental_text: bool,
+    pub agent_usage_cache: bool,
     pub coordinated_ingress: bool,
     pub access_transport_migration: Option<crate::config::AgentAccessMigration>,
     pub managed_documents_enabled: bool,
@@ -218,7 +219,8 @@ impl SandboxLifecycleComposition {
             config.coordinated_ingress,
             config.quiet_output,
             config.incremental_text,
-        );
+        )
+        .with_cached_input(config.agent_usage_cache);
         let registry = Arc::clone(&dependencies.registry);
         let suggestions = super::suggestion_worker::SuggestionWorker::new(
             dependencies.store.clone(),

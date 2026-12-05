@@ -36,6 +36,7 @@ impl AgentLogProjectionState {
                 turn.response_usage = Some(AgentTurnUsage {
                     turn_sequence: turn.turn_sequence,
                     input_tokens: *input_tokens,
+                    cached_input_tokens: None,
                     output_tokens: *output_tokens,
                 });
                 turn.response_usage_sequence = Some(entry.seq);
@@ -44,12 +45,14 @@ impl AgentLogProjectionState {
             AgentLogKind::UsageUpdated {
                 turn_sequence: Some(sequence),
                 turn_input_tokens,
+                turn_cached_input_tokens,
                 turn_output_tokens,
                 ..
             } if *sequence == turn.turn_sequence => {
                 turn.response_usage = Some(AgentTurnUsage {
                     turn_sequence: *sequence,
                     input_tokens: *turn_input_tokens,
+                    cached_input_tokens: *turn_cached_input_tokens,
                     output_tokens: *turn_output_tokens,
                 });
                 turn.response_usage_sequence = Some(entry.seq);

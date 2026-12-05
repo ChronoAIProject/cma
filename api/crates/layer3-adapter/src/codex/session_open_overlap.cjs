@@ -3,7 +3,7 @@ const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { bridgePath } = require("./persist_conversations.cjs");
 
-const sourceSha256 = "108600341d392534b2ef4a90fc6857f4fadedb5ee6c365b46484102294996c27";
+const sourceSha256 = "53d23723ecd5096def10e5d4fa9c222fb94e408b46c1b90c673310ed429c8e48";
 const method = `  async cmaSessionWithModels(open) {
     // Discovery reads process configuration, not the returned thread. Keep it
     // request-local and behind authorization and required skill refresh.

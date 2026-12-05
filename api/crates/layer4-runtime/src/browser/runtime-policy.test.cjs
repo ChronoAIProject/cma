@@ -34,7 +34,7 @@ test('immutable runtime binary fences browser identity and survives production n
   assert(binary && provider && bridge);
   assert.equal(execFileSync(provider, ['--version'], { encoding: 'utf8' }).trim(), 'codex-cli 0.147.0');
   assert.equal(createHash('sha256').update(await readFile(bridge)).digest('hex'),
-    '84f9670793e2848b6c49e0541a325223239eeabd0e406d9a586dbcd2935cb85c');
+    '5f2c25b398dd2744fd1b755d7683900f616460c4ec8dcc3c9cb3504a17427692');
   const directory = await mkdtemp(join(tmpdir(), 'cma-browser-binary-'));
   const home = join(directory, 'home');
   await mkdir(home);

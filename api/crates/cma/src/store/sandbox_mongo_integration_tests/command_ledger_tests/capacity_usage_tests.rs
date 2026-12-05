@@ -26,12 +26,14 @@ async fn capacity_refused_usage_settles_budget_and_public_response_exactly_once(
     worker.run_one(id).await.unwrap();
     let working = store.get_agent(&agent.id).await.unwrap().unwrap();
     let full = fill_normal_capacity(&store, working, false).await;
-    let recorder = DurableAgentUpdateRecorder::new(store.clone());
+    let recorder = DurableAgentUpdateRecorder::new(store.clone()).with_cached_input(true);
     let update = ConversationUpdate::Usage(ConversationUsage {
         turn_id: "measured-capacity-turn".into(),
         input_tokens: 80,
+        cached_input_tokens: Some(25),
         output_tokens: 12,
         last_input_tokens: 80,
+        last_cached_input_tokens: Some(25),
         last_output_tokens: 12,
         context_used: 4000,
         context_window: Some(8000),
@@ -51,6 +53,7 @@ async fn capacity_refused_usage_settles_budget_and_public_response_exactly_once(
     let saved = store.get_agent(&agent.id).await.unwrap().unwrap();
     let usage = saved.conversation.observations.usage.as_ref().unwrap();
     assert_eq!((usage.input_tokens, usage.output_tokens), (80, 12));
+    assert_eq!(usage.cached_input_tokens, Some(25));
     assert_eq!(usage.context_used, 4000);
     let turn = full.conversation.active_turn.unwrap();
     let budget = store

@@ -103,6 +103,7 @@ pub(crate) struct FeatureFlags {
     pub segment_adoption_enabled: bool,
     pub paged_response_events: bool,
     pub incremental_text: bool,
+    pub agent_usage_cache: bool,
     pub v2_ui_transport: bool,
     pub trigger_command_admission: bool,
     pub github_repository_preflight: bool,

@@ -7,6 +7,7 @@ publish = false
 
 [features]
 qualification-hooks = []
+test-support = []
 
 [dependencies]
 cma-resource-execution-protocol = { path = "../cma-resource-execution-protocol" }

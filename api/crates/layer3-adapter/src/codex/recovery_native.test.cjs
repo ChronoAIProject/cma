@@ -131,14 +131,14 @@ const message = (id, text) => ({ id, type: 'message', role: 'assistant', status:
 test('bridge-only SIGTERM gives pinned native stdio EOF, flushes interrupted turn, stops shell, and preserves same conversation', { timeout: 120000 }, async () => {
   assert.match(execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim(), /^codex-cli 0\.(147|165)\.0$/);
   assert(['113762e08aaa46cbea8ec3710e334024d13f1cc026a1c264130d5e642e0748c4',
-    '4e3fbc3fb4850f57019f4ba955193363c25c1c044445f165e96d7a65dcf64888',
-    '84f9670793e2848b6c49e0541a325223239eeabd0e406d9a586dbcd2935cb85c',
+    '2e03b6b94aa5cef70db1d17468cafdf909712e62b76085a6cb9df35fb638ee3c',
+    '5f2c25b398dd2744fd1b755d7683900f616460c4ec8dcc3c9cb3504a17427692',
     'ac50122023f18cec80c4ef543dfbcffe8029de4206cb2692c2f5df51341c2c66',
     'fc9f74358c6ce5aeda4ac164c1daf83c513fb0f18df4b75f3d20bd0816fc6fa7',
     '8f0c023269496f9ad21aa2958491772fefe65011b9aebaf674c67d2aaa9fbcf4',
-    '11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4',
-    'ddb625f66a5a14d94df3512a525c4a674a359e564602c09085769c8b61e2bca1',
-    'e26bce27dbdcf4d665e081b4a81762542795e2af6453da2a2f050fab5110f484'].includes(sha(fs.readFileSync(bridgeProgram))), 'bridge must match reviewed source');
+    '168d37d4b7335c0f7ad7e1118abe4ec719ed78c049fb2df0473d6ec10ab56a12',
+    '1bb765fa44b82f14a40408ed3dcd242956a052418b053e3456061dc0883158b1',
+    'ced008123968979dcd5f273722e2f179637c1796a501340263bff9a5d020c9da'].includes(sha(fs.readFileSync(bridgeProgram))), 'bridge must match reviewed source');
   assertReviewedNative();
   const directory = fs.mkdtempSync(join(evidence, 'cma-graceful-eof-'));
   const home = join(directory, 'home'); fs.mkdirSync(home);
@@ -265,14 +265,14 @@ test('cold load preserves a crashed previous process turn without restarting it 
   assert.match(execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim(), /^codex-cli 0\.(147|165)\.0$/);
   assertReviewedNative();
   assert(['113762e08aaa46cbea8ec3710e334024d13f1cc026a1c264130d5e642e0748c4',
-    '4e3fbc3fb4850f57019f4ba955193363c25c1c044445f165e96d7a65dcf64888',
-    '84f9670793e2848b6c49e0541a325223239eeabd0e406d9a586dbcd2935cb85c',
+    '2e03b6b94aa5cef70db1d17468cafdf909712e62b76085a6cb9df35fb638ee3c',
+    '5f2c25b398dd2744fd1b755d7683900f616460c4ec8dcc3c9cb3504a17427692',
     'ac50122023f18cec80c4ef543dfbcffe8029de4206cb2692c2f5df51341c2c66',
     'fc9f74358c6ce5aeda4ac164c1daf83c513fb0f18df4b75f3d20bd0816fc6fa7',
     '8f0c023269496f9ad21aa2958491772fefe65011b9aebaf674c67d2aaa9fbcf4',
-    '11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4',
-    'ddb625f66a5a14d94df3512a525c4a674a359e564602c09085769c8b61e2bca1',
-    'e26bce27dbdcf4d665e081b4a81762542795e2af6453da2a2f050fab5110f484'].includes(sha(fs.readFileSync(bridgeProgram))));
+    '168d37d4b7335c0f7ad7e1118abe4ec719ed78c049fb2df0473d6ec10ab56a12',
+    '1bb765fa44b82f14a40408ed3dcd242956a052418b053e3456061dc0883158b1',
+    'ced008123968979dcd5f273722e2f179637c1796a501340263bff9a5d020c9da'].includes(sha(fs.readFileSync(bridgeProgram))));
   const directory = fs.mkdtempSync(join(evidence, 'cma-preboot-history-'));
   const home = join(directory, 'home'); fs.mkdirSync(home);
   let modelCalls = 0, bridge;

@@ -178,6 +178,7 @@ impl DurableAgentUpdateRecorder {
             spend_source,
             coalesce_policy,
             incremental_text,
+            cached_input: false,
             live: if bounded_live_fragments {
                 live::AgentLiveHub::with_budget(if coordinated_ingress {
                     super::live_budget::LiveBudget::process_coordinated()

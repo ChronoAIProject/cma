@@ -120,8 +120,10 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                         &layer3_adapter::ConversationUsage {
                             turn_id: "active-provider-turn".into(),
                             input_tokens: 200,
+                            cached_input_tokens: None,
                             output_tokens: 30,
                             last_input_tokens: 200,
+                            last_cached_input_tokens: None,
                             last_output_tokens: 30,
                             context_used: 230,
                             context_window: Some(1000),

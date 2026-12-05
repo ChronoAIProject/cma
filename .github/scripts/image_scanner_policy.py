@@ -24,12 +24,12 @@ OMARCHY_PACKAGE_EVIDENCE = Path(".github/scripts/image-omarchy-package-evidence.
 # Independently reviewed evidence and verdict digests. Evidence gathered from
 # the candidate image cannot supply either pin.
 APPROVED_PACKAGE_EVIDENCE = (
-    "d7b3a21947eb789af1eb5f6531aa51a995eeeb22ce5ebae09f862f64392f0ff6",
-    "275ac335a61167864fb0c825de23fadbe5663567ecfc1efc15bf102590b149a3",
+    "d48c28e4d1c85a86ef4a83c46ac6c7cdbe949b3ee7a81e4d5387a87a0a498b3b",
+    "eb225f43b33ecaf387208af59be4bb3fdcb8ffad12100beea10b38ff0d62c511",
 )
 APPROVED_OMARCHY_PACKAGE_EVIDENCE = (
-    "8ad538b8e86bdea6cf6efd277476a532a683ca00f79f8a1819217fd688ae7926",
-    "275ac335a61167864fb0c825de23fadbe5663567ecfc1efc15bf102590b149a3",
+    "9c57fe470be012485134ff8fbf2741651147628ac964d4dc2f537437f994a68a",
+    "eb225f43b33ecaf387208af59be4bb3fdcb8ffad12100beea10b38ff0d62c511",
 )
 # Runtime scope requires a new exact-manifest review before activation.
 CONTENT_FILES = frozenset({"image_content_policy.py", "image_content_identity.py", "image-content-policy.json",

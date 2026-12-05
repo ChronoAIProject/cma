@@ -469,6 +469,9 @@ pub(crate) struct AgentUsageView {
     pub(crate) agent_id: String,
     pub(crate) through_seq: u64,
     pub(crate) input_tokens: u64,
+    /// Subset of input tokens served from cache. Omitted when the split is unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cached_input_tokens: Option<u64>,
     pub(crate) output_tokens: u64,
     pub(crate) context_used: u64,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -44,11 +44,13 @@ impl Fixture {
         }));
         kinds.push(AgentLogKind::UsageUpdated {
             input_tokens: 15,
+            cached_input_tokens: Some(9),
             output_tokens: 9,
             context_used: 8,
             context_window: Some(64),
             turn_sequence: Some(3),
             turn_input_tokens: 5,
+            turn_cached_input_tokens: Some(0),
             turn_output_tokens: 3,
         });
         let entries = kinds
@@ -128,6 +130,16 @@ async fn trusted_usage_projection_selects_usage_rows_and_preserves_order() {
             .unwrap()
             .unwrap();
         assert_eq!(actual, expected);
+        let summary = layer2_core::sandbox::AgentUsageReading::from_summary(
+            &fixture.agent,
+            actual.last().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(summary.usage.cached_input_tokens, Some(9));
+        assert_eq!(
+            summary.usage.current_turn.unwrap().cached_input_tokens,
+            Some(0)
+        );
         assert!(telemetry::snapshot(AGENT_LOG)[2] < fixture.entries.len() as u64);
     })
     .await;

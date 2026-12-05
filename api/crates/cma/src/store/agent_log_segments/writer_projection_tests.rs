@@ -148,11 +148,13 @@ fn delta_coalesces_incomplete_turn_intermediates_before_validating_evidence() {
         },
         AgentLogKind::UsageUpdated {
             input_tokens: 8,
+            cached_input_tokens: None,
             output_tokens: 2,
             context_used: 10,
             context_window: Some(8192),
             turn_sequence: Some(3),
             turn_input_tokens: 8,
+            turn_cached_input_tokens: None,
             turn_output_tokens: 2,
         },
         AgentLogKind::TurnCompleted { turn_sequence: 3 },

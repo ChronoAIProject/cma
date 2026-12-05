@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { bridgePath } = require("./persist_conversations.cjs");
-const sourceSha256 = "b2676ef9a4a57a5bedf15c0b576b96f2c67c45e53880f08b4b8ba80f2f8ce8d9";
+const sourceSha256 = "65302b9f5d90ca0e10fe284c82402dfa7605959c6cd1dae4e9790b9ed70cf107";
 const method = `  async cmaAgentInstructions(params) {
     if (params.action === "support") return { supported: true, version: 1 };
     if (params.action !== "apply" || typeof params.sessionId !== "string" ||

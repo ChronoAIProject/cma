@@ -144,11 +144,13 @@ async fn certified_usage_serializes_identically_to_the_legacy_fold_across_genera
         if observed {
             kinds.push(AgentLogKind::UsageUpdated {
                 input_tokens: 100,
+                cached_input_tokens: None,
                 output_tokens: 200,
                 context_used: 12,
                 context_window: Some(512),
                 turn_sequence: Some(3),
                 turn_input_tokens: 10,
+                turn_cached_input_tokens: None,
                 turn_output_tokens: 20,
             });
         }

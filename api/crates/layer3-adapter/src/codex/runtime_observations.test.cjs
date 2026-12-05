@@ -14,9 +14,15 @@ const { controlledBinary, control } = require("./native_control_fixture.cjs");
 test("observation patch refuses unknown bytes and forwards real cached input without inventing counts", () => {
   assert.throws(() => runtimeObservations("unknown source"), /Unexpected ACP source/);
   const project = new Function("params", "sessionState", usageAfter.replaceAll("this.sessionState", "sessionState"));
-  const params = {turnId:"t", tokenUsage:{total:{inputTokens:100,outputTokens:20,totalTokens:120},last:{inputTokens:40,outputTokens:5,totalTokens:45},modelContextWindow:1000}};
+  const params = {turnId:"t", tokenUsage:{total:{inputTokens:100,cachedInputTokens:60,outputTokens:20,totalTokens:120},last:{inputTokens:40,cachedInputTokens:0,outputTokens:5,totalTokens:45},modelContextWindow:1000}};
   const value = project(params,{})._meta.cma.usageSnapshot;
   assert.equal(value.inputTokens,100); assert.equal(value.lastInputTokens,40);
+  assert.equal(value.cachedInputTokens,60); assert.equal(value.lastCachedInputTokens,0);
+  params.tokenUsage.last.cachedInputTokens = 41;
+  delete params.tokenUsage.total.cachedInputTokens;
+  const unknown = project(params,{})._meta.cma.usageSnapshot;
+  assert.equal(unknown.cachedInputTokens,undefined);
+  assert.equal(unknown.lastCachedInputTokens,undefined);
   params.tokenUsage.last.inputTokens = null; assert.equal(project(params,{}),null);
 });
 
@@ -72,7 +78,7 @@ test("pinned provider emits canonical cwd and cumulative real usage across turns
     const prompt=()=>bridge.call("session/prompt",{sessionId:session.sessionId,prompt:[{type:"text",text:input}]});
     const metadata=()=>frames.map(f=>f.params?.update?._meta?.cma?.runtimeMetadata).filter(Boolean);
     await prompt();await prompt();if(error)throw error;
-    assert.equal(calls,2);assert.deepEqual(snapshots().map(v=>[v.inputTokens,v.outputTokens]),[[10,3],[20,6]]);
+    assert.equal(calls,2);assert.deepEqual(snapshots().map(v=>[v.inputTokens,v.cachedInputTokens,v.outputTokens,v.lastCachedInputTokens]),[[10,4,3,4],[20,8,6,4]]);
     assert(metadata().some(m=>m.description==="Describe the workspace briefly." &&
       m.descriptionSource==="prompt_preview" && m.descriptionInput===input && m.descriptionInputPosition==="current"));
     await bridge.close();await open();
@@ -108,5 +114,7 @@ test("pinned provider emits canonical cwd and cumulative real usage across turns
     assert(frames.some(f=>f.params?.update?._meta?.cma?.runtimeMetadata?.workingDirectory===other));
     await prompt();if(error)throw error;
     assert.equal(snapshots().at(-1).inputTokens,30);assert.equal(snapshots().at(-1).outputTokens,9);
+    assert.equal(snapshots().at(-1).cachedInputTokens,12);
+    assert.equal(snapshots().at(-1).lastCachedInputTokens,4);
   }finally{await bridge?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));rmSync(directory,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
 });

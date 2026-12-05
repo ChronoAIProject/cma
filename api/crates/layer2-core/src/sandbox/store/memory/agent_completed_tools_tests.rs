@@ -2,6 +2,40 @@
 use super::*;
 
 #[tokio::test]
+async fn default_usage_writer_ignores_new_cache_fields_and_keeps_total_input() {
+    let (store, working, recorder) = working_agent().await;
+    let update = ConversationUpdate::Usage(layer3_adapter::ConversationUsage {
+        turn_id: "turn".into(),
+        input_tokens: 40,
+        cached_input_tokens: Some(30),
+        output_tokens: 12,
+        last_input_tokens: 40,
+        last_cached_input_tokens: Some(30),
+        last_output_tokens: 12,
+        context_used: 52,
+        context_window: Some(1000),
+        counters_reset: false,
+    });
+    let outcome = recorder
+        .record_update(
+            &working.id,
+            1,
+            &mut AgentMessageAssembly::default(),
+            &retained(1, Some(update)),
+            NOW.into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.appended.len(), 1);
+    let saved = store.get_agent(&working.id).await.unwrap().unwrap();
+    let observed = saved.conversation.observations.usage.unwrap();
+    assert_eq!(observed.input_tokens, 40);
+    assert_eq!(observed.cached_input_tokens, None);
+    assert_eq!(observed.source_cached_input_tokens, None);
+    assert_eq!(observed.current_turn.unwrap().cached_input_tokens, None);
+}
+
+#[tokio::test]
 async fn completed_tools_then_reconnect_preserve_one_identified_terminal_in_1000_trials() {
     let mut lags = Vec::new();
     for seed in 0..1000 {
@@ -27,8 +61,10 @@ async fn completed_tools_then_reconnect_preserve_one_identified_terminal_in_1000
             layer3_adapter::ConversationUsage {
                 turn_id: "11111111-1111-4111-8111-111111111111".into(),
                 input_tokens: 40,
+                cached_input_tokens: None,
                 output_tokens: 12,
                 last_input_tokens: 40,
+                last_cached_input_tokens: None,
                 last_output_tokens: 12,
                 context_used: 40,
                 context_window: Some(1000),

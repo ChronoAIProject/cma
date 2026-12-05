@@ -133,11 +133,15 @@ pub enum AgentEventKind {
     },
     UsageUpdated {
         input_tokens: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cached_input_tokens: Option<u64>,
         output_tokens: u64,
         context_used: u64,
         context_window: Option<u64>,
         turn_sequence: Option<u64>,
         turn_input_tokens: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_cached_input_tokens: Option<u64>,
         turn_output_tokens: u64,
     },
     ModeChanged {
@@ -325,19 +329,23 @@ impl TryFrom<AgentLogEntry> for AgentEvent {
             }
             AgentLogKind::UsageUpdated {
                 input_tokens,
+                cached_input_tokens,
                 output_tokens,
                 context_used,
                 context_window,
                 turn_sequence,
                 turn_input_tokens,
+                turn_cached_input_tokens,
                 turn_output_tokens,
             } => AgentEventKind::UsageUpdated {
                 input_tokens,
+                cached_input_tokens,
                 output_tokens,
                 context_used,
                 context_window,
                 turn_sequence,
                 turn_input_tokens,
+                turn_cached_input_tokens,
                 turn_output_tokens,
             },
             AgentLogKind::ModeChanged { mode } => AgentEventKind::ModeChanged { mode },

@@ -205,9 +205,11 @@ async fn failure_gap_and_post_terminal_usage_match_the_original_projection() {
             terminal,
             AgentLogKind::UsageUpdated {
                 input_tokens: 13,
+                cached_input_tokens: None,
                 output_tokens: 17,
                 turn_sequence: Some(3),
                 turn_input_tokens: 13,
+                turn_cached_input_tokens: None,
                 turn_output_tokens: 17,
                 context_used: 30,
                 context_window: None,

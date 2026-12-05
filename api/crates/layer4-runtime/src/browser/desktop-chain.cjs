@@ -13,7 +13,7 @@ async function main() {
   assert(root && binary && process.env.CMA_CODEX_TEST_BINARY && process.env.CMA_ACP_TEST_BRIDGE);
   assert.equal(execFileSync(process.env.CMA_CODEX_TEST_BINARY, ['--version'], { encoding: 'utf8' }).trim(), 'codex-cli 0.147.0');
   assert.equal(createHash('sha256').update(await readFile(process.env.CMA_ACP_TEST_BRIDGE)).digest('hex'),
-    '84f9670793e2848b6c49e0541a325223239eeabd0e406d9a586dbcd2935cb85c');
+    '5f2c25b398dd2744fd1b755d7683900f616460c4ec8dcc3c9cb3504a17427692');
   const atomic = async (name, value) => {
     await writeFile(join(root, name + '.tmp'), JSON.stringify(value));
     await rename(join(root, name + '.tmp'), join(root, name));
