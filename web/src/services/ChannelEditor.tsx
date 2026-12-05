@@ -51,6 +51,7 @@ export { DeleteChannel } from './DeleteChannel';
 export function ChannelEditor({
   channel,
   active = true,
+  resumeDraftOnOpen = true,
   writable = true,
   section = { kind: 'channel' },
   ownerSubject = '',
@@ -63,6 +64,7 @@ export function ChannelEditor({
 }: {
   readonly channel?: Channel;
   readonly active?: boolean;
+  readonly resumeDraftOnOpen?: boolean;
   readonly writable?: boolean;
   readonly section?: EditorSection;
   readonly ownerSubject?: string;
@@ -127,12 +129,17 @@ export function ChannelEditor({
     },
   );
   const retainedDraft = (active || !create) && (edited || pending !== undefined);
-  const navigationPrompt = useChannelDraftGuard(retainedDraft, pending !== undefined, active);
+  const navigation = useChannelDraftGuard(
+    retainedDraft,
+    pending !== undefined,
+    active && resumeDraftOnOpen,
+  );
   useEffect(() => {
     onPendingChange?.(pending !== undefined);
   }, [onPendingChange, pending]);
   function editDraft(next: Fields) {
     if (!canEdit() || pending || activeRequest.current) return;
+    navigation.protect();
     setError(undefined);
     form.clearErrors();
     setSavedProducer(undefined);
@@ -146,6 +153,7 @@ export function ChannelEditor({
   }
   function editCredentials(next: Fields) {
     if (!canEdit() || pending || activeRequest.current) return;
+    navigation.protect();
     setError(undefined);
     form.clearErrors();
     channelForm.edit('credentials', next);
@@ -153,6 +161,7 @@ export function ChannelEditor({
   }
   function editRouting(next: Fields | ((current: Fields) => Fields)) {
     if (!canEdit() || pending || activeRequest.current) return;
+    navigation.protect();
     setError(undefined);
     form.clearErrors();
     channelForm.edit(
@@ -174,6 +183,7 @@ export function ChannelEditor({
       (!activeConsumer || Boolean(consumerNameError(activeConsumer.name))));
   async function send(request: PendingChannelSave) {
     if (!canEdit() || activeRequest.current) return;
+    navigation.protect();
     activeRequest.current = true;
     setBusy(true);
     setError(undefined);
@@ -471,7 +481,7 @@ export function ChannelEditor({
   return (
     <>
       {renderEditor ? renderEditor(fields) : fields}
-      {navigationPrompt}
+      {navigation.prompt}
     </>
   );
 }

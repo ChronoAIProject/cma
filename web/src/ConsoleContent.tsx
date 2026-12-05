@@ -70,14 +70,18 @@ export function ConsoleContent({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
   const panels = useAgentPanel(user.id, selectedAgent, surfaceRef);
-  const { panel, setPanel, setComputerOpen, detailsOpen, setDetailsOpen } = panels;
+  const { panel, setPanel, setComputerOpen, detailsOpen, setDetailsOpen, openOperations } = panels;
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
   const [revision, setRevision] = useState(0);
   const client = useCmaClient();
   const computerScope = { client, subject: user.id, agentId: selectedAgent, authEpoch };
-  const computerObservation = useConsoleComputerObservation(computerScope, setPanel);
+  const computerObservation = useConsoleComputerObservation(
+    computerScope,
+    setPanel,
+    openOperations,
+  );
   const scopeClient = user.visitor ? undefined : client.resourceViews;
   const {
     value: navigationScope,

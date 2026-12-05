@@ -2,7 +2,12 @@ import { useQuery } from '@tanstack/react-query';
 import { useContext, useId, useState } from 'react';
 import { channelResponseMatches } from '../../../services/channelEvidence';
 import { hasChannelAddress, type ChannelListItem } from '../../../services/channelTypes';
-import { segment, serviceRequest, type ServiceSession } from '../../../services/client';
+import {
+  segment,
+  ServiceError,
+  serviceRequest,
+  type ServiceSession,
+} from '../../../services/client';
 import { QueryIdentityReady } from '../../queryIdentity';
 
 const mismatch = new Error(
@@ -66,6 +71,10 @@ export function useChannelAddress(
   return {
     data: matches ? value : undefined,
     error: enabled ? (query.error ?? (query.isSuccess && !matches ? mismatch : null)) : null,
+    needsRecovery:
+      enabled &&
+      ((query.isSuccess && !matches) ||
+        (query.error instanceof ServiceError && query.error.status === 404)),
     busy: !ready || (enabled && (query.isPending || query.isFetching)),
     open: (id: string) => setRequest({ ...current, revision: current.revision + 1, id }),
   };

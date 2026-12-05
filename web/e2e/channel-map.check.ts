@@ -9,6 +9,66 @@ import {
   teamChannel,
 } from '../build/fixtures/eventGateway';
 
+test('LOCAL viewing channel Activity permits switching services', async ({ page, baseURL }) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/auth/session', (route) => route.fulfill({ json: cmaSession }));
+  await page.route('**/api/event-gateway/**', (route) => {
+    const request = route.request();
+    expect(request.method()).toBe('GET');
+    const { pathname } = new URL(request.url());
+    if (pathname.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+    if (pathname.endsWith('/v1/channels'))
+      return route.fulfill({ json: { items: [teamChannel], next_cursor: null } });
+    if (pathname.endsWith('/v1/channel-capabilities'))
+      return route.fulfill({ json: channelCapabilities });
+    if (pathname.endsWith('/v1/connections')) return route.fulfill({ json: { items: [] } });
+    if (pathname.endsWith('/activity/stream'))
+      return route.fulfill({ contentType: 'text/event-stream', body: channelActivityFrame });
+    return route.fulfill({ status: 404, json: { detail: 'Unexpected fixture request' } });
+  });
+
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/agent-manager');
+  const switchService = async (from: string, to: string) => {
+    await page.getByRole('button', { name: `Service: ${from}`, exact: true }).click();
+    await page.getByRole('menuitemradio', { name: to, exact: true }).click();
+  };
+  await switchService('Agent Manager', 'Event Gateway');
+  await page.getByRole('treeitem', { name: /^Team workspace/ }).click();
+  const map = page.getByRole('region', { name: 'Delivery map' });
+  const settings = page.getByRole('dialog', { name: 'Channel settings', exact: true });
+  const name = settings.getByRole('textbox', { name: 'Channel name', exact: true });
+  const close = settings.getByRole('button', { name: 'Close', exact: true });
+  const warning = page.getByRole('dialog', { name: 'Leave without saving?' });
+  const activity = map.getByRole('button', { name: 'Activity', exact: true });
+
+  await map.getByRole('button', { name: /^Channel: Team workspace/ }).click();
+  await name.fill('Retained channel draft');
+  await close.click();
+  await switchService('Event Gateway', 'Agent Manager');
+  await warning.getByRole('button', { name: 'Leave without saving', exact: true }).click();
+  await expect(page).toHaveURL(/\/agent-manager$/);
+  await switchService('Agent Manager', 'Event Gateway');
+
+  await activity.click();
+  await expect(settings.getByText('Delivery confirmed')).toBeVisible();
+  await close.click();
+  await switchService('Event Gateway', 'Agent Manager');
+  await expect(warning).toBeHidden();
+  await expect(page).toHaveURL(/\/agent-manager$/);
+
+  await switchService('Agent Manager', 'Event Gateway');
+  await activity.click();
+  await expect(name).toHaveValue('Retained channel draft');
+  await name.fill('New channel edit');
+  await close.click();
+  await switchService('Event Gateway', 'Agent Manager');
+  await expect(warning).toBeVisible();
+  expect(boundary.writes).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
 test('LOCAL channel map preserves node drafts and renders every producer and consumer in both themes', async ({
   page,
   baseURL,

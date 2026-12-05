@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { AdmissionFields } from './AdmissionFields';
 import { ChannelPolicyFields } from './ChannelPolicyFields';
 import { Section } from './Fields';
+import { useHmacReferenceErrors } from './HmacCredentialsScope';
 import { SourceAdmissionFields } from './SourceAdmissionFields';
 import { ValidationScope } from './ValidationPath';
 import { object, records, strings, text, type Fields } from './model';
@@ -77,6 +78,16 @@ export function SetupReview({ value }: { value: Fields }) {
     provider = object(value.provider),
     target = object(provider.target);
   const reply = object(value.reply);
+  const hmacErrors = useHmacReferenceErrors();
+  const sinks = records(reply.sinks);
+  const hasConfiguredDestination = sinks.some((sink, index) => {
+    if (sink.type === 'source' || sink.type === 'sync') return true;
+    return (
+      sink.type === 'result_webhook' &&
+      Boolean(text(sink.url).trim() && text(sink.hmac_key_id).trim()) &&
+      !hmacErrors?.has(`/reply/sinks/${index}/hmac_key_id`)
+    );
+  });
   return (
     <Section
       title="Review"
@@ -120,9 +131,11 @@ export function SetupReview({ value }: { value: Fields }) {
           <dd>
             {reply.auto_final !== true
               ? 'Explicit reply tool calls only'
-              : records(reply.sinks).length > 0
+              : hasConfiguredDestination
                 ? 'Final answers sent automatically'
-                : 'Final answers have no reply destination. Add one or turn off automatic answers.'}
+                : sinks.length > 0
+                  ? 'Configure a reply destination or turn off automatic answers.'
+                  : 'Final answers have no reply destination. Add one or turn off automatic answers.'}
           </dd>
         </div>
       </dl>

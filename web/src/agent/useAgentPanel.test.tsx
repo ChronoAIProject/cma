@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useAgentPanel } from './useAgentPanel';
 
@@ -83,6 +83,38 @@ it('keeps the newest tab when an earlier open or automatic fallback is applied',
   expect(result.current.panel).toBeUndefined();
   act(() => setComputerOpen(true));
   expect(result.current.panel).toBe('browser');
+});
+
+it('returns to the toolbar when the invoking command is removed while Operations is open', () => {
+  function Conversation() {
+    const main = useRef<HTMLElement>(null);
+    const [showCommand, setShowCommand] = useState(true);
+    const { panel, openOperations, closePanel } = useAgentPanel('owner', 'agent', main);
+    return (
+      <main ref={main}>
+        <header className="agent-toolbar">
+          <button aria-controls="agent-files-panel">Computer</button>
+        </header>
+        {showCommand && (
+          <button onClick={(event) => openOperations(event.currentTarget)}>
+            View in Operations
+          </button>
+        )}
+        {panel === 'activity' && (
+          <>
+            <button onClick={() => setShowCommand(false)}>Remove command</button>
+            <button onClick={closePanel}>Close computer</button>
+          </>
+        )}
+      </main>
+    );
+  }
+  render(<Conversation />);
+  fireEvent.click(screen.getByRole('button', { name: 'View in Operations' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove command' }));
+  expect(screen.queryByRole('button', { name: 'View in Operations' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Close computer' }));
+  expect(screen.getByRole('button', { name: 'Computer' })).toHaveFocus();
 });
 
 it.each([true, false])(
