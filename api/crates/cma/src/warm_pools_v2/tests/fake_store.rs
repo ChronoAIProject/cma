@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use layer2_core::warm_pool::{
-    validate_status_transition, LaneRelease, PoolOpKind, PoolOpLease, WarmPoolLane, WarmPoolMode,
-    WarmPoolStatus, WarmPoolTarget,
+    validate_status_transition, LaneRelease, PermitAdmission, PoolMutationPermit, PoolOpKind,
+    PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
 };
 use layer3_adapter::agent_sandbox::NativePoolBinding;
 
 use super::super::ports::{
-    AdminAdmission, AdminPoolWrite, CandidateStage, ColdTargetRequest, LanePromotion, PoolStore,
-    PoolTargetRecord, PoolTransition, WarmPoolV2Error,
+    AdminAdmission, AdminPoolWrite, CandidateStage, ColdTargetRequest, LanePromotion,
+    MutationRequest, PoolStore, PoolTargetRecord, PoolTransition, WarmPoolV2Error,
 };
 
 #[derive(Clone, Debug)]
@@ -41,6 +41,11 @@ pub(super) struct StoreState {
     /// Runs once, right after the next lease is granted: what other members
     /// commit while that operation waits before its provider call.
     pub(super) after_take: Option<Box<dyn FnOnce(&mut StoreState) + Send>>,
+    /// The provider mutation permit each target records.
+    pub(super) permits: HashMap<String, PoolMutationPermit>,
+    /// Runs once, inside the next permit admission before it decides: what
+    /// another member commits between an attempt's read and its admission.
+    pub(super) before_admit: Option<Box<dyn FnOnce(&mut StoreState) + Send>>,
     next_op: u64,
 }
 
@@ -376,8 +381,34 @@ impl PoolStore for FakeStore {
         Ok(Some(record))
     }
 
+    async fn admit_mutation(
+        &self,
+        request: &MutationRequest<'_>,
+    ) -> Result<PermitAdmission, WarmPoolV2Error> {
+        Ok(self.state().admit_mutation(request))
+    }
+
+    async fn settle_mutation(
+        &self,
+        pool_id: &str,
+        permit_id: &str,
+    ) -> Result<bool, WarmPoolV2Error> {
+        Ok(self.state().settle_mutation(pool_id, permit_id))
+    }
+
+    async fn mutation_permit(
+        &self,
+        pool_id: &str,
+    ) -> Result<Option<PoolMutationPermit>, WarmPoolV2Error> {
+        Ok(self.state().permits.get(pool_id).cloned())
+    }
+
     async fn transition_pool(&self, edge: &PoolTransition<'_>) -> Result<bool, WarmPoolV2Error> {
         let mut state = self.state();
+        let removal = matches!(edge.to, WarmPoolStatus::Removing | WarmPoolStatus::Retired);
+        if removal && state.permits.contains_key(edge.pool_id) {
+            return Ok(false);
+        }
         let record = state.targets.get_mut(edge.pool_id).unwrap();
         let target = &mut record.target;
         let fence = target.op_lease.as_ref().map(|lease| lease.op_fence);

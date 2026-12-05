@@ -4,17 +4,17 @@
 //! The provider fences a write to a pool it can read, but nothing fences the
 //! creation of a pool that is absent: a retirement that removed the objects
 //! leaves none to carry its greater fence. So an attempt reads its own target
-//! after any hold and before the provider, and goes on only while that record
-//! still names its lease with time to spare and retirement has not begun. A
-//! takeover needs the lease expired, so none can begin within that margin.
-//! The read writes nothing.
+//! after any hold and refuses early, writing nothing, unless that record still
+//! names its lease with time to spare and retirement has not begun. The read
+//! only refuses early: the permit admission that follows is the write ordered
+//! with retirement (`reconciler::dispatch`).
 use layer2_core::warm_pool::{PoolOpLease, WarmPoolStatus};
 
 use super::ports::{PoolStore, PoolTargetRecord, WarmPoolV2Error};
 use crate::telemetry::evidence::Stamp;
 
 /// The lease must still run at least half its duration when the provider is called.
-const MIN_REMAINING_MS: i64 = PoolOpLease::LEASE_DURATION.as_millis() as i64 / 2;
+pub(crate) const MIN_REMAINING_MS: i64 = PoolOpLease::LEASE_DURATION.as_millis() as i64 / 2;
 
 /// Why an attempt no longer holds the authority to write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,10 @@ pub(crate) enum Refusal {
     LeaseReleased,
     /// This lease ends too soon to cover the provider call.
     LeaseLapsing,
+    /// Another reconcile's permit is still recorded on the target.
+    MutationPending,
+    /// The target refused the permit for this lease.
+    AdmissionRefused,
 }
 
 impl Refusal {
@@ -44,12 +48,16 @@ impl Refusal {
             Self::FenceSuperseded => "fence_superseded",
             Self::LeaseReleased => "lease_released",
             Self::LeaseLapsing => "lease_lapsing",
+            Self::MutationPending => "mutation_pending",
+            Self::AdmissionRefused => "admission_refused",
         }
     }
 }
 
 /// One read of the durable target before the provider, and what it allows.
 pub(crate) struct Authority {
+    /// The read this authority came from.
+    pub(crate) source: &'static str,
     /// `None` while the attempt may write.
     pub(crate) refusal: Option<Refusal>,
     pub(crate) record: Option<PoolTargetRecord>,
@@ -63,8 +71,10 @@ pub(crate) struct Authority {
 }
 
 impl Authority {
-    /// The authority source every pre-write verdict names.
-    pub(crate) const SOURCE: &'static str = "store_read_before_provider";
+    /// The read after any hold and before permit admission.
+    pub(crate) const BEFORE_PROVIDER: &'static str = "store_read_before_provider";
+    /// The read after the target refused a permit.
+    pub(crate) const AFTER_PERMIT_REFUSAL: &'static str = "store_read_after_permit_refusal";
 
     /// Read `pool_id`'s target and decide whether `lease` may still write.
     /// `now_ms` is the attempt's pass clock at the read.
@@ -73,6 +83,7 @@ impl Authority {
         pool_id: &str,
         lease: &PoolOpLease,
         now_ms: i64,
+        source: &'static str,
     ) -> Self {
         let read = store.pool_target(pool_id).await;
         let read_at = Stamp::now();
@@ -85,6 +96,7 @@ impl Authority {
             None => decide(record.as_ref(), lease, now_ms).err(),
         };
         Self {
+            source,
             refusal,
             current_fence: record.as_ref().map(current_fence),
             remaining_ms: record
@@ -95,6 +107,12 @@ impl Authority {
             error,
             read_at,
         }
+    }
+
+    /// This authority, refused for `refusal` unless the read already refused.
+    pub(crate) fn refused(mut self, refusal: Refusal) -> Self {
+        self.refusal = self.refusal.or(Some(refusal));
+        self
     }
 
     /// The verdict's label: `held`, or the refusal.

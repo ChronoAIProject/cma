@@ -1,9 +1,8 @@
 //! Durable MongoDB store for Warm Pool v2 (`lane_releases`, `warm_pool_targets_v2`, `pool_claim_leases`).
 //!
-//! All multi-document mutations execute inside guarded MongoDB snapshot transactions
-//! (`start_transaction` / `commit_transaction` / `GuardedTerminal::abort_guarded`),
-//! reusing `cma-am-mongo-primitives::guarded` fences and `operation_claims` for
-//! 3-state admin idempotency.
+//! Multi-document mutations run in guarded snapshot transactions with the
+//! `cma-am-mongo-primitives::guarded` fences, and `operation_claims` for 3-state admin
+//! idempotency. Provider mutation permits are single-row writes (`mutation_permits`).
 
 pub(crate) mod adapter_contract;
 mod admin_ledger;
@@ -12,6 +11,7 @@ mod claim_txns;
 pub(crate) mod documents;
 pub(crate) mod layer3_bridge;
 mod lease_ops;
+pub(crate) mod mutation_permits;
 pub(crate) mod prepared_buffer;
 #[cfg(feature = "qualification-hooks")]
 mod qualification;

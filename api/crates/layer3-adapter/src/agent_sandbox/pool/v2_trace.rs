@@ -99,9 +99,32 @@ pub struct PoolReconcileTrace {
     pub writes_attempted: Vec<ProviderWrite>,
     /// `None` when the reconcile ended before deciding the pool write.
     pub pool: Option<PoolWriteDecision>,
+    /// A template or pool create sent without a definitive answer: no
+    /// response arrived, or the provider failed (5xx) and may still apply it.
+    /// A create the provider applied, refused outright (4xx) or that a read
+    /// then found is answered.
+    pub create_unanswered: Option<ProviderWrite>,
 }
 
 impl PoolReconcileTrace {
+    /// Record the template or pool `create` as attempted, before it is sent.
+    pub(crate) fn create_sent(&mut self, create: ProviderWrite) {
+        self.writes_attempted.push(create);
+        self.create_unanswered = Some(create);
+    }
+
+    /// Answer the unanswered create when `result` is definitive.
+    pub(crate) fn create_answered<T>(&mut self, result: &Result<T, kube::Error>) {
+        let answered = match result {
+            Ok(_) => true,
+            Err(kube::Error::Api(status)) => status.code < 500,
+            Err(_) => false,
+        };
+        if answered {
+            self.create_unanswered = None;
+        }
+    }
+
     /// The attempted mutations as a comma-separated list, or `none`.
     pub fn writes_label(&self) -> String {
         if self.writes_attempted.is_empty() {

@@ -7,29 +7,35 @@ use std::sync::{
 
 use async_trait::async_trait;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
-use layer2_core::warm_pool::{LaneRelease, PoolOpKind, PoolOpLease, WarmPoolLane};
-use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolSpec};
+use layer2_core::warm_pool::{
+    LaneRelease, PermitAdmission, PoolMutationPermit, PoolOpKind, PoolOpLease, WarmPoolLane,
+};
+use layer3_adapter::agent_sandbox::NativePoolBinding;
 use layer3_adapter::{HomeVolumePolicy, SandboxCapacity};
 
 use super::admin_service::{CONFIGURE_ROUTE, RECONCILE_ROUTE, RESIZE_ROUTE};
 use super::commit_events;
 use super::metrics::timed_txn;
 use super::ports::{
-    AdminAdmission, AdminPoolWrite, CandidateStage, ColdTargetRequest, LanePromotion, PoolPlanner,
-    PoolStore, PoolTargetRecord, PoolTransition, WarmPoolV2Error,
+    AdminAdmission, AdminPoolWrite, CandidateStage, ColdTargetRequest, LanePromotion,
+    MutationRequest, PoolPlanner, PoolStore, PoolTargetRecord, PoolTransition, WarmPoolV2Error,
 };
+use crate::store::warm_pools_v2::mutation_permits::MutationPermitStore;
 use crate::store::warm_pools_v2::{
     AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, EnsureColdTargetInput,
     OpLeaseTakeoverOutcome, PoolStatusTransitionInput, PromoteLaneCandidateInput,
-    ReconcileObservation, StageLaneCandidateInput, WarmPoolTargetDoc, WarmPoolV2Store,
-    WarmPoolV2StoreError,
+    ReconcileObservation, StageLaneCandidateInput, WarmPoolV2Store, WarmPoolV2StoreError,
 };
+
+mod permits;
+mod projection;
 
 const DELETE_ROUTE: &str = "admin.warm_pools.delete";
 
 /// Bridges `WP-2`'s `WarmPoolV2Store` into `WP-3`'s `PoolStore`.
 pub(crate) struct WarmPoolV2StoreBridge {
     store: Arc<dyn WarmPoolV2Store>,
+    permits: Arc<dyn MutationPermitStore>,
     planner: Arc<dyn PoolPlanner>,
     default_home: HomeVolumePolicy,
     default_capacity: SandboxCapacity,
@@ -39,12 +45,14 @@ pub(crate) struct WarmPoolV2StoreBridge {
 impl WarmPoolV2StoreBridge {
     pub(crate) fn new(
         store: Arc<dyn WarmPoolV2Store>,
+        permits: Arc<dyn MutationPermitStore>,
         planner: Arc<dyn PoolPlanner>,
         default_home: HomeVolumePolicy,
         default_capacity: SandboxCapacity,
     ) -> Self {
         Self {
             store,
+            permits,
             planner,
             default_home,
             default_capacity,
@@ -55,30 +63,6 @@ impl WarmPoolV2StoreBridge {
     fn next_op_id(&self, prefix: &str) -> String {
         let seq = self.next_op.fetch_add(1, Ordering::Relaxed) + 1;
         format!("{prefix}:{seq}")
-    }
-
-    fn project_target(&self, doc: WarmPoolTargetDoc) -> Result<PoolTargetRecord, WarmPoolV2Error> {
-        let configuration = match doc.configuration {
-            Some(config) => config,
-            None => {
-                let spec = NativePoolSpec {
-                    cold_canary: false,
-                    image: layer3_adapter::released_image(doc.image.clone()),
-                    cpu_millis: self.default_capacity.cpu_millis,
-                    memory_mib: self.default_capacity.memory_mib,
-                    home: self.default_home.clone(),
-                };
-                self.planner.plan(&spec)?.configuration
-            }
-        };
-        Ok(PoolTargetRecord {
-            target: doc.target,
-            configuration,
-            binding: doc.binding,
-            last_reconciliation_failure: doc.last_error,
-            revision: doc.revision,
-            last_op_fence: doc.last_op_fence,
-        })
     }
 }
 
@@ -333,6 +317,28 @@ impl PoolStore for WarmPoolV2StoreBridge {
             }
             OpLeaseTakeoverOutcome::NotDue | OpLeaseTakeoverOutcome::StaleOrTerminal => Ok(None),
         }
+    }
+
+    async fn admit_mutation(
+        &self,
+        request: &MutationRequest<'_>,
+    ) -> Result<PermitAdmission, WarmPoolV2Error> {
+        self.admit_permit(request).await
+    }
+
+    async fn settle_mutation(
+        &self,
+        pool_id: &str,
+        permit_id: &str,
+    ) -> Result<bool, WarmPoolV2Error> {
+        self.settle_permit(pool_id, permit_id).await
+    }
+
+    async fn mutation_permit(
+        &self,
+        pool_id: &str,
+    ) -> Result<Option<PoolMutationPermit>, WarmPoolV2Error> {
+        self.recorded_permit(pool_id).await
     }
 
     async fn transition_pool(&self, edge: &PoolTransition<'_>) -> Result<bool, WarmPoolV2Error> {

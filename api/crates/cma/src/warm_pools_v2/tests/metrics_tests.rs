@@ -111,6 +111,7 @@ fn registered_step_labels_are_exactly_the_labels_steps_report() {
         PoolStep::IdleUntil(0),
         PoolStep::WaitingForClaims,
         PoolStep::WaitingForProvider,
+        PoolStep::WaitingForMutation,
         PoolStep::Lost,
     ];
     let reported: Vec<_> = target.iter().map(PoolStep::label).collect();

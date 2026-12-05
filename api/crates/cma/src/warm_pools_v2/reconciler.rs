@@ -8,17 +8,18 @@ use std::sync::Arc;
 use layer2_core::warm_pool::{
     validate_status_transition, LaneRelease, PoolOpKind, WarmPoolMode, WarmPoolStatus,
 };
-use layer3_adapter::agent_sandbox::PoolReconcileTrace;
 use tokio::time::Instant;
 
-use super::commit_events::{self, LeasedAttempt, ProviderAttempt, RecordAttempt};
-use super::custody::Authority;
+use self::dispatch::PassClock;
+use super::commit_events::{self, LeasedAttempt};
 use super::failpoints;
 use super::metrics;
 use super::ports::{
     PoolControl, PoolControlError, PoolObservation, PoolReconcile, PoolRemoval, PoolStore,
     PoolTargetRecord, PoolTransition, PoolWake, WarmPoolV2Error,
 };
+
+mod dispatch;
 
 /// What one target evaluation did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +46,9 @@ pub(crate) enum PoolStep {
     WaitingForClaims,
     /// Physical removal is still in progress at the provider.
     WaitingForProvider,
+    /// Removal waits until an admitted provider reconcile can no longer
+    /// change provider state.
+    WaitingForMutation,
     /// A fenced status edge lost to a newer writer.
     Lost,
 }
@@ -65,6 +69,7 @@ impl PoolStep {
             Self::IdleUntil(_) => "idle_ttl",
             Self::WaitingForClaims => "waiting_claims",
             Self::WaitingForProvider => "waiting_provider",
+            Self::WaitingForMutation => "waiting_mutation",
             Self::Lost => "lost",
         }
     }
@@ -251,6 +256,10 @@ impl PoolTargetReconciler {
         {
             return Ok(PoolStep::WaitingForClaims);
         }
+        // The Removing edge itself refuses while a permit is recorded.
+        if self.removal_waits(record, member, now_ms).await? {
+            return Ok(PoolStep::WaitingForMutation);
+        }
         self.advance(
             record,
             WarmPoolStatus::Removing,
@@ -371,54 +380,9 @@ impl PoolTargetReconciler {
             op_fence: lease.op_fence,
             hold_id,
         };
-        // Before any provider mutation, creation of an absent pool included,
-        // the durable target must still name this lease. A refusal is read-only.
-        let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-        let pass_now = now_ms.saturating_add(elapsed);
-        let authority = Authority::read(&*self.store, pool_id, &lease, pass_now).await;
-        let mut trace = PoolReconcileTrace::default();
-        if authority.refusal.is_some() {
-            let unattempted = ProviderAttempt::NotAttempted;
-            attempt.completed(unattempted, &trace, RecordAttempt::Unexecuted, &authority);
-            return authority.error.map_or(Ok(Converge::Superseded), Err);
-        }
-        let (binding, failure) = match self.control.reconcile(&request, &mut trace).await {
-            Ok(binding) => (Some(binding), None),
-            Err(PoolControlError::Superseded) => {
-                // Read-only: the refused attempt writes nothing durable.
-                let refused = ProviderAttempt::Superseded;
-                attempt.completed(refused, &trace, RecordAttempt::Unexecuted, &authority);
-                attempt.observe_durable_target(&*self.store).await;
-                return Ok(Converge::Superseded);
-            }
-            Err(PoolControlError::Unavailable(reason)) => (None, Some(reason)),
-        };
-        let recorded = self
-            .store
-            .record_reconcile(
-                pool_id,
-                &lease,
-                binding.as_ref(),
-                failure.as_deref(),
-                now_ms,
-            )
-            .await?;
-        let provider = if failure.is_some() {
-            ProviderAttempt::Unavailable
-        } else {
-            ProviderAttempt::Applied
-        };
-        let record = if recorded {
-            RecordAttempt::Recorded
-        } else {
-            RecordAttempt::StaleFence
-        };
-        attempt.completed(provider, &trace, record, &authority);
-        Ok(match (recorded, failure) {
-            (false, _) => Converge::Superseded,
-            (true, None) => Converge::Applied,
-            (true, Some(reason)) => Converge::Failed(reason),
-        })
+        let clock = PassClock { now_ms, started };
+        self.dispatch(&lease, &request, &attempt, member, clock)
+            .await
     }
 
     /// Apply one unleased status edge and wake the pool's owner on success.

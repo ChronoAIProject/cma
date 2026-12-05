@@ -187,11 +187,12 @@ impl NativePoolControlV2 for AgentSandboxPools {
                 existing
             }
             None => {
-                trace.writes_attempted.push(ProviderWrite::TemplateCreate);
+                trace.create_sent(ProviderWrite::TemplateCreate);
                 let created = self
                     .templates
                     .create(&PostParams::default(), &desired_template)
                     .await;
+                trace.create_answered(&created);
                 match created {
                     Ok(created) => {
                         model::verify(&created, &desired_template)?;
@@ -205,6 +206,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     {
                         Some(existing) => {
                             model::verify(&existing, &desired_template)?;
+                            trace.create_unanswered = None;
                             existing
                         }
                         None => return Err(api_error(error)),
@@ -223,11 +225,12 @@ impl NativePoolControlV2 for AgentSandboxPools {
         let pool_name = desired_pool.name_any();
         let pool = match self.pools.get_opt(&pool_name).await.map_err(api_error)? {
             None => {
-                trace.writes_attempted.push(ProviderWrite::PoolCreate);
+                trace.create_sent(ProviderWrite::PoolCreate);
                 let created = self
                     .pools
                     .create(&PostParams::default(), &desired_pool)
                     .await;
+                trace.create_answered(&created);
                 match created {
                     Ok(created) => {
                         model::verify(&created, &desired_pool)?;
@@ -238,6 +241,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     }
                     Err(error) => match self.pools.get_opt(&pool_name).await.map_err(api_error)? {
                         Some(existing) => {
+                            trace.create_unanswered = None;
                             self.verify_existing_pool_or_patch(
                                 &target_config,
                                 req,

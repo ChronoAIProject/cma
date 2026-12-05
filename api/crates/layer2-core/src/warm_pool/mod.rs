@@ -16,7 +16,7 @@ pub use lane_release::{
     CandidatePromotionError, LaneCandidateRelease, LaneRelease, LaneReleaseStatus,
     LANE_RELEASE_ACTIVE_STATUS,
 };
-pub use lease::{PoolClaimLease, PoolOpKind, PoolOpLease};
+pub use lease::{PermitAdmission, PoolClaimLease, PoolMutationPermit, PoolOpKind, PoolOpLease};
 pub use model::{
     WarmPoolLane, WarmPoolMode, WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
     CANDIDATE_PREWARM_DEADLINE_MS, DEFAULT_COLD_IDLE_TTL_MS, DEFAULT_SUPERSEDED_COOLDOWN_MS,

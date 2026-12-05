@@ -144,6 +144,18 @@ pub(super) struct ControlState {
     pub(super) retires: usize,
     pub(super) unavailable: Option<String>,
     pub(super) sync_delay: Option<Duration>,
+    /// Holds the next reconcile once, after its admission and before any
+    /// provider mutation.
+    pub(super) gate: Option<Gate>,
+    /// Sends a pool create that never gets an answer, creating nothing.
+    pub(super) create_unanswered: bool,
+}
+
+/// A one-time hold inside a provider reconcile.
+#[derive(Clone, Default)]
+pub(super) struct Gate {
+    pub(super) reached: Arc<Notify>,
+    pub(super) release: Arc<Notify>,
 }
 
 /// A provider that refuses stale fences and removes a pool, then its template.
@@ -173,6 +185,53 @@ impl FakeControl {
 
     pub(super) fn set_ready(&self, pool_id: &str, ready: u32) {
         self.state().pools.get_mut(pool_id).unwrap().ready = ready;
+    }
+
+    /// One provider reconcile, decided and applied without holding.
+    fn apply(
+        &self,
+        request: &PoolReconcile,
+        trace: &mut PoolReconcileTrace,
+    ) -> Result<NativePoolBinding, PoolControlError> {
+        let mut state = self.state();
+        state.reconciles += 1;
+        if let Some(reason) = state.unavailable.clone() {
+            return Err(PoolControlError::Unavailable(reason));
+        }
+        if let Some(observed_fence) = state
+            .pools
+            .get(&request.pool_id)
+            .map(|pool| pool.op_fence)
+            .filter(|fence| *fence > request.op_fence)
+        {
+            trace.pool = Some(PoolWriteDecision::RefusedStaleFence {
+                pool_uid: None,
+                held_fence: request.op_fence,
+                observed_fence,
+            });
+            return Err(PoolControlError::Superseded);
+        }
+        // An absent pool is created with its template; an existing one is patched.
+        if state.pools.contains_key(&request.pool_id) {
+            trace.writes_attempted.push(ProviderWrite::PoolPatch);
+        } else {
+            if !state.templates.contains(&request.pool_id) {
+                trace.writes_attempted.push(ProviderWrite::TemplateCreate);
+            }
+            trace.writes_attempted.push(ProviderWrite::PoolCreate);
+            if state.create_unanswered {
+                // Sent, but its answer never arrives: nothing is created yet.
+                trace.create_unanswered = Some(ProviderWrite::PoolCreate);
+                return Err(PoolControlError::Unavailable("create unanswered".into()));
+            }
+        }
+        trace.pool = Some(PoolWriteDecision::Written { pool_uid: None });
+        let pool = state.pools.entry(request.pool_id.clone()).or_default();
+        pool.desired = request.target_replicas;
+        pool.ready = pool.ready.min(request.target_replicas);
+        pool.op_fence = request.op_fence;
+        state.templates.insert(request.pool_id.clone());
+        Ok(binding(&request.configuration))
     }
 }
 
@@ -208,40 +267,12 @@ impl PoolControl for FakeControl {
         request: &PoolReconcile,
         trace: &mut PoolReconcileTrace,
     ) -> Result<NativePoolBinding, PoolControlError> {
-        let mut state = self.state();
-        state.reconciles += 1;
-        if let Some(reason) = state.unavailable.clone() {
-            return Err(PoolControlError::Unavailable(reason));
+        let gate = self.state().gate.take();
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.release.notified().await;
         }
-        if let Some(observed_fence) = state
-            .pools
-            .get(&request.pool_id)
-            .map(|pool| pool.op_fence)
-            .filter(|fence| *fence > request.op_fence)
-        {
-            trace.pool = Some(PoolWriteDecision::RefusedStaleFence {
-                pool_uid: None,
-                held_fence: request.op_fence,
-                observed_fence,
-            });
-            return Err(PoolControlError::Superseded);
-        }
-        // An absent pool is created with its template; an existing one is patched.
-        if state.pools.contains_key(&request.pool_id) {
-            trace.writes_attempted.push(ProviderWrite::PoolPatch);
-        } else {
-            if !state.templates.contains(&request.pool_id) {
-                trace.writes_attempted.push(ProviderWrite::TemplateCreate);
-            }
-            trace.writes_attempted.push(ProviderWrite::PoolCreate);
-        }
-        trace.pool = Some(PoolWriteDecision::Written { pool_uid: None });
-        let pool = state.pools.entry(request.pool_id.clone()).or_default();
-        pool.desired = request.target_replicas;
-        pool.ready = pool.ready.min(request.target_replicas);
-        pool.op_fence = request.op_fence;
-        state.templates.insert(request.pool_id.clone());
-        Ok(binding(&request.configuration))
+        self.apply(request, trace)
     }
 
     async fn retire(

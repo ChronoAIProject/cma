@@ -2,8 +2,10 @@
 mod admin_tests;
 mod bridge_integration_tests;
 mod custody_tests;
+mod dispatch_tests;
 mod failpoint_tests;
 mod fake_admin;
+mod fake_permits;
 mod fake_store;
 mod fakes;
 mod metrics_tests;

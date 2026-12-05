@@ -98,7 +98,7 @@ pub(crate) const LANE_RELEASE_STEPS: [&str; 9] = [
 ];
 
 /// Every `PoolStep` label, registered at zero on startup.
-pub(crate) const POOL_TARGET_STEPS: [&str; 14] = [
+pub(crate) const POOL_TARGET_STEPS: [&str; 15] = [
     "steady",
     "converged",
     "busy",
@@ -112,6 +112,7 @@ pub(crate) const POOL_TARGET_STEPS: [&str; 14] = [
     "idle_ttl",
     "waiting_claims",
     "waiting_provider",
+    "waiting_mutation",
     "lost",
 ];
 

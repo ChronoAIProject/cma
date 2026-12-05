@@ -9,6 +9,9 @@
 //! original lease and binding, and answers with its real result and the whole
 //! stored target before and after, as base64 BSON bytes with SHA-256 digests.
 //! A released arm answers one invocation and expires unused after ten minutes.
+//! The invocation consumes exactly the release it read, and only while that
+//! release is unexpired, so a later release of the same arm id stays kept.
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -54,6 +57,8 @@ pub(crate) struct StaleRecordStore {
 #[derive(Clone)]
 pub(super) struct Released {
     arm_id: String,
+    /// Distinguishes this release from every other kept by this process.
+    seq: u64,
     selector: String,
     arrival: WarmPoolArrival,
     expires_at: Instant,
@@ -73,13 +78,15 @@ impl Control {
         }
         released.push(Released {
             arm_id: arm_id.to_owned(),
+            seq: self.next.fetch_add(1, Ordering::Relaxed),
             selector: selector.to_owned(),
             arrival: arrival.clone(),
             expires_at: now + RELEASED_TTL,
         });
     }
 
-    fn released_arm(&self, arm_id: &str) -> Option<Released> {
+    /// The unexpired release now kept for `arm_id`.
+    pub(super) fn released_arm(&self, arm_id: &str) -> Option<Released> {
         let now = Instant::now();
         self.released
             .lock()
@@ -89,12 +96,19 @@ impl Control {
             .cloned()
     }
 
-    /// Take the released arm for its one invocation; false if already taken.
-    fn consume_released(&self, arm_id: &str) -> bool {
+    /// Take exactly `holder`'s release for its one invocation. False when it
+    /// was taken, expired or replaced by a later release of the same arm id;
+    /// that later release stays kept for its own invocation.
+    pub(super) fn consume_released(&self, holder: &Released) -> bool {
+        let now = Instant::now();
         let mut released = self.released.lock().expect(LOCK);
-        let before = released.len();
-        released.retain(|kept| kept.arm_id != arm_id);
-        released.len() < before
+        let Some(index) = released.iter().position(|kept| {
+            kept.arm_id == holder.arm_id && kept.seq == holder.seq && kept.expires_at > now
+        }) else {
+            return false;
+        };
+        released.remove(index);
+        true
     }
 
     pub(super) async fn record_reconcile_stale(&self, arm_id: &str) -> Value {
@@ -134,8 +148,11 @@ impl Control {
             Ok(None) => return refusal("the stored target is absent"),
             Err(error) => return refusal(&format!("the stored target read failed: {error}")),
         };
-        if !self.consume_released(arm_id) {
-            return refusal("the released arm was already invoked");
+        if !self.consume_released(&released) {
+            return refusal(
+                "the released holder was already invoked, expired or replaced by a later \
+                 release; nothing was recorded",
+            );
         }
         let recorded = stale
             .store

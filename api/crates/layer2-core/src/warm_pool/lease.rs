@@ -168,3 +168,31 @@ impl PoolClaimLease {
         Ok(())
     }
 }
+
+/// One admitted provider reconcile of a pool operation, recorded on its
+/// target before the first provider mutation. While a target records a
+/// permit it does not begin removal; the permit is cleared only once the
+/// reconcile can no longer change provider state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoolMutationPermit {
+    /// Unique to one reconcile attempt.
+    pub permit_id: String,
+    pub op_id: String,
+    pub op_fence: u64,
+    pub owner_member: String,
+    pub admitted_at_ms: i64,
+    /// The replica target the admitted reconcile requests.
+    pub target_replicas: u32,
+}
+
+/// A target's answer to a request to admit a provider reconcile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PermitAdmission {
+    /// The permit is recorded; the reconcile may reach the provider.
+    Admitted,
+    /// Another reconcile's permit is still recorded.
+    Pending(PoolMutationPermit),
+    /// The target no longer admits this lease: removal began, a greater fence
+    /// is recorded, or the lease is no longer held with time to spare.
+    Refused,
+}

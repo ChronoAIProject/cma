@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use layer2_core::warm_pool::{
-    LaneCandidateRelease, LaneRelease, PoolOpKind, PoolOpLease, WarmPoolLane, WarmPoolMode,
-    WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
+    LaneCandidateRelease, LaneRelease, PermitAdmission, PoolMutationPermit, PoolOpKind,
+    PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
 };
 use layer3_adapter::agent_sandbox::{
     NativePoolBinding, NativePoolConfiguration, NativePoolSpec, PoolReconcileTrace,
@@ -76,6 +76,17 @@ pub(crate) struct ColdTargetRequest<'a> {
     pub(crate) isolation_profile_sha256: &'a str,
     pub(crate) idle_ttl_ms: i64,
     pub(crate) owner_member: &'a str,
+    pub(crate) now_ms: i64,
+}
+
+/// A request to admit one provider reconcile of `lease` on `pool_id`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MutationRequest<'a> {
+    pub(crate) pool_id: &'a str,
+    pub(crate) lease: &'a PoolOpLease,
+    pub(crate) permit: &'a PoolMutationPermit,
+    /// How long the lease must still run at `now_ms`.
+    pub(crate) margin_ms: i64,
     pub(crate) now_ms: i64,
 }
 
@@ -185,6 +196,26 @@ pub(crate) trait PoolStore: Send + Sync {
         now_ms: i64,
     ) -> Result<Option<PoolTargetRecord>, WarmPoolV2Error>;
     async fn transition_pool(&self, edge: &PoolTransition<'_>) -> Result<bool, WarmPoolV2Error>;
+    /// Record the request's permit on its target, in one write ordered with
+    /// the target's status edges: only while the target is Preparing, Active
+    /// or Draining, names exactly the request's lease with its margin left,
+    /// carries no greater fence and records no other permit. Neither the
+    /// Removing nor the Retired edge commits while a permit is recorded.
+    async fn admit_mutation(
+        &self,
+        request: &MutationRequest<'_>,
+    ) -> Result<PermitAdmission, WarmPoolV2Error>;
+    /// Clear exactly `permit_id`; `false` when the target records another or none.
+    async fn settle_mutation(
+        &self,
+        pool_id: &str,
+        permit_id: &str,
+    ) -> Result<bool, WarmPoolV2Error>;
+    /// The permit the target records, if any.
+    async fn mutation_permit(
+        &self,
+        pool_id: &str,
+    ) -> Result<Option<PoolMutationPermit>, WarmPoolV2Error>;
     /// Record a reconcile under `lease`. Without `failure` the operation settles:
     /// its lease clears and any admitted operator write with `lease.op_id` settles.
     /// `false` means a newer lease holds the pool and nothing was written.

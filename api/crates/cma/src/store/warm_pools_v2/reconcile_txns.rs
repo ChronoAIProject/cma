@@ -15,6 +15,7 @@ use super::{
     admin_ledger::settle_admin_idempotency_in_session,
     documents::{decode_target, encode_serde, encode_target, signed_u64, AdminSettledOutcome},
     lease_ops::{install_monotonic_pool_lease, renew_pool_lease_in_place},
+    mutation_permits::PERMIT_FIELD,
     EnsureColdTargetInput, MongoWarmPoolV2Store, OpLeaseTakeoverOutcome, PoolStatusTransitionInput,
     ReconcileObservation, WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
@@ -119,11 +120,15 @@ impl MongoWarmPoolV2Store {
                 }
                 validate_status_transition(input.from, input.to, current.target.active_claims)?;
 
-                let predicate = if input.to.requires_zero_active_claims() {
+                let mut predicate = if input.to.requires_zero_active_claims() {
                     doc! { "active_claims": 0_i64 }
                 } else {
                     Document::new()
                 };
+                // Removal waits until no admitted provider reconcile is recorded.
+                if matches!(input.to, WarmPoolStatus::Removing | WarmPoolStatus::Retired) {
+                    predicate.insert(PERMIT_FIELD, doc! { "$exists": false });
+                }
                 let mut set_doc = doc! {
                     "status": input.to.as_str(),
                     "updated_at_ms": input.now_ms,

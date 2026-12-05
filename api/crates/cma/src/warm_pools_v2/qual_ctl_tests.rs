@@ -360,3 +360,49 @@ async fn a_release_counts_only_if_issued_before_the_deadline_however_late_it_is_
         }
     }
 }
+
+fn released_holder(hold_id: u64) -> WarmPoolArrival {
+    WarmPoolArrival {
+        point: WarmPoolPoint::ReconcileBeforeProviderWrite,
+        hold_id,
+        op_id: Some(format!("op-{hold_id}")),
+        op_fence: Some(hold_id),
+        claim_name: None,
+        claim_uid: None,
+        sandbox_id: None,
+        pool_id: Some("pool-5".into()),
+        selectors: vec!["pool-5".into()],
+        hold_ms: 5_000,
+        reached_at_ms: 0,
+        reached_mono_ms: 0,
+        release_at_ms: 5_000,
+    }
+}
+
+/// verdict.md:15 — `record-reconcile-stale` consumes exactly the release it
+/// read, and only while it is unexpired: a probe that read a release later
+/// replaced, or one that expired, never takes a successor kept under the
+/// same arm id, which stays available for its own one invocation.
+#[tokio::test(start_paused = true)]
+async fn a_superseded_or_expired_release_never_consumes_its_successor() {
+    let control = Control::new(leaked(), "am-0".into(), Some(POD_UID.into()), incarnation());
+
+    control.keep_released("fp5", "pool-5", &released_holder(1));
+    let superseded = control.released_arm("fp5").unwrap();
+    control.keep_released("fp5", "pool-5", &released_holder(2));
+    let successor = control.released_arm("fp5").unwrap();
+    assert!(!control.consume_released(&superseded));
+    assert!(control.consume_released(&successor));
+    assert!(!control.consume_released(&successor));
+    assert!(control.released_arm("fp5").is_none());
+
+    control.keep_released("fp5", "pool-5", &released_holder(3));
+    let expired = control.released_arm("fp5").unwrap();
+    tokio::time::advance(Duration::from_secs(601)).await;
+    assert!(control.released_arm("fp5").is_none());
+    assert!(!control.consume_released(&expired));
+    control.keep_released("fp5", "pool-5", &released_holder(4));
+    let successor = control.released_arm("fp5").unwrap();
+    assert!(!control.consume_released(&expired));
+    assert!(control.consume_released(&successor));
+}

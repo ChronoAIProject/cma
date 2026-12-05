@@ -324,16 +324,18 @@ pub(crate) struct LeasedAttempt<'a> {
 }
 
 impl LeasedAttempt<'_> {
-    /// The attempt's authority, provider and durable outcomes. Authority
-    /// fields are the durable target as the pre-write read found it. Provider
-    /// fields are the values the adapter read when it decided; a value it did
-    /// not read is absent.
+    /// The attempt's authority, permit, provider and durable outcomes.
+    /// Authority fields are the durable target as the named read found it;
+    /// `permit` is what became of the attempt's provider mutation permit.
+    /// Provider fields are the values the adapter read when it decided; a
+    /// value it did not read is absent.
     pub(crate) fn completed(
         &self,
         provider: ProviderAttempt,
         trace: &PoolReconcileTrace,
         record: RecordAttempt,
         authority: &Authority,
+        permit: &'static str,
     ) {
         let at = Stamp::now();
         let identity = process();
@@ -349,7 +351,7 @@ impl LeasedAttempt<'_> {
             op_id = %self.op_id,
             op_fence = self.op_fence,
             hold_id = self.hold_id,
-            authority_source = Authority::SOURCE,
+            authority_source = authority.source,
             authority = authority.verdict(),
             authority_status = durable.map(|record| record.target.status.as_str()),
             authority_revision = durable.map(|record| record.revision),
@@ -360,6 +362,7 @@ impl LeasedAttempt<'_> {
             authority_remaining_ms = authority.remaining_ms,
             authority_error = authority.error.as_ref().map(ToString::to_string),
             authority_read_mono_ns = authority.read_at.mono_ns,
+            permit,
             provider_disposition = %provider.disposition(trace),
             pool_write_decision = decision.map(PoolWriteDecision::as_str),
             provider_pool_uid = decision.and_then(PoolWriteDecision::pool_uid),

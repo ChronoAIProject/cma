@@ -163,12 +163,15 @@ pub(super) fn attach(
     #[cfg(feature = "qualification-hooks")]
     let target_bytes: Arc<dyn crate::warm_pools_v2::qual_ctl::stale::TargetBytes> =
         mongo_v2.clone();
+    let permits: Arc<dyn crate::store::warm_pools_v2::mutation_permits::MutationPermitStore> =
+        mongo_v2.clone();
     let v2_store: Arc<dyn WarmPoolV2Store> = mongo_v2;
     let l3_control: Arc<dyn NativePoolControlV2> = pools.clone();
     let planner: Arc<dyn PoolPlanner> = pools;
     let wp2_adapter = Layer3WarmPoolBridge::new(l3_control.clone()).into_port();
     let pool_store: Arc<dyn PoolStore> = Arc::new(WarmPoolV2StoreBridge::new(
         v2_store.clone(),
+        permits,
         planner.clone(),
         home_policy.clone(),
         config.agent_manager_sandbox_capacity,
