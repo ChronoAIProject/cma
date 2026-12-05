@@ -24,11 +24,6 @@ use layer2_core::AgentId;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
-use crate::store::sandbox_mongo::{
-    commit_transaction, is_transient, start_transaction, CommitOutcome,
-};
-use crate::store::transaction_terminal::GuardedTerminal as _;
-
 impl MongoSandboxStore {
     pub(super) async fn claim_startup_in(
         &self,
@@ -49,48 +44,16 @@ impl MongoSandboxStore {
             return Ok(None);
         }
         let now = layer2_core::rfc3339_at(now);
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            crate::store::contention::backoff(attempt).await;
-            let mut session = self.client.start_session().await.map_err(guard_error)?;
-            start_transaction(&mut session).await.map_err(guard_error)?;
-            match self
-                .try_claim_startup(scope, candidate, &now, retry_revision, &mut session)
-                .await
-            {
-                Ok(Some(claim)) => match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => {
-                        tracing::debug!(agent_id = %claim.agent.id, sandbox_id = %claim.sandbox.id,
-                            fence = claim.lease.op_fence, placement_revision = scope.placement_revision,
-                            "Claimed Agent startup");
-                        return Ok(Some(claim));
-                    }
-                    CommitOutcome::Retry(_) => continue,
-                    CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
-                        return Err(guard_error(error));
-                    }
-                },
-                result => {
-                    if let Err(error) = session.abort_guarded().await {
-                        return Err(guard_error(error));
-                    }
-                    match result {
-                        Ok(None) => return Ok(None),
-                        Err(GuardedWriteError::Mongo(error)) if is_transient(&error) => continue,
-                        Err(error) => return Err(guard_error(error)),
-                        Ok(Some(_)) => unreachable!("a claimed operation enters commit"),
-                    }
-                }
-            }
-        }
-        Err(SandboxStoreError::Conflict.into())
+        super::startup_claim_transaction::claim(self, scope, candidate, &now, retry_revision).await
     }
 
-    async fn try_claim_startup(
+    pub(super) async fn try_claim_startup(
         &self,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<AgentId>,
         now: &str,
         retry_revision: Option<u64>,
+        observed: &std::sync::OnceLock<ActiveOpLease>,
         session: &mut ClientSession,
     ) -> Result<Option<AgentStartupClaim>, GuardedWriteError> {
         use futures_util::TryStreamExt as _;
@@ -142,6 +105,13 @@ impl MongoSandboxStore {
             || original.lease_until_ms > now_ms
         {
             return Ok(None);
+        }
+        if let Some(first) = observed.get() {
+            if first != &original || now_ms >= first.deadline_at_ms {
+                return Ok(None);
+            }
+        } else {
+            observed.get_or_init(|| original.clone());
         }
         let Some(hierarchy) =
             agent_worker_transaction::startup_hierarchy(self, &agent, session).await?
@@ -332,7 +302,7 @@ fn assign_startup_member(
     Ok(admitted)
 }
 
-fn guard_error(error: impl std::fmt::Display) -> AgentWorkClaimError {
+pub(super) fn guard_error(error: impl std::fmt::Display) -> AgentWorkClaimError {
     AgentWorkClaimError::with_detail(
         SandboxStoreError::Unavailable(error.to_string()),
         ClaimDetail::Read,
