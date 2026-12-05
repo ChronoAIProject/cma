@@ -233,6 +233,20 @@ async fn reconcile_v2_rejects_stale_aba_fence_with_zero_patches_and_handles_412_
 
 #[tokio::test]
 async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently() {
+    check_claim_and_adopt_once(false, false).await;
+}
+
+#[tokio::test]
+async fn claim_and_adopt_once_revalidates_and_retries_status_conflicts() {
+    check_claim_and_adopt_once(true, false).await;
+}
+
+#[tokio::test]
+async fn claim_and_adopt_once_replays_either_partial_home_annotation() {
+    check_claim_and_adopt_once(false, true).await;
+}
+
+async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation: bool) {
     let fixture = Fixture::new().await;
     let s = v2_spec();
     let pod_policy = NativePoolPodPolicy::from(&fixture.client.config);
@@ -365,6 +379,21 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
             ClaimRecorder,
         ));
     }
+    if conflicting_status {
+        let mut state = fixture.state.lock().unwrap();
+        state
+            .conflict
+            .extend([format!("PATCH {claim_path}"), format!("PATCH {MEMBER}")]);
+        state.concurrent_patch_status.insert(
+            claim_path.clone(),
+            json!({"sandbox": {"name": "warm-member"}, "phase": "Bound"}),
+        );
+        state.concurrent_patch_status.insert(
+            MEMBER.into(),
+            json!({"conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}],
+                   "replicas": 1}),
+        );
+    }
     let authority = fixture.client.claim_and_adopt_once(&req).await.unwrap();
     // FP2 observed the verified Claim before adoption, with its fence, and
     // named the same Claim UID the adoption then returned.
@@ -393,7 +422,39 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
 
     // Assert strict single-pass HTTP budget: <= 6 HTTP calls, 0 LISTs, 0 Template/Pool GETs!
     let calls = fixture.state.lock().unwrap().calls.clone();
-    assert!(calls.len() <= 6, "expected <= 6 calls, got {calls:?}");
+    if conflicting_status {
+        for path in [claim_path.as_str(), MEMBER] {
+            let method = format!("PATCH {path}");
+            let patches: Vec<_> = calls.iter().filter(|(call, _)| call == &method).collect();
+            assert_eq!(patches.len(), 2, "{calls:?}");
+            assert_eq!(
+                patches[0].1["metadata"]["uid"],
+                patches[1].1["metadata"]["uid"]
+            );
+            assert_ne!(
+                patches[0].1["metadata"]["resourceVersion"],
+                patches[1].1["metadata"]["resourceVersion"]
+            );
+            let read = format!("GET {path}");
+            let effects: Vec<_> = calls
+                .iter()
+                .map(|(call, _)| call)
+                .filter(|call| *call == &method || *call == &read)
+                .collect();
+            assert_eq!(effects[effects.len() - 3..], [&method, &read, &method]);
+        }
+        assert_eq!(
+            fixture.state.lock().unwrap().rows[&claim_path]["status"]["phase"],
+            "Bound"
+        );
+        assert_eq!(
+            fixture.state.lock().unwrap().rows[MEMBER]["status"]["replicas"],
+            1
+        );
+        assert!(calls.len() <= 10, "expected <= 10 calls, got {calls:?}");
+    } else {
+        assert!(calls.len() <= 6, "expected <= 6 calls, got {calls:?}");
+    }
     assert!(!calls
         .iter()
         .any(|(c, _)| c.contains("sandboxtemplates") || c.contains("sandboxwarmpools")));
@@ -412,6 +473,74 @@ async fn claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_id
         .calls
         .iter()
         .any(|(c, _)| c.starts_with("PATCH ")));
+
+    if partial_annotation {
+        use super::NATIVE_HOME_ANNOTATION;
+
+        // Recreate both partial states with the original durable annotation
+        // on the other object and a newer Claim status resourceVersion.
+        let claim_path = claim_path.as_str();
+        let original = serde_json::to_string(&authority.origin).unwrap();
+        for missing in [claim_path, MEMBER] {
+            {
+                let mut state = fixture.state.lock().unwrap();
+                state.calls.clear();
+                state.rows.get_mut(missing).unwrap()["metadata"]["annotations"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(NATIVE_HOME_ANNOTATION)
+                    .unwrap();
+                let claim = state.rows.get_mut(claim_path).unwrap();
+                claim["metadata"]["resourceVersion"] = json!("902");
+                claim["status"]["phase"] = json!("Bound");
+            }
+
+            let recovered = fixture.client.claim_and_adopt_once(&req).await.unwrap();
+            assert_eq!(recovered.origin, authority.origin);
+            assert_eq!(recovered.attachment, authority.attachment);
+            let state = fixture.state.lock().unwrap();
+            for path in [claim_path, MEMBER] {
+                assert_eq!(
+                    state.rows[path]["metadata"]["annotations"][NATIVE_HOME_ANNOTATION],
+                    original
+                );
+                assert!(state
+                    .calls
+                    .iter()
+                    .any(|(call, _)| call == &format!("GET {path}")));
+            }
+            let patches: Vec<_> = state
+                .calls
+                .iter()
+                .map(|(call, _)| call.as_str())
+                .filter(|call| call.starts_with("PATCH "))
+                .collect();
+            assert_eq!(patches, [format!("PATCH {missing}")]);
+        }
+
+        // A different UID in the surviving annotation is an ownership refusal.
+        {
+            let mut state = fixture.state.lock().unwrap();
+            state.calls.clear();
+            let mut foreign = authority.origin.clone();
+            foreign.sandbox_uid = "another-sandbox-uid".into();
+            state.rows.get_mut(MEMBER).unwrap()["metadata"]["annotations"]
+                [NATIVE_HOME_ANNOTATION] = json!(serde_json::to_string(&foreign).unwrap());
+        }
+        assert!(matches!(
+            fixture.client.claim_and_adopt_once(&req).await,
+            Err(AdapterError::OperationIdentityConflict(_))
+        ));
+        {
+            let mut state = fixture.state.lock().unwrap();
+            assert!(!state
+                .calls
+                .iter()
+                .any(|(call, _)| call.starts_with("PATCH ")));
+            state.rows.get_mut(MEMBER).unwrap()["metadata"]["annotations"]
+                [NATIVE_HOME_ANNOTATION] = json!(original);
+        }
+    }
 
     // Foreign claim_key MUST be refused on replay and on aborted cleanup!
     let wrong_key = "c".repeat(64);

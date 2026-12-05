@@ -27,6 +27,9 @@ use crate::{
     warm_pools_v2::{cold::ColdPools, commit_events, failpoints, metrics::timed_txn},
 };
 
+mod cleanup;
+use cleanup::activate_abort_cleanup;
+
 const DEFAULT_COLD_WAIT_BUDGET: Duration = Duration::from_secs(15);
 const DEFAULT_MAX_REROUTE_ATTEMPTS: usize = 3;
 const MAX_COLD_GENERATION_ATTEMPTS: u32 = 4;
@@ -232,12 +235,23 @@ pub(crate) async fn select_and_adopt_v2(
                     %error,
                     "warm pool claim and adoption failed"
                 );
-                activate_abort_cleanup(deps, &receipt.debt_key, req.ctx.sandbox_id.as_str(), None)
-                    .await;
-                record_select_outcome("adopt_aborted");
                 return Err(match error {
-                    AdapterError::Rejected(detail) => ProvisionPoolV2Error::Fatal(detail),
-                    other => ProvisionPoolV2Error::Retryable(other.to_string()),
+                    AdapterError::OperationIdentityConflict(detail) => {
+                        activate_abort_cleanup(
+                            deps,
+                            &receipt.debt_key,
+                            req.ctx.sandbox_id.as_str(),
+                            None,
+                        )
+                        .await;
+                        record_select_outcome("adopt_aborted");
+                        ProvisionPoolV2Error::Fatal(detail)
+                    }
+                    other => {
+                        // Retry with the admitted Claim and its existing cleanup guard.
+                        record_select_outcome("adopt_retry");
+                        ProvisionPoolV2Error::Retryable(other.to_string())
+                    }
                 });
             }
         };
@@ -297,13 +311,7 @@ pub(crate) async fn select_and_adopt_v2(
                 return Err(ProvisionPoolV2Error::CustodyLost);
             }
             Err(error) => {
-                activate_abort_cleanup(
-                    deps,
-                    &receipt.debt_key,
-                    req.ctx.sandbox_id.as_str(),
-                    Some(authority.sandbox_name.as_str()),
-                )
-                .await;
+                // Replay can recover an uncertain commit or finish the guarded adoption.
                 return Err(ProvisionPoolV2Error::Retryable(error.to_string()));
             }
         }
@@ -444,28 +452,6 @@ async fn wait_for_cached_pool(
                 )));
             }
         }
-    }
-}
-
-async fn activate_abort_cleanup(
-    deps: &ProvisionPoolV2Deps,
-    debt_key: &str,
-    sandbox_id: &str,
-    last_known_sandbox_name: Option<&str>,
-) {
-    let activate = deps.store.tx_activate_pool_claim_cleanup_on_abort(
-        debt_key,
-        last_known_sandbox_name,
-        now_ms(),
-    );
-    match timed_txn("activate_cleanup", activate).await {
-        Ok(_) => deps.wake.outbox_committed(sandbox_id),
-        Err(error) => tracing::warn!(
-            debt_key,
-            sandbox_id,
-            %error,
-            "failed to activate PoolClaimCleanup on abort; recovery sweep will reconcile"
-        ),
     }
 }
 

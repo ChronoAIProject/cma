@@ -22,6 +22,7 @@ pub(super) struct State {
     pub lose: Vec<String>,
     pub timeout_after_write: Vec<String>,
     pub conflict: Vec<String>,
+    pub concurrent_patch_status: BTreeMap<String, Value>,
     pub precondition_failed: Vec<String>,
     pub list_replies: VecDeque<(u16, Value)>,
     pub read_replies: VecDeque<(String, u16, Value)>,
@@ -395,8 +396,12 @@ pub(super) fn respond(
                 state.conflict.remove(index);
                 state.version = state.version.max(version) + 1;
                 let fresh_version = state.version.to_string();
-                state.rows.get_mut(path).unwrap()["metadata"]["resourceVersion"] =
-                    json!(fresh_version);
+                let status = state.concurrent_patch_status.remove(path);
+                let row = state.rows.get_mut(path).unwrap();
+                row["metadata"]["resourceVersion"] = json!(fresh_version);
+                if let Some(status) = status {
+                    row["status"] = status;
+                }
                 return (409, conflict, false);
             }
             let mut next = current.clone();

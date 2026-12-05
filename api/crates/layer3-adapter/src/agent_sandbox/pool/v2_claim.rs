@@ -5,22 +5,26 @@
 //!   cache), creates/reuses deterministic `cma-claim-<48-hex>` with `cma/op-id`, `cma/op-fence`
 //!   and `cma/pool-claim-key`, waits on a single-object field-selector Watch for
 //!   `status.sandbox.name`, fetches Sandbox + PVC concurrently, and publishes
-//!   `NATIVE_HOME_ANNOTATION` on Claim + Sandbox concurrently with UID+RV preconditions.
+//!   `NATIVE_HOME_ANNOTATION` on Claim + Sandbox with UID+RV preconditions.
 //! - `delete_aborted_claim_and_confirm_absent`: issues `Foreground` DELETE with UID+RV
 //!   preconditions and returns `ConfirmedAbsent` ONLY once Claim (and optional assigned
 //!   Sandbox/PVC) are confirmed absent by 404 responses, without any LIST calls.
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use kube::api::{DynamicObject, Patch, PatchParams, PostParams, WatchEvent, WatchParams};
+use kube::api::{DynamicObject, PostParams, WatchEvent, WatchParams};
 use kube::ResourceExt;
-use serde_json::json;
 
 use super::{
     api_error, claims, home_origin, model, rejected, static_netpol, unavailable, AgentSandboxPools,
     NativePoolClaim, NativePoolClaimRequest, NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION,
 };
 use crate::HomeVolumeAttachment;
+
+mod home_annotation;
+use home_annotation::{
+    decode_home_origin, home_authority_conflict, patch_home_origin, HomeAnnotationTarget,
+};
 
 /// Copy the durable lease fence and deterministic claim key
 /// through `tx_select_pool_and_guard_claim` into Layer 3 Kubernetes annotations.
@@ -169,98 +173,87 @@ impl AgentSandboxPools {
         self.member_owned(&member, &current)?;
         let volume = volume_res.map_err(api_error)?;
 
-        let origin = if let Some(encoded) = claim_obj.annotations().get(NATIVE_HOME_ANNOTATION) {
-            serde_json::from_str::<NativePoolHomeOrigin>(encoded)
-                .map_err(|_| rejected("invalid native v2 home origin"))?
-        } else {
-            NativePoolHomeOrigin {
-                claim: current.clone(),
-                sandbox_uid: member
-                    .uid()
-                    .ok_or_else(|| rejected("native Sandbox UID missing"))?,
-                pvc_uid: volume
-                    .uid()
-                    .ok_or_else(|| rejected("native PVC UID missing"))?,
+        let observed_origin = NativePoolHomeOrigin::new(
+            current.clone(),
+            member
+                .uid()
+                .ok_or_else(|| rejected("native Sandbox UID missing"))?,
+            volume
+                .uid()
+                .ok_or_else(|| rejected("native PVC UID missing"))?,
+        );
+        let mut recorded = None;
+        for object in [&claim_obj, &member] {
+            if let Some(encoded) = object.annotations().get(NATIVE_HOME_ANNOTATION) {
+                let origin = decode_home_origin(encoded, &observed_origin)?;
+                recorded.get_or_insert((encoded.clone(), origin));
             }
+        }
+        let (encoded, origin) = match recorded {
+            Some(recorded) => recorded,
+            None => (
+                serde_json::to_string(&observed_origin)
+                    .map_err(|_| rejected("invalid native v2 origin"))?,
+                observed_origin,
+            ),
         };
         origin.validate_for(
             &self.config.namespace,
             &self.config.deployment,
             &req.claim.home,
         )?;
-        if origin.claim.uid != current.uid
-            || origin.claim.name != current.name
-            || origin.claim.sandbox_name != current.sandbox_name
-        {
-            return Err(rejected("native v2 claim authority changed"));
-        }
 
         let static_view = self.clone().with_static_network_policy_mode(true);
         static_view.member_spec(&member, &origin, false)?;
         self.validate_native_volume(&volume, &origin)?;
 
-        let encoded =
-            serde_json::to_string(&origin).map_err(|_| rejected("invalid native v2 origin"))?;
-        let claim_needs_patch =
-            claim_obj.annotations().get(NATIVE_HOME_ANNOTATION) != Some(&encoded);
-        let member_needs_patch = member.annotations().get(NATIVE_HOME_ANNOTATION) != Some(&encoded);
-
-        let claim_fut = async {
-            if !claim_needs_patch {
-                return Ok::<DynamicObject, crate::AdapterError>(claim_obj.clone());
-            }
-            let updated = self
-                .claims
-                .patch(
-                    &current.name,
-                    &PatchParams::default(),
-                    &Patch::Merge(json!({
-                        "metadata": {
-                            "uid": claim_obj.uid(),
-                            "resourceVersion": claim_obj.resource_version(),
-                            "annotations": { NATIVE_HOME_ANNOTATION: &encoded }
-                        }
-                    })),
-                )
-                .await
-                .map_err(api_error)?;
-            if updated.uid() != claim_obj.uid()
-                || updated.annotations().get(NATIVE_HOME_ANNOTATION) != Some(&encoded)
-            {
-                return Err(rejected("native v2 claim did not retain home authority"));
-            }
-            Ok(updated)
-        };
-        let member_fut = async {
-            if !member_needs_patch {
-                return Ok::<DynamicObject, crate::AdapterError>(member.clone());
-            }
-            let updated = self
-                .members
-                .patch(
-                    sandbox_name,
-                    &PatchParams::default(),
-                    &Patch::Merge(json!({
-                        "metadata": {
-                            "uid": member.uid(),
-                            "resourceVersion": member.resource_version(),
-                            "annotations": { NATIVE_HOME_ANNOTATION: &encoded }
-                        }
-                    })),
-                )
-                .await
-                .map_err(api_error)?;
-            self.member_owned(&updated, &current)?;
-            if updated.uid() != member.uid()
-                || !static_view.member_spec(&updated, &origin, false)?
-            {
-                return Err(rejected("native v2 Sandbox did not retain home authority"));
-            }
-            Ok(updated)
-        };
-        let (claim_patched, member_patched) = tokio::join!(claim_fut, member_fut);
-        claim_patched?;
-        let member_updated = member_patched?;
+        let admitted_fence = [
+            model::CLAIM_OP_ID_ANNOTATION,
+            model::CLAIM_OP_FENCE_ANNOTATION,
+        ]
+        .map(|key| (key, claim_obj.annotations().get(key).cloned()));
+        // The Claim is the publication point. A status race may change the
+        // snapshot version while another attempt publishes the same authority.
+        let claim_patched = patch_home_origin(
+            &self.claims,
+            claim_obj,
+            &encoded,
+            &origin,
+            HomeAnnotationTarget::Claim,
+            |claim| {
+                verify_v2_claim(claim, &desired, &req.fence.claim_key)?;
+                let observed = claims::receipt(&req.claim, claim)?;
+                if observed.sandbox_name != current.sandbox_name
+                    || admitted_fence
+                        .iter()
+                        .any(|(key, expected)| claim.annotations().get(*key) != expected.as_ref())
+                {
+                    return Err(home_authority_conflict(
+                        "native v2 claim assignment or fence changed",
+                    ));
+                }
+                Ok(())
+            },
+        )
+        .await?;
+        let encoded = claim_patched
+            .annotations()
+            .get(NATIVE_HOME_ANNOTATION)
+            .ok_or_else(|| unavailable("native v2 Claim Home annotation is not visible"))?;
+        let origin = decode_home_origin(encoded, &origin)?;
+        let member_updated = patch_home_origin(
+            &self.members,
+            member,
+            encoded,
+            &origin,
+            HomeAnnotationTarget::Sandbox,
+            |member| {
+                self.member_owned(member, &current)?;
+                static_view.member_spec(member, &origin, false)?;
+                Ok(())
+            },
+        )
+        .await?;
 
         let attachment = self.native_attachment(&origin, &volume)?;
         let isolation_profile_sha256 = req
@@ -391,7 +384,9 @@ fn verify_v2_claim(
         .map(String::as_str)
         != Some(expected_claim_key)
     {
-        return Err(rejected("native v2 claim key mismatch on existing claim"));
+        return Err(home_authority_conflict(
+            "native v2 claim key mismatch on existing claim",
+        ));
     }
     Ok(())
 }

@@ -85,6 +85,9 @@ impl WarmPoolV2Store for FakeStore {
         &self,
         input: &Op1BClaimGuardInput,
     ) -> Result<ClaimGuardReceipt, WarmPoolV2StoreError> {
+        if *self.abort_calls.lock().unwrap() != 0 {
+            return Err(WarmPoolV2StoreError::Conflict("pool_claim_custody_closed"));
+        }
         let mut queue = self.guard_outcomes.lock().unwrap();
         if queue.is_empty() {
             Ok(ClaimGuardReceipt {
@@ -276,7 +279,8 @@ impl WarmPoolV2Store for FakeStore {
 
 struct FakeAdapter {
     pools: Mutex<Vec<CachedPoolView>>,
-    fail_adopt: Mutex<bool>,
+    adopt_error: Mutex<Option<AdapterError>>,
+    attempted_claims: Mutex<Vec<V2ClaimRequest>>,
     watch_tx: watch::Sender<u64>,
 }
 
@@ -285,7 +289,8 @@ impl FakeAdapter {
         let (watch_tx, _) = watch::channel(0);
         Self {
             pools: Mutex::new(pools),
-            fail_adopt: Mutex::new(false),
+            adopt_error: Mutex::new(None),
+            attempted_claims: Mutex::new(Vec::new()),
             watch_tx,
         }
     }
@@ -322,8 +327,9 @@ impl NativePoolControlV2Port for FakeAdapter {
         &self,
         req: &V2ClaimRequest,
     ) -> layer3_adapter::Result<DetachedHomeAuthority> {
-        if *self.fail_adopt.lock().unwrap() {
-            return Err(AdapterError::Unavailable("claim timeout".into()));
+        self.attempted_claims.lock().unwrap().push(req.clone());
+        if let Some(error) = self.adopt_error.lock().unwrap().take() {
+            return Err(error);
         }
         let receipt = HomeVolumeReceipt {
             native_authority: None,
@@ -610,7 +616,7 @@ async fn every_create_selecting_a_cached_cold_pool_emits_its_definition_event() 
 }
 
 #[tokio::test]
-async fn adopt_failure_activates_outbox_cleanup_and_pokes_outbox() {
+async fn claim_and_adopt_once_ownership_conflict_activates_outbox_cleanup() {
     let (_router, wake) = test_wake();
     let outbox_notify = wake.lane_notify(WorkKind::Outbox);
     let store = Arc::new(FakeStore::new(Vec::new()));
@@ -625,14 +631,65 @@ async fn adopt_failure_activates_outbox_cleanup_and_pokes_outbox() {
         op_fence: 1,
         observed_at_ms: 1_000,
     }]));
-    *adapter.fail_adopt.lock().unwrap() = true;
+    *adapter.adopt_error.lock().unwrap() = Some(AdapterError::OperationIdentityConflict(
+        "claim identity changed".into(),
+    ));
     let deps = ProvisionPoolV2Deps::new(store.clone(), adapter, wake, "member-a", "deploy-a");
 
     let err = select_and_adopt_v2(&deps, &test_request("example.invalid/agent:v1"))
         .await
         .unwrap_err();
-    assert!(matches!(err, ProvisionPoolV2Error::Retryable(_)));
+    assert!(matches!(err, ProvisionPoolV2Error::Fatal(_)));
     assert_eq!(*store.adopt_calls.lock().unwrap(), 0);
     assert_eq!(*store.abort_calls.lock().unwrap(), 1);
     assert!(outbox_notify.notified().now_or_never().is_some());
+}
+
+#[tokio::test]
+async fn claim_and_adopt_once_retry_keeps_custody_open() {
+    let (_router, wake) = test_wake();
+    let outbox_notify = wake.lane_notify(WorkKind::Outbox);
+    let store = Arc::new(FakeStore::new(Vec::new()));
+    let req = test_request("example.invalid/agent:v1");
+    let adapter = Arc::new(FakeAdapter::new(vec![CachedPoolView {
+        pool_id: "pool-warm-2".into(),
+        template_name: "tpl-warm".into(),
+        image: req.image.clone(),
+        lane: Some(req.lane),
+        mode: WarmPoolMode::LaneDefault,
+        spec_replicas: 1,
+        ready_replicas: 1,
+        op_fence: 1,
+        observed_at_ms: 1_000,
+    }]));
+    *adapter.adopt_error.lock().unwrap() =
+        Some(AdapterError::Unavailable("status update conflict".into()));
+    let deps =
+        ProvisionPoolV2Deps::new(store.clone(), adapter.clone(), wake, "member-a", "deploy-a");
+
+    assert!(matches!(
+        select_and_adopt_v2(&deps, &req).await,
+        Err(ProvisionPoolV2Error::Retryable(detail)) if detail.contains("status update conflict")
+    ));
+    assert_eq!(*store.abort_calls.lock().unwrap(), 0);
+    assert_eq!(*store.adopt_calls.lock().unwrap(), 0);
+    assert!(outbox_notify.notified().now_or_never().is_none());
+
+    *adapter.adopt_error.lock().unwrap() = Some(AdapterError::Rejected(
+        "provider did not confirm the annotation".into(),
+    ));
+    assert!(matches!(
+        select_and_adopt_v2(&deps, &req).await,
+        Err(ProvisionPoolV2Error::Retryable(detail)) if detail.contains("did not confirm")
+    ));
+    assert_eq!(*store.abort_calls.lock().unwrap(), 0);
+    assert_eq!(*store.adopt_calls.lock().unwrap(), 0);
+
+    let adopted = select_and_adopt_v2(&deps, &req).await.unwrap();
+    assert_eq!(adopted.pool_id, "pool-warm-2");
+    assert_eq!(*store.abort_calls.lock().unwrap(), 0);
+    assert_eq!(*store.adopt_calls.lock().unwrap(), 1);
+    let claims = adapter.attempted_claims.lock().unwrap();
+    assert_eq!(claims.len(), 3);
+    assert!(claims.iter().all(|claim| claim == &claims[0]));
 }
