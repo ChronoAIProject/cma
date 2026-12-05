@@ -15,8 +15,8 @@ use layer2_core::{
 };
 use layer3_adapter::{
     agent_sandbox::{
-        MockNativePoolControlV2, NativePoolConfiguration, NativePoolPodPolicy, NativePoolSpec,
-        PoolReconcileTrace,
+        MockNativePoolControlV2, NativePoolConfiguration, NativePoolControlV2, NativePoolPodPolicy,
+        NativePoolSpec, PoolReconcileTrace,
     },
     AdapterError, HomeVolumeRequest,
 };
@@ -153,6 +153,32 @@ async fn layer3_pool_control_bridge_reconciles_defends_aba_fence_and_retires_in_
         .await;
     assert_eq!(stale, Err(PoolControlError::Superseded));
 
+    // A terminating provider pool can still have replicas and live claims.
+    // Its observation must keep the zero-target resize waiting.
+    let live = mock.get_cached_pool(&pool_id).unwrap();
+    let mut deleting = live.clone();
+    deleting.deleting = true;
+    mock.seed_pool(deleting);
+    let observation = control.observe(&pool_id).unwrap();
+    assert!(observation.deleting);
+    assert!(observation.observed);
+    assert_eq!(observation.desired_replicas, 4);
+    assert_eq!(observation.ready_replicas, 4);
+    assert_eq!(observation.op_fence, Some(2));
+    let mut zero_target = store.target(&pool_id);
+    zero_target.target.target_replicas = 0;
+    zero_target.target.active_claims = 1;
+    let reconcile_calls = mock.reconcile_calls().len();
+    assert_eq!(
+        reconciler
+            .reconcile(&zero_target, &[], MEMBER, NOW + 29)
+            .await
+            .unwrap(),
+        PoolStep::WaitingForClaims
+    );
+    assert_eq!(mock.reconcile_calls().len(), reconcile_calls);
+    mock.seed_pool(live);
+
     // Drain to 0, transition to Removing, and execute 3-step O(1) retirement with 0 LISTs.
     {
         let mut guard = store.state();
@@ -286,6 +312,22 @@ async fn layer3_warm_pool_bridge_normalizes_claim_name_and_enforces_claim_key_on
     assert_eq!(replay, authority);
     assert_eq!(authority.claim_name, full_claim_name);
     assert_eq!(authority.pool_id, cfg.config_sha256);
+
+    let live = mock.get_cached_pool(&cfg.config_sha256).unwrap();
+    let mut deleting = live.clone();
+    deleting.deleting = true;
+    mock.seed_pool(deleting);
+    assert!(wp2_port
+        .select_cached(&pool_spec.image.uri, Some(WarmPoolLane::Agent))
+        .is_none());
+    assert!(wp2_port.get_cached(&cfg.config_sha256).is_none());
+    let claim_calls = mock.claim_calls().len();
+    assert!(matches!(
+        wp2_port.claim_and_adopt_once(&request).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    assert_eq!(mock.claim_calls().len(), claim_calls);
+    mock.seed_pool(live);
 
     // Aborted-claim cleanup forwards expected_claim_key and fails closed on mismatch.
     mock.set_claim_termination_polls(&full_claim_name, 1);

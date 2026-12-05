@@ -273,6 +273,8 @@ pub(super) fn build_projection(config: &AgentSandboxConfig, raw: &RawWatchState)
                 let view = CachedPoolView {
                     status,
                     deleting: pool.metadata.deletion_timestamp.is_some(),
+                    template_deleting: template
+                        .is_some_and(|template| template.metadata.deletion_timestamp.is_some()),
                     pool_resource_version: pool.resource_version().unwrap_or_default(),
                     template_resource_version: template
                         .and_then(ResourceExt::resource_version)

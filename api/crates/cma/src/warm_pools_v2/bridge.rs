@@ -41,7 +41,7 @@ impl PoolControl for Layer3PoolControlBridge {
             desired_replicas: view.status.desired_replicas,
             ready_replicas: view.status.ready_replicas,
             observed: view.status.observed,
-            deleting: view.deleting,
+            deleting: view.is_terminating(),
             op_fence: view.op_fence,
         })
     }

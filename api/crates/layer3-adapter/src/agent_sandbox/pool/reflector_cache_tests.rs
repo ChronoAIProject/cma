@@ -125,6 +125,84 @@ async fn steady_state_select_inventory_and_static_netpol_execute_zero_http_and_z
 }
 
 #[tokio::test]
+async fn only_v2_templates_supply_current_bindings_but_all_identities_stay_visible() {
+    use kube::ResourceExt;
+
+    let mut fixture = Fixture::new().await;
+    fixture.client.config.template_network_policy = Some(policy("10.254.0.0/16"));
+    let config = &fixture.client.config;
+    let mut raw = super::reflector_cache::RawWatchState::default();
+    let mut inputs = Vec::new();
+    for (tag, replicas) in [('a', 2), ('b', 2), ('c', 2), ('d', 0), ('e', 2), ('f', 2)] {
+        let spec = v2_spec(tag);
+        let mut template = if tag == 'b' {
+            model::template(config, &spec).unwrap()
+        } else {
+            model::template_v2(config, &spec).unwrap()
+        };
+        template.metadata.uid = Some(format!("template-{tag}"));
+        template.metadata.resource_version = Some("1".into());
+        let mut pool = model::pool_with_fence(config, &spec, &template, replicas, 7).unwrap();
+        pool.metadata.uid = Some(format!("pool-{tag}"));
+        pool.metadata.resource_version = Some("1".into());
+        pool.metadata.generation = Some(1);
+        pool.data["status"] = json!({"observedGeneration": 1, "readyReplicas": replicas});
+        if matches!(tag, 'c' | 'f') {
+            template.data["spec"]["podTemplate"]["spec"]["containers"][0]["image"] =
+                json!("drifted-image");
+        }
+        if matches!(tag, 'e' | 'f') {
+            template.metadata.deletion_timestamp =
+                Some(serde_json::from_value(json!("2026-12-03T00:00:01Z")).unwrap());
+        }
+        inputs.push((
+            tag,
+            model::digest(config, &spec).unwrap(),
+            pool.name_any(),
+            template.name_any(),
+        ));
+        raw.pools.insert(pool.name_any(), pool);
+        raw.templates.insert(template.name_any(), template);
+    }
+
+    let projection = super::reflector_watch::build_projection(config, &raw);
+    let cache = PoolReflectorCache::from_projection(projection);
+    let projection = cache.snapshot();
+    assert_eq!(projection.pools.len(), 3);
+    for (tag, digest, pool, template) in inputs {
+        assert!(projection.pool_names.contains(&pool));
+        assert!(projection.template_names.contains(&template));
+        match tag {
+            'a' => assert!(projection.pools[&digest].status.has_ready_spare()),
+            'd' => {
+                assert_eq!(projection.pools[&digest].status.desired_replicas, 0);
+                assert!(cache.select_cached_any(&digest).is_some());
+            }
+            'e' => {
+                let view = cache.get_pool(&digest).unwrap();
+                assert!(!view.deleting);
+                assert!(view.template_deleting && view.status.observed);
+                assert_eq!(
+                    (view.status.desired_replicas, view.status.ready_replicas),
+                    (2, 2)
+                );
+                assert_eq!(view.op_fence, Some(7));
+                assert!(cache.select_cached(&digest).is_none());
+                assert!(cache.select_cached_any(&digest).is_none());
+                assert!(cache
+                    .inventory_cached()
+                    .iter()
+                    .all(|row| row.binding.config_sha256 != digest));
+            }
+            _ => assert!(!projection.pools.contains_key(&digest), "{tag}"),
+        }
+    }
+    let state = fixture.state.lock().unwrap();
+    assert!(state.calls.is_empty());
+    assert!(state.list_queries.is_empty());
+}
+
+#[tokio::test]
 async fn reflector_handles_bookmark_410_gone_and_live_delta_events_without_dropping_snapshot() {
     let fixture = Fixture::new().await;
     let s = v2_spec('b');
@@ -367,6 +445,7 @@ async fn v2_retirement_uses_the_watch_cache_and_issues_two_gets() {
     // Foreground deletion keeps the pool, marked deleting, until its members are gone.
     let mut deleting_pool = pool_row;
     deleting_pool["metadata"]["deletionTimestamp"] = json!("2026-12-03T00:00:00Z");
+    deleting_pool["status"] = json!({"observedGeneration": 1, "readyReplicas": 1});
     fixture
         .state
         .lock()
@@ -380,6 +459,16 @@ async fn v2_retirement_uses_the_watch_cache_and_issues_two_gets() {
             .is_some_and(|view| view.deleting)
     })
     .await;
+    let observation = pools.get_cached_pool(&config_sha256).unwrap();
+    assert!(observation.deleting);
+    assert!(observation.status.observed);
+    assert_eq!(observation.status.desired_replicas, 1);
+    assert_eq!(observation.status.ready_replicas, 1);
+    assert_eq!(observation.op_fence, Some(1));
+    assert!(pools.select_cached(&config_sha256).is_none());
+    assert!(cache.select_cached_any(&config_sha256).is_none());
+    assert!(pools.inventory_cached().unwrap().is_empty());
+
     // Pass 2: the cache already shows the deletion.
     assert_eq!(
         retire(&pools, &config_sha256, &binding).await,

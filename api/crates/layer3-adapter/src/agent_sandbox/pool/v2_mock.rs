@@ -18,6 +18,8 @@ use super::{
 };
 use crate::{AdapterError, HomeVolumeAttachment, HomeVolumeReceipt};
 
+mod watch_fixture;
+
 /// Provider faults that the in-memory pool adapter can simulate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MockWarmPoolFault {
@@ -191,7 +193,7 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
             .unwrap()
             .pools
             .get(config_sha256)
-            .filter(|e| !e.view.deleting && e.view.status.has_ready_spare())
+            .filter(|e| !e.view.is_terminating() && e.view.status.has_ready_spare())
             .map(|e| e.view.status.binding.clone())
     }
 
@@ -209,7 +211,7 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
         let mut items: Vec<_> = state
             .pools
             .values()
-            .filter(|e| !e.view.deleting)
+            .filter(|e| !e.view.is_terminating())
             .map(|e| e.view.status.clone())
             .collect();
         items.sort_by(|a, b| a.binding.name.cmp(&b.binding.name));
@@ -298,6 +300,7 @@ impl NativePoolControlV2 for MockNativePoolControlV2 {
                     view: CachedPoolView {
                         status: status.clone(),
                         deleting: false,
+                        template_deleting: false,
                         pool_resource_version: rv,
                         template_resource_version: template_rv,
                         op_fence: Some(req.fence.op_fence),

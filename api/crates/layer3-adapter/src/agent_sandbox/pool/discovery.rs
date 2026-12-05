@@ -96,7 +96,7 @@ pub(super) fn decode_pool_definition(
 }
 
 /// Pure in-memory pool/template verification used by `PoolReflectorCache` (0 HTTP calls).
-/// Accepts Warm Pool v2 static-NetPol templates as well as historical templates during rollout.
+/// Only verified v2 templates can supply a current binding.
 pub(super) fn verify_cached_pool(
     base: &AgentSandboxConfig,
     pool: &DynamicObject,
@@ -112,24 +112,19 @@ pub(super) fn verify_cached_pool(
     };
     let mut normalized_pool = pool.clone();
     normalized_pool.metadata.deletion_timestamp = None;
+    // Termination affects admission, while the verified definition still supplies replica observations.
     let mut normalized_template = template.clone();
     normalized_template.metadata.deletion_timestamp = None;
-    let desired_template = if model::verify(&normalized_template, &desired_v2).is_ok() {
-        desired_v2
-    } else {
-        let legacy = model::template(&config, &spec)?;
-        model::verify(&normalized_template, &legacy)?;
-        legacy
-    };
+    model::verify_identity(&normalized_template, &desired_v2)?;
     let desired_pool = model::pool(&config, &spec, &normalized_template, target(pool)?)?;
     model::verify_identity(&normalized_pool, &desired_pool)?;
     AgentSandboxPools::verify_pool_specs(
         &normalized_template,
-        &desired_template,
+        &desired_v2,
         &normalized_pool,
         &desired_pool,
     )?;
-    status(binding(&config, &spec, &normalized_template, pool)?, pool)
+    status(binding(&config, &spec, template, pool)?, pool)
 }
 
 fn verify_discovered(

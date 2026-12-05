@@ -28,13 +28,22 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CachedPoolView {
     pub status: NativePoolStatus,
+    /// The pool itself carries a deletion timestamp.
     pub deleting: bool,
+    /// The verified template carries a deletion timestamp.
+    pub template_deleting: bool,
     pub pool_resource_version: String,
     pub template_resource_version: String,
     /// Monotonic control-plane fence watermark (`cma/pool-op-fence`) if present.
     pub op_fence: Option<u64>,
     /// Static network isolation profile digest (`cma/isolation-profile-sha256`) if configured.
     pub isolation_profile_sha256: Option<String>,
+}
+
+impl CachedPoolView {
+    pub fn is_terminating(&self) -> bool {
+        self.deleting || self.template_deleting
+    }
 }
 
 /// Pre-validated deployment-scoped static `NetworkPolicy` cached for 0-HTTP admission
@@ -341,21 +350,21 @@ impl PoolReflectorCache {
         self.projection.borrow().clone()
     }
 
-    /// O(1) 0-HTTP warm selection by exact `config_sha256` (observed, ready, non-deleting).
+    /// O(1) 0-HTTP warm selection by exact `config_sha256` (observed, ready, with a live pool and template).
     pub fn select_cached(&self, config_sha256: &str) -> Option<NativePoolBinding> {
         let snap = self.snapshot();
         snap.pools
             .get(config_sha256)
-            .filter(|view| !view.deleting && view.status.has_ready_spare())
+            .filter(|view| !view.is_terminating() && view.status.has_ready_spare())
             .map(|view| view.status.binding.clone())
     }
 
-    /// O(1) 0-HTTP binding lookup including zero-replica on-demand cold pools (non-deleting).
+    /// O(1) 0-HTTP binding lookup including zero-replica cold pools with live templates.
     pub fn select_cached_any(&self, config_sha256: &str) -> Option<NativePoolBinding> {
         let snap = self.snapshot();
         snap.pools
             .get(config_sha256)
-            .filter(|view| !view.deleting)
+            .filter(|view| !view.is_terminating())
             .map(|view| view.status.binding.clone())
     }
 
@@ -364,13 +373,13 @@ impl PoolReflectorCache {
         self.snapshot().pools.get(config_sha256).cloned()
     }
 
-    /// O(1) 0-HTTP deployment pool inventory (sorted by pool name, excludes deleting pools).
+    /// O(1) 0-HTTP deployment pool inventory (sorted by pool name, excludes terminating pools and templates).
     pub fn inventory_cached(&self) -> Vec<NativePoolStatus> {
         let snap = self.snapshot();
         let mut items: Vec<NativePoolStatus> = snap
             .pools
             .values()
-            .filter(|view| !view.deleting)
+            .filter(|view| !view.is_terminating())
             .map(|view| view.status.clone())
             .collect();
         items.sort_by(|a, b| a.binding.name.cmp(&b.binding.name));

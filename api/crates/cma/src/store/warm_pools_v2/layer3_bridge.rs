@@ -82,7 +82,7 @@ impl Layer3WarmPoolBridge {
     fn resolve_binding(&self, pool_id: &str) -> layer3_adapter::Result<NativePoolBinding> {
         self.inner
             .get_cached_pool(pool_id)
-            .filter(|view| !view.deleting)
+            .filter(|view| !view.is_terminating())
             .map(|view| view.status.binding)
             .ok_or_else(|| {
                 AdapterError::Unavailable(format!(
@@ -138,7 +138,7 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
             let Some(view) = self.inner.get_cached_pool(&status.binding.config_sha256) else {
                 continue;
             };
-            if view.deleting {
+            if view.is_terminating() {
                 continue;
             }
             let mode = infer_mode(&view);
@@ -155,7 +155,7 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
 
     fn get_cached(&self, pool_id: &str) -> Option<CachedPoolView> {
         let view = self.inner.get_cached_pool(pool_id)?;
-        if view.deleting {
+        if view.is_terminating() {
             return None;
         }
         let mode = infer_mode(&view);

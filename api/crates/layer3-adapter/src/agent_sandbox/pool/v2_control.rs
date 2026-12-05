@@ -72,6 +72,7 @@ pub trait NativePoolControlV2: Send + Sync {
     // --- 0-HTTP Watch-Backed Reads ---
     fn reflector_cache(&self) -> Option<&PoolReflectorCache>;
     fn select_cached(&self, config_sha256: &str) -> Option<NativePoolBinding>;
+    /// Controller observation, including replica counts and fence when a pool or its template is terminating.
     fn get_cached_pool(&self, config_sha256: &str) -> Option<CachedPoolView>;
     fn inventory_cached(&self) -> Option<Vec<NativePoolStatus>>;
     fn watch_changed(&self) -> Option<Arc<Notify>>;
