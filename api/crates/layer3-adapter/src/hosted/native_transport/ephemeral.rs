@@ -21,10 +21,12 @@ pub(in crate::hosted::provider_transport) struct EphemeralFence {
 
 pub(in crate::hosted::provider_transport) fn cancel_runtime(
     state: &mut TransportState,
+    sessions: &native_pool::session::PhysicalSessionGate,
     handle: &RuntimeHandle,
 ) {
     state.native_http.retain(|(runtime, _), slot| {
         if runtime == handle {
+            slot.mark_removed();
             slot.cancel();
             false
         } else {
@@ -38,20 +40,22 @@ pub(in crate::hosted::provider_transport) fn cancel_runtime(
             }
         }
     }
-    state.native_session_wake.notify_waiters();
+    sessions.notify_waiters();
 }
 
 pub(in crate::hosted::provider_transport) fn cancel_all_incarnation(
     state: &mut TransportState,
+    sessions: &native_pool::session::PhysicalSessionGate,
     handle: &RuntimeHandle,
     identity: &NativeRuntimeIdentity,
     binding: &PodBinding,
 ) {
-    cancel_incarnation_excluding(state, handle, identity, binding, None);
+    cancel_incarnation_excluding(state, sessions, handle, identity, binding, None);
 }
 
 fn cancel_incarnation_excluding(
     state: &mut TransportState,
+    sessions: &native_pool::session::PhysicalSessionGate,
     handle: &RuntimeHandle,
     identity: &NativeRuntimeIdentity,
     binding: &PodBinding,
@@ -59,6 +63,7 @@ fn cancel_incarnation_excluding(
 ) {
     state.native_http.retain(|(runtime, _), slot| {
         if runtime == handle && slot.identity == *identity && slot.binding == *binding {
+            slot.mark_removed();
             slot.cancel();
             false
         } else {
@@ -83,7 +88,7 @@ fn cancel_incarnation_excluding(
             state.native_ephemeral.remove(handle);
         }
     }
-    state.native_session_wake.notify_waiters();
+    sessions.notify_waiters();
 }
 
 pub(super) struct SentNativeHttp {
@@ -157,6 +162,7 @@ impl ProviderHostedControlTransport {
                     break (session, permit);
                 }
                 drop(session);
+                let _waiting = self.native_sessions.enter_ephemeral_wait();
                 self.runtime_capacity
                     .wait_open_request_available(class)
                     .await
@@ -174,6 +180,7 @@ impl ProviderHostedControlTransport {
                         let mut state = self.state.lock().await;
                         cancel_incarnation_excluding(
                             &mut state,
+                            &self.native_sessions,
                             handle,
                             expected,
                             binding,
@@ -377,7 +384,6 @@ where
     C: std::future::Future,
     F: std::future::Future<Output = T>,
 {
-    use std::future::Future as _;
     use std::task::Poll;
 
     tokio::pin!(connection);

@@ -4,11 +4,13 @@ use crate::agent_sandbox::PodBinding;
 use std::sync::Mutex as StdMutex;
 use tokio::sync::{watch, OwnedMutexGuard};
 
+#[path = "native_http_pool/gate.rs"]
+mod gate;
 #[path = "native_http_pool/session.rs"]
 pub(super) mod session;
 #[path = "native_http_pool/telemetry.rs"]
 pub(super) mod telemetry;
-use telemetry::{Gauge, Outcome, Refusal};
+use telemetry::{Gauge, Outcome};
 
 pub(super) const MAX_HTTP_SESSIONS: usize =
     crate::agent_sandbox::RuntimeCapacityConfig::NATIVE_HTTP_SESSION_LIMIT;
@@ -40,19 +42,65 @@ pub(super) struct NativeHttpSlot {
     pub identity: NativeRuntimeIdentity,
     pub binding: PodBinding,
     connection: Arc<Mutex<Option<NativeConnection>>>,
+    pub(super) driver_slot: Arc<tokio::sync::Semaphore>,
     cancelled: watch::Sender<bool>,
     idle_timer: StdMutex<Option<AbortOnDrop>>,
     last_used: StdMutex<std::time::Instant>,
     telemetry: Arc<telemetry::Pool>,
     _slot: telemetry::Guard,
     cached: StdMutex<Option<telemetry::Guard>>,
-    _wake: session::NotifyOnDrop,
+    physical: Arc<session::PhysicalSlot>,
+    in_pool: Arc<std::sync::atomic::AtomicBool>,
+    checked_out: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl NativeHttpSlot {
+    pub(super) fn new(
+        lane: NativeHttpLane,
+        identity: NativeRuntimeIdentity,
+        binding: PodBinding,
+        telemetry: Arc<telemetry::Pool>,
+        allocation: (
+            Arc<session::PhysicalSlot>,
+            Arc<std::sync::atomic::AtomicBool>,
+            Arc<std::sync::atomic::AtomicBool>,
+        ),
+    ) -> Arc<Self> {
+        let (physical, in_pool, checked_out) = allocation;
+        Arc::new(Self {
+            lane,
+            identity,
+            binding,
+            connection: Arc::new(Mutex::new(None)),
+            driver_slot: Arc::new(tokio::sync::Semaphore::new(1)),
+            cancelled: watch::channel(false).0,
+            idle_timer: StdMutex::new(None),
+            last_used: StdMutex::new(std::time::Instant::now()),
+            _slot: telemetry.guard(Gauge::Slots),
+            telemetry,
+            cached: StdMutex::new(None),
+            physical,
+            in_pool,
+            checked_out,
+        })
+    }
+
     pub fn cancel(&self) {
         self.cancelled.send_replace(true);
         self.idle_timer.lock().unwrap().take();
+    }
+
+    pub(super) fn mark_removed(&self) {
+        self.in_pool
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(super) fn physical_id(&self) -> u64 {
+        self.physical.id()
+    }
+
+    pub(super) fn physical_handle(&self) -> Arc<session::PhysicalSlot> {
+        self.physical.clone()
     }
 
     pub fn cancellation(&self) -> watch::Receiver<bool> {
@@ -60,7 +108,7 @@ impl NativeHttpSlot {
     }
 
     pub(in crate::hosted::provider_transport) fn wake_handle(&self) -> Arc<tokio::sync::Notify> {
-        self._wake.0.clone()
+        self.physical.wake_handle()
     }
 
     fn reusable(&self) -> bool {
@@ -80,6 +128,7 @@ impl NativeHttpSlot {
 
 impl Drop for NativeHttpSlot {
     fn drop(&mut self) {
+        self.mark_removed();
         self.cancel();
         self.cached.lock().unwrap().take();
     }
@@ -94,6 +143,7 @@ pub(super) struct NativeLease {
     handle: RuntimeHandle,
     state: Arc<Mutex<TransportState>>,
     checkout: OwnedMutexGuard<Option<NativeConnection>>,
+    _checked_out: session::CheckedOutGuard,
     _wake: session::NotifyOnDrop,
 }
 
@@ -151,8 +201,11 @@ impl NativeLease {
                     .is_some_and(|current| Arc::ptr_eq(current, &slot))
             {
                 state.native_http.remove(&key);
+                slot.mark_removed();
                 slot.cancel();
-                state.native_session_wake.notify_waiters();
+                let wake = slot.wake_handle();
+                drop(slot);
+                wake.notify_waiters();
             }
         })));
         Ok(())
@@ -208,112 +261,12 @@ impl ProviderHostedControlTransport {
             .get_or_insert_with(|| {
                 telemetry::Pool::metrics(
                     matches!(self.client, RuntimeDiscovery::AgentSandbox(_)),
-                    self.runtime_capacity.config().native_http_session_reserve,
+                    session::effective_session_reserve(
+                        self.runtime_capacity.config().native_http_session_reserve,
+                    ),
                 )
             })
             .clone()
-    }
-
-    pub(super) async fn native_slot_for_class(
-        &self,
-        endpoint: &RuntimeEndpoint,
-        lane: NativeHttpLane,
-        class: RuntimeWorkloadClass,
-    ) -> crate::Result<Arc<NativeHttpSlot>> {
-        let (handle, binding) = endpoint.native_binding().ok_or_else(retired)?;
-        let expected = endpoint.native_identity().ok_or_else(retired)?;
-        let key = (handle.clone(), lane);
-        let mut state = self.state.lock().await;
-        let telemetry = self.pool_telemetry(&mut state);
-        if identity(&state, handle) != *expected {
-            return Err(retired());
-        }
-        let replaces_incarnation = state.native_http.iter().any(|((runtime, _), slot)| {
-            runtime == handle && (slot.identity != *expected || slot.binding != *binding)
-        });
-        if replaces_incarnation {
-            let captured: Vec<_> = state
-                .native_http
-                .iter()
-                .filter(|((runtime, _), _)| runtime == handle)
-                .map(|(_, slot)| slot.clone())
-                .collect();
-            // A concurrently discovered endpoint can bypass reused-send
-            // mismatch handling. Prove its incarnation before replacing either
-            // lane, including when only its sibling is currently cached.
-            drop(state);
-            let RuntimeDiscovery::AgentSandbox(client) = &self.client else {
-                return Err(retired());
-            };
-            let current = client.pod_binding(handle).await?;
-            state = self.state.lock().await;
-            let compatible = state
-                .native_http
-                .iter()
-                .filter(|((runtime, _), _)| runtime == handle)
-                .all(|(_, slot)| {
-                    (slot.identity == *expected && slot.binding == current)
-                        || captured
-                            .iter()
-                            .any(|old| slot.identity == old.identity && slot.binding == old.binding)
-                });
-            if identity(&state, handle) != *expected || !compatible {
-                // A late proof cannot remove a different incarnation installed
-                // during discovery. A new sibling of a captured old incarnation
-                // is still fenced below, even if its Arc was not yet captured.
-                return Err(retired());
-            }
-            for slot in &captured {
-                if slot.identity != *expected || slot.binding != current {
-                    cancel_incarnation(&mut state, handle, slot);
-                }
-            }
-            if current != *binding {
-                return Err(AdapterError::Rejected(
-                    "Sandbox Pod changed before HTTP lane replacement".into(),
-                ));
-            }
-        }
-        session::admit_native_slot(
-            &state,
-            &key,
-            class,
-            self.runtime_capacity.config().native_http_session_reserve,
-        )
-        .inspect_err(|_| telemetry.refused(lane, class, Refusal::Reserve))?;
-        if let Some(slot) = state.native_http.get(&key) {
-            if slot.identity == *expected && slot.binding == *binding {
-                return Ok(slot.clone());
-            }
-            if let Some(slot) = state.native_http.remove(&key) {
-                slot.cancel();
-            }
-        }
-        while state.native_http.len() + state.ephemeral_sessions() >= MAX_HTTP_SESSIONS {
-            if !session::evict_idle_pooled(&mut state) {
-                telemetry.refused(lane, class, Refusal::Exhausted);
-                return Err(
-                    crate::agent_sandbox::RuntimeCapacityFailure::native_http_sessions(class)
-                        .into(),
-                );
-            }
-        }
-        let wake = state.native_session_wake.clone();
-        let slot = Arc::new(NativeHttpSlot {
-            lane,
-            identity: expected.clone(),
-            binding: binding.clone(),
-            connection: Arc::new(Mutex::new(None)),
-            cancelled: watch::channel(false).0,
-            idle_timer: StdMutex::new(None),
-            last_used: StdMutex::new(std::time::Instant::now()),
-            _slot: telemetry.guard(Gauge::Slots),
-            telemetry,
-            cached: StdMutex::new(None),
-            _wake: session::NotifyOnDrop(wake),
-        });
-        state.native_http.insert(key, slot.clone());
-        Ok(slot)
     }
 
     pub(super) async fn native_checkout(
@@ -334,6 +287,7 @@ impl ProviderHostedControlTransport {
         let wait_ms = u64::try_from(waiting.elapsed().as_millis()).unwrap_or(u64::MAX);
         slot.idle_timer.lock().unwrap().take();
         let wake = slot.wake_handle();
+        let checked_out = session::CheckedOutGuard::acquire(slot.checked_out.clone());
         let lease = NativeLease {
             connection: checkout.take(),
             slot,
@@ -341,6 +295,7 @@ impl ProviderHostedControlTransport {
             state: self.state.clone(),
             checkout,
             _busy: Some(busy),
+            _checked_out: checked_out,
             _wake: session::NotifyOnDrop(wake),
         };
         lease
@@ -384,9 +339,11 @@ impl ProviderHostedControlTransport {
             .get(&(handle.clone(), slot.lane))
             .is_some_and(|current| Arc::ptr_eq(current, slot))
         {
-            state.native_http.remove(&(handle.clone(), slot.lane));
-            slot.cancel();
-            state.native_session_wake.notify_waiters();
+            if let Some(removed) = state.native_http.remove(&(handle.clone(), slot.lane)) {
+                removed.mark_removed();
+                removed.cancel();
+            }
+            self.native_sessions.notify_waiters();
         }
     }
 
@@ -404,7 +361,7 @@ impl ProviderHostedControlTransport {
         // Publishing cancellation wakes the caller's biased select. Acquire the
         // guard first so it cannot drop this future before sibling lanes are
         // fenced; all cancellation below must remain synchronous.
-        cancel_incarnation(&mut state, handle, observed);
+        cancel_incarnation(&mut state, &self.native_sessions, handle, observed);
     }
 }
 
@@ -414,12 +371,14 @@ pub(super) fn busy_slot(slot: &Arc<NativeHttpSlot>) -> bool {
 
 fn cancel_incarnation(
     state: &mut TransportState,
+    sessions: &session::PhysicalSessionGate,
     handle: &RuntimeHandle,
     observed: &Arc<NativeHttpSlot>,
 ) {
     observed.cancel();
     native_transport::ephemeral::cancel_all_incarnation(
         state,
+        sessions,
         handle,
         &observed.identity,
         &observed.binding,

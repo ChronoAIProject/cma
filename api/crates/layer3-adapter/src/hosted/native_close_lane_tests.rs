@@ -151,21 +151,27 @@ async fn close_lane_cancellation_or_timeout_releases_permits_without_resend() {
 
 #[tokio::test]
 async fn close_lane_shares_the_physical_session_cap() {
-    let (fixture, handles, mut held) = session_reserve::busy_fixture(1).await;
+    let (fixture, handles, mut held) = session_reserve::busy_fixture(4).await;
     let transport = (*fixture.transport)
         .clone()
         .with_native_close_agent_lane(true);
     let runtime = &handles[0];
-    let endpoint = transport.endpoint(runtime).await.unwrap();
     let binding = transport.binding(runtime).await.unwrap();
     let request = close_request(7, &binding.sandbox_id);
     let authority = TestAuthority::new(7);
-    // Retain the last slot with the existing ownership lane. Negotiation may
-    // use it, but the close must still acquire its own slot within the cap.
-    let ownership_slot = transport
-        .native_slot_for_class(&endpoint, Ownership, RuntimeWorkloadClass::Control)
-        .await
-        .unwrap();
+    // Retain the remaining 4 slots with Ownership lanes. Negotiation may reuse
+    // handles[0]'s Ownership lane, but the close must still acquire its own
+    // slot within the 16-session physical cap.
+    let mut ownership_slots = Vec::new();
+    for handle in &handles[..4] {
+        let endpoint = transport.endpoint(handle).await.unwrap();
+        ownership_slots.push(
+            transport
+                .native_slot_for_class(&endpoint, Ownership, RuntimeWorkloadClass::Control)
+                .await
+                .unwrap(),
+        );
+    }
     let result = scope(authority, transport.exchange_mutation(runtime, &request)).await;
     let Err(AdapterError::RuntimeCapacity(failure)) = result else {
         panic!("expected typed native session refusal, got {result:?}");
@@ -176,8 +182,8 @@ async fn close_lane_shares_the_physical_session_cap() {
     assert_eq!(transport.state.lock().await.native_http.len(), 16);
     assert!(held.try_join_next().is_none());
     assert_eq!(close_requests(&fixture), 0);
-    assert_eq!(transport.runtime_capacity.available_requests(), 17);
-    drop(ownership_slot);
+    assert_eq!(transport.runtime_capacity.available_requests(), 20);
+    drop(ownership_slots);
     session_reserve::finish(&fixture, handles, held).await;
 }
 
