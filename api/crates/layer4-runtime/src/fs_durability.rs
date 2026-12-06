@@ -258,11 +258,12 @@ fn sync_batch<T: Sync>(items: &[T], sync: impl Fn(&T) -> io::Result<()> + Sync) 
     }
     let workers = items.len().min(4);
     let chunk_size = items.len().div_ceil(workers);
+    let sync = &sync;
     std::thread::scope(|scope| {
         let handles: Vec<_> = items
             .chunks(chunk_size)
             .map(|chunk| {
-                scope.spawn(|| {
+                scope.spawn(move || {
                     for item in chunk {
                         sync(item)?;
                     }
