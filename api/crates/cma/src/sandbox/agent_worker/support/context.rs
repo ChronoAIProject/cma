@@ -148,7 +148,7 @@ impl AgentWorker {
             workspace,
             worktree,
             runtime: attached,
-            runtime_status: Some(runtime_status),
+            runtime_status,
         })
     }
 
