@@ -1,13 +1,12 @@
-//! Pure immutable callback owner types and structural card/reply invariants.
+//! Pure immutable callback owner types and structural card invariants.
 //!
-//! Consumer credential checks, channel lookup, and runtime admission remain
-//! in the host runtime.
+//! Consumer credential checks, reply-address matching, channel lookup, and
+//! runtime admission remain in the host runtime.
 
 use cmaeg_core::{
-    activity::{Activity, ActivityRouting, RouteResolution, SourceKind},
+    activity::{ActivityRouting, RouteResolution, SourceKind},
     channel::ProviderBinding,
     ids::{ConsumerId, ConversationId},
-    seal::{EventRefPayload, ReplyAddress},
 };
 use serde::{Deserialize, Serialize};
 
@@ -63,76 +62,6 @@ pub fn valid(card: OwnerCard<'_>) -> bool {
         && owner.routing.addressing_bytes == 0
         && !owner.partition_key.is_empty()
         && owner.partition_key.len() <= 4096
-}
-
-pub fn reply_matches(event: &EventRefPayload, activity: &Activity) -> bool {
-    match (&event.reply, &activity.source) {
-        (ReplyAddress::NativeLark(reply), SourceKind::NativeLark(identity)) => {
-            &reply.identity == identity
-                && reply.chat_id == activity.conversation.id
-                && reply.thread_id == activity.conversation.thread_id
-                && activity.thread.is_none()
-                && activity.actor.kind == cmaeg_core::activity::ActorKind::Human
-        }
-
-        (
-            ReplyAddress::NyxidRelay {
-                platform, route_id, ..
-            },
-            SourceKind::NyxidRelay {
-                platform: source_platform,
-                route_id: source_route,
-            },
-        ) => platform == source_platform && route_id == source_route,
-        (
-            ReplyAddress::Discord {
-                bot_id, channel_id, ..
-            },
-            SourceKind::Discord { bot_id: source_bot },
-        ) => bot_id == source_bot && channel_id == &activity.conversation.id,
-        (
-            ReplyAddress::Telegram {
-                bot_id,
-                chat_id,
-                thread_id,
-                ..
-            },
-            SourceKind::Telegram {
-                platform: cmaeg_core::channel::Platform::Telegram,
-                bot_id: source_bot,
-            },
-        ) => {
-            bot_id == source_bot
-                && chat_id == &activity.conversation.id
-                && thread_id == &activity.conversation.thread_id
-        }
-        (
-            ReplyAddress::Whatsapp {
-                app_id,
-                waba_id,
-                phone_number_id,
-                recipient_id,
-                ..
-            },
-            SourceKind::Whatsapp {
-                app_id: app,
-                waba_id: account,
-                phone_number_id: phone,
-            },
-        ) => {
-            app_id == app
-                && waba_id == account
-                && phone_number_id == phone
-                && recipient_id == &activity.actor.id
-                && recipient_id == &activity.conversation.id
-                && numeric(recipient_id)
-                && activity.actor.kind == cmaeg_core::activity::ActorKind::Unknown
-                && activity.conversation.kind == cmaeg_core::activity::ConversationKind::Private
-                && activity.conversation.thread_id.is_none()
-                && activity.thread.is_none()
-        }
-        _ => false,
-    }
 }
 
 pub fn numeric(value: &str) -> bool {

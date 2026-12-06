@@ -3,16 +3,14 @@
 use super::{Card, Error};
 use crate::channels::resolver::ResolvedChannel;
 use cmaeg_core::{
-    activity::Activity,
+    activity::{Activity, SourceKind},
     routing::{Resolution, RouteInput},
-    seal::EventRefPayload,
+    seal::{EventRefPayload, ReplyAddress},
 };
 
 pub use cmaeg_execution::delivery::interactions::owner::CallbackOwner;
 pub(crate) use cmaeg_execution::delivery::interactions::owner::DispatchOwner;
-use cmaeg_execution::delivery::interactions::owner::{
-    reply_matches, valid as valid_owner, OwnerCard,
-};
+use cmaeg_execution::delivery::interactions::owner::{valid as valid_owner, OwnerCard};
 
 pub(crate) fn eligible(
     channel: &ResolvedChannel,
@@ -98,4 +96,74 @@ pub(super) fn admitted(card: &Card, channel: &ResolvedChannel, activity: &Activi
             .callback_owner
             .as_ref()
             .is_none_or(|owner| owner.source == activity.source)
+}
+
+fn reply_matches(event: &EventRefPayload, activity: &Activity) -> bool {
+    match (&event.reply, &activity.source) {
+        (ReplyAddress::NativeLark(reply), SourceKind::NativeLark(identity)) => {
+            &reply.identity == identity
+                && reply.chat_id == activity.conversation.id
+                && reply.thread_id == activity.conversation.thread_id
+                && activity.thread.is_none()
+                && activity.actor.kind == cmaeg_core::activity::ActorKind::Human
+        }
+
+        (
+            ReplyAddress::NyxidRelay {
+                platform, route_id, ..
+            },
+            SourceKind::NyxidRelay {
+                platform: source_platform,
+                route_id: source_route,
+            },
+        ) => platform == source_platform && route_id == source_route,
+        (
+            ReplyAddress::Discord {
+                bot_id, channel_id, ..
+            },
+            SourceKind::Discord { bot_id: source_bot },
+        ) => bot_id == source_bot && channel_id == &activity.conversation.id,
+        (
+            ReplyAddress::Telegram {
+                bot_id,
+                chat_id,
+                thread_id,
+                ..
+            },
+            SourceKind::Telegram {
+                platform: cmaeg_core::channel::Platform::Telegram,
+                bot_id: source_bot,
+            },
+        ) => {
+            bot_id == source_bot
+                && chat_id == &activity.conversation.id
+                && thread_id == &activity.conversation.thread_id
+        }
+        (
+            ReplyAddress::Whatsapp {
+                app_id,
+                waba_id,
+                phone_number_id,
+                recipient_id,
+                ..
+            },
+            SourceKind::Whatsapp {
+                app_id: app,
+                waba_id: account,
+                phone_number_id: phone,
+            },
+        ) => {
+            app_id == app
+                && waba_id == account
+                && phone_number_id == phone
+                && recipient_id == &activity.actor.id
+                && recipient_id == &activity.conversation.id
+                && super::whatsapp::numeric(recipient_id)
+                && activity.actor.kind == cmaeg_core::activity::ActorKind::Unknown
+                && activity.conversation.kind == cmaeg_core::activity::ConversationKind::Private
+                && activity.conversation.thread_id.is_none()
+                && activity.thread.is_none()
+        }
+        _ => false,
+    }
 }
