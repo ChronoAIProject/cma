@@ -38,6 +38,7 @@ use tokio::time::Instant;
 pub(crate) struct AgentManager {
     pub coordinator: Arc<OwnershipCoordinator>,
     ownership: Option<Arc<crate::store::agent_ownership::MongoAgentOwnership>>,
+    mongo_store: Option<Arc<MongoSandboxStore>>,
     store: Arc<dyn AgentStore>,
     pause_lookup: Option<Arc<dyn ReceiverPauseLookup>>,
     registry: Arc<LiveAgentRegistry>,
@@ -133,6 +134,7 @@ impl AgentManager {
         let manager = Arc::new(Self {
             coordinator,
             ownership: Some(ownership),
+            mongo_store: Some(store.clone()),
             pause_lookup: Some(store.clone()),
             store,
             registry,
@@ -165,6 +167,7 @@ impl AgentManager {
             failed_by_expiry: AtomicBool::new(false),
             coordinator,
             ownership: None,
+            mongo_store: None,
             store,
             pause_lookup: None,
             registry,

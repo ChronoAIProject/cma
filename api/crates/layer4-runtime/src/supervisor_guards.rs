@@ -208,10 +208,10 @@ impl Supervisor {
             )
             .await;
         drop(operation);
-        drop(permits);
         for session in sessions {
-            session.permit().await?;
+            session.check_current().await?;
         }
+        drop(permits);
         result
     }
 

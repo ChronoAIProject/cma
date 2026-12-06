@@ -12,8 +12,9 @@ use serde::{de::DeserializeOwned, Serialize};
 #[path = "provider_ownership/sandbox.rs"]
 mod sandbox;
 
-// Two bounded negotiations plus the intervening sleep fit within the receiver
-// lifetime, including a slow initial confirmation. Never extend a challenge.
+// Two bounded renewals plus the intervening sleep fit within the receiver lifetime.
+// Initial acquisition allows cold stream setup plus draining a prior effect.
+const INITIAL_NEGOTIATION_DEADLINE: Duration = Duration::from_secs(6);
 const NEGOTIATION_DEADLINE: Duration = Duration::from_secs(3);
 const RENEW_INTERVAL: Duration = Duration::from_secs(3);
 const RESPONSE_LIMIT: usize = 4_096;
@@ -476,7 +477,7 @@ fn attempt_deadline(window: Option<tokio::time::Instant>) -> crate::Result<tokio
     match window {
         Some(deadline) if deadline <= now => Err(negotiation_budget_expired()),
         Some(deadline) => Ok(deadline.min(now + NEGOTIATION_DEADLINE)),
-        None => Ok(now + NEGOTIATION_DEADLINE),
+        None => Ok(now + INITIAL_NEGOTIATION_DEADLINE),
     }
 }
 

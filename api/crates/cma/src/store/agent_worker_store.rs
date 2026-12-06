@@ -425,4 +425,54 @@ impl AgentWorkerStore for MongoSandboxStore {
     ) -> Result<(), SandboxStoreError> {
         super::agent_worker_transaction::commit_agent_connection_work(self, mutation, parents).await
     }
+
+    async fn release_displaced_agent_operation_lease(
+        &self,
+        agent_id: &AgentId,
+        lease: &ActiveOpLease,
+    ) -> Result<bool, SandboxStoreError> {
+        if lease.owner_member.is_empty() {
+            return Ok(false);
+        }
+        let fence = i64::try_from(lease.op_fence)
+            .map_err(|_| SandboxStoreError::Corrupt("Agent op_fence exceeds i64".into()))?;
+        let op_kind = mongodb::bson::serialize_to_bson(&lease.op_kind)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let phases = match lease.phase {
+            layer2_core::sandbox::lifecycle::OpExecPhase::Executing => {
+                vec!["executing", "fencing_rollback"]
+            }
+            layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback => {
+                vec!["fencing_rollback"]
+            }
+        };
+        let filter = doc! {
+            "_id": agent_id.as_str(),
+            "op_lease.op_id": &lease.op_id,
+            "op_lease.op_kind": op_kind,
+            "op_lease.op_fence": fence,
+            "op_lease.owner_member": &lease.owner_member,
+            "op_lease.deadline_at_ms": lease.deadline_at_ms,
+            "op_lease.phase": { "$in": phases },
+            "$expr": { "$and": [
+                { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
+                { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
+            ] },
+        };
+        let updated = self
+            .agents
+            .update_one(
+                filter,
+                vec![doc! { "$set": {
+                    "op_lease.lease_until_ms": { "$max": [
+                        1_i64,
+                        { "$subtract": [{ "$toLong": "$$NOW" }, 1_000_i64] },
+                    ] },
+                } }],
+            )
+            .write_concern(mongodb::options::WriteConcern::majority())
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        Ok(updated.matched_count == 1)
+    }
 }

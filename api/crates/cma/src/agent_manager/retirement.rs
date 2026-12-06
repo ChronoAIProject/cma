@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::{
-    agent_ownership::{OwnershipError, RetirementIntent},
+    agent_ownership::{Authority, OwnershipError, RetirementIntent},
     sandbox::{Agent, AgentStatus},
 };
 
@@ -10,6 +10,10 @@ pub(super) fn has_retirement_work(agent: &Agent) -> bool {
         || agent.requested_stop_reason.is_some()
         || agent.operation_lease().is_some()
         || !agent.work.cleanup_debt.is_empty()
+}
+
+pub(super) fn has_cooperative_handoff_blocker(authority: &Authority, agent: &Agent) -> bool {
+    authority.has_active_work() || agent.conversation.active_turn.is_some()
 }
 
 pub(super) fn inactive_receiver(agent: &Agent) -> bool {

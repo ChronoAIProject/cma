@@ -159,6 +159,10 @@ impl Authority {
         self.observe_validity().deadline().is_some()
     }
 
+    pub fn has_active_work(&self) -> bool {
+        *self.active_work.borrow() > 0
+    }
+
     fn observe_validity(&self) -> Validity {
         let mut observed = Validity::Revoked;
         self.validity.send_if_modified(|state| {
