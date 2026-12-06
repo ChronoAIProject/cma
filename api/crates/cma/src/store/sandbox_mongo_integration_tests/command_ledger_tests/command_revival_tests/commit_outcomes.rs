@@ -1,6 +1,6 @@
 use super::*;
 
-async fn failpoint_client() -> (Client, Client, String, String) {
+pub(super) async fn failpoint_client() -> (Client, Client, String, String) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let suffix = uuid::Uuid::new_v4().simple().to_string();
     let name = format!("cma_revival_{suffix}");
@@ -16,7 +16,7 @@ async fn failpoint_client() -> (Client, Client, String, String) {
     )
 }
 
-async fn disable(admin: &Client) {
+pub(super) async fn disable(admin: &Client) {
     admin
         .database("admin")
         .run_command(doc! {"configureFailPoint":"failCommand","mode":"off"})
