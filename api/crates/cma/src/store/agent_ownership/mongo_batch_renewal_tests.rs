@@ -899,3 +899,204 @@ fn lifecycle_batch_preserves_incumbent_fence_and_absolute_deadline() {
         .unwrap()
         .is_empty());
 }
+
+fn batch_confirmed_count(scrape: &str) -> u64 {
+    let mut values = scrape.lines().filter_map(|line| {
+        if line.starts_with('#') {
+            return None;
+        }
+        line.strip_prefix("cma_agent_ownership_batch_confirmed_total")
+            .map(|rest| {
+                rest.strip_prefix(' ')
+                    .unwrap_or_else(|| {
+                        panic!("unexpected labels on batch confirmed metric: {line}")
+                    })
+                    .parse::<u64>()
+                    .unwrap()
+            })
+    });
+    let count = values.next().unwrap_or(0);
+    assert!(
+        values.next().is_none(),
+        "duplicate metric series:\n{scrape}"
+    );
+    count
+}
+
+async fn measured_batch<F: std::future::Future>(future: F) -> (F::Output, String) {
+    use std::future::{poll_fn, Future as _};
+
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    tokio::pin!(future);
+    let output =
+        poll_fn(|cx| metrics::with_local_recorder(&recorder, || future.as_mut().poll(cx))).await;
+    (output, handle.render())
+}
+
+#[derive(Clone, Copy)]
+enum SyntheticCommit {
+    Committed,
+    Retry,
+    UnknownConfirmed,
+    UnknownUnconfirmed,
+    UnknownReadbackError,
+    UnknownStalled,
+    Failed,
+    PartialAbort,
+}
+
+async fn run_synthetic_batch(
+    steps: &[SyntheticCommit],
+    deadline: std::time::Duration,
+) -> (Result<RenewalBatch, OwnershipError>, String) {
+    use super::super::renewal_batch::{finalize_batch_renewal, resolve_batch_commit, BatchCommit};
+    use super::super::renewal_diagnostics::RenewalDiagnostic;
+
+    let tokens = [
+        OwnershipToken {
+            agent_id: AgentId("batch-metric-a".into()),
+            instance_id: INSTANCE.into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        },
+        OwnershipToken {
+            agent_id: AgentId("batch-metric-b".into()),
+            instance_id: INSTANCE.into(),
+            epoch: 2,
+            protocol: PROTOCOL_VERSION,
+        },
+    ];
+    let leases: Vec<OwnershipLease> = tokens
+        .iter()
+        .cloned()
+        .map(|token| OwnershipLease {
+            token,
+            expires_at_ms: 10_000,
+        })
+        .collect();
+    measured_batch(async {
+        let mut diagnostic = RenewalDiagnostic::for_batch(&tokens);
+        let result = tokio::time::timeout(deadline, async {
+            for &step in steps {
+                diagnostic.start_attempt();
+                let outcome = match step {
+                    SyntheticCommit::PartialAbort => return Ok(RenewalBatch::PartialMatchAborted),
+                    SyntheticCommit::Committed => CommitOutcome::Committed,
+                    SyntheticCommit::Retry => {
+                        CommitOutcome::Retry(mongodb::error::Error::custom("synthetic conflict"))
+                    }
+                    SyntheticCommit::UnknownConfirmed
+                    | SyntheticCommit::UnknownUnconfirmed
+                    | SyntheticCommit::UnknownReadbackError
+                    | SyntheticCommit::UnknownStalled => {
+                        CommitOutcome::Unknown(mongodb::error::Error::custom("synthetic unknown"))
+                    }
+                    SyntheticCommit::Failed => {
+                        CommitOutcome::Failed(mongodb::error::Error::custom("synthetic failed"))
+                    }
+                };
+                diagnostic.phase("commit");
+                let decision = resolve_batch_commit(outcome, &mut diagnostic, move || async move {
+                    match step {
+                        SyntheticCommit::UnknownConfirmed => Ok(true),
+                        SyntheticCommit::UnknownUnconfirmed => Ok(false),
+                        SyntheticCommit::UnknownReadbackError => {
+                            Err(OwnershipError::Unavailable("readback failed".into()))
+                        }
+                        SyntheticCommit::UnknownStalled => {
+                            std::future::pending::<Result<bool, OwnershipError>>().await
+                        }
+                        _ => unreachable!("confirm_unknown only runs on CommitOutcome::Unknown"),
+                    }
+                })
+                .await?;
+                if matches!(decision, BatchCommit::Committed) {
+                    return Ok(RenewalBatch::Committed(leases.clone()));
+                }
+            }
+            unreachable!("synthetic batch must finish or time out")
+        })
+        .await;
+        finalize_batch_renewal(result, &mut diagnostic)
+    })
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn batch_confirmed_metric_counts_one_on_direct_commit_and_after_retry() {
+    let deadline = std::time::Duration::from_millis(50);
+    let cases: &[&[SyntheticCommit]] = &[
+        &[SyntheticCommit::Committed],
+        &[SyntheticCommit::Retry, SyntheticCommit::Committed],
+        &[
+            SyntheticCommit::Retry,
+            SyntheticCommit::Retry,
+            SyntheticCommit::Committed,
+        ],
+    ];
+    for &steps in cases {
+        let (result, scrape) = run_synthetic_batch(steps, deadline).await;
+        assert!(
+            matches!(result, Ok(RenewalBatch::Committed(ref got)) if got.len() == 2),
+            "{result:?}"
+        );
+        assert_eq!(batch_confirmed_count(&scrape), 1, "{scrape}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn batch_confirmed_metric_counts_one_on_positive_unknown_reconciliation() {
+    let deadline = std::time::Duration::from_millis(50);
+    let cases: &[&[SyntheticCommit]] = &[
+        &[SyntheticCommit::UnknownConfirmed],
+        &[SyntheticCommit::Retry, SyntheticCommit::UnknownConfirmed],
+    ];
+    for &steps in cases {
+        let (result, scrape) = run_synthetic_batch(steps, deadline).await;
+        assert!(
+            matches!(result, Ok(RenewalBatch::Committed(ref got)) if got.len() == 2),
+            "{result:?}"
+        );
+        assert_eq!(batch_confirmed_count(&scrape), 1, "{scrape}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn batch_confirmed_metric_is_zero_on_abort_timeout_failed_and_unconfirmed_unknown() {
+    let deadline = std::time::Duration::from_millis(50);
+    let unavailable_cases: &[&[SyntheticCommit]] = &[
+        &[SyntheticCommit::UnknownUnconfirmed],
+        &[SyntheticCommit::UnknownReadbackError],
+        &[SyntheticCommit::Failed],
+    ];
+    for &steps in unavailable_cases {
+        let (result, scrape) = run_synthetic_batch(steps, deadline).await;
+        assert!(
+            matches!(result, Err(OwnershipError::Unavailable(_))),
+            "{result:?}"
+        );
+        assert_eq!(batch_confirmed_count(&scrape), 0, "{scrape}");
+    }
+    let timeout_cases: &[&[SyntheticCommit]] = &[
+        &[SyntheticCommit::UnknownStalled],
+        &[SyntheticCommit::Retry, SyntheticCommit::UnknownStalled],
+    ];
+    for &steps in timeout_cases {
+        let (result, scrape) = run_synthetic_batch(steps, deadline).await;
+        assert!(
+            matches!(result, Err(OwnershipError::Unavailable(ref msg)) if msg.contains("deadline")),
+            "{result:?}"
+        );
+        assert_eq!(batch_confirmed_count(&scrape), 0, "{scrape}");
+    }
+    let partial_cases: &[&[SyntheticCommit]] = &[
+        &[SyntheticCommit::PartialAbort],
+        &[SyntheticCommit::Retry, SyntheticCommit::PartialAbort],
+    ];
+    for &steps in partial_cases {
+        let (result, scrape) = run_synthetic_batch(steps, deadline).await;
+        assert_eq!(result, Ok(RenewalBatch::PartialMatchAborted));
+        assert_eq!(batch_confirmed_count(&scrape), 0, "{scrape}");
+    }
+}
