@@ -351,9 +351,8 @@ impl ProviderHostedControlTransport {
             AdapterError::Rejected("runtime token is not a valid header".into())
         })?;
         token.set_sensitive(true);
-        let capacity = body.capacity();
         let body = Bytes::from(body);
-        let witness = caller_witness::capture(&method, url.path(), capacity, &body);
+        let witness = caller_witness::capture(&method, url.path(), &body);
         let mut request = http::Request::builder()
             .method(method)
             .uri(&url[url::Position::BeforePath..])
@@ -400,15 +399,15 @@ impl ProviderHostedControlTransport {
             .as_mut()
             .expect("checked-out connection")
             .sender
-            .send_request(request)
+            .try_send_request(request)
             .await
             .map_err(|error| {
-                let lost_at = witness.as_ref().map(|_| time::OffsetDateTime::now_utc());
-                NativeHttpObservation::record_http_failure(&error);
-                crate::workspace_prepare_observation::native_transport();
-                if let Some((witness, lost_at)) = witness.zip(lost_at) {
-                    witness.enqueue(endpoint, error, lost_at);
+                // Hyper returns the request when it never started serializing it.
+                if let (None, Some(witness)) = (error.message(), witness) {
+                    witness.observe(&lease.slot.binding.pod_uid, error.error());
                 }
+                NativeHttpObservation::record_http_failure(error.error());
+                crate::workspace_prepare_observation::native_transport();
                 unavailable("runtime HTTP exchange over Kubernetes failed")
             })?;
         let status = response.status();

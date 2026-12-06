@@ -442,3 +442,6 @@ pub(super) async fn serve_open_replay(
     assert_eq!(recorded.len(), 1);
     recorded.into_values().next().unwrap()
 }
+
+#[path = "native_caller_witness_tests.rs"]
+mod caller_witness;
