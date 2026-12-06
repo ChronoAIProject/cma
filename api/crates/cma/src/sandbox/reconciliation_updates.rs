@@ -2,12 +2,59 @@
 use super::{corrupt, Phase, SandboxReconciler, ShardView, Sweep};
 use layer2_core::agent_ownership::ScopedCursor;
 use layer2_core::sandbox::store::{
-    InactivityPauseCause, SandboxImageRotationRequest, SandboxInactivityPauseRequest,
-    SandboxStoreError,
+    InactivityPauseCause, ReconciliationSandbox, SandboxImageRotationRequest,
+    SandboxInactivityPauseRequest, SandboxStoreError,
 };
-use layer2_core::sandbox::SandboxStatus;
+use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer2_core::{rfc3339_at, SandboxId};
 use std::time::SystemTime;
+
+const MANUAL_UPDATE_CONFLICT_ATTEMPTS: usize = 3;
+
+enum ManualUpdateDecision {
+    Schedule { target: String, followup: bool },
+    AlreadyActiveOrOpen,
+    None,
+}
+
+fn classify_manual_update(sandbox: &Sandbox) -> ManualUpdateDecision {
+    // A Paused update finished its original-image Revive but its Op 8
+    // admission was deferred or lost with the process. Continue the
+    // target that Op 7 retained, whether or not a request is queued.
+    if let Some(target) = sandbox
+        .pending_followup_update()
+        .filter(|_| sandbox.status == SandboxStatus::Active)
+    {
+        if sandbox.in_flight_operation().is_some() || sandbox.retained_runtime_binding().is_none() {
+            return ManualUpdateDecision::AlreadyActiveOrOpen;
+        }
+        return ManualUpdateDecision::Schedule {
+            target: target.into(),
+            followup: true,
+        };
+    }
+    let Some(request) = sandbox
+        .open_runtime_update_request()
+        .filter(|request| !request.automatic)
+    else {
+        return ManualUpdateDecision::None;
+    };
+    if request.started_at.is_some()
+        || request.failure.is_some()
+        || sandbox.in_flight_operation().is_some()
+        || !matches!(
+            sandbox.status,
+            SandboxStatus::Active | SandboxStatus::Paused
+        )
+        || sandbox.retained_runtime_binding().is_none()
+    {
+        return ManualUpdateDecision::AlreadyActiveOrOpen;
+    }
+    ManualUpdateDecision::Schedule {
+        target: request.target_version.clone(),
+        followup: false,
+    }
+}
 
 impl SandboxReconciler {
     pub(super) async fn reconcile_runtime_update(
@@ -15,68 +62,56 @@ impl SandboxReconciler {
         id: &SandboxId,
         now: SystemTime,
     ) -> Result<bool, SandboxStoreError> {
-        let Some(sandbox) = self.store.get_sandbox(id).await? else {
-            return Ok(false);
-        };
-        // A Paused update finished its original-image Revive but its Op 8
-        // admission was deferred or lost with the process. Continue the
-        // target that Op 7 retained, whether or not a request is queued.
-        if let Some(target) = sandbox
-            .pending_followup_update()
-            .filter(|_| sandbox.status == SandboxStatus::Active)
-        {
+        for attempt in 1..=MANUAL_UPDATE_CONFLICT_ATTEMPTS {
             self.check_current_sandbox(id)?;
+            let sandbox = match self.store.reconciliation_sandbox(id).await? {
+                ReconciliationSandbox::Present(sandbox) => sandbox,
+                ReconciliationSandbox::Missing => return Ok(false),
+                ReconciliationSandbox::Quarantined => return Ok(true),
+            };
+            sandbox
+                .validate()
+                .map_err(|error| corrupt(&error.to_string()))?;
+            if sandbox.id != *id {
+                return Err(corrupt(
+                    "runtime update refresh disagrees with its Sandbox identity",
+                ));
+            }
+            self.check_current_sandbox(id)?;
+            let (target, followup) = match classify_manual_update(&sandbox) {
+                ManualUpdateDecision::Schedule { target, followup } => (target, followup),
+                ManualUpdateDecision::AlreadyActiveOrOpen => return Ok(true),
+                ManualUpdateDecision::None => return Ok(false),
+            };
+            // Admission fences Agent work and rechecks the pinned target.
             match self
                 .store
                 .schedule_image_rotation(SandboxImageRotationRequest {
                     sandbox_id: id.clone(),
                     requested_at: rfc3339_at(now),
-                    expected_runtime_version: target.into(),
+                    expected_runtime_version: target,
                 })
                 .await
             {
                 Ok(outcome) => {
-                    tracing::info!(parent: None,
-                        sandbox_id = %id,
-                        outcome = ?outcome,
-                        "image update follow-up continuation"
-                    );
+                    if followup {
+                        tracing::info!(parent: None,
+                            sandbox_id = %id,
+                            outcome = ?outcome,
+                            "image update follow-up continuation"
+                        );
+                    }
+                    return Ok(true);
                 }
                 Err(SandboxStoreError::Conflict) => {
                     self.check_current_sandbox(id)?;
                     tracing::debug!(parent: None,
                         sandbox_id = %id,
-                        "image update follow-up conflicted with a concurrent writer; deferring to next sweep"
-                    );
-                }
-                Err(error) => return Err(error),
-            }
-            return Ok(true);
-        }
-        let Some(request) = sandbox
-            .open_runtime_update_request()
-            .filter(|request| !request.automatic)
-        else {
-            return Ok(false);
-        };
-        if request.started_at.is_none() && request.failure.is_none() {
-            // Admission fences Agent work and rechecks the pinned target.
-            self.check_current_sandbox(id)?;
-            match self
-                .store
-                .schedule_image_rotation(SandboxImageRotationRequest {
-                    sandbox_id: id.clone(),
-                    requested_at: rfc3339_at(now),
-                    expected_runtime_version: request.target_version.clone(),
-                })
-                .await
-            {
-                Ok(_) => {}
-                Err(SandboxStoreError::Conflict) => {
-                    self.check_current_sandbox(id)?;
-                    tracing::debug!(parent: None,
-                        sandbox_id = %id,
-                        "queued image update conflicted with a concurrent writer; deferring to next sweep"
+                        attempt,
+                        attempt_limit = MANUAL_UPDATE_CONFLICT_ATTEMPTS,
+                        retry = attempt < MANUAL_UPDATE_CONFLICT_ATTEMPTS,
+                        followup,
+                        "runtime update conflicted with a concurrent writer"
                     );
                 }
                 Err(error) => return Err(error),
@@ -161,7 +196,11 @@ impl Sweep {
                     .front()
                     .expect("candidate is retained until admission finishes");
                 if reconciler.binding_holds.contains(id.as_str()) {
-                    self.next_candidate();
+                    if reconciler.binding_holds.allows_manual_update(id) {
+                        self.phase = Phase::ManualUpdate;
+                    } else {
+                        self.next_candidate();
+                    }
                     return Ok(0);
                 }
                 reconciler.check_current_sandbox(id)?;
@@ -177,7 +216,7 @@ impl Sweep {
                 return Ok(1);
             }
             Phase::ManualUpdate => {
-                if self.skip_held_candidate(reconciler) {
+                if self.skip_held_candidate_for_manual_update(reconciler) {
                     return Ok(0);
                 }
                 // A platform spend stop defers managed runtime updates: their
@@ -260,6 +299,17 @@ impl Sweep {
             .front()
             .is_some_and(|id| reconciler.binding_holds.contains(id.as_str()))
         {
+            self.next_candidate();
+            return true;
+        }
+        false
+    }
+
+    fn skip_held_candidate_for_manual_update(&mut self, reconciler: &SandboxReconciler) -> bool {
+        if self.candidates.front().is_some_and(|id| {
+            reconciler.binding_holds.contains(id.as_str())
+                && !reconciler.binding_holds.allows_manual_update(id)
+        }) {
             self.next_candidate();
             return true;
         }

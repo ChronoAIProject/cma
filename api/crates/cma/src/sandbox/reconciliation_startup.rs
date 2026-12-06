@@ -221,6 +221,7 @@ impl SandboxReconciler {
     ) -> Result<bool, SandboxStoreError> {
         let mut hold = None;
         let mut candidate = Cow::Borrowed(sandbox);
+        let mut revision_churn = false;
         for attempt in 1..=REVISION_CONFLICT_ATTEMPTS {
             match self
                 .recover_binding_attempt(scope, publisher, &candidate, current, &mut hold)
@@ -229,9 +230,6 @@ impl SandboxReconciler {
                 binding::BindingStep::Settled => return Ok(true),
                 binding::BindingStep::AuthorityLost => return Ok(false),
                 binding::BindingStep::RevisionConflict { from_publication } => {
-                    if attempt == REVISION_CONFLICT_ATTEMPTS {
-                        break;
-                    }
                     if !current() {
                         return Ok(false);
                     }
@@ -266,11 +264,15 @@ impl SandboxReconciler {
                     if let Some(hold) = &hold {
                         hold.observe(&row, &[]);
                     }
-                    if (from_publication && row.revision == previous_revision)
-                        || row.runtime != sandbox.runtime
-                        || row.lifecycle.suspended_runtime != sandbox.lifecycle.suspended_runtime
-                        || row.lifecycle.home != sandbox.lifecycle.home
-                    {
+                    let binding_unchanged = row.runtime == sandbox.runtime
+                        && row.lifecycle.suspended_runtime == sandbox.lifecycle.suspended_runtime
+                        && row.lifecycle.home == sandbox.lifecycle.home;
+                    let revision_advanced = row.revision > previous_revision;
+                    if (from_publication && !revision_advanced) || !binding_unchanged {
+                        break;
+                    }
+                    if attempt == REVISION_CONFLICT_ATTEMPTS {
+                        revision_churn = revision_advanced;
                         break;
                     }
                     candidate = Cow::Owned(*row);
@@ -278,7 +280,11 @@ impl SandboxReconciler {
             }
         }
         if let Some(hold) = hold.take() {
-            hold.raced();
+            if revision_churn {
+                hold.revision_raced();
+            } else {
+                hold.raced();
+            }
         }
         Ok(true)
     }

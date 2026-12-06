@@ -22,6 +22,7 @@ struct Hold {
     attempts: u32,
     ready_at: Instant,
     reason: &'static str,
+    revision_churn: bool,
     resources: BindingResources,
     diagnostic: Option<Diagnostic>,
 }
@@ -241,6 +242,7 @@ impl BindingHolds {
             attempts: 0,
             ready_at: Instant::now(),
             reason: "cancelled",
+            revision_churn: false,
             resources: BindingResources::default(),
             diagnostic: self
                 .diagnostics_enabled
@@ -260,6 +262,7 @@ impl BindingHolds {
             return None;
         }
         hold.attempts = hold.attempts.saturating_add(1);
+        hold.revision_churn = false;
         if let Some(diagnostic) = &mut hold.diagnostic {
             diagnostic.retrying = true;
         }
@@ -291,6 +294,26 @@ impl BindingHolds {
             .unwrap()
             .values()
             .any(|hold| hold.resources.ids.contains(id))
+    }
+
+    /// A Sandbox held only because durable revision churn raced its own
+    /// binding observation may still receive bounded manual runtime-update
+    /// admission checks on fresh authority, while keeping orphan protection
+    /// and inactivity-pause exclusion intact.
+    pub(super) fn allows_manual_update(&self, id: &SandboxId) -> bool {
+        let holds = self.holds.lock().unwrap();
+        let mut saw_own_revision_churn = false;
+        for (held_id, hold) in holds.iter() {
+            if !hold.resources.ids.contains(id.as_str()) {
+                continue;
+            }
+            if held_id == id && hold.reason == "raced" && hold.revision_churn {
+                saw_own_revision_churn = true;
+            } else {
+                return false;
+            }
+        }
+        saw_own_revision_churn
     }
 
     pub(super) fn held_sandbox_ids(&self) -> HashSet<String> {
@@ -328,6 +351,10 @@ impl BindingHolds {
     }
 
     pub(super) fn failed(&self, id: &SandboxId, reason: &'static str) {
+        self.record_failure(id, reason, false);
+    }
+
+    fn record_failure(&self, id: &SandboxId, reason: &'static str, revision_churn: bool) {
         let mut holds = self.holds.lock().unwrap();
         let hold = holds
             .get_mut(id)
@@ -337,6 +364,7 @@ impl BindingHolds {
             .min(300);
         hold.ready_at = Instant::now() + Duration::from_secs(seconds);
         hold.reason = reason;
+        hold.revision_churn = revision_churn;
         if let Some(diagnostic) = &mut hold.diagnostic {
             diagnostic.first_held_at.get_or_insert_with(SystemTime::now);
             diagnostic.retrying = false;
@@ -396,6 +424,14 @@ impl BindingAttempt<'_> {
     /// reported separately from cancellation of the sweep operation.
     pub(super) fn raced(mut self) {
         self.holds.failed(&self.id, "raced");
+        self.complete = true;
+    }
+
+    /// Retain protection after repeated durable revision churn on an unchanged
+    /// binding, while still allowing bounded manual update admission on fresh
+    /// authority.
+    pub(super) fn revision_raced(mut self) {
+        self.holds.record_failure(&self.id, "raced", true);
         self.complete = true;
     }
 
