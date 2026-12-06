@@ -12,7 +12,7 @@ impl RuntimePointerController {
 
     pub(crate) fn spawn_heartbeat(
         self: &Arc<Self>,
-        ready: tokio::sync::watch::Receiver<bool>,
+        mut ready: tokio::sync::watch::Receiver<bool>,
         mut shutdown: tokio::sync::watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
         #[cfg(feature = "qualification-hooks")]
@@ -21,12 +21,28 @@ impl RuntimePointerController {
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(5));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut awaiting_ready = !*ready.borrow();
             loop {
                 tokio::select! {
                     _ = shutdown.changed() => break,
+                    changed = ready.changed(), if awaiting_ready => {
+                        let is_ready = *ready.borrow();
+                        if is_ready || changed.is_err() {
+                            awaiting_ready = false;
+                        }
+                        if !is_ready {
+                            continue;
+                        }
+                        if let Err(error) = controller.release.lanes.renew_writer(&controller.writer, true).await {
+                            tracing::warn!(%error, "runtime pointer writer heartbeat failed");
+                        }
+                    }
                     _ = tick.tick() => {
-                        let ready = *ready.borrow();
-                        if let Err(error) = controller.release.lanes.renew_writer(&controller.writer, ready).await {
+                        let is_ready = *ready.borrow();
+                        if is_ready {
+                            awaiting_ready = false;
+                        }
+                        if let Err(error) = controller.release.lanes.renew_writer(&controller.writer, is_ready).await {
                             tracing::warn!(%error, "runtime pointer writer heartbeat failed");
                         }
                         if let Err(error) = controller.release.refresh().await {
