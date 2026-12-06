@@ -14,7 +14,7 @@ async fn missing_base_migration_authority_keeps_github_unavailable_but_http_heal
     for child in &mut fixture.children {
         child.kill().await.unwrap();
     }
-    let base = fixture.spawn_replica().await.0;
+    let base = fixture.spawn_replica().await;
     let channels = fixture.read(&base, "/v1/channels", "token-alice").await;
     assert_eq!(channels.status(), 200);
     let capabilities = fixture
@@ -26,13 +26,13 @@ async fn missing_base_migration_authority_keeps_github_unavailable_but_http_heal
     assert_eq!(capabilities["store_ready"], false);
 }
 
-#[tokio::test]
-#[ignore = "requires authenticated disposable service Mongo fixture"]
-async fn old_channel_validator_is_upgraded_before_github_admission_without_manual_migrate() {
-    use futures_util::TryStreamExt;
+async fn legacy_channel_validator_fixture() -> (Fixture, mongodb::Database) {
     use mongodb::bson::doc;
     let mut fixture = Fixture::new(true).await;
     fixture.allow_startup_migration().await;
+    for child in &mut fixture.children {
+        child.kill().await.unwrap();
+    }
     let database = fixture.database.admin.database(&fixture.database.name);
     database
         .collection::<mongodb::bson::Document>("eg_schema_migrations")
@@ -62,9 +62,16 @@ async fn old_channel_validator_is_upgraded_before_github_admission_without_manua
         })
         .await
         .unwrap();
-    for child in &mut fixture.children {
-        child.kill().await.unwrap();
-    }
+    (fixture, database)
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
+async fn old_channel_validator_is_upgraded_before_github_admission_without_manual_migrate() {
+    use futures_util::TryStreamExt;
+    use mongodb::bson::doc;
+
+    let (mut fixture, database) = legacy_channel_validator_fixture().await;
     fixture.base = fixture.replica().await;
     let marker = database
         .collection::<mongodb::bson::Document>("eg_schema_migrations")
@@ -89,6 +96,50 @@ async fn old_channel_validator_is_upgraded_before_github_admission_without_manua
     assert!(validator
         .as_ref()
         .is_some_and(|validator| validator.to_string().contains("guard_revision")));
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
+async fn startup_migration_does_not_hold_the_serving_connection_pool() {
+    use mongodb::bson::doc;
+
+    let (mut fixture, database) = legacy_channel_validator_fixture().await;
+    let application = format!("github-startup-pool-{}", uuid::Uuid::new_v4());
+    fixture
+        .database
+        .uri
+        .push_str(&format!("&maxPoolSize=1&appName={application}"));
+    let admin = fixture.database.admin.database("admin");
+    let armed = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": {
+                "appName": &application, "failCommands": ["collMod"],
+                // Longer than the membership lease.
+                "blockConnection": true, "blockTimeMS": 18000
+            }
+        })
+        .await
+        .unwrap();
+    let base = fixture.spawn_replica().await;
+    admin
+        .run_command(doc! {
+            "waitForFailPoint": "failCommand",
+            "timesEntered": armed.get_i64("count").or_else(|_| armed.get_i32("count").map(i64::from)).unwrap() + 1,
+            "maxTimeMS": 5000,
+        })
+        .await
+        .unwrap();
+    let channels = fixture.read(&base, "/v1/channels", "token-alice").await;
+    assert_eq!(channels.status(), 200);
+    let gateway = fixture.children.last_mut().unwrap();
+    readiness::wait_for_github(&fixture.client, gateway).await;
+    assert!(database
+        .collection::<mongodb::bson::Document>("eg_schema_migrations")
+        .find_one(doc! {"_id":"github_channel_guard","version":1})
+        .await
+        .unwrap()
+        .is_some());
 }
 
 #[tokio::test]
@@ -124,7 +175,7 @@ async fn blocked_github_initialization_keeps_http_available_and_recovers_without
         .await
         .unwrap();
     let started = tokio::time::timeout(Duration::from_secs(3), fixture.spawn_replica()).await;
-    let observed = if let Ok((base, _)) = &started {
+    let observed = if let Ok(base) = &started {
         let channels = fixture
             .read(base, "/v1/channels", "token-alice")
             .await
@@ -140,7 +191,7 @@ async fn blocked_github_initialization_keeps_http_available_and_recovers_without
         None
     };
     session.abort_transaction().await.unwrap();
-    let (base, _) = started.expect("GitHub initialization must not delay HTTP startup");
+    let base = started.expect("GitHub initialization must not delay HTTP startup");
     let (channels, capabilities) = observed.unwrap();
     assert_eq!(channels, 200);
     assert_eq!(capabilities["store_ready"], false);
@@ -194,7 +245,7 @@ async fn unknown_future_schema_is_not_activated_or_downgraded_by_startup() {
         .await
         .unwrap();
     for _attempt in 0..2 {
-        let incompatible = fixture.spawn_replica().await.0;
+        let incompatible = fixture.spawn_replica().await;
         let capabilities = fixture
             .read(&incompatible, "/v1/github/capabilities", "token-alice")
             .await
@@ -262,7 +313,7 @@ async fn incomplete_upgrade_stays_unavailable_and_resumes_after_the_external_fau
         )
         .await
         .unwrap();
-    let interrupted = fixture.spawn_replica().await.0;
+    let interrupted = fixture.spawn_replica().await;
     let capabilities = fixture
         .read(&interrupted, "/v1/github/capabilities", "token-alice")
         .await
@@ -343,37 +394,27 @@ async fn concurrent_startups_converge_on_one_usable_integration_store() {
         .unwrap();
     let mut startups = Vec::new();
     for number in 0..2 {
-        let address = free_address();
-        let mut command =
-            fixture
-                .files
-                .command(&address, &fixture.cma, &fixture.nyxid, &fixture.provider);
+        let mut command = fixture.files.command(
+            "127.0.0.1:0",
+            &fixture.cma,
+            &fixture.nyxid,
+            &fixture.provider,
+        );
         fixture.database.configure_gateway(&mut command);
         command
             .env("CMAEG_MONGODB_AUTHORITY_MODE", "shared-schema")
             .env("CMAEG_PUBLIC_URL", &fixture.public_origin)
             .env("CMAEG_PUBLIC_API_URL", &fixture.base)
-            .env("CMAEG_CMA_BASE_URL", fixture.provider.base_url());
+            .env("CMAEG_CMA_BASE_URL", fixture.provider.base_url())
+            .env_remove("CMAEG_REPLICA_ADDRESS");
         let log = fixture.files.dir.join(format!("parallel-{number}.log"));
-        startups.push(async move {
-            (
-                format!("http://{address}"),
-                spawn_ready(command, &address, &log).await,
-            )
-        });
+        startups.push(async move { EphemeralGateway::start(command, &log).await });
     }
     let mut bases = Vec::new();
-    for (base, child) in futures_util::future::join_all(startups).await {
-        fixture.children.push(child);
-        fixture.wait_for_github(&base).await;
-        bases.push(base);
-    }
-    for number in 0..2 {
-        let log = std::fs::read_to_string(fixture.files.dir.join(format!("parallel-{number}.log")))
-            .unwrap();
-        for line in log.lines().filter(|line| line.contains("GitHub")) {
-            eprintln!("{line}");
-        }
+    for mut gateway in futures_util::future::join_all(startups).await {
+        readiness::wait_for_github(&fixture.client, &mut gateway).await;
+        bases.push(gateway.base.clone());
+        fixture.children.push(gateway);
     }
     for migration in ["gateway-base-v2", "gateway-automation-v6"] {
         assert_eq!(ledger.count_documents(mongodb::bson::doc!{"kind":"attempt","migration":migration,"outcome":"completed","fence":{"$gt":baseline_fence},"effects":{"$gt":0}}).await.unwrap(),1);
