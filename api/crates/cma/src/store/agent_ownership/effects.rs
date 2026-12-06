@@ -97,6 +97,28 @@ impl MongoSandboxStore {
         .await
     }
 
+    pub(in crate::store) async fn open_admitted_session_for_members(
+        &self,
+        members: &[&str],
+        deadline: tokio::time::Instant,
+        operation: &'static str,
+    ) -> Result<
+        (
+            ClientSession,
+            Option<crate::store::transaction_terminal::AdmittedTransaction>,
+        ),
+        super::admission::AdmittedOpenError,
+    > {
+        super::admission::admit_session_members(
+            &self.client,
+            self.agent_ownership.as_deref(),
+            members,
+            deadline,
+            operation,
+        )
+        .await
+    }
+
     #[cfg(test)]
     pub(crate) async fn enable_agent_ownership(
         self,

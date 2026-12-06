@@ -36,6 +36,7 @@ pub(in crate::store) use lineage::reject_lineage;
 pub(crate) use notice::startup_revision_filter;
 pub(in crate::store) use notice::{matches_startup_record, record_startup_sign_in_complete};
 mod projection;
+mod reconcile;
 mod reservation;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -187,43 +188,6 @@ struct Failure<'a> {
 }
 
 impl Failure<'_> {
-    async fn reconcile(
-        &self,
-        store: &MongoSandboxStore,
-        reservation: &Document,
-        commit_unknown: bool,
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
-        if !(self.rollback.scope_is_current)() {
-            return Ok(Confirmed::Superseded);
-        }
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let mut scope = TransactionScope::start(&mut session)
-            .await
-            .map_err(unavailable)?;
-        let result = self.read_witness(store, &mut scope, reservation).await;
-        let session = scope.release();
-        if matches!(result, Ok(Some(Confirmed::Replayed(())))) {
-            if matches!(commit_transaction(session).await, CommitOutcome::Committed) {
-                return Ok(if (self.rollback.scope_is_current)() {
-                    Confirmed::Replayed(())
-                } else {
-                    Confirmed::Superseded
-                });
-            }
-        } else {
-            session.abort_guarded().await.map_err(unavailable)?;
-            if let Some(outcome) = result.map_err(ApplyError::into_store)? {
-                return Ok(outcome);
-            }
-            if !commit_unknown {
-                return Ok(Confirmed::Superseded);
-            }
-        }
-        Err(SandboxStoreError::Unavailable(
-            "Agent startup failure commit remains unconfirmed".into(),
-        ))
-    }
-
     async fn apply(
         &self,
         store: &MongoSandboxStore,
@@ -319,6 +283,12 @@ impl MongoAgentStartupCustody {
         context: &OperationContext,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<ReservedPurge>, SandboxStoreError> {
+        enum ReserveStep {
+            Retry,
+            Done(Option<ReservedPurge>),
+            Unknown(Document),
+        }
+
         let rollback = Rollback {
             claim,
             context,
@@ -330,18 +300,28 @@ impl MongoAgentStartupCustody {
             ));
         }
         let reservation = rollback.reservation().map_err(ApplyError::into_store)?;
+        let deadline = store_deadline();
         for attempt in 0..TRANSACTION_ATTEMPTS {
-            crate::store::contention::backoff(attempt).await;
+            if tokio::time::timeout_at(deadline, crate::store::contention::backoff(attempt))
+                .await
+                .is_err()
+                || tokio::time::Instant::now() >= deadline
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
             let (mut session, admission) = self
                 .store
                 .open_admitted_session(
                     Some(&claim.lease.owner_member),
-                    store_deadline(),
+                    deadline,
                     "startup_purge_reserve",
                 )
                 .await
                 .map_err(AdmittedOpenError::into_conflict)?;
             let outcome = with_member_permit(admission, async {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(SandboxStoreError::Conflict);
+                }
                 let mut scope = TransactionScope::start(&mut session)
                     .await
                     .map_err(unavailable)?;
@@ -349,11 +329,11 @@ impl MongoAgentStartupCustody {
                     .reserve(&self.store, &mut scope, &reservation)
                     .await;
                 let session = scope.release();
-                let (transition, open_payload_sha256) = match result {
+                let (transition, bound_reservation) = match result {
                     Ok(result) => result,
                     Err(ApplyError::Driver(error)) if is_transient(&error) => {
                         let _ = session.abort_guarded().await;
-                        return Ok(None);
+                        return Ok(ReserveStep::Retry);
                     }
                     Err(error) => {
                         session.abort_guarded().await.map_err(unavailable)?;
@@ -362,25 +342,36 @@ impl MongoAgentStartupCustody {
                 };
                 if transition != TransitionOutcome::Applied || !scope_is_current() {
                     session.abort_guarded().await.map_err(unavailable)?;
-                    return Ok(Some(None));
+                    return Ok(ReserveStep::Done(None));
                 }
+                let Some(bound_reservation) = bound_reservation else {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    return Ok(ReserveStep::Done(None));
+                };
                 match commit_transaction(session).await {
                     CommitOutcome::Committed if scope_is_current() => {
                         let mut plan = rollback.purge_plan().map_err(ApplyError::into_store)?;
-                        plan.open_payload_sha256 = open_payload_sha256;
-                        Ok(Some(Some(plan)))
+                        plan.open_payload_sha256 = bound_reservation
+                            .get_str("open_payload_sha256")
+                            .ok()
+                            .map(str::to_owned);
+                        Ok(ReserveStep::Done(Some(plan)))
                     }
-                    CommitOutcome::Committed => Ok(Some(None)),
-                    CommitOutcome::Retry(_) => Ok(None),
-                    CommitOutcome::Unknown(_) => Err(SandboxStoreError::Unavailable(
-                        "Agent Purge reservation outcome is unconfirmed".into(),
-                    )),
+                    CommitOutcome::Committed => Ok(ReserveStep::Done(None)),
+                    CommitOutcome::Retry(_) => Ok(ReserveStep::Retry),
+                    CommitOutcome::Unknown(_) => Ok(ReserveStep::Unknown(bound_reservation)),
                     CommitOutcome::Failed(error) => Err(unavailable(error)),
                 }
             })
             .await?;
-            if let Some(plan) = outcome {
-                return Ok(plan);
+            match outcome {
+                ReserveStep::Retry => continue,
+                ReserveStep::Done(plan) => return Ok(plan),
+                ReserveStep::Unknown(bound_reservation) => {
+                    return rollback
+                        .reconcile_reservation(&self.store, &bound_reservation)
+                        .await;
+                }
             }
         }
         Err(SandboxStoreError::Conflict)
@@ -416,18 +407,28 @@ impl MongoAgentStartupCustody {
         failure
             .validate_proof(&reservation)
             .map_err(ApplyError::into_store)?;
+        let deadline = store_deadline();
         for attempt in 0..TRANSACTION_ATTEMPTS {
-            crate::store::contention::backoff(attempt).await;
+            if tokio::time::timeout_at(deadline, crate::store::contention::backoff(attempt))
+                .await
+                .is_err()
+                || tokio::time::Instant::now() >= deadline
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
             let (mut session, admission) = self
                 .store
                 .open_admitted_session(
                     Some(&claim.lease.owner_member),
-                    store_deadline(),
+                    deadline,
                     "startup_publish_failed",
                 )
                 .await
                 .map_err(AdmittedOpenError::into_conflict)?;
             let outcome = with_member_permit(admission, async {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(SandboxStoreError::Conflict);
+                }
                 let mut scope = TransactionScope::start(&mut session)
                     .await
                     .map_err(unavailable)?;

@@ -1,5 +1,5 @@
 //! Early boot writers, live members and elected resolver decisions share a fence.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use futures_util::TryStreamExt;
 use mongodb::bson::{DateTime, Document};
@@ -13,7 +13,12 @@ const RELEASE_SETTLE: std::time::Duration = std::time::Duration::from_secs(120);
 
 const WRITER_LEASE_MS: i64 = 45_000;
 const RESOLVER_LEASE_MS: i64 = 60_000;
-const MAX_WRITERS: i64 = 64;
+pub(super) const MAX_WRITERS: i64 = 64;
+
+pub(crate) enum FenceOutcome<T> {
+    Fenced(T),
+    NeedMembers(Vec<String>),
+}
 
 #[derive(Clone)]
 pub(crate) struct BootWriter {
@@ -240,8 +245,9 @@ impl MongoReleasedRuntimes {
     pub(crate) async fn fence_writers(
         &self,
         lease: &ResolverLease,
+        admitted: Option<&BTreeSet<String>>,
         session: &mut ClientSession,
-    ) -> Result<i64, SandboxStoreError> {
+    ) -> Result<FenceOutcome<i64>, SandboxStoreError> {
         let now = self.server_now().await?;
         let leader = format!("leaders.{}", lane_key(lease.lane));
         let mut filter =
@@ -261,7 +267,7 @@ impl MongoReleasedRuntimes {
             .find_one_and_update(filter, doc! {"$inc": {"decision_fence": 1_i64}})
             .session(&mut *session)
             .await
-            .map_err(unavailable)?
+            .map_err(fence_write_error)?
             .ok_or(SandboxStoreError::Conflict)?;
         let writers: BTreeMap<String, Writer> = mongodb::bson::deserialize_from_document(
             coordination
@@ -274,15 +280,33 @@ impl MongoReleasedRuntimes {
             .get(&lease.holder)
             .ok_or(SandboxStoreError::Conflict)?
             .build_digest;
-        let members: Collection<Document> =
-            majority_collection(&self.database, super::super::agent_ownership::MEMBERS);
-        let mut cursor = members
+        let ids = self
+            .validated_cohort_ids(now, &writers, build, Some(&lease.holder), session)
+            .await?;
+        match self
+            .fence_member_rows(&ids, admitted, "runtime_release", session)
+            .await?
+        {
+            FenceOutcome::Fenced(()) => Ok(FenceOutcome::Fenced(now)),
+            FenceOutcome::NeedMembers(members) => Ok(FenceOutcome::NeedMembers(members)),
+        }
+    }
+
+    async fn validated_cohort_ids(
+        &self,
+        now: i64,
+        writers: &BTreeMap<String, Writer>,
+        expected_build: &str,
+        required_holder: Option<&str>,
+        session: &mut ClientSession,
+    ) -> Result<Vec<String>, SandboxStoreError> {
+        let mut cursor = members_collection(&self.database)
             .find(doc! {"expires_at": {"$gt": DateTime::from_millis(now)}})
             .limit(MAX_WRITERS + 1)
             .session(&mut *session)
             .await
             .map_err(unavailable)?;
-        let members: Vec<_> = cursor
+        let members: Vec<Document> = cursor
             .stream(&mut *session)
             .try_collect()
             .await
@@ -290,6 +314,16 @@ impl MongoReleasedRuntimes {
         if members.is_empty() || members.len() as i64 > MAX_WRITERS {
             return Err(SandboxStoreError::Conflict);
         }
+        let build = if expected_build.is_empty() {
+            let first = members[0].get_str("_id").map_err(corrupt)?;
+            writers
+                .get(first)
+                .ok_or(SandboxStoreError::Conflict)?
+                .build_digest
+                .as_str()
+        } else {
+            expected_build
+        };
         let mut live = writers
             .iter()
             .filter(|(_, writer)| {
@@ -299,16 +333,19 @@ impl MongoReleasedRuntimes {
                         .is_some_and(|until| until.timestamp_millis() > now)
             })
             .collect::<BTreeMap<_, _>>();
-        let mut pods = std::collections::BTreeSet::new();
-        let mut holder_ready = false;
+        let mut pods = BTreeSet::new();
+        let mut holder_ready = required_holder.is_none();
+        let mut sorted_ids = BTreeSet::new();
         for member in members {
             let id = member.get_str("_id").map_err(corrupt)?.to_owned();
             let writer = live.remove(&id).ok_or(SandboxStoreError::Conflict)?;
-            holder_ready |= id == lease.holder;
+            if required_holder == Some(id.as_str()) {
+                holder_ready = true;
+            }
             if member.get_bool("draining").map_err(corrupt)?
                 || member.get_i64("protocol").map_err(corrupt)?
                     != i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION)
-                || &writer.build_digest != build
+                || writer.build_digest != build
                 || !pods.insert(&writer.pod_uid)
                 || writer.ready_since.is_none_or(|since| {
                     now.saturating_sub(since.timestamp_millis()) < RELEASE_SETTLE.as_millis() as i64
@@ -316,9 +353,28 @@ impl MongoReleasedRuntimes {
             {
                 return Err(SandboxStoreError::Conflict);
             }
+            sorted_ids.insert(id);
+        }
+        if !holder_ready || !live.is_empty() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(sorted_ids.into_iter().collect())
+    }
+
+    async fn fence_member_rows(
+        &self,
+        ids: &[String],
+        admitted: Option<&BTreeSet<String>>,
+        operation: &'static str,
+        session: &mut ClientSession,
+    ) -> Result<FenceOutcome<()>, SandboxStoreError> {
+        if admitted.is_some_and(|admitted| ids.iter().any(|id| !admitted.contains(id))) {
+            return Ok(FenceOutcome::NeedMembers(ids.to_vec()));
+        }
+        for id in ids {
             let trace = crate::store::member_write_diagnostics::MemberWrite::start(
-                "runtime_release",
-                &id,
+                operation,
+                id,
                 None,
                 None,
                 Some(session.id()),
@@ -337,22 +393,10 @@ impl MongoReleasedRuntimes {
                         .session(&mut *session),
                 )
                 .await
-                .map_err(|error| {
-                    if crate::store::driver_code(&error) == Some(112) {
-                        SandboxStoreError::Unavailable(
-                            crate::store::agent_worker_transaction::startup_transaction::WRITE_CONFLICT
-                                .into(),
-                        )
-                    } else {
-                        unavailable(error)
-                    }
-                })?;
+                .map_err(fence_write_error)?;
             matched(fenced.matched_count)?;
         }
-        if !holder_ready || !live.is_empty() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(now)
+        Ok(FenceOutcome::Fenced(()))
     }
 
     pub(super) async fn server_now(&self) -> Result<i64, SandboxStoreError> {
@@ -366,8 +410,18 @@ impl MongoReleasedRuntimes {
     }
 }
 
-fn members_collection(database: &Database) -> Collection<Document> {
+pub(super) fn members_collection(database: &Database) -> Collection<Document> {
     majority_collection(database, super::super::agent_ownership::MEMBERS)
+}
+
+fn fence_write_error(error: mongodb::error::Error) -> SandboxStoreError {
+    if crate::store::driver_code(&error) == Some(112) {
+        SandboxStoreError::Unavailable(
+            crate::store::agent_worker_transaction::startup_transaction::WRITE_CONFLICT.into(),
+        )
+    } else {
+        unavailable(error)
+    }
 }
 
 fn matched(count: u64) -> Result<(), SandboxStoreError> {
@@ -390,8 +444,9 @@ impl MongoReleasedRuntimes {
     pub(crate) async fn fence_operator(
         &self,
         lane: ReleasedLane,
+        admitted: Option<&BTreeSet<String>>,
         session: &mut ClientSession,
-    ) -> Result<(), SandboxStoreError> {
+    ) -> Result<FenceOutcome<()>, SandboxStoreError> {
         let now = self.server_now().await?;
         let leader = format!("leaders.{}", lane_key(lane));
         let mut missing = doc! {};
@@ -411,7 +466,7 @@ impl MongoReleasedRuntimes {
             .find_one_and_update(filter, doc! {"$inc": {"decision_fence": 1_i64}})
             .session(&mut *session)
             .await
-            .map_err(unavailable)?
+            .map_err(fence_write_error)?
             .ok_or(SandboxStoreError::Conflict)?;
         let writers: BTreeMap<String, Writer> = mongodb::bson::deserialize_from_document(
             coordination
@@ -420,69 +475,10 @@ impl MongoReleasedRuntimes {
                 .clone(),
         )
         .map_err(corrupt)?;
-        let mut cursor = members_collection(&self.database)
-            .find(doc! {"expires_at": {"$gt": DateTime::from_millis(now)}})
-            .limit(MAX_WRITERS + 1)
-            .session(&mut *session)
+        let ids = self
+            .validated_cohort_ids(now, &writers, "", None, session)
+            .await?;
+        self.fence_member_rows(&ids, admitted, "runtime_release_operator", session)
             .await
-            .map_err(unavailable)?;
-        let members: Vec<Document> = cursor
-            .stream(&mut *session)
-            .try_collect()
-            .await
-            .map_err(unavailable)?;
-        if members.is_empty() || members.len() as i64 > MAX_WRITERS {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let mut live = writers
-            .iter()
-            .filter(|(_, writer)| {
-                writer.expires_at.timestamp_millis() > now
-                    || writer
-                        .boot_effect_until
-                        .is_some_and(|until| until.timestamp_millis() > now)
-            })
-            .collect::<BTreeMap<_, _>>();
-        // With no resolver to name the cohort's build, every member must share the first's.
-        let first = members[0].get_str("_id").map_err(corrupt)?;
-        let build = writers
-            .get(first)
-            .ok_or(SandboxStoreError::Conflict)?
-            .build_digest
-            .clone();
-        let mut pods = std::collections::BTreeSet::new();
-        for member in members {
-            let id = member.get_str("_id").map_err(corrupt)?.to_owned();
-            let writer = live.remove(&id).ok_or(SandboxStoreError::Conflict)?;
-            if member.get_bool("draining").map_err(corrupt)?
-                || member.get_i64("protocol").map_err(corrupt)?
-                    != i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION)
-                || writer.build_digest != build
-                || !pods.insert(&writer.pod_uid)
-                || writer.ready_since.is_none_or(|since| {
-                    now.saturating_sub(since.timestamp_millis()) < RELEASE_SETTLE.as_millis() as i64
-                })
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            let fenced = members_collection(&self.database)
-                .update_one(
-                    doc! {
-                        "_id": id, "draining": false,
-                        "protocol": i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION),
-                        "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-                    },
-                    doc! {"$inc": {"runtime_release_fence": 1_i64}},
-                )
-                .session(&mut *session)
-                .await
-                .map_err(unavailable)?;
-            matched(fenced.matched_count)?;
-        }
-        if live.is_empty() {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::Conflict)
-        }
     }
 }

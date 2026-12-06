@@ -29,12 +29,19 @@ impl MongoAgentStartupCustody {
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let store = &self.store;
+        let deadline = store_deadline();
         for attempt in 0..TRANSACTION_ATTEMPTS {
-            crate::store::contention::backoff(attempt).await;
+            if tokio::time::timeout_at(deadline, crate::store::contention::backoff(attempt))
+                .await
+                .is_err()
+                || tokio::time::Instant::now() >= deadline
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
             let (mut session, admission) = store
                 .open_admitted_session(
                     Some(&claim.lease.owner_member),
-                    store_deadline(),
+                    deadline,
                     "startup_open_notice",
                 )
                 .await

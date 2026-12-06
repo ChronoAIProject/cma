@@ -9,8 +9,15 @@ use layer2_core::released_runtime::{
 };
 use layer2_core::sandbox::SandboxStoreError;
 
-use crate::store::released_runtimes::MongoReleasedRuntimes;
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::{
+    agent_ownership::admission::store_deadline,
+    agent_worker_transaction::startup_transaction::WRITE_CONFLICT,
+    contention_backoff,
+    released_runtimes::{FenceOutcome, MongoReleasedRuntimes},
+    start_transaction,
+    transaction_terminal::{with_member_permit, GuardedTerminal as _},
+    TRANSACTION_ATTEMPTS,
+};
 
 const USAGE: &str =
     "usage: cma --runtime-pointer promote <agent|machine> <repository@sha256:<64 hex digits>>";
@@ -105,38 +112,101 @@ pub(crate) async fn promote(
     let (promoted, transition) = ready.promote(&evidence, &at)?;
     let released = promoted.freeze()?;
 
-    let mut session = lanes.session().await?;
-    let staged = async {
-        lanes.fence_operator(lane, &mut session).await?;
-        if lane == ReleasedLane::Agent && lanes.unresolved_legacy_dispatches(&mut session).await? {
-            return Err(PromotionRefusal::LegacyDispatches);
+    let deadline = store_deadline();
+    let mut target_members = lanes.live_member_ids().await?;
+    let mut last = None;
+    let mut attempt = 0usize;
+    let mut member_refreshes = 0usize;
+    while attempt < TRANSACTION_ATTEMPTS {
+        if tokio::time::timeout_at(deadline, contention_backoff(attempt))
+            .await
+            .is_err()
+            || tokio::time::Instant::now() >= deadline
+        {
+            return Err(PromotionRefusal::Store(
+                last.unwrap_or(SandboxStoreError::Conflict),
+            ));
         }
-        lanes
-            .replace(&current, observed.clone(), Some(&mut session))
+        let admitted_set: std::collections::BTreeSet<String> =
+            target_members.iter().cloned().collect();
+        let (mut session, admission) = lanes
+            .admitted_operator_session(&target_members, deadline)
             .await?;
-        lanes
-            .record_promotion(
-                &observed,
-                promoted.clone(),
-                transition.clone(),
-                &mut session,
-            )
-            .await?;
-        lanes
-            .replace(&promoted, released.clone(), Some(&mut session))
-            .await?;
-        Ok::<(), PromotionRefusal>(())
+        let result = with_member_permit(admission, async {
+            start_transaction(&mut session).await.map_err(|error| {
+                PromotionRefusal::Store(SandboxStoreError::Unavailable(error.to_string()))
+            })?;
+            let staged = async {
+                match lanes
+                    .fence_operator(lane, Some(&admitted_set), &mut session)
+                    .await?
+                {
+                    FenceOutcome::Fenced(()) => {}
+                    FenceOutcome::NeedMembers(members) => {
+                        return Ok(FenceOutcome::NeedMembers(members));
+                    }
+                }
+                if lane == ReleasedLane::Agent
+                    && lanes.unresolved_legacy_dispatches(&mut session).await?
+                {
+                    return Err(PromotionRefusal::LegacyDispatches);
+                }
+                lanes
+                    .replace(&current, observed.clone(), Some(&mut session))
+                    .await?;
+                lanes
+                    .record_promotion(
+                        &observed,
+                        promoted.clone(),
+                        transition.clone(),
+                        &mut session,
+                    )
+                    .await?;
+                lanes
+                    .replace(&promoted, released.clone(), Some(&mut session))
+                    .await?;
+                Ok::<FenceOutcome<()>, PromotionRefusal>(FenceOutcome::Fenced(()))
+            }
+            .await;
+            match staged {
+                Ok(FenceOutcome::Fenced(())) => {
+                    lanes.finish_promotion(&mut session, &transition).await?;
+                    Ok(FenceOutcome::Fenced(()))
+                }
+                Ok(FenceOutcome::NeedMembers(members)) => {
+                    let _ = session.abort_guarded().await;
+                    Ok(FenceOutcome::NeedMembers(members))
+                }
+                Err(refusal) => {
+                    // The command exits right after a refusal, before the background abort of a
+                    // dropped session would reach the server. Abort in line, so no fence lock
+                    // outlives it and no replica's writer lease lapses behind it.
+                    let _ = session.abort_guarded().await;
+                    Err(refusal)
+                }
+            }
+        })
+        .await;
+        match result {
+            Ok(FenceOutcome::Fenced(())) => return Ok(released),
+            Ok(FenceOutcome::NeedMembers(members)) => {
+                member_refreshes += 1;
+                if member_refreshes > TRANSACTION_ATTEMPTS {
+                    return Err(PromotionRefusal::Store(SandboxStoreError::Conflict));
+                }
+                target_members = members;
+            }
+            Err(PromotionRefusal::Store(error)) if matches!(&error, SandboxStoreError::Unavailable(text) if text == WRITE_CONFLICT) =>
+            {
+                last = Some(error);
+                attempt += 1;
+            }
+            Err(refusal) => return Err(refusal),
+        }
     }
-    .await;
-    if let Err(refusal) = staged {
-        // The command exits right after a refusal, before the background abort of a dropped
-        // session would reach the server. Abort in line, so no fence lock outlives it and no
-        // replica's writer lease lapses behind it.
-        let _ = session.abort_guarded().await;
-        return Err(refusal);
-    }
-    lanes.finish_promotion(&mut session, &transition).await?;
-    Ok(released)
+    Err(PromotionRefusal::Store(
+        last.unwrap_or(SandboxStoreError::Conflict),
+    ))
 }
 
 fn pinned(image: &str) -> bool {

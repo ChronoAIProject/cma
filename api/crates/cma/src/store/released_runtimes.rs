@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::durability::majority_collection;
 
+mod admission;
 mod bootstrap;
 mod legacy_dispatch;
 mod source;
@@ -18,7 +19,7 @@ pub(super) use legacy_dispatch::{
     pin_first_dispatch, pin_replacement_dispatch, reserve_initial_runtime_image,
 };
 pub(crate) use source::StoreReleasedRuntime;
-pub(crate) use writers::{BootWriter, ResolverLease};
+pub(crate) use writers::{BootWriter, FenceOutcome, ResolverLease};
 
 pub(crate) const COLLECTION: &str = "released_runtimes";
 pub(crate) const TRANSITIONS_COLLECTION: &str = "released_runtime_transitions";
@@ -98,33 +99,6 @@ impl MongoReleasedRuntimes {
             .await
             .map_err(unavailable)?;
         Ok(session)
-    }
-
-    pub(crate) async fn admitted_session(
-        &self,
-        ownership: Option<&super::agent_ownership::MongoAgentOwnership>,
-    ) -> Result<
-        (
-            ClientSession,
-            Option<super::transaction_terminal::AdmittedTransaction>,
-        ),
-        SandboxStoreError,
-    > {
-        use super::agent_ownership::admission::{admit_session, store_deadline, AdmittedOpenError};
-        let member =
-            ownership.and_then(super::agent_ownership::MongoAgentOwnership::admitted_member);
-        admit_session(
-            self.database.client(),
-            ownership,
-            member,
-            store_deadline(),
-            "runtime_release",
-        )
-        .await
-        .map_err(|error| match error {
-            AdmittedOpenError::Timeout => SandboxStoreError::Conflict,
-            AdmittedOpenError::Driver(error) => unavailable(error),
-        })
     }
 
     fn id(&self, lane: ReleasedLane) -> String {

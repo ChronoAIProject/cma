@@ -1,8 +1,9 @@
-//! Schedule the local writes that contend on one Manager's member document.
+//! Schedule the local writes that contend on Manager member documents.
 
 use super::MongoAgentOwnership;
 use crate::store::member_write_diagnostics::AdmissionTiming;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 use tokio::time::{timeout_at, Instant};
 
@@ -11,21 +12,27 @@ tokio::task_local! {
     pub(crate) static PUBLISH_CONNECTION_DEADLINE: Instant;
 }
 
-#[derive(Clone, Copy, Default)]
+/// Cap consecutive priority turns while normal waiters are queued so sustained
+/// overlapping renewals cannot starve StartAgent, Release, or rollback writes.
+const MAX_CONSECUTIVE_PRIORITY_TURNS: usize = 2;
+const MAX_CACHED_MEMBER_LANES: usize = 64;
+
+#[derive(Default)]
 struct State {
     held: bool,
     maintenance_waiting: usize,
+    next_ticket: u64,
+    normal_queue: VecDeque<u64>,
+    consecutive_priority_turns: usize,
 }
 
-pub(super) struct MemberAdmission {
-    member: String,
+struct MemberQueue {
     state: watch::Sender<State>,
 }
 
-impl MemberAdmission {
-    pub(super) fn new(member: String) -> Self {
+impl MemberQueue {
+    fn new() -> Self {
         Self {
-            member,
             state: watch::channel(State::default()).0,
         }
     }
@@ -35,19 +42,48 @@ impl MemberAdmission {
         deadline: Instant,
         maintenance: bool,
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
+        let mut normal = (!maintenance).then(|| NormalWaiter::new(self));
+        let _maintenance = maintenance.then(|| MaintenanceWaiter::new(self));
         let mut changes = self.state.subscribe();
-        let _waiter = maintenance.then(|| MaintenanceWaiter::new(self));
         timeout_at(deadline, async {
             loop {
+                let ticket = normal.as_ref().and_then(|waiter| waiter.ticket);
                 if Instant::now() < deadline
                     && self.state.send_if_modified(|state| {
-                        if state.held || (!maintenance && state.maintenance_waiting > 0) {
+                        if state.held {
+                            return false;
+                        }
+                        if maintenance {
+                            if !state.normal_queue.is_empty()
+                                && state.consecutive_priority_turns
+                                    >= MAX_CONSECUTIVE_PRIORITY_TURNS
+                            {
+                                return false;
+                            }
+                            state.held = true;
+                            state.consecutive_priority_turns =
+                                state.consecutive_priority_turns.saturating_add(1);
+                            return true;
+                        }
+                        let Some(ticket) = ticket else {
+                            return false;
+                        };
+                        let priority_must_yield =
+                            state.consecutive_priority_turns >= MAX_CONSECUTIVE_PRIORITY_TURNS;
+                        if state.normal_queue.front() != Some(&ticket)
+                            || (state.maintenance_waiting > 0 && !priority_must_yield)
+                        {
                             return false;
                         }
                         state.held = true;
+                        state.normal_queue.pop_front();
+                        state.consecutive_priority_turns = 0;
                         true
                     })
                 {
+                    if let Some(waiter) = &mut normal {
+                        waiter.ticket = None;
+                    }
                     return MemberPermit(self.clone(), None);
                 }
                 if Instant::now() >= deadline {
@@ -63,14 +99,120 @@ impl MemberAdmission {
     }
 }
 
-struct MaintenanceWaiter<'a>(&'a MemberAdmission);
+pub(crate) struct MemberAdmission {
+    member: String,
+    lanes: Mutex<BTreeMap<String, Arc<MemberQueue>>>,
+}
+
+impl MemberAdmission {
+    pub(crate) fn new(member: String) -> Self {
+        let mut lanes = BTreeMap::new();
+        if !member.is_empty() {
+            lanes.insert(member.clone(), Arc::new(MemberQueue::new()));
+        }
+        Self {
+            member,
+            lanes: Mutex::new(lanes),
+        }
+    }
+
+    fn lane(&self, member: &str) -> Arc<MemberQueue> {
+        let mut lanes = self
+            .lanes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(queue) = lanes.get(member) {
+            return Arc::clone(queue);
+        }
+        if lanes.len() >= MAX_CACHED_MEMBER_LANES {
+            let local = &self.member;
+            lanes.retain(|id, queue| id == local || Arc::strong_count(queue) > 1);
+        }
+        let queue = Arc::new(MemberQueue::new());
+        lanes.insert(member.to_owned(), Arc::clone(&queue));
+        queue
+    }
+
+    #[cfg(test)]
+    async fn acquire(
+        self: &Arc<Self>,
+        deadline: Instant,
+        maintenance: bool,
+    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
+        self.acquire_for(&self.member, deadline, maintenance).await
+    }
+
+    async fn acquire_for(
+        &self,
+        member: &str,
+        deadline: Instant,
+        maintenance: bool,
+    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
+        let queue = self.lane(member);
+        queue.acquire(deadline, maintenance).await
+    }
+
+    pub(crate) async fn admit_member(
+        &self,
+        member: &str,
+        deadline: Instant,
+        operation: &'static str,
+    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
+        let started = Instant::now();
+        let mut timing = AdmissionTiming::start(member, operation, started, deadline);
+        let maintenance = is_priority_operation(operation);
+        let mut permit = self.acquire_for(member, deadline, maintenance).await;
+        if let Ok(permit) = &mut permit {
+            if let Some(timing) = &mut timing {
+                timing.acquired(Instant::now());
+            }
+            permit.1 = timing.take();
+        }
+        metrics::histogram!(
+            "cma_member_write_admission_wait_seconds",
+            "operation" => operation,
+            "outcome" => if permit.is_ok() { "admitted" } else { "deadline" }
+        )
+        .record(started.elapsed().as_secs_f64());
+        permit
+    }
+
+    /// Acquire permits for every unique non-empty member in deterministic sorted
+    /// order so opposite-direction cross-member operations never AB-BA deadlock.
+    pub(crate) async fn admit_members(
+        &self,
+        members: &[&str],
+        deadline: Instant,
+        operation: &'static str,
+    ) -> Result<Vec<MemberPermit>, tokio::time::error::Elapsed> {
+        let ordered: BTreeSet<&str> = members
+            .iter()
+            .copied()
+            .filter(|member| !member.is_empty())
+            .collect();
+        let mut permits = Vec::with_capacity(ordered.len());
+        for member in ordered {
+            permits.push(self.admit_member(member, deadline, operation).await?);
+        }
+        Ok(permits)
+    }
+}
+
+fn is_priority_operation(operation: &str) -> bool {
+    matches!(
+        operation,
+        "heartbeat" | "drain" | "renew" | "renew_batch" | "renew_lifecycle"
+    )
+}
+
+struct MaintenanceWaiter<'a>(&'a MemberQueue);
 
 impl<'a> MaintenanceWaiter<'a> {
-    fn new(admission: &'a MemberAdmission) -> Self {
-        admission
+    fn new(queue: &'a MemberQueue) -> Self {
+        queue
             .state
             .send_modify(|state| state.maintenance_waiting += 1);
-        Self(admission)
+        Self(queue)
     }
 }
 
@@ -82,7 +224,39 @@ impl Drop for MaintenanceWaiter<'_> {
     }
 }
 
-pub(crate) struct MemberPermit(Arc<MemberAdmission>, Option<AdmissionTiming>);
+struct NormalWaiter<'a> {
+    queue: &'a MemberQueue,
+    ticket: Option<u64>,
+}
+
+impl<'a> NormalWaiter<'a> {
+    fn new(queue: &'a MemberQueue) -> Self {
+        let mut assigned = 0;
+        queue.state.send_modify(|state| {
+            assigned = state.next_ticket;
+            state.next_ticket = state.next_ticket.wrapping_add(1);
+            state.normal_queue.push_back(assigned);
+        });
+        Self {
+            queue,
+            ticket: Some(assigned),
+        }
+    }
+}
+
+impl Drop for NormalWaiter<'_> {
+    fn drop(&mut self) {
+        if let Some(ticket) = self.ticket.take() {
+            self.queue.state.send_if_modified(|state| {
+                let before = state.normal_queue.len();
+                state.normal_queue.retain(|queued| *queued != ticket);
+                state.normal_queue.len() != before
+            });
+        }
+    }
+}
+
+pub(crate) struct MemberPermit(Arc<MemberQueue>, Option<AdmissionTiming>);
 
 impl MemberPermit {
     pub(in crate::store) fn diagnostic_id(&self) -> Option<u64> {
@@ -131,12 +305,19 @@ pub(crate) async fn admit_member_update(
     update: mongodb::bson::Document,
     operation: &'static str,
 ) -> Result<mongodb::results::UpdateResult, layer2_core::sandbox::store::SandboxStoreError> {
+    let deadline = store_deadline();
     let mut last_conflict = None;
     for attempt in 0..crate::store::TRANSACTION_ATTEMPTS {
-        crate::store::contention_backoff(attempt).await;
+        if timeout_at(deadline, crate::store::contention_backoff(attempt))
+            .await
+            .is_err()
+            || Instant::now() >= deadline
+        {
+            break;
+        }
         let _permit = match ownership {
             Some(ownership) => ownership
-                .admit_member_write(member, store_deadline(), operation)
+                .admit_member_write(member, deadline, operation)
                 .await
                 .map_err(|_| layer2_core::sandbox::store::SandboxStoreError::Conflict)?,
             None => None,
@@ -177,14 +358,52 @@ pub(crate) async fn admit_session(
     ),
     AdmittedOpenError,
 > {
-    let permit = match (ownership, member) {
-        (Some(ownership), Some(member)) => ownership
-            .admit_member_write(member, deadline, operation)
+    let members: [&str; 1];
+    let slice: &[&str] = match member {
+        Some(member) => {
+            members = [member];
+            &members
+        }
+        None => &[],
+    };
+    admit_session_members(client, ownership, slice, deadline, operation).await
+}
+
+pub(crate) async fn admit_session_members(
+    client: &mongodb::Client,
+    ownership: Option<&MongoAgentOwnership>,
+    members: &[&str],
+    deadline: Instant,
+    operation: &'static str,
+) -> Result<
+    (
+        mongodb::ClientSession,
+        Option<crate::store::transaction_terminal::AdmittedTransaction>,
+    ),
+    AdmittedOpenError,
+> {
+    let permits = match ownership {
+        Some(ownership) if !members.is_empty() => ownership
+            .admit_member_writes(members, deadline, operation)
             .await
             .map_err(|_| AdmittedOpenError::Timeout)?,
-        _ => None,
+        _ => Vec::new(),
     };
-    let session = if permit.is_some() {
+    admit_session_with_permits(client, permits, deadline).await
+}
+
+pub(crate) async fn admit_session_with_permits(
+    client: &mongodb::Client,
+    permits: Vec<MemberPermit>,
+    deadline: Instant,
+) -> Result<
+    (
+        mongodb::ClientSession,
+        Option<crate::store::transaction_terminal::AdmittedTransaction>,
+    ),
+    AdmittedOpenError,
+> {
+    let session = if !permits.is_empty() {
         timeout_at(deadline, client.start_session())
             .await
             .map_err(|_| AdmittedOpenError::Timeout)?
@@ -195,8 +414,8 @@ pub(crate) async fn admit_session(
             .await
             .map_err(AdmittedOpenError::Driver)?
     };
-    let admission = permit.map(|permit| {
-        crate::store::transaction_terminal::AdmittedTransaction::new(permit, &session)
+    let admission = (!permits.is_empty()).then(|| {
+        crate::store::transaction_terminal::AdmittedTransaction::with_permits(permits, &session)
     });
     Ok((session, admission))
 }
@@ -207,9 +426,7 @@ impl MongoAgentOwnership {
     }
 
     pub(crate) fn uses_member_admission(&self, member: &str) -> bool {
-        self.admission
-            .as_ref()
-            .is_some_and(|gate| gate.member == member)
+        self.admission.is_some() && !member.is_empty()
     }
 
     pub(crate) async fn admit_member_write(
@@ -218,71 +435,27 @@ impl MongoAgentOwnership {
         deadline: Instant,
         operation: &'static str,
     ) -> Result<Option<MemberPermit>, tokio::time::error::Elapsed> {
-        let Some(gate) = self.admission.as_ref().filter(|gate| gate.member == member) else {
+        let Some(gate) = self.admission.as_ref().filter(|_| !member.is_empty()) else {
             return Ok(None);
         };
-        let started = Instant::now();
-        let mut timing = AdmissionTiming::start(member, operation, started, deadline);
-        let maintenance = matches!(
-            operation,
-            "heartbeat" | "drain" | "renew" | "renew_batch" | "renew_lifecycle"
-        );
-        let mut permit = gate.acquire(deadline, maintenance).await;
-        if let Ok(permit) = &mut permit {
-            if let Some(timing) = &mut timing {
-                timing.acquired(Instant::now());
-            }
-            permit.1 = timing.take();
-        }
-        metrics::histogram!(
-            "cma_member_write_admission_wait_seconds",
-            "operation" => operation,
-            "outcome" => if permit.is_ok() { "admitted" } else { "deadline" }
-        )
-        .record(started.elapsed().as_secs_f64());
-        permit.map(Some)
+        gate.admit_member(member, deadline, operation)
+            .await
+            .map(Some)
+    }
+
+    pub(crate) async fn admit_member_writes(
+        &self,
+        members: &[&str],
+        deadline: Instant,
+        operation: &'static str,
+    ) -> Result<Vec<MemberPermit>, tokio::time::error::Elapsed> {
+        let Some(gate) = self.admission.as_ref() else {
+            return Ok(Vec::new());
+        };
+        gate.admit_members(members, deadline, operation).await
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[tokio::test(start_paused = true)]
-    async fn maintenance_gets_the_first_turn_and_other_members_progress() {
-        let member = Arc::new(MemberAdmission::new("member-a".into()));
-        let other = Arc::new(MemberAdmission::new("member-b".into()));
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let held = member.acquire(deadline, false).await.unwrap();
-        let low = member.acquire(deadline, false);
-        let high = member.acquire(deadline, true);
-        tokio::pin!(low, high);
-        assert!(futures_util::poll!(&mut low).is_pending());
-        assert!(futures_util::poll!(&mut high).is_pending());
-        let _other = other.acquire(deadline, false).await.unwrap();
-        drop(held);
-        assert!(futures_util::poll!(&mut low).is_pending());
-        let priority = high.await.unwrap();
-        assert!(futures_util::poll!(&mut low).is_pending());
-        drop(priority);
-        assert!(low.await.is_ok());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn dropped_and_expired_maintenance_waiters_release_priority() {
-        let member = Arc::new(MemberAdmission::new("member".into()));
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let held = member.acquire(deadline, false).await.unwrap();
-        let mut cancelled = Box::pin(member.acquire(deadline, true));
-        assert!(futures_util::poll!(&mut cancelled).is_pending());
-        drop(cancelled);
-        assert!(member
-            .acquire(Instant::now() + Duration::from_millis(1), true)
-            .await
-            .is_err());
-        drop(held);
-        assert!(member.acquire(deadline, false).await.is_ok());
-        assert!(member.acquire(Instant::now(), true).await.is_err());
-    }
-}
+#[path = "admission_tests.rs"]
+mod tests;

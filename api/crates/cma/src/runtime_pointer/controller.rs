@@ -7,10 +7,10 @@ use layer2_core::sandbox::SandboxStoreError;
 
 use super::*;
 use crate::store::{
-    agent_ownership::MongoAgentOwnership,
+    agent_ownership::{admission::store_deadline, MongoAgentOwnership},
     agent_worker_transaction::startup_transaction::WRITE_CONFLICT,
     contention_backoff,
-    released_runtimes::{BootWriter, ResolverLease, StoreReleasedRuntime},
+    released_runtimes::{BootWriter, FenceOutcome, ResolverLease, StoreReleasedRuntime},
     start_transaction,
     transaction_terminal::{with_member_permit, GuardedTerminal as _},
     TRANSACTION_ATTEMPTS,
@@ -191,6 +191,19 @@ impl RuntimePointerController {
         Ok(())
     }
 
+    async fn initial_fence_members(&self) -> Result<Vec<String>, SandboxStoreError> {
+        let mut members = self.release.lanes.live_member_ids().await?;
+        if let Some(local) = self
+            .ownership
+            .as_deref()
+            .and_then(MongoAgentOwnership::admitted_member)
+            .filter(|local| !members.iter().any(|id| id == local))
+        {
+            members.push(local.to_owned());
+        }
+        Ok(members)
+    }
+
     async fn promote_with_retry(
         &self,
         lane: ReleasedLane,
@@ -198,21 +211,45 @@ impl RuntimePointerController {
         observed: &layer2_core::released_runtime::CandidateRelease,
         lease: &ResolverLease,
     ) -> Result<layer2_core::released_runtime::ReleasedTransition, SandboxStoreError> {
+        let deadline = store_deadline();
+        let mut target_members = self.initial_fence_members().await?;
         let mut last = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            contention_backoff(attempt).await;
+        let mut attempt = 0usize;
+        let mut member_refreshes = 0usize;
+        while attempt < TRANSACTION_ATTEMPTS {
+            if tokio::time::timeout_at(deadline, contention_backoff(attempt))
+                .await
+                .is_err()
+                || tokio::time::Instant::now() >= deadline
+            {
+                return Err(last.unwrap_or(SandboxStoreError::Conflict));
+            }
+            let admitted_set: std::collections::BTreeSet<String> =
+                target_members.iter().cloned().collect();
+            let admitted_ref = self
+                .ownership
+                .as_deref()
+                .and_then(MongoAgentOwnership::admitted_member)
+                .map(|_| &admitted_set);
             let (mut session, admission) = self
                 .release
                 .lanes
-                .admitted_session(self.ownership.as_deref())
+                .admitted_session_for_members(self.ownership.as_deref(), &target_members, deadline)
                 .await?;
             let result = with_member_permit(admission, async {
                 start_transaction(&mut session).await.map_err(unavailable)?;
                 let outcome = async {
-                    self.release
+                    match self
+                        .release
                         .lanes
-                        .fence_writers(lease, &mut session)
-                        .await?;
+                        .fence_writers(lease, admitted_ref, &mut session)
+                        .await?
+                    {
+                        FenceOutcome::Fenced(_) => {}
+                        FenceOutcome::NeedMembers(members) => {
+                            return Ok(FenceOutcome::NeedMembers(members));
+                        }
+                    }
                     if lane == ReleasedLane::Agent
                         && self
                             .release
@@ -244,20 +281,28 @@ impl RuntimePointerController {
                         .lanes
                         .finish_promotion(&mut session, &transition)
                         .await?;
-                    Ok(transition)
+                    Ok(FenceOutcome::Fenced(transition))
                 }
                 .await;
-                if outcome.is_err() {
+                if matches!(outcome, Err(_) | Ok(FenceOutcome::NeedMembers(_))) {
                     let _ = session.abort_guarded().await;
                 }
                 outcome
             })
             .await;
             match result {
-                Ok(value) => return Ok(value),
+                Ok(FenceOutcome::Fenced(value)) => return Ok(value),
+                Ok(FenceOutcome::NeedMembers(members)) => {
+                    member_refreshes += 1;
+                    if member_refreshes > TRANSACTION_ATTEMPTS {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    target_members = members;
+                }
                 Err(error) if matches!(&error, SandboxStoreError::Unavailable(text) if text == WRITE_CONFLICT) =>
                 {
                     last = Some(error);
+                    attempt += 1;
                 }
                 Err(error) => return Err(error),
             }
@@ -303,21 +348,45 @@ impl RuntimePointerController {
             .as_ref()
             .map(|candidate| candidate.image.clone());
         let has_candidate = next.candidate.is_some();
+        let deadline = store_deadline();
+        let mut target_members = self.initial_fence_members().await?;
         let mut last = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            contention_backoff(attempt).await;
+        let mut attempt = 0usize;
+        let mut member_refreshes = 0usize;
+        while attempt < TRANSACTION_ATTEMPTS {
+            if tokio::time::timeout_at(deadline, contention_backoff(attempt))
+                .await
+                .is_err()
+                || tokio::time::Instant::now() >= deadline
+            {
+                return Err(last.unwrap_or(SandboxStoreError::Conflict));
+            }
+            let admitted_set: std::collections::BTreeSet<String> =
+                target_members.iter().cloned().collect();
+            let admitted_ref = self
+                .ownership
+                .as_deref()
+                .and_then(MongoAgentOwnership::admitted_member)
+                .map(|_| &admitted_set);
             let (mut session, admission) = self
                 .release
                 .lanes
-                .admitted_session(self.ownership.as_deref())
+                .admitted_session_for_members(self.ownership.as_deref(), &target_members, deadline)
                 .await?;
             let result = with_member_permit(admission, async {
                 start_transaction(&mut session).await.map_err(unavailable)?;
                 let outcome = async {
-                    self.release
+                    match self
+                        .release
                         .lanes
-                        .fence_writers(lease, &mut session)
-                        .await?;
+                        .fence_writers(lease, admitted_ref, &mut session)
+                        .await?
+                    {
+                        FenceOutcome::Fenced(_) => {}
+                        FenceOutcome::NeedMembers(members) => {
+                            return Ok(FenceOutcome::NeedMembers(members));
+                        }
+                    }
                     if lane == ReleasedLane::Agent
                         && has_candidate
                         && refusal.is_none()
@@ -334,17 +403,17 @@ impl RuntimePointerController {
                         .replace(current, next.clone(), Some(&mut session))
                         .await?;
                     session.commit_guarded().await.map_err(unavailable)?;
-                    Ok(())
+                    Ok(FenceOutcome::Fenced(()))
                 }
                 .await;
-                if outcome.is_err() {
+                if matches!(outcome, Err(_) | Ok(FenceOutcome::NeedMembers(_))) {
                     let _ = session.abort_guarded().await;
                 }
                 outcome
             })
             .await;
             match result {
-                Ok(()) => {
+                Ok(FenceOutcome::Fenced(())) => {
                     tracing::info!(
                         ?lane,
                         ?candidate,
@@ -353,9 +422,17 @@ impl RuntimePointerController {
                     );
                     return Ok(());
                 }
+                Ok(FenceOutcome::NeedMembers(members)) => {
+                    member_refreshes += 1;
+                    if member_refreshes > TRANSACTION_ATTEMPTS {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    target_members = members;
+                }
                 Err(error) if matches!(&error, SandboxStoreError::Unavailable(text) if text == WRITE_CONFLICT) =>
                 {
                     last = Some(error);
+                    attempt += 1;
                 }
                 Err(error) => return Err(error),
             }

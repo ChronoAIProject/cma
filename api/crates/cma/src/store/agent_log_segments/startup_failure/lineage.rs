@@ -40,15 +40,22 @@ pub(in crate::store) async fn reject_lineage(
     }
     let mut rejection = None;
     let at = layer2_core::now_rfc3339();
+    let deadline = store_deadline();
     for attempt in 0..TRANSACTION_ATTEMPTS {
-        crate::store::contention::backoff(attempt).await;
+        if tokio::time::timeout_at(deadline, crate::store::contention::backoff(attempt))
+            .await
+            .is_err()
+            || tokio::time::Instant::now() >= deadline
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
         if !scope_is_current() {
             return Ok(false);
         }
         let (mut session, admission) = store
             .open_admitted_session(
                 Some(&claim.lease.owner_member),
-                store_deadline(),
+                deadline,
                 "startup_reject_lineage",
             )
             .await

@@ -4,7 +4,6 @@ use crate::store::transaction_terminal::{
     with_member_permit, with_member_permit_until_settled, AdmittedTransaction,
 };
 use layer2_core::agent_ownership::STORE_DEADLINE_MS;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
 use mongodb::bson::Bson;
 use mongodb::error::{Error, ErrorKind, WriteConcernError, WriteFailure};
 use mongodb::options::{ReadConcern, ReadPreference};
@@ -131,41 +130,115 @@ impl MongoAgentOwnership {
             row.insert("pod_uid", &claim.pod_uid);
             row.insert("container_incarnation", &claim.container_incarnation);
         }
-        self.members.insert_one(row).await.map_err(unavailable)?;
-        // Only when the kernel lock and pod mountinfo prove the exact prior
-        // container incarnation terminated, conditionally expire that single member.
-        if let super::incarnation::IncarnationClaim::Acquired(claim) = incarnation {
-            if let Some(prior) = claim.prior {
-                let superseded = self
-                    .members
-                    .update_one(
-                        doc! {
-                            "_id": &prior.instance_id,
-                            "pod_uid": &claim.pod_uid,
-                            "container_incarnation": &prior.container_incarnation,
-                            "terminated_by_incarnation": { "$exists": false },
-                        },
-                        doc! {
-                            "$set": {
-                                "expires_at": mongodb::bson::DateTime::from_millis(now_ms.saturating_sub(1)),
-                                "draining": true,
-                                "terminated_by_incarnation": &member.instance_id,
-                            }
-                        },
+        let mut target_members = vec![member.instance_id.as_str()];
+        let prior_target = match &incarnation {
+            super::incarnation::IncarnationClaim::Acquired(claim) => {
+                claim.prior.as_ref().map(|prior| {
+                    target_members.push(prior.instance_id.as_str());
+                    (
+                        claim.pod_uid.as_str(),
+                        claim.container_incarnation.as_str(),
+                        prior.instance_id.as_str(),
+                        prior.container_incarnation.as_str(),
                     )
-                    .await
-                    .map_err(unavailable)?;
-                if superseded.modified_count == 1 {
-                    tracing::info!(
-                        instance_id = %member.instance_id,
-                        prior_instance_id = %prior.instance_id,
-                        pod_uid = %claim.pod_uid,
-                        prior_incarnation = %prior.container_incarnation,
-                        current_incarnation = %claim.container_incarnation,
-                        "superseded proved-terminated prior AM container incarnation"
-                    );
-                }
+                })
             }
+            super::incarnation::IncarnationClaim::Unavailable => None,
+        };
+        let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
+        let mut inserted = false;
+        let mut superseded_prior = false;
+        let mut attempt = 0usize;
+        loop {
+            if timeout_at(deadline, crate::store::contention::backoff(attempt))
+                .await
+                .is_err()
+                || Instant::now() >= deadline
+            {
+                return Err(unavailable("member registration timed out"));
+            }
+            let permits = self
+                .admit_member_writes(&target_members, deadline, "register")
+                .await
+                .map_err(unavailable)?;
+            let mut session = timeout_at(deadline, self.client.start_session())
+                .await
+                .map_err(unavailable)?
+                .map_err(unavailable)?;
+            let admission =
+                (!permits.is_empty()).then(|| AdmittedTransaction::with_permits(permits, &session));
+            let step = with_member_permit(admission, async {
+                if !inserted {
+                    let trace = MemberWrite::start(
+                        "register",
+                        &member.instance_id,
+                        None,
+                        None,
+                        Some(session.id()),
+                    );
+                    trace
+                        .observe_match(
+                            self.members.insert_one(row.clone()).session(&mut session),
+                            |_| 1,
+                        )
+                        .await?;
+                    inserted = true;
+                }
+                // Only when the kernel lock and pod mountinfo prove the exact prior
+                // container incarnation terminated, conditionally expire that single member.
+                if let Some((pod_uid, _, prior_id, prior_incarnation)) = prior_target {
+                    let trace = MemberWrite::start(
+                        "register_expire_prior",
+                        prior_id,
+                        None,
+                        None,
+                        Some(session.id()),
+                    );
+                    let superseded = trace
+                        .observe(
+                            self.members
+                                .update_one(
+                                    doc! {
+                                        "_id": prior_id,
+                                        "pod_uid": pod_uid,
+                                        "container_incarnation": prior_incarnation,
+                                        "terminated_by_incarnation": { "$exists": false },
+                                    },
+                                    doc! {
+                                        "$set": {
+                                            "expires_at": mongodb::bson::DateTime::from_millis(
+                                                now_ms.saturating_sub(1),
+                                            ),
+                                            "draining": true,
+                                            "terminated_by_incarnation": &member.instance_id,
+                                        }
+                                    },
+                                )
+                                .session(&mut session),
+                        )
+                        .await?;
+                    superseded_prior = superseded.modified_count == 1;
+                }
+                Ok::<(), Error>(())
+            })
+            .await;
+            match step {
+                Ok(()) => break,
+                Err(error) if crate::store::driver_code(&error) == Some(112) => attempt += 1,
+                Err(error) => return Err(unavailable(error)),
+            }
+        }
+        if let Some((pod_uid, current_incarnation, prior_id, prior_incarnation)) =
+            prior_target.filter(|_| superseded_prior)
+        {
+            tracing::info!(
+                instance_id = %member.instance_id,
+                prior_instance_id = %prior_id,
+                pod_uid = %pod_uid,
+                prior_incarnation = %prior_incarnation,
+                current_incarnation = %current_incarnation,
+                "superseded proved-terminated prior AM container incarnation"
+            );
         }
         let membership = self.current_membership().await?;
         if !membership.members.iter().any(|row| {
@@ -182,43 +255,44 @@ impl MongoAgentOwnership {
     ) -> Result<Membership, OwnershipError> {
         let (filter, change) = membership_update(instance_id, true);
         let operation = "drain";
-        let updated = if self.uses_member_admission(instance_id) {
-            let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
-            timeout_at(deadline, async {
-                let permit = self
-                    .admit_member_write(instance_id, deadline, operation)
-                    .await
-                    .map_err(unavailable)?;
-                let mut session = self.client.start_session().await.map_err(unavailable)?;
-                with_member_permit(
-                    permit.map(|permit| AdmittedTransaction::new(permit, &session)),
-                    async {
-                        let trace = MemberWrite::start(
-                            operation,
-                            instance_id,
-                            None,
-                            None,
-                            Some(session.id()),
-                        );
-                        trace
-                            .observe(
-                                self.members
-                                    .update_one(filter, change)
-                                    .session(&mut session),
-                            )
-                            .await
-                    },
-                )
+        let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
+        let mut attempt = 0usize;
+        let updated = loop {
+            if timeout_at(deadline, crate::store::contention::backoff(attempt))
                 .await
-                .map_err(unavailable)
-            })
-            .await
-            .map_err(unavailable)??
-        } else {
-            MemberWrite::start(operation, instance_id, None, None, None)
-                .observe(self.members.update_one(filter, change))
+                .is_err()
+                || Instant::now() >= deadline
+            {
+                return Err(unavailable("member drain timed out"));
+            }
+            let permit = self
+                .admit_member_write(instance_id, deadline, operation)
+                .await
+                .map_err(unavailable)?;
+            let mut session = timeout_at(deadline, self.client.start_session())
                 .await
                 .map_err(unavailable)?
+                .map_err(unavailable)?;
+            let result = with_member_permit(
+                permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+                async {
+                    let trace =
+                        MemberWrite::start(operation, instance_id, None, None, Some(session.id()));
+                    trace
+                        .observe(
+                            self.members
+                                .update_one(filter.clone(), change.clone())
+                                .session(&mut session),
+                        )
+                        .await
+                },
+            )
+            .await;
+            match result {
+                Ok(updated) => break updated,
+                Err(error) if crate::store::driver_code(&error) == Some(112) => attempt += 1,
+                Err(error) => return Err(unavailable(error)),
+            }
         };
         if updated.matched_count != 1 {
             self.validate_member_expiry(instance_id).await?;
@@ -399,64 +473,5 @@ fn heartbeat_requires_a_positive_whole_millisecond_after_the_response_margin() {
     );
 }
 
-pub(super) fn lifecycle_coll(resource: LifecycleResource) -> &'static str {
-    match resource {
-        LifecycleResource::Sandbox => super::super::sandbox_mongo::SANDBOXES,
-        LifecycleResource::Workspace => super::super::sandbox_mongo::WORKSPACES,
-        LifecycleResource::Agent => super::super::sandbox_mongo::AGENTS,
-        LifecycleResource::Outbox => "outbox_debts",
-    }
-}
-
-pub(super) type LifecycleRenewalSets<'a> = std::collections::BTreeMap<
-    LifecycleResource,
-    Vec<(&'a LifecycleLeaseClaim, LifecycleLeaseClaim)>,
->;
-
-pub(super) fn lifecycle_renewal_sets<'a>(
-    member: &str,
-    claims: &'a [LifecycleLeaseClaim],
-    now_ms: i64,
-) -> Result<LifecycleRenewalSets<'a>, OwnershipError> {
-    let mut grouped = std::collections::BTreeMap::new();
-    let mut ids = std::collections::BTreeSet::new();
-    for claim in claims {
-        if claim.resource_id.is_empty()
-            || claim.lease.owner_member != member
-            || !ids.insert((claim.resource, claim.resource_id.as_str()))
-        {
-            return Err(invalid(
-                "expected one exact lifecycle claim per resource of the serving member",
-            ));
-        }
-        let executing = claim.lease.phase == OpExecPhase::Executing;
-        if now_ms >= claim.lease.lease_until_ms
-            || (executing && now_ms >= claim.lease.deadline_at_ms)
-        {
-            continue;
-        }
-        let mut renewed = claim
-            .lease
-            .renew(now_ms)
-            .unwrap_or_else(|| claim.lease.clone());
-        if executing {
-            // A takeover can already hold custody past the execution deadline.
-            // Preserve that expiry and cap any Executing extension at the deadline.
-            renewed.lease_until_ms = renewed
-                .lease_until_ms
-                .min(renewed.deadline_at_ms)
-                .max(claim.lease.lease_until_ms);
-        }
-        grouped
-            .entry(claim.resource)
-            .or_insert_with(Vec::new)
-            .push((
-                claim,
-                LifecycleLeaseClaim {
-                    lease: renewed,
-                    ..claim.clone()
-                },
-            ));
-    }
-    Ok(grouped)
-}
+mod lifecycle;
+pub(super) use lifecycle::{lifecycle_coll, lifecycle_renewal_sets, LifecycleRenewalSets};

@@ -69,15 +69,19 @@ pub(crate) struct AdmittedTransaction {
 
 impl AdmittedTransaction {
     pub(crate) fn new(permit: MemberPermit, session: &ClientSession) -> Self {
-        Self::with_permit(Some(permit), session)
+        Self::with_permits(vec![permit], session)
     }
 
     pub(super) fn with_permit(permit: Option<MemberPermit>, session: &ClientSession) -> Self {
+        Self::with_permits(permit.into_iter().collect(), session)
+    }
+
+    pub(crate) fn with_permits(permits: Vec<MemberPermit>, session: &ClientSession) -> Self {
         Self {
             session_id: session.id().clone(),
             guard: KillOnDrop {
                 armed: Some((session.client(), session.id().clone())),
-                permit,
+                permits,
             },
         }
     }
@@ -85,8 +89,8 @@ impl AdmittedTransaction {
     pub(crate) async fn scope<T>(&self, attempt: impl Future<Output = T>) -> T {
         let permit_id = self
             .guard
-            .permit
-            .as_ref()
+            .permits
+            .first()
             .and_then(MemberPermit::diagnostic_id);
         ADMITTED_SESSION
             .scope((self.session_id.clone(), permit_id), attempt)
@@ -145,7 +149,7 @@ async fn run_admitted_boxed<T>(
     let Some(AdmittedTransaction { session_id, guard }) = admission else {
         return attempt.await;
     };
-    let permit_id = guard.permit.as_ref().and_then(MemberPermit::diagnostic_id);
+    let permit_id = guard.permits.first().and_then(MemberPermit::diagnostic_id);
     let result = ADMITTED_SESSION
         .scope((session_id, permit_id), attempt)
         .await;
@@ -219,7 +223,7 @@ pub(crate) async fn kill_session(client: &Client, lsid: &Document) -> Result<()>
 
 pub(super) struct KillOnDrop {
     armed: Option<(Client, Document)>,
-    permit: Option<MemberPermit>,
+    permits: Vec<MemberPermit>,
 }
 
 impl KillOnDrop {
@@ -230,7 +234,7 @@ impl KillOnDrop {
             .unwrap_or(false);
         Self {
             armed: (!covered).then(|| (session.client(), session.id().clone())),
-            permit: None,
+            permits: Vec::new(),
         }
     }
 
@@ -244,7 +248,7 @@ impl Drop for KillOnDrop {
         let Some((client, lsid)) = self.armed.take() else {
             return;
         };
-        let permit = self.permit.take();
+        let permits = std::mem::take(&mut self.permits);
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             tracing::warn!(
                 "cancelled transaction terminal command has no runtime to end its session"
@@ -255,9 +259,9 @@ impl Drop for KillOnDrop {
             async move {
                 let mut timing = CommandTiming::start("kill_session", Some(&lsid));
                 if let Some(timing) = &mut timing {
-                    timing.set_permit(permit.as_ref().and_then(MemberPermit::diagnostic_id));
+                    timing.set_permit(permits.first().and_then(MemberPermit::diagnostic_id));
                 }
-                let _permit = permit;
+                let _permits = permits;
                 let result =
                     tokio::time::timeout(KILL_DEADLINE, kill_session(&client, &lsid)).await;
                 if let Some(timing) = &mut timing {

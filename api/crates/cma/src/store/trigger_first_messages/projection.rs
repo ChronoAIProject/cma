@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::agent_log_telemetry::ScanCaller;
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, FirstMessageDelivery};
 
@@ -8,7 +9,7 @@ pub(in crate::store) async fn project_terminal(
     store: &MongoSandboxStore,
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
-) -> Result<(), SandboxStoreError> {
+) -> Result<(), TransactionLogError> {
     if !command.status.is_terminal()
         || command.work.dispatch.is_some()
         || !command.receipt.envelope.is_first_message()
@@ -20,7 +21,7 @@ pub(in crate::store) async fn project_terminal(
         .find_one(doc! {"_id":command.receipt.envelope.agent_id.as_str()})
         .session(&mut *session)
         .await
-        .map_err(unavailable)?
+        .map_err(TransactionLogError::Driver)?
     else {
         return Ok(());
     };
@@ -39,7 +40,17 @@ pub(in crate::store) async fn project_terminal(
     if first.state != FirstMessageDelivery::Queued {
         return Ok(());
     }
-    store.fence_agent_effect(&agent.id, session).await?;
+    store
+        .fence_agent_effect_transaction(&agent.id, session)
+        .await
+        .map_err(|error| match error {
+            crate::store::agent_ownership::FenceError::Domain(error) => {
+                TransactionLogError::Domain(error)
+            }
+            crate::store::agent_ownership::FenceError::Driver(error) => {
+                TransactionLogError::Driver(error)
+            }
+        })?;
     let at = command
         .work
         .failure
@@ -63,11 +74,7 @@ pub(in crate::store) async fn project_terminal(
             Ok(())
         },
     )
-    .await
-    .map_err(|error| match error {
-        super::super::agent_log_integrity::TransactionLogError::Domain(error) => error,
-        super::super::agent_log_integrity::TransactionLogError::Driver(error) => unavailable(error),
-    })?;
+    .await?;
     agent.revision = previous_revision
         .checked_add(1)
         .ok_or(SandboxStoreError::Conflict)?;
@@ -87,13 +94,7 @@ pub(in crate::store) async fn project_terminal(
 
     let semantic =
         crate::store::agent_log_integrity::audit_checkpoint(store, &prior_agent, &entries, session)
-            .await
-            .map_err(|error| match error {
-                super::super::agent_log_integrity::TransactionLogError::Domain(error) => error,
-                super::super::agent_log_integrity::TransactionLogError::Driver(error) => {
-                    unavailable(error)
-                }
-            })?;
+            .await?;
     let integrity = super::super::agent_log_integrity::prepare_append(
         &agent,
         &summary,
@@ -111,10 +112,17 @@ pub(in crate::store) async fn project_terminal(
     )?;
     fields.insert("agent_log_integrity_v1", integrity.integrity);
     fields.insert("last_seq", agent.conversation.last_seq as i64);
-    let changed = store.agents.update_one(doc! {"_id":agent.id.as_str(),"revision":previous_revision as i64,"last_seq":previous_seq as i64},
-        doc! {"$set":fields}).session(&mut *session).await.map_err(unavailable)?;
+    let changed = store
+        .agents
+        .update_one(
+            doc! {"_id":agent.id.as_str(),"revision":previous_revision as i64,"last_seq":previous_seq as i64},
+            doc! {"$set":fields},
+        )
+        .session(&mut *session)
+        .await
+        .map_err(TransactionLogError::Driver)?;
     if changed.matched_count != 1 {
-        return Err(SandboxStoreError::Conflict);
+        return Err(SandboxStoreError::Conflict.into());
     }
     store
         .agent_log
@@ -122,6 +130,6 @@ pub(in crate::store) async fn project_terminal(
         .insert_one(&integrity.documents[0])
         .session(session)
         .await
-        .map_err(unavailable)?;
+        .map_err(TransactionLogError::Driver)?;
     Ok(())
 }

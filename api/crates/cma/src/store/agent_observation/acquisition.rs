@@ -37,9 +37,19 @@ impl MongoAgentObservation {
         instance: &str,
         replace: Option<&AgentObservationToken>,
     ) -> Result<Document, ObservationDestinationError> {
+        let deadline = store_deadline();
         for attempt in 0..TRANSACTION_ATTEMPTS {
             if attempt > 0 {
-                tokio::time::sleep(Duration::from_millis(10 << (attempt - 1))).await;
+                if tokio::time::timeout_at(
+                    deadline,
+                    tokio::time::sleep(Duration::from_millis(10 << (attempt - 1))),
+                )
+                .await
+                .is_err()
+                    || tokio::time::Instant::now() >= deadline
+                {
+                    return Err(unavailable("observation acquisition contention").into());
+                }
                 // A concurrent winner saves another source write only if its
                 // custody is usable. An unexpired row alone proves no placement.
                 if let Some(row) = self
@@ -62,11 +72,19 @@ impl MongoAgentObservation {
                     }
                 }
             }
+            let takeover_members: [&str; 2];
+            let admitted_members: &[&str] = match replace {
+                Some(replaced) => {
+                    takeover_members = [replaced.instance_id.as_str(), instance];
+                    &takeover_members
+                }
+                None => &[],
+            };
             let (mut session, admission) = self
                 .source
-                .open_admitted_session(
-                    replace.is_some().then_some(instance),
-                    store_deadline(),
+                .open_admitted_session_for_members(
+                    admitted_members,
+                    deadline,
                     "observation_acquire",
                 )
                 .await
