@@ -116,7 +116,7 @@ async fn observation_is_negotiated_read_only_and_does_not_wait_for_the_effect_ga
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let held = supervisor.operation_gate.lock().await;
+    let held = supervisor.operation_gate.write().await;
     let database = fixture
         .config
         .state_root
@@ -246,7 +246,7 @@ async fn legacy_observation_reports_migration_required_without_recovering_a_temp
     let temporary = path.join(".unpublished.tmp");
     std::fs::write(&temporary, b"unpublished bytes").unwrap();
     let status = supervisor.runtime_status(fixture.request()).await.unwrap();
-    let held = supervisor.operation_gate.lock().await;
+    let held = supervisor.operation_gate.write().await;
     let observation = supervisor.ledger_observation(status).await.unwrap();
     assert_eq!(
         observation.ledger,

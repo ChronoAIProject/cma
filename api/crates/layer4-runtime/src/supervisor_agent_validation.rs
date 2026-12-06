@@ -121,6 +121,7 @@ impl Supervisor {
         permit: &MutationPermit,
         mut binding: SlotBinding,
     ) -> Fenced<SlotBinding> {
+        let _worktree = self.worktree_gate.lock().await;
         let ledger = self.mutations.mutation_ledger()?;
         let operation = binding.worktree_operation()?.to_owned();
         let base = binding

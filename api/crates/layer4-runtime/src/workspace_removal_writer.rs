@@ -26,7 +26,7 @@ fn identity(config: &RuntimeConfig, boot_id: &str) -> Result<Writer> {
     })
 }
 
-fn lock(config: &RuntimeConfig, create: bool) -> Result<File> {
+fn lock(config: &RuntimeConfig, create: bool, shared: bool) -> Result<File> {
     if create {
         crate::fs_durability::create_dir_all(&config.state_root).map_err(io_error)?;
     }
@@ -46,7 +46,12 @@ fn lock(config: &RuntimeConfig, create: bool) -> Result<File> {
     if !metadata.is_file() || metadata.len() != 0 {
         return Err(invalid());
     }
-    file.try_lock().map_err(|_| {
+    let locked = if shared {
+        file.try_lock_shared()
+    } else {
+        file.try_lock()
+    };
+    locked.map_err(|_| {
         RuntimeError::unavailable(
             "workspace_removal_writer_busy",
             "Workspace removal writer is held by another operation",
@@ -87,7 +92,7 @@ pub(crate) fn claim(config: &RuntimeConfig, boot_id: &str) -> Result<Option<File
     if config.home_identity.is_none() {
         return Ok(None);
     }
-    let guard = lock(config, true)?;
+    let guard = lock(config, true, false)?;
     let next = identity(config, boot_id)?;
     if read(config)?.is_some_and(|old| {
         old.sandbox_id != next.sandbox_id
@@ -139,7 +144,15 @@ pub(crate) fn publish_claim(config: &RuntimeConfig, boot_id: &str) -> Result<()>
 }
 
 pub(crate) fn guard(config: &RuntimeConfig, boot_id: &str) -> Result<File> {
-    let file = lock(config, false)?;
+    guard_with_mode(config, boot_id, false)
+}
+
+pub(crate) fn guard_shared(config: &RuntimeConfig, boot_id: &str) -> Result<File> {
+    guard_with_mode(config, boot_id, true)
+}
+
+fn guard_with_mode(config: &RuntimeConfig, boot_id: &str, shared: bool) -> Result<File> {
+    let file = lock(config, false, shared)?;
     if read(config)? != Some(identity(config, boot_id)?) {
         return Err(invalid());
     }

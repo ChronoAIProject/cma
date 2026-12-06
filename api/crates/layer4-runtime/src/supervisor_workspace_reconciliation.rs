@@ -16,6 +16,13 @@ impl Supervisor {
         crate::workspace_removal_writer::guard(&self.config, &self.boot_id).map(Some)
     }
 
+    pub(crate) fn removal_writer_shared_guard(&self) -> Result<Option<std::fs::File>> {
+        if self.config.home_identity.is_none() {
+            return Ok(None);
+        }
+        crate::workspace_removal_writer::guard_shared(&self.config, &self.boot_id).map(Some)
+    }
+
     /// The caller holds the operation and removal-writer guards.
     pub(crate) async fn ensure_historical_workspace_removal_idle(
         &self,
