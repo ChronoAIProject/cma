@@ -22,15 +22,12 @@ impl MaintenancePlan {
     pub(super) fn complete(receipt: MaintenanceReceipt) -> Self {
         Self(Plan::Complete(Box::new(receipt)))
     }
-
     pub(super) fn numbered(admission: NumberedAdmission) -> Self {
         Self(Plan::Numbered(Box::new(admission)))
     }
-
     pub(super) fn refused(sandbox: Sandbox, refusal: Refusal) -> Self {
         Self::complete(MaintenanceReceipt::refused(sandbox, refusal))
     }
-
     fn apply<'a>(
         self,
         store: &'a MongoSandboxStore,
@@ -130,6 +127,8 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
         ),
         _ => None,
     };
+    let aligned = request.align_inactivity_clock(admitted_at_ms);
+    let request = aligned.as_ref().unwrap_or(request);
     let capture_segments = matches!(request, MaintenanceRequest::Inactivity(_))
         && sandbox_uses_segments(store, request.sandbox_id()).await?;
     let mut scope = TransactionScope::start(session)

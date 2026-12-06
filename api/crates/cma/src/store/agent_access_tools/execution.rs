@@ -108,6 +108,21 @@ impl MongoAgentAccessToolSource {
             operation.diagnostic("quarantine_capacity", "capacity_exhausted", 0);
             return Err(AdapterError::TransactionCleanupCapacityExhausted);
         }
+        if let Operation::Setup(capability) = &operation {
+            match self.setup_fast(capability, deadline).await {
+                setup_fast::FastSetup::Confirmed => return Ok(Outcome::Confirmed),
+                setup_fast::FastSetup::Refused => {
+                    operation.diagnostic("read_write", "authority_rejected", 0);
+                    return Err(refused());
+                }
+                setup_fast::FastSetup::Erasing => return Err(AdapterError::AccessRevoked),
+                setup_fast::FastSetup::Unavailable(category) => {
+                    operation.diagnostic("read_write", category, 0);
+                    return Err(unavailable(()));
+                }
+                setup_fast::FastSetup::Fallback => {}
+            }
+        }
         let parent = self
             .resolve_parent_sandbox(&operation, agent.as_ref(), deadline)
             .await?;

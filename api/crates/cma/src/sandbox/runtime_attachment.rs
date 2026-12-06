@@ -281,6 +281,51 @@ fn runtime_absent() -> AdapterError {
     AdapterError::Unavailable("bound runtime is unavailable pending reconciliation".into())
 }
 
+/// Returns the already-bound handle for a fresh `StartAgent` Open when every
+/// identity field verified by Layer 4's `open-complete` guard is present on the
+/// durable Sandbox binding, skipping a redundant pre-Open status round-trip.
+pub(crate) fn fresh_bound_runtime_handle(
+    sandbox: &Sandbox,
+    expected_generation: u64,
+    expected_boot_id: &str,
+    expected_home_identity: &str,
+) -> Option<RuntimeHandle> {
+    if sandbox.status != SandboxStatus::Active
+        || expected_generation == 0
+        || expected_boot_id.is_empty()
+        || expected_home_identity.is_empty()
+    {
+        return None;
+    }
+    let binding = sandbox.runtime.as_ref()?;
+    let home_identity = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .and_then(|attachment| attachment.identity().ok())?;
+    (!binding.runtime_id.is_empty()
+        && binding.provision_generation == Some(expected_generation)
+        && binding.valid_boot_id()
+        && binding.boot_id.as_deref() == Some(expected_boot_id)
+        && home_identity == expected_home_identity)
+        .then(|| RuntimeHandle(binding.runtime_id.clone()))
+}
+
+/// Errors on a direct fresh Open that require falling back to a full bound
+/// runtime inspection (cold replica cache miss, superseded cached generation,
+/// or runtime replacement mismatch before reconciliation).
+pub(crate) fn needs_fresh_open_inspection<T>(result: &layer3_adapter::Result<T>) -> bool {
+    match result {
+        Err(AdapterError::AccessRevoked) => true,
+        Err(AdapterError::Unavailable(message)) => message.starts_with("unknown runtime "),
+        Err(AdapterError::Rejected(message)) => {
+            message.starts_with("runtime_mutation_identity:")
+        }
+        _ => false,
+    }
+}
+
 impl RuntimeHydrator {
     pub(crate) fn shared(
         adapter: Arc<dyn SandboxAdapter>,
@@ -364,5 +409,30 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
         self.adapter
             .hydrate_retained_runtime(&request, boot_id, &authority)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn needs_fresh_open_inspection_matches_cold_or_mismatched_runtime_errors_only() {
+        assert!(needs_fresh_open_inspection::<()>(&Err(
+            AdapterError::AccessRevoked
+        )));
+        assert!(needs_fresh_open_inspection::<()>(&Err(
+            AdapterError::Unavailable("unknown runtime agent-sandbox:abc".into())
+        )));
+        assert!(needs_fresh_open_inspection::<()>(&Err(
+            AdapterError::Rejected("runtime_mutation_identity: mismatch".into())
+        )));
+        assert!(!needs_fresh_open_inspection(&Ok(())));
+        assert!(!needs_fresh_open_inspection::<()>(&Err(
+            AdapterError::Unavailable("receiver timed out".into())
+        )));
+        assert!(!needs_fresh_open_inspection::<()>(&Err(
+            AdapterError::Rejected("open refused".into())
+        )));
     }
 }

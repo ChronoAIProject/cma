@@ -79,6 +79,24 @@ impl MaintenanceRequest {
             | Self::RetainedTransitionAbort { requested_at, .. } => requested_at,
         }
     }
+
+    /// Align live sweep-start inactivity timestamps with the Mongo admission
+    /// clock when they straddle a whole-second boundary, leaving synthetic-clock
+    /// tests (>10s drift or earlier server clocks) untouched.
+    pub(super) fn align_inactivity_clock(&self, admitted_at_ms: Option<i64>) -> Option<Self> {
+        let Self::Inactivity(request) = self else {
+            return None;
+        };
+        let at_secs = u64::try_from(admitted_at_ms?).ok()? / 1_000;
+        let req_secs = layer2_core::seconds_from_rfc3339(&request.requested_at)?;
+        if at_secs <= req_secs || at_secs - req_secs > 10 {
+            return None;
+        }
+        let mut aligned = request.clone();
+        let aligned_at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at_secs);
+        aligned.requested_at = layer2_core::rfc3339_at(aligned_at);
+        Some(Self::Inactivity(aligned))
+    }
 }
 
 impl MongoSandboxStore {
@@ -336,4 +354,53 @@ pub(super) async fn publish_retained_abort(
             ApplyError::Domain(SandboxStoreError::Corrupt(message))
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::store::InactivityPauseCause;
+
+    fn inactivity_request(requested_at: &str) -> MaintenanceRequest {
+        MaintenanceRequest::Inactivity(SandboxInactivityPauseRequest {
+            sandbox_id: SandboxId("sbx_clock_align".into()),
+            requested_at: requested_at.into(),
+            pause_after_seconds: 900,
+            auto_pause_enabled: true,
+            expected_policy_revision: None,
+            cause: InactivityPauseCause::Inactivity,
+        })
+    }
+
+    #[test]
+    fn align_inactivity_clock_handles_live_drift_same_second_and_synthetic_clocks() {
+        let request = inactivity_request("2026-12-06T21:40:00Z");
+        let base_secs = layer2_core::seconds_from_rfc3339("2026-12-06T21:40:00Z").unwrap();
+        let base_ms = i64::try_from(base_secs * 1_000).unwrap();
+
+        let drifted = request
+            .align_inactivity_clock(Some(base_ms + 1_150))
+            .expect("+1s live drift must align");
+        assert_eq!(drifted.requested_at(), "2026-12-06T21:40:01Z");
+
+        let max_drift = request
+            .align_inactivity_clock(Some(base_ms + 10_999))
+            .expect("+10s drift within bound must align");
+        assert_eq!(max_drift.requested_at(), "2026-12-06T21:40:10Z");
+
+        assert!(request.align_inactivity_clock(Some(base_ms)).is_none());
+        assert!(request
+            .align_inactivity_clock(Some(base_ms + 999))
+            .is_none());
+        assert!(request
+            .align_inactivity_clock(Some(base_ms - 1_000))
+            .is_none());
+        assert!(request
+            .align_inactivity_clock(Some(base_ms - 60_000))
+            .is_none());
+        assert!(request
+            .align_inactivity_clock(Some(base_ms + 11_000))
+            .is_none());
+        assert!(request.align_inactivity_clock(None).is_none());
+    }
 }
