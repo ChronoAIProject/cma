@@ -47,6 +47,7 @@ struct State {
     desktop_readiness: std::sync::Mutex<&'static str>,
     replaced: AtomicBool,
     wrong_owner: AtomicBool,
+    duplicate_owned_pod: AtomicBool,
     restarted: AtomicBool,
     missing_incarnation: AtomicBool,
     hold_response: AtomicBool,

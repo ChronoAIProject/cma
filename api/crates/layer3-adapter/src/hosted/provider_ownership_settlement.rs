@@ -173,6 +173,9 @@ impl ReceiverFence {
                 .with_control_token(client.control_token(&pod.sandbox_name))
                 .with_native_binding(runtime.clone(), pod.clone())
                 .with_native_identity(identity);
+        // Keep captured receiver identity and pool entries isolated on the
+        // detached TransportState while inheriting the shared physical
+        // 16-session gate from `self.template.native_sessions`.
         let mut transport = self.template.clone();
         transport.state = Arc::new(Mutex::new(
             native_pool::revoke_state(&endpoint).ok_or_else(native_pool::retired)?,
@@ -182,7 +185,9 @@ impl ReceiverFence {
             generation: expected.generation,
             home_identity: expected.home_identity.clone(),
         });
-        let response = transport.control_exchange(&endpoint, &request).await?;
+        let response = RuntimeWorkloadClass::Continuity
+            .scope(transport.control_exchange(&endpoint, &request))
+            .await?;
         verify_replacement_status(response, expected)?;
         if client.pod_binding(runtime).await? != *pod {
             return Err(native_pool::retired());

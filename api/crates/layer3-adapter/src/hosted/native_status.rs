@@ -46,9 +46,11 @@ impl ProviderHostedControlTransport {
             }
             return Ok(());
         }
-        // This isolated control exchange never changes the serving transport or its pools.
-        let probe =
+        // This isolated control exchange never changes the serving transport's
+        // identity bindings, while sharing its physical 16-session gate.
+        let mut probe =
             Self::for_agent_sandbox_with_transport(client.as_ref().clone(), self.native_transport)?;
+        probe.native_sessions = self.native_sessions.clone();
         probe
             .bind_native_identity(handle, &request.sandbox_id, digest)
             .await?;
@@ -152,9 +154,12 @@ impl ProviderHostedControlTransport {
         endpoint: RuntimeEndpoint,
         binding: &crate::agent_sandbox::PodBinding,
     ) -> crate::Result<Option<crate::RuntimeInspection>> {
-        let slot = self
-            .native_slot_for(&endpoint, native_pool::NativeHttpLane::Status)
-            .await?;
+        let (_wake, slot) = {
+            let slot = self
+                .native_slot_for(&endpoint, native_pool::NativeHttpLane::Status)
+                .await?;
+            (native_pool::session::NotifyOnDrop(slot.wake_handle()), slot)
+        };
         let mut cancelled = slot.cancellation();
         // Keep the checked-out exchange out of the timeout and cancellation state.
         let exchange = Box::pin(async {

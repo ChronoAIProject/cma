@@ -27,7 +27,8 @@ pub(super) async fn busy_fixture(reserve: usize) -> (Fixture, Vec<RuntimeHandle>
     fixture.state.hold_response.store(true, Ordering::SeqCst);
     let mut held = Requests::new();
     let mut handles = Vec::new();
-    let ordinary_limit = 16 - reserve;
+    let effective_reserve = native_pool::session::effective_session_reserve(reserve);
+    let ordinary_limit = native_pool::MAX_HTTP_SESSIONS - effective_reserve;
     for index in 0..ordinary_limit {
         let name = format!("busy-{index}");
         let handle = RuntimeHandle::new(format!("agent-sandbox:{name}:{}", sandbox_uid(&name)));
@@ -122,9 +123,35 @@ async fn challenge(
 #[tokio::test]
 async fn disabled_session_reserve_retains_full_pool_refusal_despite_free_request_permits() {
     let (fixture, handles, held) = busy_fixture(0).await;
+    assert_eq!(handles.len(), 12);
     let distinct = fixture.endpoint().await;
     let sibling = fixture.transport.endpoint(&handles[0]).await.unwrap();
+    let fifth = fixture.transport.endpoint(&handles[4]).await.unwrap();
+    // Configured reserve 0 still enforces the 4-session Ownership floor.
     for (endpoint, lane) in [(&distinct, Control), (&sibling, Ownership)] {
+        assert_capacity(
+            fixture
+                .transport
+                .native_slot_for(endpoint, lane)
+                .await
+                .err()
+                .expect("ordinary admission must preserve the 4-session floor"),
+            RuntimeWorkloadClass::Ordinary,
+        );
+    }
+    let mut reserved = Vec::new();
+    for handle in &handles[..4] {
+        let ep = fixture.transport.endpoint(handle).await.unwrap();
+        reserved.push(
+            fixture
+                .transport
+                .native_slot_for_class(&ep, Ownership, RuntimeWorkloadClass::Control)
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 16);
+    for (endpoint, lane) in [(&distinct, Control), (&fifth, Ownership)] {
         for class in [
             RuntimeWorkloadClass::Continuity,
             RuntimeWorkloadClass::Control,
@@ -136,16 +163,17 @@ async fn disabled_session_reserve_retains_full_pool_refusal_despite_free_request
                     .unwrap(),
                 class,
             );
-            assert_eq!(fixture.transport.runtime_capacity.available_requests(), 16);
+            assert_eq!(fixture.transport.runtime_capacity.available_requests(), 20);
         }
     }
-    assert_eq!(fixture.state.requests.lock().unwrap().len(), 16);
+    drop(reserved);
+    assert_eq!(fixture.state.requests.lock().unwrap().len(), 12);
     finish(&fixture, handles, held).await;
 }
 
 #[tokio::test]
 async fn session_reserve_protects_privileged_requests_on_distinct_runtimes_and_lanes() {
-    let (fixture, handles, mut held) = busy_fixture(2).await;
+    let (fixture, handles, mut held) = busy_fixture(4).await;
     let distinct = fixture.endpoint().await;
     let sibling = fixture.transport.endpoint(&handles[0]).await.unwrap();
     drop(fixture.transport.native_slot(&sibling).await.unwrap());
@@ -166,7 +194,7 @@ async fn session_reserve_protects_privileged_requests_on_distinct_runtimes_and_l
                 .unwrap(),
             RuntimeWorkloadClass::Ordinary,
         );
-        assert_eq!(fixture.transport.runtime_capacity.available_requests(), 18);
+        assert_eq!(fixture.transport.runtime_capacity.available_requests(), 20);
         for class in [
             RuntimeWorkloadClass::Continuity,
             RuntimeWorkloadClass::Control,
@@ -182,7 +210,7 @@ async fn session_reserve_protects_privileged_requests_on_distinct_runtimes_and_l
             let _: crate::owner_protocol::OwnerChallenge =
                 serde_json::from_slice(&response.bytes).unwrap();
             response.recycle().await.unwrap();
-            assert_eq!(fixture.transport.runtime_capacity.available_requests(), 18);
+            assert_eq!(fixture.transport.runtime_capacity.available_requests(), 20);
             assert!(
                 held.try_join_next().is_none(),
                 "ordinary work was interrupted"
@@ -200,6 +228,20 @@ async fn session_reserve_protects_privileged_requests_on_distinct_runtimes_and_l
     let second = challenge(&fixture, &sibling, Ownership, RuntimeWorkloadClass::Control)
         .await
         .unwrap();
+    let extra_one = fixture.transport.endpoint(&handles[1]).await.unwrap();
+    let extra_two = fixture.transport.endpoint(&handles[2]).await.unwrap();
+    let extra_slots = [
+        fixture
+            .transport
+            .native_slot_for_class(&extra_one, Ownership, RuntimeWorkloadClass::Control)
+            .await
+            .unwrap(),
+        fixture
+            .transport
+            .native_slot_for_class(&extra_two, Ownership, RuntimeWorkloadClass::Control)
+            .await
+            .unwrap(),
+    ];
     assert_eq!(fixture.transport.state.lock().await.native_http.len(), 16);
     for class in [
         RuntimeWorkloadClass::Continuity,
@@ -239,6 +281,7 @@ async fn session_reserve_protects_privileged_requests_on_distinct_runtimes_and_l
         held.try_join_next().is_none(),
         "idle eviction must preserve active sessions"
     );
+    drop(extra_slots);
     second.recycle().await.unwrap();
     third.recycle().await.unwrap();
     finish(&fixture, handles, held).await;
@@ -331,14 +374,14 @@ async fn session_reserve_releases_cancelled_and_panicked_admission_without_evict
 
 #[tokio::test]
 async fn session_reserve_preserves_same_lane_serialization_and_fresh_identity() {
-    let (fixture, handles, held) = busy_fixture(2).await;
+    let (fixture, handles, held) = busy_fixture(4).await;
     let busy = fixture.transport.endpoint(&handles[0]).await.unwrap();
     let mut waiting = Box::pin(
         RuntimeWorkloadClass::Control
             .scope(fixture.transport.control(&busy, &RequestFrame::Resources)),
     );
     assert!(futures_util::poll!(waiting.as_mut()).is_pending());
-    assert_eq!(fixture.state.requests.lock().unwrap().len(), 14);
+    assert_eq!(fixture.state.requests.lock().unwrap().len(), 12);
     let endpoint = fixture.endpoint().await;
     challenge(
         &fixture,
