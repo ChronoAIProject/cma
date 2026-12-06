@@ -6,6 +6,9 @@ mod media;
 pub(crate) mod media_card_edit;
 pub(crate) mod media_edit;
 mod media_presentation;
+mod protocol;
+#[cfg(test)]
+mod protocol_tests;
 pub(crate) mod structured;
 #[cfg(test)]
 pub(crate) mod structured_tests;
@@ -103,22 +106,11 @@ impl TelegramClient {
     }
     async fn call(&self, token: &Secret, method: &str, body: &Value) -> Result<Value, Error> {
         let (status, value) = self.call_raw(token, method, body).await?;
-        if status.as_u16() == 429 || value["error_code"] == 429 {
-            return Err(Error::RateLimited(
-                value["parameters"]["retry_after"]
-                    .as_u64()
-                    .unwrap_or(1)
-                    .clamp(1, 3600),
-            ));
-        }
-        if !status.is_success() || value["ok"] != true {
-            return Err(if status.is_client_error() {
-                Error::Rejected
-            } else {
-                Error::Unconfirmed
-            });
-        }
-        value.get("result").cloned().ok_or(Error::Unconfirmed)
+        cmaeg_telegram::classify_response(
+            status.as_u16(),
+            value,
+            cmaeg_telegram::ResponseKind::Call,
+        )
     }
     pub async fn send_message(
         &self,
@@ -162,13 +154,7 @@ impl TelegramClient {
         text: &str,
         markup: Option<&Value>,
     ) -> Result<Value, Error> {
-        let mut body = json!({"chat_id":chat_id,"text":text});
-        if let Some(thread_id) = thread_id {
-            body["message_thread_id"] = thread_id.into();
-        }
-        if let Some(markup) = markup {
-            body["reply_markup"] = markup.clone();
-        }
+        let body = cmaeg_telegram::message::text_body(chat_id, thread_id, text, markup);
         self.call(token, "sendMessage", &body).await
     }
     pub async fn edit_message(
@@ -197,10 +183,7 @@ impl TelegramClient {
         chat_id: &str,
         thread_id: Option<&str>,
     ) -> Result<(), Error> {
-        let mut body = json!({"chat_id":chat_id,"action":"typing"});
-        if let Some(thread) = thread_id {
-            body["message_thread_id"] = thread.into();
-        }
+        let body = cmaeg_telegram::message::typing_body(chat_id, thread_id);
         if self.call(token, "sendChatAction", &body).await? != true {
             return Err(Error::Unconfirmed);
         }

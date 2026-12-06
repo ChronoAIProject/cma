@@ -13,23 +13,8 @@ pub(crate) enum Mutation<'a> {
     Rename { name: &'a str },
 }
 
-/// General is proven from the retained native forum envelope, never a missing ID alone.
-pub(crate) enum Scope {
-    Numbered(String),
-    General,
-}
-pub(crate) struct CreatedTopic {
-    pub id: String,
-    pub name: String,
-}
-impl Scope {
-    pub(crate) fn id(&self) -> &str {
-        match self {
-            Self::Numbered(id) => id,
-            Self::General => "1",
-        }
-    }
-}
+use cmaeg_telegram::topics as protocol;
+pub(crate) use cmaeg_telegram::topics::{valid_chat, valid_topic, CreatedTopic, Scope};
 
 impl TelegramClient {
     pub(crate) async fn create_topic(
@@ -55,18 +40,7 @@ impl TelegramClient {
                 &json!({"chat_id":chat,"name":name}),
             )
             .await?;
-        let id = value["message_thread_id"]
-            .as_i64()
-            .filter(|id| *id > 1)
-            .ok_or(Error::Unconfirmed)?
-            .to_string();
-        if value["name"] != name || !value["icon_color"].is_u64() {
-            return Err(Error::Unconfirmed);
-        }
-        Ok(CreatedTopic {
-            id,
-            name: name.into(),
-        })
+        protocol::parse_created_topic(&value, name)
     }
     /// Requires administrator rights even for a creator-owned topic.
     /// Reads are completed before the shared tool performs its final custody check.
@@ -86,12 +60,7 @@ impl TelegramClient {
         let value = self
             .call(token, "getChat", &json!({"chat_id":chat}))
             .await?;
-        if value["id"].as_i64().map(|v| v.to_string()).as_deref() != Some(chat)
-            || value["type"] != "supergroup"
-            || value["is_forum"] != true
-        {
-            return Err(Error::Rejected);
-        }
+        protocol::validate_forum(&value, chat)?;
         let value = self
             .call(
                 token,
@@ -99,18 +68,7 @@ impl TelegramClient {
                 &json!({"chat_id":chat,"user_id":bot.parse::<i64>().map_err(|_| Error::Rejected)?}),
             )
             .await?;
-        if value["user"]["id"]
-            .as_i64()
-            .map(|v| v.to_string())
-            .as_deref()
-            != Some(bot)
-            || value["user"]["is_bot"] != true
-            || !(value["status"] == "creator"
-                || (value["status"] == "administrator" && value["can_manage_topics"] == true))
-        {
-            return Err(Error::Rejected);
-        }
-        Ok(())
+        protocol::validate_topic_member(&value, bot)
     }
 
     pub(crate) async fn manage_topic(
@@ -127,16 +85,10 @@ impl TelegramClient {
         {
             return Err(Error::Rejected);
         }
-        let mut body = json!({"chat_id":chat});
-        if let Scope::Numbered(id) = topic {
-            body["message_thread_id"] = json!(id.parse::<i64>().map_err(|_| Error::Rejected)?);
-        }
-        let method = match (action, topic) {
-            (Mutation::Close, Scope::General) => "closeGeneralForumTopic",
-            (Mutation::Reopen, Scope::General) => "reopenGeneralForumTopic",
-            (Mutation::Close, Scope::Numbered(_)) => "closeForumTopic",
-            (Mutation::Reopen, Scope::Numbered(_)) => "reopenForumTopic",
-            (Mutation::Rename { name }, scope) => {
+        let action = match action {
+            Mutation::Close => protocol::Mutation::Close,
+            Mutation::Reopen => protocol::Mutation::Reopen,
+            Mutation::Rename { name } => {
                 // Telegram accepts 128 characters; the shared public contract is 100.
                 if name.trim().is_empty()
                     || name.chars().count() > 100
@@ -144,13 +96,10 @@ impl TelegramClient {
                 {
                     return Err(Error::Rejected);
                 }
-                body["name"] = json!(name);
-                match scope {
-                    Scope::General => "editGeneralForumTopic",
-                    Scope::Numbered(_) => "editForumTopic",
-                }
+                protocol::Mutation::Rename { name }
             }
         };
+        let (method, body) = protocol::mutation_request(chat, topic, action)?;
         let result = self.call(token, method, &body).await?;
         if result != true {
             return Err(Error::Unconfirmed);
@@ -158,17 +107,6 @@ impl TelegramClient {
         Ok(())
     }
 }
-pub(crate) fn valid_chat(chat: &str) -> bool {
-    chat.parse::<i64>()
-        .is_ok_and(|id| id < 0 && id.to_string() == chat)
-}
-pub(crate) fn valid_topic(topic: &str) -> bool {
-    // General is topic 1 and has distinct Bot API operations. Never infer it from no topic.
-    topic
-        .parse::<i64>()
-        .is_ok_and(|id| id > 1 && id.to_string() == topic)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
