@@ -1271,3 +1271,246 @@ async fn startup_recovery_resumes_conflict_cleanup_after_either_trash_move() {
     drop(supervisor);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn startup_recovery_defers_locked_conflict_branch_without_blocking_boot_or_unrelated_slots() {
+    use crate::install::InstallIntent;
+    use crate::supervisor::agent::receipts::SlotBinding;
+    use crate::supervisor::indexed_tests::fixture::{
+        restart_after_ledger_release, test_credential,
+    };
+    use crate::supervisor::mutation_fingerprint;
+    use layer3_adapter::wire::v4::{
+        AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
+    };
+    use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+    use layer3_adapter::AgentSlot;
+    use std::collections::BTreeMap;
+
+    let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+        "cma-gate-conflict-locked-boot-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+        .await
+        .unwrap();
+    supervisor
+        .prepare_installation_for_test(&InstallIntent::new(
+            "gate-conflict-locked-install",
+            Vec::new(),
+        ))
+        .await
+        .unwrap();
+    let repo = supervisor.config.home.join("project");
+    init_gate_test_git_repo(&repo, "workspace");
+
+    let target = WorktreeTarget {
+        workspace: "project".into(),
+        name: "shared-locked".into(),
+    };
+    let op_win = "a".repeat(64);
+    let op_locked = "b".repeat(64);
+    let op_unlocked = "c".repeat(64);
+    let (win_binding, _win_stage, win_reg) =
+        stage_gate_test_binding(&supervisor.config, &target, "slot-win", &op_win).await;
+    let (mut locked_binding, locked_stage, locked_reg) =
+        stage_gate_test_binding(&supervisor.config, &target, "slot-locked", &op_locked).await;
+    let (mut unlocked_binding, unlocked_stage, unlocked_reg) =
+        stage_gate_test_binding(&supervisor.config, &target, "slot-unlocked", &op_unlocked).await;
+
+    let publish_effect: MutationExecutor<SlotBinding, serde_json::Value> =
+        |supervisor, permit, _started, binding| {
+            Box::pin(async move {
+                match supervisor.publish_slot_worktree(permit, &binding).await? {
+                    Ok(()) => Ok(Ok(serde_json::json!({"published": true}))),
+                    Err(refusal) => Ok(Err(refusal)),
+                }
+            })
+        };
+    let win_res = supervisor
+        .dispatch_mutation(
+            1,
+            slot_mutation("slot-win", "open_agent_complete", 'a', 1),
+            win_binding.clone(),
+            None,
+            publish_effect,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(win_res["published"], true);
+
+    locked_binding.worktree_conflict_cleanup = true;
+    locked_binding.write(&supervisor.config).unwrap();
+    unlocked_binding.worktree_conflict_cleanup = true;
+    unlocked_binding.write(&supervisor.config).unwrap();
+
+    let winner_branch = crate::worktree::slot_branch("shared-locked", &op_win);
+    let locked_branch = crate::worktree::slot_branch("shared-locked", &op_locked);
+    let branch_lock = repo
+        .join(".git/refs/heads")
+        .join(format!("{locked_branch}.lock"));
+    std::fs::write(&branch_lock, b"").unwrap();
+
+    // (a) Sandbox boots cleanly despite the retained Git ref lock on a pending
+    // conflict loser, and continues recovering other pending bindings.
+    let supervisor = restart_after_ledger_release(supervisor).await;
+
+    assert!(
+        !unlocked_reg.exists() && !unlocked_stage.exists(),
+        "startup recovery must continue isolating other pending conflict bindings"
+    );
+    assert!(
+        SlotBinding::read(&supervisor.config, &unlocked_binding.slot)
+            .unwrap()
+            .is_none(),
+        "startup recovery must finish other unlocked conflict bindings even when one is locked"
+    );
+
+    // (b) The locked loser's durable SlotBinding record (worktree_conflict_cleanup == true)
+    // and locked Git branch remain pending on disk while its stage and registration are isolated.
+    assert!(
+        !locked_reg.exists() && !locked_stage.exists(),
+        "startup recovery must isolate the locked loser's registration and stage"
+    );
+    let pending = SlotBinding::read(&supervisor.config, &locked_binding.slot)
+        .unwrap()
+        .expect("locked loser durable SlotBinding must remain pending on disk");
+    assert!(pending.worktree_conflict_cleanup);
+    assert!(supervisor
+        .bridge(locked_binding.slot.as_str())
+        .await
+        .is_none());
+    let mut expected_branches = vec![
+        format!("refs/heads/{winner_branch}"),
+        format!("refs/heads/{locked_branch}"),
+    ];
+    expected_branches.sort();
+    assert_eq!(
+        gate_test_slot_branches(&repo, "shared-locked"),
+        expected_branches,
+        "locked loser branch must remain pending while unlocked loser branch is deleted"
+    );
+
+    // (c) An unrelated slot in the same Sandbox opens and runs cleanly without being blocked,
+    // and non-status Sandbox dispatch (which runs journal recovery) succeeds cleanly.
+    supervisor
+        .install_credential_for_test("gate-conflict-locked-cred", &test_credential())
+        .await
+        .unwrap();
+    assert!(matches!(
+        supervisor.dispatch(RequestFrame::Resources).await,
+        ResponseFrame::Resources(_)
+    ));
+
+    let unrelated_slot = AgentSlot::new("slot-unrelated");
+    let op_unrelated = "d".repeat(64);
+    let open_payload = OpenAgentCompletePayload {
+        rt_op_id: op_unrelated.clone(),
+        resources: AgentResourcePlan {
+            agent_id: unrelated_slot.clone(),
+            worktree: WorktreeTarget {
+                workspace: "project".into(),
+                name: "unrelated".into(),
+            },
+            base: "HEAD".into(),
+            files: Vec::new(),
+            symlinks: Vec::new(),
+            skills: Vec::new(),
+        },
+        launch: AgentProcessPlan {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                r#"
+while IFS= read -r request; do
+    case "$request" in
+        *session/new*)
+            mkdir -p "$HOME/sessions" || exit 16
+            printf '%s\n' '{"payload":{"id":"conv-unrelated-1"}}' > "$HOME/sessions/retained.jsonl" || exit 17
+            result='{"sessionId":"conv-unrelated-1"}' ;;
+        *session/load*) result='{}' ;;
+        *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
+    esac
+    id=$(printf '%s\n' "$request" | sed -nE 's/.*"id":[[:space:]]*("[^"]*"|[0-9]+).*/\1/p')
+    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+done
+"#
+                .into(),
+            ],
+            env: BTreeMap::new(),
+        },
+    };
+    let open_mutation = Mutation {
+        scope: MutationScope::AgentSlot {
+            workspace: "workspace".into(),
+            slot: unrelated_slot.as_str().to_owned(),
+        },
+        action: "open_agent_complete",
+        rt_op_id: op_unrelated,
+        originating_fence: 2,
+        fingerprint: mutation_fingerprint(&open_payload).unwrap(),
+        descendants: Descendants::Preserve,
+        lifetime: MutationLifetime::Runtime {
+            boot_id: supervisor.boot_id().to_owned(),
+        },
+        historical_workspace: Some("project".into()),
+        historical_worktree: Some("unrelated".into()),
+    };
+    let opened = supervisor
+        .dispatch_mutation(2, open_mutation, open_payload, None, |s, p, st, pl| {
+            Box::pin(s.open_agent_complete_effect(p, st, pl))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(opened.resources.agent_id, unrelated_slot);
+    assert_eq!(opened.conversation_id.0, "conv-unrelated-1");
+    assert!(
+        supervisor.bridge(unrelated_slot.as_str()).await.is_some(),
+        "unrelated slot must open and run cleanly while locked loser remains pending"
+    );
+
+    // (d) After removing the .lock, retrying recovery deletes the loser Git branch
+    // and removes the durable SlotBinding record cleanly while preserving live slots.
+    std::fs::remove_file(&branch_lock).unwrap();
+    supervisor.recover_journals().await.unwrap();
+
+    assert!(
+        SlotBinding::read(&supervisor.config, &locked_binding.slot)
+            .unwrap()
+            .is_none(),
+        "retrying recovery after lock removal must remove the durable conflict SlotBinding"
+    );
+    assert_eq!(
+        gate_test_slot_branches(&repo, "shared-locked"),
+        vec![format!("refs/heads/{winner_branch}")],
+        "retrying recovery after lock removal must delete the stranded loser branch"
+    );
+    let published =
+        crate::worktree::expected_path(&supervisor.config.home, "project", "shared-locked");
+    win_binding
+        .worktree_identity
+        .unwrap()
+        .require(&published)
+        .unwrap();
+    assert!(win_reg.is_dir());
+    assert!(SlotBinding::read(&supervisor.config, &win_binding.slot)
+        .unwrap()
+        .is_some());
+    assert!(SlotBinding::read(&supervisor.config, &unrelated_slot)
+        .unwrap()
+        .is_some());
+    assert!(supervisor.bridge(unrelated_slot.as_str()).await.is_some());
+
+    let entry = supervisor
+        .agents
+        .write()
+        .await
+        .remove(&unrelated_slot)
+        .unwrap();
+    entry.bridge.seal_slot_ingress().await;
+    entry.bridge.wait_reaped().await.unwrap();
+    drop(supervisor);
+    std::fs::remove_dir_all(root).unwrap();
+}

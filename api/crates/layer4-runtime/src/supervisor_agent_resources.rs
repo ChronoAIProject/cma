@@ -187,7 +187,24 @@ impl Supervisor {
         // worktree_gate, releasing it before home staging and Codex startup.
         let mut binding = {
             let worktree_guard = self.worktree_gate.lock().await;
-            let prior = SlotBinding::read(&self.config, &request.agent_id)?;
+            let mut prior = SlotBinding::read(&self.config, &request.agent_id)?;
+            if let Some(previous) = prior
+                .as_ref()
+                .filter(|binding| {
+                    binding.worktree_conflict_cleanup
+                        && binding.workspace == *workspace
+                        && !(binding.operation == operation && binding.worktree == request.worktree)
+                })
+                .cloned()
+            {
+                if let Err(refusal) = self
+                    .resume_conflicting_worktree_cleanup(permit, &previous, &worktree_guard)
+                    .await?
+                {
+                    return Ok(Err(refusal));
+                }
+                prior = SlotBinding::read(&self.config, &request.agent_id)?;
+            }
             let mut binding = match prior {
                 Some(binding)
                     if binding.operation == operation

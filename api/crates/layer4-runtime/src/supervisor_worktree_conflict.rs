@@ -3,6 +3,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
 use layer3_adapter::wire::v4::WorktreeTarget;
+use layer3_adapter::AgentSlot;
 
 use super::{interrupted_git_registration, publish_worktree, registration_record};
 use crate::config::RuntimeConfig;
@@ -320,15 +321,66 @@ impl Supervisor {
         }
     }
 
+    pub(in crate::supervisor) fn pending_conflicting_worktree_bindings(
+        &self,
+        workspace_id: Option<&str>,
+    ) -> Result<Vec<SlotBinding>> {
+        let root = self.config.home.join(".cma/agents");
+        if !crate::agent_home::existing_parents_are_directories(&self.config.home, &root)? {
+            return Ok(Vec::new());
+        }
+        let mut pending = Vec::new();
+        for entry in std::fs::read_dir(&root).map_err(slot_record_io)? {
+            let entry = entry.map_err(slot_record_io)?;
+            if !entry.file_type().map_err(slot_record_io)?.is_dir() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Ok(Some(binding)) = SlotBinding::read(&self.config, &AgentSlot::new(name)) else {
+                continue;
+            };
+            if binding.worktree_conflict_cleanup
+                && workspace_id.is_none_or(|workspace| binding.workspace == workspace)
+            {
+                pending.push(binding);
+            }
+        }
+        pending.sort_by(|left, right| left.slot.cmp(&right.slot));
+        Ok(pending)
+    }
+
+    pub(in crate::supervisor) async fn retry_workspace_conflicting_worktree_cleanups(
+        &self,
+        permit: &MutationPermit,
+        workspace_id: &str,
+    ) -> Fenced<()> {
+        let pending = self.pending_conflicting_worktree_bindings(Some(workspace_id))?;
+        if pending.is_empty() {
+            return Ok(Ok(()));
+        }
+        let worktree_guard = self.worktree_gate.lock().await;
+        for binding in &pending {
+            if let Err(refusal) = self
+                .resume_conflicting_worktree_cleanup(permit, binding, &worktree_guard)
+                .await?
+            {
+                return Ok(Err(refusal));
+            }
+        }
+        Ok(Ok(()))
+    }
+
     pub(in crate::supervisor) async fn recover_conflicting_worktree_binding(
         &self,
-        expected: SlotBinding,
+        expected: &SlotBinding,
         _worktree: &tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<()> {
         let Some(current) = SlotBinding::read(&self.config, &expected.slot)? else {
             return Ok(());
         };
-        if !current.same_writer_lineage(&expected) || !current.worktree_conflict_cleanup {
+        if !current.same_writer_lineage(expected) || !current.worktree_conflict_cleanup {
             return Ok(());
         }
         let target = crate::worktree::expected_path(

@@ -1,6 +1,3 @@
-use layer3_adapter::AgentSlot;
-
-use super::agent::receipts::{slot_record_io, SlotBinding};
 use super::{Phase, Supervisor};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
@@ -59,34 +56,36 @@ impl Supervisor {
     }
 
     async fn recover_conflicting_worktree_cleanups(&self) -> Result<()> {
-        let root = self.config.home.join(".cma/agents");
-        if !crate::agent_home::existing_parents_are_directories(&self.config.home, &root)? {
-            return Ok(());
-        }
-        let mut pending = Vec::new();
-        for entry in std::fs::read_dir(&root).map_err(slot_record_io)? {
-            let entry = entry.map_err(slot_record_io)?;
-            if !entry.file_type().map_err(slot_record_io)?.is_dir() {
-                continue;
-            }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            let Ok(Some(binding)) = SlotBinding::read(&self.config, &AgentSlot::new(name)) else {
-                continue;
-            };
-            if binding.worktree_conflict_cleanup {
-                pending.push(binding);
-            }
-        }
+        let pending = self.pending_conflicting_worktree_bindings(None)?;
         if pending.is_empty() {
             return Ok(());
         }
         let _writer = self.removal_writer_guard()?;
         let worktree_guard = self.worktree_gate.lock().await;
-        for binding in pending {
-            self.recover_conflicting_worktree_binding(binding, &worktree_guard)
-                .await?;
+        for binding in &pending {
+            match self
+                .recover_conflicting_worktree_binding(binding, &worktree_guard)
+                .await
+            {
+                Ok(()) => {}
+                Err(error) if error.retryable => {
+                    let branch = binding
+                        .resources
+                        .as_ref()
+                        .map(|resources| resources.branch.as_str());
+                    tracing::warn!(
+                        event = "worktree_conflict_cleanup_deferred",
+                        boot = self.boot_id(),
+                        slot = binding.slot.as_str(),
+                        workspace = binding.workspace.as_str(),
+                        branch,
+                        code = error.code.as_str(),
+                        error = %error,
+                        "deferring pending conflicting worktree cleanup after retryable error"
+                    );
+                }
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
     }
