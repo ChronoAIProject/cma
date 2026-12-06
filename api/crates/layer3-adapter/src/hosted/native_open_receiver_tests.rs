@@ -473,3 +473,50 @@ async fn checked_file_read_sends_one_control_exchange_and_refuses_replaced_pod()
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
 }
+
+#[tokio::test]
+async fn native_control_open_reuses_active_lease_for_same_authority_only() {
+    let fixture = setup(NativeRuntimeTransport::KubernetesExec).await;
+    let first_authority = authority();
+    let mutation = open_mutation();
+    scope(first_authority.clone(), async {
+        let reply = fixture
+            .transport
+            .exchange(&handle(), RequestFrame::Resources)
+            .await
+            .unwrap();
+        assert!(matches!(reply, ResponseFrame::Resources(_)));
+        let receipt = fixture
+            .transport
+            .exchange_mutation(&handle(), &mutation)
+            .await
+            .unwrap();
+        assert!(matches!(receipt, HostedMutationReceipt::OpenComplete(_)));
+    })
+    .await;
+    assert_eq!(first_authority.renewals.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        fixture.state.ownership_confirmations.load(Ordering::SeqCst),
+        1
+    );
+    assert_eq!(control_requests(&fixture), 2);
+
+    // A distinct authority instance with the same token cannot borrow the parked lease.
+    let second_authority = authority();
+    let reply = scope(
+        second_authority.clone(),
+        fixture
+            .transport
+            .exchange(&handle(), RequestFrame::Resources),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(reply, ResponseFrame::Resources(_)));
+    assert_eq!(second_authority.renewals.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        fixture.state.ownership_confirmations.load(Ordering::SeqCst),
+        2
+    );
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
+}

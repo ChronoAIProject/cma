@@ -13,6 +13,7 @@ enum Mode {
     OwnerReopen,
     PublisherReopen,
     InitialInstall,
+    ClaimedAgentStart,
 }
 
 pub struct InspectionRelease(watch::Sender<bool>);
@@ -42,17 +43,29 @@ impl InspectionAdmission {
         Self(Mode::InitialInstall)
     }
 
+    /// Marks admitted inspection for a claimed Agent Start operation.
+    pub fn claimed_agent_start() -> Self {
+        Self(Mode::ClaimedAgentStart)
+    }
+
     pub(crate) fn uses_consolidated_native_fallback(&self) -> bool {
         matches!(
             self.0,
-            Mode::OwnerReopen | Mode::PublisherReopen | Mode::InitialInstall
+            Mode::OwnerReopen
+                | Mode::PublisherReopen
+                | Mode::InitialInstall
+                | Mode::ClaimedAgentStart
         )
     }
 
     pub(crate) fn is_ready(&self) -> bool {
         match &self.0 {
             Mode::Pending(receiver) => *receiver.borrow(),
-            Mode::Ready | Mode::OwnerReopen | Mode::PublisherReopen | Mode::InitialInstall => true,
+            Mode::Ready
+            | Mode::OwnerReopen
+            | Mode::PublisherReopen
+            | Mode::InitialInstall
+            | Mode::ClaimedAgentStart => true,
         }
     }
 

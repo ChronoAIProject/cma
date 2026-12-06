@@ -23,21 +23,26 @@ impl ProviderHostedControlTransport {
             return Err(AdapterError::AccessRevoked);
         }
         let endpoint = self.endpoint(handle).await?;
-        let receiver = self.receiver_lease(&endpoint).await?;
+        let receiver = self.acquire_receiver_lease(&endpoint, None).await?;
         let url = endpoint.open_notice()?;
         let body = serde_json::to_vec(request).map_err(|_| {
             AdapterError::Rejected("Open notice request could not be encoded".into())
         })?;
         let (status, bytes) = self
-            .exchange_on_receiver(&endpoint, receiver.as_ref(), Some(slot), || {
-                self.mutation_http(&endpoint, url, body, None)
-            })
+            .exchange_on_receiver(
+                &endpoint,
+                receiver
+                    .as_ref()
+                    .map(super::super::ownership::AcquiredLease::as_lease),
+                Some(slot),
+                || self.mutation_http(&endpoint, url, body, None),
+            )
             .await?;
         if let Some(failure) = decode_mutation_failure(status, &bytes, false, None) {
             return Err(failure);
         }
         let operation = &request.request.rt_op_id;
-        match decode_guarded_mutation::<ReadOpenAgentNoticeReceipt>(
+        let result = match decode_guarded_mutation::<ReadOpenAgentNoticeReceipt>(
             &endpoint,
             "read_open_agent_notice",
             operation,
@@ -58,6 +63,9 @@ impl ProviderHostedControlTransport {
             Err(MutationRefusal::StaleFence { current_fence }) => {
                 Err(AdapterError::StaleFence { current_fence })
             }
-        }
+        }?;
+        self.park_receiver_lease(Some(handle), &endpoint, receiver)
+            .await;
+        Ok(result)
     }
 }

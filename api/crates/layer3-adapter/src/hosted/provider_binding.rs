@@ -197,6 +197,7 @@ impl ProviderHostedControlTransport {
                 "runtime sandbox identity is invalid".into(),
             ));
         }
+        let mut evicted = Vec::new();
         let mut state = self.state.lock().await;
         if let Some(existing) = state.bindings.get(handle) {
             if existing.sandbox_id != sandbox_id {
@@ -236,11 +237,50 @@ impl ProviderHostedControlTransport {
                     &self.native_sessions,
                     handle,
                 );
+                evicted = state.evict_receiver_leases(handle);
             }
         }
         // Both caches are inaccessible to their readers until the caller's
         // hosted-state guard and this transport guard have both been released.
         publish();
+        drop(state);
+        drop(evicted);
+        Ok(())
+    }
+
+    pub(super) async fn retire_runtime(&self, handle: &RuntimeHandle) -> crate::Result<()> {
+        let (links, evicted_leases) = {
+            let mut state = self.state.lock().await;
+            let epoch = state.runtime_epochs.entry(handle.clone()).or_default();
+            *epoch = epoch.wrapping_add(1);
+            state.bindings.remove(handle);
+            state
+                .attachment_receipts
+                .retain(|(runtime, _), _| runtime != handle);
+            state
+                .attachment_order
+                .retain(|(runtime, _), _| runtime != handle);
+            native_transport::ephemeral::cancel_runtime(&mut state, &self.native_sessions, handle);
+            state
+                .slot_epochs
+                .retain(|(runtime, _), _| runtime != handle);
+            let evicted_leases = state.evict_receiver_leases(handle);
+            let keys: Vec<_> = state
+                .links
+                .keys()
+                .filter(|(runtime, _)| runtime == handle)
+                .cloned()
+                .collect();
+            let links = keys
+                .into_iter()
+                .filter_map(|key| state.links.remove(&key))
+                .collect::<Vec<_>>();
+            (links, evicted_leases)
+        };
+        drop(evicted_leases);
+        for link in links {
+            link.stop().await;
+        }
         Ok(())
     }
 }

@@ -562,6 +562,7 @@ fn synthetic_purge_claim_and_context(
         worktree: creation.worktree,
         first_command: None,
         first_command_hold: None,
+        startup_open_payload: None,
     };
     (claim, context)
 }

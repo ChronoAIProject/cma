@@ -352,10 +352,11 @@ impl AgentOperationClaim {
             &startup.sandbox,
             Some(lease),
             None,
-            crate::sandbox::runtime_attachment::inspect_bound_runtime(
+            crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
                 worker.dependencies.adapter.as_ref(),
                 &startup.sandbox,
                 &worker.config.deployment_id,
+                &layer3_adapter::InspectionAdmission::claimed_agent_start(),
             ),
         )
         .await;
