@@ -370,6 +370,7 @@ impl SandboxDispatchAuthority {
         if Instant::now() >= self.enter_before {
             return None;
         }
+        let mut revisions = self.scope.routing.subscribe_placement_revision();
         let effect = async {
             if Instant::now() >= self.enter_before {
                 return None;
@@ -379,12 +380,22 @@ impl SandboxDispatchAuthority {
             }
             Some(effect.await)
         };
-        while_placed(
+        let placed = while_placed(
             || self.scope.placement_deadline(),
             RECEIVER_SCOPE.scope(self.scope.clone(), effect),
-        )
-        .await
-        .flatten()
+        );
+        tokio::pin!(placed);
+        loop {
+            tokio::select! {
+                biased;
+                output = &mut placed => return output.flatten(),
+                changed = revisions.changed() => {
+                    if changed.is_err() || self.scope.placement_deadline().is_none() {
+                        return None;
+                    }
+                }
+            }
+        }
     }
 }
 
