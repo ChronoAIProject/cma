@@ -144,6 +144,7 @@ impl ProviderHostedControlTransport {
         &self,
         endpoint: &RuntimeEndpoint,
         permit: &crate::agent_sandbox::RuntimePermit,
+        completion_guard: impl Send + 'static,
     ) -> crate::Result<RuntimeStream> {
         let (RuntimeDiscovery::AgentSandbox(client), Some((handle, binding))) =
             (&self.client, endpoint.native_binding())
@@ -153,7 +154,13 @@ impl ProviderHostedControlTransport {
             ));
         };
         client
-            .runtime_request_stream(handle, binding, self.native_transport, permit)
+            .runtime_request_stream(
+                handle,
+                binding,
+                self.native_transport,
+                permit,
+                Box::new(completion_guard),
+            )
             .await
     }
 
@@ -297,7 +304,18 @@ impl ProviderHostedControlTransport {
                     crate::agent_sandbox::relay_readiness_retry::verify_reconnect(client).await?;
                     lease.current().await?;
                 }
-                let stream = match self.native_request_stream(endpoint, &request).await {
+                // Attach driver_permit and physical slot directly onto the
+                // Kubernetes RuntimeStream teardown so neither drops before the
+                // underlying exec/port-forward task finishes exiting. Tuple
+                // fields drop in declaration order: driver_permit, then physical.
+                let stream = match self
+                    .native_request_stream(
+                        endpoint,
+                        &request,
+                        (driver_permit, slot.physical_handle()),
+                    )
+                    .await
+                {
                     Ok(stream) => stream,
                     Err(error) => {
                         // New-stream Pod admission can reject the captured
@@ -321,12 +339,7 @@ impl ProviderHostedControlTransport {
                             unavailable("runtime HTTP handshake over Kubernetes failed")
                         })?;
                 let mut retired = slot.cancellation();
-                let physical = slot.physical_handle();
                 let driver = tokio::spawn(async move {
-                    // Locals drop in reverse order: connection/RuntimeStream
-                    // closes first, then driver_permit, then physical slot last.
-                    let _physical = physical;
-                    let _driver_permit = driver_permit;
                     tokio::select! { biased;
                         _ = retired.wait_for(|cancelled| *cancelled) => {},
                         _ = connection => {},

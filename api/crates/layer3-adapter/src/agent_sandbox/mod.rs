@@ -67,11 +67,10 @@ pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolic
 pub use pool::{
     isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
     v2_claim_name, AbortedClaimAbsence, AbortedClaimCheckpoint, CachedPoolView, CachedStaticNetPol,
-    DetachedHomeAuthority,
-    MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault, NativePoolControlV2,
-    PoolFenceMetadata, PoolProjection, PoolReconcileSpec, PoolReflectorCache, PoolReflectorHandle,
-    PoolRemovalStatus, ReflectorHealth, StaticNetworkPolicyReceipt, V2ClaimFence, V2ClaimRequest,
-    STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
+    DetachedHomeAuthority, MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault,
+    NativePoolControlV2, PoolFenceMetadata, PoolProjection, PoolReconcileSpec, PoolReflectorCache,
+    PoolReflectorHandle, PoolRemovalStatus, ReflectorHealth, StaticNetworkPolicyReceipt,
+    V2ClaimFence, V2ClaimRequest, STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
 };
 pub use pool::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolSpec,
@@ -117,6 +116,8 @@ pub struct AgentSandboxClient {
     pub(crate) runtime_capacity: std::sync::Arc<RuntimeCapacityAuthority>,
     #[cfg(test)]
     runtime_requests: std::sync::Arc<tokio::sync::Semaphore>,
+    #[cfg(test)]
+    stream_teardown_barrier: runtime_stream::TeardownBarrierSlot,
 }
 
 impl AgentSandboxClient {
@@ -196,6 +197,8 @@ impl AgentSandboxClient {
             config,
             #[cfg(test)]
             runtime_requests: runtime_capacity.requests.clone(),
+            #[cfg(test)]
+            stream_teardown_barrier: std::sync::Arc::new(std::sync::Mutex::new(None)),
             runtime_capacity,
         })
     }

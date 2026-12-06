@@ -1186,14 +1186,24 @@ async fn permit_starvation_40_startup_burst_enforces_unified_16_session_cap_and_
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
     assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 0);
     assert_eq!(fixture.transport.native_sessions.waiting_ephemeral(), 0);
+    // Sequencing A (Cand13.5) contract: steady-state native HTTP open and reuse
+    // intentionally retain fresh complete owned-Pod inventory verification
+    // (label-filtered Pod LIST) so a second owned Pod is always detected and
+    // refused before any send. Named Pod GET must not replace that ambiguity
+    // check here; WPv2 reflector-backed zero-LIST steady-state verification
+    // moves to Cand13.6.
+    let pod_lists_during_burst =
+        fixture.state.pod_list_reads.load(Ordering::SeqCst) - pod_lists_before;
     assert!(
-        fixture.state.pod_list_reads.load(Ordering::SeqCst) > pod_lists_before,
-        "Cand13.5 retains fresh complete owned-Pod inventory verification"
+        pod_lists_during_burst >= TOTAL_OPENS,
+        "Sequencing A (Cand13.5) must verify complete owned-Pod inventory via Pod LIST \
+         for steady-state OpenComplete/Ownership exchanges (WPv2 zero-LIST moves to \
+         Cand13.6); saw only {pod_lists_during_burst} Pod LISTs for {TOTAL_OPENS} opens"
     );
     assert_eq!(
         fixture.state.pod_get_reads.load(Ordering::SeqCst),
         pod_gets_before,
-        "named Pod GET must not replace the complete owned-Pod ambiguity check"
+        "Sequencing A (Cand13.5) must not bypass complete owned-Pod inventory with named Pod GETs"
     );
 
     fixture.transport.retire(&extra_runtime).await.unwrap();
@@ -1763,24 +1773,100 @@ async fn detached_receiver_settlement_shares_16_session_cap_with_live_transport(
         0
     );
 
-    // Cancel 1 live connection so its stream closes while its now-idle slot
-    // still occupies entry #16 in live `native_http`. Detached revoke must
-    // evict that live idle slot across the shared gate and complete <= 16.
+    // Arm a deterministic teardown barrier on the closing K8s RuntimeStream
+    // BEFORE cancelling `fourth_priv`. While teardown is paused, live slot #16
+    // becomes idle and is evicted by detached `receiver.settle()`, yet its
+    // `PhysicalSlot` MUST remain held until the underlying K8s exec driver
+    // actually exits — preventing a 17th live K8s connection during teardown.
+    let RuntimeDiscovery::AgentSandbox(client) = &fixture.transport.client else {
+        unreachable!()
+    };
+    let teardown = client.arm_next_stream_teardown_barrier();
+    let opened_before_settle = fixture.state.opened.load(Ordering::SeqCst);
+
     fourth_priv.abort();
     assert!(fourth_priv.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(Duration::from_secs(2), teardown.entered)
+        .await
+        .expect("cancelled connection entered RuntimeStream teardown barrier")
+        .unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
-        while fixture.state.active.load(Ordering::SeqCst) != 15 {
+        while fixture
+            .transport
+            .state
+            .lock()
+            .await
+            .native_http
+            .values()
+            .all(native_pool::busy_slot)
+        {
             tokio::task::yield_now().await;
         }
     })
     .await
-    .expect("cancelled live connection closed");
+    .expect("cancelled live slot became idle while teardown stayed held");
     assert_eq!(fixture.transport.state.lock().await.native_http.len(), 16);
     assert_eq!(fixture.transport.native_sessions.allocated_count(), 16);
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 16);
 
+    // Launch detached settlement while slot #16's teardown is still paused:
+    // it must evict the idle live entry (`native_http.len() == 15`), then wait
+    // WITHOUT opening a 17th K8s connection until teardown actually finishes.
+    let settle = tokio::spawn({
+        let receiver = receiver.clone();
+        async move { receiver.settle().await }
+    });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fixture.transport.state.lock().await.native_http.len() != 15 {
+            assert!(
+                !settle.is_finished(),
+                "detached settle finished before RuntimeStream teardown released slot"
+            );
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("detached settle evicted idle live slot and began awaiting teardown");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(
+        !settle.is_finished(),
+        "replacement settlement must wait until K8s RuntimeStream teardown completes"
+    );
+    assert_eq!(fixture.transport.native_sessions.allocated_count(), 16);
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 16);
+    assert_eq!(fixture.state.peak_active.load(Ordering::SeqCst), 16);
     assert_eq!(
-        receiver.settle().await.unwrap(),
+        fixture.state.opened.load(Ordering::SeqCst),
+        opened_before_settle,
+        "replacement K8s connection must not open while closing teardown is pending"
+    );
+    assert_eq!(
+        fixture
+            .state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|req| req.contains("/manager-ownership/revoke "))
+            .count(),
+        0
+    );
+
+    // Release teardown: K8s exec driver exits, PhysicalSlot drops, and detached
+    // settlement wakes up, opens the replacement <= 16, and completes revoke.
+    teardown.release.send(()).unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(3), settle)
+            .await
+            .expect("detached settle completed after RuntimeStream teardown finished")
+            .unwrap()
+            .unwrap(),
         ReceiverCleanup::Acknowledged
+    );
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        opened_before_settle + 1,
+        "replacement K8s connection must open only after teardown completed"
     );
     assert_eq!(
         fixture
@@ -2013,4 +2099,491 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
     wait_physical_sessions_drained(&fixture).await;
+}
+
+fn assert_single_ordinary_winner(
+    first: crate::Result<Arc<native_pool::NativeHttpSlot>>,
+    second: crate::Result<Arc<native_pool::NativeHttpSlot>>,
+) -> Arc<native_pool::NativeHttpSlot> {
+    match (first, second) {
+        (Ok(winner), Err(err)) | (Err(err), Ok(winner)) => {
+            assert!(
+                matches!(
+                    err,
+                    AdapterError::RuntimeCapacity(ref failure)
+                        if failure.reason == RuntimeCapacityReason::NativeHttpSessions
+                            && failure.class == RuntimeWorkloadClass::Ordinary
+                ),
+                "expected typed Ordinary NativeHttpSessions refusal for losing racer, got {err:?}"
+            );
+            winner
+        }
+        (Ok(_), Ok(_)) => panic!("both independent pools admitted a 12th/13th ordinary slot"),
+        (Err(first), Err(second)) => {
+            panic!(
+                "neither independent pool admitted the 12th ordinary slot: {first:?} / {second:?}"
+            )
+        }
+    }
+}
+
+async fn bind_on_transport(
+    fixture: &Fixture,
+    transport: &ProviderHostedControlTransport,
+    name: &str,
+    sandbox_id: &str,
+) -> RuntimeHandle {
+    let RuntimeDiscovery::AgentSandbox(client) = &fixture.transport.client else {
+        unreachable!()
+    };
+    let handle = RuntimeHandle::new(format!("agent-sandbox:{name}:{}", sandbox_uid(name)));
+    fixture
+        .state
+        .runtimes
+        .lock()
+        .unwrap()
+        .insert(name.to_owned(), client.control_token(name));
+    transport
+        .bind_native_runtime(&handle, sandbox_id, &"a".repeat(64))
+        .await
+        .unwrap();
+    handle
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_pools_racing_for_twelfth_ordinary_slot_preserve_four_session_ownership_reserve()
+{
+    use crate::owner_protocol::{test_support::TestAuthority, TransportAuthority};
+    use native_pool::NativeHttpLane::{Control, Ownership, Status};
+
+    let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
+    let RuntimeDiscovery::AgentSandbox(client) = &fixture.transport.client else {
+        unreachable!()
+    };
+    // Build an independent second pool (same pattern as `native_status.rs`
+    // isolated boot probes) with its own `TransportState` mutex sharing the
+    // live transport's `Arc<PhysicalSessionGate>`.
+    let mut probe = ProviderHostedControlTransport::for_agent_sandbox_with_transport(
+        client.as_ref().clone(),
+        NativeRuntimeTransport::KubernetesExec,
+    )
+    .unwrap();
+    probe.native_sessions = fixture.transport.native_sessions.clone();
+    let probe = Arc::new(probe);
+    assert!(!Arc::ptr_eq(&fixture.transport.state, &probe.state));
+    assert!(Arc::ptr_eq(
+        &fixture.transport.native_sessions,
+        &probe.native_sessions
+    ));
+
+    // Warm one idle pooled Control slot on the live transport and one idle
+    // pooled Status slot on the isolated probe transport before saturating 11
+    // ordinary sessions so both idle-reuse and new-slot races are exercised.
+    let reuse_a_rt = bind_distinct_runtime(&fixture, "race-reuse-a", "sandbox-race-reuse-a").await;
+    let ep_reuse_a = fixture.transport.endpoint(&reuse_a_rt).await.unwrap();
+    assert!(matches!(
+        fixture
+            .transport
+            .control(&ep_reuse_a, &RequestFrame::Resources)
+            .await
+            .unwrap(),
+        ResponseFrame::Resources(_)
+    ));
+
+    let reuse_b_rt =
+        bind_on_transport(&fixture, &probe, "race-reuse-b", "sandbox-race-reuse-b").await;
+    let ep_reuse_b = probe.endpoint(&reuse_b_rt).await.unwrap();
+    let status_body = serde_json::to_vec(&RequestFrame::Resources).unwrap();
+    probe
+        .native_http_for(
+            &ep_reuse_b,
+            http::Method::POST,
+            ep_reuse_b.control().unwrap(),
+            status_body,
+            8192,
+            (Status, RuntimeWorkloadClass::Ordinary),
+        )
+        .await
+        .unwrap()
+        .recycle()
+        .await
+        .unwrap();
+
+    // Hold 11 live ordinary sessions on the live pool.
+    let controls_before = fixture
+        .state
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|req| req.starts_with("POST /runtime/control "))
+        .count();
+    fixture.state.hold_response.store(true, Ordering::SeqCst);
+    let mut held_handles = Vec::new();
+    let mut held_tasks = tokio::task::JoinSet::new();
+    for index in 0..11 {
+        let rt = bind_distinct_runtime(
+            &fixture,
+            &format!("race-held-{index}"),
+            &format!("sandbox-race-held-{index}"),
+        )
+        .await;
+        let ep = fixture.transport.endpoint(&rt).await.unwrap();
+        let transport = fixture.transport.clone();
+        held_tasks.spawn(async move { transport.control(&ep, &RequestFrame::Resources).await });
+        held_handles.push(rt);
+    }
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while fixture
+            .state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|req| req.starts_with("POST /runtime/control "))
+            .count()
+            < controls_before + 11
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("11 live ordinary sessions reached the fixture");
+    assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 11);
+    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 12);
+    assert_eq!(probe.state.lock().await.native_http.len(), 1);
+
+    // Arm 1: Idle pooled reuse vs Idle pooled reuse across both independent pools.
+    for _ in 0..8 {
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let task_a = tokio::spawn({
+            let transport = fixture.transport.clone();
+            let endpoint = ep_reuse_a.clone();
+            let barrier = barrier.clone();
+            async move {
+                barrier.wait().await;
+                transport.native_slot_for(&endpoint, Control).await
+            }
+        });
+        let task_b = tokio::spawn({
+            let transport = probe.clone();
+            let endpoint = ep_reuse_b.clone();
+            let barrier = barrier.clone();
+            async move {
+                barrier.wait().await;
+                transport.native_slot_for(&endpoint, Status).await
+            }
+        });
+        let winner = assert_single_ordinary_winner(task_a.await.unwrap(), task_b.await.unwrap());
+        assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 12);
+        assert_eq!(fixture.transport.native_sessions.peak_ordinary_in_use(), 12);
+        drop(winner);
+        assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 11);
+    }
+
+    // Arm 2: Idle pooled reuse on live pool vs New pooled creation on isolated probe pool.
+    for round in 0..8 {
+        let rt_new_b = bind_on_transport(
+            &fixture,
+            &probe,
+            &format!("race-mix-b-{round}"),
+            &format!("sandbox-race-mix-b-{round}"),
+        )
+        .await;
+        let ep_new_b = probe.endpoint(&rt_new_b).await.unwrap();
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let task_a = tokio::spawn({
+            let transport = fixture.transport.clone();
+            let endpoint = ep_reuse_a.clone();
+            let barrier = barrier.clone();
+            async move {
+                barrier.wait().await;
+                transport.native_slot_for(&endpoint, Control).await
+            }
+        });
+        let task_b = tokio::spawn({
+            let transport = probe.clone();
+            let endpoint = ep_new_b.clone();
+            let barrier = barrier.clone();
+            async move {
+                barrier.wait().await;
+                transport.native_slot_for(&endpoint, Status).await
+            }
+        });
+        let winner = assert_single_ordinary_winner(task_a.await.unwrap(), task_b.await.unwrap());
+        assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 12);
+        assert_eq!(fixture.transport.native_sessions.peak_ordinary_in_use(), 12);
+        drop(winner);
+        probe.retire(&rt_new_b).await.unwrap();
+        assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 11);
+    }
+
+    // Arm 3: New pooled creation vs New pooled creation across both independent
+    // pools; on the final round keep the 12th ordinary winner held and prove
+    // all 4 Ownership slots remain available and complete live exchanges.
+    for round in 0..8 {
+        let rt_new_a = bind_distinct_runtime(
+            &fixture,
+            &format!("race-new-a-{round}"),
+            &format!("sandbox-race-new-a-{round}"),
+        )
+        .await;
+        let ep_new_a = fixture.transport.endpoint(&rt_new_a).await.unwrap();
+        let rt_new_b = bind_on_transport(
+            &fixture,
+            &probe,
+            &format!("race-new-b-{round}"),
+            &format!("sandbox-race-new-b-{round}"),
+        )
+        .await;
+        let ep_new_b = probe.endpoint(&rt_new_b).await.unwrap();
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let task_a = tokio::spawn({
+            let transport = fixture.transport.clone();
+            let endpoint = ep_new_a.clone();
+            let barrier = barrier.clone();
+            async move {
+                barrier.wait().await;
+                transport.native_slot_for(&endpoint, Control).await
+            }
+        });
+        let task_b = tokio::spawn({
+            let transport = probe.clone();
+            let endpoint = ep_new_b.clone();
+            let barrier = barrier.clone();
+            async move {
+                barrier.wait().await;
+                transport.native_slot_for(&endpoint, Status).await
+            }
+        });
+        let winner = assert_single_ordinary_winner(task_a.await.unwrap(), task_b.await.unwrap());
+        assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 12);
+        assert_eq!(fixture.transport.native_sessions.peak_ordinary_in_use(), 12);
+        if round == 7 {
+            let mut ownership_responses = Vec::new();
+            for (index, class) in [
+                RuntimeWorkloadClass::Continuity,
+                RuntimeWorkloadClass::Control,
+                RuntimeWorkloadClass::Continuity,
+                RuntimeWorkloadClass::Control,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let ep = fixture
+                    .transport
+                    .endpoint(&held_handles[index])
+                    .await
+                    .unwrap();
+                let response = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    class.scope(fixture.transport.native_http_for(
+                        &ep,
+                        http::Method::POST,
+                        ep.control()
+                            .unwrap()
+                            .join("/runtime/agents/agent-1/manager-ownership/challenge")
+                            .unwrap(),
+                        serde_json::to_vec(&TestAuthority::new(7).owner()).unwrap(),
+                        8192,
+                        (Ownership, RuntimeWorkloadClass::Ordinary),
+                    )),
+                )
+                .await
+                .expect("all 4 Ownership reserve slots must remain available while 12 ordinary slots stay busy")
+                .unwrap();
+                assert!(response.status.is_success());
+                ownership_responses.push(response);
+            }
+            assert_eq!(fixture.transport.native_sessions.allocated_count(), 16);
+            assert_eq!(fixture.transport.native_sessions.peak_ordinary_in_use(), 12);
+            assert!(
+                fixture.transport.native_sessions.peak_allocated()
+                    <= native_pool::MAX_HTTP_SESSIONS
+            );
+            assert!(
+                fixture.state.peak_active.load(Ordering::SeqCst) <= native_pool::MAX_HTTP_SESSIONS
+            );
+            assert!(held_tasks.try_join_next().is_none());
+            for response in ownership_responses {
+                response.recycle().await.unwrap();
+            }
+        }
+        drop(winner);
+        fixture.transport.retire(&rt_new_a).await.unwrap();
+        probe.retire(&rt_new_b).await.unwrap();
+        assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 11);
+    }
+
+    fixture.state.hold_response.store(false, Ordering::SeqCst);
+    while let Some(result) = held_tasks.join_next().await {
+        assert!(matches!(
+            result.unwrap().unwrap(),
+            ResponseFrame::Resources(_)
+        ));
+    }
+    for rt in held_handles {
+        fixture.transport.retire(&rt).await.unwrap();
+    }
+    fixture.transport.retire(&reuse_a_rt).await.unwrap();
+    probe.retire(&reuse_b_rt).await.unwrap();
+    drop(probe);
+    fixture.drained().await;
+    wait_physical_sessions_drained(&fixture).await;
+    assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
+    assert_eq!(fixture.transport.native_sessions.peak_ordinary_in_use(), 12);
+}
+
+#[tokio::test]
+async fn ephemeral_open_holds_physical_slot_until_stream_teardown_completes() {
+    use crate::hosted::HostedMutationReceipt;
+
+    let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
+    fixture
+        .transport
+        .bind_native_runtime(&handle(), "sandbox-eph-teardown", &"a".repeat(64))
+        .await
+        .unwrap();
+
+    // Hold 11 ordinary pooled connections + 1 ordinary ephemeral one-shot Open
+    // to saturate the 12-session ordinary allowance.
+    fixture.state.hold_response.store(true, Ordering::SeqCst);
+    fixture
+        .state
+        .hold_open_response
+        .store(true, Ordering::SeqCst);
+    let mut pooled_handles = Vec::new();
+    let mut pooled_tasks = tokio::task::JoinSet::new();
+    for index in 0..11 {
+        let rt = bind_distinct_runtime(
+            &fixture,
+            &format!("eph-td-ord-{index}"),
+            &format!("sandbox-eph-td-ord-{index}"),
+        )
+        .await;
+        let ep = fixture.transport.endpoint(&rt).await.unwrap();
+        let transport = fixture.transport.clone();
+        pooled_tasks.spawn(async move { transport.control(&ep, &RequestFrame::Resources).await });
+        pooled_handles.push(rt);
+    }
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while fixture.state.active.load(Ordering::SeqCst) < 11 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("11 ordinary pooled connections reached the fixture");
+
+    let first_op = "1".repeat(64);
+    let first_open = tokio::spawn({
+        let transport = fixture.transport.clone();
+        let mutation = open_mutation_for("agent-teardown-1", &first_op);
+        async move { transport.exchange_mutation(&handle(), &mutation).await }
+    });
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while fixture.state.active.load(Ordering::SeqCst) < 12
+            || fixture
+                .state
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|req| req.contains(&first_op))
+                .count()
+                == 0
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("12th ordinary ephemeral Open reached the fixture");
+    assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 1);
+    assert_eq!(fixture.transport.native_sessions.allocated_count(), 12);
+
+    // Arm teardown barrier BEFORE cancelling the ephemeral Open; PhysicalSlot
+    // must remain occupied until the underlying K8s exec driver actually exits.
+    let RuntimeDiscovery::AgentSandbox(client) = &fixture.transport.client else {
+        unreachable!()
+    };
+    let teardown = client.arm_next_stream_teardown_barrier();
+    let opened_before = fixture.state.opened.load(Ordering::SeqCst);
+
+    first_open.abort();
+    assert!(first_open.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(Duration::from_secs(2), teardown.entered)
+        .await
+        .expect("cancelled ephemeral Open entered RuntimeStream teardown barrier")
+        .unwrap();
+    assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 1);
+    assert_eq!(fixture.transport.native_sessions.allocated_count(), 12);
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 12);
+
+    // A replacement ordinary Open must wait until teardown finishes rather than
+    // opening a 13th ordinary connection while the cancelled stream tears down.
+    let second_op = "2".repeat(64);
+    let second_open = tokio::spawn({
+        let transport = fixture.transport.clone();
+        let mutation = open_mutation_for("agent-teardown-2", &second_op);
+        async move { transport.exchange_mutation(&handle(), &mutation).await }
+    });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fixture.transport.native_sessions.waiting_ephemeral() != 1 {
+            assert!(
+                !second_open.is_finished(),
+                "replacement Open finished before cancelled ephemeral teardown completed"
+            );
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("replacement Open waited on PhysicalSessionGate during ephemeral teardown");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!second_open.is_finished());
+    assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 1);
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 12);
+    assert_eq!(fixture.state.peak_active.load(Ordering::SeqCst), 12);
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        opened_before,
+        "replacement Open must not open a K8s stream while cancelled ephemeral teardown is pending"
+    );
+
+    // Release teardown and allow the replacement Open to complete cleanly.
+    fixture
+        .state
+        .hold_open_response
+        .store(false, Ordering::SeqCst);
+    teardown.release.send(()).unwrap();
+    let HostedMutationReceipt::OpenComplete(receipt) =
+        tokio::time::timeout(Duration::from_secs(3), second_open)
+            .await
+            .expect("replacement Open completed after ephemeral teardown finished")
+            .unwrap()
+            .unwrap()
+    else {
+        panic!("expected OpenComplete receipt");
+    };
+    assert_eq!(receipt.receipt.rt_op_id, second_op);
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        opened_before + 1
+    );
+    assert!(fixture.state.peak_active.load(Ordering::SeqCst) <= 12);
+    assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 0);
+    assert_eq!(fixture.transport.native_sessions.waiting_ephemeral(), 0);
+
+    fixture.state.hold_response.store(false, Ordering::SeqCst);
+    while let Some(result) = pooled_tasks.join_next().await {
+        assert!(matches!(
+            result.unwrap().unwrap(),
+            ResponseFrame::Resources(_)
+        ));
+    }
+    for rt in pooled_handles {
+        fixture.transport.retire(&rt).await.unwrap();
+    }
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
+    wait_physical_sessions_drained(&fixture).await;
+    assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
 }

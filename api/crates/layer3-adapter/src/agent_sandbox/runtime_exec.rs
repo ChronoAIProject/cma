@@ -43,6 +43,7 @@ pub(super) async fn open(
     client: &AgentSandboxClient,
     expected: &PodBinding,
     permit: Option<RuntimePermit>,
+    completion_guard: Option<Box<dyn Send + 'static>>,
     deadline: Instant,
 ) -> Result<RuntimeStream> {
     let mut parameters = AttachParams::default()
@@ -62,25 +63,34 @@ pub(super) async fn open(
         )
         .await
         .map_err(stream_error)?;
-    let stdin = process
-        .stdin()
-        .ok_or_else(|| unavailable("Kubernetes runtime stdin is absent"))?;
-    let stdout = process
-        .stdout()
-        .ok_or_else(|| unavailable("Kubernetes runtime stdout is absent"))?;
-    let status = process
-        .take_status()
-        .ok_or_else(|| unavailable("Kubernetes runtime status is absent"))?;
+    let Some(stdin) = process.stdin() else {
+        process.abort();
+        let _ = process.join().await;
+        return Err(unavailable("Kubernetes runtime stdin is absent"));
+    };
+    let Some(stdout) = process.stdout() else {
+        process.abort();
+        let _ = process.join().await;
+        return Err(unavailable("Kubernetes runtime stdout is absent"));
+    };
+    let Some(status) = process.take_status() else {
+        process.abort();
+        let _ = process.join().await;
+        return Err(unavailable("Kubernetes runtime status is absent"));
+    };
     // AttachedProcess aborts on drop, including cancellation before readiness/fencing.
     let mut stream = RuntimeStream {
-        stream: Box::new(tokio::io::join(stdout, stdin)),
-        owner: StreamOwner::Exec(process),
+        stream: Some(Box::new(tokio::io::join(stdout, stdin))),
+        owner: Some(StreamOwner::Exec(process)),
         terminal: Some(Box::pin(async move {
             status.await.as_ref().and_then(|s| s.status.as_deref()) == Some("Success")
         })),
         closed: false,
         failed: false,
         _permit: permit,
+        completion_guard,
+        #[cfg(test)]
+        teardown_slot: client.stream_teardown_barrier.clone(),
     };
     match read_ready(&mut stream).await {
         Ok(()) => super::super::relay_readiness_retry::marker_ready(),
