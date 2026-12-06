@@ -1,7 +1,7 @@
 //! Parent-scoped write coordination and single-deadline retry budgeting.
 use std::time::Duration;
 
-use crate::store::transaction_terminal::{end_timed_out_session, GuardedTerminal as _};
+use crate::store::transaction_terminal::{GuardedTerminal as _, QuarantinedSession};
 use layer2_core::SandboxId;
 use tokio::time::{timeout_at, Instant};
 
@@ -194,6 +194,17 @@ impl MongoAgentAccessToolSource {
     }
 
     pub(super) async fn run(&self, operation: Operation<'_>) -> layer3_adapter::Result<Outcome> {
+        enum AttemptOutcome {
+            Done(layer3_adapter::Result<Outcome>),
+            Retry,
+            UnknownCommit {
+                result: Outcome,
+                receipt: Option<records::WrittenReceipt>,
+                operation_time: Option<mongodb::bson::Timestamp>,
+                reason: &'static str,
+            },
+        }
+
         // Scheduling only: all lineage, owner-epoch, lease and capability checks
         // remain inside every transaction, including cross-replica write fences.
         let agent = operation.agent_id();
@@ -254,7 +265,7 @@ impl MongoAgentAccessToolSource {
                 operation.diagnostic("retry", "deadline_exceeded", attempt);
                 return Err(unavailable(()));
             }
-            let mut session = match timeout_at(deadline, self.store.client.start_session()).await {
+            let session = match timeout_at(deadline, self.store.client.start_session()).await {
                 Ok(Ok(session)) => session,
                 Ok(Err(error)) => {
                     operation.diagnostic("start_session", driver_category(&error), attempt);
@@ -269,133 +280,203 @@ impl MongoAgentAccessToolSource {
                     return Err(unavailable(()));
                 }
             };
-            match timeout_at(deadline, start_transaction(&mut session)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    operation.diagnostic("start_transaction", driver_category(&error), attempt);
-                    if is_transient(&error) && remaining_until(deadline).is_some() {
-                        attempt += 1;
-                        continue;
-                    }
-                    return Err(unavailable(()));
-                }
-                Err(_) => {
-                    end_timed_out_session(&session);
-                    operation.diagnostic("start_transaction", "deadline_exceeded", attempt);
-                    return Err(unavailable(()));
-                }
-            }
-            let executed = timeout_at(deadline, async {
-                match &operation {
-                    Operation::Resolve(runtime, request, fence, numbered) => self
-                        .resolve_in(runtime, request, *fence, numbered.as_ref(), &mut session)
-                        .await
-                        .map(|(binding, receipt)| (Outcome::Resolved(binding), receipt)),
-                    Operation::Confirm(binding, conversation, numbered) => self
-                        .confirm_in(binding, conversation, numbered.as_ref(), &mut session)
-                        .await
-                        .map(|receipt| (Outcome::Confirmed, Some(receipt))),
-                    Operation::Authenticate(capability) => self
-                        .authenticate_in(capability, &mut session)
-                        .await
-                        .map(|identity| (Outcome::Authenticated(Box::new(identity)), None)),
-                    Operation::Transport(binding, origin, conversation, sequence) => self
-                        .transport_in(binding, *origin, conversation, *sequence, &mut session)
-                        .await
-                        .map(|(binding, receipt)| (Outcome::Resolved(Some(binding)), receipt)),
-                    Operation::Setup(capability) => self
-                        .setup_in(capability, &mut session)
-                        .await
-                        .map(|()| (Outcome::Confirmed, None)),
-                }
-            })
-            .await;
-            let (result, receipt) = match executed {
-                Ok(Ok(value)) => value,
-                Err(_) => {
-                    end_timed_out_session(&session);
-                    operation.diagnostic("read_write", "deadline_exceeded", attempt);
-                    return Err(unavailable(()));
-                }
-                Ok(Err(error)) => {
-                    if timeout_at(deadline, session.abort_guarded()).await.is_err() {
-                        end_timed_out_session(&session);
-                    }
-                    match error {
-                        Error::Driver(error) => {
-                            operation.diagnostic("read_write", driver_category(&error), attempt);
-                            if is_confirmed_body_retry(&error)
-                                && remaining_until(deadline).is_some()
-                            {
-                                attempt += 1;
-                                continue;
+            let (mut session, quarantine) = QuarantinedSession::new(session);
+            let step = quarantine
+                .run(async {
+                    session.arm();
+                    match timeout_at(deadline, start_transaction(session.as_mut())).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            session.disarm();
+                            operation.diagnostic(
+                                "start_transaction",
+                                driver_category(&error),
+                                attempt,
+                            );
+                            if is_transient(&error) && remaining_until(deadline).is_some() {
+                                return AttemptOutcome::Retry;
                             }
-                            return Err(unavailable(()));
+                            return AttemptOutcome::Done(Err(unavailable(())));
                         }
-                        Error::Erasing => return Err(AdapterError::AccessRevoked),
-                        Error::Refused => {
-                            operation.diagnostic("read_write", "authority_rejected", attempt);
-                            return Err(refused());
-                        }
-                        Error::Unavailable => {
-                            operation.diagnostic("read_write", "storage_unavailable", attempt);
-                            return Err(unavailable(()));
+                        Err(_) => {
+                            session.quarantine();
+                            operation.diagnostic("start_transaction", "deadline_exceeded", attempt);
+                            return AttemptOutcome::Done(Err(unavailable(())));
                         }
                     }
-                }
-            };
-            if owner_is_stale(agent.as_ref()) {
-                if timeout_at(deadline, session.abort_guarded()).await.is_err() {
-                    end_timed_out_session(&session);
-                }
-                operation.diagnostic("authority", "owner_stale", attempt);
-                return Err(refused());
-            }
-            if remaining_until(deadline).is_none() {
-                end_timed_out_session(&session);
-                operation.diagnostic("commit", "deadline_exceeded", attempt);
-                return Err(unavailable(()));
-            }
-            let unknown_reason = match timeout_at(deadline, commit_transaction(&mut session)).await
-            {
-                Ok(CommitOutcome::Committed) => return Ok(result),
-                Ok(CommitOutcome::Retry(_)) => {
-                    operation.diagnostic("commit", "transient_transaction", attempt);
-                    if remaining_until(deadline).is_some() {
-                        attempt += 1;
-                        continue;
+                    let executed = timeout_at(deadline, async {
+                        let raw = session.as_mut();
+                        match &operation {
+                            Operation::Resolve(runtime, request, fence, numbered) => self
+                                .resolve_in(runtime, request, *fence, numbered.as_ref(), raw)
+                                .await
+                                .map(|(binding, receipt)| (Outcome::Resolved(binding), receipt)),
+                            Operation::Confirm(binding, conversation, numbered) => self
+                                .confirm_in(binding, conversation, numbered.as_ref(), raw)
+                                .await
+                                .map(|receipt| (Outcome::Confirmed, Some(receipt))),
+                            Operation::Authenticate(capability) => self
+                                .authenticate_in(capability, raw)
+                                .await
+                                .map(|identity| (Outcome::Authenticated(Box::new(identity)), None)),
+                            Operation::Transport(binding, origin, conversation, sequence) => self
+                                .transport_in(binding, *origin, conversation, *sequence, raw)
+                                .await
+                                .map(|(binding, receipt)| {
+                                    (Outcome::Resolved(Some(binding)), receipt)
+                                }),
+                            Operation::Setup(capability) => self
+                                .setup_in(capability, raw)
+                                .await
+                                .map(|()| (Outcome::Confirmed, None)),
+                        }
+                    })
+                    .await;
+                    let (result, receipt) = match executed {
+                        Ok(Ok(value)) => value,
+                        Err(_) => {
+                            session.quarantine();
+                            operation.diagnostic("read_write", "deadline_exceeded", attempt);
+                            return AttemptOutcome::Done(Err(unavailable(())));
+                        }
+                        Ok(Err(error)) => {
+                            let aborted = timeout_at(deadline, session.as_mut().abort_guarded())
+                                .await
+                                .is_ok();
+                            if aborted {
+                                session.disarm();
+                            } else {
+                                session.quarantine();
+                            }
+                            return match error {
+                                Error::Driver(error) => {
+                                    operation.diagnostic(
+                                        "read_write",
+                                        driver_category(&error),
+                                        attempt,
+                                    );
+                                    if aborted
+                                        && is_confirmed_body_retry(&error)
+                                        && remaining_until(deadline).is_some()
+                                    {
+                                        AttemptOutcome::Retry
+                                    } else {
+                                        AttemptOutcome::Done(Err(unavailable(())))
+                                    }
+                                }
+                                Error::Erasing => {
+                                    AttemptOutcome::Done(Err(AdapterError::AccessRevoked))
+                                }
+                                Error::Refused => {
+                                    operation.diagnostic(
+                                        "read_write",
+                                        "authority_rejected",
+                                        attempt,
+                                    );
+                                    AttemptOutcome::Done(Err(refused()))
+                                }
+                                Error::Unavailable => {
+                                    operation.diagnostic(
+                                        "read_write",
+                                        "storage_unavailable",
+                                        attempt,
+                                    );
+                                    AttemptOutcome::Done(Err(unavailable(())))
+                                }
+                            };
+                        }
+                    };
+                    if owner_is_stale(agent.as_ref()) {
+                        if timeout_at(deadline, session.as_mut().abort_guarded())
+                            .await
+                            .is_ok()
+                        {
+                            session.disarm();
+                        } else {
+                            session.quarantine();
+                        }
+                        operation.diagnostic("authority", "owner_stale", attempt);
+                        return AttemptOutcome::Done(Err(refused()));
                     }
-                    return Err(unavailable(()));
-                }
-                Ok(CommitOutcome::Failed(_)) => {
-                    operation.diagnostic("commit", "driver_failure", attempt);
-                    return Err(unavailable(()));
-                }
-                Ok(CommitOutcome::Unknown(_)) => "unknown_commit",
-                Err(_) => {
-                    end_timed_out_session(&session);
-                    "deadline_exceeded"
-                }
-            };
-            operation.diagnostic("commit", unknown_reason, attempt);
-            let operation_time = session.operation_time();
+                    if remaining_until(deadline).is_none() {
+                        session.quarantine();
+                        operation.diagnostic("commit", "deadline_exceeded", attempt);
+                        return AttemptOutcome::Done(Err(unavailable(())));
+                    }
+                    match timeout_at(deadline, commit_transaction(session.as_mut())).await {
+                        Ok(CommitOutcome::Committed) => {
+                            session.disarm();
+                            AttemptOutcome::Done(Ok(result))
+                        }
+                        Ok(CommitOutcome::Retry(_)) => {
+                            session.disarm();
+                            operation.diagnostic("commit", "transient_transaction", attempt);
+                            if remaining_until(deadline).is_some() {
+                                AttemptOutcome::Retry
+                            } else {
+                                AttemptOutcome::Done(Err(unavailable(())))
+                            }
+                        }
+                        Ok(CommitOutcome::Failed(_)) => {
+                            session.disarm();
+                            operation.diagnostic("commit", "driver_failure", attempt);
+                            AttemptOutcome::Done(Err(unavailable(())))
+                        }
+                        Ok(CommitOutcome::Unknown(_)) => {
+                            let operation_time = session.operation_time();
+                            session.disarm();
+                            AttemptOutcome::UnknownCommit {
+                                result,
+                                receipt,
+                                operation_time,
+                                reason: "unknown_commit",
+                            }
+                        }
+                        Err(_) => {
+                            let operation_time = session.operation_time();
+                            session.quarantine();
+                            AttemptOutcome::UnknownCommit {
+                                result,
+                                receipt,
+                                operation_time,
+                                reason: "deadline_exceeded",
+                            }
+                        }
+                    }
+                })
+                .await;
             drop(session);
-            drop(parent_writer);
-            let Some(receipt) = receipt else {
-                return Err(unavailable(()));
-            };
-            // Never start a second enrollment/mutation transaction without a
-            // confirmed abort; only read-only receipt reconciliation is allowed
-            // within the remaining original deadline.
-            return match self
-                .resolve_unknown_commit(&receipt, operation_time, deadline)
-                .await
-            {
-                ReceiptResolution::Committed => Ok(result),
-                ReceiptResolution::Refused => Err(refused()),
-                ReceiptResolution::Erasing => Err(AdapterError::AccessRevoked),
-                ReceiptResolution::Indeterminate => Err(unavailable(())),
-            };
+            match step {
+                AttemptOutcome::Done(outcome) => return outcome,
+                AttemptOutcome::Retry => {
+                    attempt += 1;
+                    continue;
+                }
+                AttemptOutcome::UnknownCommit {
+                    result,
+                    receipt,
+                    operation_time,
+                    reason,
+                } => {
+                    operation.diagnostic("commit", reason, attempt);
+                    drop(parent_writer);
+                    let Some(receipt) = receipt else {
+                        return Err(unavailable(()));
+                    };
+                    // Never start a second enrollment/mutation transaction without a
+                    // confirmed abort; only read-only receipt reconciliation is allowed
+                    // within the remaining original deadline.
+                    return match self
+                        .resolve_unknown_commit(&receipt, operation_time, deadline)
+                        .await
+                    {
+                        ReceiptResolution::Committed => Ok(result),
+                        ReceiptResolution::Refused => Err(refused()),
+                        ReceiptResolution::Erasing => Err(AdapterError::AccessRevoked),
+                        ReceiptResolution::Indeterminate => Err(unavailable(())),
+                    };
+                }
+            }
         }
     }
 }

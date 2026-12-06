@@ -28,7 +28,7 @@ use crate::store::startup_open::{
     StartupRollbackProof, RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL,
 };
 use crate::store::transaction_terminal::{
-    end_timed_out_session, with_member_permit, GuardedTerminal as _,
+    with_member_permit, GuardedTerminal as _, QuarantinedSession,
 };
 use crate::store::MongoSandboxStore;
 use tokio::time::{timeout_at, Instant};
@@ -224,7 +224,7 @@ impl MongoAgentStartupCustody {
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            let (mut session, admission) = match timeout_at(
+            let (session, admission) = match timeout_at(
                 deadline,
                 self.store.open_admitted_session(
                     Some(&claim.lease.owner_member),
@@ -237,75 +237,78 @@ impl MongoAgentStartupCustody {
                 Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
                 Err(_) => return Err(SandboxStoreError::Conflict),
             };
-            let outcome = with_member_permit(admission, async {
-                if Instant::now() >= deadline {
-                    return Err(SandboxStoreError::Conflict);
-                }
-                let mut scope =
-                    match timeout_at(deadline, TransactionScope::start(&mut session)).await {
-                        Ok(Ok(scope)) => scope,
-                        Ok(Err(error)) => return Err(unavailable(error)),
-                        Err(_) => {
-                            end_timed_out_session(&session);
-                            return Err(SandboxStoreError::Conflict);
-                        }
-                    };
-                let result = timeout_at(
-                    deadline,
-                    rollback.reserve(&self.store, &mut scope, &reservation),
-                )
-                .await;
-                let session = scope.release();
-                let (transition, bound_reservation) = match result {
-                    Ok(Ok(result)) => result,
-                    Err(_) => {
-                        end_timed_out_session(session);
+            let (mut session, quarantine) = QuarantinedSession::with_admission(session, admission);
+            let outcome = quarantine
+                .run(async {
+                    if Instant::now() >= deadline {
                         return Err(SandboxStoreError::Conflict);
                     }
-                    Ok(Err(ApplyError::Driver(error))) if is_transient(&error) => {
-                        if timeout_at(deadline, session.abort_guarded()).await.is_err() {
-                            end_timed_out_session(session);
+                    session.arm();
+                    let mut scope =
+                        match timeout_at(deadline, TransactionScope::start(session.as_mut())).await
+                        {
+                            Ok(Ok(scope)) => scope,
+                            Ok(Err(error)) => {
+                                session.disarm();
+                                return Err(unavailable(error));
+                            }
+                            Err(_) => {
+                                session.quarantine();
+                                return Err(SandboxStoreError::Conflict);
+                            }
+                        };
+                    let result = timeout_at(
+                        deadline,
+                        rollback.reserve(&self.store, &mut scope, &reservation),
+                    )
+                    .await;
+                    let _ = scope.release();
+                    let (transition, bound_reservation) = match result {
+                        Ok(Ok(result)) => result,
+                        Err(_) => {
+                            session.quarantine();
                             return Err(SandboxStoreError::Conflict);
                         }
-                        return Ok(ReserveStep::Retry);
+                        Ok(Err(ApplyError::Driver(error))) if is_transient(&error) => {
+                            reconcile::abort_before_deadline(&mut session, deadline).await?;
+                            return Ok(ReserveStep::Retry);
+                        }
+                        Ok(Err(error)) => {
+                            reconcile::abort_before_deadline(&mut session, deadline).await?;
+                            return Err(error.into_store());
+                        }
+                    };
+                    if transition != TransitionOutcome::Applied || !scope_is_current() {
+                        reconcile::abort_before_deadline(&mut session, deadline).await?;
+                        return Ok(ReserveStep::Done(None));
                     }
-                    Ok(Err(error)) => {
-                        reconcile::abort_before_deadline(session, deadline).await?;
-                        return Err(error.into_store());
+                    let Some(bound_reservation) = bound_reservation else {
+                        reconcile::abort_before_deadline(&mut session, deadline).await?;
+                        return Ok(ReserveStep::Done(None));
+                    };
+                    if Instant::now() >= deadline {
+                        session.quarantine();
+                        return Err(SandboxStoreError::Conflict);
                     }
-                };
-                if transition != TransitionOutcome::Applied || !scope_is_current() {
-                    reconcile::abort_before_deadline(session, deadline).await?;
-                    return Ok(ReserveStep::Done(None));
-                }
-                let Some(bound_reservation) = bound_reservation else {
-                    reconcile::abort_before_deadline(session, deadline).await?;
-                    return Ok(ReserveStep::Done(None));
-                };
-                if Instant::now() >= deadline {
-                    end_timed_out_session(session);
-                    return Err(SandboxStoreError::Conflict);
-                }
-                match timeout_at(deadline, commit_transaction(session)).await {
-                    Ok(CommitOutcome::Committed) if scope_is_current() => {
-                        let mut plan = rollback.purge_plan().map_err(ApplyError::into_store)?;
-                        plan.open_payload_sha256 = bound_reservation
-                            .get_str("open_payload_sha256")
-                            .ok()
-                            .map(str::to_owned);
-                        Ok(ReserveStep::Done(Some(plan)))
+                    match reconcile::commit_before_deadline(&mut session, deadline).await {
+                        Some(CommitOutcome::Committed) if scope_is_current() => {
+                            let mut plan = rollback.purge_plan().map_err(ApplyError::into_store)?;
+                            plan.open_payload_sha256 = bound_reservation
+                                .get_str("open_payload_sha256")
+                                .ok()
+                                .map(str::to_owned);
+                            Ok(ReserveStep::Done(Some(plan)))
+                        }
+                        Some(CommitOutcome::Committed) => Ok(ReserveStep::Done(None)),
+                        Some(CommitOutcome::Retry(_)) => Ok(ReserveStep::Retry),
+                        Some(CommitOutcome::Unknown(_)) | None => {
+                            Ok(ReserveStep::Unknown(bound_reservation))
+                        }
+                        Some(CommitOutcome::Failed(error)) => Err(unavailable(error)),
                     }
-                    Ok(CommitOutcome::Committed) => Ok(ReserveStep::Done(None)),
-                    Ok(CommitOutcome::Retry(_)) => Ok(ReserveStep::Retry),
-                    Ok(CommitOutcome::Unknown(_)) => Ok(ReserveStep::Unknown(bound_reservation)),
-                    Err(_) => {
-                        end_timed_out_session(session);
-                        Ok(ReserveStep::Unknown(bound_reservation))
-                    }
-                    Ok(CommitOutcome::Failed(error)) => Err(unavailable(error)),
-                }
-            })
-            .await?;
+                })
+                .await?;
+            drop(session);
             match outcome {
                 ReserveStep::Retry => continue,
                 ReserveStep::Done(plan) => return Ok(plan),
@@ -358,7 +361,7 @@ impl MongoAgentStartupCustody {
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            let (mut session, admission) = match timeout_at(
+            let (session, admission) = match timeout_at(
                 deadline,
                 self.store.open_admitted_session(
                     Some(&claim.lease.owner_member),
@@ -371,67 +374,71 @@ impl MongoAgentStartupCustody {
                 Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
                 Err(_) => return Err(SandboxStoreError::Conflict),
             };
-            let outcome = with_member_permit(admission, async {
-                if Instant::now() >= deadline {
-                    return Err(SandboxStoreError::Conflict);
-                }
-                let mut scope =
-                    match timeout_at(deadline, TransactionScope::start(&mut session)).await {
-                        Ok(Ok(scope)) => scope,
-                        Ok(Err(error)) => return Err(unavailable(error)),
+            let (mut session, quarantine) = QuarantinedSession::with_admission(session, admission);
+            let outcome = quarantine
+                .run(async {
+                    if Instant::now() >= deadline {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    session.arm();
+                    let mut scope =
+                        match timeout_at(deadline, TransactionScope::start(session.as_mut())).await
+                        {
+                            Ok(Ok(scope)) => scope,
+                            Ok(Err(error)) => {
+                                session.disarm();
+                                return Err(unavailable(error));
+                            }
+                            Err(_) => {
+                                session.quarantine();
+                                return Err(SandboxStoreError::Conflict);
+                            }
+                        };
+                    let result = timeout_at(
+                        deadline,
+                        failure.apply(&self.store, &mut scope, &reservation),
+                    )
+                    .await;
+                    let _ = scope.release();
+                    let result = match result {
+                        Ok(result) => result,
                         Err(_) => {
-                            end_timed_out_session(&session);
+                            session.quarantine();
                             return Err(SandboxStoreError::Conflict);
                         }
                     };
-                let result = timeout_at(
-                    deadline,
-                    failure.apply(&self.store, &mut scope, &reservation),
-                )
-                .await;
-                let session = scope.release();
-                let result = match result {
-                    Ok(result) => result,
-                    Err(_) => {
-                        end_timed_out_session(session);
+                    match result {
+                        Ok(Confirmed::Applied(())) if scope_is_current() => {}
+                        Ok(Confirmed::Applied(())) => {
+                            reconcile::abort_before_deadline(&mut session, deadline).await?;
+                            return Ok(Some(Ok(Confirmed::Superseded)));
+                        }
+                        Ok(Confirmed::Superseded) => {
+                            reconcile::abort_before_deadline(&mut session, deadline).await?;
+                            return Ok(Some(Err(false)));
+                        }
+                        outcome => {
+                            reconcile::abort_before_deadline(&mut session, deadline).await?;
+                            if matches!(&outcome, Err(ApplyError::Driver(error)) if is_transient(error))
+                            {
+                                return Ok(None);
+                            }
+                            return outcome.map(|v| Some(Ok(v))).map_err(ApplyError::into_store);
+                        }
+                    }
+                    if Instant::now() >= deadline {
+                        session.quarantine();
                         return Err(SandboxStoreError::Conflict);
                     }
-                };
-                match result {
-                    Ok(Confirmed::Applied(())) if scope_is_current() => {}
-                    Ok(Confirmed::Applied(())) => {
-                        reconcile::abort_before_deadline(session, deadline).await?;
-                        return Ok(Some(Ok(Confirmed::Superseded)));
+                    match reconcile::commit_before_deadline(&mut session, deadline).await {
+                        Some(CommitOutcome::Committed) => Ok(Some(Ok(Confirmed::Applied(())))),
+                        Some(CommitOutcome::Retry(_)) => Ok(None),
+                        Some(CommitOutcome::Unknown(_)) | None => Ok(Some(Err(true))),
+                        Some(CommitOutcome::Failed(error)) => Err(unavailable(error)),
                     }
-                    Ok(Confirmed::Superseded) => {
-                        reconcile::abort_before_deadline(session, deadline).await?;
-                        return Ok(Some(Err(false)));
-                    }
-                    outcome => {
-                        reconcile::abort_before_deadline(session, deadline).await?;
-                        if matches!(&outcome, Err(ApplyError::Driver(error)) if is_transient(error))
-                        {
-                            return Ok(None);
-                        }
-                        return outcome.map(|v| Some(Ok(v))).map_err(ApplyError::into_store);
-                    }
-                }
-                if Instant::now() >= deadline {
-                    end_timed_out_session(session);
-                    return Err(SandboxStoreError::Conflict);
-                }
-                match timeout_at(deadline, commit_transaction(session)).await {
-                    Ok(CommitOutcome::Committed) => Ok(Some(Ok(Confirmed::Applied(())))),
-                    Ok(CommitOutcome::Retry(_)) => Ok(None),
-                    Ok(CommitOutcome::Unknown(_)) => Ok(Some(Err(true))),
-                    Err(_) => {
-                        end_timed_out_session(session);
-                        Ok(Some(Err(true)))
-                    }
-                    Ok(CommitOutcome::Failed(error)) => Err(unavailable(error)),
-                }
-            })
-            .await?;
+                })
+                .await?;
+            drop(session);
             match outcome {
                 None => continue,
                 Some(Ok(confirmed)) => return Ok(confirmed),

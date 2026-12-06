@@ -20,8 +20,11 @@
 //! transaction or retryable write then aborts the stranded transaction with
 //! its newer txnNumber, while a plain read does not. Either way the late kill
 //! interrupts that one operation once (11601), which its caller sees as an
-//! ordinary store failure. Closing that window needs the driver to send the
-//! terminal command from its own drop path (#3288).
+//! ordinary store failure. Closing that window for unowned drops needs the
+//! driver to send the terminal command from its own drop path (#3288).
+//! Deadline-bounded transactions instead use [`QuarantinedSession`] so one
+//! owner schedules at most one `killSessions` and holds the `ClientSession`
+//! until cleanup settles, preventing `lsid` reuse underneath the kill.
 
 use std::{
     future::Future,
@@ -32,7 +35,7 @@ use std::{
 use super::agent_ownership::admission::MemberPermit;
 use super::member_write_diagnostics::CommandTiming;
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Document, Timestamp},
     error::Result,
     Client, ClientSession,
 };
@@ -45,6 +48,7 @@ const KILL_DEADLINE: Duration = Duration::from_secs(10);
 tokio::task_local! {
     static TERMINAL_CLEANUP: Arc<Mutex<Vec<JoinHandle<()>>>>;
     static ADMITTED_SESSION: (Document, Option<u64>);
+    static QUARANTINED_SESSION: Document;
 }
 
 pub(super) fn admitted_permit_id(session: &Document) -> Option<u64> {
@@ -110,6 +114,17 @@ impl AdmittedTransaction {
 
     pub(crate) fn disarm(self) {
         self.guard.disarm();
+    }
+
+    fn into_scope_and_permits(mut self) -> ((Document, Option<u64>), Vec<MemberPermit>) {
+        let permit_id = self
+            .guard
+            .permits
+            .first()
+            .and_then(MemberPermit::diagnostic_id);
+        self.guard.armed = None;
+        let permits = std::mem::take(&mut self.guard.permits);
+        ((self.session_id.clone(), permit_id), permits)
     }
 }
 
@@ -232,13 +247,138 @@ pub(crate) async fn kill_session(client: &Client, lsid: &Document) -> Result<()>
         .map(|_| ())
 }
 
-/// End a timed-out transaction's server session in the background without
-/// retaining caller permits past the original deadline.
-pub(crate) fn end_timed_out_session(session: &ClientSession) {
-    drop(KillOnDrop {
-        armed: Some((session.client(), session.id().clone())),
-        permits: Vec::new(),
-    });
+fn session_is_quarantined(session: &Document) -> bool {
+    QUARANTINED_SESSION
+        .try_with(|id| id == session)
+        .unwrap_or(false)
+}
+
+/// Task-local scope marking a session's cleanup as owned by its paired
+/// [`QuarantinedSession`], suppressing duplicate per-command `KillOnDrop`
+/// guards in `commit_guarded`, `abort_guarded`, and `abort_with_acknowledgment`.
+pub(crate) struct QuarantineScope {
+    session_id: Document,
+    admitted: Option<(Document, Option<u64>)>,
+}
+
+impl QuarantineScope {
+    #[inline(never)]
+    pub(crate) fn run<T>(self, attempt: impl Future<Output = T>) -> impl Future<Output = T> {
+        run_quarantined_boxed(self, Box::pin(attempt))
+    }
+}
+
+async fn run_quarantined_boxed<T>(
+    scope: QuarantineScope,
+    attempt: std::pin::Pin<Box<impl Future<Output = T>>>,
+) -> T {
+    let QuarantineScope {
+        session_id,
+        admitted,
+    } = scope;
+    match admitted {
+        Some(admitted) => {
+            ADMITTED_SESSION
+                .scope(admitted, QUARANTINED_SESSION.scope(session_id, attempt))
+                .await
+        }
+        None => QUARANTINED_SESSION.scope(session_id, attempt).await,
+    }
+}
+
+/// Single cleanup owner for a deadline-bounded MongoDB transaction session.
+///
+/// Owns both the `ClientSession` and any admitted `MemberPermit`s so at most
+/// one `killSessions` command is ever scheduled for the session. Calling
+/// [`Self::quarantine`] on timeout immediately releases caller permits while
+/// moving the owned `ClientSession` into the single background `killSessions`
+/// task so the driver cannot return its `lsid` to the pool until cleanup
+/// settles.
+pub(crate) struct QuarantinedSession {
+    session: Option<ClientSession>,
+    permits: Vec<MemberPermit>,
+    armed: bool,
+}
+
+impl QuarantinedSession {
+    pub(crate) fn new(session: ClientSession) -> (Self, QuarantineScope) {
+        Self::with_admission(session, None)
+    }
+
+    pub(crate) fn with_admission(
+        session: ClientSession,
+        admission: Option<AdmittedTransaction>,
+    ) -> (Self, QuarantineScope) {
+        let session_id = session.id().clone();
+        let (admitted, permits) = match admission {
+            Some(admission) => {
+                let (scope, permits) = admission.into_scope_and_permits();
+                (Some(scope), permits)
+            }
+            None => (None, Vec::new()),
+        };
+        (
+            Self {
+                session: Some(session),
+                permits,
+                armed: false,
+            },
+            QuarantineScope {
+                session_id,
+                admitted,
+            },
+        )
+    }
+
+    /// Arm drop-time cleanup before starting a server transaction.
+    pub(crate) fn arm(&mut self) {
+        self.armed = true;
+    }
+
+    /// Disarm cleanup after the transaction settles cleanly without timing out.
+    pub(crate) fn disarm(&mut self) {
+        self.armed = false;
+    }
+
+    pub(crate) fn as_mut(&mut self) -> &mut ClientSession {
+        self.session
+            .as_mut()
+            .expect("quarantined session still owned by caller")
+    }
+
+    pub(crate) fn operation_time(&self) -> Option<Timestamp> {
+        self.session
+            .as_ref()
+            .and_then(ClientSession::operation_time)
+    }
+
+    /// Release caller permits immediately and quarantine `ClientSession` in one
+    /// background `killSessions` task until cleanup settles.
+    pub(crate) fn quarantine(&mut self) {
+        self.armed = false;
+        let permit_id = self.permits.first().and_then(MemberPermit::diagnostic_id);
+        self.permits.clear();
+        self.spawn_kill(Vec::new(), permit_id);
+    }
+
+    fn spawn_kill(&mut self, permits: Vec<MemberPermit>, permit_id: Option<u64>) {
+        if let Some(session) = self.session.take() {
+            let client = session.client();
+            let lsid = session.id().clone();
+            spawn_session_kill(client, lsid, Some(session), permits, permit_id);
+        }
+    }
+}
+
+impl Drop for QuarantinedSession {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let permits = std::mem::take(&mut self.permits);
+        let permit_id = permits.first().and_then(MemberPermit::diagnostic_id);
+        self.spawn_kill(permits, permit_id);
+    }
 }
 
 pub(super) struct KillOnDrop {
@@ -248,10 +388,9 @@ pub(super) struct KillOnDrop {
 
 impl KillOnDrop {
     pub(super) fn arm(session: &ClientSession) -> Self {
-        // The whole-attempt guard already owns cancellation for this session.
-        let covered = ADMITTED_SESSION
-            .try_with(|(id, _)| id == session.id())
-            .unwrap_or(false);
+        // The whole-attempt guard or an owning quarantine scope already owns
+        // cancellation for this session.
+        let covered = session_is_admitted(session.id()) || session_is_quarantined(session.id());
         Self {
             armed: (!covered).then(|| (session.client(), session.id().clone())),
             permits: Vec::new(),
@@ -269,44 +408,53 @@ impl Drop for KillOnDrop {
             return;
         };
         let permits = std::mem::take(&mut self.permits);
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            tracing::warn!(
-                "cancelled transaction terminal command has no runtime to end its session"
-            );
-            return;
-        };
-        let cleanup = runtime.spawn(
-            async move {
-                let mut timing = CommandTiming::start("kill_session", Some(&lsid));
-                if let Some(timing) = &mut timing {
-                    timing.set_permit(permits.first().and_then(MemberPermit::diagnostic_id));
-                }
-                let _permits = permits;
-                let result =
-                    tokio::time::timeout(KILL_DEADLINE, kill_session(&client, &lsid)).await;
-                if let Some(timing) = &mut timing {
-                    match &result {
-                        Ok(result) => timing.finish(result, None),
-                        Err(_) => timing.deadline(),
-                    }
-                }
-                match result {
-                    Ok(Ok(())) => {
-                        tracing::debug!("ended the session of a cancelled terminal command")
-                    }
-                    Ok(Err(error)) => tracing::warn!(
-                        %error,
-                        "cancelled transaction terminal command could not end its session"
-                    ),
-                    Err(_) => tracing::warn!(
-                        "ending the session of a cancelled terminal command exceeded its deadline"
-                    ),
+        let permit_id = permits.first().and_then(MemberPermit::diagnostic_id);
+        spawn_session_kill(client, lsid, None, permits, permit_id);
+    }
+}
+
+fn spawn_session_kill(
+    client: Client,
+    lsid: Document,
+    quarantined: Option<ClientSession>,
+    permits: Vec<MemberPermit>,
+    permit_id: Option<u64>,
+) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        tracing::warn!("cancelled transaction terminal command has no runtime to end its session");
+        return;
+    };
+    let cleanup = runtime.spawn(
+        async move {
+            let mut timing = CommandTiming::start("kill_session", Some(&lsid));
+            if let Some(timing) = &mut timing {
+                timing.set_permit(permit_id);
+            }
+            let result = tokio::time::timeout(KILL_DEADLINE, kill_session(&client, &lsid)).await;
+            if let Some(timing) = &mut timing {
+                match &result {
+                    Ok(result) => timing.finish(result, None),
+                    Err(_) => timing.deadline(),
                 }
             }
-            .in_current_span(),
-        );
-        track_cleanup(cleanup);
-    }
+            match result {
+                Ok(Ok(())) => {
+                    tracing::debug!("ended the session of a cancelled terminal command")
+                }
+                Ok(Err(error)) => tracing::warn!(
+                    %error,
+                    "cancelled transaction terminal command could not end its session"
+                ),
+                Err(_) => tracing::warn!(
+                    "ending the session of a cancelled terminal command exceeded its deadline"
+                ),
+            }
+            drop(quarantined);
+            drop(permits);
+        }
+        .in_current_span(),
+    );
+    track_cleanup(cleanup);
 }
 
 #[cfg(test)]

@@ -542,6 +542,264 @@ async fn tool_delayed_commit_releases_parent_lock_without_second_transaction() {
     assert_starts(&commands, 1);
 }
 
+async fn admit_sibling_agent(f: &Fixture, suffix: &str) -> (AgentId, AgentOpenRequest) {
+    let workspace = f.state.resource.lineage.workspace.clone().unwrap();
+    f.independent
+        .admit_agent(fixtures::admission(&workspace, suffix))
+        .await
+        .unwrap();
+    let id = AgentId(format!("agt_admission_{suffix}"));
+    let mut sibling = f.independent.get_agent(&id).await.unwrap().unwrap();
+    let lease = crate::store::agent_access_tools::tests::startup_lease(&sibling, "access-worker");
+    sibling.hydrate_operation_lease(Some(lease));
+    let expected_revision = sibling.revision;
+    sibling.revision += 1;
+    f.independent
+        .save_agent(expected_revision, sibling.clone())
+        .await
+        .unwrap();
+    crate::store::agent_access_tools::tests::write_open_fence(&f.independent, &sibling).await;
+    let state = f.independent.agent_provenance_snapshot(&id).await.unwrap();
+    let open = crate::store::agent_access_tools::tests::request(&state);
+    (id, open)
+}
+
+fn assert_single_quarantined_kill(commands: &[Document], terminal_command: &str) {
+    let (terminal_idx, terminal) = commands
+        .iter()
+        .enumerate()
+        .find(|(_, command)| command.contains_key(terminal_command))
+        .unwrap_or_else(|| panic!("expected timed-out {terminal_command} command"));
+    let timed_out_lsid = terminal
+        .get_document("lsid")
+        .expect("timed-out terminal command must record its lsid")
+        .clone();
+    let kills: Vec<(usize, &Document)> = commands
+        .iter()
+        .enumerate()
+        .filter(|(_, command)| {
+            command
+                .get_array("killSessions")
+                .ok()
+                .is_some_and(|sessions| {
+                    sessions
+                        .iter()
+                        .any(|entry| entry.as_document() == Some(&timed_out_lsid))
+                })
+        })
+        .collect();
+    assert_eq!(
+        kills.len(),
+        1,
+        "timed-out {terminal_command} must schedule strictly one killSessions for its lsid"
+    );
+    let (kill_idx, kill_cmd) = kills[0];
+    assert!(
+        kill_idx > terminal_idx,
+        "killSessions must run after the timed-out {terminal_command}"
+    );
+    assert_ne!(
+        kill_cmd.get_document("lsid").ok(),
+        Some(&timed_out_lsid),
+        "killSessions itself must not reuse the quarantined lsid"
+    );
+    assert!(
+        commands[terminal_idx + 1..=kill_idx]
+            .iter()
+            .all(|command| command.get_document("lsid").ok() != Some(&timed_out_lsid)),
+        "quarantined session lsid must not be reused by any command before killSessions settles"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn tool_delayed_commit_quarantines_session_with_single_kill_for_sibling() {
+    let f = Fixture::new(false).await;
+    let (sibling_id, sibling_open) = admit_sibling_agent(&f, "delayed_commit_sib").await;
+    let primary_id = f.state.creation.as_ref().unwrap().agent_id.clone();
+    let budget = std::time::Duration::from_millis(200);
+    let source = MongoAgentAccessToolSource::new(
+        f.store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap()
+    .with_operation_deadline(budget);
+    let parent_id = f.state.resource.lineage.sandbox.id.clone();
+    f.arm(
+        "commitTransaction",
+        None,
+        1,
+        doc! {"blockConnection": true, "blockTimeMS": 800_i32, "errorCode": 50_i32},
+    );
+    let (timed_out, elapsed, parent_released, sibling_result) =
+        crate::store::transaction_terminal::join_cleanup(async {
+            let started = tokio::time::Instant::now();
+            let timed_out = source.resolve(&f.runtime, &f.open, f.open_fence()).await;
+            let elapsed = started.elapsed();
+            let parent_released = f
+                .store
+                .agent_writes
+                .lock_sandbox_until(
+                    &parent_id,
+                    tokio::time::Instant::now() + std::time::Duration::from_millis(50),
+                )
+                .await
+                .is_some();
+            // Immediately run a sibling Agent enrollment on the same store/client
+            // while the single background killSessions is in flight.
+            let sibling_result = f.source.resolve(&f.runtime, &sibling_open, 1).await;
+            (timed_out, elapsed, parent_released, sibling_result)
+        })
+        .await;
+    let (fired, commands) = f.clear().await;
+    let primary_count = f
+        .independent
+        .agent_access_tools
+        .count_documents(doc! {"agent_id": primary_id.as_str()})
+        .await
+        .unwrap();
+    let sibling_count = f
+        .independent
+        .agent_access_tools
+        .count_documents(doc! {"agent_id": sibling_id.as_str()})
+        .await
+        .unwrap();
+    f.cleanup().await;
+    assert!(fired);
+    assert!(
+        matches!(timed_out, Err(AdapterError::Unavailable(_))),
+        "timed-out commit must stay indeterminate pending exact receipt"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(1_000),
+        "delayed commit must return within original deadline: elapsed={elapsed:?}"
+    );
+    assert!(
+        parent_released,
+        "parent Sandbox lock must be released within original deadline"
+    );
+    assert!(
+        sibling_result
+            .expect("sibling operation must succeed unaffected by background killSessions")
+            .is_some(),
+        "sibling Agent must enroll cleanly"
+    );
+    assert_single_quarantined_kill(&commands, "commitTransaction");
+    let primary_writes = commands
+        .iter()
+        .filter(|command| command.get_str("update").ok() == Some("agent_access_tools"))
+        .filter(|command| {
+            command.get_array("updates").ok().is_some_and(|updates| {
+                updates.iter().any(|entry| {
+                    entry
+                        .as_document()
+                        .and_then(|update| update.get_document("u").ok())
+                        .and_then(|doc| doc.get_str("agent_id").ok())
+                        == Some(primary_id.as_str())
+                })
+            })
+        })
+        .count();
+    assert_eq!(
+        primary_writes, 1,
+        "timed-out commit must never start a second enrollment write"
+    );
+    assert_eq!(primary_count, 0);
+    assert_eq!(sibling_count, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn tool_delayed_abort_quarantines_session_with_single_kill_for_sibling() {
+    let f = Fixture::new(false).await;
+    let (sibling_id, sibling_open) = admit_sibling_agent(&f, "delayed_abort_sib").await;
+    let primary_id = f.state.creation.as_ref().unwrap().agent_id.clone();
+    let binding = f
+        .source
+        .resolve(&f.runtime, &f.open, f.open_fence())
+        .await
+        .unwrap()
+        .unwrap();
+    let before = f
+        .independent
+        .agent_access_tools
+        .find_one(doc! {"agent_id": primary_id.as_str()})
+        .await
+        .unwrap();
+    let budget = std::time::Duration::from_millis(200);
+    let source = MongoAgentAccessToolSource::new(
+        f.store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap()
+    .with_operation_deadline(budget);
+    let parent_id = f.state.resource.lineage.sandbox.id.clone();
+    f.arm(
+        "abortTransaction",
+        None,
+        1,
+        doc! {"blockConnection": true, "blockTimeMS": 800_i32, "errorCode": 2_i32},
+    );
+    let (timed_out, elapsed, parent_released, sibling_result) =
+        crate::store::transaction_terminal::join_cleanup(async {
+            let started = tokio::time::Instant::now();
+            let timed_out = source.confirm_open(&binding, "different-session").await;
+            let elapsed = started.elapsed();
+            let parent_released = f
+                .store
+                .agent_writes
+                .lock_sandbox_until(
+                    &parent_id,
+                    tokio::time::Instant::now() + std::time::Duration::from_millis(50),
+                )
+                .await
+                .is_some();
+            // Immediately run a sibling Agent enrollment on the same store/client
+            // while the single background killSessions is in flight.
+            let sibling_result = f.source.resolve(&f.runtime, &sibling_open, 1).await;
+            (timed_out, elapsed, parent_released, sibling_result)
+        })
+        .await;
+    let (fired, commands) = f.clear().await;
+    let after = f
+        .independent
+        .agent_access_tools
+        .find_one(doc! {"agent_id": primary_id.as_str()})
+        .await
+        .unwrap();
+    let sibling_count = f
+        .independent
+        .agent_access_tools
+        .count_documents(doc! {"agent_id": sibling_id.as_str()})
+        .await
+        .unwrap();
+    f.cleanup().await;
+    assert!(fired);
+    assert!(
+        matches!(timed_out, Err(AdapterError::Rejected(_))),
+        "wrong conversation must still return rejection after delayed abort times out"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(1_000),
+        "delayed abort must return within original deadline: elapsed={elapsed:?}"
+    );
+    assert!(
+        parent_released,
+        "parent Sandbox lock must be released within original deadline"
+    );
+    assert!(
+        sibling_result
+            .expect("sibling operation must succeed unaffected by background killSessions")
+            .is_some(),
+        "sibling Agent must enroll cleanly"
+    );
+    assert_single_quarantined_kill(&commands, "abortTransaction");
+    assert_eq!(before, after);
+    assert_eq!(sibling_count, 1);
+}
+
 async fn uncertain_duplicate_error_never_authorizes_consent_or_prepared_tool_retry_case(
     consent: bool,
 ) {

@@ -2,15 +2,37 @@
 use super::*;
 
 pub(super) async fn abort_before_deadline(
-    session: &mut mongodb::ClientSession,
+    session: &mut QuarantinedSession,
     deadline: Instant,
 ) -> Result<(), SandboxStoreError> {
-    match timeout_at(deadline, session.abort_guarded()).await {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(error)) => Err(unavailable(error)),
+    match timeout_at(deadline, session.as_mut().abort_guarded()).await {
+        Ok(Ok(())) => {
+            session.disarm();
+            Ok(())
+        }
+        Ok(Err(error)) => {
+            session.disarm();
+            Err(unavailable(error))
+        }
         Err(_) => {
-            end_timed_out_session(session);
+            session.quarantine();
             Err(SandboxStoreError::Conflict)
+        }
+    }
+}
+
+pub(super) async fn commit_before_deadline(
+    session: &mut QuarantinedSession,
+    deadline: Instant,
+) -> Option<CommitOutcome> {
+    match timeout_at(deadline, commit_transaction(session.as_mut())).await {
+        Ok(outcome) => {
+            session.disarm();
+            Some(outcome)
+        }
+        Err(_) => {
+            session.quarantine();
+            None
         }
     }
 }
@@ -38,60 +60,74 @@ impl Failure<'_> {
         if Instant::now() >= deadline {
             return Err(on_timeout());
         }
-        let mut session = match timeout_at(deadline, store.client.start_session()).await {
+        let session = match timeout_at(deadline, store.client.start_session()).await {
             Ok(Ok(session)) => session,
             Ok(Err(error)) => return Err(unavailable(error)),
             Err(_) => return Err(on_timeout()),
         };
-        let mut scope = match timeout_at(deadline, TransactionScope::start(&mut session)).await {
-            Ok(Ok(scope)) => scope,
-            Ok(Err(error)) => return Err(unavailable(error)),
-            Err(_) => {
-                end_timed_out_session(&session);
-                return Err(on_timeout());
-            }
-        };
-        let result =
-            match timeout_at(deadline, self.read_witness(store, &mut scope, reservation)).await {
-                Ok(result) => result,
-                Err(_) => {
-                    let session = scope.release();
-                    end_timed_out_session(session);
-                    return Err(on_timeout());
+        let (mut session, quarantine) = QuarantinedSession::new(session);
+        quarantine
+            .run(async {
+                session.arm();
+                let mut scope =
+                    match timeout_at(deadline, TransactionScope::start(session.as_mut())).await {
+                        Ok(Ok(scope)) => scope,
+                        Ok(Err(error)) => {
+                            session.disarm();
+                            return Err(unavailable(error));
+                        }
+                        Err(_) => {
+                            session.quarantine();
+                            return Err(on_timeout());
+                        }
+                    };
+                let result =
+                    match timeout_at(deadline, self.read_witness(store, &mut scope, reservation))
+                        .await
+                    {
+                        Ok(result) => result,
+                        Err(_) => {
+                            let _ = scope.release();
+                            session.quarantine();
+                            return Err(on_timeout());
+                        }
+                    };
+                let _ = scope.release();
+                if matches!(result, Ok(Some(Confirmed::Replayed(())))) {
+                    if matches!(
+                        commit_before_deadline(&mut session, deadline).await,
+                        Some(CommitOutcome::Committed)
+                    ) {
+                        return Ok(if (self.rollback.scope_is_current)() {
+                            Confirmed::Replayed(())
+                        } else {
+                            Confirmed::Superseded
+                        });
+                    }
+                } else {
+                    match timeout_at(deadline, session.as_mut().abort_guarded()).await {
+                        Ok(Ok(())) => session.disarm(),
+                        Ok(Err(error)) => {
+                            session.disarm();
+                            return Err(unavailable(error));
+                        }
+                        Err(_) => {
+                            session.quarantine();
+                            return Err(on_timeout());
+                        }
+                    }
+                    if let Some(outcome) = result.map_err(ApplyError::into_store)? {
+                        return Ok(outcome);
+                    }
+                    if !commit_unknown {
+                        return Ok(Confirmed::Superseded);
+                    }
                 }
-            };
-        let session = scope.release();
-        if matches!(result, Ok(Some(Confirmed::Replayed(())))) {
-            match timeout_at(deadline, commit_transaction(session)).await {
-                Ok(CommitOutcome::Committed) => {
-                    return Ok(if (self.rollback.scope_is_current)() {
-                        Confirmed::Replayed(())
-                    } else {
-                        Confirmed::Superseded
-                    });
-                }
-                Err(_) => end_timed_out_session(session),
-                Ok(_) => {}
-            }
-        } else {
-            match timeout_at(deadline, session.abort_guarded()).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => return Err(unavailable(error)),
-                Err(_) => {
-                    end_timed_out_session(session);
-                    return Err(on_timeout());
-                }
-            }
-            if let Some(outcome) = result.map_err(ApplyError::into_store)? {
-                return Ok(outcome);
-            }
-            if !commit_unknown {
-                return Ok(Confirmed::Superseded);
-            }
-        }
-        Err(SandboxStoreError::Unavailable(
-            "Agent startup failure commit remains unconfirmed".into(),
-        ))
+                Err(SandboxStoreError::Unavailable(
+                    "Agent startup failure commit remains unconfirmed".into(),
+                ))
+            })
+            .await
     }
 }
 
@@ -111,61 +147,72 @@ impl Rollback<'_> {
         if Instant::now() >= deadline {
             return Err(unconfirmed());
         }
-        let mut session = match timeout_at(deadline, store.client.start_session()).await {
+        let session = match timeout_at(deadline, store.client.start_session()).await {
             Ok(Ok(session)) => session,
             Ok(Err(error)) => return Err(unavailable(error)),
             Err(_) => return Err(unconfirmed()),
         };
-        let mut scope = match timeout_at(deadline, TransactionScope::start(&mut session)).await {
-            Ok(Ok(scope)) => scope,
-            Ok(Err(error)) => return Err(unavailable(error)),
-            Err(_) => {
-                end_timed_out_session(&session);
-                return Err(unconfirmed());
-            }
-        };
-        let result = match timeout_at(
-            deadline,
-            self.read_reservation_witness(store, &mut scope, bound_reservation),
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(_) => {
-                let session = scope.release();
-                end_timed_out_session(session);
-                return Err(unconfirmed());
-            }
-        };
-        let session = scope.release();
-        match result {
-            Ok(Some(Some(plan))) => match timeout_at(deadline, commit_transaction(session)).await {
-                Ok(CommitOutcome::Committed) => Ok(if (self.scope_is_current)() {
-                    Some(plan)
-                } else {
-                    None
-                }),
-                Err(_) => {
-                    end_timed_out_session(session);
-                    Err(unconfirmed())
-                }
-                Ok(_) => Err(unconfirmed()),
-            },
-            other => {
-                match timeout_at(deadline, session.abort_guarded()).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => return Err(unavailable(error)),
+        let (mut session, quarantine) = QuarantinedSession::new(session);
+        quarantine
+            .run(async {
+                session.arm();
+                let mut scope =
+                    match timeout_at(deadline, TransactionScope::start(session.as_mut())).await {
+                        Ok(Ok(scope)) => scope,
+                        Ok(Err(error)) => {
+                            session.disarm();
+                            return Err(unavailable(error));
+                        }
+                        Err(_) => {
+                            session.quarantine();
+                            return Err(unconfirmed());
+                        }
+                    };
+                let result = match timeout_at(
+                    deadline,
+                    self.read_reservation_witness(store, &mut scope, bound_reservation),
+                )
+                .await
+                {
+                    Ok(result) => result,
                     Err(_) => {
-                        end_timed_out_session(session);
+                        let _ = scope.release();
+                        session.quarantine();
                         return Err(unconfirmed());
                     }
+                };
+                let _ = scope.release();
+                match result {
+                    Ok(Some(Some(plan))) => {
+                        match commit_before_deadline(&mut session, deadline).await {
+                            Some(CommitOutcome::Committed) => Ok(if (self.scope_is_current)() {
+                                Some(plan)
+                            } else {
+                                None
+                            }),
+                            _ => Err(unconfirmed()),
+                        }
+                    }
+                    other => {
+                        match timeout_at(deadline, session.as_mut().abort_guarded()).await {
+                            Ok(Ok(())) => session.disarm(),
+                            Ok(Err(error)) => {
+                                session.disarm();
+                                return Err(unavailable(error));
+                            }
+                            Err(_) => {
+                                session.quarantine();
+                                return Err(unconfirmed());
+                            }
+                        }
+                        match other.map_err(ApplyError::into_store)? {
+                            Some(plan) => Ok(plan),
+                            None => Err(unconfirmed()),
+                        }
+                    }
                 }
-                match other.map_err(ApplyError::into_store)? {
-                    Some(plan) => Ok(plan),
-                    None => Err(unconfirmed()),
-                }
-            }
-        }
+            })
+            .await
     }
 
     async fn read_reservation_witness(
@@ -258,74 +305,89 @@ impl MongoAgentStartupCustody {
             return Ok(None);
         }
         let store = &self.store;
-        let mut session = match timeout_at(deadline, store.client.start_session()).await {
+        let session = match timeout_at(deadline, store.client.start_session()).await {
             Ok(Ok(session)) => session,
             Ok(Err(error)) => return Err(unavailable(error)),
             Err(_) => return Ok(None),
         };
-        let mut scope = match timeout_at(deadline, TransactionScope::start(&mut session)).await {
-            Ok(Ok(scope)) => scope,
-            Ok(Err(error)) => return Err(unavailable(error)),
-            Err(_) => {
-                end_timed_out_session(&session);
-                return Ok(None);
-            }
-        };
-        let outcome = match timeout_at(deadline, async {
-            match scope
-                .check_lifecycle_fence(&store.agents, claim.agent.id.as_str(), claim.lease.op_fence)
-                .await?
-            {
-                FenceCheck::StaleFence => return Ok(Some(Confirmed::StaleFence)),
-                FenceCheck::Superseded => return Ok(Some(Confirmed::Superseded)),
-                FenceCheck::Current => {}
-            }
-            if !scope_is_current() {
-                return Ok(Some(Confirmed::Superseded));
-            }
-            let row = scope.find_one(&store.agents, expected.clone()).await?;
-            Ok::<_, ApplyError>(
-                row.filter(|row| {
-                    row.get(reservation::STARTUP_HOLD) == expected.get(reservation::STARTUP_HOLD)
+        let (mut session, quarantine) = QuarantinedSession::new(session);
+        quarantine
+            .run(async {
+                session.arm();
+                let mut scope =
+                    match timeout_at(deadline, TransactionScope::start(session.as_mut())).await {
+                        Ok(Ok(scope)) => scope,
+                        Ok(Err(error)) => {
+                            session.disarm();
+                            return Err(unavailable(error));
+                        }
+                        Err(_) => {
+                            session.quarantine();
+                            return Ok(None);
+                        }
+                    };
+                let outcome = match timeout_at(deadline, async {
+                    match scope
+                        .check_lifecycle_fence(
+                            &store.agents,
+                            claim.agent.id.as_str(),
+                            claim.lease.op_fence,
+                        )
+                        .await?
+                    {
+                        FenceCheck::StaleFence => return Ok(Some(Confirmed::StaleFence)),
+                        FenceCheck::Superseded => return Ok(Some(Confirmed::Superseded)),
+                        FenceCheck::Current => {}
+                    }
+                    if !scope_is_current() {
+                        return Ok(Some(Confirmed::Superseded));
+                    }
+                    let row = scope.find_one(&store.agents, expected.clone()).await?;
+                    Ok::<_, ApplyError>(
+                        row.filter(|row| {
+                            row.get(reservation::STARTUP_HOLD)
+                                == expected.get(reservation::STARTUP_HOLD)
+                        })
+                        .map(|_| Confirmed::Replayed(())),
+                    )
                 })
-                .map(|_| Confirmed::Replayed(())),
-            )
-        })
-        .await
-        {
-            Ok(outcome) => outcome,
-            Err(_) => {
-                let session = scope.release();
-                end_timed_out_session(session);
-                return Ok(None);
-            }
-        };
-        let session = scope.release();
-        if matches!(outcome, Ok(Some(Confirmed::Replayed(())))) {
-            return match timeout_at(deadline, commit_transaction(session)).await {
-                Ok(CommitOutcome::Committed) if scope_is_current() => {
-                    Ok(Some(Confirmed::Replayed(())))
+                .await
+                {
+                    Ok(outcome) => outcome,
+                    Err(_) => {
+                        let _ = scope.release();
+                        session.quarantine();
+                        return Ok(None);
+                    }
+                };
+                let _ = scope.release();
+                if matches!(outcome, Ok(Some(Confirmed::Replayed(())))) {
+                    return match commit_before_deadline(&mut session, deadline).await {
+                        Some(CommitOutcome::Committed) if scope_is_current() => {
+                            Ok(Some(Confirmed::Replayed(())))
+                        }
+                        Some(CommitOutcome::Committed) => Ok(Some(Confirmed::Superseded)),
+                        Some(
+                            CommitOutcome::Retry(error)
+                            | CommitOutcome::Unknown(error)
+                            | CommitOutcome::Failed(error),
+                        ) => Err(unavailable(error)),
+                        None => Ok(None),
+                    };
                 }
-                Ok(CommitOutcome::Committed) => Ok(Some(Confirmed::Superseded)),
-                Ok(
-                    CommitOutcome::Retry(error)
-                    | CommitOutcome::Unknown(error)
-                    | CommitOutcome::Failed(error),
-                ) => Err(unavailable(error)),
-                Err(_) => {
-                    end_timed_out_session(session);
-                    Ok(None)
+                match timeout_at(deadline, session.as_mut().abort_guarded()).await {
+                    Ok(Ok(())) => session.disarm(),
+                    Ok(Err(error)) => {
+                        session.disarm();
+                        return Err(unavailable(error));
+                    }
+                    Err(_) => {
+                        session.quarantine();
+                        return Ok(None);
+                    }
                 }
-            };
-        }
-        match timeout_at(deadline, session.abort_guarded()).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => return Err(unavailable(error)),
-            Err(_) => {
-                end_timed_out_session(session);
-                return Ok(None);
-            }
-        }
-        outcome.map_err(ApplyError::into_store)
+                outcome.map_err(ApplyError::into_store)
+            })
+            .await
     }
 }
