@@ -21,6 +21,9 @@ use crate::store::{
 
 const USAGE: &str =
     "usage: cma --runtime-pointer promote <agent|machine> <repository@sha256:<64 hex digits>>";
+const OPERATOR_SETTLE_WAIT: std::time::Duration = std::time::Duration::from_secs(150);
+const SETTLE_POLL_MIN: std::time::Duration = std::time::Duration::from_millis(250);
+const SETTLE_POLL_MAX: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PromotionRefusal {
@@ -61,7 +64,7 @@ pub(super) async fn command(arguments: &[String]) -> Result<(), String> {
         &client.database(&config.mongodb_database),
         &config.deployment_id,
     );
-    let released = promote(&lanes, lane, image)
+    let released = promote_when_settled(&lanes, lane, image, OPERATOR_SETTLE_WAIT)
         .await
         .map_err(|error| error.to_string())?;
     println!(
@@ -69,6 +72,43 @@ pub(super) async fn command(arguments: &[String]) -> Result<(), String> {
         serde_json::to_string(&released).map_err(|error| error.to_string())?
     );
     Ok(())
+}
+
+/// Promote `image` on a frozen `lane`, waiting up to `wait` for a recently rolled writer
+/// cohort to finish settling before retrying the fenced transition.
+pub(crate) async fn promote_when_settled(
+    lanes: &MongoReleasedRuntimes,
+    lane: ReleasedLane,
+    image: &str,
+    wait: std::time::Duration,
+) -> Result<ReleasedLaneRecord, PromotionRefusal> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        match promote(lanes, lane, image).await {
+            Ok(released) => return Ok(released),
+            Err(PromotionRefusal::Store(SandboxStoreError::Conflict)) => {}
+            Err(refusal) => return Err(refusal),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(PromotionRefusal::Store(SandboxStoreError::Conflict));
+        }
+        let mut paused = false;
+        while let Some(delay) = lanes.operator_cohort_wait(lane).await? {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(PromotionRefusal::Store(SandboxStoreError::Conflict));
+            }
+            tokio::time::sleep(delay.clamp(SETTLE_POLL_MIN, SETTLE_POLL_MAX).min(remaining)).await;
+            paused = true;
+        }
+        if !paused {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(PromotionRefusal::Store(SandboxStoreError::Conflict));
+            }
+            tokio::time::sleep(SETTLE_POLL_MIN.min(remaining)).await;
+        }
+    }
 }
 
 /// Promote `image` on a frozen `lane` in one fenced transaction and return the committed
