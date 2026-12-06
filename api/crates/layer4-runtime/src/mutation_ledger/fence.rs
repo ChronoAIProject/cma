@@ -14,9 +14,12 @@ pub(super) fn decode(value: &[u8]) -> Result<u64> {
     Ok(fence)
 }
 
+use std::time::Instant;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
+use super::ring::{self, MutationEntry, MutationPermit};
 use super::{authority, invalid, storage_error, Fenced, Ledger, Mutation};
 use crate::failure::RuntimeError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +161,111 @@ impl Ledger {
                 Ok(check_admission(&tx, &scope, authority_fence, &mutation)?.map(|_| ()))
             })
             .await
+    }
+
+    pub(crate) async fn admit_mutation(
+        &self,
+        authority_fence: u64,
+        mutation: Mutation,
+    ) -> Fenced<MutationPermit> {
+        Ok(self
+            .admit_in_tx(authority_fence, mutation, false)
+            .await?
+            .map(|(permit, _)| permit))
+    }
+
+    pub(crate) async fn admit_and_begin_mutation(
+        &self,
+        authority_fence: u64,
+        mutation: Mutation,
+    ) -> Fenced<(MutationPermit, MutationEntry)> {
+        Ok(self
+            .admit_in_tx(authority_fence, mutation, true)
+            .await?
+            .map(|(permit, entry)| (permit, entry.expect("begin entry"))))
+    }
+
+    async fn admit_in_tx(
+        &self,
+        authority_fence: u64,
+        mutation: Mutation,
+        begin: bool,
+    ) -> Fenced<(MutationPermit, Option<MutationEntry>)> {
+        self.verify()?;
+        let scope = mutation.scope.key()?;
+        let generation = encode(self.config.generation);
+        let directory = self.directory.clone();
+        let require_reserve = move || crate::ledger_storage::reserve::require(&directory);
+        let home = self.config.home.clone();
+        self.storage
+            .call(move |db| {
+                let start = Instant::now();
+                let tx = db.transaction().map_err(|_| storage_error())?;
+                let (permit, new) = match ring::admit(
+                    &tx,
+                    require_reserve,
+                    &home,
+                    generation,
+                    scope,
+                    authority_fence,
+                    mutation,
+                )? {
+                    Ok(admitted) => admitted,
+                    Err(refusal) => return Ok(Err(refusal)),
+                };
+                let entry = if begin {
+                    verify_workspace_admission(
+                        &tx,
+                        &permit.mutation,
+                        &permit.scope,
+                        permit.admission_rank,
+                    )?;
+                    Some(begin_in_tx(&tx, &permit)?)
+                } else {
+                    None
+                };
+                super::budget::revision(&tx)?;
+                tx.commit().map_err(|_| storage_error())?;
+                permit.observe("admit", new, None, 0, start);
+                if let Some(entry) = &entry {
+                    permit.observe("begin", matches!(entry, MutationEntry::New), None, 0, start);
+                }
+                Ok(Ok((permit, entry)))
+            })
+            .await
+    }
+
+    pub(crate) async fn begin_mutation(&self, permit: &MutationPermit) -> Fenced<MutationEntry> {
+        let start = Instant::now();
+        let result = self
+            .with_mutation(permit, |db, permit| {
+                let entry = begin_in_tx(db, permit)?;
+                if matches!(entry, MutationEntry::New) {
+                    super::budget::revision(db)?;
+                }
+                Ok(entry)
+            })
+            .await?;
+        if let Ok(entry) = &result {
+            permit.observe("begin", matches!(entry, MutationEntry::New), None, 0, start);
+        }
+        Ok(result)
+    }
+}
+
+fn begin_in_tx(db: &Connection, permit: &MutationPermit) -> Result<MutationEntry> {
+    match ring::read_outcome(db, permit)? {
+        (0, None) => {
+            db.execute(
+                "UPDATE mutation_receipts SET state=1 WHERE scope=? AND operation=?",
+                params![permit.scope, permit.mutation.rt_op_id],
+            )
+            .map_err(|_| storage_error())?;
+            Ok(MutationEntry::New)
+        }
+        (1, None) => Ok(MutationEntry::Started),
+        (2..=4, Some(outcome)) => Ok(MutationEntry::Settled(outcome)),
+        _ => Err(invalid()),
     }
 }
 
