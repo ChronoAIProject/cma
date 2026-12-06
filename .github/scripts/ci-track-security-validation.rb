@@ -2,16 +2,21 @@
 require 'json'
 require 'open3'
 
+REPO_SCANNER_JOBS = %w[scanner-tests-0 scanner-tests-1].freeze
+
 def require_repo_secret_shards(documents)
   jobs = documents.fetch('ci-repo').fetch('jobs')
-  secrets, shards, gate = jobs.values_at('secrets', 'scanner-tests', 'result')
-  require_check([secrets, shards, gate].all?, 'Repo requires secret policy, scanner shards and result jobs')
-  require_check([secrets, shards, gate].none? { |job| job.key?('continue-on-error') }, 'Repo secret checks must propagate failure')
+  secrets, gate = jobs.values_at('secrets', 'result')
+  shards = REPO_SCANNER_JOBS.map { |id| jobs[id] }
+  require_check([secrets, gate, *shards].all?, 'Repo requires secret policy, scanner shards and result jobs')
+  require_check(shards.each_with_index.all? { |job, shard|
+    job['name'] == "Frozen image scanner tests (#{shard})" && !job.key?('strategy')
+  } && !jobs.key?('scanner-tests'), 'scanner checks must have fixed names before scheduling')
+  require_check([secrets, gate, *shards].none? { |job| job.key?('continue-on-error') }, 'Repo secret checks must propagate failure')
   require_check(!secrets.key?('if') && !secrets.key?('needs') &&
-    shards['needs'] == ['secrets'] && !shards.key?('if'), 'scanner shards must wait for successful secret policy')
-  require_check(shards['strategy'] == {'fail-fast' => false, 'matrix' => {'shard' => [0, 1]}},
-    'both scanner shards must run independently')
-  require_check(gate['if'] == 'always()' && gate['needs'] == %w[structure secrets scanner-tests],
+    shards.all? { |job| job['needs'] == ['secrets'] && !job.key?('if') },
+    'both scanner shards must wait for successful secret policy and run independently')
+  require_check(gate['if'] == 'always()' && gate['needs'] == %w[structure secrets] + REPO_SCANNER_JOBS,
     'Repo result must always check every child')
 
   checkout = {
@@ -20,7 +25,7 @@ def require_repo_secret_shards(documents)
   }
   history_checkout = checkout.merge('with' => checkout['with'].merge('fetch-depth' => 0))
   require_check(secrets['steps'].first == history_checkout &&
-    shards['steps'].first == checkout && gate['steps'].first == checkout,
+    shards.all? { |job| job['steps'].first == checkout } && gate['steps'].first == checkout,
     'secret policy, shards and gate must check out the same candidate SHA with full history for the history scan')
   history, policy = secrets['steps'].drop(1)
   require_check(secrets['steps'].size == 3 && history['name'] == 'gitleaks' &&
@@ -36,10 +41,7 @@ def require_repo_secret_shards(documents)
       BASH
     }, 'history scan and frozen policy must succeed before either shard runs')
 
-  outputs = {
-    'shard_0' => '${{ steps.tests.outputs.shard_0 }}',
-    'shard_1' => '${{ steps.tests.outputs.shard_1 }}'
-  }
+  outputs = {'candidate_sha' => '${{ steps.tests.outputs.candidate_sha }}'}
   install = {
     'name' => 'Install pinned image secret scanner', 'timeout-minutes' => 5,
     'run' => 'bash .github/scripts/install-image-gitleaks.sh'
@@ -47,15 +49,17 @@ def require_repo_secret_shards(documents)
   run_shard = {
     'id' => 'tests', 'name' => 'Run frozen image scanner test shard',
     'working-directory' => '.github/scripts/image-secret-scanner', 'shell' => 'bash',
-    'env' => {'SHARD' => '${{ matrix.shard }}'},
     'run' => <<~'BASH'
       umask 077
       python3 -B ../ci_tracks/repo_secrets.py --shard "$SHARD"
-      printf 'shard_%s=%s\n' "$SHARD" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      printf 'candidate_sha=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
     BASH
   }
-  require_check(shards['outputs'] == outputs && shards['steps'] == [checkout, install, run_shard],
-    'each scanner shard must publish its own candidate SHA only after successful testing')
+  shards.each_with_index do |job, shard|
+    step = run_shard.merge('env' => {'SHARD' => shard.to_s})
+    require_check(job['outputs'] == outputs && job['steps'] == [checkout, install, step],
+      'each scanner shard must publish its own candidate SHA only after successful testing')
+  end
   validate_results = {
     'name' => 'Validate repository job results',
     'env' => {'NEEDS' => '${{ toJSON(needs) }}'},
@@ -71,8 +75,10 @@ end
 
 def check_repo_secret_gate(root)
   sha = 'f' * 40
-  success = {'structure' => {'result' => 'success'}, 'secrets' => {'result' => 'success'},
-    'scanner-tests' => {'result' => 'success', 'outputs' => {'shard_0' => sha, 'shard_1' => sha}}}
+  success = {'structure' => {'result' => 'success'}, 'secrets' => {'result' => 'success'}}
+  REPO_SCANNER_JOBS.each do |job|
+    success[job] = {'result' => 'success', 'outputs' => {'candidate_sha' => sha}}
+  end
   command = ['python3', '-B', File.join(root, '.github/scripts/ci_tracks/repo_secrets.py'), '--check-gate']
   accepts = lambda do |needs|
     _, _, status = Open3.capture3({'NEEDS' => JSON.generate(needs), 'GITHUB_SHA' => sha}, *command)
@@ -86,14 +92,39 @@ def check_repo_secret_gate(root)
       require_check(!accepts.call(needs), "Repo gate accepted #{job} with outcome #{outcome}")
     end
   end
-  %w[shard_0 shard_1].each do |shard|
+  REPO_SCANNER_JOBS.each do |job|
     [nil, '', 'a' * 40].each do |receipt|
       needs = Marshal.load(Marshal.dump(success))
-      outputs = needs['scanner-tests']['outputs']
-      receipt.nil? ? outputs.delete(shard) : outputs[shard] = receipt
-      require_check(!accepts.call(needs), "Repo gate accepted an absent or mismatched SHA for #{shard}")
+      outputs = needs[job]['outputs']
+      receipt.nil? ? outputs.delete('candidate_sha') : outputs['candidate_sha'] = receipt
+      require_check(!accepts.call(needs), "Repo gate accepted an absent or mismatched SHA for #{job}")
     end
   end
+end
+
+def repo_secret_mutations
+  jobs = ->(documents) { documents['ci-repo']['jobs'] }
+  mutations = [
+    ->(d) { jobs.call(d)['secrets']['steps'].first['with']['fetch-depth'] = 1 },
+    ->(d) { jobs.call(d)['secrets']['steps'].pop },
+    ->(d) { jobs.call(d)['result'].delete('if') },
+    ->(d) { jobs.call(d)['result']['steps'].last['run'] = 'true' }
+  ]
+  REPO_SCANNER_JOBS.each do |id|
+    shard = ->(d) { jobs.call(d)[id] }
+    mutations.concat([
+      ->(d) { jobs.call(d).delete(id) },
+      ->(d) { shard.call(d)['name'] = 'Frozen image scanner tests (${{ matrix.shard }})' },
+      ->(d) { shard.call(d)['strategy'] = {'matrix' => {'shard' => [0, 1]}} },
+      ->(d) { shard.call(d).delete('needs') },
+      ->(d) { shard.call(d)['steps'].first['with'].delete('ref') },
+      ->(d) { shard.call(d)['outputs'].delete('candidate_sha') },
+      ->(d) { shard.call(d)['steps'].last['env']['SHARD'] = '2' },
+      ->(d) { shard.call(d)['steps'].last['continue-on-error'] = true },
+      ->(d) { jobs.call(d)['result']['needs'].delete(id) }
+    ])
+  end
+  mutations
 end
 
 def require_runtime_inventory(documents)
