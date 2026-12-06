@@ -188,7 +188,9 @@ impl crate::store::MongoSandboxStore {
         ),
         SandboxStoreError,
     > {
-        use crate::sandbox::worker::fenced_timeout::RollbackCause;
+        use crate::sandbox::worker::fenced_timeout::{
+            RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
+        };
         use crate::store::agent_control_attempt::{Body, Completion, Stage};
         use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
         use mongodb::bson::doc;
@@ -203,7 +205,10 @@ impl crate::store::MongoSandboxStore {
                     {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
                     {"$gte": ["$op_lease.lease_until_ms", "$op_lease.deadline_at_ms"]},
                 ]},
-                doc! {"$lte": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+                doc! {"$lte": [
+                    {"$subtract": ["$op_lease.deadline_at_ms", RESTART_AGENT_ROLLBACK_HEADROOM_MS]},
+                    {"$toLong": "$$NOW"},
+                ]},
             ),
             (OpExecPhase::Executing, Some(RollbackCause::EffectRefused))
             | (OpExecPhase::FencingRollback, None) => (
