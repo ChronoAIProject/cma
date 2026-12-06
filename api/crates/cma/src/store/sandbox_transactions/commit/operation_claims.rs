@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, RollbackCause,
+    Confirmed, OperationContext, OperationResource, RollbackCause,
 };
 use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
 use cma_am_mongo_primitives::guarded::{
@@ -137,6 +137,57 @@ impl MongoSandboxPhases<'_> {
             return Ok(OwnedLeaseRenewal::Mismatch);
         }
         Ok(OwnedLeaseRenewal::Renewed(Box::new(readback)))
+    }
+
+    /// Expire the local member's still-live operation lease after placement
+    /// loss once local effects and lease tracking have stopped, so the new
+    /// shard owner can take over immediately without waiting out the lease.
+    pub(crate) async fn release_displaced_operation_lease(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<bool, SandboxStoreError> {
+        if !matches!(&ctx.resource, OperationResource::Sandbox) || ctx.lease.owner_member.is_empty()
+        {
+            return Ok(false);
+        }
+        let fence = signed(ctx.lease.op_fence, "op_fence").map_err(SandboxStoreError::Corrupt)?;
+        let op_kind = bson::serialize_to_bson(&ctx.lease.op_kind)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let phases = match ctx.lease.phase {
+            OpExecPhase::Executing => vec!["executing", "fencing_rollback"],
+            OpExecPhase::FencingRollback => vec!["fencing_rollback"],
+        };
+        let filter = doc! {
+            "_id": ctx.sandbox_id.as_str(),
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str())),
+            "status": self.status,
+            "op_lease.op_id": &ctx.lease.op_id,
+            "op_lease.op_kind": op_kind,
+            "op_lease.op_fence": fence,
+            "op_lease.owner_member": &ctx.lease.owner_member,
+            "op_lease.deadline_at_ms": ctx.lease.deadline_at_ms,
+            "op_lease.phase": { "$in": phases },
+            "$expr": { "$and": [
+                { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
+                { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
+            ] },
+        };
+        let updated = self
+            .store
+            .sandboxes
+            .update_one(
+                filter,
+                vec![doc! { "$set": {
+                    "op_lease.lease_until_ms": { "$max": [
+                        1_i64,
+                        { "$subtract": [{ "$toLong": "$$NOW" }, 1_000_i64] },
+                    ] },
+                } }],
+            )
+            .write_concern(WriteConcern::majority())
+            .await
+            .map_err(unavailable)?;
+        Ok(updated.matched_count == 1)
     }
 
     /// After takeover of `ClaimPreparedSandbox`, atomically enter `FencingRollback`

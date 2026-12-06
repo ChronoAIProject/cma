@@ -557,3 +557,50 @@ async fn provisioning_workspace_receiver_is_only_the_pinned_create_operation() {
     // The exact pinned Create operation confirms its receiver.
     assert!(confirm(parent.clone(), ctx.clone()).await.0);
 }
+
+#[test]
+fn renewed_operation_context_matches_forward_lease_extension_only() {
+    let original = OperationContext {
+        sandbox_id: SandboxId("sbx-renewed-operation".into()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "op-renewed".into(),
+            MajorOpKind::ClaimPreparedSandbox,
+            "member-a".into(),
+            10_000,
+        )
+        .unwrap(),
+        owner_epoch: 1,
+        runtime_generation: 1,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "alloc-1".into(),
+            claim: None,
+            controller: None,
+        },
+    };
+    assert!(mongo::renews_operation(&original, &original));
+
+    let mut extended = original.clone();
+    extended.lease = original.lease.renew(12_000).unwrap();
+    assert!(mongo::renews_operation(&extended, &original));
+
+    // A displaced-release backward expiry must not pass as a renewal.
+    let mut expired = original.clone();
+    expired.lease.lease_until_ms = 9_000;
+    assert!(!mongo::renews_operation(&expired, &original));
+
+    // Changing custody epoch, attempt, or phase invalidates the match.
+    let mut bumped_epoch = extended.clone();
+    bumped_epoch.owner_epoch = 2;
+    assert!(!mongo::renews_operation(&bumped_epoch, &original));
+
+    let mut bumped_attempt = extended.clone();
+    bumped_attempt.attempt = 1;
+    assert!(!mongo::renews_operation(&bumped_attempt, &original));
+
+    let mut rollback = extended;
+    rollback.lease.phase = OpExecPhase::FencingRollback;
+    assert!(!mongo::renews_operation(&rollback, &original));
+}

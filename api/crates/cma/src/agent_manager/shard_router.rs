@@ -32,6 +32,7 @@ pub(crate) struct ShardRouter {
     local_instance_id: String,
     standalone: bool,
     published: Mutex<Published>,
+    revisions: watch::Sender<u64>,
 }
 
 #[derive(Clone)]
@@ -66,6 +67,7 @@ impl ShardRouter {
             local_instance_id,
             standalone: false,
             published: Mutex::new(Published::default()),
+            revisions: watch::channel(0).0,
         }
     }
 
@@ -83,25 +85,46 @@ impl ShardRouter {
                 routing_generation,
             } => (*sequence, *routing_generation, None),
         };
-        let mut published = self.published.lock().expect("shard publication lock");
-        if published.draining {
-            return Err(OwnershipError::Stale);
+        let (result, notify_revision) = {
+            let mut published = self.published.lock().expect("shard publication lock");
+            let before = published.revision;
+            let result = if published.draining {
+                Err(OwnershipError::Stale)
+            } else if let Some(previous) = published.sequence {
+                if sequence == previous && generation == published.generation {
+                    Ok(PlacementChange::default())
+                } else if sequence <= previous || generation < published.generation {
+                    Err(OwnershipError::Stale)
+                } else {
+                    self.apply_membership(&mut published, sequence, generation, sample, now)
+                }
+            } else {
+                self.apply_membership(&mut published, sequence, generation, sample, now)
+            };
+            let after = published.revision;
+            (result, (after != before).then_some(after))
+        };
+        if let Some(revision) = notify_revision {
+            self.revisions.send_replace(revision);
         }
-        if let Some(previous) = published.sequence {
-            if sequence == previous && generation == published.generation {
-                return Ok(PlacementChange::default());
-            }
-            if sequence <= previous || generation < published.generation {
-                return Err(OwnershipError::Stale);
-            }
-        }
+        result
+    }
+
+    fn apply_membership(
+        &self,
+        published: &mut Published,
+        sequence: u64,
+        generation: u64,
+        sample: Option<&ConfirmedMembership>,
+        now: Instant,
+    ) -> Result<PlacementChange, OwnershipError> {
         let previous_generation = published.generation;
         published.sequence = Some(sequence);
         published.generation = generation;
         let Some(sample) = sample else {
             return Ok(published.withdraw());
         };
-        self.confirm(&mut published, sample, previous_generation, now)
+        self.confirm(published, sample, previous_generation, now)
             .inspect_err(|_| {
                 published.withdraw();
             })
@@ -201,13 +224,23 @@ impl ShardRouter {
 
     /// Synchronously and permanently withdraw this generation's dispatch scope.
     pub(crate) fn drain(&self) {
-        let mut published = self.published.lock().expect("shard publication lock");
-        published.draining = true;
-        published.withdraw();
+        let notify_revision = {
+            let mut published = self.published.lock().expect("shard publication lock");
+            let before = published.revision;
+            published.draining = true;
+            published.withdraw();
+            (published.revision != before).then_some(published.revision)
+        };
+        if let Some(revision) = notify_revision {
+            self.revisions.send_replace(revision);
+        }
     }
 }
 
 impl DispatchRouting {
+    pub(crate) fn subscribe_placement_revision(&self) -> watch::Receiver<u64> {
+        self.router.revisions.subscribe()
+    }
     pub(crate) fn new(coordinator: Arc<OwnershipCoordinator>, router: Arc<ShardRouter>) -> Self {
         Self {
             source: DispatchMembership::Coordinator {
@@ -250,9 +283,15 @@ impl DispatchRouting {
     }
 
     pub(crate) async fn refresh_placement_view(&self, min_remaining: std::time::Duration) -> bool {
-        let DispatchMembership::Coordinator { coordinator, .. } = &self.source else { return false; };
-        let Ok(fresh) = coordinator.refresh_placement_for_grant(min_remaining).await else { return false; };
-        self.router.replace_membership(&MembershipUpdate::Confirmed(fresh), Instant::now()).is_ok()
+        let DispatchMembership::Coordinator { coordinator, .. } = &self.source else {
+            return false;
+        };
+        let Ok(fresh) = coordinator.refresh_placement_for_grant(min_remaining).await else {
+            return false;
+        };
+        self.router
+            .replace_membership(&MembershipUpdate::Confirmed(fresh), Instant::now())
+            .is_ok()
     }
 }
 
