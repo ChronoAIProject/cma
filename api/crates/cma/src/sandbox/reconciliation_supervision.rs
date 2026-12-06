@@ -110,23 +110,21 @@ impl SandboxReconciler {
                                     if startup_work.is_some() {
                                         batches.reset();
                                     }
-                                    let reconciler = Arc::clone(reconciler);
-                                    let activity = activity.clone();
-                                    let child_shutdown = shutdown.clone();
-                                    let startup = startup_work.take();
-                                    tasks.spawn(async move {
-                                        let _phase = activity.reconciliation();
-                                        // The owned child runs outside the cancellable wait.
-                                        // Busy/yield/backoff timing comes from BackgroundWork;
-                                        // shutdown still drains its bounded durable operation.
-                                        if let Some(startup) = startup {
-                                            Box::pin(reconciler.run_first_batch(startup, child_shutdown)).await
-                                        } else {
-                                            BatchOutcome::Finished(reconciler.background_work.run_resumable(|| {
-                                                Box::pin(reconciler.run_due_supervised(SystemTime::now(), &child_shutdown, None))
-                                            }).await)
-                                        }
-                                    });
+                                    spawn_batch(
+                                        reconciler,
+                                        tasks,
+                                        &activity,
+                                        &shutdown,
+                                        startup_work.take(),
+                                    );
+                                }
+                            }
+                            _ = reconciler.wake.notified(), if startup_work.is_none() && !waiting_for_placement && tasks.is_empty() => {
+                                let unplaced = reconciler.routing.is_some()
+                                    && reconciler.current_placement().is_none();
+                                if !unplaced && reconciler.background_work.wake_idle() {
+                                    batches.reset();
+                                    spawn_batch(reconciler, tasks, &activity, &shutdown, None);
                                 }
                             }
                         }
@@ -188,4 +186,38 @@ impl SandboxReconciler {
             }
         }
     }
+}
+
+fn spawn_batch(
+    reconciler: &Arc<SandboxReconciler>,
+    tasks: &mut JoinSet<BatchOutcome>,
+    activity: &crate::worker_supervision::Activity,
+    shutdown: &watch::Receiver<bool>,
+    startup: Option<StartupAdmission>,
+) {
+    let reconciler = Arc::clone(reconciler);
+    let activity = activity.clone();
+    let child_shutdown = shutdown.clone();
+    tasks.spawn(async move {
+        let _phase = activity.reconciliation();
+        // The owned child runs outside the cancellable wait.
+        // Busy/yield/backoff timing comes from BackgroundWork;
+        // shutdown still drains its bounded durable operation.
+        if let Some(startup) = startup {
+            Box::pin(reconciler.run_first_batch(startup, child_shutdown)).await
+        } else {
+            BatchOutcome::Finished(
+                reconciler
+                    .background_work
+                    .run_resumable(|| {
+                        Box::pin(reconciler.run_due_supervised(
+                            SystemTime::now(),
+                            &child_shutdown,
+                            None,
+                        ))
+                    })
+                    .await,
+            )
+        }
+    });
 }

@@ -224,6 +224,9 @@ pub trait SandboxStore: Send + Sync {
         self.save_sandbox(expected_revision, sandbox).await
     }
 
+    /// Best-effort post-commit hint after queuing an explicit runtime update.
+    fn notify_runtime_update_queued(&self, _id: &SandboxId) {}
+
     /// Bind a default image before the first dispatch of an unpooled generation.
     async fn reserve_initial_runtime_image(
         &self,

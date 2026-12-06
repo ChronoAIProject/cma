@@ -33,6 +33,7 @@ use tokio::time::Instant;
 const SLICE: Duration = Duration::from_secs(20);
 const OPERATION: Duration = Duration::from_secs(5);
 const BINDING_OPPORTUNITY: Duration = Duration::from_secs(20);
+const MAX_AUTHORITY_PAGE_RETRIES: u8 = 3;
 
 #[derive(Default)]
 pub(super) struct Progress {
@@ -56,6 +57,7 @@ struct Sweep {
     orphan_custody: Option<OrphanCustody>,
     custody_page: PageRequest,
     scoped_binding_cursor: Option<ScopedCursor<String>>,
+    authority_page_retries: u8,
     candidates: VecDeque<SandboxId>,
     candidate_page: PageRequest,
     candidates_finished: bool,
@@ -106,6 +108,7 @@ impl Default for Sweep {
             orphan_custody: None,
             custody_page: PageRequest::default(),
             scoped_binding_cursor: None,
+            authority_page_retries: 0,
             candidates: VecDeque::new(),
             candidate_page: PageRequest::default(),
             candidates_finished: false,
@@ -204,24 +207,7 @@ impl Sweep {
                         shutdown,
                     ))
                     .await?;
-                    match page {
-                        StartupPage::Settled { next } => {
-                            let complete = next.is_none();
-                            self.scoped_binding_cursor = next;
-                            if complete {
-                                self.phase = if orphan_fence.is_some() {
-                                    Phase::OrphanInventory
-                                } else {
-                                    Phase::PlatformSpend
-                                };
-                            }
-                        }
-                        StartupPage::Retry | StartupPage::AuthorityLost => {
-                            // Preserve this page for the next opportunity. A
-                            // new placement discards the enclosing progress.
-                            return Err(SandboxStoreError::Conflict);
-                        }
-                    }
+                    self.apply_scoped_binding_page(page, orphan_fence)?;
                     return Ok(0);
                 }
                 let page = reconciler

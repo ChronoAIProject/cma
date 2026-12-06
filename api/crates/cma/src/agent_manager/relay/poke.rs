@@ -26,10 +26,12 @@ use tokio::{
 mod inbound;
 mod prepared_relay;
 mod prepared_wake;
+mod reconcile;
 #[cfg(test)]
 pub(super) use prepared_relay::MAX_RELAY_ATTEMPTS;
 pub(super) use prepared_relay::{serve_prepared, PREPARED_PATH};
 pub(crate) use prepared_wake::PreparedPickup;
+pub(super) use reconcile::{serve_reconcile, RECONCILE_PATH};
 
 pub(super) const PATH: &str = "/internal/relay/v1/poke";
 const PURPOSE: &str = "relay-poke-v1";
@@ -58,6 +60,7 @@ pub(crate) struct WakeAfterCommit {
     routing: DispatchRouting,
     local: String,
     lanes: [Arc<Notify>; 6],
+    reconciliation: Arc<Notify>,
     peer: Option<Arc<Peer>>,
     prepared: Arc<prepared_wake::PreparedHandoff>,
 }
@@ -80,6 +83,7 @@ struct Peer {
     client: reqwest::Client,
     tasks: LifecycleDrain,
     queue: Mutex<Queue>,
+    reconcile_queue: Mutex<Queue>,
     outbound: Semaphore,
     inbound: Semaphore,
 }
@@ -152,6 +156,7 @@ impl WakeAfterCommit {
             routing,
             local,
             lanes,
+            reconciliation: Arc::new(Notify::new()),
             peer: None,
             prepared: Arc::default(),
         }
@@ -307,6 +312,7 @@ impl Relay {
                 .map_err(|_| "peer Poke client is unavailable")?,
             tasks: LifecycleDrain::new(MAX_PENDING),
             queue: Mutex::default(),
+            reconcile_queue: Mutex::default(),
             outbound: Semaphore::new(MAX_CONCURRENT),
             inbound: Semaphore::new(INBOUND_LIMIT),
         }));

@@ -79,7 +79,8 @@ use collections::SANDBOX_COLLECTIONS;
 #[derive(Clone)]
 pub struct MongoSandboxStore {
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
-    sandbox_post_commit_wake: Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
+    pub(super) sandbox_post_commit_wake:
+        Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
     pub(crate) missing_runtime_stop_enabled: bool,
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,

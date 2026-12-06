@@ -26,19 +26,31 @@ impl SandboxReconciler {
             .filter(|_| sandbox.status == SandboxStatus::Active)
         {
             self.check_current_sandbox(id)?;
-            let outcome = self
+            match self
                 .store
                 .schedule_image_rotation(SandboxImageRotationRequest {
                     sandbox_id: id.clone(),
                     requested_at: rfc3339_at(now),
                     expected_runtime_version: target.into(),
                 })
-                .await?;
-            tracing::info!(parent: None,
-                sandbox_id = %id,
-                outcome = ?outcome,
-                "image update follow-up continuation"
-            );
+                .await
+            {
+                Ok(outcome) => {
+                    tracing::info!(parent: None,
+                        sandbox_id = %id,
+                        outcome = ?outcome,
+                        "image update follow-up continuation"
+                    );
+                }
+                Err(SandboxStoreError::Conflict) => {
+                    self.check_current_sandbox(id)?;
+                    tracing::debug!(parent: None,
+                        sandbox_id = %id,
+                        "image update follow-up conflicted with a concurrent writer; deferring to next sweep"
+                    );
+                }
+                Err(error) => return Err(error),
+            }
             return Ok(true);
         }
         let Some(request) = sandbox
@@ -50,13 +62,25 @@ impl SandboxReconciler {
         if request.started_at.is_none() && request.failure.is_none() {
             // Admission fences Agent work and rechecks the pinned target.
             self.check_current_sandbox(id)?;
-            self.store
+            match self
+                .store
                 .schedule_image_rotation(SandboxImageRotationRequest {
                     sandbox_id: id.clone(),
                     requested_at: rfc3339_at(now),
                     expected_runtime_version: request.target_version.clone(),
                 })
-                .await?;
+                .await
+            {
+                Ok(_) => {}
+                Err(SandboxStoreError::Conflict) => {
+                    self.check_current_sandbox(id)?;
+                    tracing::debug!(parent: None,
+                        sandbox_id = %id,
+                        "queued image update conflicted with a concurrent writer; deferring to next sweep"
+                    );
+                }
+                Err(error) => return Err(error),
+            }
         }
         Ok(true)
     }

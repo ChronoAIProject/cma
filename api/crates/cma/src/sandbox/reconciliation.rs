@@ -80,6 +80,7 @@ pub(crate) struct SandboxReconciler {
     platform_schedule: platform::PlatformSpendSchedule,
     background_work: crate::background::BackgroundWork,
     startup_work: Option<crate::background::BackgroundWork>,
+    wake: Arc<tokio::sync::Notify>,
     resume_background: bool,
     runtime_loss_bounded_proof_enabled: bool,
     pending_homes: Option<Arc<dyn pending_homes::PendingHomesSweep>>,
@@ -124,6 +125,7 @@ impl SandboxReconciler {
                 Duration::from_secs(15),
             ),
             startup_work: None,
+            wake: Arc::new(tokio::sync::Notify::new()),
             resume_background: false,
             runtime_loss_bounded_proof_enabled: false,
             pending_homes: None,
@@ -133,6 +135,16 @@ impl SandboxReconciler {
 
     pub(crate) fn with_background_work(mut self, work: crate::background::BackgroundWork) -> Self {
         self.background_work = work;
+        self
+    }
+
+    pub(crate) fn attach_wake(&mut self, wake: Arc<tokio::sync::Notify>) {
+        self.wake = wake;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_wake(mut self, wake: Arc<tokio::sync::Notify>) -> Self {
+        self.wake = wake;
         self
     }
 

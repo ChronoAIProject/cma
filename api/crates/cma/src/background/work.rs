@@ -142,6 +142,20 @@ impl BackgroundWork {
         self.progress.lock().unwrap().next
     }
 
+    /// Shorten an idle interval wait after a post-commit wake without bypassing
+    /// failure backoff, budget deferral, or an active/yielded sweep.
+    pub(crate) fn wake_idle(&self) -> bool {
+        let now = Instant::now();
+        let mut progress = self.progress.lock().unwrap();
+        if progress.active || progress.failures != 0 || progress.pending_since.is_some() {
+            return false;
+        }
+        if progress.next > now {
+            progress.next = now;
+        }
+        true
+    }
+
     pub(crate) fn reserve_startup_attempt(&self) -> Option<Self> {
         Some(Self {
             budget: self.budget.reserve(1)?,

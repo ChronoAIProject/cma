@@ -180,6 +180,7 @@ impl ControlPlaneComposition {
             routing.clone(),
             worker_holder.clone(),
         )?;
+        sandbox_lifecycle.attach_reconciliation_wake(wake.reconciliation_wake());
         stores
             .sandbox_model
             .install_post_commit_wake(wake.clone())
