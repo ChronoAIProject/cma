@@ -44,5 +44,13 @@ pub(super) fn pod(state: &State, name: &str) -> Value {
     pod
 }
 pub(super) fn pods(state: &State, name: &str) -> Value {
-    json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"8"},"items":[pod(state, name)]})
+    let mut items = vec![pod(state, name)];
+    if state.duplicate_owned_pod.load(Ordering::SeqCst) {
+        let mut second = pod(state, name);
+        second["metadata"]["name"] = json!(format!("{name}-pod-2"));
+        second["metadata"]["uid"] = json!("second-owned-pod");
+        second["status"]["podIP"] = json!("10.0.0.2");
+        items.push(second);
+    }
+    json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"8"},"items":items})
 }

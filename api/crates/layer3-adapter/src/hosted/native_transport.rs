@@ -260,8 +260,9 @@ impl ProviderHostedControlTransport {
                 else {
                     return Err(native_pool::retired());
                 };
-                // A queued request must obtain its fresh proof after checkout.
-                let current = match client.verify_expected_pod_binding(handle, binding).await {
+                // A queued request must obtain its fresh complete-inventory
+                // Pod proof after checkout, including ambiguous-owner checks.
+                let current = match client.pod_binding(handle).await {
                     Ok(current) => current,
                     Err(error) => {
                         if matches!(&error, AdapterError::Rejected(_)) {
@@ -280,6 +281,14 @@ impl ProviderHostedControlTransport {
                     ));
                 }
             } else {
+                // Ensure any previous connection driver on this slot has exited
+                // and dropped its RuntimeStream before opening a replacement.
+                let driver_permit = slot
+                    .driver_slot
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| native_pool::retired())?;
                 // Opening a new stream retains the original pre/post-open fences.
                 if fresh {
                     let RuntimeDiscovery::AgentSandbox(client) = &self.client else {
@@ -312,7 +321,12 @@ impl ProviderHostedControlTransport {
                             unavailable("runtime HTTP handshake over Kubernetes failed")
                         })?;
                 let mut retired = slot.cancellation();
+                let physical = slot.physical_handle();
                 let driver = tokio::spawn(async move {
+                    // Locals drop in reverse order: connection/RuntimeStream
+                    // closes first, then driver_permit, then physical slot last.
+                    let _physical = physical;
+                    let _driver_permit = driver_permit;
                     tokio::select! { biased;
                         _ = retired.wait_for(|cancelled| *cancelled) => {},
                         _ = connection => {},

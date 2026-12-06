@@ -60,6 +60,9 @@ impl ProviderHostedControlTransport {
                 RuntimeCapacityAuthority::new(Default::default()).map_err(AdapterError::Rejected)?
             }
         };
+        let state = Arc::new(Mutex::new(TransportState::default()));
+        let native_sessions = Arc::new(native_pool::session::PhysicalSessionGate::default());
+        native_sessions.register_pool(&state);
         Ok(Self {
             desktop_http: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(3))
@@ -74,7 +77,7 @@ impl ProviderHostedControlTransport {
             client,
             http,
             archive_factory,
-            state: Arc::new(Mutex::new(TransportState::default())),
+            state,
             subscriptions: None,
             coordinated_ingress: false,
             retained_json: false,
@@ -87,6 +90,7 @@ impl ProviderHostedControlTransport {
             #[cfg(test)]
             native_http_budget: runtime_capacity.requests.clone(),
             runtime_capacity,
+            native_sessions,
             bounded_permission_state: false,
             bounded_update_relay: false,
             #[cfg(any(test, feature = "test-support"))]
@@ -227,7 +231,11 @@ impl ProviderHostedControlTransport {
                 binding.request_sha256 = Some(digest.into());
                 let epoch = state.runtime_epochs.entry(handle.clone()).or_default();
                 *epoch = epoch.wrapping_add(1);
-                native_transport::ephemeral::cancel_runtime(&mut state, handle);
+                native_transport::ephemeral::cancel_runtime(
+                    &mut state,
+                    &self.native_sessions,
+                    handle,
+                );
             }
         }
         // Both caches are inaccessible to their readers until the caller's

@@ -83,11 +83,13 @@ async fn instrument(fixture: &Fixture) -> Arc<Probe> {
     assert!(state.native_http.is_empty());
     state.native_http_telemetry = Some(Pool::new(
         probe.clone(),
-        fixture
-            .transport
-            .runtime_capacity
-            .config()
-            .native_http_session_reserve,
+        native_pool::session::effective_session_reserve(
+            fixture
+                .transport
+                .runtime_capacity
+                .config()
+                .native_http_session_reserve,
+        ),
     ));
     probe
 }
@@ -132,7 +134,7 @@ async fn clones_reuse_one_pool_and_drop_releases_all_gauges() {
     assert_eq!(probe.checkouts(Outcome::Reused), 1);
     assert_eq!(probe.gauge(Gauge::Pools), 1);
     assert_eq!(probe.gauge(Gauge::Capacity), 16);
-    assert_eq!(probe.gauge(Gauge::Reserve), 2);
+    assert_eq!(probe.gauge(Gauge::Reserve), 4);
     drop(clone);
     assert_eq!(probe.gauge(Gauge::Pools), 1);
     drop(fixture);
@@ -333,14 +335,19 @@ async fn idle_timer_removes_cache_but_never_an_active_lease() {
 
 #[tokio::test]
 async fn reserve_and_physical_exhaustion_are_distinct_and_idle_eviction_balances() {
-    for reserve in [0, 1] {
-        let (fixture, probe, _) = fixture(reserve).await;
+    for test_exhausted in [false, true] {
+        let (fixture, probe, _) = fixture(0).await;
         let RuntimeDiscovery::AgentSandbox(client) = &fixture.transport.client else {
             unreachable!()
         };
         let mut leases = Vec::new();
         let mut handles = Vec::new();
-        for index in 0..=16 {
+        let target_limit = if test_exhausted {
+            native_pool::MAX_HTTP_SESSIONS
+        } else {
+            native_pool::MAX_HTTP_SESSIONS - native_pool::session::OWNERSHIP_SESSION_RESERVE_FLOOR
+        };
+        for index in 0..=target_limit {
             let name = format!("measured-{index}");
             let handle = RuntimeHandle::new(format!("agent-sandbox:{name}:{}", sandbox_uid(&name)));
             fixture
@@ -355,8 +362,17 @@ async fn reserve_and_physical_exhaustion_are_distinct_and_idle_eviction_balances
                 .await
                 .unwrap();
             let endpoint = fixture.transport.endpoint(&handle).await.unwrap();
-            if index < 16 - reserve {
-                let slot = fixture.transport.native_slot(&endpoint).await.unwrap();
+            let class = if test_exhausted && index >= 12 {
+                RuntimeWorkloadClass::Control
+            } else {
+                RuntimeWorkloadClass::Ordinary
+            };
+            if index < target_limit {
+                let slot = fixture
+                    .transport
+                    .native_slot_for_class(&endpoint, native_pool::NativeHttpLane::Control, class)
+                    .await
+                    .unwrap();
                 leases.push(
                     fixture
                         .transport
@@ -365,8 +381,12 @@ async fn reserve_and_physical_exhaustion_are_distinct_and_idle_eviction_balances
                         .unwrap(),
                 );
             } else {
-                assert!(fixture.transport.native_slot(&endpoint).await.is_err());
-                let reason = if reserve == 0 {
+                assert!(fixture
+                    .transport
+                    .native_slot_for_class(&endpoint, native_pool::NativeHttpLane::Control, class)
+                    .await
+                    .is_err());
+                let reason = if test_exhausted {
                     Refusal::Exhausted
                 } else {
                     Refusal::Reserve
@@ -374,7 +394,13 @@ async fn reserve_and_physical_exhaustion_are_distinct_and_idle_eviction_balances
                 assert!(probe.refusals(reason) > 0);
                 // Free one entry; a new slot can replace only the idle entry.
                 leases.pop();
-                request(&fixture, &endpoint).await;
+                if test_exhausted {
+                    RuntimeWorkloadClass::Control
+                        .scope(request(&fixture, &endpoint))
+                        .await;
+                } else {
+                    request(&fixture, &endpoint).await;
+                }
                 assert_eq!(probe.gauge(Gauge::Busy), leases.len() as i64);
                 break;
             }

@@ -231,9 +231,14 @@ impl Captured {
         };
         let connection: crate::DesktopConnectionHandle = if self.endpoint.native_binding().is_some()
         {
-            let slot =
-                diagnostics::observe("native_stream_setup", transport.native_slot(&self.endpoint))
-                    .await?;
+            let (_wake, slot) = {
+                let slot = diagnostics::observe(
+                    "native_stream_setup",
+                    transport.native_slot(&self.endpoint),
+                )
+                .await?;
+                (native_pool::session::NotifyOnDrop(slot.wake_handle()), slot)
+            };
             let mut cancelled = slot.cancellation();
             let handshake = async {
                 let stream = diagnostics::observe(

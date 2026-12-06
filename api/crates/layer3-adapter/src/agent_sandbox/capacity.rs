@@ -9,6 +9,7 @@ pub use model::{
     RuntimeCapacityConfig, RuntimeCapacityFailure, RuntimeCapacityReason, RuntimeWorkloadClass,
 };
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
@@ -18,6 +19,7 @@ pub struct RuntimeCapacityAuthority {
     config: RuntimeCapacityConfig,
     pub(crate) streams: Arc<Semaphore>,
     pub(crate) requests: Arc<Semaphore>,
+    peak_requests_in_use: AtomicUsize,
     state: Mutex<State>,
     wake: Notify,
 }
@@ -62,6 +64,7 @@ impl RuntimeCapacityAuthority {
         let authority = Arc::new(Self {
             streams: Arc::new(Semaphore::new(config.stream_limit)),
             requests: Arc::new(Semaphore::new(config.request_limit)),
+            peak_requests_in_use: AtomicUsize::new(0),
             config,
             state: Mutex::new(State::default()),
             wake: Notify::new(),
@@ -91,6 +94,11 @@ impl RuntimeCapacityAuthority {
 
     pub fn available_requests(&self) -> usize {
         self.requests.available_permits()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn peak_requests_in_use(&self) -> usize {
+        self.peak_requests_in_use.load(Ordering::SeqCst)
     }
 
     fn limits(&self, kind: RuntimePermitKind) -> (usize, usize) {
@@ -189,8 +197,13 @@ impl RuntimeCapacityAuthority {
 
     fn record_occupancy(&self, kind: RuntimePermitKind) {
         let available = self.semaphore(kind).available_permits();
+        let in_use = self.limits(kind).0.saturating_sub(available);
+        if kind == RuntimePermitKind::Request {
+            self.peak_requests_in_use
+                .fetch_max(in_use, Ordering::SeqCst);
+        }
         metrics::gauge!("cma_adapter_runtime_permits_in_use", "kind" => kind.label())
-            .set((self.limits(kind).0 - available) as f64);
+            .set(in_use as f64);
         metrics::gauge!("cma_adapter_runtime_permits_available", "kind" => kind.label())
             .set(available as f64);
     }

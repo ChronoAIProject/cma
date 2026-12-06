@@ -282,31 +282,6 @@ impl AgentSandboxClient {
         model::pod_binding(&object, &pod)
     }
 
-    /// Re-verify a known Pod binding with a named Pod GET (zero Pod LIST calls)
-    /// while preserving full Sandbox and ownership validation.
-    pub(crate) async fn verify_expected_pod_binding(
-        &self,
-        runtime: &RuntimeHandle,
-        expected: &PodBinding,
-    ) -> Result<PodBinding> {
-        let _ = parse_handle(runtime)?;
-        if expected.pod_name.is_empty() {
-            return Err(rejected("Sandbox Pod name is missing"));
-        }
-        let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(&expected.pod_name));
-        let object = object?.ok_or_else(|| unavailable("Sandbox no longer exists"))?;
-        if object.metadata.deletion_timestamp.is_some() || !model::ready(&object) {
-            return Err(unavailable("Sandbox is not ready"));
-        }
-        let name = object.name_any();
-        let uid = object.uid().ok_or_else(|| rejected("Sandbox has no UID"))?;
-        let pod = pod
-            .map_err(api_error)?
-            .filter(|pod| model::owned_pod(pod, &self.config, &name, &uid))
-            .ok_or_else(|| unavailable("Sandbox has no owned Pod"))?;
-        model::pod_binding(&object, &pod)
-    }
-
     pub(super) async fn poll_ready_binding(
         &self,
         runtime: &RuntimeHandle,
