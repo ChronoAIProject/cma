@@ -327,8 +327,9 @@ pub(crate) trait TimeoutPersistence: Send + Sync {
     ) -> Result<Confirmed<()>, SandboxStoreError>;
 }
 
-/// Headroom reserved inside StartAgent's hard deadline for rollback and purge.
+/// Headroom reserved inside hard deadlines for inline rollback.
 pub(crate) const START_AGENT_ROLLBACK_HEADROOM_MS: i64 = 3_000;
+pub(crate) const RESTART_AGENT_ROLLBACK_HEADROOM_MS: i64 = 4_000;
 
 pub(crate) struct FencedTimeoutGuard<'a> {
     persistence: &'a dyn TimeoutPersistence,

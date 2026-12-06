@@ -248,10 +248,12 @@ impl SlotProcessGroup {
             return group.kill_and_wait_empty().await;
         }
         let mut quiet = false;
+        let mut leader_observed = false;
         let mut verified = BTreeSet::from([(self.root, self.start)]);
         loop {
             let (leader_present, members) = self.live_members_with(&verified)?;
-            if !leader_present
+            leader_observed |= leader_present;
+            if !leader_observed
                 && !members.is_empty()
                 && !members
                     .iter()
@@ -261,12 +263,19 @@ impl SlotProcessGroup {
             }
             verified.extend(members.iter().map(|(pid, record)| (*pid, record.started)));
             if members.is_empty() {
-                verify_fallback_absence(
+                if let Err(error) = verify_fallback_absence(
                     &process_table()?,
                     std::process::id() as i32,
                     siblings,
                     crate::writer_control_relay::is_nonwriting_relay,
-                )?;
+                ) {
+                    if started.elapsed() >= DEADLINE {
+                        return Err(error);
+                    }
+                    quiet = false;
+                    tokio::time::sleep(POLL).await;
+                    continue;
+                }
                 if quiet {
                     return Ok(());
                 }

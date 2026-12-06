@@ -1,5 +1,6 @@
 pub(in crate::store) use super::super::restart_cancel::read_rollback_stop_evidence;
 use super::*;
+use crate::sandbox::worker::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
 use crate::store::agent_control_attempt::{Body, Completion, Stage};
 use crate::store::{
     agent_control_receipt::read_owner_stop_acknowledgement, agent_log_segments::capture,
@@ -112,12 +113,13 @@ impl MongoSandboxStore {
                             .map_err(SandboxStoreError::Corrupt)?;
                         let lease_record =
                             record_bson(lease).map_err(SandboxStoreError::Corrupt)?;
+                        let cutoff = doc! {"$subtract": ["$op_lease.deadline_at_ms", RESTART_AGENT_ROLLBACK_HEADROOM_MS]};
                         let custody = doc! {
                             "_id": agent.id.as_str(), "revision": revision, "status": "restarting",
                             "owner": agent.owner.as_str(), "op_lease": &lease_record,
                             "$expr": {"$and": [
                                 {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                                {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+                                {"$gt": [cutoff, {"$toLong": "$$NOW"}]},
                             ]},
                         };
                         let Some(row) = store

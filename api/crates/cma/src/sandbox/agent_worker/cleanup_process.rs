@@ -16,7 +16,7 @@ impl AgentWorker {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::sandbox::worker::fenced_timeout::{
             ExecError, OperationContext, OperationResource, Outcome, QuiescenceTarget,
-            RollbackCause,
+            RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
         };
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -62,7 +62,11 @@ impl AgentWorker {
                 .ok()
                 .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
                 .ok_or(ExecError::InvalidDeadline)?;
-            if now_ms >= lease.deadline_at_ms {
+            if now_ms
+                >= lease
+                    .deadline_at_ms
+                    .saturating_sub(RESTART_AGENT_ROLLBACK_HEADROOM_MS)
+            {
                 return constructed(|| {
                     self.reserve_and_run_restart_rollback(
                         store,
@@ -302,6 +306,10 @@ impl AgentWorker {
             self.config
                 .retry_delay
                 .max(std::time::Duration::from_secs(30))
+        } else if lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent {
+            self.config
+                .retry_delay
+                .min(std::time::Duration::from_secs(1))
         } else {
             self.config.retry_delay
         };

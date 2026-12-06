@@ -1,11 +1,9 @@
 #[cfg(any(target_os = "linux", test))]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(target_os = "linux")]
-use std::time::Duration;
-#[cfg(all(test, target_os = "linux"))]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 const TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(target_os = "linux")]
 const POLL: Duration = Duration::from_millis(10);
@@ -130,9 +128,17 @@ fn unexpected_live_processes(table: &BTreeMap<i32, ProcessRecord>, supervisor: i
 pub(crate) async fn verify_slot_namespace_absence(siblings: &[(i32, u64)]) -> Result<(), String> {
     let supervisor = std::process::id() as i32;
     let relay = crate::writer_control_relay::is_nonwriting_relay;
-    verify_fallback_absence(&process_table()?, supervisor, siblings, relay)?;
-    tokio::time::sleep(POLL).await;
-    verify_fallback_absence(&process_table()?, supervisor, siblings, relay)
+    let started = Instant::now();
+    let mut quiet = false;
+    loop {
+        match verify_fallback_absence(&process_table()?, supervisor, siblings, relay) {
+            Ok(()) if quiet => return Ok(()),
+            Ok(()) => quiet = true,
+            Err(error) if started.elapsed() >= TIMEOUT => return Err(error),
+            Err(_) => quiet = false,
+        }
+        tokio::time::sleep(POLL).await;
+    }
 }
 
 /// `is_relay` decides whether a live process is the fixed non-writing control
