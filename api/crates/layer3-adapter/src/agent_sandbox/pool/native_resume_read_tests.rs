@@ -93,7 +93,7 @@ async fn native_resume_proves_home_once_then_preserves_suspension_and_final_cas_
         (fixture.claim_path.as_str(), 1),
         (VOLUME, 1),
         (MEMBER, 4),
-        ("/api/v1/namespaces/cma-test/pods", 1),
+        ("/api/v1/namespaces/cma-test/pods/warm-member", 1),
     ] {
         assert_eq!(
             state
@@ -385,10 +385,14 @@ async fn native_resume_rejects_authority_changes_at_fresh_final_cas_boundary() {
                 "stale authority cannot write"
             );
             let path = request.uri().path();
-            let mut body = if path == "/api/v1/namespaces/cma-test/pods" {
-                json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},"items":[]})
+            let (status, mut body) = if path == "/api/v1/namespaces/cma-test/pods/warm-member" {
+                (
+                    404,
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                        "reason":"NotFound","code":404,"message":"absent"}),
+                )
             } else {
-                rows.get(path).unwrap().clone()
+                (200, rows.get(path).unwrap().clone())
             };
             if path == MEMBER && recorded.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 3 {
                 match change {
@@ -407,7 +411,7 @@ async fn native_resume_rejects_authority_changes_at_fresh_final_cas_boundary() {
             async move {
                 Ok::<_, std::convert::Infallible>(
                     http::Response::builder()
-                        .status(200)
+                        .status(status)
                         .header(http::header::CONTENT_TYPE, "application/json")
                         .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
                         .unwrap(),

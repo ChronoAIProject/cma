@@ -13,6 +13,7 @@ use kube::Client;
 pub struct NativeHomeVolumes {
     pub(super) pools: AgentSandboxPools,
     pub(super) legacy: PersistentHomeVolumes,
+    client: Client,
     scope: HomeVolumeScope,
 }
 impl NativeHomeVolumes {
@@ -29,7 +30,8 @@ impl NativeHomeVolumes {
                 &config.deployment,
                 api_authority,
             )?,
-            pools: AgentSandboxPools::new(client, config),
+            pools: AgentSandboxPools::new(client.clone(), config),
+            client,
             scope,
         })
     }
@@ -38,11 +40,15 @@ impl NativeHomeVolumes {
         if !policy.is_native_vct() {
             return self.legacy.preflight(policy).await;
         }
-        self.pools
-            .volumes
-            .list(&kube::api::ListParams::default().limit(1))
+        self.client.apiserver_version().await.map_err(api_error)?;
+        let core = self
+            .client
+            .list_api_group_resources("agents.x-k8s.io/v1beta1")
             .await
             .map_err(api_error)?;
+        if !core.resources.iter().any(|r| r.name == "sandboxes") {
+            return Err(unavailable("agents.x-k8s.io/v1beta1 sandboxes CRD missing"));
+        }
         Ok(())
     }
     pub(super) fn native(&self, request: &HomeVolumeRequest) -> Result<bool> {
@@ -145,10 +151,10 @@ impl HomeVolumeStore for NativeHomeVolumes {
             return Err(unavailable("native allocation still has a Sandbox or Pod"));
         }
         self.pools
-            .prove_member_pods_absent(&origin.sandbox_uid)
+            .prove_member_pods_absent(name, &origin.sandbox_uid)
             .await?;
         self.pools
-            .prove_retirement_volumes_absent(&origin.sandbox_uid, home)
+            .prove_retirement_volumes_absent(name, &origin.sandbox_uid, home)
             .await
     }
 

@@ -131,17 +131,16 @@ impl AgentSandboxClient {
     ) -> Result<NativeRuntimeProof> {
         let origin = self.native_runtime_home_origin(runtime, home)?;
         let (name, _) = parse_handle(runtime)?;
-        let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
-        let (member, pods) = tokio::join!(
+        let (member, pod) = tokio::join!(
             self.pools.prove_native_home_version(home, prior),
-            self.pods.list(&parameters)
+            self.pods.get_opt(name)
         );
         let (member, home_revision, home_reused) = member?;
         let desired = self
             .pools
             .runtime_desired_for_member(origin, home, request, name, &member)?;
         self.matches(&member, &desired)?;
-        let pod = self.pod_binding_from_page(&member, pods.map_err(api_error)?)?;
+        let pod = self.pod_binding_from_opt(&member, pod.map_err(api_error)?)?;
         Ok(NativeRuntimeProof {
             member,
             pod,

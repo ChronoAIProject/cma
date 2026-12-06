@@ -331,30 +331,14 @@ impl AgentSandboxClient {
                     .await?
                     .ok_or_else(|| unavailable("Suspended Sandbox is absent"))?;
                 self.matches(&actual, desired)?;
-                let pods = self
-                    .pods
-                    .list(
-                        &ListParams::default()
-                            .labels(&pods::selector(name))
-                            .limit(100),
-                    )
-                    .await
-                    .map_err(api_error)?;
-                if pods
-                    .metadata
-                    .continue_
-                    .is_some_and(|cursor| !cursor.is_empty())
-                {
-                    return Err(unavailable(
-                        "Sandbox suspension Pod inventory is incomplete",
-                    ));
-                }
-                if !pods.items.iter().any(|pod| {
+                let pod = self.pods.get_opt(name).await.map_err(api_error)?;
+                let still_owned = pod.as_ref().is_some_and(|pod| {
                     pod.metadata
                         .owner_references
                         .as_ref()
                         .is_some_and(|owners| owners.iter().any(|owner| owner.uid == uid))
-                }) {
+                });
+                if !still_owned {
                     return Ok(());
                 }
                 tokio::time::sleep(super::observation::refresh_delay(started.elapsed())).await;

@@ -67,11 +67,10 @@ pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolic
 pub use pool::{
     isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
     v2_claim_name, AbortedClaimAbsence, AbortedClaimCheckpoint, CachedPoolView, CachedStaticNetPol,
-    DetachedHomeAuthority,
-    MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault, NativePoolControlV2,
-    PoolFenceMetadata, PoolProjection, PoolReconcileSpec, PoolReflectorCache, PoolReflectorHandle,
-    PoolRemovalStatus, ReflectorHealth, StaticNetworkPolicyReceipt, V2ClaimFence, V2ClaimRequest,
-    STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
+    DetachedHomeAuthority, MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault,
+    NativePoolControlV2, PoolFenceMetadata, PoolProjection, PoolReconcileSpec, PoolReflectorCache,
+    PoolReflectorHandle, PoolRemovalStatus, ReflectorHealth, StaticNetworkPolicyReceipt,
+    V2ClaimFence, V2ClaimRequest, STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
 };
 pub use pool::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolSpec,
@@ -104,6 +103,7 @@ pub(crate) enum WaitReadyOutcome {
 
 #[derive(Clone)]
 pub struct AgentSandboxClient {
+    client: Client,
     resume_attachments: Option<resume_placement::AttachmentReader>,
     pools: std::sync::Arc<AgentSandboxPools>,
     sandboxes: Api<DynamicObject>,
@@ -176,6 +176,7 @@ impl AgentSandboxClient {
             &[authority, &config.namespace, &config.deployment],
         )?;
         Ok(Self {
+            client: client.clone(),
             resume_attachments: config
                 .native_resume_placement_enabled
                 .then(|| resume_placement::AttachmentReader::new(client.clone())),
@@ -277,6 +278,39 @@ impl AgentSandboxClient {
         }
     }
 
+    /// Verify API server reachability and agent-sandbox CRD registration via
+    /// API discovery without issuing any Kubernetes resource LIST calls.
+    pub async fn preflight(&self) -> Result<()> {
+        self.client.apiserver_version().await.map_err(api_error)?;
+        let core = self
+            .client
+            .list_api_group_resources("agents.x-k8s.io/v1beta1")
+            .await
+            .map_err(api_error)?;
+        if !core.resources.iter().any(|r| r.name == "sandboxes") {
+            return Err(unavailable("agents.x-k8s.io/v1beta1 sandboxes CRD missing"));
+        }
+        let extensions = self
+            .client
+            .list_api_group_resources("extensions.agents.x-k8s.io/v1beta1")
+            .await
+            .map_err(api_error)?;
+        if !extensions
+            .resources
+            .iter()
+            .any(|r| r.name == "sandboxclaims")
+            || !extensions
+                .resources
+                .iter()
+                .any(|r| r.name == "sandboxwarmpools")
+        {
+            return Err(unavailable(
+                "extensions.agents.x-k8s.io/v1beta1 warm pool CRDs missing",
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn pod_binding(&self, runtime: &RuntimeHandle) -> Result<PodBinding> {
         let (object, pod) = self.ready_runtime_pod(runtime).await?;
         model::pod_binding(&object, &pod)
@@ -287,28 +321,21 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
     ) -> Result<Option<WaitReadyOutcome>> {
         let (name, _) = parse_handle(runtime)?;
-        let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
-        let (object, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
+        let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
         let Some(object) = object? else {
             return Ok(None);
         };
         if object.metadata.deletion_timestamp.is_some() {
             return Ok(None);
         }
-        let page = if object.name_any() == name {
-            page
+        let pod = if object.name_any() == name {
+            pod
         } else {
-            self.pods
-                .list(
-                    &ListParams::default()
-                        .labels(&pods::selector(&object.name_any()))
-                        .limit(3),
-                )
-                .await
+            self.pods.get_opt(&object.name_any()).await
         };
-        let owned_pod = page
+        let owned_pod = pod
             .map_err(api_error)
-            .and_then(|page| self.owned_pod_from_page(&object, page));
+            .and_then(|pod| self.owned_pod_from_opt(&object, pod));
         if let Ok(pod) = &owned_pod {
             if let Some(reason) = claim_guard::terminal_waiting_reason(pod) {
                 return Ok(Some(WaitReadyOutcome::WaitingBlocked {
@@ -335,64 +362,39 @@ impl AgentSandboxClient {
 
     async fn ready_runtime_pod(&self, runtime: &RuntimeHandle) -> Result<(DynamicObject, Pod)> {
         let (name, _) = parse_handle(runtime)?;
-        let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
-        // The handle already supplies the selector. Both reads remain fresh;
-        // consume Sandbox authority and readiness before any Pod result.
-        let (object, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
+        // The handle already supplies the Pod name (1:1 with Sandbox name).
+        // Both reads remain fresh; consume Sandbox authority and readiness before any Pod result.
+        let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
         let object = object?.ok_or_else(|| unavailable("Sandbox no longer exists"))?;
         if object.metadata.deletion_timestamp.is_some() || !model::ready(&object) {
             return Err(unavailable("Sandbox is not ready"));
         }
-        let page = if object.name_any() == name {
-            page
+        let pod = if object.name_any() == name {
+            pod
         } else {
             // Preserve discovery from the returned object's name even for a
-            // misaddressed API response; a speculative selector is not proof.
-            self.pods
-                .list(
-                    &ListParams::default()
-                        .labels(&pods::selector(&object.name_any()))
-                        .limit(3),
-                )
-                .await
+            // misaddressed API response; a speculative name is not proof.
+            self.pods.get_opt(&object.name_any()).await
         }
         .map_err(api_error)?;
-        let pod = self.owned_pod_from_page(&object, page)?;
+        let pod = self.owned_pod_from_opt(&object, pod)?;
         Ok((object, pod))
     }
 
-    fn pod_binding_from_page(
-        &self,
-        object: &DynamicObject,
-        page: kube::api::ObjectList<Pod>,
-    ) -> Result<PodBinding> {
+    fn pod_binding_from_opt(&self, object: &DynamicObject, pod: Option<Pod>) -> Result<PodBinding> {
         if object.metadata.deletion_timestamp.is_some() || !model::ready(object) {
             return Err(unavailable("Sandbox is not ready"));
         }
-        model::pod_binding(object, &self.owned_pod_from_page(object, page)?)
+        model::pod_binding(object, &self.owned_pod_from_opt(object, pod)?)
     }
 
-    fn owned_pod_from_page(
-        &self,
-        object: &DynamicObject,
-        page: kube::api::ObjectList<Pod>,
-    ) -> Result<Pod> {
+    fn owned_pod_from_opt(&self, object: &DynamicObject, pod: Option<Pod>) -> Result<Pod> {
         let name = object.name_any();
         let uid = object.uid().ok_or_else(|| rejected("Sandbox has no UID"))?;
-        if page.metadata.continue_.is_some_and(|s| !s.is_empty()) {
-            return Err(unavailable("Sandbox Pod inventory is incomplete"));
+        match pod {
+            Some(pod) if model::owned_pod(&pod, &self.config, &name, &uid) => Ok(pod),
+            _ => Err(unavailable("Sandbox has no owned Pod")),
         }
-        let mut owned = page
-            .items
-            .into_iter()
-            .filter(|pod| model::owned_pod(pod, &self.config, &name, &uid));
-        let pod = owned
-            .next()
-            .ok_or_else(|| unavailable("Sandbox has no owned Pod"))?;
-        if owned.next().is_some() {
-            return Err(unavailable("Sandbox has multiple owned Pods"));
-        }
-        Ok(pod)
     }
 
     pub(crate) fn control_token(&self, runtime_name: &str) -> String {

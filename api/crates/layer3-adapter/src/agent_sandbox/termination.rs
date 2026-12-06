@@ -1,8 +1,8 @@
 //! Read exact owned runtime termination evidence only during loss recovery.
-use super::{api_error, model, pods, unavailable, AgentSandboxClient};
+use super::{api_error, model, unavailable, AgentSandboxClient};
 use crate::{Result, RuntimeHandle, RuntimeTermination};
 use k8s_openapi::api::core::v1::Pod;
-use kube::{api::ListParams, ResourceExt};
+use kube::ResourceExt;
 
 impl AgentSandboxClient {
     pub async fn runtime_termination(
@@ -16,33 +16,13 @@ impl AgentSandboxClient {
         let uid = object
             .uid()
             .ok_or_else(|| unavailable("Sandbox UID missing"))?;
-        let page = self
-            .pods
-            .list(
-                &ListParams::default()
-                    .labels(&pods::selector(&name))
-                    .limit(3),
-            )
-            .await
-            .map_err(api_error)?;
-        if page
-            .metadata
-            .continue_
-            .is_some_and(|cursor| !cursor.is_empty())
-        {
-            return Err(unavailable("Sandbox termination inventory is incomplete"));
-        }
-        let mut owned = page
-            .items
-            .iter()
-            .filter(|pod| model::owned_pod(pod, &self.config, &name, &uid));
-        let Some(pod) = owned.next() else {
+        let Some(pod) = self.pods.get_opt(&name).await.map_err(api_error)? else {
             return Ok(None);
         };
-        if owned.next().is_some() {
+        if !model::owned_pod(&pod, &self.config, &name, &uid) {
             return Ok(None);
         }
-        Ok(termination(pod))
+        Ok(termination(&pod))
     }
 }
 

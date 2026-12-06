@@ -132,6 +132,7 @@ impl SandboxLifecycleComposition {
         &self,
         deps: Arc<super::provision_pool_v2::ProvisionPoolV2Deps>,
     ) {
+        self.reconciliation.set_skip_k8s_orphan_inventory(true);
         self.sandbox_worker.install_warm_pool_v2(deps);
     }
 

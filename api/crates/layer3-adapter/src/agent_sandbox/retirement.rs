@@ -1,10 +1,7 @@
 //! Retirement keeps the original request and home authority across lost replies.
 use super::{api_error, model, parse_handle, rejected, unavailable, AgentSandboxClient};
 use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment, Result, RuntimeHandle};
-use kube::{
-    api::{DynamicObject, ListParams},
-    ResourceExt,
-};
+use kube::{api::DynamicObject, ResourceExt};
 
 impl AgentSandboxClient {
     pub(crate) async fn verify_retirement_suspension(
@@ -13,8 +10,8 @@ impl AgentSandboxClient {
         request: &ProviderSandboxRequest,
     ) -> Result<()> {
         self.verify_suspended(runtime, request).await?;
-        let (_, uid) = parse_handle(runtime)?;
-        self.pools.prove_member_pods_absent(uid).await
+        let (name, uid) = parse_handle(runtime)?;
+        self.pools.prove_member_pods_absent(name, uid).await
     }
 
     pub(crate) async fn retirement_receiver(
@@ -53,16 +50,12 @@ impl AgentSandboxClient {
         &self,
         object: &DynamicObject,
     ) -> Result<(String, Option<super::PodBinding>)> {
-        let page = self
+        let pod = self
             .pods
-            .list(
-                &ListParams::default()
-                    .labels(&super::pods::selector(&object.name_any()))
-                    .limit(3),
-            )
+            .get_opt(&object.name_any())
             .await
             .map_err(api_error)?;
-        let pod = self.owned_pod_from_page(object, page)?;
+        let pod = self.owned_pod_from_opt(object, pod)?;
         let uid = pod
             .uid()
             .filter(|uid| !uid.is_empty())
@@ -213,8 +206,8 @@ impl AgentSandboxClient {
             self.matches(&actual, &desired)?;
         }
         if require_suspended {
-            let (_, uid) = parse_handle(runtime)?;
-            self.pools.prove_member_pods_absent(uid).await?;
+            let (name, uid) = parse_handle(runtime)?;
+            self.pools.prove_member_pods_absent(name, uid).await?;
         }
         if let Some(receiver) = receiver.filter(|receiver| !receiver.is_uid_only()) {
             let binding = self.pod_binding(runtime).await?;
@@ -255,9 +248,9 @@ impl AgentSandboxClient {
             }
             self.pools.wait_claim_absent(&origin.claim).await?;
         }
-        let (_, member_uid) = parse_handle(runtime)?;
+        let (member_name, member_uid) = parse_handle(runtime)?;
         self.pools
-            .prove_retirement_volumes_absent(member_uid, home)
+            .prove_retirement_volumes_absent(member_name, member_uid, home)
             .await?;
         if self.get(runtime).await?.is_some() {
             return Err(unavailable("runtime appeared during finality observation"));

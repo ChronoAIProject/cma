@@ -127,37 +127,40 @@ async fn pre_bind_startup_error(
     }
     let candidate = pod.clone();
     pod["metadata"]["uid"] = json!(read_uid);
-    let reads = Reads::new(
-        &admission.fixture,
-        BTreeMap::from([
-            (format!("{}/sandboxes/{name}", prefix()), (200, member)),
-            (
-                PODS.into(),
-                (
-                    200,
-                    json!({"apiVersion": "v1", "kind": "PodList",
-                "metadata": {}, "items": [candidate]}),
-                ),
-            ),
-            (pod_path.clone(), (200, pod)),
-        ]),
-        BTreeMap::new(),
-    );
-    let error = admission
-        .client(&reads)
+    {
+        let mut state = admission.fixture.state.lock().unwrap();
+        state
+            .rows
+            .insert(format!("{}/sandboxes/{name}", prefix()), member);
+        state
+            .read_replies
+            .push_back((pod_path.clone(), 200, candidate));
+        state.read_replies.push_back((pod_path.clone(), 200, pod));
+        state.calls.clear();
+    }
+    let client = AgentSandboxClient::new(
+        admission.fixture.kubernetes.clone(),
+        admission.fixture.client.config.clone(),
+        "fixture",
+    )
+    .unwrap();
+    let error = client
         .admit_pool_runtime(&admission.claim, &admission.home, &admission.request)
         .await
         .unwrap_err();
-    let calls = reads.calls.lock().unwrap();
+    let calls = admission.fixture.state.lock().unwrap().calls.clone();
+    assert!(!calls.iter().any(|(call, _)| call == &format!("GET {PODS}")));
+    let pod_reads = calls
+        .iter()
+        .filter(|(call, _)| call == &format!("GET {pod_path}"))
+        .count();
     if cold_member {
-        let listed = calls.iter().position(|path| path == PODS).unwrap();
-        let verified = calls.iter().position(|path| path == &pod_path).unwrap();
-        assert!(
-            listed < verified,
-            "termination evidence must follow UID capture"
+        assert_eq!(
+            pod_reads, 2,
+            "termination evidence must capture UID then re-verify by direct GET"
         );
     } else {
-        assert!(!calls.iter().any(|path| path == PODS));
+        assert_eq!(pod_reads, 0);
     }
     error
 }

@@ -1,8 +1,8 @@
 //! Bounded create readiness observations never grant replacement authority.
-use super::{model, pods, AgentSandboxClient, PodBinding};
+use super::{model, AgentSandboxClient, PodBinding};
 use crate::{AdapterError, Result, RuntimeHandle};
 use k8s_openapi::api::core::v1::{Pod, PodCondition};
-use kube::{api::DynamicObject, api::ListParams, ResourceExt};
+use kube::{api::DynamicObject, ResourceExt};
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
 
@@ -343,13 +343,12 @@ impl AgentSandboxClient {
         }
         wait("bind", || async {
             let (name, _) = model::parse_handle(runtime)?;
-            let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
-            let (member, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
+            let (member, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
             let member = member?.ok_or_else(|| super::unavailable("Sandbox no longer exists"))?;
             if member.name_any() != name {
                 return Err(super::rejected("guarded Sandbox name changed"));
             }
-            let pod = self.owned_pod_from_page(&member, page.map_err(super::api_error)?)?;
+            let pod = self.owned_pod_from_opt(&member, pod.map_err(super::api_error)?)?;
             sample(&member, &pod)
         })
         .await

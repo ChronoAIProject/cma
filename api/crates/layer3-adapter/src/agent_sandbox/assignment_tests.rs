@@ -58,7 +58,7 @@ fn binding() -> PodBinding {
     PodBinding {
         sandbox_name: "claimed".into(),
         sandbox_uid: "sandbox-uid".into(),
-        pod_name: "claimed-pod".into(),
+        pod_name: "claimed".into(),
         pod_uid: "original-pod".into(),
         pod_ip: "10.0.0.1".parse().unwrap(),
         runtime_container_id: None,
@@ -77,11 +77,11 @@ fn object() -> Value {
 }
 
 fn pods(replaced: bool) -> Value {
-    json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"8"},"items":[{
-        "metadata":{"name":"claimed-pod","namespace":"cma-test","uid":if replaced {"replacement-pod"} else {"original-pod"},
+    json!({"apiVersion":"v1","kind":"Pod",
+        "metadata":{"name":"claimed","namespace":"cma-test","uid":if replaced {"replacement-pod"} else {"original-pod"},
             "labels":{"cma/control-plane":"cma-test",super::super::pods::TRACKING_LABEL:super::super::pods::name_hash("claimed")},
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"claimed","uid":"sandbox-uid","controller":true}]},
-        "status":{"phase":"Running","podIP":"10.0.0.1","conditions":[{"type":"Ready","status":"True"}]}}]})
+        "status":{"phase":"Running","podIP":"10.0.0.1","conditions":[{"type":"Ready","status":"True"}]}})
 }
 
 impl Fixture {
@@ -291,7 +291,7 @@ impl Fixture {
                 }
                 assert!(line.starts_with("GET "));
                 let after = executed.load(Ordering::SeqCst) > 0;
-                let value = if path.starts_with("/api/v1/namespaces/cma-test/pods?") {
+                let value = if path == "/api/v1/namespaces/cma-test/pods/claimed" {
                     pods(after && matches!(mode, Mode::ReplacedPod))
                 } else {
                     assert_eq!(

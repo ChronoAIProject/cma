@@ -355,10 +355,14 @@ async fn native_upgrade_fences_final_cas_against_new_generation_and_policy_chang
                 "stale final authority must never write"
             );
             let path = request.uri().path();
-            let mut body = if path == "/api/v1/namespaces/cma-test/pods" {
-                json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},"items":[]})
+            let (status, mut body) = if path == "/api/v1/namespaces/cma-test/pods/warm-member" {
+                (
+                    404,
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                        "reason":"NotFound","code":404,"message":"absent"}),
+                )
             } else {
-                rows[path].clone()
+                (200, rows[path].clone())
             };
             if path == MEMBER && reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
                 match change {
@@ -381,7 +385,7 @@ async fn native_upgrade_fences_final_cas_against_new_generation_and_policy_chang
             async move {
                 Ok::<_, std::convert::Infallible>(
                     http::Response::builder()
-                        .status(200)
+                        .status(status)
                         .header(http::header::CONTENT_TYPE, "application/json")
                         .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
                         .unwrap(),
@@ -513,10 +517,14 @@ async fn native_upgrade_revalidates_claim_and_pvc_after_pod_removal() {
         let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
             assert_eq!(request.method(), http::Method::GET);
             let path = request.uri().path();
-            let mut body = if path == "/api/v1/namespaces/cma-test/pods" {
-                json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},"items":[]})
+            let (status, mut body) = if path == "/api/v1/namespaces/cma-test/pods/warm-member" {
+                (
+                    404,
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                        "reason":"NotFound","code":404,"message":"absent"}),
+                )
             } else {
-                rows[path].clone()
+                (200, rows[path].clone())
             };
             if path == target_path && reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
                 body["metadata"]["uid"] = json!("replacement-after-drain");
@@ -524,7 +532,7 @@ async fn native_upgrade_revalidates_claim_and_pvc_after_pod_removal() {
             async move {
                 Ok::<_, std::convert::Infallible>(
                     http::Response::builder()
-                        .status(200)
+                        .status(status)
                         .header(http::header::CONTENT_TYPE, "application/json")
                         .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
                         .unwrap(),
@@ -560,7 +568,17 @@ async fn native_upgrade_requires_suspension_and_complete_pod_inventory() {
                 .get_mut(MEMBER)
                 .unwrap()["spec"]["operatingMode"] = json!("Running");
         }
-        let (reads, runtime) = fixture.reads(BTreeMap::from([("/api/v1/namespaces/cma-test/pods".into(), (200, json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1","continue":"more-pods"},"items":[]})))]), BTreeMap::new());
+        let (reads, runtime) = fixture.reads(
+            BTreeMap::from([(
+                "/api/v1/namespaces/cma-test/pods/warm-member".into(),
+                (
+                    500,
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                        "reason":"InternalError","code":500,"message":"synthetic pod read failure"}),
+                ),
+            )]),
+            BTreeMap::new(),
+        );
         assert!(runtime
             .upgrade_with_home(&fixture.handle, &fixture.previous, &next, &fixture.home)
             .await

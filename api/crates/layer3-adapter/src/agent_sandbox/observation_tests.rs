@@ -14,7 +14,7 @@ impl Observations {
         let observed = calls.clone();
         let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
             assert_eq!(request.method(), http::Method::GET);
-            let is_pods = request.uri().path().ends_with("/pods");
+            let is_pods = request.uri().path().contains("/pods/");
             assert!(
                 is_pods
                     || request.uri().path().contains("/sandboxes")
@@ -54,7 +54,7 @@ impl Observations {
             .unwrap()
             .iter()
             .map(|uri| {
-                if uri.path().ends_with("/pods") {
+                if uri.path().contains("/pods/") {
                     "pods"
                 } else if uri.path().contains("/persistentvolumeclaims/") {
                     "pvc"
@@ -128,10 +128,10 @@ async fn suspension_retry_revalidates_spec_before_observing_original_pod_absence
             final_object["spec"]["operatingMode"] = json!("Running");
         }
         // A terminating Pod is still a possible writer and cannot prove suspension.
-        pods["items"][0]["metadata"]["deletionTimestamp"] = json!("2026-10-20T00:00:00Z");
+        pods["metadata"]["deletionTimestamp"] = json!("2026-10-20T00:00:00Z");
         let reads = Observations::new(
             vec![(200, object), (200, final_object)],
-            vec![(200, pods), (200, list("PodList"))],
+            vec![(200, pods), (404, missing())],
         );
         let result = reads.client.wait_suspended(&handle, &desired).await;
         if changed {
@@ -149,33 +149,33 @@ async fn suspension_retry_revalidates_spec_before_observing_original_pod_absence
 
 #[tokio::test]
 async fn deletion_retry_requires_complete_fresh_absence_after_a_lingering_original_pod() {
-    for partial in [false, true] {
-        let (handle, _, pods) = pod_read_tests::ready();
-        let mut absent_pods = list("PodList");
-        let mut pod_reads = vec![(200, pods)];
-        if partial {
-            absent_pods["metadata"]["continue"] = json!("another-page");
-            pod_reads.push((200, absent_pods.clone()));
-        }
-        pod_reads.push((200, absent_pods));
+    for fail in [false, true] {
+        let (handle, _, pod) = pod_read_tests::ready();
+        let pod_reads = if fail {
+            vec![
+                (200, pod),
+                (
+                    500,
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                        "reason":"InternalError","code":500,"message":"synthetic failure"}),
+                ),
+            ]
+        } else {
+            vec![(200, pod), (404, missing())]
+        };
         let reads = Observations::new(
             vec![
                 (404, missing()),
                 (404, missing()),
-                (200, list("SandboxList")),
-                (200, list("SandboxList")),
+                (404, missing()),
+                (404, missing()),
             ],
             pod_reads,
         );
         let result = reads.client.delete(&handle).await;
-        let mut expected = vec!["sandbox", "pvc", "sandbox", "pods", "sandbox", "pods"];
-        if partial {
+        let expected = vec!["sandbox", "pvc", "sandbox", "pods", "sandbox", "pods"];
+        if fail {
             assert!(matches!(result, Err(AdapterError::Unavailable(_))));
-            expected.push("pods");
-            assert!(reads.calls.lock().unwrap()[6]
-                .query()
-                .unwrap()
-                .contains("continue=another-page"));
         } else {
             result.unwrap();
         }
@@ -192,13 +192,12 @@ async fn wait_ready_fails_fast_on_terminal_container_waiting_reasons() {
         "CreateContainerConfigError",
         "InvalidImageName",
     ] {
-        let (handle, mut object, mut pods) = pod_read_tests::ready();
+        let (handle, mut object, mut pod) = pod_read_tests::ready();
         object["status"]["conditions"][0]["status"] = json!("False");
-        pods["items"][0]["status"]["conditions"][0]["status"] = json!("False");
-        pods["items"][0]["status"]["containerStatuses"][0]["ready"] = json!(false);
-        pods["items"][0]["status"]["containerStatuses"][0]["state"] =
-            json!({"waiting": {"reason": reason}});
-        let reads = Observations::new(vec![(200, object)], vec![(200, pods)]);
+        pod["status"]["conditions"][0]["status"] = json!("False");
+        pod["status"]["containerStatuses"][0]["ready"] = json!(false);
+        pod["status"]["containerStatuses"][0]["state"] = json!({"waiting": {"reason": reason}});
+        let reads = Observations::new(vec![(200, object)], vec![(200, pod)]);
         let started = tokio::time::Instant::now();
         let error = reads
             .client

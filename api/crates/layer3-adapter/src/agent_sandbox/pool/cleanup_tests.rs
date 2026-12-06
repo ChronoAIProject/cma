@@ -6,7 +6,7 @@ use super::{
 use serde_json::{json, Value};
 
 const PODS: &str = "/api/v1/namespaces/cma-test/pods";
-const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-pod";
+const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-member";
 
 fn claim_named_member(fixture: &Fixture, claim: &NativePoolClaim, mut row: Value) -> String {
     let (collection, _) = MEMBER.rsplit_once('/').unwrap();
@@ -35,8 +35,8 @@ fn plan(claim: &NativePoolClaim) -> NativePoolCleanup {
 }
 
 fn pod(fixture: &Fixture, member: &str, uid: &str) {
-    fixture.state.lock().unwrap().rows.insert(POD.into(), json!({"apiVersion":"v1","kind":"Pod",
-        "metadata":{"name":"warm-pod","namespace":"cma-test","uid":"pod-uid","resourceVersion":"52",
+    fixture.state.lock().unwrap().rows.insert(format!("{PODS}/{member}"), json!({"apiVersion":"v1","kind":"Pod",
+        "metadata":{"name":member,"namespace":"cma-test","uid":"pod-uid","resourceVersion":"52",
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":member,"uid":uid,"controller":true}]}}));
 }
 
@@ -397,7 +397,7 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
     journal.closed.store(true, SeqCst);
 
     fixture.state.lock().unwrap().read_replies.push_back((
-        "/api/v1/namespaces/cma-test/pods".into(),
+        POD.into(),
         500,
         json!({"apiVersion": "v1", "kind": "Status", "status": "Failure", "code": 500,
             "reason": "InternalError", "message": "synthetic Pod inventory failure"}),
@@ -420,9 +420,9 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
         assert!(state.rows.contains_key(VOLUME));
         assert!(state.rows.remove(POD).is_some());
     }
-    // The first empty Pod inventory is ready. Add an unowned same-name member
-    // before the final controller inventory, after cleanup has checked its plan.
-    let pod_list = fixture.gate(format!("GET {PODS}"), None);
+    // The first empty Pod read is ready. Add an unowned same-name member
+    // before the final controller read, after cleanup has checked its plan.
+    let pod_list = fixture.gate(format!("GET {POD}"), None);
     let appear = async {
         pod_list.entered.notified().await;
         let path = claim_named_member(&fixture, &claim, member);

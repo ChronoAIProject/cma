@@ -44,7 +44,7 @@ impl AgentSandboxClient {
             .resource_version()
             .filter(|version| !version.is_empty())
             .ok_or_else(|| rejected("Sandbox resource version is absent"))?;
-        self.pools.prove_member_pods_absent(uid).await?;
+        self.pools.prove_member_pods_absent(name, uid).await?;
         let current = self.pools.prove_native_home(home).await?;
         if current.resource_version().as_ref() != Some(&resource_version) {
             return Err(unavailable("stopped Sandbox changed during observation"));
@@ -196,7 +196,7 @@ impl AgentSandboxClient {
         self.verify_explicit_runtime_policy(&member).await?;
         if let Some(admission) = admission {
             self.pools
-                .prove_member_pods_absent(&admission.predecessor.uid)
+                .prove_member_pods_absent(name, &admission.predecessor.uid)
                 .await?;
         } else {
             self.wait_suspended(runtime, &before).await?;
@@ -248,7 +248,9 @@ impl AgentSandboxClient {
             .resource_version()
             .filter(|version| !version.is_empty())
             .ok_or_else(|| rejected("Sandbox resource version is absent"))?;
-        self.pools.prove_member_pods_absent(&uid).await?;
+        self.pools
+            .prove_member_pods_absent(&member.name_any(), &uid)
+            .await?;
         let current = self.pools.prove_native_home(home).await?;
         if current.resource_version().as_deref() != Some(version.as_str()) {
             return Err(unavailable("parked Sandbox changed during observation"));

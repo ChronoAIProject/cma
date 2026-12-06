@@ -97,7 +97,7 @@ impl AgentSandboxClient {
         }
         let pod = self
             .pools
-            .member_successor_pod(uid, &predecessor.pod_uid)
+            .member_successor_pod(name, uid, &predecessor.pod_uid)
             .await?;
         if !super::model::owned_pod(&pod, &self.config, name, uid) {
             return Err(unresolved());
@@ -143,9 +143,15 @@ impl AgentSandboxClient {
         }
         if self
             .pools
-            .pod_absence_version(uid, Some(&expected.pod_uid))
+            .pod_absence_version(name, uid, Some(&expected.pod_uid))
             .await?
             .is_none()
+            || (expected.pod_name != name
+                && self
+                    .pools
+                    .pod_absence_version(&expected.pod_name, uid, Some(&expected.pod_uid))
+                    .await?
+                    .is_none())
         {
             return Err(absent());
         }

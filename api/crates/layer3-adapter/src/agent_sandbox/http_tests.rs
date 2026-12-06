@@ -114,9 +114,6 @@ fn object() -> (crate::provider::ProviderSandboxRequest, Value) {
 fn missing() -> Value {
     json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404,"message":"absent"})
 }
-fn list(kind: &str) -> Value {
-    json!({"apiVersion":"v1","kind":kind,"metadata":{"resourceVersion":"12"},"items":[]})
-}
 
 #[tokio::test]
 async fn lost_create_response_recovers_same_uid_and_changed_spec_is_refused() {
@@ -149,10 +146,8 @@ async fn lost_create_response_recovers_same_uid_and_changed_spec_is_refused() {
 #[tokio::test]
 async fn suspend_and_delete_send_exact_uid_version_and_foreground_policy() {
     let (_, object) = object();
-    let handle = RuntimeHandle(format!(
-        "agent-sandbox:{}:sandbox-uid",
-        object["metadata"]["name"].as_str().unwrap()
-    ));
+    let name = object["metadata"]["name"].as_str().unwrap();
+    let handle = RuntimeHandle(format!("agent-sandbox:{name}:sandbox-uid"));
     let mut suspended = object.clone();
     suspended["spec"]["operatingMode"] = json!("Suspended");
     suspended["metadata"]["resourceVersion"] = json!("8");
@@ -161,8 +156,8 @@ async fn suspend_and_delete_send_exact_uid_version_and_foreground_policy() {
         (200, suspended.clone()),
         (200, suspended.clone()),
         (200, suspended),
-        (200, list("SandboxList")),
-        (200, list("PodList")),
+        (404, missing()),
+        (404, missing()),
     ])
     .await;
     fixture.client.set_suspended(&handle, true).await.unwrap();
@@ -180,9 +175,12 @@ async fn suspend_and_delete_send_exact_uid_version_and_foreground_policy() {
         json!({"uid":"sandbox-uid","resourceVersion":"8"})
     );
     assert_eq!(calls[3].1["propagationPolicy"], "Foreground");
-    assert!(calls[4].0.contains("fieldSelector=metadata.name%3D"));
+    assert!(calls[4].0.contains(&format!("/sandboxes/{name}")));
+    assert!(!calls[4].0.contains("fieldSelector="));
     assert!(!calls[4].0.contains("labelSelector="));
-    assert!(calls[5].0.contains("/namespaces/cma-test/pods?"));
+    assert!(calls[5]
+        .0
+        .contains(&format!("/namespaces/cma-test/pods/{name}")));
     assert!(!calls[5].0.contains("labelSelector="));
 }
 
@@ -191,18 +189,17 @@ async fn deletion_retry_waits_for_the_original_pod_even_after_the_crd_is_gone() 
     let (_, object) = object();
     let name = object["metadata"]["name"].as_str().unwrap();
     let handle = RuntimeHandle(format!("agent-sandbox:{name}:sandbox-uid"));
-    let mut pods = list("PodList");
-    pods["items"] = json!([{"apiVersion":"v1","kind":"Pod","metadata":{
-        "name":"lingering-runtime","namespace":"cma-test","uid":"pod-uid",
+    let lingering = json!({"apiVersion":"v1","kind":"Pod","metadata":{
+        "name":name,"namespace":"cma-test","uid":"pod-uid",
         "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
-            "name":name,"uid":"sandbox-uid","controller":true}]}}]);
+            "name":name,"uid":"sandbox-uid","controller":true}]}});
     let fixture = Fixture::start(vec![
         (404, missing()),
         (404, missing()),
-        (200, list("SandboxList")),
-        (200, pods),
-        (200, list("SandboxList")),
-        (200, list("PodList")),
+        (404, missing()),
+        (200, lingering),
+        (404, missing()),
+        (404, missing()),
     ])
     .await;
     fixture.client.delete(&handle).await.unwrap();
@@ -213,29 +210,26 @@ async fn deletion_retry_waits_for_the_original_pod_even_after_the_crd_is_gone() 
         "must observe the Pod disappearing before success"
     );
     assert!(calls.iter().all(|(line, _)| line.starts_with("GET ")));
-    assert!(calls[3].0.contains("/pods?"));
-    assert!(calls[5].0.contains("/pods?"));
+    assert!(calls[3].0.contains(&format!("/pods/{name}")));
+    assert!(calls[5].0.contains(&format!("/pods/{name}")));
     assert!(!calls[3].0.contains("labelSelector="));
     assert!(!calls[5].0.contains("labelSelector="));
 }
 
 #[tokio::test]
-async fn absent_crd_cannot_complete_deletion_with_an_incomplete_pod_inventory() {
+async fn absent_crd_cannot_complete_deletion_with_a_failed_pod_read() {
     let (_, object) = object();
     let handle = RuntimeHandle(format!(
         "agent-sandbox:{}:sandbox-uid",
         object["metadata"]["name"].as_str().unwrap()
     ));
-    let mut pods = list("PodList");
-    pods["metadata"]["continue"] = json!("next-page");
-    let mut later = list("PodList");
-    later["metadata"]["resourceVersion"] = json!("13");
+    let failed = json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+        "reason":"InternalError","code":500,"message":"synthetic pod read failure"});
     let fixture = Fixture::start(vec![
         (404, missing()),
         (404, missing()),
-        (200, list("SandboxList")),
-        (200, pods),
-        (200, later),
+        (404, missing()),
+        (500, failed),
     ])
     .await;
     assert!(matches!(
@@ -256,8 +250,7 @@ async fn warm_member_pod_discovery_requires_tracking_label_and_exact_owner_witho
         "foreign_uid",
         "foreign_hash",
         "foreign_owner",
-        "duplicate",
-        "incomplete",
+        "absent",
     ] {
         let mut pod = json!({"apiVersion":"v1","kind":"Pod", "metadata":{
             "name":name,"namespace":"cma-test","uid":"warm-pod",
@@ -270,16 +263,12 @@ async fn warm_member_pod_discovery_requires_tracking_label_and_exact_owner_witho
             "foreign_owner" => pod["metadata"]["labels"][OWNER_LABEL] = json!("other-team"),
             _ => (),
         }
-        let mut candidates = list("PodList");
-        candidates["items"] = if case == "duplicate" {
-            json!([pod.clone(), pod])
+        let pod_reply = if case == "absent" {
+            (404, missing())
         } else {
-            json!([pod])
+            (200, pod)
         };
-        if case == "incomplete" {
-            candidates["metadata"]["continue"] = json!("next");
-        }
-        let fixture = pod_read_tests::Reads::new((200, object.clone()), (200, candidates));
+        let fixture = pod_read_tests::Reads::new((200, object.clone()), pod_reply);
         let result = fixture.client.pod_binding(&handle).await;
         assert_eq!(result.is_ok(), case == "warm", "{case}");
         if let Ok(binding) = result {
@@ -288,22 +277,15 @@ async fn warm_member_pod_discovery_requires_tracking_label_and_exact_owner_witho
         }
         let calls = fixture.calls.lock().unwrap();
         assert_eq!(calls.len(), 2);
-        let query = reqwest::Url::parse(&format!(
-            "http://fixture{}",
-            calls
-                .iter()
-                .find(|uri| uri.path().ends_with("/pods"))
-                .unwrap()
-        ))
-        .unwrap();
+        let pod_uri = calls
+            .iter()
+            .find(|uri| uri.path().contains("/pods/"))
+            .unwrap();
         assert_eq!(
-            query
-                .query_pairs()
-                .find(|(k, _)| k == "labelSelector")
-                .unwrap()
-                .1,
-            pods::selector(name)
+            pod_uri.path(),
+            format!("/api/v1/namespaces/cma-test/pods/{name}")
         );
+        assert!(pod_uri.query().is_none());
     }
 }
 
@@ -313,14 +295,12 @@ async fn deletion_observes_original_crd_uid_even_when_its_management_label_chang
     let name = object["metadata"]["name"].as_str().unwrap().to_owned();
     let handle = RuntimeHandle(format!("agent-sandbox:{name}:sandbox-uid"));
     object["metadata"]["labels"][OWNER_LABEL] = json!("changed");
-    let mut objects = list("SandboxList");
-    objects["items"] = json!([object]);
     let fixture = Fixture::start(vec![
         (404, missing()),
         (404, missing()),
-        (200, objects),
-        (200, list("SandboxList")),
-        (200, list("PodList")),
+        (200, object),
+        (404, missing()),
+        (404, missing()),
     ])
     .await;
     fixture.client.delete(&handle).await.unwrap();
@@ -328,9 +308,10 @@ async fn deletion_observes_original_crd_uid_even_when_its_management_label_chang
     assert_eq!(calls.len(), 5);
     for (call, _) in &calls[2..4] {
         assert!(!call.contains("labelSelector="));
-        assert!(call.contains("fieldSelector=metadata.name%3D"));
+        assert!(!call.contains("fieldSelector="));
+        assert!(call.contains(&format!("/sandboxes/{name}")));
     }
-    assert!(calls[4].0.contains("/pods?"));
+    assert!(calls[4].0.contains(&format!("/pods/{name}")));
     assert!(calls.iter().all(|(line, _)| line.starts_with("GET ")));
 }
 
@@ -369,7 +350,7 @@ async fn stale_ready_condition_cannot_bind_a_pod() {
         "agent-sandbox:{}:sandbox-uid",
         object["metadata"]["name"].as_str().unwrap()
     ));
-    let fixture = pod_read_tests::Reads::new((200, object), (200, list("PodList")));
+    let fixture = pod_read_tests::Reads::new((200, object), (404, missing()));
     assert!(fixture.client.pod_binding(&handle).await.is_err());
     assert_eq!(fixture.calls.lock().unwrap().len(), 2);
 }

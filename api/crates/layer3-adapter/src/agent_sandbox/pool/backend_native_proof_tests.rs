@@ -399,13 +399,10 @@ async fn native_proof_reads_all_four_known_resources_in_one_round() {
     let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
         assert_eq!(request.method(), http::Method::GET);
         let path = request.uri().path().to_owned();
-        let body = if path == "/api/v1/namespaces/cma-test/pods" {
-            json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},"items":[rows[POD].clone()]})
-        } else {
-            rows.get(&path)
-                .expect("exact persisted resource name")
-                .clone()
-        };
+        let body = rows
+            .get(&path)
+            .expect("exact persisted resource name")
+            .clone();
         let gate = gate.clone();
         recorded.fetch_add(1, Ordering::SeqCst);
         async move {

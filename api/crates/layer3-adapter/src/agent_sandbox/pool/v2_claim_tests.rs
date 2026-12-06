@@ -11,14 +11,14 @@ use super::home_tests::{MEMBER, VOLUME};
 use super::tests::{request, spec};
 use super::{
     model, v2_claim_name, AbortedClaimAbsence, AbortedClaimCheckpoint, MockNativePoolControlV2,
-    MockWarmPoolFault,
-    NativePoolControlV2, NativePoolPodPolicy, NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec,
-    PoolReconcileTrace, PoolRemovalStatus, PoolWriteDecision, V2ClaimFence, V2ClaimRequest,
+    MockWarmPoolFault, NativePoolControlV2, NativePoolPodPolicy, NativePoolSpec, PoolFenceMetadata,
+    PoolReconcileSpec, PoolReconcileTrace, PoolRemovalStatus, PoolWriteDecision, V2ClaimFence,
+    V2ClaimRequest,
 };
 use crate::{AdapterError, HomeVolumeMode};
 
 fn v2_spec() -> NativePoolSpec {
-        let mut s = spec();
+    let mut s = spec();
     s.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
     s.home.template_name.clear();
     s.home.template_generation.clear();
@@ -700,7 +700,10 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
         AbortedClaimAbsence::NeedsCheckpoint(cp) => cp,
         other => panic!("expected NeedsCheckpoint before DELETE, got {other:?}"),
     };
-    assert_eq!(checkpoint.claim_uid.as_deref(), Some(authority.origin.claim.uid.as_str()));
+    assert_eq!(
+        checkpoint.claim_uid.as_deref(),
+        Some(authority.origin.claim.uid.as_str())
+    );
     assert_eq!(checkpoint.sandbox_name.as_deref(), Some("warm-member"));
     assert_eq!(checkpoint.sandbox_uid.as_deref(), Some("member-uid"));
     assert_eq!(checkpoint.pvc_uid.as_deref(), Some("pvc-uid"));
@@ -772,20 +775,20 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
 }
 
 #[tokio::test]
-async fn cleanup_checkpoints_warm_member_before_assignment_and_deletes_unowned_pvc_by_uid() {
+async fn cleanup_checkpoints_cold_member_before_assignment_and_deletes_unowned_pvc_by_uid() {
     let fixture = Fixture::new().await;
     let ns = fixture.client.config.namespace.clone();
     let deployment = fixture.client.config.deployment.clone();
     let claim_name = "cma-claim-0123456789abcdef0123456789abcdef0123456789abcdef";
     let claim_key = "e".repeat(64);
     let claim_path = format!("{}/sandboxclaims/{claim_name}", prefix());
-    let warm_member_path =
-        format!("/apis/agents.x-k8s.io/v1beta1/namespaces/{ns}/sandboxes/warm-pool-99");
-    let warm_pvc_path =
-        format!("/api/v1/namespaces/{ns}/persistentvolumeclaims/home-warm-pool-99");
+    let cold_member_path =
+        format!("/apis/agents.x-k8s.io/v1beta1/namespaces/{ns}/sandboxes/{claim_name}");
+    let cold_pvc_path = format!("/api/v1/namespaces/{ns}/persistentvolumeclaims/home-{claim_name}");
     {
         let mut state = fixture.state.lock().unwrap();
-        // SandboxClaim has NO status.sandbox.name published yet, while warm-pool-99 is already owned by claim-uid-99!
+        // SandboxClaim has NO status.sandbox.name published yet, while its cold member
+        // (named after claim_name) is already owned by claim-uid-99!
         state.rows.insert(
             claim_path.clone(),
             json!({
@@ -803,12 +806,12 @@ async fn cleanup_checkpoints_warm_member_before_assignment_and_deletes_unowned_p
             }),
         );
         state.rows.insert(
-            warm_member_path.clone(),
+            cold_member_path.clone(),
             json!({
                 "apiVersion": "agents.x-k8s.io/v1beta1",
                 "kind": "Sandbox",
                 "metadata": {
-                    "name": "warm-pool-99",
+                    "name": claim_name,
                     "namespace": ns,
                     "uid": "member-uid-99",
                     "resourceVersion": "11",
@@ -822,19 +825,19 @@ async fn cleanup_checkpoints_warm_member_before_assignment_and_deletes_unowned_p
             }),
         );
         state.rows.insert(
-            warm_pvc_path.clone(),
+            cold_pvc_path.clone(),
             json!({
                 "apiVersion": "v1",
                 "kind": "PersistentVolumeClaim",
                 "metadata": {
-                    "name": "home-warm-pool-99",
+                    "name": format!("home-{claim_name}"),
                     "namespace": ns,
                     "uid": "pvc-uid-99",
                     "resourceVersion": "12",
                     "ownerReferences": [{
                         "apiVersion": "agents.x-k8s.io/v1beta1",
                         "kind": "Sandbox",
-                        "name": "warm-pool-99",
+                        "name": claim_name,
                         "uid": "member-uid-99",
                     }],
                 },
@@ -852,22 +855,32 @@ async fn cleanup_checkpoints_warm_member_before_assignment_and_deletes_unowned_p
         .unwrap()
     {
         AbortedClaimAbsence::NeedsCheckpoint(cp) => cp,
-        other => panic!("expected NeedsCheckpoint discovering warm-pool-99 before DELETE, got {other:?}"),
+        other => {
+            panic!("expected NeedsCheckpoint discovering cold member before DELETE, got {other:?}")
+        }
     };
     assert_eq!(cp.claim_uid.as_deref(), Some("claim-uid-99"));
-    assert_eq!(cp.sandbox_name.as_deref(), Some("warm-pool-99"));
+    assert_eq!(cp.sandbox_name.as_deref(), Some(claim_name));
     assert_eq!(cp.sandbox_uid.as_deref(), Some("member-uid-99"));
     assert_eq!(cp.pvc_uid.as_deref(), Some("pvc-uid-99"));
+    assert!(
+        !fixture
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(call, _)| call
+                == &format!("GET /apis/agents.x-k8s.io/v1beta1/namespaces/{ns}/sandboxes")),
+        "aborted claim cleanup must issue ZERO Sandbox LIST calls"
+    );
 
     // Simulate Claim + Member gone, AND ownerReferences stripped from the original PVC!
     {
         let mut state = fixture.state.lock().unwrap();
         state.rows.remove(&claim_path);
-        state.rows.remove(&warm_member_path);
-        state
-            .rows
-            .get_mut(&warm_pvc_path)
-            .unwrap()["metadata"]
+        state.rows.remove(&cold_member_path);
+        state.rows.get_mut(&cold_pvc_path).unwrap()["metadata"]
             .as_object_mut()
             .unwrap()
             .remove("ownerReferences");
@@ -881,7 +894,12 @@ async fn cleanup_checkpoints_warm_member_before_assignment_and_deletes_unowned_p
             .unwrap(),
         AbortedClaimAbsence::StillTerminating
     );
-    assert!(!fixture.state.lock().unwrap().rows.contains_key(&warm_pvc_path));
+    assert!(!fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .contains_key(&cold_pvc_path));
     // Once the PVC is actually absent, confirm absent with the exact Claim UID!
     assert_eq!(
         fixture

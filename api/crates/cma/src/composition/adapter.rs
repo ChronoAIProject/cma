@@ -244,7 +244,7 @@ pub(super) async fn production_adapter(
             serving_client.clone(),
             settings.clone(),
         );
-        let inventory = layer3_adapter::agent_sandbox::AgentSandboxClient::new_with_authority(
+        let preflight = layer3_adapter::agent_sandbox::AgentSandboxClient::new_with_authority(
             connection.client,
             settings.clone(),
             &connection.authority,
@@ -252,8 +252,8 @@ pub(super) async fn production_adapter(
         )
         .map_err(|e| e.to_string())?;
         verification.push(Box::pin(async move {
-            inventory
-                .inventory()
+            preflight
+                .preflight()
                 .await
                 .map_err(|e| format!("agent-sandbox API unavailable: {e}"))?;
             if let Some(verify_home) = verify_home {

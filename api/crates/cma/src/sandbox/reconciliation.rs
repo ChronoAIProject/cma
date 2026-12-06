@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -85,6 +86,7 @@ pub(crate) struct SandboxReconciler {
     runtime_loss_bounded_proof_enabled: bool,
     pending_homes: Option<Arc<dyn pending_homes::PendingHomesSweep>>,
     pending_homes_schedule: tokio::sync::Mutex<pending_homes::PendingHomesSchedule>,
+    skip_k8s_orphan_inventory: AtomicBool,
 }
 
 impl SandboxReconciler {
@@ -130,7 +132,17 @@ impl SandboxReconciler {
             runtime_loss_bounded_proof_enabled: false,
             pending_homes: None,
             pending_homes_schedule: Default::default(),
+            skip_k8s_orphan_inventory: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn set_skip_k8s_orphan_inventory(&self, skip: bool) {
+        self.skip_k8s_orphan_inventory
+            .store(skip, Ordering::Relaxed);
+    }
+
+    pub(super) fn skip_k8s_orphan_inventory(&self) -> bool {
+        self.skip_k8s_orphan_inventory.load(Ordering::Relaxed)
     }
 
     pub(crate) fn with_background_work(mut self, work: crate::background::BackgroundWork) -> Self {

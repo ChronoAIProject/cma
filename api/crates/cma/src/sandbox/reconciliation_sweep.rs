@@ -177,7 +177,7 @@ impl Sweep {
         shutdown: &tokio::sync::watch::Receiver<bool>,
     ) -> Result<u64, SandboxStoreError> {
         if view.is_some() && self.phase.is_orphan_scan() {
-            if orphan_fence.is_none() {
+            if orphan_fence.is_none() || reconciler.skip_k8s_orphan_inventory() {
                 self.reset_orphan_inventory(false);
                 return Ok(0);
             }
@@ -185,7 +185,7 @@ impl Sweep {
         }
         match self.phase {
             Phase::Inventory => {
-                if view.is_none() {
+                if view.is_none() && !reconciler.skip_k8s_orphan_inventory() {
                     self.inventory = reconciler
                         .adapter
                         .runtime_inventory()
@@ -207,7 +207,10 @@ impl Sweep {
                         shutdown,
                     ))
                     .await?;
-                    self.apply_scoped_binding_page(page, orphan_fence)?;
+                    self.apply_scoped_binding_page(
+                        page,
+                        orphan_fence.filter(|_| !reconciler.skip_k8s_orphan_inventory()),
+                    )?;
                     return Ok(0);
                 }
                 let page = reconciler
@@ -280,7 +283,11 @@ impl Sweep {
                     return Ok(1);
                 }
                 self.authority = Authority::default();
-                self.phase = Phase::Runtimes;
+                self.phase = if reconciler.skip_k8s_orphan_inventory() {
+                    Phase::PlatformSpend
+                } else {
+                    Phase::Runtimes
+                };
             }
             Phase::OrphanInventory => {
                 let pending = self.inventory_read.get_or_insert_with(|| {

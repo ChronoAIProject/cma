@@ -99,7 +99,7 @@ async fn transition_lost_reply_is_fenced(action: RuntimeTransitionAction) {
             (200, pvc.clone()),
             (200, original.clone()),
             (200, original.clone()),
-            (200, list("PodList")),
+            (404, missing()),
         ]);
     }
     replies.extend([
@@ -180,18 +180,18 @@ async fn transition_lost_reply_is_fenced(action: RuntimeTransitionAction) {
 async fn suspension_retains_crd_and_pvc_and_waits_for_terminating_pods() {
     let (request, object, pvc) = retained(2, None);
     let handle = runtime(&object);
+    let name = object["metadata"]["name"].as_str().unwrap();
     let mut suspended = object.clone();
     suspended["spec"]["operatingMode"] = json!("Suspended");
-    let mut pods = list("PodList");
-    pods["items"] = json!([{"metadata":{"name":"terminating","deletionTimestamp":"2026-10-13T00:00:00Z","ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":object["metadata"]["name"],"uid":"original-crd"}]}}]);
+    let pod = json!({"apiVersion":"v1","kind":"Pod","metadata":{"name":name,"deletionTimestamp":"2026-10-13T00:00:00Z","ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":name,"uid":"original-crd"}]}});
     let fixture = Fixture::start(vec![
         (200, pvc),
         (200, object),
         (200, suspended.clone()),
         (200, suspended.clone()),
-        (200, pods),
+        (200, pod),
         (200, suspended),
-        (200, list("PodList")),
+        (404, missing()),
     ])
     .await;
     fixture.client.suspend(&handle, &request).await.unwrap();
@@ -200,9 +200,8 @@ async fn suspension_retains_crd_and_pvc_and_waits_for_terminating_pods() {
     assert_eq!(calls[2].1["metadata"]["uid"], "original-crd");
     assert_eq!(calls[2].1["metadata"]["resourceVersion"], "7");
     assert_eq!(calls[2].1["spec"], json!({"operatingMode":"Suspended"}));
-    assert!(calls[4]
-        .0
-        .contains("labelSelector=agents.x-k8s.io%2Fsandbox-name-hash%3D"));
+    assert!(calls[4].0.contains(&format!("/pods/{name}")));
+    assert!(!calls[4].0.contains("labelSelector="));
     assert!(!calls[4].0.contains("cma%2Fruntime-name"));
     assert!(calls
         .iter()
@@ -222,7 +221,7 @@ async fn resume_reuses_original_name_uid_and_pvc_with_a_new_generation() {
         (200, pvc.clone()),
         (200, old.clone()),
         (200, old.clone()),
-        (200, list("PodList")),
+        (404, missing()),
         (200, old),
         (0, Value::Null),
         // Lost acknowledgement / restarted controller replay observes the same next identity.
@@ -264,16 +263,16 @@ async fn resume_reuses_original_name_uid_and_pvc_with_a_new_generation() {
 }
 
 #[tokio::test]
-async fn suspended_observation_requires_complete_pod_inventory_and_mutations_require_a_version() {
+async fn suspended_observation_requires_valid_pod_read_and_mutations_require_a_version() {
     let (request, mut object, pvc) = retained(2, None);
     let handle = runtime(&object);
     object["spec"]["operatingMode"] = json!("Suspended");
-    let mut partial = list("PodList");
-    partial["metadata"]["continue"] = json!("next-page");
+    let failed = json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+        "reason":"InternalError","code":500,"message":"synthetic pod read failure"});
     let fixture = Fixture::start(vec![
         (200, pvc.clone()),
         (200, object.clone()),
-        (200, partial),
+        (500, failed),
     ])
     .await;
     assert!(matches!(
@@ -371,7 +370,7 @@ async fn scope_resume_keeps_uid_version_and_absent_pod_fences_and_replays_exact_
         (200, pvc.clone()),
         (200, old.clone()),
         (200, old.clone()),
-        (200, list("PodList")),
+        (404, missing()),
         (200, old),
         (0, Value::Null),
         (200, pvc.clone()),
@@ -402,7 +401,7 @@ async fn scope_resume_keeps_uid_version_and_absent_pod_fences_and_replays_exact_
         patch["metadata"]["annotations"],
         resumed["metadata"]["annotations"]
     );
-    assert!(calls[4].0.contains("/pods?"));
+    assert!(calls[4].0.contains(&format!("/pods/{name}")));
     assert!(calls
         .iter()
         .all(|(line, _)| !line.starts_with("POST ") && !line.starts_with("DELETE ")));

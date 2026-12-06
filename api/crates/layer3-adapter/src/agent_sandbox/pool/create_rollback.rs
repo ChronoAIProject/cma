@@ -1,8 +1,10 @@
-use kube::{api::ListParams, ResourceExt};
+use std::collections::BTreeSet;
+
+use kube::ResourceExt;
 
 use super::{
-    api_error, claims, cleanup::CleanupObservation, cleanup_inventory, model, rejected,
-    unavailable, AgentSandboxPools, NativePoolClaim, NativePoolCleanup, NativePoolMember, Result,
+    api_error, claims, cleanup::CleanupObservation, model, rejected, unavailable,
+    AgentSandboxPools, NativePoolClaim, NativePoolCleanup, NativePoolMember, Result,
 };
 use crate::agent_sandbox::{allocation_dispatch, parse_handle};
 use crate::create_allocation::{
@@ -192,11 +194,17 @@ impl AgentSandboxPools {
         let Some(claim_list_version) = self.absent_create_claim(claim_name).await? else {
             return Ok(None);
         };
-        let (members, controller_list_version) =
-            cleanup_inventory::complete_with_version(&self.members).await?;
-        if controller_list_version == "0"
-            || members.iter().any(|member| {
-                member.namespace().as_deref() != Some(self.config.namespace.as_str())
+        let member_names: BTreeSet<&str> = std::iter::once(claim_name)
+            .chain(
+                next.claim
+                    .as_ref()
+                    .and_then(|claim| claim.sandbox_name.as_deref()),
+            )
+            .chain(next.members.iter().map(|original| original.name.as_str()))
+            .collect();
+        for candidate in member_names {
+            if let Some(member) = self.members.get_opt(candidate).await.map_err(api_error)? {
+                if member.namespace().as_deref() != Some(self.config.namespace.as_str())
                     || member.name_any() == claim_name
                     || next
                         .members
@@ -208,10 +216,12 @@ impl AgentSandboxPools {
                         .iter()
                         .flatten()
                         .any(|owner| owner.uid == claim_object.uid)
-            })
-        {
-            return Ok(None);
+                {
+                    return Ok(None);
+                }
+            }
         }
+        let controller_list_version = "absent-get".to_owned();
         let CleanupObservation::Absent { pod_list_version } =
             self.observe_cleanup_pods(next).await?
         else {
@@ -319,22 +329,20 @@ impl AgentSandboxPools {
         if self.absent_create_claim(name).await?.is_none() {
             return Ok(None);
         }
-        let (members, controller_list_version) =
-            cleanup_inventory::complete_with_version(&self.members).await?;
-        if controller_list_version == "0"
-            || members.iter().any(|member| {
-                member.namespace().as_deref() != Some(self.config.namespace.as_str())
-                    || member.name_any() == *name
-                    || member
-                        .metadata
-                        .owner_references
-                        .iter()
-                        .flatten()
-                        .any(|owner| owner.kind == "SandboxClaim" && owner.name == *name)
-            })
-        {
-            return Ok(None);
+        if let Some(member) = self.members.get_opt(name).await.map_err(api_error)? {
+            if member.namespace().as_deref() != Some(self.config.namespace.as_str())
+                || member.name_any() == *name
+                || member
+                    .metadata
+                    .owner_references
+                    .iter()
+                    .flatten()
+                    .any(|owner| owner.kind == "SandboxClaim" && owner.name == *name)
+            {
+                return Ok(None);
+            }
         }
+        let controller_list_version = "absent-get".to_owned();
         let CleanupObservation::Absent { pod_list_version } = self
             .observe_cleanup_pods(&NativePoolCleanup {
                 request: target.request.clone(),
@@ -393,24 +401,15 @@ impl AgentSandboxPools {
     }
 
     async fn absent_create_claim(&self, name: &str) -> Result<Option<String>> {
-        let page = self
+        if self
             .claims
-            .list(&ListParams::default().fields(&format!("metadata.name={name}")))
+            .get_opt(name)
             .await
-            .map_err(api_error)?;
-        if !page.items.is_empty()
-            || page
-                .metadata
-                .continue_
-                .is_some_and(|token| !token.is_empty())
+            .map_err(api_error)?
+            .is_some()
         {
             return Ok(None);
         }
-        let version = page
-            .metadata
-            .resource_version
-            .filter(|version| !version.is_empty() && version != "0")
-            .ok_or_else(|| unavailable("Create rollback Claim list has no provider version"))?;
-        Ok(Some(version))
+        Ok(Some("absent-get".into()))
     }
 }

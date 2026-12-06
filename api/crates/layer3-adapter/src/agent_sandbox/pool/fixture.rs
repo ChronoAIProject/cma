@@ -240,6 +240,66 @@ pub(super) fn respond(
     let success = json!({"apiVersion":"v1","kind":"Status","status":"Success"});
     let conflict = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Conflict","message":"conflict","code":409});
     let (status, result) = match method {
+        "GET" if path == "/version" => (
+            200,
+            json!({
+                "major": "1",
+                "minor": "31",
+                "gitVersion": "v1.31.0-fixture",
+                "gitCommit": "fixture",
+                "gitTreeState": "clean",
+                "buildDate": "2026-01-01T00:00:00Z",
+                "goVersion": "go1.23.0",
+                "compiler": "gc",
+                "platform": "linux/amd64"
+            }),
+        ),
+        "GET" if path == "/apis/agents.x-k8s.io/v1beta1" => (
+            200,
+            json!({
+                "kind": "APIResourceList",
+                "apiVersion": "v1",
+                "groupVersion": "agents.x-k8s.io/v1beta1",
+                "resources": [{
+                    "name": "sandboxes",
+                    "singularName": "sandbox",
+                    "namespaced": true,
+                    "kind": "Sandbox",
+                    "verbs": ["get", "create", "patch", "delete"]
+                }]
+            }),
+        ),
+        "GET" if path == "/apis/extensions.agents.x-k8s.io/v1beta1" => (
+            200,
+            json!({
+                "kind": "APIResourceList",
+                "apiVersion": "v1",
+                "groupVersion": "extensions.agents.x-k8s.io/v1beta1",
+                "resources": [
+                    {
+                        "name": "sandboxclaims",
+                        "singularName": "sandboxclaim",
+                        "namespaced": true,
+                        "kind": "SandboxClaim",
+                        "verbs": ["get", "create", "patch", "delete", "watch"]
+                    },
+                    {
+                        "name": "sandboxwarmpools",
+                        "singularName": "sandboxwarmpool",
+                        "namespaced": true,
+                        "kind": "SandboxWarmPool",
+                        "verbs": ["get", "list", "watch", "create", "patch", "delete"]
+                    },
+                    {
+                        "name": "sandboxtemplates",
+                        "singularName": "sandboxtemplate",
+                        "namespaced": true,
+                        "kind": "SandboxTemplate",
+                        "verbs": ["get", "list", "watch", "create", "patch", "delete"]
+                    }
+                ]
+            }),
+        ),
         "GET"
             if path == format!("{}/sandboxwarmpools", prefix())
                 || path == format!("{}/sandboxclaims", prefix())
