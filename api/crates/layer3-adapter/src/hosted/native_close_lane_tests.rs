@@ -156,22 +156,44 @@ async fn close_lane_shares_the_physical_session_cap() {
         .clone()
         .with_native_close_agent_lane(true);
     let runtime = &handles[0];
+    let endpoint = transport.endpoint(runtime).await.unwrap();
     let binding = transport.binding(runtime).await.unwrap();
     let request = close_request(7, &binding.sandbox_id);
     let authority = TestAuthority::new(7);
-    // Retain the remaining 4 slots with Ownership lanes. Negotiation may reuse
-    // handles[0]'s Ownership lane, but the close must still acquire its own
-    // slot within the 16-session physical cap.
-    let mut ownership_slots = Vec::new();
-    for handle in &handles[..4] {
-        let endpoint = transport.endpoint(handle).await.unwrap();
-        ownership_slots.push(
-            transport
-                .native_slot_for_class(&endpoint, Ownership, RuntimeWorkloadClass::Control)
+    // Occupy all 4 remaining sessions with real live Ownership connections on
+    // the wire (12 held Control + 4 live Ownership = 16 simultaneous live
+    // sessions). Pin handles[0]'s live Ownership lane so negotiation may reuse
+    // it, while CloseAgent must still acquire its own slot within the cap.
+    session_reserve::challenge(
+        &fixture,
+        &endpoint,
+        Ownership,
+        RuntimeWorkloadClass::Control,
+    )
+    .await
+    .unwrap()
+    .recycle()
+    .await
+    .unwrap();
+    let ownership_slot = transport
+        .native_slot_for_class(&endpoint, Ownership, RuntimeWorkloadClass::Control)
+        .await
+        .unwrap();
+    let mut held_ownership = Vec::new();
+    for handle in &handles[1..4] {
+        let ep = transport.endpoint(handle).await.unwrap();
+        let response =
+            session_reserve::challenge(&fixture, &ep, Ownership, RuntimeWorkloadClass::Control)
                 .await
-                .unwrap(),
-        );
+                .unwrap();
+        assert!(response.status.is_success());
+        held_ownership.push(response);
     }
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 16);
+    assert_eq!(transport.native_sessions.allocated_count(), 16);
+    assert_eq!(transport.state.lock().await.native_http.len(), 16);
+    assert_eq!(transport.runtime_capacity.available_requests(), 20);
+
     let result = scope(authority, transport.exchange_mutation(runtime, &request)).await;
     let Err(AdapterError::RuntimeCapacity(failure)) = result else {
         panic!("expected typed native session refusal, got {result:?}");
@@ -179,12 +201,64 @@ async fn close_lane_shares_the_physical_session_cap() {
     assert_eq!(failure.reason, RuntimeCapacityReason::NativeHttpSessions);
     assert_eq!(failure.class, RuntimeWorkloadClass::Control);
     assert_eq!(failure.kind, RuntimePermitKind::Request);
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 16);
+    assert_eq!(fixture.state.peak_active.load(Ordering::SeqCst), 16);
+    assert_eq!(transport.native_sessions.peak_allocated(), 16);
     assert_eq!(transport.state.lock().await.native_http.len(), 16);
+    assert_eq!(
+        fixture.state.ownership_confirmations.load(Ordering::SeqCst),
+        1
+    );
     assert!(held.try_join_next().is_none());
     assert_eq!(close_requests(&fixture), 0);
     assert_eq!(transport.runtime_capacity.available_requests(), 20);
-    drop(ownership_slots);
+
+    // Completing one live Ownership session frees an evictable slot so the
+    // CloseAgent lane opens within the 16-session physical ceiling and succeeds.
+    held_ownership.pop().unwrap().recycle().await.unwrap();
+    let recovery = tokio::spawn({
+        let transport = transport.clone();
+        let runtime = runtime.clone();
+        let request = request.clone();
+        async move {
+            scope(
+                TestAuthority::new(7),
+                transport.exchange_mutation(&runtime, &request),
+            )
+            .await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while close_requests(&fixture) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("CloseAgent reached the wire once a live Ownership session completed");
+    assert_eq!(close_requests(&fixture), 1);
+    assert_eq!(
+        fixture.state.ownership_confirmations.load(Ordering::SeqCst),
+        2
+    );
+    assert!(fixture.state.peak_active.load(Ordering::SeqCst) <= native_pool::MAX_HTTP_SESSIONS);
+    assert!(transport.native_sessions.peak_allocated() <= native_pool::MAX_HTTP_SESSIONS);
+    assert!(held.try_join_next().is_none());
+
+    fixture.state.hold_response.store(false, Ordering::SeqCst);
+    let response = tokio::time::timeout(Duration::from_secs(3), recovery)
+        .await
+        .expect("CloseAgent completed after releasing held responses")
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(response, HostedMutationReceipt::Stop(receipt) if receipt.authority_fence == 7)
+    );
+    for response in held_ownership {
+        response.recycle().await.unwrap();
+    }
+    drop(ownership_slot);
     session_reserve::finish(&fixture, handles, held).await;
+    wait_physical_sessions_drained(&fixture).await;
 }
 
 #[tokio::test]

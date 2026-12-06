@@ -713,3 +713,293 @@ async fn ephemeral_open_holds_physical_slot_until_stream_teardown_completes() {
     wait_physical_sessions_drained(&fixture).await;
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
 }
+
+#[tokio::test]
+async fn closing_ordinary_pooled_connection_stays_charged_until_teardown_joins_preserving_ownership_reserve(
+) {
+    use crate::owner_protocol::{test_support::TestAuthority, TransportAuthority};
+    use native_pool::NativeHttpLane::Ownership;
+
+    let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
+
+    // Open 12 ordinary pooled connections on distinct keys and hold all 12 live
+    // on the wire so the ordinary 12-session allowance is saturated.
+    fixture.state.hold_response.store(true, Ordering::SeqCst);
+    let mut held_handles = Vec::new();
+    let mut held_tasks = tokio::task::JoinSet::new();
+    let mut twelfth = None;
+    for index in 0..12 {
+        let rt = bind_distinct_runtime(
+            &fixture,
+            &format!("pooled-td-ord-{index}"),
+            &format!("sandbox-pooled-td-ord-{index}"),
+        )
+        .await;
+        let ep = fixture.transport.endpoint(&rt).await.unwrap();
+        let transport = fixture.transport.clone();
+        let task = async move { transport.control(&ep, &RequestFrame::Resources).await };
+        if index == 11 {
+            twelfth = Some(tokio::spawn(task));
+        } else {
+            held_tasks.spawn(task);
+        }
+        held_handles.push(rt);
+    }
+    let twelfth = twelfth.unwrap();
+    let different_key_rt =
+        bind_distinct_runtime(&fixture, "pooled-td-ord-12", "sandbox-pooled-td-ord-12").await;
+    let different_key_ep = fixture.transport.endpoint(&different_key_rt).await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while fixture.state.active.load(Ordering::SeqCst) < 12
+            || fixture
+                .state
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|req| req.starts_with("POST /runtime/control "))
+                .count()
+                < 12
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("12 ordinary pooled connections reached the wire");
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 12);
+    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 12);
+    assert_eq!(fixture.transport.native_sessions.allocated_count(), 12);
+    assert_eq!(fixture.transport.native_sessions.ordinary_in_use(), 12);
+
+    // Arm the teardown barrier BEFORE cancelling the 12th ordinary pooled call.
+    // Once checkout releases, the closing pooled slot MUST remain charged
+    // against the 12-ordinary limit until the K8s teardown task actually joins.
+    let RuntimeDiscovery::AgentSandbox(client) = &fixture.transport.client else {
+        unreachable!()
+    };
+    let teardown = client.arm_next_stream_teardown_barrier();
+    let opened_before = fixture.state.opened.load(Ordering::SeqCst);
+    assert_eq!(opened_before, 12);
+
+    twelfth.abort();
+    assert!(twelfth.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(Duration::from_secs(2), teardown.entered)
+        .await
+        .expect("cancelled 12th ordinary pooled connection entered K8s teardown barrier")
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fixture
+            .transport
+            .state
+            .lock()
+            .await
+            .native_http
+            .values()
+            .all(native_pool::busy_slot)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("cancelled 12th ordinary pooled slot released checkout while teardown stayed held");
+    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 12);
+    assert_eq!(fixture.transport.native_sessions.allocated_count(), 12);
+    assert_eq!(
+        fixture.transport.native_sessions.closing_pooled_streams(),
+        1
+    );
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 12);
+
+    // A different-key ordinary call must stay off the wire while all 12
+    // ordinary connections remain live (11 active + 1 tearing down).
+    let waiting_ordinary = tokio::spawn({
+        let transport = fixture.transport.clone();
+        let ep = different_key_ep.clone();
+        async move { transport.control(&ep, &RequestFrame::Resources).await }
+    });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fixture.transport.native_sessions.waiting_pooled_exiting() != 1 {
+            assert!(
+                !waiting_ordinary.is_finished(),
+                "different-key ordinary call finished before closing pooled K8s teardown joined"
+            );
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("different-key ordinary call waited on PhysicalSessionGate during pooled teardown");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!waiting_ordinary.is_finished());
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 12);
+    assert_eq!(fixture.state.peak_active.load(Ordering::SeqCst), 12);
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        opened_before,
+        "different-key ordinary call must not open a 13th K8s connection during teardown"
+    );
+    assert_eq!(fixture.transport.native_sessions.allocated_count(), 12);
+    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 12);
+
+    // Simultaneously, while the 12th ordinary connection stays held at the
+    // teardown barrier AND the different-key ordinary call waits off the wire,
+    // all 4 Ownership reserve slots must be usable concurrently (reaching 16
+    // total live without starving any Ownership slot or exceeding 16).
+    fixture
+        .state
+        .hold_ownership_response
+        .store(true, Ordering::SeqCst);
+    let mut ownership_tasks = tokio::task::JoinSet::new();
+    for (index, class) in [
+        RuntimeWorkloadClass::Continuity,
+        RuntimeWorkloadClass::Control,
+        RuntimeWorkloadClass::Continuity,
+        RuntimeWorkloadClass::Control,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ep = fixture
+            .transport
+            .endpoint(&held_handles[index])
+            .await
+            .unwrap();
+        let transport = fixture.transport.clone();
+        ownership_tasks.spawn(async move {
+            class
+                .scope(
+                    transport.native_http_for(
+                        &ep,
+                        http::Method::POST,
+                        ep.control()
+                            .unwrap()
+                            .join("/runtime/agents/agent-1/manager-ownership/challenge")
+                            .unwrap(),
+                        serde_json::to_vec(&TestAuthority::new(7).owner()).unwrap(),
+                        8192,
+                        (Ownership, RuntimeWorkloadClass::Ordinary),
+                    ),
+                )
+                .await
+        });
+    }
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while fixture.state.active.load(Ordering::SeqCst) < 16
+            || fixture
+                .state
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|req| req.contains("/manager-ownership/challenge "))
+                .count()
+                < 4
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("all 4 Ownership slots must reach the wire while 11 ordinary are active + 1 closing");
+    assert_eq!(fixture.state.active.load(Ordering::SeqCst), 16);
+    assert_eq!(fixture.state.peak_active.load(Ordering::SeqCst), 16);
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        opened_before + 4
+    );
+    assert_eq!(fixture.transport.native_sessions.allocated_count(), 16);
+    assert_eq!(fixture.transport.native_sessions.peak_allocated(), 16);
+    assert!(!waiting_ordinary.is_finished());
+    assert_eq!(
+        fixture.transport.native_sessions.closing_pooled_streams(),
+        1
+    );
+
+    // Complete and recycle all 4 Ownership exchanges while teardown is STILL
+    // held; the different-key ordinary call must remain off the wire until the
+    // closing K8s task joins.
+    fixture
+        .state
+        .hold_ownership_response
+        .store(false, Ordering::SeqCst);
+    let mut completed_ownership = 0;
+    while let Some(result) =
+        tokio::time::timeout(Duration::from_secs(3), ownership_tasks.join_next())
+            .await
+            .expect("all 4 Ownership calls must complete while 12th ordinary tears down")
+    {
+        let response = result.unwrap().unwrap();
+        assert!(response.status.is_success());
+        response.recycle().await.unwrap();
+        completed_ownership += 1;
+    }
+    assert_eq!(completed_ownership, 4);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!waiting_ordinary.is_finished());
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        opened_before + 4
+    );
+    assert_eq!(
+        fixture.transport.native_sessions.closing_pooled_streams(),
+        1
+    );
+
+    // Release the teardown barrier: the K8s teardown task joins, clears the
+    // closing charge, and wakes the waiting different-key ordinary caller so it
+    // opens and completes cleanly with peak total <= 16.
+    teardown.release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while fixture.state.opened.load(Ordering::SeqCst) < opened_before + 5
+            || fixture
+                .state
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|req| req.starts_with("POST /runtime/control "))
+                .count()
+                < 13
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("waiting different-key ordinary call woke and reached the wire after teardown joined");
+    assert_eq!(
+        fixture.transport.native_sessions.closing_pooled_streams(),
+        0
+    );
+    assert_eq!(
+        fixture.transport.native_sessions.waiting_pooled_exiting(),
+        0
+    );
+    assert_eq!(
+        fixture.state.opened.load(Ordering::SeqCst),
+        opened_before + 5
+    );
+    assert!(fixture.state.peak_active.load(Ordering::SeqCst) <= native_pool::MAX_HTTP_SESSIONS);
+    assert!(fixture.transport.native_sessions.peak_allocated() <= native_pool::MAX_HTTP_SESSIONS);
+
+    fixture.state.hold_response.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(3), waiting_ordinary)
+            .await
+            .expect("different-key ordinary call completed after teardown joined")
+            .unwrap()
+            .unwrap(),
+        ResponseFrame::Resources(_)
+    ));
+    while let Some(result) = held_tasks.join_next().await {
+        assert!(matches!(
+            result.unwrap().unwrap(),
+            ResponseFrame::Resources(_)
+        ));
+    }
+    for rt in held_handles {
+        fixture.transport.retire(&rt).await.unwrap();
+    }
+    fixture.transport.retire(&different_key_rt).await.unwrap();
+    fixture.drained().await;
+    wait_physical_sessions_drained(&fixture).await;
+    assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
+}
