@@ -21,16 +21,15 @@ impl AgentSandboxClient {
         }
         let generation = runtime_generation(request)?;
         let (name, uid) = parse_handle(runtime)?;
-        let mut desired = self.desired_at(request, name).await?;
+        let (mut desired, prefetched) = self.desired_at_with_member(request, name).await?;
         let mode = match action {
             RuntimeTransitionAction::Suspend => "Running",
             RuntimeTransitionAction::Resume => "Suspended",
         };
         desired.data["spec"]["operatingMode"] = json!(mode);
         let actual = self
-            .get(runtime)
-            .await?
-            .ok_or_else(|| unavailable("Sandbox is absent"))?;
+            .resolve_actual(runtime, prefetched, "Sandbox is absent")
+            .await?;
         self.matches(&actual, &desired)?;
         if actual
             .annotations()
@@ -123,11 +122,10 @@ impl AgentSandboxClient {
         permit: Option<&RuntimeTransitionPermit>,
     ) -> Result<()> {
         let (name, _) = parse_handle(runtime)?;
-        let mut desired = self.desired_at(request, name).await?;
+        let (mut desired, prefetched) = self.desired_at_with_member(request, name).await?;
         let actual = self
-            .get(runtime)
-            .await?
-            .ok_or_else(|| unavailable("Sandbox is absent"))?;
+            .resolve_actual(runtime, prefetched, "Sandbox is absent")
+            .await?;
         let mode = actual
             .data
             .pointer("/spec/operatingMode")
@@ -137,6 +135,7 @@ impl AgentSandboxClient {
         }
         desired.data["spec"]["operatingMode"] = json!(mode);
         self.matches(&actual, &desired)?;
+        desired.data["spec"]["operatingMode"] = json!("Suspended");
         if mode != Some("Suspended") {
             let version = transition_version(&actual, permit)?;
             let mut patch = json!({"metadata": {"uid": actual.uid(),
@@ -144,12 +143,20 @@ impl AgentSandboxClient {
                 "spec": {"operatingMode": "Suspended"}});
             self.capture_pause_node(&actual, request, &mut patch)
                 .await?;
-            self.sandboxes
+            let updated = self
+                .sandboxes
                 .patch(name, &PatchParams::default(), &Patch::Merge(patch))
                 .await
                 .map_err(api_error)?;
+            if permit.is_some() {
+                if updated.uid() != actual.uid() {
+                    return Err(rejected("Sandbox UID changed during suspend"));
+                }
+                return self.matches(&updated, &desired);
+            }
+        } else if permit.is_some() {
+            return Ok(());
         }
-        desired.data["spec"]["operatingMode"] = json!("Suspended");
         self.wait_suspended(runtime, &desired).await
     }
 
@@ -314,10 +321,13 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
         request: &ProviderSandboxRequest,
     ) -> Result<()> {
-        let (name, _) = parse_handle(runtime)?;
-        let mut desired = self.desired_at(request, name).await?;
+        let (name, uid) = parse_handle(runtime)?;
+        let (mut desired, prefetched) = self.desired_at_with_member(request, name).await?;
         desired.data["spec"]["operatingMode"] = json!("Suspended");
-        self.wait_suspended(runtime, &desired).await
+        let initial = self.suspended_initial(uid, prefetched);
+        self.wait_suspended_object(runtime, &desired, initial)
+            .await
+            .map(|_| ())
     }
 
     pub(super) async fn wait_suspended(

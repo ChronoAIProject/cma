@@ -17,6 +17,13 @@ use super::super::sandbox_save::operation_phase::{
 
 mod takeover_guards;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClaimPolicy {
+    Expired,
+    TerminatedOwner,
+    Unclaimed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OwnedLeaseRenewal {
     Renewed(Box<OperationContext>),
@@ -46,7 +53,7 @@ impl MongoSandboxPhases<'_> {
         member: &str,
         epoch: u64,
     ) -> Result<Confirmed<OperationContext>, SandboxStoreError> {
-        self.claim_operation_with_policy(ctx, member, epoch, true)
+        self.claim_operation_with_policy(ctx, member, epoch, ClaimPolicy::Expired)
             .await
     }
 
@@ -61,7 +68,23 @@ impl MongoSandboxPhases<'_> {
         if member == ctx.lease.owner_member {
             return Ok(Confirmed::Superseded);
         }
-        self.claim_operation_with_policy(ctx, member, epoch, false)
+        self.claim_operation_with_policy(ctx, member, epoch, ClaimPolicy::TerminatedOwner)
+            .await
+    }
+
+    /// Claim an operation admitted without a live member owner (for example,
+    /// queued-command revival or runtime-loss recovery) immediately instead of
+    /// waiting out the initial lease window.
+    pub(crate) async fn claim_unclaimed_operation(
+        &self,
+        ctx: &OperationContext,
+        member: &str,
+        epoch: u64,
+    ) -> Result<Confirmed<OperationContext>, SandboxStoreError> {
+        if ctx.lease.owner_member != "unclaimed" || member == "unclaimed" {
+            return Ok(Confirmed::Superseded);
+        }
+        self.claim_operation_with_policy(ctx, member, epoch, ClaimPolicy::Unclaimed)
             .await
     }
 
@@ -245,7 +268,7 @@ impl MongoSandboxPhases<'_> {
         ctx: &OperationContext,
         member: &str,
         epoch: u64,
-        require_expired: bool,
+        policy: ClaimPolicy,
     ) -> Result<Confirmed<OperationContext>, SandboxStoreError> {
         let incumbent = member == ctx.lease.owner_member;
         if member.is_empty()
@@ -278,7 +301,7 @@ impl MongoSandboxPhases<'_> {
                 return Err(unavailable(error));
             }
             let successor = match self
-                .claim_in_session(ctx, member, epoch, now, require_expired, &mut session)
+                .claim_in_session(ctx, member, epoch, now, policy, &mut session)
                 .await
             {
                 Ok(Confirmed::Applied(successor)) => successor,
@@ -345,11 +368,11 @@ impl MongoSandboxPhases<'_> {
         member: &str,
         epoch: u64,
         now: i64,
-        require_expired: bool,
+        policy: ClaimPolicy,
         session: &mut mongodb::ClientSession,
     ) -> Result<Confirmed<OperationContext>, ApplyError> {
         let collection = &self.store.sandboxes;
-        if !require_expired {
+        if policy == ClaimPolicy::TerminatedOwner {
             let members = self
                 .store
                 .client
@@ -383,15 +406,18 @@ impl MongoSandboxPhases<'_> {
         let mut filter = self
             .filters(previous, previous.lease.phase, false)
             .map_err(ApplyError::Domain)?;
-        if require_expired {
-            filter.insert(
-                "op_lease.lease_until_ms",
-                doc! {
-                    "$eq": previous.lease.lease_until_ms, "$lte": now
-                },
-            );
-        } else {
-            filter.insert("op_lease.lease_until_ms", previous.lease.lease_until_ms);
+        match policy {
+            ClaimPolicy::Expired => {
+                filter.insert(
+                    "op_lease.lease_until_ms",
+                    doc! {
+                        "$eq": previous.lease.lease_until_ms, "$lte": now
+                    },
+                );
+            }
+            ClaimPolicy::TerminatedOwner | ClaimPolicy::Unclaimed => {
+                filter.insert("op_lease.lease_until_ms", previous.lease.lease_until_ms);
+            }
         }
         filter.insert(
             "$or",

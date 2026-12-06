@@ -115,7 +115,7 @@ impl MongoSandboxStore {
         .await;
         observation.reservation(&result);
         if matches!(&result, Ok(CommandReservationResult::Created(_))) {
-            self.notify_agent_command_admitted();
+            self.notify_agent_command_admitted_for_sandbox(&request.parent.sandbox_id);
         }
         result
     }
@@ -124,6 +124,28 @@ impl MongoSandboxStore {
         if let Some(wake) = &self.agent_command_admitted {
             wake.notify_one();
         }
+    }
+
+    pub(in crate::store) fn notify_agent_command_admitted_for_sandbox(
+        &self,
+        sandbox_id: &layer2_core::SandboxId,
+    ) {
+        if let Some(wake) = self.sandbox_post_commit_wake.get() {
+            wake.command_committed(sandbox_id);
+        } else {
+            self.notify_agent_command_admitted();
+        }
+    }
+
+    pub(in crate::store) fn notify_revived_agents(
+        &self,
+        sandbox_id: &layer2_core::SandboxId,
+        ready_agents: Vec<layer2_core::AgentId>,
+    ) {
+        for agent_id in ready_agents {
+            let _ = self.agent_turn_terminal.send(agent_id);
+        }
+        self.notify_agent_command_admitted_for_sandbox(sandbox_id);
     }
 }
 
@@ -145,12 +167,13 @@ impl AgentCommandStore for MongoSandboxStore {
     {
         let mut observation =
             crate::telemetry::work::Admission::new("reserve_interrupting_message");
+        let sandbox_id = request.message.parent.sandbox_id.clone();
         let result = interrupting_message::run(self, request).await;
         if result
             .as_ref()
             .is_ok_and(|accepted| !accepted.message.status.is_terminal())
         {
-            self.notify_agent_command_admitted();
+            self.notify_agent_command_admitted_for_sandbox(&sandbox_id);
         }
         observation.result(&result);
         result
@@ -210,6 +233,7 @@ impl AgentCommandStore for MongoSandboxStore {
         request: layer2_core::sandbox::agent_io::TargetedControlReservation,
     ) -> Result<layer2_core::sandbox::agent_io::AdmittedTargetedControl, CommandLedgerError> {
         let mut observation = crate::telemetry::work::Admission::new("reserve_targeted_control");
+        let sandbox_id = request.command.parent.sandbox_id.clone();
         let result = async {
             targeted_control::run(self, request, true)
                 .await?
@@ -220,7 +244,7 @@ impl AgentCommandStore for MongoSandboxStore {
             .as_ref()
             .is_ok_and(|accepted| !accepted.record.status.is_terminal())
         {
-            self.notify_agent_command_admitted();
+            self.notify_agent_command_admitted_for_sandbox(&sandbox_id);
         }
         observation.result(&result);
         result
