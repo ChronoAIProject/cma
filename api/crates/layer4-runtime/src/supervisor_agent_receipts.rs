@@ -267,9 +267,38 @@ impl SlotBinding {
 
     /// The caller holds the admitted slot effect through the publication.
     pub(in crate::supervisor) fn write(&self, config: &RuntimeConfig) -> Result<()> {
+        self.write_with_dirty_dirs(config, std::collections::BTreeSet::new())
+    }
+
+    pub(in crate::supervisor) fn write_with_dirty_dirs(
+        &self,
+        config: &RuntimeConfig,
+        mut dirty: std::collections::BTreeSet<PathBuf>,
+    ) -> Result<()> {
+        let staged = self.stage_write_with_dirty_dirs(config, &mut dirty)?;
+        let dirs: Vec<PathBuf> = dirty.into_iter().collect();
+        crate::fs_durability::sync_files_and_dirs(&[staged.file], &dirs).map_err(slot_record_io)?;
+        crate::fs_durability::rename(&staged.staged, &staged.record).map_err(slot_record_io)
+    }
+
+    pub(in crate::supervisor) fn stage_write(
+        &self,
+        config: &RuntimeConfig,
+    ) -> Result<StagedSlotRecord> {
+        let mut dirty = std::collections::BTreeSet::new();
+        let staged = self.stage_write_with_dirty_dirs(config, &mut dirty)?;
+        crate::fs_durability::sync_dir_set(dirty).map_err(slot_record_io)?;
+        Ok(staged)
+    }
+
+    fn stage_write_with_dirty_dirs(
+        &self,
+        config: &RuntimeConfig,
+        dirty: &mut std::collections::BTreeSet<PathBuf>,
+    ) -> Result<StagedSlotRecord> {
         let record = slot_record(config, &self.slot)?;
         let parent = record.parent().expect("slot record has an agent directory");
-        crate::agent_home::ensure_parents(&config.home, parent)?;
+        crate::agent_home::ensure_parents_deferred(&config.home, parent, dirty)?;
         let staged = parent.join("slot.json.pending");
         let bytes = serde_json::to_vec(self).map_err(|_| invalid_slot_record())?;
         if bytes.len() as u64 > MAX_SLOT_RECORD {
@@ -290,8 +319,11 @@ impl SlotBinding {
             .open(&staged)
             .map_err(slot_record_io)?;
         file.write_all(&bytes).map_err(slot_record_io)?;
-        file.sync_all().map_err(slot_record_io)?;
-        crate::fs_durability::rename(&staged, &record).map_err(slot_record_io)
+        Ok(StagedSlotRecord {
+            staged,
+            record,
+            file,
+        })
     }
 
     pub(in crate::supervisor) fn worktree_stage(&self, home: &Path) -> Result<PathBuf> {
@@ -300,6 +332,19 @@ impl SlotBinding {
             return Ok(stage);
         }
         Ok(stage.with_extension(self.worktree_stage_attempt.to_string()))
+    }
+}
+
+pub(in crate::supervisor) struct StagedSlotRecord {
+    pub(in crate::supervisor) staged: PathBuf,
+    pub(in crate::supervisor) record: PathBuf,
+    pub(in crate::supervisor) file: std::fs::File,
+}
+
+impl StagedSlotRecord {
+    pub(in crate::supervisor) fn commit(self) -> Result<()> {
+        self.file.sync_all().map_err(slot_record_io)?;
+        crate::fs_durability::rename(&self.staged, &self.record).map_err(slot_record_io)
     }
 }
 

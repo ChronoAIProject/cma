@@ -140,15 +140,32 @@ impl Bridge {
 
     /// The slot owner supplies the opened cgroup.procs of its verified
     /// delegated cgroup, or chooses the process-session fallback with None.
+    #[cfg(test)]
     pub(crate) fn start_contained(
         launch: &AgentLaunch,
         environment: &BTreeMap<String, String>,
         recovery_enabled: bool,
         cgroup_procs: Option<&File>,
     ) -> std::io::Result<Self> {
+        Self::start_contained_in(
+            launch,
+            std::path::Path::new(&launch.cwd),
+            environment,
+            recovery_enabled,
+            cgroup_procs,
+        )
+    }
+
+    pub(crate) fn start_contained_in(
+        launch: &AgentLaunch,
+        spawn_dir: &std::path::Path,
+        environment: &BTreeMap<String, String>,
+        recovery_enabled: bool,
+        cgroup_procs: Option<&File>,
+    ) -> std::io::Result<Self> {
         let spawn = crate::writer_fence::ManagedSpawnPermit::begin();
         let spawn_started = Instant::now();
-        let mut child = observation::spawn_process(launch, environment, cgroup_procs)?;
+        let mut child = observation::spawn_process(launch, spawn_dir, environment, cgroup_procs)?;
         #[cfg(any(test, target_os = "linux"))]
         let writer_session_root = child.id().and_then(|pid| i32::try_from(pid).ok());
         // Capture the session before the reaper can release the child's PID.

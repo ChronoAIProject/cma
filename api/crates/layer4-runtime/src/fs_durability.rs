@@ -245,8 +245,13 @@ pub(crate) fn sync_file_with(
 }
 
 pub(crate) fn sync_files_and_dirs(files: &[File], dirs: &[PathBuf]) -> io::Result<()> {
-    sync_batch(files, File::sync_all)?;
-    sync_batch(dirs, |dir| sync_directory(dir))
+    let mut items: Vec<Result<&File, &Path>> = Vec::with_capacity(files.len() + dirs.len());
+    items.extend(files.iter().map(Ok));
+    items.extend(dirs.iter().map(|dir| Err(dir.as_path())));
+    sync_batch(&items, |item| match item {
+        Ok(file) => file.sync_all(),
+        Err(dir) => sync_directory(dir),
+    })
 }
 
 pub(crate) fn sync_dir_set(dirty: std::collections::BTreeSet<PathBuf>) -> io::Result<()> {
@@ -261,28 +266,12 @@ pub(crate) fn sync_file_and_dirs(file: &File, dirs: &[&Path]) -> io::Result<()> 
     if dirs.is_empty() {
         return file.sync_all();
     }
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = dirs
-            .iter()
-            .copied()
-            .map(|dir| scope.spawn(move || sync_directory(dir)))
-            .collect();
-        let mut first_err = file.sync_all().err();
-        for handle in handles {
-            match handle.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) if first_err.is_none() => first_err = Some(error),
-                Ok(Err(_)) => {}
-                Err(_) if first_err.is_none() => {
-                    first_err = Some(io::Error::other("durability sync worker panicked"));
-                }
-                Err(_) => {}
-            }
-        }
-        match first_err {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
+    let mut items: Vec<Result<&File, &Path>> = Vec::with_capacity(1 + dirs.len());
+    items.push(Ok(file));
+    items.extend(dirs.iter().copied().map(Err));
+    sync_batch(&items, |item| match item {
+        Ok(file) => file.sync_all(),
+        Err(dir) => sync_directory(dir),
     })
 }
 
