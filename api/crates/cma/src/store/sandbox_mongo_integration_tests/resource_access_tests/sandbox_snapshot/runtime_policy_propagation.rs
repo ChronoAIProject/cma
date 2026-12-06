@@ -378,19 +378,23 @@ async fn patch_propagates_across_two_managers_and_gateways_and_preserves_authori
         .json()
         .await
         .unwrap();
+    // The Gateway includes the refresh round trip in its age, so its cutoff
+    // does not establish that the Manager projection has crossed it yet.
     until(Duration::from_secs(33), async || {
-        (second.current().source_age().unwrap() > Duration::from_secs(30)).then_some(())
+        if second.current().source_age().unwrap() <= Duration::from_secs(30) {
+            return None;
+        }
+        let response = http
+            .get(format!("{}{PROJECTION_PATH}", peer_server.origin))
+            .bearer_auth(token["access_token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        let projection: Projection = response.json().await.unwrap();
+        (projection.stale && projection.source_age_ms > 30_000).then_some(())
     })
     .await;
-    let projection = http
-        .get(format!("{}{PROJECTION_PATH}", peer_server.origin))
-        .bearer_auth(token["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(projection.status(), reqwest::StatusCode::OK);
-    let projection: Projection = projection.json().await.unwrap();
-    assert!(projection.stale && projection.source_age_ms > 30_000);
     assert!(second.current().source_age().unwrap() > old_age);
     assert_eq!(
         second
