@@ -96,10 +96,13 @@ impl AgentSandboxClient {
         expected: &PodBinding,
         request: &RuntimeBootstrapRequest,
     ) -> Result<kube::api::DynamicObject> {
-        let object = self
-            .get(runtime)
-            .await?
-            .ok_or_else(|| unavailable("Sandbox disappeared during runtime assignment"))?;
+        let (name, _) = super::parse_handle(runtime)?;
+        let parameters = kube::api::ListParams::default()
+            .labels(&super::pods::selector(name))
+            .limit(3);
+        let (object, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
+        let object =
+            object?.ok_or_else(|| unavailable("Sandbox disappeared during runtime assignment"))?;
         if let Some(encoded) = object.annotations().get(super::NATIVE_HOME_ANNOTATION) {
             let origin: super::NativePoolHomeOrigin = serde_json::from_str(encoded)
                 .map_err(|_| rejected("invalid native runtime origin"))?;
@@ -125,7 +128,19 @@ impl AgentSandboxClient {
                 ));
             }
         }
-        if self.pod_binding(runtime).await? != *expected {
+        let page = if object.name_any() == name {
+            page
+        } else {
+            self.pods
+                .list(
+                    &kube::api::ListParams::default()
+                        .labels(&super::pods::selector(&object.name_any()))
+                        .limit(3),
+                )
+                .await
+        }
+        .map_err(api_error)?;
+        if self.pod_binding_from_page(&object, page)? != *expected {
             return Err(rejected("Sandbox Pod changed during runtime assignment"));
         }
         Ok(object)

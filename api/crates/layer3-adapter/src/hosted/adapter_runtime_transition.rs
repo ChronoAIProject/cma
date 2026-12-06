@@ -90,7 +90,6 @@ impl HostedAdapter {
                 "runtime transition permit changed the admitted operation".into(),
             ));
         }
-        self.verify_spec_home(&request.spec).await?;
         Ok(permit)
     }
 
@@ -107,7 +106,7 @@ impl HostedAdapter {
             .suspend_with_permit(&request.handle, &rendered, permit)
             .await?;
         self.states.lock().await.remove(&request.handle);
-        self.verify_spec_home(&request.spec).await
+        Ok(())
     }
 
     pub(in crate::hosted) async fn resume_with_permit_exact(
@@ -133,7 +132,7 @@ impl HostedAdapter {
         self.backend
             .fence_runtime_transition(&request.handle, permit)
             .await?;
-        self.verify_spec_home(&request.spec).await
+        Ok(())
     }
 
     pub(in crate::hosted) async fn upgrade_exact(
@@ -288,7 +287,6 @@ impl HostedAdapter {
                 .resume_with_home(&request.handle, &previous, &next, home)
                 .await?;
         }
-        self.verify_spec_home(&request.spec).await?;
         self.attach_state(request.handle.clone(), &successor.spec, next_identity)
             .await
     }

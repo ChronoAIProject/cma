@@ -45,11 +45,6 @@ impl HostedAdapter {
             return Err(AdapterError::unexpected_reply("runtime status"));
         };
         status.validate_for(&request)?;
-        crate::reopen_diagnostics::measure(
-            "post_status_home",
-            measure(Stage::HomeAfterStatus, self.verify_home(home)),
-        )
-        .await?;
         if exact {
             self.require_adopted_state(handle, state).await?;
         }
@@ -85,7 +80,6 @@ impl HostedAdapter {
             return Err(AdapterError::unexpected_reply("prepared agent status"));
         };
         status.validate_for(request)?;
-        self.verify_home(home).await?;
         self.require_adopted_state(handle, &state).await?;
         Ok(status)
     }

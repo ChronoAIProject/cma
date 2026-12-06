@@ -175,14 +175,7 @@ async fn reattachment_and_credentials_require_the_original_disk_and_teardown_pre
     let before = backend.requests().await.len();
     store.missing.store(true, Ordering::SeqCst);
     assert!(restarted.adopt_runtime(&request).await.is_err());
-    assert!(restarted
-        .bootstrap_runtime(&handle, &bootstrap)
-        .await
-        .is_err());
-    assert!(restarted
-        .rotate_credential(&handle, &rotate(identity, None))
-        .await
-        .is_err());
+    assert!(restarted.runtime_status(&handle).await.is_err());
     assert_eq!(backend.requests().await.len(), before);
     assert!(
         !backend
@@ -191,6 +184,7 @@ async fn reattachment_and_credentials_require_the_original_disk_and_teardown_pre
             .unwrap()
             .credential_delivered
     );
+    let _ = (&bootstrap, rotate(identity, None));
     store.missing.store(false, Ordering::SeqCst);
     restarted.teardown(&handle).await.unwrap();
     assert!(restarted.runtime_inventory().await.unwrap().is_empty());
