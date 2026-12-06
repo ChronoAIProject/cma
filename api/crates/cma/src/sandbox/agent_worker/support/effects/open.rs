@@ -17,6 +17,7 @@ use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPers
 use crate::sandbox::agent_worker::{
     inspection_park, ledger_telemetry, startup_timing::StartupTiming, support::adapter_failure,
 };
+use crate::sandbox::runtime_attachment::{fresh_bound_runtime_handle, needs_fresh_open_inspection};
 use crate::store::startup_open::{StartupSkillFailure, StartupWorktreeRefusal, INVALID_SKILL_PIN};
 use layer2_core::sandbox::AgentEffect;
 
@@ -25,7 +26,6 @@ impl From<PhaseBError> for AgentOpenError {
         Self::Effect(error)
     }
 }
-
 impl From<SandboxStoreError> for AgentOpenError {
     fn from(error: SandboxStoreError) -> Self {
         match error {
@@ -38,7 +38,6 @@ impl From<SandboxStoreError> for AgentOpenError {
         }
     }
 }
-
 impl From<AdapterError> for AgentOpenError {
     fn from(error: AdapterError) -> Self {
         match error {
@@ -228,72 +227,96 @@ impl AgentOperationClaim {
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
         }
-        let runtime = self
-            .inspect_claimed_runtime(worker, &self.context.lease)
-            .await?;
-        timing.completed("open_context");
-        if !scope_is_current() {
-            return Err(AgentOpenError::Superseded);
-        }
         let adapter = worker.dependencies.adapter.as_ref();
-        let attachment = AgentOpenRequest::new(request.request.rt_op_id.clone(), options, None);
-        let opening = layer3_adapter::hosted::with_numbered_access_tool_request(
-            attachment,
-            adapter.open_agent_complete(&runtime, &request),
-        );
-        let reply = if startup.sandbox.profile.content.model_access
-            == layer2_core::profiles::ModelAccess::OwnCredentials
-        {
-            let notice = ReadOpenAgentNoticeRequest::new_v4(
-                *authority_fence,
-                ReadOpenAgentNoticePayload {
-                    rt_op_id: request.request.rt_op_id.clone(),
-                    slot: request.request.resources.agent_id.clone(),
-                },
-                request.provenance.clone().ok_or(PhaseBError::Fatal)?,
-            );
-            let read_notice = async {
-                let mut checks = tokio::time::interval(Duration::from_millis(250));
-                checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                loop {
-                    checks.tick().await;
-                    if !scope_is_current() {
-                        return AgentOpenError::Superseded;
-                    }
-                    let reply = match adapter.read_open_agent_notice(&runtime, &notice).await {
-                        Ok(reply) => reply,
-                        Err(AdapterError::Unavailable(_)) => continue,
-                        Err(error) => return error.into(),
-                    };
-                    if reply.authority_fence != *authority_fence
-                        || reply.receipt.rt_op_id != notice.request.rt_op_id
-                    {
-                        return AgentOpenError::Effect(PhaseBError::Fatal);
-                    }
-                    let Some(challenge) = reply.receipt.notice else {
-                        continue;
-                    };
-                    match persistence
-                        .publish_open_notice(&self.context, challenge)
-                        .await
-                    {
-                        Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => {
-                            return std::future::pending().await;
-                        }
-                        Ok(Confirmed::Superseded) => return AgentOpenError::Superseded,
-                        Ok(Confirmed::StaleFence) => return AgentOpenError::StaleFence,
-                        Err(SandboxStoreError::Conflict | SandboxStoreError::Unavailable(_)) => {}
-                        Err(error) => return AgentOpenError::Write(error),
-                    }
-                }
-            };
-            tokio::select! {
-                biased;
-                reply = opening => reply,
-                error = read_notice => return Err(error),
+        let own_credentials = startup.sandbox.profile.content.model_access
+            == layer2_core::profiles::ModelAccess::OwnCredentials;
+        let fresh_runtime = (!own_credentials
+            && self.context.lease.phase == OpExecPhase::Executing
+            && self.context.lease.op_fence == self.context.lease.originating_fence())
+        .then(|| {
+            fresh_bound_runtime_handle(
+                &startup.sandbox,
+                self.context.runtime_generation,
+                boot_id,
+                &self.home_identity,
+            )
+        })
+        .flatten();
+        let mut direct_reply = None;
+        if let Some(runtime) = fresh_runtime {
+            timing.completed("open_context");
+            let started = tokio::time::Instant::now();
+            let reply = open_agent_once(adapter, &runtime, &request, options.clone()).await;
+            if !needs_fresh_open_inspection(&reply) {
+                worker.observe_runtime_startup(&startup.sandbox, started, &reply);
+                direct_reply = Some(reply);
             }
+        }
+        let reply = if let Some(reply) = direct_reply {
+            reply
         } else {
-            opening.await
+            if !scope_is_current() {
+                return Err(AgentOpenError::Superseded);
+            }
+            let runtime = self
+                .inspect_claimed_runtime(worker, &self.context.lease)
+                .await?;
+            timing.completed("open_context");
+            if !scope_is_current() {
+                return Err(AgentOpenError::Superseded);
+            }
+            let opening = open_agent_once(adapter, &runtime, &request, options);
+            if own_credentials {
+                let notice = ReadOpenAgentNoticeRequest::new_v4(
+                    *authority_fence,
+                    ReadOpenAgentNoticePayload {
+                        rt_op_id: request.request.rt_op_id.clone(),
+                        slot: request.request.resources.agent_id.clone(),
+                    },
+                    request.provenance.clone().ok_or(PhaseBError::Fatal)?,
+                );
+                let read_notice = async {
+                    let mut checks = tokio::time::interval(Duration::from_millis(250));
+                    checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    loop {
+                        checks.tick().await;
+                        if !scope_is_current() {
+                            return AgentOpenError::Superseded;
+                        }
+                        let reply = match adapter.read_open_agent_notice(&runtime, &notice).await {
+                            Ok(reply) => reply,
+                            Err(AdapterError::Unavailable(_)) => continue,
+                            Err(error) => return error.into(),
+                        };
+                        if reply.authority_fence != *authority_fence
+                            || reply.receipt.rt_op_id != notice.request.rt_op_id
+                        {
+                            return AgentOpenError::Effect(PhaseBError::Fatal);
+                        }
+                        let Some(challenge) = reply.receipt.notice else {
+                            continue;
+                        };
+                        match persistence.publish_open_notice(&self.context, challenge).await {
+                            Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => {
+                                return std::future::pending().await;
+                            }
+                            Ok(Confirmed::Superseded) => return AgentOpenError::Superseded,
+                            Ok(Confirmed::StaleFence) => return AgentOpenError::StaleFence,
+                            Err(
+                                SandboxStoreError::Conflict | SandboxStoreError::Unavailable(_),
+                            ) => {}
+                            Err(error) => return AgentOpenError::Write(error),
+                        }
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    reply = opening => reply,
+                    error = read_notice => return Err(error),
+                }
+            } else {
+                opening.await
+            }
         };
         let reply = reply.map_err(|error| {
             // Only the Open receiver can attest that checkout ended before Home or launch.
@@ -339,7 +362,6 @@ impl AgentOperationClaim {
         worker.retain_startup_timing(&startup.agent.id, timing.finish());
         Ok(verified)
     }
-
     pub(in crate::sandbox::agent_worker::support) async fn inspect_claimed_runtime(
         &self,
         worker: &AgentWorker,
@@ -376,7 +398,6 @@ impl AgentOperationClaim {
         }
         Ok(runtime)
     }
-
     fn expected_open_resources(&self, effect_key: &str) -> Option<PreparedAgentResources> {
         let startup = self.startup.as_deref()?;
         let options = crate::sandbox::runtime_mapping::runtime_options(
@@ -392,7 +413,6 @@ impl AgentOperationClaim {
             home: options.home_directory,
         })
     }
-
     pub(in crate::sandbox) fn verify_open_reply(
         &self,
         reply: OpenAgentCompleteResponse,
@@ -437,7 +457,6 @@ impl AgentOperationClaim {
             worktree_base_commit: reply.receipt.resources.base_commit,
         }))
     }
-
     pub(in crate::sandbox) fn matches_provenance(
         &self,
         provenance: &MutationProvenance,
@@ -461,4 +480,17 @@ impl AgentOperationClaim {
                     provenance.originating_fence,
                 )
     }
+}
+async fn open_agent_once(
+    adapter: &dyn layer3_adapter::SandboxAdapter,
+    runtime: &RuntimeHandle,
+    request: &OpenAgentCompleteRequest,
+    options: layer3_adapter::RuntimeOptions,
+) -> layer3_adapter::Result<OpenAgentCompleteResponse> {
+    let attachment = AgentOpenRequest::new(request.request.rt_op_id.clone(), options, None);
+    layer3_adapter::hosted::with_numbered_access_tool_request(
+        attachment,
+        adapter.open_agent_complete(runtime, request),
+    )
+    .await
 }
