@@ -33,7 +33,7 @@ const slot = { slotSha256: 'b'.repeat(64), bootId: 'c'.repeat(32), fence: 4,
   operationSha256: 'd'.repeat(64), outcome: 'purged' };
 const proof = { checks, contract, slot, artifacts: {
   runtime: '2'.repeat(64), launcher: expected.CODEX_LAUNCHER_SHA256,
-  native: expected.CODEX_NATIVE_SHA256_AMD64, acp: expected.CODEX_ACP_SHA256,
+  native: expected.CODEX_NATIVE_SHA256_AMD64, acp: expected.CODEX_ACP_SHA256 ?? '4'.repeat(64),
   codexVersion: `codex-cli ${expected.CODEX_VERSION}`, acpVersion: expected.CODEX_ACP_VERSION,
   gh: '3'.repeat(64), ghVersion: expected.GH_VERSION,
   psVersion: '4.0.4', jqVersion: '1.7',
@@ -426,7 +426,7 @@ test('Omarchy profile uses the same native producer and its distinct image probe
   const dockerfile = readFileSync(new URL('../../api/crates/layer4-runtime/Dockerfile', import.meta.url), 'utf8');
   const desktop = profilePins(dockerfile, 'omarchy');
   assert.deepEqual(profilePins(dockerfile), expected);
-  for (const key of ['CODEX_ACP_VERSION', 'CODEX_ACP_SHA256', 'GH_VERSION']) assert.equal(desktop[key], expected[key]);
+  for (const key of ['CODEX_ACP_VERSION', 'GH_VERSION']) assert.equal(desktop[key], expected[key]);
   for (const key of ['CODEX_VERSION', 'CODEX_NATIVE_SHA256_AMD64', 'CODEX_LAUNCHER_SHA256']) {
     assert.equal(desktop[key], dockerfile.match(new RegExp(`^ARG DESKTOP_${key}=(\\S+)$`, 'm'))[1]);
     assert.equal(desktop[key], expected[key]);

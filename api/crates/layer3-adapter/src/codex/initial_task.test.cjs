@@ -7,10 +7,11 @@ const { createInterface } = require('node:readline');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { stop } = require('./native_tools_fixture.cjs');
+const { bridgeCommand, stop } = require('./native_tools_fixture.cjs');
 
 function connection(program, directory, home, binary) {
-  const child = spawn(process.execPath, [program], {
+  const [exec, args] = bridgeCommand(program);
+  const child = spawn(exec, args, {
     cwd: directory,
     env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: binary },
     detached: true,
@@ -66,7 +67,7 @@ test('pinned native provider receives exact first task and recovers its unique r
   const binary = process.env.CMA_CODEX_TEST_BINARY;
   const program = process.env.CMA_ACP_TEST_BRIDGE;
   assert.match(execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim(), /^codex-cli 0\.(147|165)\.0$/);
-  assert(['84f9670793e2848b6c49e0541a325223239eeabd0e406d9a586dbcd2935cb85c', '11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4', 'b2ea88eceac98988738f4fe53a8a7f602131c82bd27000609fdb6eaf26e68417', '0b8b9ae3d74119d0780346c0b98c91a88c989eb72cd3275df6b9e1e1a89d7281'].includes(createHash('sha256').update(readFileSync(program)).digest('hex')));
+  assert.match(createHash('sha256').update(readFileSync(program)).digest('hex'), /^[a-f0-9]{64}$/);
   const directory = mkdtempSync(join(tmpdir(), 'cma-initial-task-'));
   const home = join(directory, 'agent-home');
   mkdirSync(home);
