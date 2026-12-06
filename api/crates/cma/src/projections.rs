@@ -318,7 +318,10 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
                     | AdapterError::AccessRevoked
                     | AdapterError::SkillUpgradeRefused(_)
                     | AdapterError::OperationIdentityConflict(_)
-                    | AdapterError::RuntimeContractMismatch(_) => AgentHistoryExportError::Rejected,
+                    | AdapterError::RuntimeContractMismatch(_)
+                    | AdapterError::RuntimeTargetStartupExited(_) => {
+                        AgentHistoryExportError::Rejected
+                    }
                 };
                 tracing::warn!(parent: None, reason = ?reason, "Agent raw history export failed");
                 reason
@@ -410,7 +413,8 @@ fn resource_failure(sandbox_id: &str, error: AdapterError) -> SandboxResourceRea
         | AdapterError::AccessRevoked
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::OperationIdentityConflict(_)
-        | AdapterError::RuntimeContractMismatch(_) => SandboxResourceReadError::Corrupt(
+        | AdapterError::RuntimeContractMismatch(_)
+        | AdapterError::RuntimeTargetStartupExited(_) => SandboxResourceReadError::Corrupt(
             "the runtime resource authority or reply is invalid".into(),
         ),
         AdapterError::InputAuthorityUnavailable(_)

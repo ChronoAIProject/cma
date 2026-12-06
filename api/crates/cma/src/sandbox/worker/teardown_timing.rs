@@ -85,6 +85,7 @@ pub(super) fn adapter_outcome(error: &AdapterError) -> &'static str {
         | AdapterError::OperationIdentityConflict(_)
         | AdapterError::Unsupported(_) => "rejected",
         AdapterError::RuntimeContractMismatch(_) => "contract_mismatch",
+        AdapterError::RuntimeTargetStartupExited(_) => "target_startup_exited",
     }
 }
 

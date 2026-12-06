@@ -1,5 +1,8 @@
 //! Keep runtime-recovery scheduling observable while one owned batch runs.
-use super::SandboxReconciler;
+use super::{
+    direct_update::{DirectTaskResult, DirectUpdateQueue, MAX_CONCURRENT_DIRECT_UPDATES},
+    SandboxReconciler,
+};
 use crate::background::BackgroundWork;
 use layer2_core::sandbox::store::SandboxStoreError;
 use std::{sync::Arc, time::Duration, time::SystemTime};
@@ -23,6 +26,15 @@ enum BatchOutcome {
     StartupPlacementLost,
 }
 
+struct SupervisionState {
+    reconciler: Arc<SandboxReconciler>,
+    tasks: JoinSet<BatchOutcome>,
+    startup_work: Option<StartupAdmission>,
+    direct_updates: DirectUpdateQueue,
+    direct_tasks: JoinSet<DirectTaskResult>,
+    last_placement_revision: Option<u64>,
+}
+
 impl SandboxReconciler {
     pub(crate) fn spawn_supervised(
         mut self,
@@ -36,11 +48,19 @@ impl SandboxReconciler {
                 reservation: Some(reservation),
             });
         let startup_deadline = Instant::now() + STARTUP_PLACEMENT_WINDOW;
+        let state = SupervisionState {
+            reconciler: Arc::new(self),
+            tasks: JoinSet::new(),
+            startup_work,
+            direct_updates: DirectUpdateQueue::default(),
+            direct_tasks: JoinSet::new(),
+            last_placement_revision: None,
+        };
         crate::worker_supervision::spawn(
-            (Arc::new(self), JoinSet::new(), startup_work),
+            state,
             activity,
             shutdown,
-            move |(reconciler, tasks, startup_work), activity, mut shutdown| {
+            move |state, activity, mut shutdown| {
                 Box::pin(async move {
                     let telemetry =
                         crate::telemetry::worker::Worker::start("sandbox_reconciliation");
@@ -48,17 +68,26 @@ impl SandboxReconciler {
                     let mut batches = tokio::time::interval(RECONCILIATION_INTERVAL);
                     scheduling.set_missed_tick_behavior(MissedTickBehavior::Skip);
                     batches.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                    let SupervisionState {
+                        reconciler,
+                        tasks,
+                        startup_work,
+                        direct_updates,
+                        direct_tasks,
+                        last_placement_revision,
+                    } = state;
+                    let direct_wake = reconciler.runtime_update_handoff.wake();
                     loop {
                         activity.waiting(
                             SCHEDULING_INTERVAL,
-                            if tasks.is_empty() {
+                            if tasks.is_empty() && direct_tasks.is_empty() {
                                 "idle_scan"
                             } else {
                                 "reconciliation"
                             },
                         );
                         telemetry.heartbeat();
-                        telemetry.queue(0, tasks.len());
+                        telemetry.queue(0, tasks.len() + direct_tasks.len());
                         if *shutdown.borrow() {
                             break;
                         }
@@ -68,6 +97,32 @@ impl SandboxReconciler {
                         {
                             drop(startup.reservation.take());
                         }
+                        let current_rev = reconciler
+                            .current_placement()
+                            .map(|view| view.placement_revision());
+                        if current_rev.is_some() && current_rev != *last_placement_revision {
+                            *last_placement_revision = current_rev;
+                            reconciler.wake.notify_one();
+                        }
+                        direct_updates
+                            .ingest(reconciler.runtime_update_handoff.drain(), Instant::now());
+                        while direct_tasks.len() < MAX_CONCURRENT_DIRECT_UPDATES {
+                            let Some(mut entry) = direct_updates.pop_ready(Instant::now()) else {
+                                break;
+                            };
+                            let reconciler = Arc::clone(reconciler);
+                            direct_tasks.spawn(async move {
+                                let outcome = reconciler
+                                    .attempt_direct_runtime_update(
+                                        &mut entry,
+                                        SystemTime::now(),
+                                        Instant::now(),
+                                    )
+                                    .await;
+                                DirectTaskResult { entry, outcome }
+                            });
+                        }
+                        let next_direct_due = direct_updates.next_wakeup();
                         // An unplaced member cannot start a reconciliation batch.
                         // Recheck on the supervision tick while startup admission is held.
                         let waiting_for_placement = startup_work.is_some()
@@ -77,6 +132,21 @@ impl SandboxReconciler {
                             changed = shutdown.changed() => {
                                 if changed.is_err() || *shutdown.borrow() { break; }
                             }
+                            _ = direct_wake.notified() => {}
+                            result = direct_tasks.join_next(), if !direct_tasks.is_empty() => {
+                                match result {
+                                    Some(Ok(finished)) => direct_updates.finish(finished),
+                                    Some(Err(error)) => {
+                                        tracing::error!(%error, "runtime update direct admission task terminated");
+                                    }
+                                    None => {}
+                                }
+                            }
+                            _ = async {
+                                if let Some(at) = next_direct_due {
+                                    tokio::time::sleep_until(at).await;
+                                }
+                            }, if next_direct_due.is_some() => {}
                             result = tasks.join_next(), if !tasks.is_empty() => {
                                 let outcome = match result {
                                     Some(Ok(BatchOutcome::StartupPlacementLost)) => {
@@ -137,11 +207,12 @@ impl SandboxReconciler {
                     }
                 })
             },
-            |(_, tasks, _)| {
+            |state| {
                 Box::pin(async move {
                     // The existing coordinator bounds total shutdown. Scheduling
                     // recovery never cancels an effectful reconciliation batch.
-                    while tasks.join_next().await.is_some() {}
+                    while state.tasks.join_next().await.is_some() {}
+                    while state.direct_tasks.join_next().await.is_some() {}
                 })
             },
         )

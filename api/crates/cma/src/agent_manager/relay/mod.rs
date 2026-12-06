@@ -20,7 +20,9 @@ pub(crate) use live::admitted_observation;
 mod maintenance;
 mod observation;
 mod poke;
-pub(crate) use poke::{PreparedPickup, WakeAfterCommit};
+pub(crate) use poke::{
+    PreparedPickup, RuntimeUpdateAdmissionHint, RuntimeUpdateHandoff, WakeAfterCommit,
+};
 pub(crate) mod public_access;
 pub(crate) use public_access::PublicAccess;
 mod queued_cancellation;
@@ -318,6 +320,10 @@ impl Relay {
                     .route(
                         poke::RECONCILE_PATH,
                         axum::routing::post(poke::serve_reconcile),
+                    )
+                    .route(
+                        poke::RUNTIME_UPDATE_PATH,
+                        axum::routing::post(poke::serve_runtime_update),
                     )
                     .route(
                         poke::PREPARED_PATH,

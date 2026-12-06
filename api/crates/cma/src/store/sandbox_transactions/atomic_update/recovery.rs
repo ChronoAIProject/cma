@@ -169,7 +169,8 @@ impl MongoSandboxStore {
         let proposed = ImageUpdateRollback {
             target_finality,
             generation,
-            deadline_at_ms: now_ms.checked_add(60_000).ok_or_else(conflict)?,
+            deadline_at_ms: anchor_rollback_deadline_ms(now_ms, ctx.lease.deadline_at_ms)
+                .ok_or_else(conflict)?,
         };
         if let Some(stored) = permits::read_rollback(&row, &target, &sandbox)? {
             return if stored.target_finality == proposed.target_finality {
@@ -257,4 +258,48 @@ fn domain(error: ApplyError) -> SandboxStoreError {
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
+}
+
+const ANCHOR_ROLLBACK_MAX_WINDOW_MS: i64 = 60_000;
+const ANCHOR_ROLLBACK_CLEANUP_RESERVE_MS: i64 = 15_000;
+
+/// Bound the anchored original-image relaunch leg by both 60 s and the
+/// remaining end-to-end 120 s update budget, reserving time for verified
+/// suspension and Paused publication if the anchor itself cannot start.
+pub(crate) fn anchor_rollback_deadline_ms(now_ms: i64, lease_deadline_at_ms: i64) -> Option<i64> {
+    if now_ms <= 0 || lease_deadline_at_ms <= 0 {
+        return None;
+    }
+    let per_leg = now_ms.checked_add(ANCHOR_ROLLBACK_MAX_WINDOW_MS)?;
+    let budget_cap = lease_deadline_at_ms
+        .saturating_sub(ANCHOR_ROLLBACK_CLEANUP_RESERVE_MS)
+        .max(1);
+    Some(per_leg.min(budget_cap))
+}
+
+#[cfg(test)]
+mod anchor_budget_tests {
+    use super::anchor_rollback_deadline_ms;
+
+    #[test]
+    fn bounds_anchor_leg_by_both_sixty_seconds_and_remaining_update_budget() {
+        let admitted_at = 1_000_000;
+        let lease_deadline = admitted_at + 120_000;
+        // Prompt target exit at +10 s gets the full 60 s anchor window (within 105 s cap).
+        assert_eq!(
+            anchor_rollback_deadline_ms(admitted_at + 10_000, lease_deadline),
+            Some(admitted_at + 70_000)
+        );
+        // Late refusal at +80 s is capped to lease_deadline - 15 s (25 s anchor + 15 s cleanup).
+        assert_eq!(
+            anchor_rollback_deadline_ms(admitted_at + 80_000, lease_deadline),
+            Some(admitted_at + 105_000)
+        );
+        // Very late refusal past the reserve leaves no positive remaining anchor window (> 0).
+        let expired = anchor_rollback_deadline_ms(admitted_at + 115_000, lease_deadline).unwrap();
+        assert!(expired > 0 && expired <= admitted_at + 115_000);
+        // Non-positive timestamps are rejected.
+        assert_eq!(anchor_rollback_deadline_ms(0, lease_deadline), None);
+        assert_eq!(anchor_rollback_deadline_ms(admitted_at, 0), None);
+    }
 }

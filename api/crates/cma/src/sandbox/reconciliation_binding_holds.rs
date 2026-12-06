@@ -20,6 +20,7 @@ pub(super) struct BindingHolds {
 
 struct Hold {
     attempts: u32,
+    held_revision: u64,
     ready_at: Instant,
     reason: &'static str,
     revision_churn: bool,
@@ -45,6 +46,9 @@ struct Diagnostic {
 
 #[path = "reconciliation_binding_observation.rs"]
 pub(super) mod observation;
+#[path = "reconciliation_runtime_proof.rs"]
+mod runtime_proof;
+pub(super) use runtime_proof::{RuntimeProof, RUNTIME_PROOF_AGE};
 
 impl BindingResources {
     fn protect(&mut self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
@@ -148,71 +152,6 @@ impl BindingResources {
     }
 }
 
-pub(super) const RUNTIME_PROOF_AGE: Duration = Duration::from_secs(5);
-const RELEASES_PER_PROOF: usize = 32;
-
-pub(super) struct RuntimeProof {
-    live_sandboxes: HashSet<String>,
-    exact_sandbox: Option<String>,
-    valid_until: Instant,
-    remaining: usize,
-}
-
-impl RuntimeProof {
-    pub(super) fn new(runtimes: Vec<RuntimeObservation>, started_at: Instant) -> Self {
-        Self {
-            live_sandboxes: runtimes
-                .into_iter()
-                .map(|runtime| runtime.sandbox_id)
-                .collect(),
-            exact_sandbox: None,
-            valid_until: started_at + RUNTIME_PROOF_AGE,
-            remaining: RELEASES_PER_PROOF,
-        }
-    }
-
-    pub(super) fn for_candidate(sandbox_id: String, present: bool, started_at: Instant) -> Self {
-        let live_sandboxes = if present {
-            HashSet::from([sandbox_id.clone()])
-        } else {
-            HashSet::new()
-        };
-        Self {
-            live_sandboxes,
-            exact_sandbox: Some(sandbox_id),
-            valid_until: started_at + RUNTIME_PROOF_AGE,
-            remaining: 1,
-        }
-    }
-
-    pub(super) fn is_current_for(&self, sandbox_id: &str) -> bool {
-        self.remaining != 0
-            && Instant::now() < self.valid_until
-            && self
-                .exact_sandbox
-                .as_deref()
-                .is_none_or(|exact| exact == sandbox_id)
-    }
-
-    pub(super) fn fleet_expired(&self) -> bool {
-        self.exact_sandbox.is_none() && Instant::now() >= self.valid_until
-    }
-
-    pub(super) fn candidate_expired(&self, sandbox_id: &str) -> bool {
-        self.remaining != 0
-            && self.exact_sandbox.as_deref() == Some(sandbox_id)
-            && Instant::now() >= self.valid_until
-    }
-
-    pub(super) fn protects(&self, sandbox_id: &str) -> bool {
-        self.live_sandboxes.contains(sandbox_id)
-    }
-
-    pub(super) fn consume(&mut self) {
-        self.remaining -= 1;
-    }
-}
-
 impl BindingHolds {
     pub(super) fn set_metrics(&self, enabled: bool) {
         self.metrics_enabled.store(enabled, Ordering::Relaxed);
@@ -240,6 +179,7 @@ impl BindingHolds {
         let mut holds = self.holds.lock().unwrap();
         let hold = holds.entry(sandbox.id.clone()).or_insert_with(|| Hold {
             attempts: 0,
+            held_revision: sandbox.revision,
             ready_at: Instant::now(),
             reason: "cancelled",
             revision_churn: false,
@@ -257,6 +197,7 @@ impl BindingHolds {
                     adapter_unavailable: false,
                 }),
         });
+        hold.held_revision = hold.held_revision.max(sandbox.revision);
         hold.resources.protect(sandbox, inventory);
         if Instant::now() < hold.ready_at {
             return None;
@@ -296,24 +237,57 @@ impl BindingHolds {
             .any(|hold| hold.resources.ids.contains(id))
     }
 
-    /// A Sandbox held only because durable revision churn raced its own
-    /// binding observation may still receive bounded manual runtime-update
-    /// admission checks on fresh authority, while keeping orphan protection
-    /// and inactivity-pause exclusion intact.
+    /// Retire a proven-obsolete own hold on a fresh settled read while preserving
+    /// foreign alias protection, newer revisions, and unresolved Home/handle custody.
+    pub(super) fn retire_obsolete(&self, sandbox: &Sandbox) -> bool {
+        let mut current = BindingResources::default();
+        current.include_sandbox(sandbox);
+        let mut holds = self.holds.lock().unwrap();
+        let obsolete = holds.get(&sandbox.id).is_some_and(|hold| {
+            hold.held_revision <= sandbox.revision
+                && hold
+                    .resources
+                    .ids
+                    .iter()
+                    .all(|id| id == sandbox.id.as_str())
+                && hold.resources.handles.is_subset(&current.handles)
+                && hold.resources.volumes.is_subset(&current.volumes)
+                && hold
+                    .resources
+                    .storage_generations
+                    .is_subset(&current.storage_generations)
+                && hold.resources.claims.is_subset(&current.claims)
+        });
+        if obsolete {
+            holds.remove(&sandbox.id);
+        }
+        obsolete
+    }
+
+    pub(super) fn has_own_hold_only(&self, id: &SandboxId) -> bool {
+        self.only_own_hold_matching(id, |hold| {
+            hold.resources.ids.iter().all(|entry| entry == id.as_str())
+        })
+    }
+
     pub(super) fn allows_manual_update(&self, id: &SandboxId) -> bool {
+        self.only_own_hold_matching(id, |hold| hold.reason == "raced" && hold.revision_churn)
+    }
+
+    fn only_own_hold_matching(&self, id: &SandboxId, pred: impl Fn(&Hold) -> bool) -> bool {
         let holds = self.holds.lock().unwrap();
-        let mut saw_own_revision_churn = false;
+        let mut matched = false;
         for (held_id, hold) in holds.iter() {
             if !hold.resources.ids.contains(id.as_str()) {
                 continue;
             }
-            if held_id == id && hold.reason == "raced" && hold.revision_churn {
-                saw_own_revision_churn = true;
+            if held_id == id && pred(hold) {
+                matched = true;
             } else {
                 return false;
             }
         }
-        saw_own_revision_churn
+        matched
     }
 
     pub(super) fn held_sandbox_ids(&self) -> HashSet<String> {
@@ -326,28 +300,28 @@ impl BindingHolds {
         ids
     }
 
-    pub(super) fn protects_runtime(&self, runtime: &RuntimeObservation) -> bool {
+    pub(super) fn protects_runtime(&self, r: &RuntimeObservation) -> bool {
         self.holds
             .lock()
             .unwrap()
             .values()
-            .any(|hold| hold.resources.protects_runtime(runtime))
+            .any(|h| h.resources.protects_runtime(r))
     }
 
-    pub(super) fn protects_home(&self, home: &HomeVolumeAttachment) -> bool {
+    pub(super) fn protects_home(&self, h: &HomeVolumeAttachment) -> bool {
         self.holds
             .lock()
             .unwrap()
             .values()
-            .any(|hold| hold.resources.protects_home(home))
+            .any(|hold| hold.resources.protects_home(h))
     }
 
-    pub(super) fn protects_claim(&self, claim: &NativePoolClaim) -> bool {
+    pub(super) fn protects_claim(&self, c: &NativePoolClaim) -> bool {
         self.holds
             .lock()
             .unwrap()
             .values()
-            .any(|hold| hold.resources.protects_claim(claim))
+            .any(|h| h.resources.protects_claim(c))
     }
 
     pub(super) fn failed(&self, id: &SandboxId, reason: &'static str) {

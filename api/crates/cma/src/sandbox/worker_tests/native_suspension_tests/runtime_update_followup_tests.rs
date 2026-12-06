@@ -212,14 +212,29 @@ pub(in super::super) async fn run_paused_followup(target_fails: bool) {
     assert_eq!(settled.rollback, target_fails);
     let after = store.sandbox_events(&id, 0, 200).await.unwrap();
     assert_eq!(&after[..events.len()], events.as_slice());
-    assert_eq!(after.len(), events.len() + 1);
-    assert!(matches!(
-        &after.last().unwrap().kind,
-        SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Rotating,
-            to: SandboxStatus::Active
-        }
-    ));
+    if target_fails {
+        assert_eq!(after.len(), events.len() + 1);
+        assert!(matches!(
+            &after[events.len()].kind,
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Rotating,
+                to: SandboxStatus::Active
+            }
+        ));
+    } else {
+        assert_eq!(after.len(), events.len() + 2);
+        assert!(matches!(
+            &after[events.len()].kind,
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Rotating,
+                to: SandboxStatus::Active
+            }
+        ));
+        assert!(matches!(
+            &after[events.len() + 1].kind,
+            SandboxEventKind::Rotated { runtime_version } if runtime_version == TARGET
+        ));
+    }
     assert_eq!(
         adapter.mutations(),
         if target_fails {

@@ -11,13 +11,15 @@ use std::time::SystemTime;
 
 const MANUAL_UPDATE_CONFLICT_ATTEMPTS: usize = 3;
 
-enum ManualUpdateDecision {
+pub(in crate::sandbox::reconciliation) enum ManualUpdateDecision {
     Schedule { target: String, followup: bool },
     AlreadyActiveOrOpen,
     None,
 }
 
-fn classify_manual_update(sandbox: &Sandbox) -> ManualUpdateDecision {
+pub(in crate::sandbox::reconciliation) fn classify_manual_update(
+    sandbox: &Sandbox,
+) -> ManualUpdateDecision {
     // A Paused update finished its original-image Revive but its Op 8
     // admission was deferred or lost with the process. Continue the
     // target that Op 7 retained, whether or not a request is queued.
@@ -78,6 +80,20 @@ impl SandboxReconciler {
                 ));
             }
             self.check_current_sandbox(id)?;
+            if sandbox.status == SandboxStatus::Paused {
+                if let Some(view) = self.current_placement() {
+                    if let Some(scope) = view.work_scope() {
+                        let _ = self.store.recover_lost_revive(&sandbox, &scope).await?;
+                        self.check_current_sandbox(id)?;
+                    }
+                }
+                self.binding_holds.retire_obsolete(&sandbox);
+            }
+            if self.binding_holds.contains(id.as_str())
+                && !self.binding_holds.allows_manual_update(id)
+            {
+                return Ok(true);
+            }
             let (target, followup) = match classify_manual_update(&sandbox) {
                 ManualUpdateDecision::Schedule { target, followup } => (target, followup),
                 ManualUpdateDecision::AlreadyActiveOrOpen => return Ok(true),
@@ -196,7 +212,9 @@ impl Sweep {
                     .front()
                     .expect("candidate is retained until admission finishes");
                 if reconciler.binding_holds.contains(id.as_str()) {
-                    if reconciler.binding_holds.allows_manual_update(id) {
+                    if reconciler.binding_holds.allows_manual_update(id)
+                        || reconciler.binding_holds.has_own_hold_only(id)
+                    {
                         self.phase = Phase::ManualUpdate;
                     } else {
                         self.next_candidate();
@@ -309,6 +327,7 @@ impl Sweep {
         if self.candidates.front().is_some_and(|id| {
             reconciler.binding_holds.contains(id.as_str())
                 && !reconciler.binding_holds.allows_manual_update(id)
+                && !reconciler.binding_holds.has_own_hold_only(id)
         }) {
             self.next_candidate();
             return true;

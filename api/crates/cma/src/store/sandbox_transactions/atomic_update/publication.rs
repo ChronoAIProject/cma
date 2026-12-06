@@ -136,7 +136,8 @@ impl MongoSandboxStore {
             })?;
             let outcome = phases.publish_terminal_in_session(&write, &mut session).await?;
             if outcome == Confirmed::Applied(()) {
-                self.append_image_update_status(&mut session, &current, &next).await?;
+                self.append_image_update_status(&mut session, &current, &next, true)
+                    .await?;
             }
             Ok((outcome, Some(write)))
         }.await;

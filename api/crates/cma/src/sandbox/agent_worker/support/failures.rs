@@ -62,7 +62,8 @@ pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> 
         | AdapterError::NativePoolTargetSuperseded
         | AdapterError::NativePoolDrainUnrecordedClaim
         | AdapterError::NativePoolDrainAttachedMember
-        | AdapterError::NativePoolConfigurationDrift) => {
+        | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::RuntimeTargetStartupExited(_)) => {
             WorkerFailure::terminal("agent_runtime_rejected", error.to_string())
         }
         AdapterError::Unsupported(detail) => {

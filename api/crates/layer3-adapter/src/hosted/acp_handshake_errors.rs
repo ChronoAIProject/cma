@@ -33,7 +33,9 @@ pub(super) fn protected_setup_failure(error: AdapterError, phase: &'static str) 
         }
         AdapterError::AtCapacity(_) => AdapterError::AtCapacity,
         AdapterError::Unsupported(_) => AdapterError::Unsupported,
-        AdapterError::RuntimeContractMismatch(_) => AdapterError::Rejected,
+        AdapterError::RuntimeContractMismatch(_) | AdapterError::RuntimeTargetStartupExited(_) => {
+            AdapterError::Rejected
+        }
     };
     crate::ingress_budget::diagnostic::make_preserving_category(
         category,

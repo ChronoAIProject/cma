@@ -30,7 +30,12 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
                 .set_runtime_deadline(handle, next, until)
                 .await?;
         }
-        self.bind_resumed(handle, next).await
+        let target = crate::agent_sandbox::TargetStartupExpectation {
+            sandbox_uid: admission.predecessor.uid.clone(),
+            generation: admission.successor_generation,
+            target_image: admission.target_image.to_owned(),
+        };
+        self.bind_resumed_target(handle, next, Some(&target)).await
     }
 
     async fn park_retained_policy_with_home(
