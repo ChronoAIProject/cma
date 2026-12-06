@@ -25,7 +25,9 @@ fn report_inspection(
         AdapterError::AccessRevoked => "authority_lost",
         AdapterError::StaleFence { .. } => "stale_fence",
         AdapterError::NativeClaimNotReady(_) => "native_claim_not_ready",
-        AdapterError::RuntimeCapacity(_) | AdapterError::AtCapacity(_) => "runtime_at_capacity",
+        AdapterError::RuntimeCapacity(_)
+        | AdapterError::AtCapacity(_)
+        | AdapterError::TransactionCleanupCapacityExhausted => "runtime_at_capacity",
         AdapterError::RuntimeContractMismatch(_) => "runtime_contract_mismatch",
         AdapterError::RuntimeStartupHold(_) => "runtime_startup_hold",
         AdapterError::RuntimeLedgerHold(_) => "runtime_ledger_hold",

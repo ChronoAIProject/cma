@@ -59,7 +59,9 @@ impl MongoSandboxStore {
             bindings,
             client: client.clone(),
             transaction_quarantine: Arc::new(
-                store::transaction_terminal::QuarantineCapacity::default(),
+                store::transaction_terminal::QuarantineCapacity::with_fallback_client(
+                    client.clone(),
+                ),
             ),
             checkpoint_objects,
             sandboxes: majority_collection(&database, SANDBOXES),

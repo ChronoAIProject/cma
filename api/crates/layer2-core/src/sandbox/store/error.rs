@@ -10,6 +10,8 @@ pub enum SandboxStoreError {
     AdmissionPaused,
     #[error("active session capacity is unavailable")]
     SessionCapacityUnavailable,
+    #[error("transaction cleanup capacity is exhausted")]
+    TransactionCleanupCapacityExhausted,
     #[error("record not found")]
     NotFound,
     #[error("record already exists")]

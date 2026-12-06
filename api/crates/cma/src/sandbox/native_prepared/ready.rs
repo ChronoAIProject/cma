@@ -131,6 +131,9 @@ fn category(error: &AdapterError) -> &'static str {
         AdapterError::RuntimeLedgerHold(_) => "runtime_ledger_hold",
         AdapterError::RuntimeStartupHold(_) => "runtime_startup_hold",
         AdapterError::AtCapacity(_) => "at_capacity",
+        AdapterError::TransactionCleanupCapacityExhausted => {
+            "transaction_cleanup_capacity_exhausted"
+        }
         AdapterError::RuntimeCapacity(_) => "runtime_capacity",
         AdapterError::Unsupported(_) => "unsupported",
         AdapterError::RuntimeContractMismatch(_) => "runtime_contract_mismatch",

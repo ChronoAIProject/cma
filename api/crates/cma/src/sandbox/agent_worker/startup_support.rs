@@ -73,6 +73,9 @@ fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
         AdapterError::AtCapacity(_) | AdapterError::RuntimeCapacity(_) => {
             SandboxStoreError::SessionCapacityUnavailable
         }
+        AdapterError::TransactionCleanupCapacityExhausted => {
+            SandboxStoreError::TransactionCleanupCapacityExhausted
+        }
         AdapterError::AccessRevoked
         | AdapterError::StaleFence { .. }
         | AdapterError::OperationIdentityConflict(_) => SandboxStoreError::Conflict,

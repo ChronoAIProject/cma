@@ -98,6 +98,19 @@ impl MongoAgentOwnership {
         }
     }
 
+    pub(in crate::store) fn with_client(&self, client: &Client) -> Self {
+        let database = client.database(self.database.name());
+        Self {
+            client: client.clone(),
+            receiver_diagnostics_enabled: self.receiver_diagnostics_enabled,
+            startup_document_containment: self.startup_document_containment,
+            admission: self.admission.clone(),
+            members: majority_collection(&database, MEMBERS),
+            owners: majority_collection(&database, OWNERS),
+            database,
+        }
+    }
+
     #[cfg(feature = "qualification-hooks")]
     pub(crate) async fn prepare_qualification_renewal(
         uri: &str,

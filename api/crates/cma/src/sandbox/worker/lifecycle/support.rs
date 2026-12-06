@@ -200,7 +200,8 @@ pub(super) fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
         AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
         AdapterError::Unavailable(_)
         | AdapterError::InputAuthorityUnavailable(_)
-        | AdapterError::NativeClaimNotReady(_) => {
+        | AdapterError::NativeClaimNotReady(_)
+        | AdapterError::TransactionCleanupCapacityExhausted => {
             PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
         }
         _ => PhaseBError::Fatal,

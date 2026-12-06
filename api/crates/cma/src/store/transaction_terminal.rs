@@ -22,11 +22,12 @@
 //! interrupts that one operation once (11601), which its caller sees as an
 //! ordinary store failure. Closing that window for unowned drops needs the
 //! driver to send the terminal command from its own drop path (#3288).
-//! Deadline-bounded transactions instead reserve a bounded slot from
-//! [`QuarantineCapacity`] and use [`QuarantinedSession`] so one owner schedules
-//! at most one `killSessions`, returns the `ClientSession` to the pool only on
-//! a definitive safe acknowledgment, and retires the `lsid` on ambiguous or
-//! timed-out cleanup.
+//! Deadline-bounded transactions instead reserve a bounded slot immediately
+//! from [`QuarantineCapacity`] and run on an isolated driver client epoch
+//! owned by [`QuarantinedSession`] so one owner schedules at most one
+//! `killSessions`, returns the `ClientSession` to its isolated pool on
+//! definitive safe acknowledgment, and retires that whole isolated client
+//! epoch (reclaiming admission capacity immediately) on ambiguous cleanup.
 
 use std::{
     future::Future,
@@ -44,10 +45,14 @@ use mongodb::{
 use tokio::task::JoinHandle;
 use tracing::Instrument as _;
 
+mod isolated_pool;
 mod quarantine;
+mod quarantine_metrics;
 #[cfg(test)]
-pub(crate) use quarantine::KillHook;
-pub(crate) use quarantine::{QuarantineCapacity, QuarantineScope, QuarantinedSession};
+pub(crate) use quarantine::{KillHook, DEFAULT_QUARANTINE_CAPACITY};
+pub(crate) use quarantine::{
+    QuarantineCapacity, QuarantineCapacityExhausted, QuarantineScope, QuarantinedSession,
+};
 
 /// Bounds the detached `killSessions` so a lost primary cannot pin the task.
 const KILL_DEADLINE: Duration = Duration::from_secs(10);

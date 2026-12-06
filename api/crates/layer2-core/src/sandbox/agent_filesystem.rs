@@ -88,7 +88,8 @@ impl From<AdapterError> for AgentFileError {
             error => {
                 use crate::dependency_diagnostics::{Dependency, Failure, Reason};
                 let reason = match error {
-                    AdapterError::AtCapacity(_) => Reason::Capacity,
+                    AdapterError::AtCapacity(_)
+                    | AdapterError::TransactionCleanupCapacityExhausted => Reason::Capacity,
                     AdapterError::RuntimeLedgerHold(_) => Reason::RuntimeLedgerHold,
                     AdapterError::InputAuthorityUnavailable(_) => Reason::InputAuthority,
                     AdapterError::PromptNotWritten(_) => Reason::PromptNotWritten,

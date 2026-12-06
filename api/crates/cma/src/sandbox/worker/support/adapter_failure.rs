@@ -42,6 +42,9 @@ pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> Worker
         AdapterError::RuntimeCapacity(_) => WorkerFailure::retryable(
             "runtime_request_capacity_exhausted; admitted operation retained",
         ),
+        AdapterError::TransactionCleanupCapacityExhausted => WorkerFailure::retryable(
+            "transaction cleanup capacity exhausted; admitted operation retained",
+        ),
         AdapterError::AtCapacity(_) => {
             WorkerFailure::resource_quota("requested sandbox capacity is unavailable")
         }

@@ -65,7 +65,9 @@ pub(super) fn adapter_outcome(error: &AdapterError) -> &'static str {
         AdapterError::NativeClaimNotReady(_) => "claim_pending",
         AdapterError::NativePoolDefinitionAbsent { .. } => "pool_definition_absent",
         AdapterError::RuntimeLedgerHold(_) => "ledger_hold",
-        AdapterError::RuntimeCapacity(_) | AdapterError::AtCapacity(_) => "capacity",
+        AdapterError::RuntimeCapacity(_)
+        | AdapterError::AtCapacity(_)
+        | AdapterError::TransactionCleanupCapacityExhausted => "capacity",
         AdapterError::InputAuthorityUnavailable(_) | AdapterError::PromptNotWritten(_) => {
             "authority_unavailable"
         }

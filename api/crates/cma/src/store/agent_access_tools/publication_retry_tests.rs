@@ -807,7 +807,13 @@ async fn tool_delayed_kill_beyond_cleanup_timeout_retires_lsid_so_sibling_succee
     use std::time::Duration;
 
     let f = Fixture::new(false).await;
-    let quarantine = Arc::new(QuarantineCapacity::for_test(4, Duration::from_millis(150)));
+    let quarantine = Arc::new(QuarantineCapacity::for_test_with_options(
+        4,
+        Duration::from_millis(150),
+        f.client_options.clone(),
+    ));
+    assert!(quarantine.uses_isolated_clients());
+    assert_eq!(quarantine.current_epoch(), Some(1));
     let store = Arc::new(
         (*f.store)
             .clone()
@@ -859,18 +865,21 @@ async fn tool_delayed_kill_beyond_cleanup_timeout_retires_lsid_so_sibling_succee
     .await;
 
     // Cleanup timed out at 150ms while the 800ms killSessions is still delayed
-    // on MongoDB; the timed-out session must be retired rather than returned.
+    // on MongoDB; the entire isolated client epoch must rotate and reclaim
+    // capacity immediately.
     assert!(matches!(timed_out, Err(AdapterError::Rejected(_))));
     assert_eq!(quarantine.active_cleanup_tasks(), 0);
-    assert_eq!(quarantine.retired_sessions(), 1);
-    assert_eq!(quarantine.retained_sessions(), 1);
+    assert_eq!(quarantine.retained_sessions(), 0);
+    assert_eq!(quarantine.available_slots(), 4);
+    assert_eq!(quarantine.epoch_rotations(), 1);
+    assert_eq!(quarantine.current_epoch(), Some(2));
 
-    // Start a sibling operation on the SAME client before the delayed kill
-    // finishes, then allow the delayed kill to finish and confirm the sibling.
+    // Start a sibling operation on the freshly rotated client before the delayed
+    // kill finishes, then allow the delayed kill to finish and confirm the sibling.
     let sibling_binding = sibling_source
         .resolve(&f.runtime, &sibling_open, 1)
         .await
-        .expect("sibling resolve must succeed on a different lsid")
+        .expect("sibling resolve must succeed on rotated isolated client")
         .expect("sibling enrollment returns binding");
     tokio::time::sleep(Duration::from_millis(900)).await;
     sibling_source
@@ -905,7 +914,7 @@ async fn tool_delayed_kill_beyond_cleanup_timeout_retires_lsid_so_sibling_succee
         commands[terminal_idx + 1..]
             .iter()
             .all(|command| command.get_document("lsid").ok() != Some(timed_out_lsid)),
-        "timed-out killSessions must retire lsid from all subsequent sibling reuse"
+        "timed-out killSessions must isolate retired client from all subsequent sibling reuse"
     );
     assert!(
         commands[terminal_idx + 1..].iter().any(|command| {
@@ -914,8 +923,129 @@ async fn tool_delayed_kill_beyond_cleanup_timeout_retires_lsid_so_sibling_succee
         }),
         "sibling operation must execute on a different lsid"
     );
-    assert_eq!(quarantine.retired_sessions(), 1);
+    assert_eq!(quarantine.epoch_rotations(), 1);
+    assert_eq!(quarantine.available_slots(), 4);
     assert_eq!(before, after);
+    assert_eq!(sibling_count, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn tool_body_timeout_ambiguous_kill_rotates_client_for_sibling() {
+    use crate::store::transaction_terminal::{join_cleanup, QuarantineCapacity};
+    use std::time::Duration;
+
+    let f = Fixture::new(false).await;
+    let quarantine = Arc::new(QuarantineCapacity::for_test_with_options(
+        4,
+        Duration::from_millis(150),
+        f.client_options.clone(),
+    ));
+    assert!(quarantine.uses_isolated_clients());
+    assert_eq!(quarantine.current_epoch(), Some(1));
+    let store = Arc::new(
+        (*f.store)
+            .clone()
+            .with_transaction_quarantine(Arc::clone(&quarantine)),
+    );
+    let sibling_source = MongoAgentAccessToolSource::new(
+        store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap();
+    let short_source = MongoAgentAccessToolSource::new(
+        store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap()
+    .with_operation_deadline(Duration::from_millis(150));
+
+    let (sibling_id, sibling_open) = admit_sibling_agent(&f, "body_timeout_rotate_sib").await;
+    let parent_id = f.state.resource.lineage.sandbox.id.clone();
+
+    // Delay the in-transaction body write (`update` on `agent_access_tools`) and
+    // its single background `killSessions` past both operation and kill deadlines.
+    f.configure_fail_commands(
+        &["update", "killSessions"],
+        2,
+        doc! {"blockConnection": true, "blockTimeMS": 800_i32},
+    )
+    .await;
+
+    let (timed_out, parent_released) = join_cleanup(async {
+        let timed_out = short_source
+            .resolve(&f.runtime, &f.open, f.open_fence())
+            .await;
+        let parent_released = store
+            .agent_writes
+            .lock_sandbox_until(
+                &parent_id,
+                tokio::time::Instant::now() + Duration::from_millis(50),
+            )
+            .await
+            .is_some();
+        (timed_out, parent_released)
+    })
+    .await;
+
+    assert!(matches!(timed_out, Err(AdapterError::Unavailable(_))));
+    assert!(
+        parent_released,
+        "parent Sandbox lock must be released promptly when transaction body times out"
+    );
+    assert_eq!(quarantine.active_cleanup_tasks(), 0);
+    assert_eq!(quarantine.retained_sessions(), 0);
+    assert_eq!(quarantine.available_slots(), 4);
+    assert_eq!(quarantine.epoch_rotations(), 1);
+    assert_eq!(quarantine.current_epoch(), Some(2));
+
+    // Sibling checkout immediately after retirement (before the delayed kill
+    // finishes on MongoDB) and confirmation afterwards must succeed on epoch 2.
+    let sibling_binding = sibling_source
+        .resolve(&f.runtime, &sibling_open, 1)
+        .await
+        .expect("sibling resolve must succeed on rotated isolated client after body timeout")
+        .expect("sibling enrollment returns binding");
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    sibling_source
+        .confirm_open(&sibling_binding, "body-timeout-sibling-session")
+        .await
+        .expect("sibling confirm_open must succeed after delayed kill finishes");
+
+    let (fired, commands) = f.clear().await;
+    let sibling_count = f
+        .independent
+        .agent_access_tools
+        .count_documents(doc! {"agent_id": sibling_id.as_str()})
+        .await
+        .unwrap();
+    f.cleanup().await;
+
+    assert!(fired);
+    assert_single_quarantined_kill(&commands, "update");
+    let (body_idx, body_cmd) = commands
+        .iter()
+        .enumerate()
+        .find(|(_, command)| command.get_str("update").ok() == Some("agent_access_tools"))
+        .expect("timed-out body update command");
+    let timed_out_lsid = body_cmd.get_document("lsid").unwrap();
+    assert!(
+        commands[body_idx + 1..]
+            .iter()
+            .all(|command| command.get_document("lsid").ok() != Some(timed_out_lsid)),
+        "body-timeout ambiguous kill must isolate retired client from all subsequent reuse or drop-time aborts"
+    );
+    assert!(
+        commands[body_idx + 1..].iter().any(|command| {
+            command.get_str("update").ok() == Some("agent_access_tools")
+                && command.get_document("lsid").ok() != Some(timed_out_lsid)
+        }),
+        "sibling operation must execute on a fresh lsid from the rotated client"
+    );
+    assert_eq!(quarantine.epoch_rotations(), 1);
+    assert_eq!(quarantine.available_slots(), 4);
     assert_eq!(sibling_count, 1);
 }
 
@@ -927,9 +1057,10 @@ async fn tool_quarantine_capacity_bounds_sessions_releases_parent_lock_and_recov
 
     const CAPACITY: usize = 2;
     let f = Fixture::new(false).await;
-    let quarantine = Arc::new(QuarantineCapacity::for_test(
+    let quarantine = Arc::new(QuarantineCapacity::for_test_with_options(
         CAPACITY,
         Duration::from_secs(10),
+        f.client_options.clone(),
     ));
     let store = Arc::new(
         (*f.store)
@@ -975,7 +1106,7 @@ async fn tool_quarantine_capacity_bounds_sessions_releases_parent_lock_and_recov
         .unwrap();
 
     // Stall 2 abortTransaction + 2 killSessions commands for 1.2s so both
-    // quarantine cleanup slots remain occupied while excess callers arrive.
+    // quarantine cleanup slots remain genuinely busy while excess callers arrive.
     f.configure_fail_commands(
         &["abortTransaction", "killSessions"],
         4,
@@ -992,11 +1123,13 @@ async fn tool_quarantine_capacity_bounds_sessions_releases_parent_lock_and_recov
         assert_eq!(quarantine.active_cleanup_tasks(), CAPACITY);
         assert_eq!(quarantine.available_slots(), 0);
 
+        // Invoke excess callers with the full default 4s deadline (`healthy_source`):
+        // saturation must fail immediately with the distinct capacity error.
         let started = tokio::time::Instant::now();
         let results = futures_util::future::join_all(
             siblings[2..6]
                 .iter()
-                .map(|(_, open)| short_source.resolve(&f.runtime, open, 1)),
+                .map(|(_, open)| healthy_source.resolve(&f.runtime, open, 1)),
         )
         .await;
         let elapsed = started.elapsed();
@@ -1016,15 +1149,16 @@ async fn tool_quarantine_capacity_bounds_sessions_releases_parent_lock_and_recov
 
     let (fired, _commands) = f.clear().await;
     assert!(fired);
+    let burst_errors: Vec<_> = burst_results.iter().map(|r| r.as_ref().err()).collect();
     assert!(
         burst_results
             .iter()
-            .all(|result| matches!(result, Err(AdapterError::Unavailable(_)))),
-        "excess callers must fail with Unavailable while cleanup capacity is saturated"
+            .all(|result| matches!(result, Err(AdapterError::TransactionCleanupCapacityExhausted))),
+        "excess callers must fail immediately with TransactionCleanupCapacityExhausted while slots are genuinely busy: {burst_errors:?}"
     );
     assert!(
-        burst_elapsed < Duration::from_millis(1_000),
-        "excess callers must fail within their original deadline: elapsed={burst_elapsed:?}"
+        burst_elapsed < Duration::from_millis(500),
+        "excess callers must fail immediately without waiting out 4s operation deadline: elapsed={burst_elapsed:?}"
     );
     assert!(
         parent_released,
@@ -1062,6 +1196,287 @@ async fn tool_quarantine_capacity_bounds_sessions_releases_parent_lock_and_recov
     f.cleanup().await;
     assert_eq!(enrolled_count, 1);
     assert_eq!(skipped_count, 0);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn sixty_four_ambiguous_kills_allow_immediate_healthy_enrollment_and_rollback() {
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, OperationContext, OperationResource, QuiescenceAuthority, QuiescenceEvidence,
+        QuiescenceProof, QuiescenceTarget, RollbackCause,
+    };
+    use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
+    use crate::store::startup_open::StartupRollbackProof;
+    use crate::store::transaction_terminal::{
+        join_cleanup, kill_session, GuardedTerminal as _, KillHook, QuarantineCapacity,
+        QuarantinedSession, DEFAULT_QUARANTINE_CAPACITY,
+    };
+    use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+    use layer2_core::agent_ownership::{
+        AgentPlacementTarget, Member, OwnershipCoordinator, ScopedCandidate, WorkScope,
+        PROTOCOL_VERSION,
+    };
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer2_core::sandbox::store::AgentWorkerStore as _;
+    use layer2_core::sandbox::AgentStatus;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, SystemTime};
+
+    const MEMBER: &str = "b5r4-64kills-worker";
+    let f = Fixture::new(false).await;
+    let fail_kills = Arc::new(AtomicBool::new(true));
+    let kill_attempts = Arc::new(AtomicUsize::new(0));
+    let hook_fail = Arc::clone(&fail_kills);
+    let hook_attempts = Arc::clone(&kill_attempts);
+    let hook: KillHook = Arc::new(move |client, lsid| {
+        let fail = Arc::clone(&hook_fail);
+        let attempts = Arc::clone(&hook_attempts);
+        Box::pin(async move {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            if fail.load(Ordering::SeqCst) {
+                return Err(mongodb::error::Error::custom(
+                    "injected ambiguous killSessions failure",
+                ));
+            }
+            kill_session(&client, &lsid).await
+        })
+    });
+    let quarantine = Arc::new(
+        QuarantineCapacity::for_test_with_options(
+            DEFAULT_QUARANTINE_CAPACITY,
+            Duration::from_millis(250),
+            f.client_options.clone(),
+        )
+        .with_kill_hook_for_test(hook),
+    );
+    let store = Arc::new(
+        (*f.store)
+            .clone()
+            .enable_agent_ownership(MEMBER.into())
+            .await
+            .unwrap()
+            .with_transaction_quarantine(Arc::clone(&quarantine)),
+    );
+    let ownership = store.agent_ownership.as_ref().unwrap().clone();
+    let coordinator = OwnershipCoordinator::register(
+        ownership,
+        Member {
+            instance_id: MEMBER.into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://b5r4-64kills.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 8,
+        },
+    )
+    .await
+    .unwrap();
+
+    let (enroll_id, enroll_open) = admit_sibling_agent(&f, "after_64_enroll").await;
+    let workspace = f.state.resource.lineage.workspace.clone().unwrap();
+    let mut rollback_admission = fixtures::admission(&workspace, "after_64_rollback");
+    rollback_admission.event_at =
+        layer2_core::rfc3339_at(SystemTime::now() - Duration::from_secs(60));
+    f.independent.admit_agent(rollback_admission).await.unwrap();
+    let rollback_id = AgentId("agt_admission_after_64_rollback".into());
+    let rollback_agent = f
+        .independent
+        .get_agent(&rollback_id)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Execute 64 ambiguous kills (mixing in-progress transaction body timeouts
+    // and terminal-command timeouts) across the full default slot capacity.
+    let mut retired_lsids = Vec::with_capacity(DEFAULT_QUARANTINE_CAPACITY);
+    for idx in 0..DEFAULT_QUARANTINE_CAPACITY {
+        let lsid = join_cleanup(async {
+            let slot = quarantine
+                .try_reserve()
+                .expect("ambiguous kill must reclaim slot immediately without TTL");
+            let epoch = quarantine.checkout_client().unwrap();
+            let raw = epoch.client().start_session().await.unwrap();
+            let lsid = raw.id().clone();
+            let (mut session, scope) = QuarantinedSession::new(raw, epoch, slot);
+            scope
+                .run(async {
+                    session.arm();
+                    if idx % 2 == 0 {
+                        session.as_mut().start_transaction().await.unwrap();
+                    }
+                    session.quarantine();
+                })
+                .await;
+            lsid
+        })
+        .await;
+        retired_lsids.push(lsid);
+    }
+
+    assert_eq!(
+        kill_attempts.load(Ordering::SeqCst),
+        DEFAULT_QUARANTINE_CAPACITY
+    );
+    assert_eq!(quarantine.available_slots(), DEFAULT_QUARANTINE_CAPACITY);
+    assert_eq!(quarantine.retained_sessions(), 0);
+    assert_eq!(quarantine.active_cleanup_tasks(), 0);
+    assert_eq!(quarantine.epoch_rotations(), DEFAULT_QUARANTINE_CAPACITY);
+    assert_eq!(
+        quarantine.current_epoch(),
+        Some((DEFAULT_QUARANTINE_CAPACITY + 1) as u64)
+    );
+
+    // MongoDB recovers immediately (zero sleep, before any TTL): both a healthy
+    // access-tool enrollment and a healthy startup rollback must succeed right away.
+    fail_kills.store(false, Ordering::SeqCst);
+    let enroll_source = MongoAgentAccessToolSource::new(
+        store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap();
+    let binding = enroll_source
+        .resolve(&f.runtime, &enroll_open, 1)
+        .await
+        .expect("healthy enrollment resolve must succeed immediately after 64 ambiguous kills")
+        .expect("enrollment returns binding");
+    enroll_source
+        .confirm_open(&binding, "after-64-session")
+        .await
+        .expect(
+            "healthy enrollment confirm_open must succeed immediately after 64 ambiguous kills",
+        );
+
+    let authority = coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: rollback_agent.id.clone(),
+            sandbox_id: rollback_agent.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let shard = layer2_core::sandbox_shard_id(rollback_agent.sandbox_id.as_str());
+    let candidate = ScopedCandidate {
+        id: rollback_agent.id.clone(),
+        sandbox_id: rollback_agent.sandbox_id.clone(),
+        shard_id: shard,
+        placement_revision: 1,
+    };
+    let scope = WorkScope {
+        member_instance_id: MEMBER,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[shard],
+        placement_revision: 1,
+    };
+    let custody = MongoAgentStartupCustody::new(store.clone());
+    authority
+        .run(async {
+            let mut claim = store
+                .claim_in(&scope, &candidate, SystemTime::now(), None)
+                .await
+                .map_err(|error| error.store_error)
+                .unwrap()
+                .expect("rollback agent startup claim");
+            let cause = RollbackCause::EffectRefused;
+            let mut session = f.admin.start_session().await.unwrap();
+            crate::store::start_transaction(&mut session).await.unwrap();
+            assert_eq!(
+                transition_with_fence_where(
+                    &f.independent.agents,
+                    &mut session,
+                    claim.agent.id.as_str(),
+                    claim.lease.op_fence,
+                    "starting",
+                    doc! {"op_lease.phase": "executing"},
+                    doc! {"$set": {
+                        "op_lease.phase": "fencing_rollback",
+                        "op_rollback_cause": mongodb::bson::serialize_to_bson(&cause).unwrap(),
+                    }},
+                )
+                .await
+                .unwrap(),
+                TransitionOutcome::Applied
+            );
+            session.commit_guarded().await.unwrap();
+            claim.lease.phase = OpExecPhase::FencingRollback;
+            let runtime_binding = claim.sandbox.runtime.as_ref().unwrap();
+            let context = OperationContext {
+                sandbox_id: claim.sandbox.id.clone(),
+                resource: OperationResource::Agent(claim.agent.id.to_string()),
+                lease: claim.lease.clone(),
+                owner_epoch: claim.receiver_epoch.unwrap(),
+                runtime_generation: runtime_binding.provision_generation.unwrap(),
+                attempt: 0,
+                quiescence_target: QuiescenceTarget::AgentSlot {
+                    runtime_id: runtime_binding.runtime_id.clone(),
+                    boot_id: runtime_binding.boot_id.clone().unwrap(),
+                    slot: claim.agent.id.to_string(),
+                    authority_fence: claim.lease.op_fence,
+                },
+            };
+            let current = || authority.is_current();
+            let reserved = custody
+                .reserve_startup_purge(&claim, &context, &current)
+                .await
+                .expect("startup rollback purge reservation must succeed immediately after 64 ambiguous kills")
+                .expect("startup purge reservation returns plan");
+            let proof = QuiescenceProof::confirm(
+                &context,
+                QuiescenceEvidence::AgentSlot {
+                    authority: QuiescenceAuthority {
+                        action_key: context.quiescence_key().as_str().into(),
+                        runtime_generation: context.runtime_generation,
+                        owner_member: context.lease.owner_member.clone(),
+                        owner_epoch: context.owner_epoch,
+                    },
+                    runtime_id: runtime_binding.runtime_id.clone(),
+                    boot_id: runtime_binding.boot_id.clone().unwrap(),
+                    slot: claim.agent.id.to_string(),
+                    authority_fence: reserved.authority_fence,
+                    surviving_processes: 0,
+                },
+            )
+            .expect("matching purge quiescence proof");
+            let proof = StartupRollbackProof::Purged(proof);
+            let published = custody
+                .publish_failed_startup(&claim, &context, &proof, cause, &current)
+                .await
+                .expect("startup rollback failure publication must succeed immediately after 64 ambiguous kills");
+            assert_eq!(published, Confirmed::Applied(()));
+        })
+        .await
+        .unwrap();
+
+    drop(coordinator);
+    let (_fired, commands) = f.clear().await;
+    let enroll_count = f
+        .independent
+        .agent_access_tools
+        .count_documents(doc! {"agent_id": enroll_id.as_str()})
+        .await
+        .unwrap();
+    let failed_agent = f
+        .independent
+        .get_agent(&rollback_id)
+        .await
+        .unwrap()
+        .unwrap();
+    f.cleanup().await;
+
+    assert_eq!(enroll_count, 1);
+    assert_eq!(failed_agent.status, AgentStatus::Failed);
+    assert_eq!(quarantine.available_slots(), DEFAULT_QUARANTINE_CAPACITY);
+    assert_eq!(quarantine.epoch_rotations(), DEFAULT_QUARANTINE_CAPACITY);
+    assert!(
+        commands.iter().all(|command| {
+            command
+                .get_document("lsid")
+                .ok()
+                .is_none_or(|lsid| !retired_lsids.contains(lsid))
+        }),
+        "healthy enrollment and rollback after 64 ambiguous kills must never reuse a retired lsid"
+    );
 }
 
 async fn uncertain_duplicate_error_never_authorizes_consent_or_prepared_tool_retry_case(

@@ -42,7 +42,7 @@ impl Rollback<'_> {
         Ok(filter)
     }
 
-    fn lease_filter(&self) -> Result<Document, ApplyError> {
+    pub(super) fn lease_filter(&self) -> Result<Document, ApplyError> {
         let claim = self.claim;
         let lease = &self.context.lease;
         let mut stored = serialize_to_document(lease).map_err(invalid)?;

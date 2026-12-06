@@ -60,6 +60,21 @@ impl SuggestionControl {
         }
     }
 
+    pub(in crate::store) fn with_collections(
+        &self,
+        rows: &Collection<Document>,
+        agents: &Collection<Document>,
+        sandboxes: &Collection<Document>,
+    ) -> Self {
+        Self {
+            rows: rows.clone(),
+            agents: agents.clone(),
+            sandboxes: sandboxes.clone(),
+            target: self.target.clone(),
+            marker_id: self.marker_id.clone(),
+        }
+    }
+
     fn marker(&self) -> Document {
         doc! {"_id": &self.marker_id, "version": VERSION}
     }

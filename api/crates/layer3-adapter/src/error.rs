@@ -74,6 +74,8 @@ pub enum AdapterError {
     RuntimeStartupHold(crate::RuntimeStartupFailure),
     #[error("no capacity for the requested runtime: {0}")]
     AtCapacity(String),
+    #[error("transaction cleanup capacity is exhausted")]
+    TransactionCleanupCapacityExhausted,
     #[error(transparent)]
     RuntimeCapacity(#[from] crate::agent_sandbox::RuntimeCapacityFailure),
     #[error("runtime capability is not supported: {0}")]
@@ -143,6 +145,7 @@ impl AdapterError {
             }
             Self::RuntimeLedgerHold(message) => context(Self::RuntimeLedgerHold, message, detail),
             capacity @ Self::RuntimeCapacity(_) => capacity,
+            Self::TransactionCleanupCapacityExhausted => Self::TransactionCleanupCapacityExhausted,
             Self::AtCapacity(message) => context(Self::AtCapacity, message, detail),
             Self::Unsupported(message) => context(Self::Unsupported, message, detail),
             mismatch @ Self::RuntimeContractMismatch(_) => mismatch,

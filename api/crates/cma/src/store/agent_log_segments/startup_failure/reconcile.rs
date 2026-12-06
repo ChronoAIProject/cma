@@ -2,45 +2,58 @@
 use super::*;
 use crate::store::transaction_terminal::QuarantineScope;
 
-/// Reserve bounded cleanup capacity before admitting a member write or opening
-/// a session so saturated cleanup fails within `deadline` without hoarding
+/// Reserve bounded cleanup capacity immediately before admitting a member write
+/// or opening a session so genuinely saturated cleanup fails immediately with
+/// [`SandboxStoreError::TransactionCleanupCapacityExhausted`] without hoarding
 /// `MemberPermit`s.
 pub(super) async fn open_quarantined_admitted_session(
     store: &MongoSandboxStore,
     member: &str,
     deadline: Instant,
     operation: &'static str,
-) -> Result<(QuarantinedSession, QuarantineScope), SandboxStoreError> {
+) -> Result<(QuarantinedSession, MongoSandboxStore, QuarantineScope), SandboxStoreError> {
     let slot = store
         .transaction_quarantine
-        .reserve(deadline)
-        .await
-        .ok_or(SandboxStoreError::Conflict)?;
+        .try_reserve()
+        .map_err(|_| SandboxStoreError::TransactionCleanupCapacityExhausted)?;
+    let epoch = store
+        .transaction_quarantine
+        .checkout_client()
+        .map_err(unavailable)?;
+    let isolated = store.with_isolated_client(epoch.client());
     let (session, admission) = match timeout_at(
         deadline,
-        store.open_admitted_session(Some(member), deadline, operation),
+        isolated.open_admitted_session(Some(member), deadline, operation),
     )
     .await
     {
         Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
         Err(_) => return Err(SandboxStoreError::Conflict),
     };
-    Ok(QuarantinedSession::with_admission(session, slot, admission))
+    let (session, quarantine) = QuarantinedSession::with_admission(session, epoch, slot, admission);
+    Ok((session, isolated, quarantine))
 }
 
 async fn open_quarantined_session(
     store: &MongoSandboxStore,
     deadline: Instant,
-) -> Result<Option<(QuarantinedSession, QuarantineScope)>, SandboxStoreError> {
-    let Some(slot) = store.transaction_quarantine.reserve(deadline).await else {
-        return Ok(None);
-    };
-    let session = match timeout_at(deadline, store.client.start_session()).await {
+) -> Result<Option<(QuarantinedSession, MongoSandboxStore, QuarantineScope)>, SandboxStoreError> {
+    let slot = store
+        .transaction_quarantine
+        .try_reserve()
+        .map_err(|_| SandboxStoreError::TransactionCleanupCapacityExhausted)?;
+    let epoch = store
+        .transaction_quarantine
+        .checkout_client()
+        .map_err(unavailable)?;
+    let session = match timeout_at(deadline, epoch.client().start_session()).await {
         Ok(Ok(session)) => session,
         Ok(Err(error)) => return Err(unavailable(error)),
         Err(_) => return Ok(None),
     };
-    Ok(Some(QuarantinedSession::new(session, slot)))
+    let isolated = store.with_isolated_client(epoch.client());
+    let (session, quarantine) = QuarantinedSession::new(session, epoch, slot);
+    Ok(Some((session, isolated, quarantine)))
 }
 
 pub(super) async fn abort_before_deadline(
@@ -102,12 +115,14 @@ impl Failure<'_> {
         if Instant::now() >= deadline {
             return Err(on_timeout());
         }
-        let Some((mut session, quarantine)) = open_quarantined_session(store, deadline).await?
+        let Some((mut session, isolated, quarantine)) =
+            open_quarantined_session(store, deadline).await?
         else {
             return Err(on_timeout());
         };
-        quarantine
-            .run(async {
+        let result = crate::store::work_publication::scope_if_active(
+            &isolated,
+            quarantine.run(async {
                 session.arm();
                 let mut scope =
                     match timeout_at(deadline, TransactionScope::start(session.as_mut())).await {
@@ -121,17 +136,19 @@ impl Failure<'_> {
                             return Err(on_timeout());
                         }
                     };
-                let result =
-                    match timeout_at(deadline, self.read_witness(store, &mut scope, reservation))
-                        .await
-                    {
-                        Ok(result) => result,
-                        Err(_) => {
-                            let _ = scope.release();
-                            session.quarantine();
-                            return Err(on_timeout());
-                        }
-                    };
+                let result = match timeout_at(
+                    deadline,
+                    self.read_witness(&isolated, &mut scope, reservation),
+                )
+                .await
+                {
+                    Ok(result) => result,
+                    Err(_) => {
+                        let _ = scope.release();
+                        session.quarantine();
+                        return Err(on_timeout());
+                    }
+                };
                 let _ = scope.release();
                 if matches!(result, Ok(Some(Confirmed::Replayed(())))) {
                     if matches!(
@@ -166,8 +183,12 @@ impl Failure<'_> {
                 Err(SandboxStoreError::Unavailable(
                     "Agent startup failure commit remains unconfirmed".into(),
                 ))
-            })
-            .await
+            }),
+        )
+        .await;
+        drop(isolated);
+        drop(session);
+        result
     }
 }
 
@@ -187,12 +208,14 @@ impl Rollback<'_> {
         if Instant::now() >= deadline {
             return Err(unconfirmed());
         }
-        let Some((mut session, quarantine)) = open_quarantined_session(store, deadline).await?
+        let Some((mut session, isolated, quarantine)) =
+            open_quarantined_session(store, deadline).await?
         else {
             return Err(unconfirmed());
         };
-        quarantine
-            .run(async {
+        let result = crate::store::work_publication::scope_if_active(
+            &isolated,
+            quarantine.run(async {
                 session.arm();
                 let mut scope =
                     match timeout_at(deadline, TransactionScope::start(session.as_mut())).await {
@@ -208,7 +231,7 @@ impl Rollback<'_> {
                     };
                 let result = match timeout_at(
                     deadline,
-                    self.read_reservation_witness(store, &mut scope, bound_reservation),
+                    self.read_reservation_witness(&isolated, &mut scope, bound_reservation),
                 )
                 .await
                 {
@@ -249,8 +272,12 @@ impl Rollback<'_> {
                         }
                     }
                 }
-            })
-            .await
+            }),
+        )
+        .await;
+        drop(isolated);
+        drop(session);
+        result
     }
 
     async fn read_reservation_witness(
@@ -343,12 +370,14 @@ impl MongoAgentStartupCustody {
             return Ok(None);
         }
         let store = &self.store;
-        let Some((mut session, quarantine)) = open_quarantined_session(store, deadline).await?
+        let Some((mut session, isolated, quarantine)) =
+            open_quarantined_session(store, deadline).await?
         else {
             return Ok(None);
         };
-        quarantine
-            .run(async {
+        let result = crate::store::work_publication::scope_if_active(
+            &isolated,
+            quarantine.run(async {
                 session.arm();
                 let mut scope =
                     match timeout_at(deadline, TransactionScope::start(session.as_mut())).await {
@@ -365,7 +394,7 @@ impl MongoAgentStartupCustody {
                 let outcome = match timeout_at(deadline, async {
                     match scope
                         .check_lifecycle_fence(
-                            &store.agents,
+                            &isolated.agents,
                             claim.agent.id.as_str(),
                             claim.lease.op_fence,
                         )
@@ -378,7 +407,7 @@ impl MongoAgentStartupCustody {
                     if !scope_is_current() {
                         return Ok(Some(Confirmed::Superseded));
                     }
-                    let row = scope.find_one(&store.agents, expected.clone()).await?;
+                    let row = scope.find_one(&isolated.agents, expected.clone()).await?;
                     Ok::<_, ApplyError>(
                         row.filter(|row| {
                             row.get(reservation::STARTUP_HOLD)
@@ -423,7 +452,11 @@ impl MongoAgentStartupCustody {
                     }
                 }
                 outcome.map_err(ApplyError::into_store)
-            })
-            .await
+            }),
+        )
+        .await;
+        drop(isolated);
+        drop(session);
+        result
     }
 }

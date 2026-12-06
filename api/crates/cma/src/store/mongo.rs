@@ -189,7 +189,7 @@ impl MongoStores {
         policy: MongoConnectionPolicy,
     ) -> Result<Self, StoreError> {
         let options = connection_options(uri, database).await?;
-        let client = Client::with_options(options)
+        let client = Client::with_options(options.clone())
             .map_err(|error| StoreError::Unavailable(format!("connect to MongoDB: {error}")))?;
         super::isolation::replicas::verify(
             &client.database(database),
@@ -207,6 +207,7 @@ impl MongoStores {
             auth_encryption_key,
             activity_retention,
             StoreStartup {
+                isolated_client_options: Some(options),
                 checkpoint_storage: Arc::new(super::checkpoint_storage::RetiredCheckpointStorage),
                 runtime,
                 schema: super::schema::StartupObserver::new(policy.startup_schema),
@@ -240,6 +241,7 @@ impl MongoStores {
             auth_encryption_key,
             activity_retention,
             StoreStartup {
+                isolated_client_options: None,
                 checkpoint_storage,
                 runtime,
                 schema: super::schema::StartupObserver::new(Default::default()),
@@ -263,7 +265,7 @@ impl MongoStores {
     ) -> Result<Self, StoreError> {
         // Legacy Profile warm records are retained only for cleanup and already
         // claimed runtime recovery. New admissions use the regular Sandbox lifecycle.
-        let sandbox_model = MongoSandboxStore::open_existing(
+        let mut sandbox_model = MongoSandboxStore::open_existing(
             &client,
             database,
             startup.checkpoint_storage,
@@ -273,6 +275,9 @@ impl MongoStores {
         )
         .await?
         .with_managed_runtime_version(startup.runtime.0.into());
+        if let Some(options) = startup.isolated_client_options {
+            sandbox_model = sandbox_model.with_isolated_client_options(options);
+        }
         let released_runtime = startup.released.clone().unwrap_or_else(|| {
             Arc::new(layer3_adapter::PinnedReleasedRuntime::new(
                 startup.runtime.0,
@@ -433,6 +438,7 @@ impl MongoStores {
 mod options_tests;
 
 struct StoreStartup<'a> {
+    isolated_client_options: Option<mongodb::options::ClientOptions>,
     checkpoint_storage: Arc<dyn super::CheckpointBlobStore>,
     runtime: (&'a str, Option<&'a layer3_adapter::HomeVolumePolicy>),
     schema: super::schema::StartupObserver,

@@ -1,29 +1,30 @@
-//! Bounded session quarantine and lsid retirement for deadline-bounded MongoDB transactions.
-use std::collections::VecDeque;
+//! Bounded session quarantine and isolated-client epoch rotation for
+//! deadline-bounded MongoDB transactions.
 use std::future::Future;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::Duration;
 
 use mongodb::bson::{Document, Timestamp};
+use mongodb::options::ClientOptions;
 use mongodb::{Client, ClientSession};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::Instant;
 use tracing::Instrument as _;
 
 use crate::store::agent_ownership::admission::MemberPermit;
 use crate::store::member_write_diagnostics::CommandTiming;
 
+use super::isolated_pool::{IsolatedClientEpoch, IsolatedClientPool};
+use super::quarantine_metrics::{CleanupTaskGuard, QuarantineMetrics, RetainedSession};
 use super::{kill_session, track_cleanup, AdmittedTransaction, ADMITTED_SESSION, KILL_DEADLINE};
 
-/// Default upper bound on concurrently retained quarantined/retired sessions
-/// and background `killSessions` cleanup tasks per store.
+/// Default upper bound on concurrently active quarantined sessions and
+/// in-flight background `killSessions` cleanup tasks per store.
 pub(crate) const DEFAULT_QUARANTINE_CAPACITY: usize = 64;
 
-/// Matches MongoDB's default 30-minute `logicalSessionTimeoutMinutes` so an
-/// ambiguously-killed session is only dropped once `ServerSessionPool` treats
-/// it as expired and discards it instead of returning its `lsid` to the pool.
-pub(crate) const DEFAULT_RETIRE_TTL: Duration = Duration::from_secs(30 * 60);
+/// Returned immediately when all active transaction cleanup slots are genuinely busy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct QuarantineCapacityExhausted;
 
 tokio::task_local! {
     static QUARANTINED_SESSION: Document;
@@ -42,59 +43,48 @@ pub(crate) type KillHook = Arc<
         + Sync,
 >;
 
-#[derive(Default)]
-struct QuarantineMetrics {
-    active_retained_sessions: AtomicUsize,
-    active_cleanup_tasks: AtomicUsize,
-    #[cfg(test)]
-    peak_retained_sessions: AtomicUsize,
-    #[cfg(test)]
-    peak_cleanup_tasks: AtomicUsize,
-}
-
-impl QuarantineMetrics {
-    fn record_add(active: &AtomicUsize, #[cfg(test)] peak: &AtomicUsize) {
-        let current = active.fetch_add(1, Ordering::SeqCst) + 1;
-        #[cfg(test)]
-        peak.fetch_max(current, Ordering::SeqCst);
-        #[cfg(not(test))]
-        let _ = current;
-    }
-}
-
-/// Bounded cleanup-capacity authority shared across a store's deadline-bounded
-/// transactions. Reserves one [`CleanupSlot`] before starting each transaction
-/// and holds it through safe release or retired-session expiry.
+/// Bounded cleanup-capacity and isolated-client authority shared across a
+/// store's deadline-bounded transactions.
+///
+/// Reserves one [`CleanupSlot`] immediately before starting each transaction
+/// (failing immediately with [`QuarantineCapacityExhausted`] when all slots
+/// are genuinely busy) and runs transactions on an isolated `mongodb::Client`
+/// epoch rotated on any ambiguous `killSessions` outcome, reclaiming capacity
+/// immediately once the affected `lsid` is isolated behind the retired client.
 pub(crate) struct QuarantineCapacity {
     capacity: usize,
     kill_deadline: Duration,
-    retire_ttl: Duration,
     slots: Arc<Semaphore>,
-    retired: Mutex<VecDeque<RetiredSession>>,
+    pool: IsolatedClientPool,
     metrics: Arc<QuarantineMetrics>,
     #[cfg(test)]
     kill_hook: Option<KillHook>,
 }
 
-impl Default for QuarantineCapacity {
-    fn default() -> Self {
-        Self::new(
+impl QuarantineCapacity {
+    pub(crate) fn with_options(options: ClientOptions) -> Self {
+        Self::new_with_pool(
             DEFAULT_QUARANTINE_CAPACITY,
             KILL_DEADLINE,
-            DEFAULT_RETIRE_TTL,
+            IsolatedClientPool::from_options(options),
         )
     }
-}
 
-impl QuarantineCapacity {
-    pub(crate) fn new(capacity: usize, kill_deadline: Duration, retire_ttl: Duration) -> Self {
+    pub(crate) fn with_fallback_client(client: Client) -> Self {
+        Self::new_with_pool(
+            DEFAULT_QUARANTINE_CAPACITY,
+            KILL_DEADLINE,
+            IsolatedClientPool::fallback(client),
+        )
+    }
+
+    fn new_with_pool(capacity: usize, kill_deadline: Duration, pool: IsolatedClientPool) -> Self {
         assert!(capacity > 0, "quarantine capacity must be non-zero");
         Self {
             capacity,
             kill_deadline,
-            retire_ttl,
             slots: Arc::new(Semaphore::new(capacity)),
-            retired: Mutex::new(VecDeque::new()),
+            pool,
             metrics: Arc::new(QuarantineMetrics::default()),
             #[cfg(test)]
             kill_hook: None,
@@ -102,14 +92,16 @@ impl QuarantineCapacity {
     }
 
     #[cfg(test)]
-    pub(crate) fn for_test(capacity: usize, kill_deadline: Duration) -> Self {
-        Self::new(capacity, kill_deadline, DEFAULT_RETIRE_TTL)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_retire_ttl_for_test(mut self, retire_ttl: Duration) -> Self {
-        self.retire_ttl = retire_ttl;
-        self
+    pub(crate) fn for_test_with_options(
+        capacity: usize,
+        kill_deadline: Duration,
+        options: ClientOptions,
+    ) -> Self {
+        Self::new_with_pool(
+            capacity,
+            kill_deadline,
+            IsolatedClientPool::from_options(options),
+        )
     }
 
     #[cfg(test)]
@@ -118,68 +110,27 @@ impl QuarantineCapacity {
         self
     }
 
-    /// Reserve a bounded cleanup slot before starting a transaction, strictly
-    /// within the caller's original deadline.
-    pub(crate) async fn reserve(self: &Arc<Self>, deadline: Instant) -> Option<CleanupSlot> {
-        if Instant::now() >= deadline {
-            return None;
-        }
-        loop {
-            self.reap_expired();
-            let wait_until = match self.next_retire_expiry() {
-                Some(expiry) if expiry < deadline => expiry,
-                _ => deadline,
-            };
-            match tokio::time::timeout_at(wait_until, Arc::clone(&self.slots).acquire_owned()).await
-            {
-                Ok(Ok(permit)) => {
-                    return Some(CleanupSlot {
-                        permit,
-                        capacity: Arc::clone(self),
-                    });
-                }
-                Ok(Err(_)) => return None,
-                Err(_) if Instant::now() >= deadline => return None,
-                Err(_) => {}
-            }
-        }
+    /// Immediately reserve an active cleanup slot without waiting. Fails with
+    /// [`QuarantineCapacityExhausted`] when all slots are genuinely busy.
+    pub(crate) fn try_reserve(
+        self: &Arc<Self>,
+    ) -> Result<CleanupSlot, QuarantineCapacityExhausted> {
+        let permit = Arc::clone(&self.slots)
+            .try_acquire_owned()
+            .map_err(|_| QuarantineCapacityExhausted)?;
+        Ok(CleanupSlot {
+            permit,
+            capacity: Arc::clone(self),
+        })
     }
 
-    pub(crate) fn reap_expired(&self) {
-        let now = Instant::now();
-        let mut expired = Vec::new();
-        {
-            let mut retired = self.retired.lock().expect("quarantine retired lock");
-            while retired
-                .front()
-                .is_some_and(|entry| entry.retire_until <= now)
-            {
-                expired.push(retired.pop_front().expect("checked front"));
-            }
-        }
-        // Drop expired sessions and release their permits outside the mutex.
-        drop(expired);
+    /// Check out the current active isolated driver client epoch.
+    pub(crate) fn checkout_client(&self) -> mongodb::error::Result<Arc<IsolatedClientEpoch>> {
+        self.pool.checkout()
     }
 
-    fn next_retire_expiry(&self) -> Option<Instant> {
-        self.retired
-            .lock()
-            .expect("quarantine retired lock")
-            .front()
-            .map(|entry| entry.retire_until)
-    }
-
-    fn retire(&self, session: RetainedSession, permit: OwnedSemaphorePermit) {
-        self.reap_expired();
-        let retire_until = Instant::now() + self.retire_ttl;
-        self.retired
-            .lock()
-            .expect("quarantine retired lock")
-            .push_back(RetiredSession {
-                _session: session,
-                _permit: permit,
-                retire_until,
-            });
+    pub(crate) fn is_saturated(&self) -> bool {
+        self.slots.available_permits() == 0
     }
 
     pub(crate) fn retained_sessions(&self) -> usize {
@@ -201,13 +152,28 @@ impl QuarantineCapacity {
     }
 
     #[cfg(test)]
-    pub(crate) fn retired_sessions(&self) -> usize {
-        self.retired.lock().expect("quarantine retired lock").len()
+    pub(crate) fn available_slots(&self) -> usize {
+        self.slots.available_permits()
     }
 
     #[cfg(test)]
-    pub(crate) fn available_slots(&self) -> usize {
-        self.slots.available_permits()
+    pub(crate) fn current_epoch(&self) -> Option<u64> {
+        self.pool.current_epoch()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn epoch_rotations(&self) -> usize {
+        self.pool.rotations()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retired_clients(&self) -> usize {
+        self.pool.retired_clients()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn uses_isolated_clients(&self) -> bool {
+        self.pool.uses_isolated_clients()
     }
 
     async fn run_kill(&self, client: &Client, lsid: &Document) -> mongodb::error::Result<()> {
@@ -219,67 +185,12 @@ impl QuarantineCapacity {
     }
 }
 
-/// Pre-reserved cleanup capacity slot held through transaction completion,
-/// definitive `killSessions` release, or retired-session expiry.
+/// Pre-reserved active cleanup slot held through transaction completion or
+/// until a single `killSessions` attempt settles (and isolates any ambiguous
+/// `lsid` behind a retired client epoch).
 pub(crate) struct CleanupSlot {
     permit: OwnedSemaphorePermit,
     capacity: Arc<QuarantineCapacity>,
-}
-
-struct RetainedSession {
-    session: Option<ClientSession>,
-    metrics: Arc<QuarantineMetrics>,
-}
-
-impl RetainedSession {
-    fn new(session: ClientSession, metrics: Arc<QuarantineMetrics>) -> Self {
-        QuarantineMetrics::record_add(
-            &metrics.active_retained_sessions,
-            #[cfg(test)]
-            &metrics.peak_retained_sessions,
-        );
-        Self {
-            session: Some(session),
-            metrics,
-        }
-    }
-}
-
-impl Drop for RetainedSession {
-    fn drop(&mut self) {
-        drop(self.session.take());
-        self.metrics
-            .active_retained_sessions
-            .fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-struct CleanupTaskGuard(Arc<QuarantineMetrics>);
-
-impl CleanupTaskGuard {
-    fn new(metrics: Arc<QuarantineMetrics>) -> Self {
-        QuarantineMetrics::record_add(
-            &metrics.active_cleanup_tasks,
-            #[cfg(test)]
-            &metrics.peak_cleanup_tasks,
-        );
-        Self(metrics)
-    }
-}
-
-impl Drop for CleanupTaskGuard {
-    fn drop(&mut self) {
-        self.0.active_cleanup_tasks.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-struct RetiredSession {
-    // Field order is load-bearing: drop the ClientSession and decrement the
-    // retained counter before releasing the semaphore permit. Holds no strong
-    // reference back to QuarantineCapacity so store drop frees retired entries.
-    _session: RetainedSession,
-    _permit: OwnedSemaphorePermit,
-    retire_until: Instant,
 }
 
 /// Task-local scope marking a session's cleanup as owned by its paired
@@ -316,25 +227,35 @@ async fn run_quarantined_boxed<T>(
 
 /// Single cleanup owner for a deadline-bounded MongoDB transaction session.
 ///
-/// Owns the `ClientSession`, its pre-reserved [`CleanupSlot`], and any
-/// admitted `MemberPermit`s so at most one `killSessions` command is ever
-/// scheduled. Returns the session to the pool only on definitive safe
-/// acknowledgment; retires its `lsid` while keeping the slot on ambiguous
-/// or timed-out cleanup.
+/// Owns the `ClientSession`, its [`IsolatedClientEpoch`], its pre-reserved
+/// [`CleanupSlot`], and any admitted `MemberPermit`s so at most one
+/// `killSessions` command is ever scheduled. On definitive safe acknowledgment
+/// the session returns to its isolated client's pool; on ambiguous or timed-out
+/// cleanup the entire isolated client epoch is retired and replaced before
+/// reclaiming the admission slot immediately.
 pub(crate) struct QuarantinedSession {
+    // Field drop order is load-bearing: drop ClientSession before dropping the
+    // epoch handle so a retired epoch only initiates shutdown once its active
+    // sessions have exited.
     session: Option<ClientSession>,
+    epoch: Option<Arc<IsolatedClientEpoch>>,
     slot: Option<CleanupSlot>,
     permits: Vec<MemberPermit>,
     armed: bool,
 }
 
 impl QuarantinedSession {
-    pub(crate) fn new(session: ClientSession, slot: CleanupSlot) -> (Self, QuarantineScope) {
-        Self::with_admission(session, slot, None)
+    pub(crate) fn new(
+        session: ClientSession,
+        epoch: Arc<IsolatedClientEpoch>,
+        slot: CleanupSlot,
+    ) -> (Self, QuarantineScope) {
+        Self::with_admission(session, epoch, slot, None)
     }
 
     pub(crate) fn with_admission(
         session: ClientSession,
+        epoch: Arc<IsolatedClientEpoch>,
         slot: CleanupSlot,
         admission: Option<AdmittedTransaction>,
     ) -> (Self, QuarantineScope) {
@@ -349,6 +270,7 @@ impl QuarantinedSession {
         (
             Self {
                 session: Some(session),
+                epoch: Some(epoch),
                 slot: Some(slot),
                 permits,
                 armed: false,
@@ -394,22 +316,21 @@ impl QuarantinedSession {
     }
 
     fn spawn_kill(&mut self, permits: Vec<MemberPermit>, permit_id: Option<u64>) {
-        let (Some(session), Some(CleanupSlot { permit, capacity })) =
-            (self.session.take(), self.slot.take())
+        let (Some(session), Some(epoch), Some(CleanupSlot { permit, capacity })) =
+            (self.session.take(), self.epoch.take(), self.slot.take())
         else {
             return;
         };
-        let client = session.client();
         let lsid = session.id().clone();
         let retained = RetainedSession::new(session, Arc::clone(&capacity.metrics));
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             tracing::warn!(
                 capacity = capacity.capacity,
+                epoch = epoch.epoch(),
                 retained = capacity.retained_sessions(),
-                "quarantined transaction has no runtime to end its session; retiring lsid"
+                "quarantined transaction has no runtime to end its session; retiring isolated client"
             );
-            capacity.retire(retained, permit);
-            drop(permits);
+            finish_ambiguous_kill(&capacity, epoch, retained, permit, permits, None, None);
             return;
         };
         let task_guard = CleanupTaskGuard::new(Arc::clone(&capacity.metrics));
@@ -419,9 +340,11 @@ impl QuarantinedSession {
                 if let Some(timing) = &mut timing {
                     timing.set_permit(permit_id);
                 }
-                let result =
-                    tokio::time::timeout(capacity.kill_deadline, capacity.run_kill(&client, &lsid))
-                        .await;
+                let result = tokio::time::timeout(
+                    capacity.kill_deadline,
+                    capacity.run_kill(epoch.client(), &lsid),
+                )
+                .await;
                 if let Some(timing) = &mut timing {
                     match &result {
                         Ok(result) => timing.finish(result, None),
@@ -430,8 +353,12 @@ impl QuarantinedSession {
                 }
                 match result {
                     Ok(Ok(())) => {
-                        tracing::debug!("ended the session of a quarantined transaction");
+                        tracing::debug!(
+                            epoch = epoch.epoch(),
+                            "ended the session of a quarantined transaction"
+                        );
                         drop(retained);
+                        drop(epoch);
                         drop(permits);
                         drop(task_guard);
                         drop(permit);
@@ -439,16 +366,23 @@ impl QuarantinedSession {
                     Ok(Err(error)) => {
                         finish_ambiguous_kill(
                             &capacity,
+                            epoch,
                             retained,
                             permit,
                             permits,
-                            task_guard,
+                            Some(task_guard),
                             Some(&error),
                         );
                     }
                     Err(_) => {
                         finish_ambiguous_kill(
-                            &capacity, retained, permit, permits, task_guard, None,
+                            &capacity,
+                            epoch,
+                            retained,
+                            permit,
+                            permits,
+                            Some(task_guard),
+                            None,
                         );
                     }
                 }
@@ -461,23 +395,37 @@ impl QuarantinedSession {
 
 fn finish_ambiguous_kill(
     capacity: &QuarantineCapacity,
-    retained: RetainedSession,
+    epoch: Arc<IsolatedClientEpoch>,
+    mut retained: RetainedSession,
     permit: OwnedSemaphorePermit,
     permits: Vec<MemberPermit>,
-    task_guard: CleanupTaskGuard,
+    task_guard: Option<CleanupTaskGuard>,
     error: Option<&mongodb::error::Error>,
 ) {
+    let retired_epoch = epoch.epoch();
+    // Stash the ClientSession on the retiring epoch BEFORE detaching it so its
+    // lsid can neither re-enter an active pool nor trigger drop-time aborts
+    // prior to the retired client's immediate shutdown.
+    if let Some(session) = retained.take_session() {
+        epoch.stash_retired_session(session);
+    }
+    let rotated = capacity.pool.retire_epoch(&epoch);
+    drop(retained);
+    drop(epoch);
+    drop(permits);
+    drop(task_guard);
+    drop(permit);
     tracing::warn!(
         error = error.map(tracing::field::display),
         timed_out = error.is_none(),
+        retired_epoch,
+        rotated,
+        epoch_rotations = capacity.pool.rotations(),
         capacity = capacity.capacity,
         retained = capacity.retained_sessions(),
         cleanup_tasks = capacity.active_cleanup_tasks(),
-        "quarantined transaction killSessions ambiguous; retiring lsid from reuse"
+        "quarantined transaction killSessions ambiguous; retired isolated client and reclaimed capacity"
     );
-    capacity.retire(retained, permit);
-    drop(permits);
-    drop(task_guard);
 }
 
 impl Drop for QuarantinedSession {

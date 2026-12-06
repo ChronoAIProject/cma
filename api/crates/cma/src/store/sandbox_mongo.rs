@@ -11,6 +11,7 @@ use tokio::sync::Semaphore;
 use crate::agent_manager::shard_router::DispatchRouting;
 
 mod handles;
+mod isolated;
 mod open_reply_loss;
 mod records;
 pub(super) use records::{

@@ -25,13 +25,14 @@ struct AfterAbort {
 
 pub(super) struct Fixture {
     pub admin: mongodb::Client,
+    pub client_options: ClientOptions,
     pub independent: MongoSandboxStore,
     pub store: Arc<MongoSandboxStore>,
     pub source: Arc<MongoAgentAccessToolSource>,
     pub state: layer2_core::sandbox::store::AgentProvenanceSnapshot,
     pub open: AgentOpenRequest,
     pub runtime: RuntimeHandle,
-    database: String,
+    pub database: String,
     app: String,
     fault: Arc<Mutex<Option<Fault>>>,
     fired: Arc<AtomicBool>,
@@ -175,11 +176,13 @@ impl Fixture {
             }).join().unwrap();
             injected.store(true, Ordering::SeqCst);
         }));
+        let client_options = options.clone();
         let client = mongodb::Client::with_options(options).unwrap();
         let store = Arc::new(
             MongoSandboxStore::open(&client, &database)
                 .await
                 .unwrap()
+                .with_isolated_client_options(client_options.clone())
                 .with_renewable_work(true),
         );
         let source = MongoAgentAccessToolSource::new(
@@ -190,6 +193,7 @@ impl Fixture {
         .unwrap();
         Self {
             admin,
+            client_options,
             independent,
             store,
             source,

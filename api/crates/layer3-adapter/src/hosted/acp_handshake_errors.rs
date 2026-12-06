@@ -28,6 +28,9 @@ pub(super) fn protected_setup_failure(error: AdapterError, phase: &'static str) 
         AdapterError::OperationIdentityConflict(_) => AdapterError::OperationIdentityConflict,
         AdapterError::RuntimeLedgerHold(_) => AdapterError::RuntimeLedgerHold,
         capacity @ AdapterError::RuntimeCapacity(_) => return capacity,
+        AdapterError::TransactionCleanupCapacityExhausted => {
+            return AdapterError::TransactionCleanupCapacityExhausted;
+        }
         AdapterError::AtCapacity(_) => AdapterError::AtCapacity,
         AdapterError::Unsupported(_) => AdapterError::Unsupported,
         AdapterError::RuntimeContractMismatch(_) => AdapterError::Rejected,

@@ -256,15 +256,16 @@ impl MongoAgentStartupCustody {
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            let (mut session, quarantine) = reconcile::open_quarantined_admitted_session(
+            let (mut session, isolated, quarantine) = reconcile::open_quarantined_admitted_session(
                 store,
                 &claim.lease.owner_member,
                 deadline,
                 "startup_hold",
             )
             .await?;
-            let outcome = quarantine
-                .run(async {
+            let outcome = crate::store::work_publication::scope_if_active(
+                &isolated,
+                quarantine.run(async {
                     if Instant::now() >= deadline {
                         return Err(SandboxStoreError::Conflict);
                     }
@@ -284,7 +285,7 @@ impl MongoAgentStartupCustody {
                         };
                     let result = timeout_at(
                         deadline,
-                        custody.write_hold(store, &mut scope, retry_not_before_ms),
+                        custody.write_hold(&isolated, &mut scope, retry_not_before_ms),
                     )
                     .await;
                     let _ = scope.release();
@@ -326,8 +327,10 @@ impl MongoAgentStartupCustody {
                         )))),
                         Some(CommitOutcome::Failed(error)) => Err(unavailable(error)),
                     }
-                })
-                .await?;
+                }),
+            )
+            .await?;
+            drop(isolated);
             drop(session);
             match outcome {
                 None => continue,

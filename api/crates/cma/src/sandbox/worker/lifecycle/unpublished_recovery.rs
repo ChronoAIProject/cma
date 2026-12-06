@@ -195,6 +195,7 @@ fn recovery_failure(error: AdapterError) -> SandboxStoreError {
         | AdapterError::RuntimeStartupHold(_)
         | AdapterError::Unavailable(_)
         | AdapterError::RuntimeCapacity(_)
+        | AdapterError::TransactionCleanupCapacityExhausted
         | AdapterError::AtCapacity(_)
         | AdapterError::InputAuthorityUnavailable(_)
         | AdapterError::PromptNotWritten(_)
