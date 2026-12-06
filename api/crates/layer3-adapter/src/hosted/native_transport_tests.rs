@@ -58,6 +58,7 @@ struct State {
     pod_reply_release: tokio::sync::Notify,
     hold_ownership_response: AtomicBool,
     ownership_confirmations: AtomicUsize,
+    slot_admission_wire: std::sync::OnceLock<slot_admission::Wire>,
     hold_next_upgrade: AtomicBool,
     preparation_entered: tokio::sync::Notify,
     preparation_release: tokio::sync::Notify,
@@ -477,22 +478,19 @@ async fn serve_forwarder(
 
 #[path = "native_transport_server_fixture.rs"]
 mod runtime_fixture;
+#[path = "native_slot_admission_tests.rs"]
+mod slot_admission;
 use runtime_fixture::serve_runtime;
-
-#[path = "native_open_overlap_tests.rs"]
-mod open_overlap_tests;
-#[path = "native_http_reuse_tests.rs"]
-mod reuse_tests;
-
-#[path = "native_ownership_contention_tests.rs"]
-mod ownership_contention_tests;
-
-#[path = "native_desktop_tests.rs"]
-mod desktop_tests;
-
 #[path = "native_transport_cases.rs"]
 mod cases;
-
+#[path = "native_desktop_tests.rs"]
+mod desktop_tests;
+#[path = "native_open_overlap_tests.rs"]
+mod open_overlap_tests;
+#[path = "native_ownership_contention_tests.rs"]
+mod ownership_contention_tests;
+#[path = "native_http_reuse_tests.rs"]
+mod reuse_tests;
 #[path = "native_startup_policy_tests.rs"]
 mod startup_policy;
 

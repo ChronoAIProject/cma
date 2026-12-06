@@ -7,6 +7,7 @@ use std::sync::{
 pub(crate) struct TestAuthority {
     pub owner: TransportOwner,
     pub renewals: AtomicUsize,
+    pub first_renewal: std::sync::OnceLock<tokio::time::Instant>,
     pub fail_renewal: AtomicBool,
     pub events: Arc<Mutex<Vec<&'static str>>>,
     pub confirmed_bindings: Mutex<Vec<String>>,
@@ -15,6 +16,7 @@ pub(crate) struct TestAuthority {
     pub diagnostic_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     pub diagnostic_entered: tokio::sync::Notify,
     pub failure_before_revocation: AtomicBool,
+    pub before_confirmation: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub receivers: Mutex<Vec<Arc<dyn ReceiverRevocation>>>,
     revoked: tokio::sync::watch::Sender<bool>,
 }
@@ -29,6 +31,7 @@ impl TestAuthority {
                 epoch,
             },
             renewals: AtomicUsize::new(0),
+            first_renewal: std::sync::OnceLock::new(),
             fail_renewal: AtomicBool::new(false),
             events: Arc::default(),
             confirmed_bindings: Mutex::default(),
@@ -37,6 +40,7 @@ impl TestAuthority {
             diagnostic_gate: Mutex::new(None),
             diagnostic_entered: tokio::sync::Notify::new(),
             failure_before_revocation: AtomicBool::new(false),
+            before_confirmation: Mutex::default(),
             receivers: Mutex::default(),
             revoked: tokio::sync::watch::channel(false).0,
         })
@@ -64,6 +68,10 @@ impl TransportAuthority for TestAuthority {
                 .iter()
                 .any(|receiver| receiver.identity() == identity)
         {
+            let hook = self.before_confirmation.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook();
+            }
             Ok(())
         } else {
             Err(crate::AdapterError::Rejected(
@@ -90,6 +98,7 @@ impl TransportAuthority for TestAuthority {
             return Err(crate::AdapterError::Unavailable("partition".into()));
         }
         self.events.lock().unwrap().push("renew");
+        self.first_renewal.get_or_init(tokio::time::Instant::now);
         self.renewals.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }

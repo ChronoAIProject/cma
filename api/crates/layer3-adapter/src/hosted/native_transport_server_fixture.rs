@@ -311,32 +311,15 @@ pub(super) async fn serve_runtime(
                 )
                 .unwrap()
             } else if ownership_request {
-                use crate::owner_protocol::*;
-                let body = request.split_once("\r\n\r\n").unwrap().1;
-                if request.lines().next().unwrap().contains("/challenge ") {
-                    let _: TransportOwner = serde_json::from_str(body).unwrap();
-                    serde_json::to_string(&OwnerChallenge {
-                        protocol: OWNER_PROTOCOL_VERSION,
-                        nonce: uuid::Uuid::new_v4().to_string(),
-                        valid_for_ms: RECEIVER_LEASE_MS,
-                    })
-                    .unwrap()
-                } else {
-                    let owner = if request.lines().next().unwrap().contains("/confirm ") {
-                        state.ownership_confirmations.fetch_add(1, Ordering::SeqCst);
-                        serde_json::from_str::<OwnerConfirmation>(body)
-                            .unwrap()
-                            .owner
-                    } else {
-                        assert!(request.lines().next().unwrap().contains("/revoke "));
-                        serde_json::from_str(body).unwrap()
-                    };
-                    serde_json::to_string(&OwnerAcknowledgement {
-                        protocol: OWNER_PROTOCOL_VERSION,
-                        owner,
-                    })
-                    .unwrap()
+                let reply = ownership_reply(&state, &request);
+                if state
+                    .slot_admission_wire
+                    .get()
+                    .is_some_and(|wire| wire.observe(&request, &reply))
+                {
+                    return;
                 }
+                reply
             } else if request.starts_with("POST /runtime/desktop/ownership/") {
                 use crate::desktop_ownership::wire::*;
                 let body = request.split_once("\r\n\r\n").unwrap().1;
@@ -374,6 +357,35 @@ pub(super) async fn serve_runtime(
             }
         }
         return;
+    }
+}
+
+fn ownership_reply(state: &State, request: &str) -> String {
+    use crate::owner_protocol::*;
+    let body = request.split_once("\r\n\r\n").unwrap().1;
+    if request.lines().next().unwrap().contains("/challenge ") {
+        let _: TransportOwner = serde_json::from_str(body).unwrap();
+        serde_json::to_string(&OwnerChallenge {
+            protocol: OWNER_PROTOCOL_VERSION,
+            nonce: uuid::Uuid::new_v4().to_string(),
+            valid_for_ms: RECEIVER_LEASE_MS,
+        })
+        .unwrap()
+    } else {
+        let owner = if request.lines().next().unwrap().contains("/confirm ") {
+            state.ownership_confirmations.fetch_add(1, Ordering::SeqCst);
+            serde_json::from_str::<OwnerConfirmation>(body)
+                .unwrap()
+                .owner
+        } else {
+            assert!(request.lines().next().unwrap().contains("/revoke "));
+            serde_json::from_str(body).unwrap()
+        };
+        serde_json::to_string(&OwnerAcknowledgement {
+            protocol: OWNER_PROTOCOL_VERSION,
+            owner,
+        })
+        .unwrap()
     }
 }
 
