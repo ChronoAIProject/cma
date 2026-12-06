@@ -213,9 +213,16 @@ async fn apply_reservation(
 
     // Real writes serialize resource retirement and policy changes against the observation. These
     // additive top-level fences do not change the old aggregate wire records.
-    super::super::agent_log_segments::ordinary::source(store, &agent, &agent_row, session)
-        .await
-        .map_err(map_integrity_error)?;
+    let prefetched_log = prefetched.as_mut().and_then(|snap| snap.log_source.take());
+    super::super::agent_log_segments::ordinary::source_with_prefetched(
+        store,
+        &agent,
+        &agent_row,
+        prefetched_log,
+        session,
+    )
+    .await
+    .map_err(map_integrity_error)?;
     let parent_revision =
         signed(parent.revision, "Sandbox revision").map_err(|_| CommandLedgerError::Corrupt)?;
     let agent_fence =

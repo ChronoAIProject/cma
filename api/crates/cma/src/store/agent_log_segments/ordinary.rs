@@ -3,7 +3,9 @@
 use super::{
     corrupt,
     projection::{self, EvidenceRecord},
-    read_format, read_head, visit_range, Head, LogRange,
+    read_format,
+    reads::{read_head_with_prefetched, visit_range_with_agent, PrefetchedHead},
+    visit_range, Head, LogRange,
 };
 use crate::store::{
     agent_log_integrity::TransactionLogError, agents::read_agent, sandbox_mongo::MongoSandboxStore,
@@ -18,10 +20,27 @@ use mongodb::{
 
 type Result<T> = std::result::Result<T, TransactionLogError>;
 
+pub(in crate::store) struct PrefetchedSource {
+    pub head: Option<Document>,
+    pub projection: Option<Document>,
+    pub corrupt_audit: Option<Document>,
+    pub active_proof: Option<Option<Document>>,
+}
+
 pub(in crate::store) async fn source(
     store: &MongoSandboxStore,
     agent: &Agent,
     row: &Document,
+    session: &mut ClientSession,
+) -> Result<Option<(Head, AgentLogProjectionState)>> {
+    source_with_prefetched(store, agent, row, None, session).await
+}
+
+pub(in crate::store) async fn source_with_prefetched(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &Document,
+    prefetched: Option<PrefetchedSource>,
     session: &mut ClientSession,
 ) -> Result<Option<(Head, AgentLogProjectionState)>> {
     if read_agent(row)? != *agent {
@@ -30,13 +49,29 @@ pub(in crate::store) async fn source(
     if read_format(row)?.is_none() {
         return Ok(None);
     }
-    let head = read_head(store, row, session, false).await?;
-    let state = projection::read(store, agent, &head, session).await?;
+    let (prefetched_head, prefetched_projection, prefetched_active_proof) = match prefetched {
+        Some(prefetched) => (
+            Some(PrefetchedHead {
+                head: prefetched.head,
+                corrupt_audit: prefetched.corrupt_audit,
+            }),
+            Some(prefetched.projection),
+            prefetched.active_proof,
+        ),
+        None => (None, None, None),
+    };
+    let head = read_head_with_prefetched(store, row, session, false, prefetched_head).await?;
+    let state = match prefetched_projection {
+        Some(doc) => projection::validate_projection(doc.ok_or_else(corrupt)?, agent, &head)?,
+        None => projection::read(store, agent, &head, session).await?,
+    };
     // An empty requested interval still certifies the bounded active tail and
     // its predecessor seal, and rejects unpublished rows beyond the head.
-    visit_range(
+    visit_range_with_agent(
         store,
         &head,
+        row,
+        prefetched_active_proof,
         LogRange {
             after: head.last_seq as u64,
             through: head.last_seq as u64,

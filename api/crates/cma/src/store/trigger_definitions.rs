@@ -391,9 +391,10 @@ pub(in crate::store) async fn disable_owned_triggers(
     tx: &mut ClientSession,
     sandbox_id: &SandboxId,
     owner: &SubjectId,
+    prefetched_bindings: Option<Vec<Document>>,
 ) -> Result<Vec<UnbindTarget>, mongodb::error::Error> {
     let bindings = store
-        .retire_sandbox_route_bindings(tx, sandbox_id, owner)
+        .retire_sandbox_route_bindings(tx, sandbox_id, owner, prefetched_bindings)
         .await?;
     if bindings.is_empty() {
         return Ok(Vec::new());

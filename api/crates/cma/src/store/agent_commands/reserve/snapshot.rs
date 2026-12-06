@@ -5,10 +5,13 @@ use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservation};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
+use super::super::super::agent_log_segments::{
+    self, ordinary::PrefetchedSource as PrefetchedLogSource,
+};
 use super::super::super::sandbox_mongo::MongoSandboxStore;
 use super::super::{records, ApplyError};
 
-const FIELDS: [&str; 7] = [
+const FIELDS: [&str; 11] = [
     "existing",
     "command_id_exists",
     "agent",
@@ -16,6 +19,10 @@ const FIELDS: [&str; 7] = [
     "policy",
     "waiting",
     "order",
+    "log_head",
+    "log_projection",
+    "log_corrupt_audit",
+    "log_active_proof",
 ];
 
 pub(super) enum InitialRead {
@@ -32,6 +39,7 @@ pub(super) struct Prefetched {
     pub(super) parent_row: Option<Document>,
     pub(super) policy_row: Option<Document>,
     pub(super) order_row: Option<Document>,
+    pub(super) log_source: Option<PrefetchedLogSource>,
     pub(super) command_id_exists: bool,
     pub(super) waiting: u64,
 }
@@ -121,8 +129,8 @@ async fn read_batched(
     if documents.is_empty() {
         return Ok(None);
     }
-    let [existing, cmd_exists, agent_row, parent_row, policy_row, waiting_doc, order_row]: [Document;
-        7] = documents
+    let [existing, cmd_exists, agent_row, parent_row, policy_row, waiting_doc, order_row, log_head, log_projection, log_corrupt_audit, log_active_proof]: [Document;
+        11] = documents
         .try_into()
         .map_err(|_| CommandLedgerError::Corrupt)?;
     if !existing.is_empty() {
@@ -140,12 +148,21 @@ async fn read_batched(
             .and_then(|count| u64::try_from(count).ok())
             .ok_or(CommandLedgerError::Corrupt)?
     };
+    let active_proof = store
+        .active_log_proofs
+        .then(|| (!log_active_proof.is_empty()).then_some(log_active_proof));
     Ok(Some(InitialRead::Loaded {
         agent_row,
         prefetched: Some(Box::new(Prefetched {
             parent_row: (!parent_row.is_empty()).then_some(parent_row),
             policy_row: (!policy_row.is_empty()).then_some(policy_row),
             order_row: (!order_row.is_empty()).then_some(order_row),
+            log_source: Some(PrefetchedLogSource {
+                head: (!log_head.is_empty()).then_some(log_head),
+                projection: (!log_projection.is_empty()).then_some(log_projection),
+                corrupt_audit: (!log_corrupt_audit.is_empty()).then_some(log_corrupt_audit),
+                active_proof,
+            }),
             command_id_exists: !cmd_exists.is_empty(),
             waiting,
         })),
@@ -213,6 +230,45 @@ fn build_pipeline(store: &MongoSandboxStore, request: &CommandReservation) -> Ve
         ],
         "order",
     );
+    lookup_first(
+        &mut pipeline,
+        agent_log_segments::HEADS,
+        vec![
+            doc! { "$match": { "_id": agent_id } },
+            doc! { "$limit": 1_i64 },
+        ],
+        "log_head",
+    );
+    lookup_first(
+        &mut pipeline,
+        agent_log_segments::PROJECTIONS,
+        vec![
+            doc! { "$match": { "_id": agent_id } },
+            doc! { "$limit": 1_i64 },
+        ],
+        "log_projection",
+    );
+    lookup_first(
+        &mut pipeline,
+        agent_log_segments::AUDITS,
+        vec![
+            doc! { "$match": { "agent_id": agent_id, "status": "corrupt" } },
+            doc! { "$project": { "_id": 1, "incarnation": 1 } },
+            doc! { "$limit": 1_i64 },
+        ],
+        "log_corrupt_audit",
+    );
+    if store.active_log_proofs {
+        lookup_first(
+            &mut pipeline,
+            agent_log_segments::active_proof::COLLECTION,
+            vec![
+                doc! { "$match": { "_id": agent_id } },
+                doc! { "$limit": 1_i64 },
+            ],
+            "log_active_proof",
+        );
+    }
     let records: Vec<Document> = FIELDS
         .iter()
         .map(|field| doc! { "$ifNull": [format!("${field}"), {}] })
