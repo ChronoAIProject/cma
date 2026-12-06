@@ -4,8 +4,13 @@ use super::support::WorkerFailure;
 use super::*;
 use crate::store::agent_failure_pacing::ConnectionRetryObservation;
 use layer2_core::agent_ownership::OwnershipToken;
-use layer2_core::sandbox::{lifecycle::ActiveOpLease, RuntimeBinding, Sandbox};
-use layer3_adapter::owner_protocol::{InspectionRefusal, StagingInspectionRefusal};
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    RuntimeBinding, Sandbox,
+};
+use layer3_adapter::owner_protocol::{
+    InspectionRefusal, OwnershipFailureReason, StagingInspectionRefusal,
+};
 
 pub(super) struct Inspection {
     claimed: Agent,
@@ -89,6 +94,16 @@ impl AgentWorker {
         let refusal = &inspection.refusal;
         if !refused(refusal, token)
             || refusal.receiver.runtime_id() != inspection.binding.runtime_id
+        {
+            return Ok(false);
+        }
+        // StartAgent already has a bounded operation deadline; do not park it on
+        // transient receiver deadline/transport blips during takeover or startup.
+        if inspection.lease.op_kind == MajorOpKind::StartAgent
+            && matches!(
+                refusal.failure.reason,
+                OwnershipFailureReason::Deadline | OwnershipFailureReason::TransportUnavailable
+            )
         {
             return Ok(false);
         }

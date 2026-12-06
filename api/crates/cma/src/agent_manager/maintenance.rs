@@ -92,6 +92,8 @@ impl AgentManager {
             if !self.cooperative_retirement_eligible(&authority, agent.as_ref()) {
                 continue;
             }
+            self.release_displaced_lease(&authority, agent.as_ref())
+                .await;
             self.registry.detach_owner(&authority.token);
             match self.handoff_receiver(&authority).await {
                 Ok(true) => {}

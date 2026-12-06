@@ -376,6 +376,15 @@ pub trait AgentWorkerStore: Send + Sync {
         Ok(())
     }
 
+    /// Expire the local member's still-live operation lease after placement loss.
+    async fn release_displaced_agent_operation_lease(
+        &self,
+        _agent_id: &AgentId,
+        _lease: &ActiveOpLease,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
+
     async fn claim_agent_work_observed(
         &self,
         id: &AgentId,
