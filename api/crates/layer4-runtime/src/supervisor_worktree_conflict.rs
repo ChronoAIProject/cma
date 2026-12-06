@@ -5,15 +5,19 @@ use std::path::Path;
 use layer3_adapter::wire::v4::WorktreeTarget;
 use layer3_adapter::AgentSlot;
 
+use super::conflict_evidence::{
+    has_locked_worktree_registration, slot_branch_absent, WorktreeConflictCleanupEvidence,
+};
 use super::{interrupted_git_registration, publish_worktree, registration_record};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::mutation_ledger::{Fenced, MutationPermit};
+use crate::mutation_ledger::{ConflictCleanupFence, Fenced, MutationPermit};
 use crate::supervisor::agent::receipts::{
     invalid_slot_record, remove_slot_branch, slot_record_io, slot_registration, DirectoryIdentity,
     SlotBinding,
 };
 use crate::supervisor::Supervisor;
+use crate::workspace_removal_paths::{inspect_live, Presence};
 use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath};
 
 fn matches_conflict_lineage(current: &SlotBinding, expected: &SlotBinding) -> bool {
@@ -83,6 +87,16 @@ fn cleanup_conflicting_worktree_stage(
                 Some(OwnedPath::capture(&config.home, metadata)?)
             }
             None => None,
+            Some(_)
+                if binding.worktree_conflict_cleanup
+                    && owned_stage.is_none()
+                    && !has_locked_worktree_registration(
+                        &config.home.join(&binding.worktree.workspace),
+                        operation,
+                    )? =>
+            {
+                None
+            }
             Some(_) => return Ok(None),
         },
         None => interrupted_git_registration(config, &binding.worktree, &stage, operation)?,
@@ -138,12 +152,37 @@ async fn remove_conflicting_slot_branch(
         } else {
             error
         }
-    })
+    })?;
+    if inspect_live(
+        &config.home,
+        &binding.workspace,
+        &binding.worktree.workspace,
+    )? != Presence::Original
+    {
+        return Ok(());
+    }
+    let branch =
+        crate::worktree::slot_branch(&binding.worktree.name, binding.worktree_operation()?);
+    let repository = config.home.join(&binding.worktree.workspace);
+    let absent = slot_branch_absent(config, &repository, &branch)
+        .await
+        .map_err(|error| {
+            if error.code == "git_failed" {
+                RuntimeError::unavailable("slot_branch_cleanup_unavailable", error.detail)
+            } else {
+                error
+            }
+        })?;
+    if !absent {
+        return Err(invalid_slot_record());
+    }
+    Ok(())
 }
 
 fn finalize_conflicting_worktree_binding(
     config: &RuntimeConfig,
     expected: &SlotBinding,
+    fence: ConflictCleanupFence,
 ) -> Result<()> {
     let current = SlotBinding::read(config, &expected.slot)?.ok_or_else(invalid_slot_record)?;
     if !current.same_writer_lineage(expected)
@@ -170,8 +209,8 @@ fn finalize_conflicting_worktree_binding(
         return Err(invalid_slot_record());
     }
     match &current.registration {
-        Some((metadata, _)) => {
-            if DirectoryIdentity::inspect(metadata)?.is_some() {
+        Some((metadata, registered)) => {
+            if DirectoryIdentity::inspect(metadata)? == Some(*registered) {
                 return Err(invalid_slot_record());
             }
         }
@@ -188,7 +227,19 @@ fn finalize_conflicting_worktree_binding(
             }
         }
     }
+    let repository = config.home.join(&current.worktree.workspace);
+    if inspect_live(
+        &config.home,
+        &current.workspace,
+        &current.worktree.workspace,
+    )? == Presence::Original
+        && has_locked_worktree_registration(&repository, current.worktree_operation()?)?
+    {
+        return Err(invalid_slot_record());
+    }
     if current.home_adoption.is_none() {
+        let evidence = WorktreeConflictCleanupEvidence::from_binding(config, &current, fence)?;
+        evidence.write(config)?;
         SlotBinding::remove(config, &current.slot)
     } else {
         let mut updated = current;
@@ -278,10 +329,13 @@ impl Supervisor {
         }
         remove_conflicting_slot_branch(&self.config, &binding).await?;
         let config = self.config.clone();
+        let workspace_id = binding.workspace.clone();
+        let slot = binding.slot.as_str().to_owned();
+        let operation = binding.operation.clone();
         self.mutations
             .mutation_ledger()?
-            .publish_mutation(permit, move || {
-                finalize_conflicting_worktree_binding(&config, &binding)
+            .publish_conflict_cleanup(permit, workspace_id, slot, operation, move |fence| {
+                finalize_conflicting_worktree_binding(&config, &binding, fence)
             })
             .await
     }
@@ -391,7 +445,16 @@ impl Supervisor {
         if let Some(cleaned) = cleanup_conflicting_worktree_stage(&self.config, &current, &target)?
         {
             remove_conflicting_slot_branch(&self.config, &cleaned).await?;
-            finalize_conflicting_worktree_binding(&self.config, &cleaned)?;
+            let fence = self
+                .mutations
+                .mutation_ledger()?
+                .read_conflict_cleanup_fence(
+                    cleaned.workspace.clone(),
+                    cleaned.slot.as_str().to_owned(),
+                    cleaned.operation.clone(),
+                )
+                .await?;
+            finalize_conflicting_worktree_binding(&self.config, &cleaned, fence)?;
         }
         Ok(())
     }

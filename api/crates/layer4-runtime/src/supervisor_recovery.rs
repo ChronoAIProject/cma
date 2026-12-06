@@ -57,36 +57,35 @@ impl Supervisor {
 
     async fn recover_conflicting_worktree_cleanups(&self) -> Result<()> {
         let pending = self.pending_conflicting_worktree_bindings(None)?;
-        if pending.is_empty() {
-            return Ok(());
-        }
-        let _writer = self.removal_writer_guard()?;
-        let worktree_guard = self.worktree_gate.lock().await;
-        for binding in &pending {
-            match self
-                .recover_conflicting_worktree_binding(binding, &worktree_guard)
-                .await
-            {
-                Ok(()) => {}
-                Err(error) if error.retryable => {
-                    let branch = binding
-                        .resources
-                        .as_ref()
-                        .map(|resources| resources.branch.as_str());
-                    tracing::warn!(
-                        event = "worktree_conflict_cleanup_deferred",
-                        boot = self.boot_id(),
-                        slot = binding.slot.as_str(),
-                        workspace = binding.workspace.as_str(),
-                        branch,
-                        code = error.code.as_str(),
-                        error = %error,
-                        "deferring pending conflicting worktree cleanup after retryable error"
-                    );
+        if !pending.is_empty() {
+            let _writer = self.removal_writer_guard()?;
+            let worktree_guard = self.worktree_gate.lock().await;
+            for binding in &pending {
+                match self
+                    .recover_conflicting_worktree_binding(binding, &worktree_guard)
+                    .await
+                {
+                    Ok(()) => {}
+                    Err(error) if error.retryable => {
+                        let branch = binding
+                            .resources
+                            .as_ref()
+                            .map(|resources| resources.branch.as_str());
+                        tracing::warn!(
+                            event = "worktree_conflict_cleanup_deferred",
+                            boot = self.boot_id(),
+                            slot = binding.slot.as_str(),
+                            workspace = binding.workspace.as_str(),
+                            branch,
+                            code = error.code.as_str(),
+                            error = %error,
+                            "deferring pending conflicting worktree cleanup after retryable error"
+                        );
+                    }
+                    Err(error) => return Err(error),
                 }
-                Err(error) => return Err(error),
             }
         }
-        Ok(())
+        self.prune_superseded_conflict_cleanup_evidence().await
     }
 }
