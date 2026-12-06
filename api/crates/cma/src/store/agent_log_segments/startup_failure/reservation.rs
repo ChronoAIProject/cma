@@ -11,7 +11,7 @@ use crate::store::agent_log_segments::{
 };
 use crate::store::agents::agent_replacement_fields;
 
-const STARTUP_HOLD: &str = "startup_runtime_hold";
+pub(super) const STARTUP_HOLD: &str = "startup_runtime_hold";
 
 pub(super) fn binding(
     agent: &Agent,
@@ -165,7 +165,7 @@ impl Rollback<'_> {
         store: &MongoSandboxStore,
         scope: &mut TransactionScope<'_>,
         reservation: &Document,
-    ) -> Result<(TransitionOutcome, Option<String>), ApplyError> {
+    ) -> Result<(TransitionOutcome, Option<Document>), ApplyError> {
         if !(self.scope_is_current)() {
             return Ok((TransitionOutcome::Superseded, None));
         }
@@ -206,10 +206,6 @@ impl Rollback<'_> {
                 "startup_purge_reservation.open_payload_sha256": reservation.get("open_payload_sha256").ok_or_else(|| invalid("Missing reserved Open digest"))?,
                 "startup_purge_reservation.write_fence": {"$lt": signed(lease.op_fence, "Agent fence").map_err(invalid)?}},
         ]);
-        let digest = reservation
-            .get_str("open_payload_sha256")
-            .ok()
-            .map(str::to_owned);
         let outcome = transition_with_fence_where(
             &store.agents,
             scope.session(),
@@ -217,10 +213,13 @@ impl Rollback<'_> {
             lease.op_fence,
             "starting",
             filter,
-            doc! {"$set": {"startup_purge_reservation": reservation}},
+            doc! {"$set": {"startup_purge_reservation": &reservation}},
         )
         .await?;
-        Ok((outcome, digest))
+        Ok((
+            outcome,
+            (outcome == TransitionOutcome::Applied).then_some(reservation),
+        ))
     }
 }
 
@@ -248,14 +247,17 @@ impl MongoAgentStartupCustody {
         }
         let custody = Rollback { context, ..custody };
         let store = &self.store;
+        let deadline = store_deadline();
         for attempt in 0..TRANSACTION_ATTEMPTS {
-            crate::store::contention::backoff(attempt).await;
+            if tokio::time::timeout_at(deadline, crate::store::contention::backoff(attempt))
+                .await
+                .is_err()
+                || tokio::time::Instant::now() >= deadline
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
             let (mut session, admission) = store
-                .open_admitted_session(
-                    Some(&claim.lease.owner_member),
-                    store_deadline(),
-                    "startup_hold",
-                )
+                .open_admitted_session(Some(&claim.lease.owner_member), deadline, "startup_hold")
                 .await
                 .map_err(AdmittedOpenError::into_conflict)?;
             let outcome = with_member_permit(admission, async {
@@ -305,50 +307,6 @@ impl MongoAgentStartupCustody {
             }
         }
         Err(SandboxStoreError::Conflict)
-    }
-
-    pub(crate) async fn reconcile_startup_hold(
-        &self,
-        claim: &AgentStartupClaim,
-        expected: &Document,
-        scope_is_current: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Option<Confirmed<()>>, SandboxStoreError> {
-        let store = &self.store;
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let mut scope = TransactionScope::start(&mut session)
-            .await
-            .map_err(unavailable)?;
-        let outcome = async {
-            match scope
-                .check_lifecycle_fence(&store.agents, claim.agent.id.as_str(), claim.lease.op_fence)
-                .await?
-            {
-                FenceCheck::StaleFence => return Ok(Some(Confirmed::StaleFence)),
-                FenceCheck::Superseded => return Ok(Some(Confirmed::Superseded)),
-                FenceCheck::Current => {}
-            }
-            if !scope_is_current() {
-                return Ok(Some(Confirmed::Superseded));
-            }
-            let row = scope.find_one(&store.agents, expected.clone()).await?;
-            Ok::<_, ApplyError>(
-                row.filter(|row| row.get(STARTUP_HOLD) == expected.get(STARTUP_HOLD))
-                    .map(|_| Confirmed::Replayed(())),
-            )
-        }
-        .await;
-        let session = scope.release();
-        if matches!(outcome, Ok(Some(Confirmed::Replayed(())))) {
-            return match commit_transaction(session).await {
-                CommitOutcome::Committed if scope_is_current() => Ok(Some(Confirmed::Replayed(()))),
-                CommitOutcome::Committed => Ok(Some(Confirmed::Superseded)),
-                CommitOutcome::Retry(error)
-                | CommitOutcome::Unknown(error)
-                | CommitOutcome::Failed(error) => Err(unavailable(error)),
-            };
-        }
-        session.abort_guarded().await.map_err(unavailable)?;
-        outcome.map_err(ApplyError::into_store)
     }
 }
 
