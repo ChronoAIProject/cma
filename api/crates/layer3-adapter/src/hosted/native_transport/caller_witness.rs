@@ -2,134 +2,65 @@ use bytes::Bytes;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::ErrorKind;
-use std::sync::OnceLock;
 use time::OffsetDateTime;
-use tokio::sync::mpsc::{self, Permit, Sender};
 
-use super::RuntimeEndpoint;
 use crate::wire::v4::{INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH};
 
-const MAX_CAPTURE_BYTES: usize = 2 * 1024 * 1024;
-const QUEUE_CAPACITY: usize = 4;
-
-static WRITER: OnceLock<Option<Sender<Loss>>> = OnceLock::new();
-
-pub(in crate::hosted::provider_transport) fn initialize() {
-    WRITER.get_or_init(|| {
-        let (sender, mut receiver) = mpsc::channel::<Loss>(QUEUE_CAPACITY);
-        std::thread::Builder::new()
-            .name("runtime-caller-witness".into())
-            .spawn(move || {
-                while let Some(loss) = receiver.blocking_recv() {
-                    loss.write();
-                }
-            })
-            .ok()?;
-        Some(sender)
-    });
+pub(super) fn capture(method: &http::Method, path: &str, body: &Bytes) -> Option<Capture> {
+    let path = match (method, path) {
+        (&http::Method::POST, INITIALIZE_WORKSPACE_PATH) => INITIALIZE_WORKSPACE_PATH,
+        (&http::Method::POST, OPEN_AGENT_COMPLETE_PATH) => OPEN_AGENT_COMPLETE_PATH,
+        _ => return None,
+    };
+    // Share the exact wire bytes with Hyper so the witness can hash them on failure.
+    Some(Capture {
+        body: body.clone(),
+        path,
+    })
 }
 
-pub(super) fn capture(
-    method: &http::Method,
-    path: &str,
-    capacity: usize,
-    body: &Bytes,
-) -> Option<Capture<'static>> {
-    if !tracing::enabled!(target: "cma::runtime_rpc_transport", tracing::Level::WARN) {
-        return None;
-    }
-    Capture::reserve(WRITER.get()?.as_ref()?, method, path, capacity, body)
-}
-
-pub(super) struct Capture<'queue> {
-    body: Bytes,
-    permit: Permit<'queue, Loss>,
-    path: &'static str,
-}
-
-impl<'queue> Capture<'queue> {
-    fn reserve(
-        sender: &'queue Sender<Loss>,
-        method: &http::Method,
-        path: &str,
-        capacity: usize,
-        body: &Bytes,
-    ) -> Option<Self> {
-        if method != http::Method::POST || capacity > MAX_CAPTURE_BYTES {
-            return None;
-        }
-        let path = match path {
-            INITIALIZE_WORKSPACE_PATH => INITIALIZE_WORKSPACE_PATH,
-            OPEN_AGENT_COMPLETE_PATH => OPEN_AGENT_COMPLETE_PATH,
-            _ => return None,
-        };
-        // A permit covers both an in-flight capture and its eventual queued record.
-        let permit = sender.try_reserve().ok()?;
-        Some(Self {
-            body: body.clone(),
-            permit,
-            path,
-        })
-    }
-
-    pub(super) fn enqueue(
-        self,
-        endpoint: &RuntimeEndpoint,
-        error: hyper::Error,
-        lost_at: OffsetDateTime,
-    ) {
-        let Some((_, binding)) = endpoint.native_binding() else {
-            return;
-        };
-        let pod_uid = &binding.pod_uid;
-        if pod_uid.is_empty() || pod_uid.len() > 128 {
-            return;
-        }
-        self.permit.send(Loss {
-            body: self.body,
-            path: self.path,
-            pod_uid: pod_uid.clone(),
-            error,
-            lost_at,
-            dispatch: tracing::dispatcher::get_default(Clone::clone),
-        });
-    }
-}
-
-struct Loss {
+pub(super) struct Capture {
     body: Bytes,
     path: &'static str,
-    pod_uid: String,
-    error: hyper::Error,
-    lost_at: OffsetDateTime,
-    dispatch: tracing::Dispatch,
 }
 
-impl Loss {
-    fn write(self) {
-        let Some(failure) = classify(&self.error) else {
+impl Capture {
+    pub(super) fn observe(self, pod_uid: &str, error: &hyper::Error) {
+        let lost_at = OffsetDateTime::now_utc();
+        let Some(failure) = classify(error) else {
             return;
         };
-        let Some(event) = witness(self.path, &self.body, &self.pod_uid, self.lost_at, failure)
-        else {
-            return;
-        };
-        tracing::dispatcher::with_default(&self.dispatch, || {
+        let Some(event) = witness(self.path, &self.body, pod_uid, lost_at, failure) else {
             tracing::warn!(target: "cma::runtime_rpc_transport", parent: None,
-                "F28_RUNTIME_RPC_TRANSPORT_LOSS {event}");
-        });
+                path = self.path, failure, "Runtime relay closed before headers without request identity");
+            return;
+        };
+        // Publish in the caller's task before returning the error to retry handling.
+        tracing::warn!(target: "cma::runtime_rpc_transport", parent: None,
+            "F28_RUNTIME_RPC_TRANSPORT_LOSS {event}");
     }
 }
 
-fn classify(error: &hyper::Error) -> Option<&'static str> {
-    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
-    let mut failure = error
-        .is_incomplete_message()
-        .then_some("incomplete_response");
+fn classify(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
+    let mut cause = Some(error);
+    let mut failure = None;
     while let Some(current) = cause {
+        if let Some(hyper) = current.downcast_ref::<hyper::Error>() {
+            if hyper.is_timeout() || hyper.is_parse() || hyper.is_user() {
+                return None;
+            }
+            if hyper.is_incomplete_message() {
+                failure = failure.or(Some("incomplete_response"));
+            }
+        }
         match current.downcast_ref::<std::io::Error>().map(|io| io.kind()) {
             Some(ErrorKind::ConnectionReset) => return Some("connection_reset"),
             Some(ErrorKind::UnexpectedEof) => failure = Some("unexpected_eof"),
+            // Kubernetes stream termination can surface as BrokenPipe even on a
+            // read. Both closures interrupt the response before headers arrive.
+            Some(ErrorKind::BrokenPipe | ErrorKind::ConnectionAborted) => {
+                failure = failure.or(Some("incomplete_response"));
+            }
             _ => {}
         }
         cause = current.source();
@@ -228,32 +159,18 @@ mod tests {
     use time::{Duration, UtcOffset};
 
     #[test]
-    fn reserve_rejects_oversized_allocations_and_saturated_queues() {
-        let (sender, mut receiver) = mpsc::channel(1);
-        let oversized = Vec::<u8>::with_capacity(MAX_CAPTURE_BYTES + 1);
-        let capacity = oversized.capacity();
-        let oversized = Bytes::from(oversized);
-        let reserve = |capacity, body| {
-            Capture::reserve(
-                &sender,
-                &http::Method::POST,
-                INITIALIZE_WORKSPACE_PATH,
-                capacity,
-                body,
-            )
-        };
-        assert!(reserve(capacity, &oversized).is_none());
-        let body = Bytes::from_static(b"{}");
-        let admitted = reserve(body.len(), &body).unwrap();
-        assert!(reserve(body.len(), &body).is_none());
-        assert!(matches!(
-            receiver.try_recv(),
-            Err(mpsc::error::TryRecvError::Empty)
-        ));
-        drop(admitted);
-        assert!(reserve(body.len(), &body).is_some());
-        receiver.close();
-        assert!(reserve(body.len(), &body).is_none());
+    fn relay_closures_are_distinct_from_unrelated_io_errors() {
+        for (kind, class) in [
+            (ErrorKind::ConnectionReset, Some("connection_reset")),
+            (ErrorKind::UnexpectedEof, Some("unexpected_eof")),
+            (ErrorKind::BrokenPipe, Some("incomplete_response")),
+            (ErrorKind::ConnectionAborted, Some("incomplete_response")),
+            (ErrorKind::TimedOut, None),
+            (ErrorKind::ConnectionRefused, None),
+            (ErrorKind::InvalidData, None),
+        ] {
+            assert_eq!(classify(&std::io::Error::from(kind)), class);
+        }
     }
 
     #[test]
