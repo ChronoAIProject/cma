@@ -395,6 +395,8 @@ pub(super) fn publish_worktree(
 
 #[path = "supervisor_worktree_conflict.rs"]
 mod conflict;
+#[path = "supervisor_worktree_conflict_evidence.rs"]
+pub(in crate::supervisor) mod conflict_evidence;
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "supervisor_agent_validation_tests.rs"]

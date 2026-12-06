@@ -40,6 +40,8 @@ impl Supervisor {
         crate::persistent_home::verify(&self.config)?;
         staging::validate(&request)?;
         let ledger = self.mutations.mutation_ledger()?;
+        let prune_workspace_id = request.workspace.workspace_id.clone();
+        let prune_workspace_name = request.workspace.name.clone();
         let config = &self.config;
         let operation = &request.rt_op_id;
         let plan = &request.setup;
@@ -103,8 +105,17 @@ impl Supervisor {
             }
             Err(error) => return Err(error),
         };
+        let config = self.config.clone();
         ledger
-            .publish_mutation(permit, move || stage.publish())
+            .publish_mutation(permit, move || {
+                let receipt = stage.publish()?;
+                super::agent_validation::conflict_evidence::prune_workspace_conflict_cleanup_evidence(
+                    &config,
+                    &prune_workspace_id,
+                    &prune_workspace_name,
+                )?;
+                Ok(receipt)
+            })
             .await
     }
 
@@ -217,6 +228,17 @@ impl Supervisor {
             }
             match ledger
                 .workspace_slot_absent(permit, &request.workspace_id, slot.as_str())
+                .await?
+            {
+                Ok(true) => {
+                    absent.insert(slot.clone());
+                    continue;
+                }
+                Ok(false) => {}
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+            match self
+                .workspace_slot_conflict_cleaned(permit, &request.workspace_id, &request.name, slot)
                 .await?
             {
                 Ok(true) => {

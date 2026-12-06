@@ -15,7 +15,9 @@ use super::{invalid, validate, Auxiliary, Context, Ledger, Result, SourceRow, BY
 impl Ledger {
     /// Corroborate absence with the last completed child effect under the
     /// Workspace closure this permit owns. Started and indeterminate effects
-    /// with surviving uncertainty disqualify the receipt.
+    /// with surviving uncertainty disqualify the receipt. Unpublished
+    /// worktree-conflict losers without a completed Purge receipt are verified
+    /// separately via `Ledger::workspace_slot_conflict_absent`.
     pub(crate) async fn workspace_slot_absent(
         &self,
         permit: &MutationPermit,

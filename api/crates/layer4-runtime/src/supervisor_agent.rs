@@ -166,7 +166,11 @@ impl Supervisor {
                 {
                     return Err(invalid_slot_record());
                 }
-                SlotBinding::remove(&config, &binding.slot)
+                SlotBinding::remove(&config, &binding.slot)?;
+                super::agent_validation::conflict_evidence::WorktreeConflictCleanupEvidence::remove_if_present(
+                    &config,
+                    &binding.slot,
+                )
             })
             .await
     }

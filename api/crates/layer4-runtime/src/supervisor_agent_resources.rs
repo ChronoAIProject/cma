@@ -1,5 +1,6 @@
 //! Ordered preparation under the supervisor's existing mutation critical section.
 use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, SlotBinding};
+use super::agent_validation::conflict_evidence::WorktreeConflictCleanupEvidence;
 use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
@@ -224,6 +225,14 @@ impl Supervisor {
                         {
                             return Err(invalid_slot_record());
                         }
+                    } else if WorktreeConflictCleanupEvidence::read(
+                        &self.config,
+                        &request.agent_id,
+                    )?
+                    .is_some_and(|evidence| {
+                        evidence.operation == operation && evidence.workspace_id == *workspace
+                    }) {
+                        return Err(invalid_slot_record());
                     }
                     if DirectoryIdentity::inspect(&home)?.is_some()
                         || DirectoryIdentity::inspect(&worktree)?.is_some()
@@ -260,7 +269,20 @@ impl Supervisor {
                         conversation: None,
                         writer: None,
                     };
-                    if let Err(refusal) = self.write_slot_binding(permit, binding.clone()).await? {
+                    let config = self.config.clone();
+                    let created = binding.clone();
+                    if let Err(refusal) = self
+                        .mutations
+                        .mutation_ledger()?
+                        .publish_mutation(permit, move || {
+                            created.write(&config)?;
+                            WorktreeConflictCleanupEvidence::remove_if_present(
+                                &config,
+                                &created.slot,
+                            )
+                        })
+                        .await?
+                    {
                         return Ok(Err(refusal));
                     }
                     binding
