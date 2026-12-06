@@ -4,7 +4,7 @@ use crate::sandbox::worker::{
     execution::persisted_sandbox_status,
     fenced_timeout::{Confirmed, OperationContext, OperationResource, QuiescenceTarget},
 };
-use crate::store::{ActiveReceiverPurpose, ImageUpdateEffect, MongoSandboxStore};
+use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
@@ -17,10 +17,21 @@ use layer2_core::{
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
+mod image_update;
+
 /// The existing Sandbox phase store owns the committed claim and its fence.
 pub(crate) struct MongoOperationGrant {
     pub(crate) store: Arc<MongoSandboxStore>,
     pub(crate) routing: DispatchRouting,
+}
+
+pub(super) fn renews_operation(persisted: &OperationContext, expected: &OperationContext) -> bool {
+    persisted.lease.renews(&expected.lease)
+        && *persisted
+            == OperationContext {
+                lease: persisted.lease.clone(),
+                ..expected.clone()
+            }
 }
 
 impl MongoOperationGrant {
@@ -29,9 +40,10 @@ impl MongoOperationGrant {
         scope: &WorkScope<'_>,
         ctx: &OperationContext,
     ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
-        let Some(until) = self.operation_deadline(scope, ctx).await? else {
+        let Some((persisted, until)) = self.operation_deadline(scope, ctx).await? else {
             return Ok(None);
         };
+        let ctx = &persisted;
         let target = match (&ctx.quiescence_target, ctx.lease.op_kind, ctx.lease.phase) {
             (_, MajorOpKind::ReviveSandbox, _) => self.observe_revive(ctx).await?,
             (QuiescenceTarget::RetainedRuntime { .. }, _, _) => {
@@ -70,14 +82,8 @@ impl MongoOperationGrant {
             _ => None,
         };
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
-        Ok(target.and_then(|target| {
-            let until = until.min(self.placement_deadline(scope, shard)?);
-            (Instant::now() < until).then_some(ReceiverGrant {
-                target,
-                write_fence: ctx.lease.op_fence,
-                until,
-            })
-        }))
+        Ok(target
+            .and_then(|target| self.clamped_grant(scope, shard, target, ctx.lease.op_fence, until)))
     }
 
     async fn observe_cold_create(
@@ -158,124 +164,22 @@ impl MongoOperationGrant {
         }
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         if target.is_none()
-            || self
+            || !self
                 .store
                 .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
                 .await?
-                .as_ref()
-                != Some(ctx)
+                .is_some_and(|persisted| renews_operation(&persisted, ctx))
         {
             return Ok(None);
         }
         Ok(target)
     }
 
-    async fn observe_image_update(
-        &self,
-        scope: &WorkScope<'_>,
-        ctx: &OperationContext,
-        until: Instant,
-    ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
-        let Some((parent, admitted)) = self.store.read_image_update_target(ctx).await? else {
-            return Ok(None);
-        };
-        let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
-        let dispatch = self.store.read_image_update_receiver_dispatch(ctx).await?;
-        let (target, until) = if let Some(dispatch) = dispatch {
-            let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
-            if !self
-                .store
-                .bound_receiver_matches(ctx, &handle, &dispatch.receiver)
-                .await?
-            {
-                return Ok(None);
-            }
-            let Some(target) = ReceiverTarget::image_update_replacement(
-                ctx,
-                &parent,
-                &admitted.original,
-                admitted.generation,
-                dispatch.runtime_id,
-                dispatch.receiver,
-            ) else {
-                return Ok(None);
-            };
-            let until = match ctx.lease.phase {
-                OpExecPhase::Executing => until,
-                OpExecPhase::FencingRollback => {
-                    let started = Instant::now();
-                    let now = self
-                        .store
-                        .sandbox_phases("rotating")
-                        .server_time_ms()
-                        .await?;
-                    let Some(anchor) = self.store.read_anchored_image_rollback(ctx).await? else {
-                        return Ok(None);
-                    };
-                    if target.runtime.generation != anchor.generation {
-                        return Ok(None);
-                    }
-                    let Some(anchor_until) =
-                        self.active_deadline(scope, shard, started, now, anchor.deadline_at_ms)
-                    else {
-                        return Ok(None);
-                    };
-                    until.min(anchor_until)
-                }
-            };
-            (target, until)
-        } else {
-            let Some(original) = ReceiverTarget::image_update_original(
-                ctx,
-                &parent,
-                &admitted.original,
-                admitted.generation,
-            ) else {
-                return Ok(None);
-            };
-            let prior_launch = match ctx.lease.phase {
-                OpExecPhase::Executing => {
-                    self.store
-                        .image_update_permit(ctx, ImageUpdateEffect::StartTarget, None)
-                        .await?
-                }
-                OpExecPhase::FencingRollback => {
-                    if self
-                        .store
-                        .read_anchored_image_rollback(ctx)
-                        .await?
-                        .is_some()
-                    {
-                        return Ok(None);
-                    }
-                    self.store
-                        .image_update_launch_permit_for_rollback(
-                            ctx,
-                            ImageUpdateEffect::StartTarget,
-                        )
-                        .await?
-                }
-            };
-            if !matches!(prior_launch, Confirmed::Replayed(None)) {
-                return Ok(None);
-            }
-            (original, until)
-        };
-        Ok(self.placement_deadline(scope, shard).and_then(|placement| {
-            let until = until.min(placement);
-            (Instant::now() < until).then_some(ReceiverGrant {
-                target,
-                write_fence: ctx.lease.op_fence,
-                until,
-            })
-        }))
-    }
-
     async fn operation_deadline(
         &self,
         scope: &WorkScope<'_>,
         ctx: &OperationContext,
-    ) -> Result<Option<Instant>, SandboxStoreError> {
+    ) -> Result<Option<(OperationContext, Instant)>, SandboxStoreError> {
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         if ctx.resource != OperationResource::Sandbox
             || ctx.owner_epoch == 0
@@ -289,19 +193,24 @@ impl MongoOperationGrant {
             .sandbox_phases(persisted_sandbox_status(ctx.lease.op_kind)?.as_str());
         let started = Instant::now();
         let now_ms = phases.server_time_ms().await?;
-        let expires_at_ms = match ctx.lease.phase {
-            OpExecPhase::Executing => ctx.lease.lease_until_ms.min(ctx.lease.deadline_at_ms),
-            _ => ctx.lease.lease_until_ms,
+        let Some(persisted) = self
+            .store
+            .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
+            .await?
+            .filter(|persisted| renews_operation(persisted, ctx))
+        else {
+            return Ok(None);
+        };
+        let expires_at_ms = match persisted.lease.phase {
+            OpExecPhase::Executing => persisted
+                .lease
+                .lease_until_ms
+                .min(persisted.lease.deadline_at_ms),
+            _ => persisted.lease.lease_until_ms,
         };
         if expires_at_ms <= now_ms
-            || self
-                .store
-                .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
-                .await?
-                .as_ref()
-                != Some(ctx)
             || !matches!(
-                phases.confirm_claim(ctx).await?,
+                phases.confirm_claim(&persisted).await?,
                 Confirmed::Applied(()) | Confirmed::Replayed(())
             )
         {
@@ -309,7 +218,12 @@ impl MongoOperationGrant {
         }
         Ok(self
             .active_deadline(scope, shard, started, now_ms, expires_at_ms)
-            .map(|until| until.min(started + ActiveOpLease::LEASE_DURATION)))
+            .map(|until| {
+                (
+                    persisted,
+                    until.min(started + ActiveOpLease::LEASE_DURATION),
+                )
+            }))
     }
 
     async fn reserve_active(
@@ -366,6 +280,58 @@ impl MongoOperationGrant {
         let database_until = started.checked_add(Duration::from_millis(remaining_ms))?;
         let until = database_until.min(self.placement_deadline(scope, shard)?);
         (Instant::now() < until).then_some(until)
+    }
+
+    fn clamped_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        shard: u16,
+        target: ReceiverTarget,
+        write_fence: u64,
+        until: Instant,
+    ) -> Option<ReceiverGrant> {
+        let until = until.min(self.placement_deadline(scope, shard)?);
+        (Instant::now() < until).then_some(ReceiverGrant {
+            target,
+            write_fence,
+            until,
+        })
+    }
+
+    async fn confirm_active_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+        grant: &ReceiverGrant,
+        purpose: ActiveReceiverPurpose,
+        renew: bool,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        let shard = sandbox_shard_id(sandbox.id.as_str());
+        if self.placement_deadline(scope, shard).is_none() {
+            return Ok(None);
+        }
+        let started = Instant::now();
+        let current = if renew {
+            self.store
+                .renew_active_receiver(scope, sandbox, grant.target.epoch, purpose)
+                .await?
+        } else {
+            self.store
+                .read_active_credential_receiver(scope, sandbox, grant.target.epoch, purpose)
+                .await?
+        };
+        let Some(current) = current.filter(|current| {
+            current.owner_epoch == grant.target.epoch && current.write_fence == grant.write_fence
+        }) else {
+            return Ok(None);
+        };
+        Ok(self.active_deadline(
+            scope,
+            shard,
+            started,
+            current.server_now_ms,
+            current.expires_at_ms,
+        ))
     }
 
     fn placement_deadline(&self, scope: &WorkScope<'_>, shard: u16) -> Option<Instant> {
@@ -429,16 +395,18 @@ impl ReceiverGrantStore for MongoOperationGrant {
         {
             return Ok(None);
         }
-        let Some(until) = self.operation_deadline(scope, ctx).await? else {
+        let Some((persisted, until)) = self.operation_deadline(scope, ctx).await? else {
             return Ok(None);
         };
-        let proven = match ctx.lease.phase {
-            OpExecPhase::Executing => self.store.confirm_unbound_cold_create(ctx).await?,
+        let proven = match persisted.lease.phase {
+            OpExecPhase::Executing => self.store.confirm_unbound_cold_create(&persisted).await?,
             OpExecPhase::FencingRollback => {
-                self.store.confirm_undispatched_create_rollback(ctx).await?
+                self.store
+                    .confirm_undispatched_create_rollback(&persisted)
+                    .await?
             }
         };
-        let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
+        let shard = sandbox_shard_id(persisted.sandbox_id.as_str());
         Ok(self
             .placement_deadline(scope, shard)
             .map(|current| until.min(current))
@@ -457,30 +425,8 @@ impl ReceiverGrantStore for MongoOperationGrant {
             CustodyRequest::Active {
                 sandbox, purpose, ..
             } => {
-                let shard = sandbox_shard_id(sandbox.id.as_str());
-                if self.placement_deadline(scope, shard).is_none() {
-                    return Ok(None);
-                }
-                let started = Instant::now();
-                let Some(renewed) = self
-                    .store
-                    .renew_active_receiver(scope, sandbox, grant.target.epoch, purpose)
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                if renewed.owner_epoch != grant.target.epoch
-                    || renewed.write_fence != grant.write_fence
-                {
-                    return Ok(None);
-                }
-                Ok(self.active_deadline(
-                    scope,
-                    shard,
-                    started,
-                    renewed.server_now_ms,
-                    renewed.expires_at_ms,
-                ))
+                self.confirm_active_grant(scope, sandbox, grant, purpose, true)
+                    .await
             }
         }
     }
@@ -502,30 +448,8 @@ impl ReceiverGrantStore for MongoOperationGrant {
             CustodyRequest::Active {
                 sandbox, purpose, ..
             } => {
-                let shard = sandbox_shard_id(sandbox.id.as_str());
-                if self.placement_deadline(scope, shard).is_none() {
-                    return Ok(None);
-                }
-                let started = Instant::now();
-                let Some(current) = self
-                    .store
-                    .read_active_credential_receiver(scope, sandbox, grant.target.epoch, purpose)
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                if current.owner_epoch != grant.target.epoch
-                    || current.write_fence != grant.write_fence
-                {
-                    return Ok(None);
-                }
-                Ok(self.active_deadline(
-                    scope,
-                    shard,
-                    started,
-                    current.server_now_ms,
-                    current.expires_at_ms,
-                ))
+                self.confirm_active_grant(scope, sandbox, grant, purpose, false)
+                    .await
             }
         }
     }

@@ -490,4 +490,34 @@ fn coalesced_freshness_renewals_keep_cursor_and_skip_rebalance_wake() {
     assert!(scope.accepts_cursor(&cursor));
 }
 
+#[tokio::test]
+async fn placement_revision_subscription_fires_on_revision_and_drain_only() {
+    let now = Instant::now();
+    let (router, routing) = DispatchRouting::standalone("a".into());
+    router
+        .replace_membership(&sample(now, 1, 1, vec![member("a")]), now)
+        .unwrap();
+    let mut revisions = routing.subscribe_placement_revision();
+    assert_eq!(*revisions.borrow(), 1);
+
+    // Heartbeat freshness renewal keeps the same revision and does not notify.
+    let later = now + Duration::from_secs(1);
+    router
+        .replace_membership(&sample(later, 2, 1, vec![member("a")]), later)
+        .unwrap();
+    assert!(!revisions.has_changed().unwrap());
+
+    // A new routing generation bumps placement_revision and notifies watchers.
+    router
+        .replace_membership(&sample(later, 3, 2, vec![member("a")]), later)
+        .unwrap();
+    revisions.changed().await.unwrap();
+    assert_eq!(*revisions.borrow(), 2);
+
+    // Draining withdraws placement and notifies watchers immediately.
+    router.drain();
+    revisions.changed().await.unwrap();
+    assert_eq!(*revisions.borrow(), 3);
+}
+
 mod mongo;

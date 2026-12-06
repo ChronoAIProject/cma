@@ -57,6 +57,14 @@ pub(super) trait ScopedSandboxOperations: Send + Sync {
         claim: &ScopedSandboxClaim,
         now: SystemTime,
     ) -> Result<Outcome, SandboxStoreError>;
+
+    async fn release_displaced_claim(
+        &self,
+        _routing: &DispatchRouting,
+        _claim: &ScopedSandboxClaim,
+        _candidate: &ScopedCandidate<SandboxId>,
+    ) {
+    }
 }
 
 struct RegisteredSandboxOperations<E> {
@@ -143,6 +151,16 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
                 other => SandboxStoreError::Corrupt(other.to_string()),
             })
     }
+
+    async fn release_displaced_claim(
+        &self,
+        routing: &DispatchRouting,
+        claim: &ScopedSandboxClaim,
+        candidate: &ScopedCandidate<SandboxId>,
+    ) {
+        self.handle_displaced_claim(routing, &claim.context, candidate)
+            .await;
+    }
 }
 
 fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<SandboxId>) -> bool {
@@ -195,6 +213,8 @@ impl SandboxWorker {
             ));
         }
         if !placement_accepts(routing, &candidate) {
+            work.release_displaced_claim(routing, &claim, &candidate)
+                .await;
             return Ok(false);
         }
         if expected_operation.is_some_and(|expected| {
@@ -206,10 +226,20 @@ impl SandboxWorker {
         }
         #[cfg(test)]
         super::diagnostics::executing();
-        Ok(!matches!(
-            work.execute_claimed(self, &claim, now).await?,
-            Outcome::StaleFence | Outcome::Superseded
-        ))
+        let outcome = match work.execute_claimed(self, &claim, now).await {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                work.release_displaced_claim(routing, &claim, &candidate)
+                    .await;
+                return Err(error);
+            }
+        };
+        if matches!(outcome, Outcome::StaleFence | Outcome::Superseded) {
+            work.release_displaced_claim(routing, &claim, &candidate)
+                .await;
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     pub(crate) fn install_sealed_retirements(
@@ -358,12 +388,19 @@ impl SandboxWorker {
                     continue;
                 }
                 if !placement_accepts(routing, &candidate) {
+                    work.release_displaced_claim(routing, &claim, &candidate)
+                        .await;
                     return first_error.map_or(Ok(completed), Err);
                 }
                 match work.execute_claimed(self, &claim, now).await {
-                    Ok(Outcome::Superseded | Outcome::StaleFence) => {}
+                    Ok(Outcome::Superseded | Outcome::StaleFence) => {
+                        work.release_displaced_claim(routing, &claim, &candidate)
+                            .await;
+                    }
                     Ok(_) => completed += 1,
                     Err(error) => {
+                        work.release_displaced_claim(routing, &claim, &candidate)
+                            .await;
                         first_error.get_or_insert(error);
                     }
                 }

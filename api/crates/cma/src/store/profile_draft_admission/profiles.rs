@@ -54,6 +54,7 @@ pub(in crate::store) async fn create(
             Err(Error::Driver(error))
                 if store.lifecycle_claim.is_some()
                     && attempt + 1 < TRANSACTION_ATTEMPTS
+                    && !is_duplicate_key(&error)
                     && is_confirmed_body_retry(&error) => {}
             Err(error) => return Err(create_error(error)),
         }
