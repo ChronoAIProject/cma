@@ -245,20 +245,26 @@ pub(in crate::store) async fn apply_removal(
         return Ok(workspace);
     };
 
-    Box::pin(stage_child_controls(
-        store,
-        &mut scope,
-        &prepared.lease,
-        prepared.parent.status,
-        &prepared.children.agents,
-        at,
-    ))
-    .await?;
-    let session = scope.release();
-    let children = read_removal_children(store, &workspace, session).await?;
-    if children.identities() != prepared.children.identities() || !children.is_terminal() {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
+    let (session, children) =
+        if prepared.children.agents.is_empty() && prepared.children.is_terminal() {
+            (scope.release(), prepared.children)
+        } else {
+            Box::pin(stage_child_controls(
+                store,
+                &mut scope,
+                &prepared.lease,
+                prepared.parent.status,
+                &prepared.children.agents,
+                at,
+            ))
+            .await?;
+            let session = scope.release();
+            let children = read_removal_children(store, &workspace, session).await?;
+            if children.identities() != prepared.children.identities() || !children.is_terminal() {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+            (session, children)
+        };
     settle_paused_workspace_removal(
         store,
         session,

@@ -383,15 +383,16 @@ pub(in crate::store) async fn adopt_workspace(
     candidate: &Workspace,
     session: &mut ClientSession,
 ) -> Result<Option<Workspace>, SandboxStoreError> {
+    if candidate.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
+        || candidate.sandbox_id != sandbox.id
+    {
+        return Ok(None);
+    }
     let Some(record) = claimed(store, sandbox, session).await? else {
         return Ok(None);
     };
     let owned = record.ownership.as_ref().expect("validated ownership");
-    if candidate.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
-        || candidate.profile != owned.workspace
-        || candidate.owner != owned.owner
-        || candidate.sandbox_id != sandbox.id
-    {
+    if candidate.profile != owned.workspace || candidate.owner != owned.owner {
         return Ok(None);
     }
     let prepared = &record.payload.workspaces[0];

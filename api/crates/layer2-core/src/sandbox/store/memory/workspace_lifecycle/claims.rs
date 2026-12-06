@@ -26,7 +26,10 @@ impl InMemorySandboxStore {
             || parent.lifecycle.checkpoint_capture.is_some()
             || (parent.defers_lifecycle_workspace(current)
                 && !current.profile_bootstrap_is_ready(parent))
-            || parent.status == SandboxStatus::Rotating
+            || matches!(
+                parent.status,
+                SandboxStatus::Rotating | SandboxStatus::Reviving
+            )
         {
             return Ok(None);
         }

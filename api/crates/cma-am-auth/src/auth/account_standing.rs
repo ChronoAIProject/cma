@@ -260,7 +260,9 @@ impl AuthState {
                 .is_some_and(|path| {
                     matches!(
                         path.as_str(),
-                        "/api/v1/sandboxes/{id}" | "/api/v1/agui/events"
+                        "/api/v1/sandboxes/{id}"
+                            | "/api/v1/workspaces/{id}"
+                            | "/api/v1/agui/events"
                     )
                 })
         {
