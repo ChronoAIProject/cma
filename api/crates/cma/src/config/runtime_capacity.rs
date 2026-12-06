@@ -5,11 +5,19 @@ use std::time::Duration;
 pub(super) fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<RuntimeCapacityConfig, String> {
+    let request_limit = number(lookup, "CHRONO_RUNTIME_REQUEST_LIMIT", 32, 1, 4096)?;
+    let default_request_reserve = RuntimeCapacityConfig::default_request_reserve_for(request_limit);
     let config = RuntimeCapacityConfig {
         stream_limit: number(lookup, "CHRONO_RUNTIME_STREAM_LIMIT", 64, 1, 4096)?,
-        request_limit: number(lookup, "CHRONO_RUNTIME_REQUEST_LIMIT", 32, 1, 4096)?,
+        request_limit,
         stream_reserve: number(lookup, "CHRONO_RUNTIME_STREAM_RESERVE", 0, 0, 4095)?,
-        request_reserve: number(lookup, "CHRONO_RUNTIME_REQUEST_RESERVE", 8, 0, 4095)?,
+        request_reserve: number(
+            lookup,
+            "CHRONO_RUNTIME_REQUEST_RESERVE",
+            default_request_reserve,
+            0,
+            4095,
+        )?,
         native_http_session_reserve: number(
             lookup,
             "CHRONO_RUNTIME_NATIVE_HTTP_SESSION_RESERVE",
@@ -122,5 +130,41 @@ mod tests {
             assert!(from_lookup(&mut |name| Ok((name == key).then(|| value.into()))).is_err());
         }
         assert!(from_lookup(&mut |_| Err("lookup failed".into())).is_err());
+    }
+
+    #[test]
+    fn small_request_limits_with_omitted_reserve_remain_valid_and_reject_explicit_overflow() {
+        for (limit, expected_reserve) in [(1, 0), (2, 1), (4, 1), (8, 2), (32, 8)] {
+            let limit_text = limit.to_string();
+            let config = from_lookup(&mut |key| {
+                Ok((key == "CHRONO_RUNTIME_REQUEST_LIMIT").then(|| limit_text.clone()))
+            })
+            .unwrap_or_else(|err| panic!("limit={limit} should parse cleanly: {err}"));
+            assert_eq!(config.request_limit, limit);
+            assert_eq!(config.request_reserve, expected_reserve);
+            assert!(config.usable_requests() >= 1);
+
+            let explicit_zero = from_lookup(&mut |key| {
+                Ok(match key {
+                    "CHRONO_RUNTIME_REQUEST_LIMIT" => Some(limit_text.clone()),
+                    "CHRONO_RUNTIME_REQUEST_RESERVE" => Some("0".into()),
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|err| panic!("limit={limit} reserve=0 should parse cleanly: {err}"));
+            assert_eq!(explicit_zero.request_reserve, 0);
+
+            let overflow = from_lookup(&mut |key| {
+                Ok(match key {
+                    "CHRONO_RUNTIME_REQUEST_LIMIT" => Some(limit_text.clone()),
+                    "CHRONO_RUNTIME_REQUEST_RESERVE" => Some(limit_text.clone()),
+                    _ => None,
+                })
+            });
+            assert!(
+                overflow.is_err(),
+                "explicit reserve >= limit must fail for limit={limit}"
+            );
+        }
     }
 }

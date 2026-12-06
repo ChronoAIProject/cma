@@ -65,8 +65,11 @@ struct State {
     reject_next_upgrade: AtomicBool,
     fault: AtomicUsize,
     pod_reads: AtomicUsize,
+    pod_list_reads: AtomicUsize,
+    pod_get_reads: AtomicUsize,
     opened: AtomicUsize,
     active: AtomicUsize,
+    peak_active: AtomicUsize,
     requests: StdMutex<Vec<String>>,
     runtimes: StdMutex<BTreeMap<String, String>>,
 }
@@ -89,7 +92,7 @@ impl Drop for Fixture {
 
 #[path = "native_transport_discovery_fixture.rs"]
 mod discovery_fixture;
-use discovery_fixture::{handle, name_hash, object, pods, sandbox_uid};
+use discovery_fixture::{handle, name_hash, object, pod, pods, sandbox_uid};
 impl Fixture {
     pub(in crate::hosted::provider_transport) async fn forward_to(
         address: std::net::SocketAddr,
@@ -300,7 +303,8 @@ async fn api_request(
             assert!(preparing.is_some(), "unexpected upgrade failure");
             return;
         };
-        state.active.fetch_add(1, Ordering::SeqCst);
+        let current = state.active.fetch_add(1, Ordering::SeqCst) + 1;
+        state.peak_active.fetch_max(current, Ordering::SeqCst);
         let _active = Active(state.clone());
         serve_forwarder(ws, mode, is_exec, state, token).await;
     } else {
@@ -315,9 +319,20 @@ async fn api_request(
                 object["metadata"]["annotations"] = json!({"cma/runtime-generation":"1"});
             }
             object
+        } else if let Some(pod_path) = path.strip_prefix("/api/v1/namespaces/fixture/pods/") {
+            state.pod_reads.fetch_add(1, Ordering::SeqCst);
+            state.pod_get_reads.fetch_add(1, Ordering::SeqCst);
+            if state.hold_next_pod_reply.swap(false, Ordering::SeqCst) {
+                state.pod_reply_entered.notify_one();
+                state.pod_reply_release.notified().await;
+            }
+            let pod_name = pod_path.split('?').next().unwrap();
+            let name = pod_name.strip_suffix("-pod").unwrap();
+            pod(&state, name)
         } else {
             assert!(path.starts_with("/api/v1/namespaces/fixture/pods?"));
             state.pod_reads.fetch_add(1, Ordering::SeqCst);
+            state.pod_list_reads.fetch_add(1, Ordering::SeqCst);
             if state.hold_next_pod_reply.swap(false, Ordering::SeqCst) {
                 state.pod_reply_entered.notify_one();
                 state.pod_reply_release.notified().await;

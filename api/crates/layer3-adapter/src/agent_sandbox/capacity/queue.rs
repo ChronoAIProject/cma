@@ -184,6 +184,7 @@ impl RuntimeCapacityAuthority {
     /// Admit an unpooled `open_agent_complete` request within the existing
     /// request cap while keeping Continuity/Control headroom protected.
     /// Waiters hold zero `RuntimePermit`s until capacity opens.
+    #[cfg(test)]
     pub(crate) async fn acquire_open_request(
         self: &Arc<Self>,
         class: RuntimeWorkloadClass,
@@ -211,6 +212,97 @@ impl RuntimeCapacityAuthority {
                 }
             }
             notified.await;
+        }
+    }
+
+    /// Non-blocking attempt to acquire an unpooled open-request permit so
+    /// callers holding a unified session slot never block across permit wait.
+    pub(crate) fn try_acquire_open_request(
+        self: &Arc<Self>,
+        class: RuntimeWorkloadClass,
+    ) -> Option<RuntimePermit> {
+        let class = class.effective();
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if class != RuntimeWorkloadClass::Ordinary {
+            return self.take(RuntimePermitKind::Request, class);
+        }
+        if state.privileged_waiters == 0 && state.queue.is_empty() {
+            return self.take_with_reserve(
+                RuntimePermitKind::Request,
+                class,
+                self.unpooled_request_reserve(),
+            );
+        }
+        None
+    }
+
+    /// Wait until an unpooled open-request permit can be retried without
+    /// holding either a session slot or a request permit during the wait.
+    pub(crate) async fn wait_open_request_available(
+        self: &Arc<Self>,
+        class: RuntimeWorkloadClass,
+    ) -> Result<(), RuntimeCapacityFailure> {
+        let class = class.effective();
+        let deadline = (class != RuntimeWorkloadClass::Ordinary)
+            .then(|| Instant::now() + self.config.request_queue_max_wait.min(PRIVILEGED_WAIT_CAP));
+        let _waiter = if class != RuntimeWorkloadClass::Ordinary {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if self.requests.available_permits() > 0 {
+                return Ok(());
+            }
+            state.privileged_waiters += 1;
+            Some(PrivilegedWaiter {
+                authority: self.clone(),
+            })
+        } else {
+            None
+        };
+        let reserve = self.unpooled_request_reserve();
+        loop {
+            if let Some(deadline) = deadline {
+                if Instant::now() >= deadline {
+                    return Err(self.refuse(
+                        RuntimePermitKind::Request,
+                        class,
+                        RuntimeCapacityReason::Exhausted,
+                    ));
+                }
+            }
+            let notified = self.wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let available = self.requests.available_permits();
+                let ready = if class != RuntimeWorkloadClass::Ordinary {
+                    available > 0
+                } else {
+                    state.privileged_waiters == 0 && state.queue.is_empty() && available > reserve
+                };
+                if ready {
+                    return Ok(());
+                }
+            }
+            if let Some(deadline) = deadline {
+                if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                    return Err(self.refuse(
+                        RuntimePermitKind::Request,
+                        class,
+                        RuntimeCapacityReason::Exhausted,
+                    ));
+                }
+            } else {
+                notified.await;
+            }
         }
     }
 }

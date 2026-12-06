@@ -23,8 +23,9 @@ pub(super) fn name_hash(name: &str) -> String {
     });
     format!("{hash:08x}")
 }
-pub(super) fn pods(state: &State, name: &str) -> Value {
-    let mut pods = json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"8"},"items":[{
+pub(super) fn pod(state: &State, name: &str) -> Value {
+    let mut pod = json!({
+        "apiVersion":"v1","kind":"Pod",
         "metadata":{"name":format!("{name}-pod"),"namespace":"fixture","uid":if state.replaced.load(Ordering::SeqCst) {"replacement-pod"} else {"original-pod"},
             "labels":{"cma/control-plane":"fixture","agents.x-k8s.io/sandbox-name-hash":name_hash(name)},
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":name,
@@ -33,13 +34,15 @@ pub(super) fn pods(state: &State, name: &str) -> Value {
         "containerStatuses":[{"name":"runtime","image":"runtime","imageID":"sha256:runtime","ready":true,
             "restartCount":if state.restarted.load(Ordering::SeqCst) {1} else {0},
             "containerID":if state.missing_incarnation.load(Ordering::SeqCst) {""} else if state.restarted.load(Ordering::SeqCst) {"containerd://replacement"} else {"containerd://original"},
-            "state":{"running":{}}}]}}]});
+            "state":{"running":{}}}]}});
     if state.retained_evidence.load(Ordering::SeqCst) {
-        let pod = &mut pods["items"][0];
         pod["spec"] = json!({"containers":[{"name":"runtime"}]});
         let container = &mut pod["status"]["containerStatuses"][0];
         container["imageID"] = json!(format!("containerd://sha256:{}", "c".repeat(64)));
         container["state"]["running"]["startedAt"] = json!("2026-09-05T00:00:00Z");
     }
-    pods
+    pod
+}
+pub(super) fn pods(state: &State, name: &str) -> Value {
+    json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"8"},"items":[pod(state, name)]})
 }

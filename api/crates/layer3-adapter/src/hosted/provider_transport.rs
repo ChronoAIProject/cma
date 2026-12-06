@@ -81,6 +81,8 @@ struct TransportState {
     native_http:
         BTreeMap<(RuntimeHandle, native_pool::NativeHttpLane), Arc<native_pool::NativeHttpSlot>>,
     native_ephemeral: BTreeMap<RuntimeHandle, Vec<native_transport::ephemeral::EphemeralFence>>,
+    native_ephemeral_sessions: Arc<std::sync::atomic::AtomicUsize>,
+    native_session_wake: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Clone)]
@@ -163,6 +165,11 @@ impl TransportState {
     fn advance_slot_epoch(&mut self, key: &(RuntimeHandle, AgentSlot)) {
         let epoch = self.slot_epochs.entry(key.clone()).or_default();
         *epoch = epoch.wrapping_add(1);
+    }
+
+    fn ephemeral_sessions(&self) -> usize {
+        self.native_ephemeral_sessions
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 

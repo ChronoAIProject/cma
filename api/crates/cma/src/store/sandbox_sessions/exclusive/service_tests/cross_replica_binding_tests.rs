@@ -253,6 +253,12 @@ impl NativeReceiver {
                     }),
                 )
                 .route(
+                    "/api/v1/namespaces/fixture/pods/member-pod",
+                    get(|State(state): State<Arc<ReceiverState>>| async move {
+                        Json(state.pods["items"][0].clone())
+                    }),
+                )
+                .route(
                     "/api/v1/namespaces/fixture/pods/member-pod/portforward",
                     get(portforward),
                 )
