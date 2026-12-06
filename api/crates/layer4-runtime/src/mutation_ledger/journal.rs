@@ -1,7 +1,9 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use super::{budget, invalid, processes, storage_error};
+use super::{
+    budget, conflict_cleanup_evidence::PreBindingRefusalFence, invalid, processes, storage_error,
+};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 use crate::mutation_journal::{Operation, Record, Status};
@@ -176,24 +178,67 @@ pub(super) fn finish(db: &Connection, config: &RuntimeConfig, record: &Record) -
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum MutationOutcome {
-    Completed { receipt: serde_json::Value },
-    Failed { code: String, detail: String },
-    Indeterminate { code: String, detail: String },
+    Completed {
+        receipt: serde_json::Value,
+    },
+    Failed {
+        code: String,
+        detail: String,
+    },
+    PreBindingRefused {
+        code: String,
+        detail: String,
+        provenance: Box<PreBindingRefusalFence>,
+    },
+    Indeterminate {
+        code: String,
+        detail: String,
+    },
 }
 
 impl MutationOutcome {
     pub(super) fn state(&self) -> i64 {
         match self {
             Self::Completed { .. } => 2,
-            Self::Failed { .. } => 3,
+            Self::Failed { .. } | Self::PreBindingRefused { .. } => 3,
             Self::Indeterminate { .. } => 4,
+        }
+    }
+
+    pub(super) fn matches_finish(&self, next: &Self) -> bool {
+        if self == next {
+            return true;
+        }
+        matches!(
+            (self, next),
+            (
+                Self::PreBindingRefused {
+                    code: prior_code,
+                    detail: prior_detail,
+                    ..
+                },
+                Self::Failed { code, detail },
+            ) if prior_code == code && prior_detail == detail
+        )
+    }
+
+    pub(crate) fn into_result_parts(
+        self,
+    ) -> std::result::Result<serde_json::Value, (String, String)> {
+        match self {
+            Self::Completed { receipt } => Ok(receipt),
+            Self::Failed { code, detail }
+            | Self::PreBindingRefused { code, detail, .. }
+            | Self::Indeterminate { code, detail } => Err((code, detail)),
         }
     }
 
     pub(super) fn encode(&self) -> Result<Vec<u8>> {
         match self {
             Self::Completed { receipt } if !receipt.is_object() => return Err(invalid()),
-            Self::Failed { code, detail } | Self::Indeterminate { code, detail }
+            Self::Failed { code, detail }
+            | Self::PreBindingRefused { code, detail, .. }
+            | Self::Indeterminate { code, detail }
                 if code.is_empty()
                     || code.len() > 128
                     || detail.chars().count() > 1_024
@@ -204,6 +249,9 @@ impl MutationOutcome {
                 return Err(invalid());
             }
             _ => {}
+        }
+        if let Self::PreBindingRefused { provenance, .. } = self {
+            provenance.validate()?;
         }
         let bytes = serde_json::to_vec(self).map_err(|_| invalid())?;
         if bytes.len() > 1024 * 1024 {

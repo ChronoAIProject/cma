@@ -316,14 +316,9 @@ pub(crate) fn mutation_fingerprint<T: Serialize>(payload: &T) -> Result<[u8; 32]
 }
 
 fn mutation_receipt<R: DeserializeOwned>(outcome: MutationOutcome) -> Result<R> {
-    match outcome {
-        MutationOutcome::Completed { receipt } => {
-            serde_json::from_value(receipt).map_err(|_| invalid_receipt())
-        }
-        MutationOutcome::Failed { code, detail }
-        | MutationOutcome::Indeterminate { code, detail } => {
-            Err(RuntimeError::recorded(code, detail, false))
-        }
+    match outcome.into_result_parts() {
+        Ok(receipt) => serde_json::from_value(receipt).map_err(|_| invalid_receipt()),
+        Err((code, detail)) => Err(RuntimeError::recorded(code, detail, false)),
     }
 }
 
