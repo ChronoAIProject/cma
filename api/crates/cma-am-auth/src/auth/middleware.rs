@@ -17,6 +17,7 @@ use layer2_core::dependency_diagnostics::{
 };
 
 mod failure_diagnostics;
+mod post_auth;
 
 pub async fn attach_subject(
     state: State<Arc<AuthState>>,
@@ -190,58 +191,28 @@ async fn attach_subject_inner(
     let mut request_evidence = None;
     if let Some((resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
-        let opening_standing = match auth
-            .attach_account_standing(&mut request, &resolved.subject, owner_session.is_some())
-            .await
+        let post_auth = match Box::pin(post_auth::verify(
+            &auth,
+            &request,
+            &resolved,
+            owner_session.is_some(),
+            verified_proxy,
+        ))
+        .await
         {
-            Ok(opening) => opening,
+            Ok(evidence) => evidence,
             Err(response) => return response,
         };
+        if let Some(opening) = &post_auth.opening_standing {
+            request.extensions_mut().insert(opening.clone());
+        }
         request_evidence = super::identity_lifetime::RequestEvidence::capture(
             &auth,
             &resolved,
             &receipts,
-            opening_standing,
+            post_auth.opening_standing,
+            post_auth.api_bearer_custody,
         );
-        if crate::request_audit::active() {
-            use crate::request_audit::{self, Credential, VerifiedActor};
-            use layer2_core::resource_access::CredentialSource;
-            use layer2_core::ActivityChannel;
-
-            let (channel, credential, scope) = match resolved.credential_source {
-                _ if verified_proxy => (ActivityChannel::Api, Credential::IdentityProxy, "proxy"),
-                CredentialSource::Retained
-                    if matches!(auth.mode, super::AuthMode::Provider { .. }) =>
-                {
-                    (ActivityChannel::Web, Credential::WebSession, "personal")
-                }
-                CredentialSource::Binding => {
-                    (ActivityChannel::Service, Credential::BindingKey, "binding")
-                }
-                CredentialSource::Independent { .. } => {
-                    let credential = if super::bearer::bearer_token(request.headers())
-                        .is_some_and(|token| super::agent_keys::is_agent_key(&token))
-                    {
-                        Credential::AgentKey
-                    } else {
-                        Credential::DirectBearer
-                    };
-                    (ActivityChannel::Api, credential, "personal")
-                }
-                _ => (ActivityChannel::Unknown, Credential::Other, "unspecified"),
-            };
-            if request_audit::bind(VerifiedActor {
-                subject: resolved.subject.clone(),
-                channel,
-                credential,
-                scope,
-            })
-            .await
-            .is_err()
-            {
-                return store_failure();
-            }
-        }
         if request.uri().path() == "/api/v1/bots"
             || request.uri().path().starts_with("/api/v1/bots/")
         {

@@ -10,6 +10,54 @@ use crate::auth::{
 use layer2_core::resource_access::{CallerContext, CredentialSource};
 
 impl AuthState {
+    /// Pure read-only prefetch of an immutable API bearer custody row so
+    /// ingress middleware can overlap it with standing and audit binding.
+    pub(in crate::auth) async fn prefetch_api_bearer_custody(
+        &self,
+        resolved: &RequestAuth,
+        method: &axum::http::Method,
+        matched_path: Option<&str>,
+    ) -> Option<ApiBearerCustody> {
+        if *method != axum::http::Method::POST
+            || !matches!(
+                matched_path,
+                Some(
+                    "/api/v1/agents/{id}/input"
+                        | "/api/v1/agents/{id}/steer"
+                        | "/api/v1/agents/{id}/interrupt"
+                        | "/api/v1/agents/{id}/approvals/{request_id}"
+                        | "/api/v1/responses"
+                        | "/api/v2/responses"
+                        | "/api/v2/agents/{agent_id}/responses"
+                        | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input"
+                        | "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt"
+                        | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
+                        | "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation"
+                        | "/api/v1/agui/run"
+                )
+            )
+        {
+            return None;
+        }
+        let (CredentialSource::Independent { .. }, Some(token)) = (
+            resolved.credential_source,
+            resolved.delegated_credential.as_deref(),
+        ) else {
+            return None;
+        };
+        if !self.permits_oauth_or_key_commands(token) {
+            return None;
+        }
+        let credential = self.provider_credential_context(&resolved.subject, token)?;
+        let id = ApiBearerCustody::identity(
+            &credential.issuer,
+            &resolved.subject,
+            &credential.credential_id,
+        )
+        .ok()?;
+        self.store.api_bearer(&id).await.ok().flatten()
+    }
+
     pub async fn independent_command_authority(
         &self,
         context: &CallerContext,
@@ -22,14 +70,20 @@ impl AuthState {
         {
             return Err(CommandAuthorizationError::Revoked);
         }
-        // Read before inserting so steady-state API requests avoid a duplicate-key
-        // write failure and second lookup on every command.
-        match self
-            .store
-            .api_bearer(&record.id)
-            .await
-            .map_err(|_| CommandAuthorizationError::Unavailable)?
-        {
+        // Reuse the read-only custody lookup overlapped during ingress middleware
+        // when it already observed the immutable record for this exact request;
+        // otherwise read before inserting so steady-state API requests avoid a
+        // duplicate-key write failure and second lookup on every command.
+        let existing =
+            match super::super::identity_lifetime::request_api_bearer_custody(self, &record.id) {
+                Some(existing) => Some(existing),
+                None => self
+                    .store
+                    .api_bearer(&record.id)
+                    .await
+                    .map_err(|_| CommandAuthorizationError::Unavailable)?,
+            };
+        match existing {
             Some(existing) if existing == record => {
                 if record
                     .expires_at
