@@ -9,6 +9,10 @@ pub(super) const MEMBER: &str =
 pub(super) const VOLUME: &str =
     "/api/v1/namespaces/cma-test/persistentvolumeclaims/home-warm-member";
 
+pub(super) fn member_path(name: &str) -> String {
+    format!("{}/{name}", MEMBER.rsplit_once('/').unwrap().0)
+}
+
 pub(super) async fn assigned(fixture: &Fixture) -> NativePoolClaim {
     assigned_spec(fixture, &spec()).await
 }
@@ -63,10 +67,7 @@ pub(super) async fn assigned_spec_with_member(
         "spec":blueprint,"status":{"conditions":[{"type":"Ready","status":"True","observedGeneration":1}]}});
     {
         let mut state = fixture.state.lock().unwrap();
-        state.rows.insert(
-            format!("{}/sandboxes/{name}", super::fixture::prefix()),
-            member,
-        );
+        state.rows.insert(member_path(name), member);
         state.rows.insert(
             format!("/api/v1/namespaces/cma-test/persistentvolumeclaims/{volume_name}"),
             volume,
@@ -80,10 +81,9 @@ fn member_observed(fixture: &Fixture) {
 }
 
 fn observe_member_generation(fixture: &Fixture, name: &str) {
-    fixture.edit("sandboxes", name, |row| {
-        row["status"]["conditions"][0]["observedGeneration"] =
-            row["metadata"]["generation"].clone();
-    });
+    let mut state = fixture.state.lock().unwrap();
+    let row = state.rows.get_mut(&member_path(name)).unwrap();
+    row["status"]["conditions"][0]["observedGeneration"] = row["metadata"]["generation"].clone();
 }
 
 pub(super) async fn adopted(

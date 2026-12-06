@@ -1,6 +1,6 @@
 use super::{
     fixture::{prefix, Fixture},
-    home_tests::{adopted, assigned_spec_with_member, MEMBER, VOLUME},
+    home_tests::{adopted, assigned_spec_with_member, member_path, MEMBER, VOLUME},
     network_policy_tests,
     read_fixture::{failure, Gate, Reads},
     runtime_tests, tests, NativeFsGroupChangePolicy, NativePoolClaim,
@@ -91,7 +91,8 @@ async fn pre_bind_startup_error(
     let admission = Admission::with_member(HomeVolumeMode::NativeVctFullHomeV2, cold_member).await;
     let name = admission.claim.sandbox_name.as_deref().unwrap();
     let pod_path = format!("{PODS}/{name}");
-    let mut member = admission.fixture.row("sandboxes", name);
+    let member_path = member_path(name);
+    let mut member = admission.fixture.state.lock().unwrap().rows[&member_path].clone();
     member["metadata"]["creationTimestamp"] = json!(CLAIM_CREATED);
     member["status"]["conditions"][0]["status"] = json!("False");
     admission
@@ -130,7 +131,7 @@ async fn pre_bind_startup_error(
     let reads = Reads::new(
         &admission.fixture,
         BTreeMap::from([
-            (format!("{}/sandboxes/{name}", prefix()), (200, member)),
+            (member_path, (200, member)),
             (
                 PODS.into(),
                 (
