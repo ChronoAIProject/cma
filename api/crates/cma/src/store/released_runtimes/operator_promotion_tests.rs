@@ -11,7 +11,7 @@ use super::super::{
     BootWriter, MongoReleasedRuntimes, StoreReleasedRuntime, TransitionDocument, COLLECTION,
 };
 use super::{image, lanes};
-use crate::runtime_pointer::operator::promote::{promote, PromotionRefusal};
+use crate::runtime_pointer::operator::promote::{promote, promote_when_settled, PromotionRefusal};
 use crate::runtime_pointer::operator::set_following;
 
 const DEPLOYMENT: &str = "deployment-a";
@@ -155,5 +155,61 @@ async fn an_operator_promotes_a_frozen_lane_through_one_fenced_transition() {
             .image,
         target
     );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn operator_command_waits_for_unsettled_writer_cohort_to_settle() {
+    let (client, name, lanes) = lanes().await;
+    let database = client.database(&name);
+    let bootstrap = ReleasedLaneRecord::bootstrap(ReleasedLane::Agent, image('a'), "t0").unwrap();
+    lanes.bootstrap(bootstrap).await.unwrap();
+    let before = lanes.load(ReleasedLane::Agent).await.unwrap().unwrap();
+    let target = image('b');
+
+    let writer = ready_member(&database, &lanes).await;
+    assert!(matches!(
+        promote_when_settled(&lanes, ReleasedLane::Agent, &target, Duration::ZERO).await,
+        Err(PromotionRefusal::Store(SandboxStoreError::Conflict))
+    ));
+    assert_eq!(
+        lanes.load(ReleasedLane::Agent).await.unwrap(),
+        Some(before.clone())
+    );
+
+    let settle_db = database.clone();
+    let settle_writer = writer.clone();
+    let settler = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        settle(&settle_db, &settle_writer).await;
+    });
+    let released =
+        promote_when_settled(&lanes, ReleasedLane::Agent, &target, Duration::from_secs(5))
+            .await
+            .unwrap();
+    settler.await.unwrap();
+
+    assert_eq!(released.active.image, target);
+    assert_eq!(released.active.revision, before.active.revision + 1);
+    assert!(released.frozen);
+    assert!(released.candidate.is_none());
+    assert_eq!(
+        promotion_history(&lanes).await,
+        std::slice::from_ref(&target)
+    );
+
+    // Non-conflict refusals still fail immediately without waiting.
+    set_following(&lanes, true).await.unwrap();
+    assert!(matches!(
+        promote_when_settled(
+            &lanes,
+            ReleasedLane::Agent,
+            &image('c'),
+            Duration::from_secs(5)
+        )
+        .await,
+        Err(PromotionRefusal::Following(ReleasedLane::Agent))
+    ));
     database.drop().await.unwrap();
 }
