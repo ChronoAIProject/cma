@@ -3,15 +3,12 @@ use super::{Client, Error};
 use crate::{channels::resolver::ResolvedChannel, records::RecordClient};
 use cmaeg_core::{
     activity::{ConversationKind, SourceKind},
-    channel::{
-        whatsapp::{valid_message_id, valid_meta_id},
-        WhatsappCredentials,
-    },
+    channel::WhatsappCredentials,
     message::StructuredContent,
     seal::{EventRefPayload, MasterKeyRing, ReplyAddress},
 };
 use reqwest::Method;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::sync::Arc;
 
 pub(crate) async fn authorized(
@@ -62,56 +59,8 @@ impl PreparedStructured {
         parent: &str,
         content: &StructuredContent,
     ) -> Result<Self, Error> {
-        if !valid_meta_id(phone) || !valid_meta_id(recipient) || !valid_message_id(parent) {
-            return Err(Error::Invalid);
-        }
-        content.validate().map_err(|_| Error::Invalid)?;
-        let (kind, value) = match content {
-            StructuredContent::Contact {
-                phone_number,
-                first_name,
-                last_name,
-                vcard: None,
-            } => {
-                let formatted = last_name
-                    .as_ref()
-                    .map_or_else(|| first_name.clone(), |last| format!("{first_name} {last}"));
-                let mut name = json!({"formatted_name": formatted, "first_name": first_name});
-                if let Some(last) = last_name {
-                    name["last_name"] = last.clone().into();
-                }
-                (
-                    "contacts",
-                    json!([{"name": name, "phones": [{"phone": phone_number}]}]),
-                )
-            }
-            StructuredContent::Location {
-                latitude,
-                longitude,
-                horizontal_accuracy: None,
-            } => (
-                "location",
-                json!({"latitude":latitude.to_string(), "longitude":longitude.to_string()}),
-            ),
-            StructuredContent::Venue {
-                latitude,
-                longitude,
-                title,
-                address,
-            } => (
-                "location",
-                json!({"latitude":latitude.to_string(), "longitude":longitude.to_string(), "name":title, "address":address}),
-            ),
-            // Meta has no vCard or accuracy member in these message payloads.
-            // Explicit unsupported data must never be silently discarded.
-            _ => return Err(Error::Invalid),
-        };
-        let mut body = json!({"messaging_product":"whatsapp", "recipient_type":"individual", "to":recipient,
-            "context":{"message_id":parent}, "type":kind});
-        body[kind] = value;
-        if serde_json::to_vec(&body).map_err(|_| Error::Invalid)?.len() > 32 * 1024 {
-            return Err(Error::Invalid);
-        }
+        let body = cmaeg_whatsapp::whatsapp::structured::payload(phone, recipient, parent, content)
+            .map_err(|_| Error::Invalid)?;
         Ok(Self {
             phone: phone.into(),
             recipient: recipient.into(),
