@@ -46,6 +46,9 @@ use provider::UpdateRuntime;
 #[path = "runtime_update_rollback_tests.rs"]
 mod rollback;
 pub(super) use rollback::run_expired_anchor;
+#[path = "runtime_update_assignment_refusal_tests.rs"]
+mod assignment_refusal;
+pub(super) use assignment_refusal::run_assignment_refusal_and_transient_retry;
 #[path = "runtime_update_followup_tests.rs"]
 mod followup;
 #[path = "runtime_update_live_lease_tests.rs"]

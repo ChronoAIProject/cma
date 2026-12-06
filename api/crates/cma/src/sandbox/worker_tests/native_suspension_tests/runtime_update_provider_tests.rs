@@ -13,7 +13,7 @@ use layer3_adapter::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex, OnceLock,
 };
 
@@ -38,6 +38,8 @@ pub(super) struct UpdateRuntime {
     lose_upgrade: AtomicBool,
     lose_batch: AtomicBool,
     pub(super) refuse_status: AtomicBool,
+    pub(super) refuse_upgrade: AtomicBool,
+    pub(super) upgrade_attempts: AtomicUsize,
     pub(super) allow_fence: AtomicBool,
     held_resume_permit: OnceLock<String>,
     pub(super) hold_upgrade: AtomicBool,
@@ -99,6 +101,8 @@ impl UpdateRuntime {
             lose_upgrade: AtomicBool::new(lose_transitions),
             lose_batch: AtomicBool::new(true),
             refuse_status: AtomicBool::new(false),
+            refuse_upgrade: AtomicBool::new(false),
+            upgrade_attempts: AtomicUsize::new(0),
             allow_fence: AtomicBool::new(false),
             held_resume_permit: OnceLock::new(),
             hold_upgrade: AtomicBool::new(false),
@@ -438,6 +442,7 @@ impl RetainedStartupPolicyControl for UpdateRuntime {
             Some(admission.target_image)
         );
         assert_eq!(admission.predecessor.uid, self.controller);
+        self.upgrade_attempts.fetch_add(1, Ordering::SeqCst);
         let mut state = self.state.lock().unwrap();
         assert!(!state.fenced_launches.contains(admission.operation_id));
         if self.hold_upgrade.load(Ordering::SeqCst) {
@@ -463,6 +468,11 @@ impl RetainedStartupPolicyControl for UpdateRuntime {
             state
                 .upgrade_keys
                 .insert(successor.generation, admission.operation_id.into());
+        }
+        if self.refuse_upgrade.swap(false, Ordering::SeqCst) {
+            return Err(AdapterError::Rejected(
+                "runtime assignment refused by pod=fixture-pod pod_uid=target-pod exit_code=1 detail={\"error\":\"injected_bad_handshake\"}".into(),
+            ));
         }
         if self.lose_upgrade.swap(false, Ordering::SeqCst) {
             return Err(AdapterError::Unavailable(

@@ -1,4 +1,5 @@
 //! Credential delivery only after the caller durably adopts a native pool member.
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status as KubeStatus;
 use kube::{api::AttachParams, ResourceExt};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
@@ -11,6 +12,21 @@ use crate::{
 pub(super) use crate::runtime_bootstrap::NATIVE_ASSIGNMENT_DEADLINE as ASSIGN_TIMEOUT;
 const RECEIPT_LIMIT: usize = 1024;
 const STDERR_LIMIT: usize = 4096;
+const REFUSAL_DETAIL_LIMIT: usize = 512;
+const SAFE_ASSIGNMENT_ENV_KEYS: &[&str] = &[
+    "CHRONO_SANDBOX_ID",
+    "CHRONO_RUNTIME_GENERATION",
+    "CHRONO_RUNTIME_HOME_IDENTITY",
+];
+const TRANSIENT_ASSIGNMENT_STDERR_MARKERS: &[&str] = &[
+    "runtime assignment socket is unavailable",
+    "runtime assignment timed out",
+    "runtime assignment input timed out",
+    "runtime assignment input task failed",
+    "cannot read runtime assignment",
+    "cannot send runtime assignment",
+    "cannot finish runtime assignment input",
+];
 
 impl AgentSandboxClient {
     /// The caller must validate/adopt the claim, immutable template and PVC first.
@@ -161,29 +177,70 @@ impl AgentSandboxClient {
         let bytes =
             serde_json::to_vec(request).map_err(|_| rejected("invalid runtime assignment"))?;
         let send = async {
-            stdin
-                .write_all(&bytes)
-                .await
-                .map_err(|_| unavailable("runtime assignment write failed"))?;
-            stdin
-                .shutdown()
-                .await
-                .map_err(|_| unavailable("runtime assignment EOF failed"))?;
-            drop(stdin);
-            Ok(())
-        };
-        let exit = async {
-            if status.await.as_ref().and_then(|s| s.status.as_deref()) != Some("Success") {
-                return Err(unavailable("runtime assignment command did not succeed"));
+            let result = async {
+                stdin
+                    .write_all(&bytes)
+                    .await
+                    .map_err(|_| unavailable("runtime assignment write failed"))?;
+                stdin
+                    .shutdown()
+                    .await
+                    .map_err(|_| unavailable("runtime assignment EOF failed"))?;
+                Ok(())
             }
-            Ok(())
+            .await;
+            drop(stdin);
+            Ok::<Result<()>, crate::AdapterError>(result)
         };
-        let (_, stdout, _, ()) = tokio::try_join!(
+        let exit = async { Ok::<_, crate::AdapterError>(status.await) };
+        let (sent, stdout, stderr, exit_status) = tokio::try_join!(
             send,
             bounded_output(stdout, RECEIPT_LIMIT),
             bounded_output(stderr, STDERR_LIMIT),
             exit
         )?;
+        if exit_status.as_ref().and_then(|s| s.status.as_deref()) != Some("Success") {
+            let exit_code = exit_code_from_status(exit_status.as_ref());
+            let sandbox_id = request
+                .environment
+                .get("CHRONO_SANDBOX_ID")
+                .map(String::as_str)
+                .unwrap_or("");
+            let raw_detail = if stderr.is_empty() && !stdout.is_empty() {
+                stdout.as_slice()
+            } else {
+                stderr.as_slice()
+            };
+            let sanitized = sanitize_assignment_output(raw_detail, request);
+            let status = exit_status
+                .as_ref()
+                .and_then(|s| s.status.as_deref())
+                .unwrap_or("missing");
+            let reason = exit_status
+                .as_ref()
+                .and_then(|s| s.reason.as_deref())
+                .unwrap_or("");
+            tracing::warn!(
+                pod_name = %pod_name,
+                pod_uid = %request.pod_uid,
+                sandbox_id = %sandbox_id,
+                status,
+                reason,
+                exit_code = ?exit_code,
+                stderr = %sanitized,
+                "runtime assignment command failed"
+            );
+            if let Some(code) = exit_code.filter(|_| {
+                is_permanent_assignment_refusal(exit_status.as_ref(), exit_code, &stderr)
+            }) {
+                return Err(rejected(&format!(
+                    "runtime assignment refused by pod={pod_name} pod_uid={} exit_code={code} detail={sanitized}",
+                    request.pod_uid
+                )));
+            }
+            return Err(unavailable("runtime assignment command did not succeed"));
+        }
+        sent?;
         process
             .join()
             .await
@@ -193,6 +250,104 @@ impl AgentSandboxClient {
         receipt.validate_for(request)?;
         Ok(receipt)
     }
+}
+
+fn exit_code_from_status(status: Option<&KubeStatus>) -> Option<i32> {
+    status?
+        .details
+        .as_ref()?
+        .causes
+        .as_ref()?
+        .iter()
+        .filter(|cause| cause.reason.as_deref() == Some("ExitCode"))
+        .find_map(|cause| cause.message.as_deref()?.trim().parse::<i32>().ok())
+}
+
+fn is_transient_assignment_stderr(stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr);
+    TRANSIENT_ASSIGNMENT_STDERR_MARKERS
+        .iter()
+        .any(|marker| text.contains(marker))
+}
+
+fn is_permanent_assignment_refusal(
+    status: Option<&KubeStatus>,
+    exit_code: Option<i32>,
+    stderr: &[u8],
+) -> bool {
+    let Some(status) = status else {
+        return false;
+    };
+    status.status.as_deref() == Some("Failure")
+        && status.reason.as_deref() == Some("NonZeroExitCode")
+        && exit_code.is_some_and(|code| (1..=127).contains(&code))
+        && !is_transient_assignment_stderr(stderr)
+}
+
+fn json_escaped_interior(value: &str) -> Option<String> {
+    serde_json::to_string(value)
+        .ok()
+        .and_then(|encoded| {
+            encoded
+                .strip_prefix('"')?
+                .strip_suffix('"')
+                .map(str::to_owned)
+        })
+        .filter(|escaped| !escaped.is_empty() && escaped != value)
+}
+
+fn sanitize_assignment_output(raw: &[u8], request: &RuntimeBootstrapRequest) -> String {
+    let mut text = String::from_utf8_lossy(raw).into_owned();
+    if let Some(token) = request
+        .environment
+        .get("CHRONO_RUNTIME_CONTROL_TOKEN")
+        .filter(|token| !token.is_empty())
+    {
+        if text.contains(token.as_str())
+            || json_escaped_interior(token).is_some_and(|escaped| text.contains(escaped.as_str()))
+        {
+            return "<redacted>".to_owned();
+        }
+    }
+    let mut secrets: Vec<&str> = request
+        .environment
+        .iter()
+        .filter(|(key, value)| {
+            !SAFE_ASSIGNMENT_ENV_KEYS.contains(&key.as_str()) && value.len() >= 6
+        })
+        .map(|(_, value)| value.as_str())
+        .collect();
+    secrets.sort_by(|left, right| right.len().cmp(&left.len()));
+    for secret in secrets {
+        if let Some(escaped) = json_escaped_interior(secret) {
+            text = text.replace(&escaped, "[REDACTED]");
+        }
+        text = text.replace(secret, "[REDACTED]");
+    }
+    let mut collapsed = String::with_capacity(text.len());
+    let mut previous_was_space = false;
+    for ch in text.chars() {
+        if ch.is_ascii_control() {
+            if !previous_was_space {
+                collapsed.push(' ');
+                previous_was_space = true;
+            }
+        } else {
+            collapsed.push(ch);
+            previous_was_space = ch == ' ';
+        }
+    }
+    let trimmed = collapsed.trim();
+    if trimmed.len() <= REFUSAL_DETAIL_LIMIT {
+        return trimmed.to_owned();
+    }
+    let mut end = REFUSAL_DETAIL_LIMIT.saturating_sub(3).min(trimmed.len());
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut truncated = trimmed[..end].to_owned();
+    truncated.push_str("...");
+    truncated
 }
 
 async fn bounded_output(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>> {

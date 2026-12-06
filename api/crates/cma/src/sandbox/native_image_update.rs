@@ -1,15 +1,14 @@
 //! Physical effects for the persisted target and anchored rollback legs.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
 use layer3_adapter::{
-    AdapterError, NonexecutingRecoveryVerification, RetainedStartupPolicyUpgrade,
-    RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus,
-    RuntimeStatusRequest, RuntimeTransitionAction, SandboxAdapter,
+    AdapterError, NonexecutingRecoveryVerification, RuntimeAdoptionRequest, RuntimeHandle,
+    RuntimeStatus, RuntimeTransitionAction, SandboxAdapter,
 };
 
 use super::funding::SandboxFundingAdapter;
@@ -25,6 +24,7 @@ use crate::store::{
     MongoSandboxStore,
 };
 
+mod boot;
 mod reopen;
 mod rollback;
 
@@ -385,118 +385,6 @@ impl NativeImageUpdate {
             .await
             .map_err(adapter_error)
     }
-
-    async fn boot(
-        &self,
-        ctx: &OperationContext,
-        sandbox: &Sandbox,
-        original: &RuntimeAdoptionRequest,
-        permit: &ImageUpdatePermit,
-        image: &str,
-        generation: u64,
-    ) -> Result<(RuntimeHandle, RuntimeStatus, OperationContext), PhaseBError> {
-        let home = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or(PhaseBError::Fatal)?;
-        let identity = home.identity().map_err(|_| PhaseBError::Fatal)?;
-        let mut spec = original.spec.clone();
-        spec.runtime_image = Some(image.to_owned());
-        let predecessor = permit.predecessor.as_ref().ok_or(PhaseBError::Fatal)?;
-        spec.retained_journal_recovery = Some(predecessor.journal_recovery);
-        let mut successor = RuntimeProvisionRequest::new(generation, spec);
-        let mut funding_basis = sandbox.clone();
-        funding_basis.runtime = None;
-        funding_basis.lifecycle.runtime_generation_high_water = generation;
-        successor.funded_until = self
-            .funding
-            .ensure_coverage(&funding_basis, SystemTime::now())
-            .await
-            .map_err(|_| PhaseBError::RetryAfter(Duration::from_secs(1)))?;
-        let effect = match ctx.lease.phase {
-            OpExecPhase::Executing => ImageUpdateEffect::StartTarget,
-            OpExecPhase::FencingRollback => ImageUpdateEffect::StartAnchor,
-        };
-        if super::worker::image_update_replay_permit(ctx, effect)?
-            .is_some_and(|replay| &replay != permit)
-        {
-            return Err(PhaseBError::CustodyLost);
-        }
-        // Funding can outlast this attempt's lease or the leg's deadline.
-        // Recheck the admitted permit before calling the provider.
-        if self.read_permit(ctx, effect).await?.as_ref() != Some(permit) {
-            return Err(PhaseBError::CustodyLost);
-        }
-        let reservation = self
-            .store
-            .reserve_receiver_incarnation(
-                ctx,
-                crate::store::receiver_incarnation::ReceiverIncarnationTarget {
-                    revision: sandbox.revision,
-                    runtime_id: original.handle.as_str(),
-                    generation,
-                    home_identity: &identity,
-                },
-            )
-            .await
-            .map_err(store_error)?;
-        super::worker::require_sandbox_provider_placement(ctx)?;
-        let runtime = self
-            .adapter
-            .retained_startup_policy()
-            .ok_or(PhaseBError::Fatal)?
-            .upgrade_retained_runtime_policy(
-                original,
-                &successor,
-                &RetainedStartupPolicyUpgrade {
-                    operation_id: &permit.transition.operation_id,
-                    predecessor,
-                    target_image: image,
-                    successor_generation: generation,
-                    journal_recovery: predecessor.journal_recovery,
-                },
-            )
-            .await
-            .map_err(adapter_error)?;
-        if runtime != original.handle {
-            return Err(PhaseBError::Fatal);
-        }
-        let observed = self
-            .adapter
-            .runtime_status(&runtime)
-            .await
-            .map_err(adapter_error)?;
-        observed
-            .validate_for(&RuntimeStatusRequest {
-                sandbox_id: sandbox.id.to_string(),
-                generation,
-                home_identity: identity,
-            })
-            .map_err(adapter_error)?;
-        if !observed.installation_ready
-            || observed.restore_pending
-            || sandbox
-                .runtime
-                .as_ref()
-                .and_then(|runtime| runtime.boot_id.as_ref())
-                == Some(&observed.boot_id)
-        {
-            return Err(PhaseBError::Fatal);
-        }
-        let context = super::receiver_incarnation::bind_verified_receiver(
-            &self.store,
-            self.adapter.as_ref(),
-            ctx,
-            &reservation,
-            &runtime,
-            &observed,
-        )
-        .await
-        .map_err(store_error)?;
-        Ok((runtime, observed, context))
-    }
 }
 
 fn confirmed_permit(
@@ -516,10 +404,14 @@ fn store_error(error: SandboxStoreError) -> PhaseBError {
     }
 }
 
-fn adapter_error(error: AdapterError) -> PhaseBError {
+pub(super) fn classify_adapter_error(error: &AdapterError) -> PhaseBError {
     match error {
         AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
         AdapterError::Unavailable(_) => PhaseBError::RetryAfter(Duration::from_secs(1)),
         _ => PhaseBError::Fatal,
     }
+}
+
+fn adapter_error(error: AdapterError) -> PhaseBError {
+    classify_adapter_error(&error)
 }

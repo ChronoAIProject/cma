@@ -3,7 +3,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::Duration,
 };
@@ -17,6 +17,7 @@ use tokio_tungstenite::{
         Message,
     },
 };
+use tracing::instrument::WithSubscriber;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -28,6 +29,16 @@ enum Mode {
     LargeStderr,
     ReplacedPod,
     ChangedSpec,
+    PermanentRefusal {
+        exit_code: i32,
+        stderr: &'static str,
+        early_exit: bool,
+    },
+    PermanentRefusalEchoPayload,
+    TransientOnceThenSuccess {
+        status: Option<(&'static str, Option<&'static str>, Option<i32>)>,
+        stderr: &'static str,
+    },
 }
 
 struct Fixture {
@@ -136,6 +147,30 @@ impl Fixture {
                         })
                         .await
                         .unwrap();
+                    if let Mode::PermanentRefusal {
+                        exit_code,
+                        stderr: err_text,
+                        early_exit: true,
+                    } = mode
+                    {
+                        executed.fetch_add(1, Ordering::SeqCst);
+                        let mut stderr = vec![2];
+                        stderr.extend_from_slice(err_text.as_bytes());
+                        let _ = ws.send(Message::Binary(stderr)).await;
+                        let mut status = vec![3];
+                        status.extend(
+                            serde_json::to_vec(&kube_status(
+                                "Failure",
+                                Some("NonZeroExitCode"),
+                                Some(exit_code),
+                                None,
+                            ))
+                            .unwrap(),
+                        );
+                        let _ = ws.send(Message::Binary(status)).await;
+                        let _ = ws.close(None).await;
+                        continue;
+                    }
                     let mut input = Vec::new();
                     while let Some(message) = ws.next().await {
                         let Message::Binary(bytes) = message.unwrap() else {
@@ -149,7 +184,75 @@ impl Fixture {
                     }
                     let request: RuntimeBootstrapRequest = serde_json::from_slice(&input).unwrap();
                     request.validate().unwrap();
-                    executed.fetch_add(1, Ordering::SeqCst);
+                    let attempt = executed.fetch_add(1, Ordering::SeqCst);
+                    match mode {
+                        Mode::PermanentRefusal {
+                            exit_code,
+                            stderr: err_text,
+                            early_exit: false,
+                        } => {
+                            let mut stderr = vec![2];
+                            stderr.extend_from_slice(err_text.as_bytes());
+                            let _ = ws.send(Message::Binary(stderr)).await;
+                            let mut status = vec![3];
+                            status.extend(
+                                serde_json::to_vec(&kube_status(
+                                    "Failure",
+                                    Some("NonZeroExitCode"),
+                                    Some(exit_code),
+                                    Some(&request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"]),
+                                ))
+                                .unwrap(),
+                            );
+                            let _ = ws.send(Message::Binary(status)).await;
+                            let _ = ws.close(None).await;
+                            continue;
+                        }
+                        Mode::PermanentRefusalEchoPayload => {
+                            let mut stderr = vec![2];
+                            stderr.extend_from_slice(&input);
+                            let _ = ws.send(Message::Binary(stderr)).await;
+                            let mut status = vec![3];
+                            status.extend(
+                                serde_json::to_vec(&kube_status(
+                                    "Failure",
+                                    Some("NonZeroExitCode"),
+                                    Some(1),
+                                    Some(&request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"]),
+                                ))
+                                .unwrap(),
+                            );
+                            let _ = ws.send(Message::Binary(status)).await;
+                            let _ = ws.close(None).await;
+                            continue;
+                        }
+                        Mode::TransientOnceThenSuccess {
+                            status: failure_status,
+                            stderr: err_text,
+                        } if attempt == 0 => {
+                            if !err_text.is_empty() {
+                                let mut stderr = vec![2];
+                                stderr.extend_from_slice(err_text.as_bytes());
+                                let _ = ws.send(Message::Binary(stderr)).await;
+                            }
+                            if let Some((status_name, reason, exit_code)) = failure_status {
+                                let mut status = vec![3];
+                                status.extend(
+                                    serde_json::to_vec(&kube_status(
+                                        status_name,
+                                        reason,
+                                        exit_code,
+                                        Some(&request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"]),
+                                    ))
+                                    .unwrap(),
+                                );
+                                let _ = ws.send(Message::Binary(status)).await;
+                            }
+                            let _ = ws.close(None).await;
+                            continue;
+                        }
+                        _ => {}
+                    }
                     let mut receipt = RuntimeBootstrapReceipt::for_request(&request).unwrap();
                     if matches!(mode, Mode::WrongReceipt) {
                         receipt.pod_uid = "another-pod".into();
@@ -316,5 +419,233 @@ async fn exec_requires_matching_local_and_kubernetes_authority_before_sending_cr
         }
         assert!(fixture.assign(&request).await.is_err());
         assert_eq!(fixture.executions.load(Ordering::SeqCst), 0);
+    }
+}
+
+fn kube_status(
+    status: &str,
+    reason: Option<&str>,
+    exit_code: Option<i32>,
+    message: Option<&str>,
+) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("apiVersion".into(), json!("v1"));
+    map.insert("kind".into(), json!("Status"));
+    map.insert("status".into(), json!(status));
+    if let Some(reason) = reason {
+        map.insert("reason".into(), json!(reason));
+    }
+    if let Some(message) = message {
+        map.insert("message".into(), json!(message));
+    }
+    if let Some(code) = exit_code {
+        map.insert(
+            "details".into(),
+            json!({"causes": [{"reason": "ExitCode", "message": code.to_string()}]}),
+        );
+    }
+    Value::Object(map)
+}
+
+struct LogCapture(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogCapture {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn exec_maps_permanent_nonzero_refusal_to_rejected_and_emits_structured_warn() {
+    let fixture = Fixture::start(Mode::PermanentRefusal {
+        exit_code: 1,
+        stderr: "{\"error\":\"injected_bad_handshake\",\"contract\":\"invalid\"}\n",
+        early_exit: false,
+    })
+    .await;
+    let request = fixture.request();
+    let token = request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"].clone();
+    let output = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let sink = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || LogCapture(sink.clone()))
+        .finish();
+    let error = fixture
+        .assign(&request)
+        .with_subscriber(subscriber)
+        .await
+        .unwrap_err();
+    let crate::AdapterError::Rejected(message) = error else {
+        panic!("expected permanent refusal to return Rejected, got {error:?}");
+    };
+    assert!(message.contains("pod=claimed-pod"), "{message}");
+    assert!(message.contains("pod_uid=original-pod"), "{message}");
+    assert!(message.contains("exit_code=1"), "{message}");
+    assert!(message.contains("injected_bad_handshake"), "{message}");
+    assert!(!message.contains(&token), "{message}");
+    let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    assert_eq!(
+        log.matches("runtime assignment command failed").count(),
+        1,
+        "{log}"
+    );
+    assert!(log.contains("pod_name=claimed-pod"), "{log}");
+    assert!(log.contains("pod_uid=original-pod"), "{log}");
+    assert!(log.contains("sandbox_id=logical-sandbox"), "{log}");
+    assert!(log.contains("exit_code=Some(1)"), "{log}");
+    assert!(log.contains("injected_bad_handshake"), "{log}");
+    assert!(!log.contains(&token), "{log}");
+}
+
+#[tokio::test]
+async fn exec_redacts_control_token_and_custom_secret_env_values_on_refusal() {
+    let custom_secret = "sample-value";
+    let quoted_secret = "fixture-\"quoted\"-secret-42";
+
+    let echo_fixture = Fixture::start(Mode::PermanentRefusalEchoPayload).await;
+    let mut request = echo_fixture.request();
+    request
+        .environment
+        .insert("CUSTOM_SECRET".into(), custom_secret.into());
+    request
+        .environment
+        .insert("QUOTED_SECRET".into(), quoted_secret.into());
+    let token = request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"].clone();
+    let output = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let sink = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || LogCapture(sink.clone()))
+        .finish();
+    let error = echo_fixture
+        .assign(&request)
+        .with_subscriber(subscriber)
+        .await
+        .unwrap_err();
+    let crate::AdapterError::Rejected(message) = error else {
+        panic!("expected Rejected for echoed payload refusal, got {error:?}");
+    };
+    assert!(message.contains("detail=<redacted>"), "{message}");
+    assert!(!message.contains(&token), "{message}");
+    assert!(!message.contains(custom_secret), "{message}");
+    assert!(!message.contains(quoted_secret), "{message}");
+    let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    assert!(!log.contains(&token), "{log}");
+    assert!(!log.contains(custom_secret), "{log}");
+    assert!(!log.contains(quoted_secret), "{log}");
+
+    let custom_fixture = Fixture::start(Mode::PermanentRefusal {
+        exit_code: 1,
+        stderr:
+            "handshake rejected: sample-value and fixture-\\\"quoted\\\"-secret-42\n",
+        early_exit: false,
+    })
+    .await;
+    let error = custom_fixture.assign(&request).await.unwrap_err();
+    let crate::AdapterError::Rejected(message) = error else {
+        panic!("expected Rejected for custom secret stderr refusal, got {error:?}");
+    };
+    assert!(!message.contains(custom_secret), "{message}");
+    assert!(!message.contains(quoted_secret), "{message}");
+    assert!(!message.contains("quoted"), "{message}");
+    assert!(message.contains("[REDACTED]"), "{message}");
+
+    let long_utf8 = format!("{}\n\t{}", "é".repeat(300), custom_secret);
+    let sanitized = sanitize_assignment_output(long_utf8.as_bytes(), &request);
+    assert!(
+        sanitized.len() <= REFUSAL_DETAIL_LIMIT,
+        "{}",
+        sanitized.len()
+    );
+    assert!(sanitized.ends_with("..."), "{sanitized}");
+    assert!(!sanitized.contains(custom_secret), "{sanitized}");
+}
+
+#[tokio::test]
+async fn exec_drains_stderr_and_returns_rejected_on_early_exit_before_stdin_finishes() {
+    let fixture = Fixture::start(Mode::PermanentRefusal {
+        exit_code: 2,
+        stderr: "early_refusal_before_stdin_eof\n",
+        early_exit: true,
+    })
+    .await;
+    let mut request = fixture.request();
+    request
+        .environment
+        .insert("EXTRA_PADDING".into(), "p".repeat(16 * 1024));
+    let error = fixture.assign(&request).await.unwrap_err();
+    let crate::AdapterError::Rejected(message) = error else {
+        panic!("expected Rejected on early exit with refusal stderr, got {error:?}");
+    };
+    assert!(message.contains("exit_code=2"), "{message}");
+    assert!(
+        message.contains("early_refusal_before_stdin_eof"),
+        "{message}"
+    );
+    assert_eq!(fixture.executions.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn exec_keeps_transient_failures_unavailable_and_succeeds_on_retry() {
+    let mut cases: Vec<(
+        &str,
+        Option<(&'static str, Option<&'static str>, Option<i32>)>,
+        &'static str,
+    )> = vec![
+        ("missing_status", None, "connection reset"),
+        (
+            "internal_error",
+            Some(("Failure", Some("InternalError"), Some(1))),
+            "kubelet error",
+        ),
+        ("reason_none", Some(("Failure", None, Some(1))), "generic"),
+        (
+            "missing_exit_code",
+            Some(("Failure", Some("NonZeroExitCode"), None)),
+            "no exit code",
+        ),
+        (
+            "sigkill_137",
+            Some(("Failure", Some("NonZeroExitCode"), Some(137))),
+            "killed",
+        ),
+        (
+            "sigterm_143",
+            Some(("Failure", Some("NonZeroExitCode"), Some(143))),
+            "terminated",
+        ),
+    ];
+    for marker in TRANSIENT_ASSIGNMENT_STDERR_MARKERS {
+        cases.push((
+            marker,
+            Some(("Failure", Some("NonZeroExitCode"), Some(2))),
+            marker,
+        ));
+    }
+    for (label, status, stderr) in cases {
+        let fixture = Fixture::start(Mode::TransientOnceThenSuccess { status, stderr }).await;
+        let request = fixture.request();
+        let error = fixture.assign(&request).await.unwrap_err();
+        assert!(
+            matches!(error, crate::AdapterError::Unavailable(_)),
+            "case {label} must remain Unavailable, got {error:?}"
+        );
+        fixture
+            .assign(&request)
+            .await
+            .unwrap_or_else(|err| panic!("case {label} must succeed on retry, got {err:?}"))
+            .validate_for(&request)
+            .unwrap();
+        assert_eq!(fixture.executions.load(Ordering::SeqCst), 2, "{label}");
     }
 }
