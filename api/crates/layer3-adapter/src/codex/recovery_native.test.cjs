@@ -13,7 +13,8 @@ require('./credit_boundary_native.test.cjs');
 const evidence = process.env.CMA_EOF_EVIDENCE_ROOT || require('node:os').tmpdir();
 const nativeTarget = process.arch === 'arm64' ? 'codex-linux-arm64/vendor/aarch64-unknown-linux-musl' : 'codex-linux-x64/vendor/x86_64-unknown-linux-musl';
 const binary = process.env.CMA_CODEX_TEST_BINARY || '/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/' + nativeTarget + '/bin/codex';
-const bridgeProgram = process.env.CMA_ACP_TEST_BRIDGE || require('./persist_conversations.cjs').bridgePath;
+const { bridgePath, bridgeCommand } = require('./native_tools_fixture.cjs');
+const bridgeProgram = process.env.CMA_ACP_TEST_BRIDGE || bridgePath;
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 function assertReviewedNative() {
   assert(['cb0a15567e9a60a5820d54b0f6ae86d504dc3805c1eab21a47f70e3eb7b73a40',
@@ -51,7 +52,8 @@ sys.exit(code if code>=0 else 128-code)
 function connect(directory, home, phase) {
   const native = wrapper(directory, phase);
   const frames = [], sentFrames = [];
-  const child = spawn(process.execPath, [bridgeProgram], {
+  const [exec, args] = bridgeCommand(bridgeProgram);
+  const child = spawn(exec, args, {
     cwd: directory, detached: true,
     env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: native.launcher, RUST_LOG: 'warn' },
     stdio: ['pipe', 'pipe', 'pipe'],

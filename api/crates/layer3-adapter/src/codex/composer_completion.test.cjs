@@ -7,8 +7,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
-const { bridgePath } = require('./persist_conversations.cjs');
-const { processRpc } = require('./native_tools_fixture.cjs');
+const { bridgePath, processRpc } = require('./native_tools_fixture.cjs');
 const { controlledBinary, control } = require('./native_control_fixture.cjs');
 
 test('pinned native completion and interruption remain distinct before a replacement turn', { timeout: 60000 }, async () => {

@@ -7,10 +7,11 @@ const { createInterface } = require('node:readline');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { stop } = require('./native_tools_fixture.cjs');
+const { bridgeCommand, stop } = require('./native_tools_fixture.cjs');
 
 function connection(program, directory, home, binary) {
-  const child = spawn(process.execPath, [program], {
+  const [exec, args] = bridgeCommand(program);
+  const child = spawn(exec, args, {
     cwd: directory,
     env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: binary },
     detached: true,

@@ -7,7 +7,7 @@ import re
 # so the AM test track owns it.
 AM = frozenset({"cma", "cma-allocator-qualification"})
 # The retiree can appear in the comparison base, but never enters a current test suite.
-AM_OPTIONAL = frozenset({"cma-journey-probe", "cma-image-manager"})
+AM_OPTIONAL = frozenset({"cma-journey-probe", "cma-image-manager", "cma-codex-acp"})
 EG = frozenset({"cmaeg"})
 SHARED = frozenset({"layer1-public", "layer2-core", "layer3-adapter",
                     "layer4-runtime", "cma-service-auth", "cmaeg-core"})

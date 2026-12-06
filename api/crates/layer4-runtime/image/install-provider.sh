@@ -16,21 +16,13 @@ if [ "${RUNTIME_DESKTOP}" = "1" ]; then inputs=/tmp/cma-image-inputs/desktop-pro
 mkdir /tmp/provider-install
 cp "$inputs/package.json" "$inputs/package-lock.json" /tmp/provider-install/
 npm ci --prefix /tmp/provider-install --install-strategy=shallow --ignore-scripts --no-audit --no-fund
-# The bridge imports Zod's published modules. Its upstream source tests carry
-# example credentials and must stay outside the payload copied into the image.
-zod_source=/tmp/provider-install/node_modules/@agentclientprotocol/codex-acp/node_modules/zod/src/v4
-rm -rf "$zod_source/classic/tests" "$zod_source/mini/tests"
 cp -a /tmp/provider-install/node_modules/@openai /usr/local/lib/node_modules/
-cp -a /tmp/provider-install/node_modules/@agentclientprotocol /usr/local/lib/node_modules/
 ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex
-ln -s ../lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js /usr/local/bin/codex-acp
 rm -rf /tmp/provider-install
 npm cache clean --force
 test "$(node -p "require('/usr/local/lib/node_modules/@openai/codex/package.json').version")" = "${CODEX_VERSION}"
-test "$(node -p "require('/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/package.json').version")" = "${CODEX_ACP_VERSION}"
 test "$(codex --version)" = "codex-cli ${CODEX_VERSION}"
 echo "${CODEX_LAUNCHER_SHA256}  /usr/local/lib/node_modules/@openai/codex/bin/codex.js" | sha256sum -c -
-echo "${CODEX_ACP_UPSTREAM_SHA256}  /usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js" | sha256sum -c -
 case "${TARGETARCH}" in
   amd64)
     target=x86_64-unknown-linux-musl
