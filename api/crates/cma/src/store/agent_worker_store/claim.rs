@@ -71,7 +71,13 @@ impl MongoSandboxStore {
             "owned_workspace_cleanup_admission_v1": {"$exists": false},
             "channel_reuse_cleanup_execution": {"$exists": false},
             "$expr": {"$and": [
-                {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                {"$or": [
+                    {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                    {"$and": [
+                        {"$ne": ["$op_lease.owner_member", {"$literal": scope.member_instance_id}]},
+                        {"$ne": ["$op_lease.owner_member", {"$literal": agents::STARTUP_UNCLAIMED}]},
+                    ]},
+                ]},
                 {"$ne": [ready_at.clone(), null]},
                 {"$lte": [ready_at, "$$NOW"]},
             ]},
@@ -100,11 +106,30 @@ impl MongoSandboxStore {
             row.get_document("op_lease").map_err(invalid)?.clone(),
         )
         .map_err(invalid)?;
-        if original.op_kind != MajorOpKind::StartAgent
-            || original.op_id.is_empty()
-            || original.lease_until_ms > now_ms
-        {
+        if original.op_kind != MajorOpKind::StartAgent || original.op_id.is_empty() {
             return Ok(None);
+        }
+        if original.lease_until_ms > now_ms {
+            if original.owner_member == scope.member_instance_id
+                || original.owner_member == agents::STARTUP_UNCLAIMED
+                || original.owner_member.is_empty()
+            {
+                return Ok(None);
+            }
+            let members = self
+                .client
+                .database(&self.agents.namespace().db)
+                .collection::<Document>(crate::store::agent_ownership::MEMBERS);
+            let mut termination = crate::store::agent_ownership::terminated_incarnation_filter();
+            termination.insert("_id", &original.owner_member);
+            let dead = members
+                .find_one(termination)
+                .projection(doc! {"_id": 1})
+                .session(&mut *session)
+                .await?;
+            if dead.is_none() {
+                return Ok(None);
+            }
         }
         if let Some(first) = observed.get() {
             if first != &original || now_ms >= first.deadline_at_ms {
