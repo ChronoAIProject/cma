@@ -21,6 +21,17 @@ impl AgentSandboxPools {
         request: &ProviderSandboxRequest,
         name: &str,
     ) -> Result<DynamicObject> {
+        self.runtime_desired_with_member(origin, request, name)
+            .await
+            .map(|(desired, _)| desired)
+    }
+
+    pub(crate) async fn runtime_desired_with_member(
+        &self,
+        origin: &NativePoolHomeOrigin,
+        request: &ProviderSandboxRequest,
+        name: &str,
+    ) -> Result<(DynamicObject, Option<DynamicObject>)> {
         origin.validate_for(
             &self.config.namespace,
             &self.config.deployment,
@@ -51,7 +62,8 @@ impl AgentSandboxPools {
             if !self.member_spec(&member, origin, false)? {
                 return Err(rejected("native runtime home authority changed"));
             }
-            return self.runtime_desired_for_member(origin, &home, request, name, &member);
+            let desired = self.runtime_desired_for_member(origin, &home, request, name, &member)?;
+            return Ok((desired, Some(member)));
         }
         // The claim must still own the admitted member; disappearance or a
         // replacement claim cannot authorize a different runtime incarnation.
@@ -71,7 +83,8 @@ impl AgentSandboxPools {
                 &volume,
             )?,
         };
-        self.runtime_desired_for_home(origin, &home, request, name)
+        let desired = self.runtime_desired_for_home(origin, &home, request, name)?;
+        Ok((desired, None))
     }
 
     /// Pure rendering after the caller has verified the exact current home graph.

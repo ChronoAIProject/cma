@@ -26,6 +26,16 @@ impl AgentSandboxClient {
         request: &ProviderSandboxRequest,
         name: &str,
     ) -> Result<DynamicObject> {
+        self.desired_at_with_member(request, name)
+            .await
+            .map(|(desired, _)| desired)
+    }
+
+    pub(super) async fn desired_at_with_member(
+        &self,
+        request: &ProviderSandboxRequest,
+        name: &str,
+    ) -> Result<(DynamicObject, Option<DynamicObject>)> {
         let desired = model::desired_at(&self.config, request, &self.control_token(name), name)?;
         for volume in &request.volumes {
             let claim = self
@@ -34,7 +44,10 @@ impl AgentSandboxClient {
                 .await
                 .map_err(api_error)?;
             if let Some(origin) = self.pools.volume_origin(&claim).await? {
-                return self.pools.runtime_desired(&origin, request, name).await;
+                return self
+                    .pools
+                    .runtime_desired_with_member(&origin, request, name)
+                    .await;
             }
             let allocation: crate::HomeVolumeRequest = claim
                 .annotations()
@@ -65,7 +78,7 @@ impl AgentSandboxClient {
                 return Err(rejected("PVC UID differs from its admitted home binding"));
             }
         }
-        Ok(desired)
+        Ok((desired, None))
     }
 
     pub(super) fn matches(&self, actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {

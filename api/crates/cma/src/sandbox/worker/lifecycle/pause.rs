@@ -103,20 +103,21 @@ impl SandboxWorker {
             return Err(RetainedEffectError::CustodyLost);
         }
         let adoption = retained_runtime_request(sandbox, runtime, &self.config.deployment_id)?;
-        let permit = self
-            .retained_transition_permit(
+        let (permit, agents) = tokio::try_join!(
+            self.retained_transition_permit(
                 store,
                 ctx,
                 sandbox,
                 &adoption,
                 layer3_adapter::RuntimeTransitionAction::Suspend,
                 "pause.suspend",
-            )
-            .await?;
-        let agents = self
-            .lifecycle_agents(sandbox)
-            .await
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
+            ),
+            async {
+                self.lifecycle_agents(sandbox).await.map_err(|error| {
+                    RetainedEffectError::from(AdapterError::Unavailable(error.to_string()))
+                })
+            },
+        )?;
         for agent in agents
             .iter()
             .filter(|agent| agent.status == layer2_core::sandbox::AgentStatus::Paused)

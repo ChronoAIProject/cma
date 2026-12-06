@@ -69,12 +69,12 @@ impl HostedAdapter {
         if observe_only {
             self.backend
                 .verify_suspended(&request.handle, &rendered, false)
-                .await?;
+                .await
         } else {
             self.backend.suspend(&request.handle, &rendered).await?;
             self.states.lock().await.remove(&request.handle);
+            self.verify_spec_home(&request.spec).await
         }
-        self.verify_spec_home(&request.spec).await
     }
 
     pub(super) async fn inspect_retained_exact(

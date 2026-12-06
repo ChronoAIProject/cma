@@ -255,6 +255,36 @@ impl AgentSandboxClient {
         Ok(Some(object))
     }
 
+    async fn resolve_actual(
+        &self,
+        runtime: &RuntimeHandle,
+        prefetched: Option<DynamicObject>,
+        absent: &str,
+    ) -> Result<DynamicObject> {
+        let (_, uid) = parse_handle(runtime)?;
+        if let Some(object) = prefetched.filter(|object| object.uid().as_deref() == Some(uid)) {
+            self.owned(&object)?;
+            return Ok(object);
+        }
+        self.get(runtime).await?.ok_or_else(|| unavailable(absent))
+    }
+
+    fn suspended_initial(
+        &self,
+        uid: &str,
+        prefetched: Option<DynamicObject>,
+    ) -> Option<DynamicObject> {
+        prefetched.filter(|object| {
+            object.uid().as_deref() == Some(uid)
+                && object
+                    .data
+                    .pointer("/spec/operatingMode")
+                    .and_then(|value| value.as_str())
+                    == Some("Suspended")
+                && self.owned(object).is_ok()
+        })
+    }
+
     pub async fn inventory(&self) -> Result<Vec<DynamicObject>> {
         let mut parameters = ListParams::default().labels(&self.selector()).limit(200);
         let mut result = Vec::new();
