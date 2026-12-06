@@ -28,6 +28,13 @@ impl From<&NumberedAccessToolOpen<'_>> for NumberedOpen {
     }
 }
 
+impl NumberedOpen {
+    pub(super) fn sandbox_id(&self) -> Option<layer2_core::SandboxId> {
+        let id = &self.provenance.runtime.sandbox_id;
+        (!id.is_empty()).then(|| layer2_core::SandboxId(id.clone()))
+    }
+}
+
 impl MongoAgentAccessToolSource {
     pub(super) async fn numbered_publication(
         &self,

@@ -7,7 +7,7 @@ pub(super) struct Scope {
     pub runtime: RuntimeBinding,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct OpenRecord {
     /// Derived from the stored capability hash, never trusted from persisted data.
@@ -21,6 +21,13 @@ pub(super) struct OpenRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub numbered: Option<NumberedOpen>,
     pub conversation: Option<String>,
+}
+
+#[derive(Clone)]
+pub(super) struct WrittenReceipt {
+    pub(super) record_id: String,
+    pub(super) expected: OpenRecord,
+    pub(super) transitioned: bool,
 }
 
 impl OpenRecord {
@@ -89,25 +96,30 @@ impl MongoAgentAccessToolSource {
         }
     }
 
-    pub(super) async fn save(
+    pub(super) async fn save_receipt(
         &self,
-        record: &OpenRecord,
+        record: OpenRecord,
+        previous: Option<&OpenRecord>,
         session: &mut ClientSession,
-    ) -> Result<()> {
-        let id = hash(&self.capability_at(&record.scope, record.authority)?);
+    ) -> Result<WrittenReceipt> {
+        let record_id = hash(&self.capability_at(&record.scope, record.authority)?);
         let document = doc! {
-            "_id": &id,
+            "_id": &record_id,
             "agent_id": record.scope.creation.agent_id.as_str(),
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "record": record_bson(record).map_err(|_| Error::Unavailable)?,
+            "record": record_bson(&record).map_err(|_| Error::Unavailable)?,
         };
         self.store
             .agent_access_tools
-            .replace_one(doc! {"_id": id}, document)
+            .replace_one(doc! {"_id": &record_id}, document)
             .upsert(true)
             .session(session)
             .await?;
-        Ok(())
+        Ok(WrittenReceipt {
+            record_id,
+            transitioned: previous != Some(&record),
+            expected: record,
+        })
     }
 }
 

@@ -1,5 +1,4 @@
 //! Limited consent-request capabilities, separate from all NyxID credentials.
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use std::sync::Arc;
 
 use layer2_core::sandbox::{AgentCreationProvenance, RuntimeBinding};
@@ -14,13 +13,16 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, read_record, record_bson,
-    start_transaction, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-    TRANSACTION_ATTEMPTS,
+    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, read_record,
+    record_bson, start_transaction, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 use super::AuthEncryptionKey;
 
 mod authenticator;
+mod commit_receipt;
+#[cfg(test)]
+mod contention_tests;
+mod execution;
 #[cfg(test)]
 pub(crate) mod fixtures;
 #[cfg(test)]
@@ -49,6 +51,7 @@ pub(crate) struct MongoAgentAccessToolSource {
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     store: Arc<MongoSandboxStore>,
     records: AccessRecordAuthority,
+    operation_deadline: std::time::Duration,
 }
 
 impl MongoAgentAccessToolSource {
@@ -59,6 +62,17 @@ impl MongoAgentAccessToolSource {
         Arc::get_mut(&mut self)
             .expect("tool standing configured before sharing")
             .standing = standing;
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_operation_deadline(
+        mut self: Arc<Self>,
+        operation_deadline: std::time::Duration,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("tool deadline configured before sharing")
+            .operation_deadline = operation_deadline;
         self
     }
     async fn require_owner_available(&self, owner: &layer2_core::SubjectId) -> Result<()> {
@@ -102,119 +116,6 @@ impl MongoAgentAccessToolSource {
         }
         self.run(Operation::Setup(capability)).await?;
         Ok(())
-    }
-
-    async fn run(&self, operation: Operation<'_>) -> layer3_adapter::Result<Outcome> {
-        // Retained replay writes the same Agent while native tool setup is
-        // pending. Join the recorder's local queue before opening a snapshot,
-        // otherwise its steady progress can abort every confirmation attempt.
-        // This is scheduling only: all lineage, lease and capability checks
-        // remain in the transaction, including cross-replica write fences.
-        let agent = match &operation {
-            Operation::Resolve(_, request, _, _) => Some(AgentId(request.options.slot.0.clone())),
-            Operation::Confirm(binding, _, _) | Operation::Transport(binding, ..) => {
-                Some(AgentId(binding.scope().1 .0.clone()))
-            }
-            Operation::Authenticate(_) | Operation::Setup(_) => None,
-        };
-        let _writer = match agent {
-            Some(id) => Some(self.store.agent_writes.lock(&id).await),
-            None => None,
-        };
-        let jitter = uuid::Uuid::new_v4().as_u128() as u64;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            // Only known-aborted transactions reach another attempt. Give a
-            // concurrent lineage writer time to finish before rereading all
-            // authority; unknown commits and refusals still return immediately.
-            if attempt > 0 {
-                let delay =
-                    (100_u64 << (attempt - 1).min(3)) + (jitter.rotate_left(attempt as u32) & 31);
-                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-            }
-            let mut session = match self.store.client.start_session().await {
-                Ok(session) => session,
-                Err(error) => {
-                    operation.diagnostic("start_session", driver_category(&error), attempt);
-                    if is_transient(&error) {
-                        continue;
-                    }
-                    return Err(unavailable(()));
-                }
-            };
-            if let Err(error) = start_transaction(&mut session).await {
-                operation.diagnostic("start_transaction", driver_category(&error), attempt);
-                if is_transient(&error) {
-                    continue;
-                }
-                return Err(unavailable(()));
-            }
-            let result = match &operation {
-                Operation::Resolve(runtime, request, fence, numbered) => self
-                    .resolve_in(runtime, request, *fence, numbered.as_ref(), &mut session)
-                    .await
-                    .map(Outcome::Resolved),
-                Operation::Confirm(binding, conversation, numbered) => self
-                    .confirm_in(binding, conversation, numbered.as_ref(), &mut session)
-                    .await
-                    .map(|()| Outcome::Confirmed),
-                Operation::Authenticate(capability) => self
-                    .authenticate_in(capability, &mut session)
-                    .await
-                    .map(|identity| Outcome::Authenticated(Box::new(identity))),
-                Operation::Transport(binding, origin, conversation, sequence) => self
-                    .transport_in(binding, *origin, conversation, *sequence, &mut session)
-                    .await
-                    .map(|binding| Outcome::Resolved(Some(binding))),
-                Operation::Setup(capability) => self
-                    .setup_in(capability, &mut session)
-                    .await
-                    .map(|()| Outcome::Confirmed),
-            };
-            let result = match result {
-                Ok(value) => value,
-                Err(error) => {
-                    let _ = session.abort_guarded().await;
-                    match error {
-                        Error::Driver(error) => {
-                            operation.diagnostic("read_write", driver_category(&error), attempt);
-                            if !error
-                                .contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT)
-                                && (is_transient(&error) || is_duplicate_key(&error))
-                            {
-                                continue;
-                            }
-                            return Err(unavailable(()));
-                        }
-                        Error::Erasing => return Err(AdapterError::AccessRevoked),
-                        Error::Refused => {
-                            operation.diagnostic("read_write", "authority_rejected", attempt);
-                            return Err(refused());
-                        }
-                        Error::Unavailable => {
-                            operation.diagnostic("read_write", "storage_unavailable", attempt);
-                            return Err(unavailable(()));
-                        }
-                    }
-                }
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(result),
-                CommitOutcome::Retry(_) => {
-                    operation.diagnostic("commit", "transient_transaction", attempt);
-                    continue;
-                }
-                CommitOutcome::Unknown(_) => {
-                    operation.diagnostic("commit", "unknown_commit", attempt);
-                    return Err(unavailable(()));
-                }
-                CommitOutcome::Failed(_) => {
-                    operation.diagnostic("commit", "driver_failure", attempt);
-                    return Err(unavailable(()));
-                }
-            }
-        }
-        operation.diagnostic("retry", "retry_exhausted", TRANSACTION_ATTEMPTS - 1);
-        Err(unavailable(()))
     }
 }
 
@@ -342,6 +243,16 @@ enum Operation<'a> {
 }
 
 impl Operation<'_> {
+    fn agent_id(&self) -> Option<AgentId> {
+        match self {
+            Self::Resolve(_, request, _, _) => Some(AgentId(request.options.slot.0.clone())),
+            Self::Confirm(binding, _, _) | Self::Transport(binding, ..) => {
+                Some(AgentId(binding.scope().1 .0.clone()))
+            }
+            Self::Authenticate(_) | Self::Setup(_) => None,
+        }
+    }
+
     fn diagnostic(&self, stage: &'static str, category: &'static str, attempt: usize) {
         let (operation, agent_id) = match self {
             Self::Resolve(_, request, _, _) => ("resolve", Some(request.options.slot.as_str())),
@@ -414,6 +325,14 @@ impl From<super::agent_admission::helper_error::HelperError> for Error {
         match value {
             super::agent_admission::helper_error::HelperError::Driver(error) => Self::Driver(error),
             super::agent_admission::helper_error::HelperError::Domain(_) => Self::Refused,
+        }
+    }
+}
+impl From<super::agent_ownership::FenceError> for Error {
+    fn from(value: super::agent_ownership::FenceError) -> Self {
+        match value {
+            super::agent_ownership::FenceError::Driver(error) => Self::Driver(error),
+            super::agent_ownership::FenceError::Domain(_) => Self::Refused,
         }
     }
 }
