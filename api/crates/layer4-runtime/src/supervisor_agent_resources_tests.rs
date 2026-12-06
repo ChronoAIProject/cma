@@ -422,6 +422,40 @@ pub(crate) mod v4_slots {
         }
         assert!(fixture.supervisor.bridge(SLOT).await.is_none());
         assert!(!home.exists());
+        assert!(!home.parent().unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn v4_slot_purge_removes_empty_slot_directory() {
+        let fixture = SlotFixture::new().await;
+        let opened = fixture.opened().await.receipt;
+        let home = fixture.config.agent_home(SLOT);
+        let slot_dir = home.parent().unwrap().to_path_buf();
+        assert!(slot_dir.is_dir());
+        let purge = fixture.request(
+            2,
+            2,
+            PurgeAgentSlotPayload {
+                rt_op_id: "b".repeat(64),
+                slot: opened.resources.agent_id,
+                worktree: Some(WorktreeTarget {
+                    workspace: "project".into(),
+                    name: SLOT.into(),
+                }),
+            },
+        );
+        let receipt: PurgeAgentSlotResponse = fixture
+            .post("/runtime/agents/agent-1/purge", &purge)
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(receipt.authority_fence, 2);
+        assert_eq!(receipt.receipt.rt_op_id, purge.request.rt_op_id);
+        assert!(!home.exists());
+        assert!(!slot_dir.exists());
     }
 
     #[tokio::test]

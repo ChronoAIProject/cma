@@ -327,6 +327,9 @@ pub(crate) trait TimeoutPersistence: Send + Sync {
     ) -> Result<Confirmed<()>, SandboxStoreError>;
 }
 
+/// Headroom reserved inside StartAgent's hard deadline for rollback and purge.
+pub(crate) const START_AGENT_ROLLBACK_HEADROOM_MS: i64 = 3_000;
+
 pub(crate) struct FencedTimeoutGuard<'a> {
     persistence: &'a dyn TimeoutPersistence,
     now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
@@ -353,7 +356,13 @@ impl<'a> FencedTimeoutGuard<'a> {
         commit_c: impl AsyncFnOnce(T) -> Result<Confirmed<()>, SandboxStoreError>,
         commit_r: impl AsyncFnOnce(R, RollbackCause) -> Result<Confirmed<()>, SandboxStoreError>,
     ) -> Result<Outcome, ExecError> {
-        let deadline = ctx.lease.deadline_at_ms;
+        let deadline = match ctx.lease.op_kind {
+            MajorOpKind::StartAgent => ctx
+                .lease
+                .deadline_at_ms
+                .saturating_sub(START_AGENT_ROLLBACK_HEADROOM_MS),
+            _ => ctx.lease.deadline_at_ms,
+        };
         let cause = if ctx.lease.phase == OpExecPhase::FencingRollback {
             None
         } else {

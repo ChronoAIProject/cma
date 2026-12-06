@@ -63,4 +63,9 @@ curl -fsSL -o "$archive" "https://github.com/ChronoAIProject/codex/releases/down
 python3 /tmp/install-codex-package.py "$archive" "$package_sha" "$target" "$CODEX_VERSION" "$vendor" \
   "$native_sha" "$host_sha" "$bwrap_sha" "$rg_sha"
 rm -f "$archive"
+ln -s "${vendor}/bin/codex" /usr/local/bin/codex-native
+for helper in "${vendor}/codex-path"/*; do
+  [ -e "$helper" ] && ln -sf "$helper" "/usr/local/bin/$(basename "$helper")"
+done
 test "$(codex --version)" = "codex-cli ${CODEX_VERSION}"
+test "$(codex-native --version)" = "codex-cli ${CODEX_VERSION}"

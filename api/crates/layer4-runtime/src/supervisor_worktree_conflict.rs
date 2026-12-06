@@ -251,6 +251,7 @@ fn finalize_conflicting_worktree_binding(
 }
 
 impl Supervisor {
+    #[cfg(test)]
     pub(in crate::supervisor) async fn publish_slot_worktree(
         &self,
         permit: &MutationPermit,

@@ -595,7 +595,15 @@ async fn near_deadline_takeover_does_not_block_peer_lifecycle_renewal() {
         let confirmed = registration.subscribe().borrow().clone().unwrap();
         assert_eq!(confirmed.lease, updated);
         if id == "takeover-agent" {
-            assert_eq!(updated, takeover);
+            assert!(updated.lease_until_ms >= takeover.lease_until_ms);
+            assert!(
+                updated.lease_until_ms
+                    < takeover.deadline_at_ms
+                        + i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap()
+            );
+            let mut expected = takeover.clone();
+            expected.lease_until_ms = updated.lease_until_ms;
+            assert_eq!(updated, expected);
         } else {
             assert!(updated.lease_until_ms > peer.lease_until_ms);
             assert!(updated.lease_until_ms <= peer.deadline_at_ms);
@@ -891,11 +899,18 @@ fn lifecycle_batch_preserves_incumbent_fence_and_absolute_deadline() {
     let renewed = &groups[&LifecycleResource::Agent][0].1.lease;
     let key = |lease: &ActiveOpLease| lease.effect_keys("agent").supervisor_operation_key("close");
     let mut expected = claim.lease.clone();
-    expected.lease_until_ms = 5_300;
+    expected.lease_until_ms = 7_000;
     assert_eq!(renewed, &expected);
     assert_eq!(key(renewed), key(&claim.lease));
     assert!(lifecycle_renewal_sets("other", &claims, 2_000).is_err());
     assert!(lifecycle_renewal_sets("member", &claims, 5_000)
+        .unwrap()
+        .is_empty());
+    let past_deadline = [LifecycleLeaseClaim {
+        lease: renewed.clone(),
+        ..claim
+    }];
+    assert!(lifecycle_renewal_sets("member", &past_deadline, 5_300)
         .unwrap()
         .is_empty());
 }
