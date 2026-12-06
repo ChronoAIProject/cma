@@ -110,6 +110,7 @@ pub(in crate::startup::recovery) struct Fixture {
     auth_key: String,
     files: std::path::PathBuf,
 }
+mod member_claim_upgrade;
 pub(super) mod startup_binding_checkpoint;
 mod startup_schema;
 impl Fixture {
@@ -294,6 +295,10 @@ impl Fixture {
     }
 
     pub(in crate::startup::recovery) async fn start(count: u32, omit_ledger: bool) -> Self {
+        Self::start_with_schema(count, omit_ledger, false).await
+    }
+
+    async fn start_with_schema(count: u32, omit_ledger: bool, predecessor: bool) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB required");
         let options = ClientOptions::parse(&uri).await.unwrap();
         assert!(options.repl_set_name.is_some());
@@ -346,7 +351,8 @@ impl Fixture {
         .await
         .unwrap();
         let (migration_db, migration_uri) =
-            startup_schema::provision(&db, &uri, operator_uri.as_str(), count == 0).await;
+            startup_schema::provision(&db, &uri, operator_uri.as_str(), count == 0, predecessor)
+                .await;
         if count > 0 {
             crate::store::prepare_startup_floor_for_test(&db).await;
         }

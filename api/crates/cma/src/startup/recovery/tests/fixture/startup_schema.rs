@@ -12,6 +12,7 @@ pub(super) async fn provision(
     uri: &str,
     operator: &str,
     empty: bool,
+    predecessor: bool,
 ) -> (Database, url::Url) {
     let binary = std::env::var_os("CMA_E1_PRODUCTION_BIN");
     let role = match &binary {
@@ -28,6 +29,13 @@ pub(super) async fn provision(
     let mut options = ClientOptions::parse(schema_uri.as_str()).await.unwrap();
     crate::store::transaction_barrier::bind(&mut options, db.name());
     let schema_db = Client::with_options(options).unwrap().database(db.name());
+    if predecessor {
+        let outcome = Box::pin(startup_schema::apply_fixture(&schema_db, empty, true))
+            .await
+            .unwrap();
+        assert_eq!(outcome["outcome"], "completed");
+        return (schema_db, schema_uri);
+    }
     match binary {
         Some(binary) => {
             let mut cli = command(&binary, db, Some(schema_uri.as_str()), empty);
