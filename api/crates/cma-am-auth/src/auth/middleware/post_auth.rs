@@ -1,6 +1,7 @@
 use crate::request_audit::{self, Credential, VerifiedActor};
 use axum::{
     extract::{MatchedPath, Request},
+    http::Method,
     response::Response,
 };
 use layer2_core::{
@@ -16,32 +17,66 @@ pub(super) struct PostAuthEvidence {
     pub api_bearer_custody: Option<ApiBearerCustody>,
 }
 
+pub(super) struct PostAuthInput {
+    method: Method,
+    path: String,
+    matched_path: Option<String>,
+    audit_actor: Option<VerifiedActor>,
+    owner_session: bool,
+}
+
+impl PostAuthInput {
+    pub(super) fn from_request(
+        auth: &AuthState,
+        request: &Request,
+        resolved: &RequestAuth,
+        owner_session: bool,
+        verified_proxy: bool,
+    ) -> Self {
+        Self {
+            method: request.method().clone(),
+            path: request.uri().path().to_owned(),
+            matched_path: request
+                .extensions()
+                .get::<MatchedPath>()
+                .map(|path| path.as_str().to_owned()),
+            audit_actor: verified_audit_actor(auth, request, resolved, verified_proxy),
+            owner_session,
+        }
+    }
+}
+
 pub(super) async fn verify(
     auth: &AuthState,
-    request: &Request,
+    input: PostAuthInput,
     resolved: &RequestAuth,
-    owner_session: bool,
-    verified_proxy: bool,
 ) -> Result<PostAuthEvidence, Response> {
-    let audit_actor = verified_audit_actor(auth, request, resolved, verified_proxy);
-    let method = request.method();
-    let path = request.uri().path();
-    let matched_path = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(MatchedPath::as_str);
+    let PostAuthInput {
+        method,
+        path,
+        matched_path,
+        audit_actor,
+        owner_session,
+    } = input;
+    let matched_path = matched_path.as_deref();
     // Standing, ingress audit binding, and read-only immutable API custody
     // prefetch touch independent stores; overlap them while preserving exact
     // standing-first refusal precedence.
     let (standing_result, audit_result, api_bearer_custody) = tokio::join!(
-        auth.check_account_standing(method, path, matched_path, &resolved.subject, owner_session),
+        auth.check_account_standing(
+            &method,
+            &path,
+            matched_path,
+            &resolved.subject,
+            owner_session,
+        ),
         async {
             match audit_actor {
                 Some(actor) => request_audit::bind(actor).await,
                 None => Ok(()),
             }
         },
-        auth.prefetch_api_bearer_custody(resolved, method, matched_path),
+        auth.prefetch_api_bearer_custody(resolved, &method, matched_path),
     );
     let opening_standing = standing_result?;
     if audit_result.is_err() {
