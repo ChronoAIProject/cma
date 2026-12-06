@@ -162,15 +162,19 @@ impl Supervisor {
         ledger
             .publish_mutation(permit, move || {
                 require_stopped_binding(&config, &binding)?;
-                if DirectoryIdentity::inspect(&config.agent_home(binding.slot.as_str()))?.is_some()
-                {
+                let home = config.agent_home(binding.slot.as_str());
+                if DirectoryIdentity::inspect(&home)?.is_some() {
                     return Err(invalid_slot_record());
                 }
                 SlotBinding::remove(&config, &binding.slot)?;
                 super::agent_validation::conflict_evidence::WorktreeConflictCleanupEvidence::remove_if_present(
                     &config,
                     &binding.slot,
-                )
+                )?;
+                if let Some(parent) = home.parent() {
+                    let _ = crate::fs_durability::remove_dir(parent);
+                }
+                Ok(())
             })
             .await
     }

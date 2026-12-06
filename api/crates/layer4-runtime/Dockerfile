@@ -323,9 +323,10 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/provider,target=/tm
     --mount=type=bind,source=api/crates/layer4-runtime/image/install-provider.sh,target=/tmp/install-provider.sh,readonly \
     --mount=type=bind,source=api/crates/layer4-runtime/image/install-codex-package.py,target=/tmp/install-codex-package.py,readonly \
     sh /tmp/install-provider.sh
-# ACP's dependency can retain an older CLI. Always execute the verified global
-# CLI selected above; this does not alter persisted Agent launch requests.
-ENV CODEX_PATH=/usr/local/bin/codex
+# ACP's dependency can retain an older CLI. Execute the verified native binary
+# directly to avoid a second Node.js launcher boot on every Agent start.
+ENV CODEX_PATH=/usr/local/bin/codex-native \
+    NODE_COMPILE_CACHE=/usr/local/share/cma-node-compile-cache
 # Install the platform CLI from its pinned release and verify the published
 # checksum before placing the binary on PATH.
 RUN set -eux; \
@@ -427,7 +428,11 @@ RUN --mount=type=bind,source=api/crates/layer3-adapter/src/codex,target=/tmp/cma
     && node /tmp/cma-codex-source/prompt_output_identity.cjs \
     && node /tmp/cma-codex-source/native_bound_dispatch.cjs \
     && echo "${CODEX_ACP_SHA256}  /usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js" | sha256sum -c - \
-    && test -x /usr/local/bin/codex-acp
+    && test -x /usr/local/bin/codex-acp \
+    && mkdir -p /usr/local/share/cma-node-compile-cache \
+    && { timeout 5 env NODE_COMPILE_CACHE=/usr/local/share/cma-node-compile-cache \
+        node /usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js </dev/null >/dev/null 2>&1 || true; } \
+    && chmod -R a+rX /usr/local/share/cma-node-compile-cache
 
 
 # A single final payload changes with the supervisor and its browser/desktop assets.
@@ -520,7 +525,8 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/assert-no-private-k
     install -d -o 10001 -g 10001 /var/lib/cma-runtime /var/lib/cma-transfer \
     && ln -sfn /dev/shm/cma-machine-id/machine-id /etc/machine-id \
     && python3 -B /tmp/assert-no-private-keyrings.py
-ENV CODEX_PATH=/usr/local/bin/codex
+ENV CODEX_PATH=/usr/local/bin/codex-native \
+    NODE_COMPILE_CACHE=/usr/local/share/cma-node-compile-cache
 
 
 # Owner attachment uploads are admitted only when the supervisor proves the
@@ -573,8 +579,9 @@ COPY api/crates/layer4-runtime/src/omarchy/build-hyprland.sh api/crates/layer4-r
 RUN --mount=type=bind,from=omarchy-bootstrap,source=/arch-openssl-cli,target=/run/cma-openssl-cli,readonly --mount=type=bind,from=omarchy-packages,source=/bundle,target=/run/cma-omarchy-packages,readonly bash /tmp/install-omarchy.sh "${ARCH_SNAPSHOT}" && sh /tmp/install-arch-openssl-cli.sh /run/cma-openssl-cli / && python -B /tmp/normalize-machine-id.py && python -B /tmp/assert-no-private-keyrings.py && rm /tmp/install-arch-openssl-cli.sh /tmp/assert-no-private-keyrings.py /tmp/normalize-machine-id.py /tmp/normalize-omarchy.py /tmp/install-omarchy.sh /tmp/secure-omarchy-tools.sh /tmp/build-graphics.sh /tmp/build-hyprland.sh /tmp/shm-allocator.hpp /tmp/wlroots-vkms.patch /tmp/aquamarine-fullscreen.patch /tmp/aquamarine-shm.patch /tmp/hyprland-shm.patch
 FROM omarchy-cma AS omarchy-tool-payload
 USER 0
-RUN mkdir -p /payload/usr/share /payload/usr/local /payload/etc \
+RUN mkdir -p /payload/usr/share /payload/usr/local/share /payload/etc \
     && cp -a /usr/local/bin /usr/local/lib /payload/usr/local/ \
+    && cp -a /usr/local/share/cma-node-compile-cache /payload/usr/local/share/ \
     && rm -f /payload/usr/local/bin/layer4-runtime /payload/usr/local/bin/cma-browser \
         /payload/usr/local/bin/cma-desktop-browser /payload/usr/local/bin/cma-desktop-session \
     && cp -a /usr/share/cma-runtime-home /payload/usr/share/ \
@@ -603,14 +610,16 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/assert-no-private-k
     && python -B -c 'import sys; from pathlib import Path; sys.exit(Path(sys.argv[1]).read_bytes() != Path(sys.argv[2]).read_bytes())' "/home/cma/$channel_docs" "/usr/share/cma-runtime-home/$channel_docs" \
     && mkdir -p /var/lib/cma-runtime /var/lib/cma-transfer \
     && chown -R 10001:10001 /home/cma /var/lib/cma-runtime /var/lib/cma-transfer \
-    && codex --version && node --version && nyxid --version && gh --version \
+    && codex --version && codex-native --version && node --version && nyxid --version && gh --version \
     && python -B /tmp/assert-no-private-keyrings.py
 WORKDIR /home/cma
 USER 10001:10001
 ENV HOME=/home/cma CHRONO_RUNTIME_GENERATION=1 \
     PATH=/home/cma/.local/bin:/usr/local/bin:/usr/share/omarchy/bin:/usr/bin \
     CHRONO_RUNTIME_BIND=0.0.0.0:9090 TERM=xterm-256color \
-    CODEX_PATH=/usr/local/bin/codex OMARCHY_PATH=/usr/share/omarchy
+    CODEX_PATH=/usr/local/bin/codex-native \
+    NODE_COMPILE_CACHE=/usr/local/share/cma-node-compile-cache \
+    OMARCHY_PATH=/usr/share/omarchy
 EXPOSE 9090
 ENTRYPOINT ["/usr/local/bin/layer4-runtime"]
 ARG CHRONO_BUILD_SHA=local-unpinned

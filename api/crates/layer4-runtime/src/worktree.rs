@@ -138,9 +138,9 @@ async fn add_at(
         }
         return Err(error);
     }
-    crate::fs_durability::sync_tree(&repository.join(".git")).map_err(worktree_io(
-        "sync repository metadata after adding worktree",
-    ))?;
+    crate::git::sync_added_worktree_metadata(&repository.join(".git"), &path, &branch).map_err(
+        worktree_io("sync repository metadata after adding worktree"),
+    )?;
     crate::fs_durability::sync_tree(&path).map_err(worktree_io("sync added worktree"))?;
     Ok(AddedWorktree {
         path,
@@ -181,6 +181,9 @@ async fn preflight_resource(
             "worktree_exists",
             "worktree path already exists",
         ));
+    }
+    if staging && crate::git::is_resolved_commit(base) {
+        return Ok(base.to_owned());
     }
     let git = GitRunner::new(allow_local_git);
     let base_commit = resolve_commit(&repository, &git, base).await?;

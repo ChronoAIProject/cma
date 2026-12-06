@@ -238,6 +238,45 @@ fn terminate_session(session: Option<i32>) {
 #[cfg(not(unix))]
 fn terminate_session(_session: Option<i32>) {}
 
+pub(crate) fn is_resolved_commit(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Sync only the newly created worktree admin dir and branch ref/reflog under
+/// `.git` instead of walking every object and sibling worktree in `.git`.
+pub(crate) fn sync_added_worktree_metadata(
+    git_dir: &std::path::Path,
+    worktree: &std::path::Path,
+    branch: &str,
+) -> std::io::Result<()> {
+    let linked = std::fs::read_to_string(worktree.join(".git"))?;
+    let Some(admin) = linked
+        .strip_prefix("gitdir: ")
+        .map(str::trim_end)
+        .map(std::path::Path::new)
+    else {
+        return crate::fs_durability::sync_tree(git_dir);
+    };
+    crate::fs_durability::sync_tree(admin)?;
+    crate::fs_durability::sync_directory(git_dir)?;
+    for rel in [
+        format!("refs/heads/{branch}"),
+        format!("logs/refs/heads/{branch}"),
+    ] {
+        let entry = git_dir.join(rel);
+        if std::fs::symlink_metadata(&entry).is_ok() {
+            crate::fs_durability::sync_tree(&entry)?;
+            if let Some(parent) = entry.parent() {
+                crate::fs_durability::sync_parent(parent)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "git_tests.rs"]
 mod tests;

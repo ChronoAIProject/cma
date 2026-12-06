@@ -252,7 +252,6 @@ impl AgentOperationClaim {
             return Ok(Outcome::StaleFence);
         };
 
-        let clock_sample = tokio::time::Instant::now();
         let Some(server_now) =
             tokio::time::timeout_at(sample_deadline, lease_reader.server_time_ms())
                 .await
@@ -260,6 +259,7 @@ impl AgentOperationClaim {
         else {
             return Ok(Outcome::StaleFence);
         };
+        let clock_sample = tokio::time::Instant::now();
         let clock = || {
             let elapsed = i64::try_from(clock_sample.elapsed().as_millis()).unwrap_or(i64::MAX);
             server_now.saturating_add(elapsed)
