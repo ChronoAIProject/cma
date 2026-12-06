@@ -123,6 +123,11 @@ impl SandboxReconciler {
                                 let unplaced = reconciler.routing.is_some()
                                     && reconciler.current_placement().is_none();
                                 if !unplaced && reconciler.background_work.wake_idle() {
+                                    // Drain any wake permit stored during an idle burst before
+                                    // the sweep starts; wakes arriving mid-sweep stay queued.
+                                    let _ = futures_util::FutureExt::now_or_never(
+                                        reconciler.wake.notified(),
+                                    );
                                     batches.reset();
                                     spawn_batch(reconciler, tasks, &activity, &shutdown, None);
                                 }
