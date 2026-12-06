@@ -15,8 +15,8 @@ use layer3_adapter::wire::v4::MutationProvenance;
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct NumberedOpen {
-    payload_sha256: String,
-    provenance: MutationProvenance,
+    pub(super) payload_sha256: String,
+    pub(super) provenance: MutationProvenance,
 }
 
 impl From<&NumberedAccessToolOpen<'_>> for NumberedOpen {
