@@ -3,61 +3,14 @@
 use super::{message::Message, Client, Error};
 use crate::{channels::resolver::ResolvedChannel, records::RecordClient};
 use cmaeg_core::{
-    activity::{ActivityKind, Attachment, AttachmentKind, MediaVariant},
+    activity::ActivityKind,
     channel::{lark_resources::safe_id, NativeLarkReply, Secret},
     seal::{EventRefPayload, MasterKeyRing, ReplyAddress},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use serde_json::json;
 use std::sync::Arc;
 
-pub(crate) const DESCRIPTION: &str =
-    "A sticker was received. Lark does not expose its image or visual meaning.";
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ReceivedSticker {
-    file_key: String,
-}
-impl std::fmt::Debug for ReceivedSticker {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ReceivedSticker([retained key])")
-    }
-}
-impl ReceivedSticker {
-    pub(crate) fn parse(content: &Value) -> Result<Self, ()> {
-        // Never accept URL, image or upload fallbacks, or invented visual metadata.
-        if content.as_object().is_none_or(|v| v.len() != 1) {
-            return Err(());
-        }
-        let file_key = content["file_key"]
-            .as_str()
-            .filter(|v| safe_id(v, 1024))
-            .ok_or(())?;
-        Ok(Self {
-            file_key: file_key.into(),
-        })
-    }
-    pub(crate) fn attachment(&self, message: &str) -> Attachment {
-        let hash = Sha256::digest(
-            serde_json::to_vec(&(message, &self.file_key)).expect("sticker identity"),
-        );
-        Attachment {
-            reference: format!("native-lark-sticker:{hash:x}"),
-            kind: AttachmentKind::Other,
-            filename: None,
-            mime_type: None,
-            size_bytes: None,
-            source: None,
-            thumbnail: None,
-            duration_seconds: None,
-            variant: Some(MediaVariant::Sticker),
-            width: None,
-            height: None,
-            emoji: None,
-        }
-    }
-}
+pub(crate) use cmaeg_lark::native_lark::stickers::{ReceivedSticker, DESCRIPTION};
 /// A sticker proved against original ingress custody and its exact selected target.
 /// No public constructor, no caller-provided key or recipient, and no Debug output.
 pub(crate) struct RetainedSticker {
@@ -104,7 +57,7 @@ pub(crate) async fn load(
         .ok()?
         .format(&time::format_description::well_known::Rfc3339)
         .ok()?;
-    if !safe_id(&sticker.file_key, 1024)
+    if !safe_id(sticker.file_key(), 1024)
         || !resources.is_empty()
         || text != DESCRIPTION
         || public_text != &text
@@ -137,7 +90,7 @@ impl Client {
             token,
             &proved.reply,
             "sticker",
-            json!({"file_key":proved.sticker.file_key}),
+            json!({"file_key":proved.sticker.file_key()}),
         )
         .await
     }

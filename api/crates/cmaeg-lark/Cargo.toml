@@ -8,7 +8,7 @@ publish = false
 aes = "0.8"
 base64 = { workspace = true }
 cbc = "0.1"
-cmaeg-core = { path = "../cmaeg-core" }
+cmaeg-core = { path = "../cmaeg-core", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = { workspace = true }
