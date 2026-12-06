@@ -333,7 +333,7 @@ impl AgentSandboxClient {
         }
         if !super::model::ready(&actual) {
             let failure = if home.request.policy.is_native_vct() {
-                self.pre_bind_startup_failure(&actual).await
+                self.pre_bind_startup_failure(&current, &actual).await
             } else {
                 None
             };

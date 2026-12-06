@@ -1,6 +1,6 @@
 use super::{
     fixture::{prefix, Fixture},
-    home_tests::{adopted, assigned_spec, MEMBER, VOLUME},
+    home_tests::{adopted, assigned_spec_with_member, MEMBER, VOLUME},
     network_policy_tests,
     read_fixture::{failure, Gate, Reads},
     runtime_tests, tests, NativeFsGroupChangePolicy, NativePoolClaim,
@@ -21,6 +21,10 @@ struct Admission {
 
 impl Admission {
     async fn new(mode: HomeVolumeMode) -> Self {
+        Self::with_member(mode, false).await
+    }
+
+    async fn with_member(mode: HomeVolumeMode, cold_member: bool) -> Self {
         let mut fixture = Fixture::new().await;
         fixture.client.config.template_network_policy =
             Some(network_policy_tests::policy("10.254.0.0/16"));
@@ -36,7 +40,7 @@ impl Admission {
             crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
             "2".into(),
         );
-        let claim = assigned_spec(&fixture, &spec).await;
+        let claim = assigned_spec_with_member(&fixture, &spec, cold_member).await;
         let home = adopted(&fixture, &claim).await;
         let request = runtime_tests::request(&home, 1);
         Self {
@@ -79,22 +83,33 @@ async fn pre_bind_startup_error(
     restart_count: i32,
     exit_code: Option<i32>,
     read_uid: &str,
+    cold_member: bool,
+    pod_created: &str,
 ) -> AdapterError {
+    const CLAIM_CREATED: &str = "2026-11-17T00:00:00Z";
     const PODS: &str = "/api/v1/namespaces/cma-test/pods";
-    const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-pod";
-    let admission = Admission::new(HomeVolumeMode::NativeVctFullHomeV2).await;
-    let mut member = admission.fixture.row("sandboxes", "warm-member");
+    let admission = Admission::with_member(HomeVolumeMode::NativeVctFullHomeV2, cold_member).await;
+    let name = admission.claim.sandbox_name.as_deref().unwrap();
+    let pod_path = format!("{PODS}/{name}");
+    let mut member = admission.fixture.row("sandboxes", name);
+    member["metadata"]["creationTimestamp"] = json!(CLAIM_CREATED);
     member["status"]["conditions"][0]["status"] = json!("False");
+    admission
+        .fixture
+        .edit("sandboxclaims", &admission.claim.name, |claim| {
+            claim["metadata"]["creationTimestamp"] = json!(CLAIM_CREATED);
+        });
     let mut pod = json!({
         "apiVersion": "v1", "kind": "Pod",
         "metadata": {
-            "name": "warm-pod", "namespace": "cma-test", "uid": "original-pod",
+            "name": name, "namespace": "cma-test", "uid": "original-pod",
+            "creationTimestamp": pod_created,
             "labels": {
                 "cma/control-plane": "cma-test",
-                "agents.x-k8s.io/sandbox-name-hash": super::super::pods::name_hash("warm-member")
+                "agents.x-k8s.io/sandbox-name-hash": super::super::pods::name_hash(name)
             },
             "ownerReferences": [{
-                "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox", "name": "warm-member",
+                "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox", "name": name,
                 "uid": "member-uid", "controller": true
             }]
         },
@@ -115,7 +130,7 @@ async fn pre_bind_startup_error(
     let reads = Reads::new(
         &admission.fixture,
         BTreeMap::from([
-            (MEMBER.into(), (200, member)),
+            (format!("{}/sandboxes/{name}", prefix()), (200, member)),
             (
                 PODS.into(),
                 (
@@ -124,7 +139,7 @@ async fn pre_bind_startup_error(
                 "metadata": {}, "items": [candidate]}),
                 ),
             ),
-            (POD.into(), (200, pod)),
+            (pod_path.clone(), (200, pod)),
         ]),
         BTreeMap::new(),
     );
@@ -134,23 +149,27 @@ async fn pre_bind_startup_error(
         .await
         .unwrap_err();
     let calls = reads.calls.lock().unwrap();
-    let listed = calls.iter().position(|path| path == PODS).unwrap();
-    let verified = calls.iter().position(|path| path == POD).unwrap();
-    assert!(
-        listed < verified,
-        "termination evidence must follow UID capture"
-    );
+    if cold_member {
+        let listed = calls.iter().position(|path| path == PODS).unwrap();
+        let verified = calls.iter().position(|path| path == &pod_path).unwrap();
+        assert!(
+            listed < verified,
+            "termination evidence must follow UID capture"
+        );
+    } else {
+        assert!(!calls.iter().any(|path| path == PODS));
+    }
     error
 }
 
 #[tokio::test]
 async fn pre_bind_exit_two_exhausts_the_budget_on_the_third_start() {
     assert!(matches!(
-        pre_bind_startup_error(1, Some(2), "original-pod").await,
+        pre_bind_startup_error(1, Some(2), "original-pod", true, "2026-11-17T00:00:00Z").await,
         AdapterError::Unavailable(_)
     ));
     assert_eq!(
-        pre_bind_startup_error(2, Some(2), "original-pod").await,
+        pre_bind_startup_error(2, Some(2), "original-pod", true, "2026-11-17T00:00:00Z").await,
         AdapterError::RuntimeStartupHold(crate::RuntimeStartupFailure::new(
             crate::RuntimeStartupFailureClass::ExitedBeforeServing,
             3,
@@ -161,7 +180,7 @@ async fn pre_bind_exit_two_exhausts_the_budget_on_the_third_start() {
 #[tokio::test]
 async fn pre_bind_unready_member_without_termination_remains_retryable() {
     assert!(matches!(
-        pre_bind_startup_error(2, None, "original-pod").await,
+        pre_bind_startup_error(2, None, "original-pod", true, "2026-11-17T00:00:00Z").await,
         AdapterError::Unavailable(_)
     ));
 }
@@ -169,9 +188,26 @@ async fn pre_bind_unready_member_without_termination_remains_retryable() {
 #[tokio::test]
 async fn pre_bind_termination_from_a_replaced_pod_is_ignored() {
     assert!(matches!(
-        pre_bind_startup_error(2, Some(2), "replaced-pod").await,
+        pre_bind_startup_error(2, Some(2), "replaced-pod", true, "2026-11-17T00:00:00Z").await,
         AdapterError::Unavailable(_)
     ));
+}
+
+#[tokio::test]
+async fn pre_bind_prewarmed_restarts_do_not_exhaust_the_current_claim_budget() {
+    for cold_member in [false, true] {
+        assert!(matches!(
+            pre_bind_startup_error(
+                2,
+                Some(2),
+                "original-pod",
+                cold_member,
+                "2026-11-16T23:59:55Z"
+            )
+            .await,
+            AdapterError::Unavailable(_)
+        ));
+    }
 }
 
 #[tokio::test]

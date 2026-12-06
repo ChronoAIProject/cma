@@ -14,14 +14,28 @@ pub(super) async fn assigned(fixture: &Fixture) -> NativePoolClaim {
 }
 
 pub(super) async fn assigned_spec(fixture: &Fixture, spec: &NativePoolSpec) -> NativePoolClaim {
+    assigned_spec_with_member(fixture, spec, false).await
+}
+
+pub(super) async fn assigned_spec_with_member(
+    fixture: &Fixture,
+    spec: &NativePoolSpec,
+    cold_member: bool,
+) -> NativePoolClaim {
     let binding = fixture.client.configure(spec, 1).await.unwrap().binding;
     let original = fixture
         .client
         .claim(&request(binding.clone()))
         .await
         .unwrap();
+    let name = if cold_member {
+        &original.name
+    } else {
+        "warm-member"
+    };
+    let volume_name = format!("home-{name}");
     fixture.edit("sandboxclaims", &original.name, |row| {
-        row["status"] = json!({"sandbox":{"name":"warm-member"}})
+        row["status"] = json!({"sandbox":{"name":name}})
     });
     let mut blueprint = fixture.row("sandboxtemplates", &binding.template_name)["spec"].clone();
     // Mirror the controller shared-blueprint projection, not the full Template.
@@ -38,27 +52,38 @@ pub(super) async fn assigned_spec(fixture: &Fixture, spec: &NativePoolSpec) -> N
     let mut volume = blueprint["volumeClaimTemplates"][0].clone();
     volume["apiVersion"] = json!("v1");
     volume["kind"] = json!("PersistentVolumeClaim");
-    volume["metadata"]["name"] = json!("home-warm-member");
+    volume["metadata"]["name"] = json!(volume_name);
     volume["metadata"]["namespace"] = json!("cma-test");
     volume["metadata"]["uid"] = json!("pvc-uid");
     volume["metadata"]["resourceVersion"] = json!("51");
-    volume["metadata"]["ownerReferences"] = json!([{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"warm-member","uid":"member-uid","controller":true,"blockOwnerDeletion":true}]);
+    volume["metadata"]["ownerReferences"] = json!([{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":name,"uid":"member-uid","controller":true,"blockOwnerDeletion":true}]);
     let member = json!({"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
-        "metadata":{"name":"warm-member","namespace":"cma-test","uid":"member-uid","resourceVersion":"50","generation":1,
+        "metadata":{"name":name,"namespace":"cma-test","uid":"member-uid","resourceVersion":"50","generation":1,
             "ownerReferences":[{"apiVersion":API_VERSION,"kind":"SandboxClaim","name":original.name,"uid":original.uid,"controller":true,"blockOwnerDeletion":true}]},
         "spec":blueprint,"status":{"conditions":[{"type":"Ready","status":"True","observedGeneration":1}]}});
     {
         let mut state = fixture.state.lock().unwrap();
-        state.rows.insert(MEMBER.into(), member);
-        state.rows.insert(VOLUME.into(), volume);
+        state.rows.insert(
+            format!("{}/sandboxes/{name}", super::fixture::prefix()),
+            member,
+        );
+        state.rows.insert(
+            format!("/api/v1/namespaces/cma-test/persistentvolumeclaims/{volume_name}"),
+            volume,
+        );
     }
     fixture.client.observe_claim(&original).await.unwrap()
 }
 
 fn member_observed(fixture: &Fixture) {
-    let mut state = fixture.state.lock().unwrap();
-    let row = state.rows.get_mut(MEMBER).unwrap();
-    row["status"]["conditions"][0]["observedGeneration"] = row["metadata"]["generation"].clone();
+    observe_member_generation(fixture, "warm-member");
+}
+
+fn observe_member_generation(fixture: &Fixture, name: &str) {
+    fixture.edit("sandboxes", name, |row| {
+        row["status"]["conditions"][0]["observedGeneration"] =
+            row["metadata"]["generation"].clone();
+    });
 }
 
 pub(super) async fn adopted(
@@ -68,7 +93,9 @@ pub(super) async fn adopted(
     for _ in 0..5 {
         match fixture.client.adopt_home(claim).await {
             Ok(home) => return home,
-            Err(crate::AdapterError::Unavailable(_)) => member_observed(fixture),
+            Err(crate::AdapterError::Unavailable(_)) => {
+                observe_member_generation(fixture, claim.sandbox_name.as_deref().unwrap());
+            }
             Err(error) => panic!("unexpected adoption refusal: {error}"),
         }
     }
