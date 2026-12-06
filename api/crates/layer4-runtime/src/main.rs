@@ -229,6 +229,10 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
     }
     require_serving_contract(layer3_adapter::RUNTIME_CONTRACT_VERSION)
         .map_err(|error| error.diagnostic())?;
+    // Register PID 1 SIGTERM/SIGINT disposition once before any startup I/O so
+    // retirement during initialization, assignment handoff, or Supervisor::start
+    // never drops SIGTERM and stalls for kubelet's 30s terminationGracePeriodSeconds.
+    let mut shutdown = ShutdownSignal::install();
     let standalone = if waiting {
         None
     } else {
@@ -242,11 +246,19 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
         .try_exists()
         .map_err(|_| "inspect runtime image initializer")?
     {
-        let status = tokio::process::Command::new(initializer)
+        let mut child = tokio::process::Command::new(initializer)
             .env_clear()
-            .status()
-            .await
+            .kill_on_drop(true)
+            .spawn()
             .map_err(|_| "start runtime image initializer")?;
+        let status = tokio::select! {
+            status = child.wait() => Some(status.map_err(|_| "wait for runtime image initializer")?),
+            () = shutdown.wait() => None,
+        };
+        let Some(status) = status else {
+            let _ = child.kill().await;
+            return Ok(());
+        };
         if !status.success() {
             return Err("runtime image initialization failed".into());
         }
@@ -258,23 +270,38 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
     let (mut config, control_auth, _assignment_server) = if let Some((config, auth)) = standalone {
         (config, auth, None)
     } else {
-        let (assigned, server) = pool_bootstrap::wait_for_assignment().await?;
+        let (assigned, server) = pool_bootstrap::wait_for_assignment(&mut shutdown).await?;
         if let Some((fault, confirmed)) = assigned.startup_failure {
-            pool_bootstrap::apply_staging_startup_failure(&server, fault, confirmed).await?;
+            tokio::select! {
+                result = pool_bootstrap::apply_staging_startup_failure(&server, fault, confirmed) => {
+                    result?;
+                }
+                () = shutdown.wait() => return Ok(()),
+            }
         }
         (assigned.config, Some(assigned.auth), Some(server))
     };
+    if shutdown.is_triggered() {
+        return Ok(());
+    }
     config.configure_stale_turn_seal(control_auth.is_some());
     let bind = config.bind;
     let startup_started = std::time::Instant::now();
     let writer_boundary = writer_fence::SupervisorBoundary::install()?;
-    let supervisor = supervisor::Supervisor::start(config, writer_boundary)
-        .await
-        .map_err(|error| error.diagnostic())?;
+    let supervisor = tokio::select! {
+        result = supervisor::Supervisor::start(config, writer_boundary) => {
+            result.map_err(|error| error.diagnostic())?
+        }
+        () = shutdown.wait() => return Ok(()),
+    };
     if qualification {
         return Err(
             "publication qualification did not reach the initial publication boundary".into(),
         );
+    }
+    if shutdown.is_triggered() {
+        supervisor.shutdown_desktop().await;
+        return Ok(());
     }
     let listener = tokio::net::TcpListener::bind(bind)
         .await
@@ -297,7 +324,7 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
     });
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
-            shutdown_signal().await;
+            shutdown.wait().await;
             supervisor.shutdown_desktop().await;
         })
         .await
@@ -329,25 +356,57 @@ fn require_serving_contract(version: &str) -> failure::Result<()> {
     }
 }
 
-async fn shutdown_signal() {
-    let interrupt = async {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::warn!(%error, "could not install interrupt signal handler");
-        }
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
+pub(crate) struct ShutdownSignal {
+    triggered: tokio::sync::watch::Receiver<bool>,
+}
+
+impl ShutdownSignal {
+    fn install() -> Self {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        #[cfg(unix)]
+        let mut terminate =
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(signal) => Some(signal),
+                Err(error) => {
+                    tracing::warn!(%error, "could not install termination signal handler");
+                    None
+                }
+            };
+        tokio::spawn(async move {
+            let interrupt = async {
+                if let Err(error) = tokio::signal::ctrl_c().await {
+                    tracing::warn!(%error, "could not install interrupt signal handler");
+                    std::future::pending::<()>().await;
+                }
+            };
+            #[cfg(unix)]
+            let terminate = async move {
+                match terminate.as_mut() {
+                    Some(signal) => {
+                        signal.recv().await;
+                    }
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            #[cfg(not(unix))]
+            let terminate = std::future::pending::<()>();
+            tokio::select! {
+                () = interrupt => {}
+                () = terminate => {}
             }
-            Err(error) => tracing::warn!(%error, "could not install termination signal handler"),
+            let _ = tx.send(true);
+        });
+        Self { triggered: rx }
+    }
+
+    pub(crate) fn is_triggered(&self) -> bool {
+        *self.triggered.borrow()
+    }
+
+    pub(crate) async fn wait(&mut self) {
+        if *self.triggered.borrow() {
+            return;
         }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-    tokio::select! {
-        () = interrupt => {}
-        () = terminate => {}
+        let _ = self.triggered.wait_for(|triggered| *triggered).await;
     }
 }

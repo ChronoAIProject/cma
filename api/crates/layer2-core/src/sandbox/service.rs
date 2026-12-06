@@ -359,6 +359,34 @@ impl SandboxService {
         id: &SandboxId,
     ) -> Result<Sandbox, SandboxServiceError> {
         require(caller, Capability::DeleteOwnSandbox)?;
+        let requested_at = now_rfc3339();
+        match self
+            .store
+            .try_retire_owned_sandbox_direct(&caller.subject, id, &requested_at)
+            .await
+        {
+            Ok(Some(retiring)) => return Ok(retiring),
+            Ok(None) => {}
+            Err(SandboxStoreError::Conflict) => {
+                let current = self.owned(caller, id).await?;
+                if matches!(
+                    current.status,
+                    SandboxStatus::Retiring | SandboxStatus::Retired
+                ) {
+                    return Ok(current);
+                }
+                return Err(SandboxServiceError::Unavailable(
+                    "sandbox changed while retirement was requested".into(),
+                ));
+            }
+            Err(SandboxStoreError::LifecycleBusy { .. }) => {
+                return Err(SandboxServiceError::RetirementCleanupInProgress);
+            }
+            Err(SandboxStoreError::InvalidTransaction(
+                "sandbox cannot transition to retirement",
+            )) => return Err(SandboxServiceError::InvalidState),
+            Err(error) => return Err(store_error(error)),
+        }
         let sandbox = self.owned(caller, id).await?;
         if matches!(
             sandbox.status,
@@ -373,7 +401,7 @@ impl SandboxService {
         }
         match self
             .store
-            .retire_owned_sandbox(&sandbox, &now_rfc3339())
+            .retire_owned_sandbox(&sandbox, &requested_at)
             .await
         {
             Ok(retiring) => Ok(retiring),

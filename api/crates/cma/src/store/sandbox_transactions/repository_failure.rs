@@ -317,6 +317,23 @@ impl MongoSandboxStore {
         outcome: RetirementOutcome,
         reviewed: Option<&ReviewedRetirementReceipt>,
     ) -> Result<Option<RetirementOutcome>, SandboxStoreError> {
+        self.confirm_retirement_seal_snapshot(outcome, reviewed)
+            .await
+            .map(|row| row.map(|(outcome, _)| outcome))
+    }
+
+    pub(crate) async fn confirm_retirement_seal_with_sandbox(
+        &self,
+        outcome: RetirementOutcome,
+    ) -> Result<Option<(RetirementOutcome, Sandbox)>, SandboxStoreError> {
+        self.confirm_retirement_seal_snapshot(outcome, None).await
+    }
+
+    async fn confirm_retirement_seal_snapshot(
+        &self,
+        outcome: RetirementOutcome,
+        reviewed: Option<&ReviewedRetirementReceipt>,
+    ) -> Result<Option<(RetirementOutcome, Sandbox)>, SandboxStoreError> {
         let mut filter = match &outcome {
             RetirementOutcome::Retired { purge_after, .. } => {
                 doc! { "status": "retired", "purge_after": purge_after }
@@ -346,7 +363,7 @@ impl MongoSandboxStore {
                 return Ok(None);
             }
         }
-        qualify_retirement_snapshot(&row, outcome).map(Some)
+        qualify_retirement_snapshot_with_sandbox(&row, outcome).map(Some)
     }
 }
 
@@ -355,6 +372,13 @@ pub(super) fn qualify_retirement_snapshot(
     row: &Document,
     outcome: RetirementOutcome,
 ) -> Result<RetirementOutcome, SandboxStoreError> {
+    qualify_retirement_snapshot_with_sandbox(row, outcome).map(|(outcome, _)| outcome)
+}
+
+fn qualify_retirement_snapshot_with_sandbox(
+    row: &Document,
+    outcome: RetirementOutcome,
+) -> Result<(RetirementOutcome, Sandbox), SandboxStoreError> {
     let invalid =
         || SandboxStoreError::Corrupt("retirement readback disagrees with its receipt".into());
     let (sandbox, _, seal) = super::atomic_retire::Seal::read_snapshot(row)?;
@@ -368,15 +392,18 @@ pub(super) fn qualify_retirement_snapshot(
             {
                 return Err(invalid());
             }
-            Ok(RetirementOutcome::Retired {
-                receipt: seal.receipt,
-                purge_after: purge_after.into(),
-            })
+            Ok((
+                RetirementOutcome::Retired {
+                    receipt: seal.receipt,
+                    purge_after: purge_after.into(),
+                },
+                sandbox,
+            ))
         }
         (
             SandboxStatus::Retiring,
             RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_),
-        ) => Ok(outcome),
+        ) => Ok((outcome, sandbox)),
         _ => Err(invalid()),
     }
 }

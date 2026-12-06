@@ -161,18 +161,22 @@ impl RetirementInventory {
                 self.prior_home,
             ),
         };
+        let new_key = origin.debt_key(CredentialRevoke);
+        let seal_credential = matches!(
+            &expected.credential,
+            ExpectedDebtGroup::Debts { debts } if debts.iter().any(|debt| debt.key == new_key)
+        )
+        .then_some(move |targets: Vec<CredentialTarget>| authority.bind(origin, targets));
         writer
-            .upsert_pending(tx, origin, &plan.intents, now_ms)
+            .upsert_pending_with_credential_authority(
+                tx,
+                origin,
+                &plan.intents,
+                now_ms,
+                seal_credential,
+            )
             .await
             .map_err(debt_writer_error)?;
-        let new_key = origin.debt_key(CredentialRevoke);
-        if matches!(&expected.credential, ExpectedDebtGroup::Debts { debts } if debts.iter().any(|debt| debt.key == new_key))
-        {
-            writer
-                .seal_credential_authority(tx, origin, |targets| authority.bind(origin, targets))
-                .await
-                .map_err(debt_writer_error)?;
-        }
         Ok((expected, plan.no_effect))
     }
 }
