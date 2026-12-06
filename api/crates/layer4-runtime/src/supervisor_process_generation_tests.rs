@@ -223,6 +223,7 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
         }),
         worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
         worktree_stage_attempt: 0,
+        worktree_conflict_cleanup: false,
         checkout_refusal: None,
         registration: None,
         conversation: None,
@@ -325,6 +326,7 @@ async fn v4_slot_open_refuses_changed_pinned_git_registration_before_launch() {
         home_adoption: None,
         worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
         worktree_stage_attempt: 0,
+        worktree_conflict_cleanup: false,
         checkout_refusal: None,
         registration: Some((
             registration.clone(),

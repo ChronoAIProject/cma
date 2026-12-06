@@ -25,6 +25,8 @@ pub(in crate::supervisor) struct SlotBinding {
     pub worktree_identity: Option<DirectoryIdentity>,
     #[serde(default)]
     pub worktree_stage_attempt: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worktree_conflict_cleanup: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout_refusal: Option<super::super::agent_resources::CheckoutRefusal>,
     pub registration: Option<(PathBuf, DirectoryIdentity)>,
@@ -101,6 +103,7 @@ impl SlotBinding {
             && self.resources == previous.resources
             && self.worktree_identity == previous.worktree_identity
             && self.worktree_stage_attempt == previous.worktree_stage_attempt
+            && self.worktree_conflict_cleanup == previous.worktree_conflict_cleanup
             && self.checkout_refusal == previous.checkout_refusal
             && self.home_identity == previous.home_identity
             && self.home_plan_digest == previous.home_plan_digest
@@ -282,6 +285,14 @@ impl SlotBinding {
         file.sync_all().map_err(slot_record_io)?;
         crate::fs_durability::rename(&staged, &record).map_err(slot_record_io)
     }
+
+    pub(in crate::supervisor) fn worktree_stage(&self, home: &Path) -> Result<PathBuf> {
+        let stage = worktree_stage(home, self.worktree_operation()?)?;
+        if self.worktree_stage_attempt == 0 {
+            return Ok(stage);
+        }
+        Ok(stage.with_extension(self.worktree_stage_attempt.to_string()))
+    }
 }
 
 impl super::Supervisor {
@@ -439,22 +450,11 @@ pub(in crate::supervisor) fn worktree_stage(home: &Path, operation: &str) -> Res
     Ok(home.join(".cma/staging").join(operation).join("worktree"))
 }
 
-impl SlotBinding {
-    pub(in crate::supervisor) fn worktree_stage(&self, home: &Path) -> Result<PathBuf> {
-        let stage = worktree_stage(home, self.worktree_operation()?)?;
-        if self.worktree_stage_attempt == 0 {
-            return Ok(stage);
-        }
-        Ok(stage.with_extension(self.worktree_stage_attempt.to_string()))
-    }
-}
-
 pub(in crate::supervisor) async fn remove_slot_branch(
     config: &RuntimeConfig,
     binding: &SlotBinding,
 ) -> Result<()> {
     use crate::workspace_removal_paths::{inspect_live, Presence};
-
     let Some(resources) = &binding.resources else {
         return Ok(());
     };

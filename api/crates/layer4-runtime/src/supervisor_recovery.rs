@@ -1,3 +1,6 @@
+use layer3_adapter::AgentSlot;
+
+use super::agent::receipts::{slot_record_io, SlotBinding};
 use super::{Phase, Supervisor};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
@@ -48,7 +51,43 @@ impl Supervisor {
         }
         drop(phase);
         // Started v4 slot mutations resume when their admitted owner
-        // reenters the effect. Startup only restores the serving ledger.
+        // reenters the effect. Startup restores the serving ledger, completes
+        // already-committed conflicting worktree cleanups, and recovers legacy
+        // workspace journals.
+        self.recover_conflicting_worktree_cleanups().await?;
         crate::workspace_runtime::recover_locked(&self.config, self).await
+    }
+
+    async fn recover_conflicting_worktree_cleanups(&self) -> Result<()> {
+        let root = self.config.home.join(".cma/agents");
+        if !crate::agent_home::existing_parents_are_directories(&self.config.home, &root)? {
+            return Ok(());
+        }
+        let mut pending = Vec::new();
+        for entry in std::fs::read_dir(&root).map_err(slot_record_io)? {
+            let entry = entry.map_err(slot_record_io)?;
+            if !entry.file_type().map_err(slot_record_io)?.is_dir() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Ok(Some(binding)) = SlotBinding::read(&self.config, &AgentSlot::new(name)) else {
+                continue;
+            };
+            if binding.worktree_conflict_cleanup {
+                pending.push(binding);
+            }
+        }
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let _writer = self.removal_writer_guard()?;
+        let worktree_guard = self.worktree_gate.lock().await;
+        for binding in pending {
+            self.recover_conflicting_worktree_binding(binding, &worktree_guard)
+                .await?;
+        }
+        Ok(())
     }
 }

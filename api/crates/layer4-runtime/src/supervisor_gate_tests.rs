@@ -507,7 +507,7 @@ async fn restart_prior_boot_absence_scan_waits_for_worktree_gate_holder() {
     std::fs::create_dir_all(&worktree).unwrap();
     let home = supervisor.config.agent_home(slot.as_str());
     std::fs::create_dir_all(home.join("sessions")).unwrap();
-    let conversation = ConversationId("conv-restart-1".into());
+    let conversation = ConversationId::new("conv-restart-1");
     std::fs::write(
         home.join("sessions/rollout.jsonl"),
         br#"{"payload":{"id":"conv-restart-1"}}
@@ -537,6 +537,7 @@ async fn restart_prior_boot_absence_scan_waits_for_worktree_gate_holder() {
         home_adoption: None,
         worktree_identity: DirectoryIdentity::inspect(&worktree).unwrap(),
         worktree_stage_attempt: 0,
+        worktree_conflict_cleanup: false,
         checkout_refusal: None,
         registration: None,
         conversation: Some(conversation.clone()),
@@ -814,6 +815,7 @@ async fn concurrent_same_worktree_target_publish_leaves_no_loser_stage_or_regist
                 home_adoption: None,
                 worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
                 worktree_stage_attempt: 0,
+                worktree_conflict_cleanup: false,
                 checkout_refusal: None,
                 registration: Some((reg.clone(), reg_id)),
                 conversation: None,
@@ -920,6 +922,351 @@ async fn concurrent_same_worktree_target_publish_leaves_no_loser_stage_or_regist
             crate::worktree::slot_branch("shared-staged", &win_binding.operation)
         )]
     );
+
+    drop(supervisor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+async fn stage_gate_test_binding(
+    config: &crate::config::RuntimeConfig,
+    target: &layer3_adapter::wire::v4::WorktreeTarget,
+    slot_name: &str,
+    op: &str,
+) -> (
+    crate::supervisor::agent::receipts::SlotBinding,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    use crate::supervisor::agent::receipts::{
+        slot_registration, worktree_stage, DirectoryIdentity, SlotBinding,
+    };
+    use crate::supervisor::agent_validation::inspect_staged_worktree;
+    use layer3_adapter::wire::v4::PreparedAgentResources;
+    use layer3_adapter::AgentSlot;
+
+    let published = crate::worktree::expected_path(&config.home, &target.workspace, &target.name);
+    let stage = worktree_stage(&config.home, op).unwrap();
+    let tree = crate::worktree::stage_resource(
+        &config.home,
+        config.allow_local_git,
+        target,
+        "HEAD",
+        op,
+        stage.clone(),
+    )
+    .await
+    .unwrap();
+    inspect_staged_worktree(config, target, &stage, op, &tree.base_commit)
+        .await
+        .unwrap()
+        .unwrap();
+    let reg = slot_registration(&config.home, target, &stage, op)
+        .unwrap()
+        .unwrap();
+    let reg_id = DirectoryIdentity::inspect(&reg).unwrap().unwrap();
+    let slot = AgentSlot::new(slot_name);
+    let binding = SlotBinding {
+        slot: slot.clone(),
+        workspace: "workspace".into(),
+        worktree: target.clone(),
+        operation: op.to_owned(),
+        resources: Some(PreparedAgentResources {
+            agent_id: slot.clone(),
+            worktree_path: published.to_string_lossy().into_owned(),
+            branch: tree.branch,
+            base_commit: tree.base_commit,
+            home: config
+                .agent_home(slot.as_str())
+                .to_string_lossy()
+                .into_owned(),
+        }),
+        home_identity: None,
+        home_plan_digest: None,
+        home_adoption: None,
+        worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
+        worktree_stage_attempt: 0,
+        worktree_conflict_cleanup: false,
+        checkout_refusal: None,
+        registration: Some((reg.clone(), reg_id)),
+        conversation: None,
+        writer: None,
+    };
+    binding.write(config).unwrap();
+    (binding, stage, reg)
+}
+
+fn gate_test_slot_branches(repo: &std::path::Path, target_name: &str) -> Vec<String> {
+    let pattern = format!("refs/heads/cma/{target_name}-*");
+    let output = std::process::Command::new("git")
+        .current_dir(repo)
+        .args(["for-each-ref", "--format=%(refname)", pattern.as_str()])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn conflict_cleanup_keeps_slot_record_until_branch_deletion_and_resumes_on_replay() {
+    use crate::supervisor::agent::receipts::SlotBinding;
+    use layer3_adapter::wire::v4::WorktreeTarget;
+
+    let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+        "cma-gate-conflict-branch-retry-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+        .await
+        .unwrap();
+    let repo = supervisor.config.home.join("project");
+    init_gate_test_git_repo(&repo, "workspace");
+
+    let target = WorktreeTarget {
+        workspace: "project".into(),
+        name: "shared-retry".into(),
+    };
+    let op_win = "5".repeat(64);
+    let op_lose = "6".repeat(64);
+    let (win_binding, _win_stage, win_reg) =
+        stage_gate_test_binding(&supervisor.config, &target, "slot-win", &op_win).await;
+    let (lose_binding, lose_stage, lose_reg) =
+        stage_gate_test_binding(&supervisor.config, &target, "slot-lose", &op_lose).await;
+
+    let publish_effect: MutationExecutor<SlotBinding, serde_json::Value> =
+        |supervisor, permit, _started, binding| {
+            Box::pin(async move {
+                match supervisor.publish_slot_worktree(permit, &binding).await? {
+                    Ok(()) => Ok(Ok(serde_json::json!({"published": true}))),
+                    Err(refusal) => Ok(Err(refusal)),
+                }
+            })
+        };
+
+    // Publish winner cleanly first.
+    let win_res = supervisor
+        .dispatch_mutation(
+            1,
+            slot_mutation("slot-win", "open_agent_complete", '5', 1),
+            win_binding.clone(),
+            None,
+            publish_effect,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(win_res["published"], true);
+
+    // Block loser's Git branch deletion deterministically via its ref lock file.
+    let loser_branch = crate::worktree::slot_branch("shared-retry", &op_lose);
+    let winner_branch = crate::worktree::slot_branch("shared-retry", &op_win);
+    let branch_lock = repo
+        .join(".git/refs/heads")
+        .join(format!("{loser_branch}.lock"));
+    std::fs::write(&branch_lock, b"").unwrap();
+
+    // Attempt 1 trashes loser's registration and stage, then fails branch deletion
+    // with a retryable error while keeping the durable slot record on disk.
+    let first_err = supervisor
+        .dispatch_mutation(
+            1,
+            slot_mutation("slot-lose", "open_agent_complete", '6', 1),
+            lose_binding.clone(),
+            None,
+            publish_effect,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(first_err.code, "slot_branch_cleanup_unavailable");
+    assert!(first_err.retryable);
+    assert!(
+        !lose_reg.exists(),
+        "loser Git registration must be moved to trash before branch deletion"
+    );
+    assert!(
+        !lose_stage.exists(),
+        "loser staged checkout must be moved to trash before branch deletion"
+    );
+    let retained = SlotBinding::read(&supervisor.config, &lose_binding.slot)
+        .unwrap()
+        .expect("durable slot record must remain on disk while branch deletion is incomplete");
+    assert!(retained.worktree_conflict_cleanup);
+    assert_eq!(
+        gate_test_slot_branches(&repo, "shared-retry"),
+        vec![
+            format!("refs/heads/{winner_branch}"),
+            format!("refs/heads/{loser_branch}"),
+        ],
+        "loser branch must still be present before retry succeeds"
+    );
+
+    // Clear the ref lock and replay the exact same unsettled mutation.
+    std::fs::remove_file(&branch_lock).unwrap();
+    let replay_err = supervisor
+        .dispatch_mutation(
+            1,
+            slot_mutation("slot-lose", "open_agent_complete", '6', 1),
+            lose_binding.clone(),
+            None,
+            publish_effect,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(replay_err.code, "agent_slot_identity_changed");
+    assert!(!replay_err.retryable);
+    assert!(
+        SlotBinding::read(&supervisor.config, &lose_binding.slot)
+            .unwrap()
+            .is_none(),
+        "durable slot record must be removed only after branch deletion succeeds"
+    );
+    assert_eq!(
+        gate_test_slot_branches(&repo, "shared-retry"),
+        vec![format!("refs/heads/{winner_branch}")],
+        "replay must delete the stranded loser branch while preserving the winner branch"
+    );
+    let published =
+        crate::worktree::expected_path(&supervisor.config.home, "project", "shared-retry");
+    win_binding
+        .worktree_identity
+        .unwrap()
+        .require(&published)
+        .unwrap();
+    assert!(win_reg.is_dir());
+    assert!(SlotBinding::read(&supervisor.config, &win_binding.slot)
+        .unwrap()
+        .is_some());
+
+    drop(supervisor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn startup_recovery_resumes_conflict_cleanup_after_either_trash_move() {
+    use crate::supervisor::agent::receipts::SlotBinding;
+    use crate::supervisor::indexed_tests::fixture::restart_after_ledger_release;
+    use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath};
+    use layer3_adapter::wire::v4::WorktreeTarget;
+
+    let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+        "cma-gate-conflict-startup-recovery-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+        .await
+        .unwrap();
+    let repo = supervisor.config.home.join("project");
+    init_gate_test_git_repo(&repo, "workspace");
+
+    let target = WorktreeTarget {
+        workspace: "project".into(),
+        name: "shared-recover".into(),
+    };
+    let op_win = "7".repeat(64);
+    let op_after_reg = "8".repeat(64);
+    let op_after_stage = "9".repeat(64);
+    let (win_binding, _win_stage, win_reg) =
+        stage_gate_test_binding(&supervisor.config, &target, "slot-win", &op_win).await;
+    let (mut mid_reg_binding, mid_reg_stage, mid_reg) =
+        stage_gate_test_binding(&supervisor.config, &target, "slot-mid-reg", &op_after_reg).await;
+    let (mut mid_stage_binding, mid_stage, mid_stage_reg) = stage_gate_test_binding(
+        &supervisor.config,
+        &target,
+        "slot-mid-stage",
+        &op_after_stage,
+    )
+    .await;
+
+    let publish_effect: MutationExecutor<SlotBinding, serde_json::Value> =
+        |supervisor, permit, _started, binding| {
+            Box::pin(async move {
+                match supervisor.publish_slot_worktree(permit, &binding).await? {
+                    Ok(()) => Ok(Ok(serde_json::json!({"published": true}))),
+                    Err(refusal) => Ok(Err(refusal)),
+                }
+            })
+        };
+    let win_res = supervisor
+        .dispatch_mutation(
+            1,
+            slot_mutation("slot-win", "open_agent_complete", '7', 1),
+            win_binding.clone(),
+            None,
+            publish_effect,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(win_res["published"], true);
+
+    // Crash point 1: durable conflict-cleanup record persisted and Git registration
+    // trashed, interrupted before trashing the staged checkout or deleting the branch.
+    mid_reg_binding.worktree_conflict_cleanup = true;
+    mid_reg_binding.write(&supervisor.config).unwrap();
+    let owned_mid_reg = OwnedPath::capture(&supervisor.config.home, &mid_reg).unwrap();
+    atomic_move_to_trash(&supervisor.config.home, &owned_mid_reg, &op_after_reg).unwrap();
+    assert!(!mid_reg.exists() && mid_reg_stage.is_dir());
+
+    // Crash point 2: both Git registration and staged checkout trashed, interrupted
+    // before deleting the Git branch or removing the durable slot record.
+    mid_stage_binding.worktree_conflict_cleanup = true;
+    mid_stage_binding.write(&supervisor.config).unwrap();
+    let owned_mid_stage_reg = OwnedPath::capture(&supervisor.config.home, &mid_stage_reg).unwrap();
+    atomic_move_to_trash(
+        &supervisor.config.home,
+        &owned_mid_stage_reg,
+        &op_after_stage,
+    )
+    .unwrap();
+    let owned_mid_stage = OwnedPath::capture(&supervisor.config.home, &mid_stage).unwrap();
+    atomic_move_to_trash(&supervisor.config.home, &owned_mid_stage, &op_after_stage).unwrap();
+    assert!(!mid_stage_reg.exists() && !mid_stage.exists());
+
+    let winner_branch = crate::worktree::slot_branch("shared-recover", &op_win);
+    assert_eq!(
+        gate_test_slot_branches(&repo, "shared-recover").len(),
+        3,
+        "both interrupted loser branches must still exist before startup recovery"
+    );
+
+    // Restart supervisor; startup recovery must finish both conflict cleanups cleanly.
+    let supervisor = restart_after_ledger_release(supervisor).await;
+
+    assert!(
+        !mid_reg_stage.exists(),
+        "startup recovery must trash remaining staged checkout after registration trash move"
+    );
+    assert!(
+        SlotBinding::read(&supervisor.config, &mid_reg_binding.slot)
+            .unwrap()
+            .is_none(),
+        "startup recovery must remove slot-mid-reg record after branch deletion"
+    );
+    assert!(
+        SlotBinding::read(&supervisor.config, &mid_stage_binding.slot)
+            .unwrap()
+            .is_none(),
+        "startup recovery must remove slot-mid-stage record after branch deletion"
+    );
+    assert_eq!(
+        gate_test_slot_branches(&repo, "shared-recover"),
+        vec![format!("refs/heads/{winner_branch}")],
+        "startup recovery must delete both stranded loser branches while preserving winner"
+    );
+    let published =
+        crate::worktree::expected_path(&supervisor.config.home, "project", "shared-recover");
+    win_binding
+        .worktree_identity
+        .unwrap()
+        .require(&published)
+        .unwrap();
+    assert!(win_reg.is_dir());
+    assert!(SlotBinding::read(&supervisor.config, &win_binding.slot)
+        .unwrap()
+        .is_some());
 
     drop(supervisor);
     std::fs::remove_dir_all(root).unwrap();

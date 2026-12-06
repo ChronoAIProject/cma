@@ -1,8 +1,5 @@
 //! Ordered preparation under the supervisor's existing mutation critical section.
-use super::agent::receipts::{
-    invalid_slot_record, remove_slot_branch, DirectoryIdentity, SlotBinding,
-};
-use super::agent_validation::{cleanup_conflicting_worktree_stage, publish_worktree};
+use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, SlotBinding};
 use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
@@ -240,6 +237,7 @@ impl Supervisor {
                         home_adoption: None,
                         worktree_identity: None,
                         worktree_stage_attempt: 0,
+                        worktree_conflict_cleanup: false,
                         checkout_refusal: None,
                         registration: None,
                         conversation: None,
@@ -256,6 +254,15 @@ impl Supervisor {
                     "agent_worktree_checkout_retained",
                     refusal.detail.clone(),
                 ));
+            }
+            if binding.worktree_conflict_cleanup {
+                if let Err(refusal) = self
+                    .resume_conflicting_worktree_cleanup(permit, &binding, &worktree_guard)
+                    .await?
+                {
+                    return Ok(Err(refusal));
+                }
+                return Err(invalid_slot_record());
             }
             if binding.registration.is_none() {
                 binding = match self
@@ -386,60 +393,6 @@ impl Supervisor {
             return Ok(Err(refusal));
         }
         Ok(Ok(binding))
-    }
-
-    pub(in crate::supervisor) async fn publish_slot_worktree(
-        &self,
-        permit: &MutationPermit,
-        binding: &SlotBinding,
-    ) -> Fenced<()> {
-        let worktree_guard = self.worktree_gate.lock().await;
-        self.publish_slot_worktree_locked(permit, binding, &worktree_guard)
-            .await
-    }
-
-    async fn publish_slot_worktree_locked(
-        &self,
-        permit: &MutationPermit,
-        binding: &SlotBinding,
-        _worktree: &tokio::sync::MutexGuard<'_, ()>,
-    ) -> Fenced<()> {
-        let config = self.config.clone();
-        let expected = binding.clone();
-        let outcome = self
-            .mutations
-            .mutation_ledger()?
-            .publish_mutation(permit, move || {
-                let current =
-                    SlotBinding::read(&config, &expected.slot)?.ok_or_else(invalid_slot_record)?;
-                if !current.same_writer_lineage(&expected) {
-                    return Err(invalid_slot_record());
-                }
-                let worktree = crate::worktree::expected_path(
-                    &config.home,
-                    &current.worktree.workspace,
-                    &current.worktree.name,
-                );
-                match publish_worktree(&config, &current, &worktree) {
-                    Ok(()) => Ok(None),
-                    Err(error) => {
-                        if cleanup_conflicting_worktree_stage(&config, &current, &worktree)? {
-                            Ok(Some((current, error)))
-                        } else {
-                            Err(error)
-                        }
-                    }
-                }
-            })
-            .await?;
-        match outcome {
-            Ok(None) => Ok(Ok(())),
-            Ok(Some((cleaned, error))) => {
-                remove_slot_branch(&self.config, &cleaned).await?;
-                Err(error)
-            }
-            Err(refusal) => Ok(Err(refusal)),
-        }
     }
 
     pub(in crate::supervisor) async fn write_slot_binding(

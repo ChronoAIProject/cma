@@ -46,6 +46,7 @@ async fn worktree_reverse_link_recovers_after_move_and_preserves_existing_stage(
         home_adoption: None,
         worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
         worktree_stage_attempt: 0,
+        worktree_conflict_cleanup: false,
         checkout_refusal: None,
         registration: Some((registration.clone(), identity)),
         conversation: None,

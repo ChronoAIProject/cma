@@ -29,6 +29,7 @@ fn v4_workspace_inventory_refuses_omitted_and_foreign_slot_lineage() {
             home_adoption: None,
             worktree_identity: None,
             worktree_stage_attempt: 0,
+            worktree_conflict_cleanup: false,
             checkout_refusal: None,
             registration: None,
             conversation: None,
