@@ -122,10 +122,12 @@ impl super::AgentWorker {
         // The provider replaces its previous link during Attach. Hold this
         // Agent's lock through readback and publication to preserve that order.
         let _attachment = registry.lock_verified_attachment(&target.agent_id).await;
-        authority
-            .check()
-            .await
-            .map_err(|_| SandboxStoreError::Conflict)?;
+        if startup.is_none() {
+            authority
+                .check()
+                .await
+                .map_err(|_| SandboxStoreError::Conflict)?;
+        }
         let observed = store
             .read_runtime_attachment(&authority.token, startup)
             .await?
@@ -148,25 +150,37 @@ impl super::AgentWorker {
             }
             let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
             let channel = self
-                .reconnect_runtime_witness(authority, &observed, updates)
+                .reconnect_runtime_witness(authority, &observed, updates, startup.is_some())
                 .await?;
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
                 return Err(SandboxStoreError::Conflict.into());
             }
-            let current = store
-                .read_runtime_attachment(&authority.token, startup)
-                .await?
-                .ok_or(SandboxStoreError::Conflict)?;
-            if !authority.is_current()
-                || current.attachment != observed.attachment
-                || current.worktree != observed.worktree
-                || !same_recovery_observation(&observed.agent, &current.agent)
-            {
-                return Err(SandboxStoreError::Conflict.into());
-            }
+            let witness = if startup.is_some() {
+                if !authority.is_current()
+                    || registry
+                        .published_attachment(target)
+                        .is_some_and(|recording| recording.identity().authority_fence > fence)
+                {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
+                observed
+            } else {
+                let current = store
+                    .read_runtime_attachment(&authority.token, startup)
+                    .await?
+                    .ok_or(SandboxStoreError::Conflict)?;
+                if !authority.is_current()
+                    || current.attachment != observed.attachment
+                    || current.worktree != observed.worktree
+                    || !same_recovery_observation(&observed.agent, &current.agent)
+                {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
+                current
+            };
             registry
                 .attach_verified_runtime(
-                    &current,
+                    &witness,
                     channel.input,
                     receive,
                     self.dependencies.updates.clone(),
@@ -185,6 +199,7 @@ impl super::AgentWorker {
         authority: &Authority,
         observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
         updates: mpsc::Sender<layer3_adapter::ConversationUpdate>,
+        skip_inspection: bool,
     ) -> Result<layer3_adapter::ConversationChannel, AttachmentFailure> {
         use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 
@@ -198,22 +213,27 @@ impl super::AgentWorker {
                     "startup receiver does not provide admitted capabilities",
                 )
             })?;
-        let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
-            self.dependencies.adapter.as_ref(),
-            &observed.sandbox,
-            &self.config.deployment_id,
-        )
-        .await
-        .map_err(|error| {
-            if matches!(error, AdapterError::Unavailable(_)) {
-                AttachmentFailure::InspectionUnavailable(attachment_refusal(error))
-            } else {
-                AttachmentFailure::Store(attachment_refusal(error))
+        let runtime = if skip_inspection {
+            layer3_adapter::RuntimeHandle(receipt.runtime_id.clone())
+        } else {
+            let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
+                self.dependencies.adapter.as_ref(),
+                &observed.sandbox,
+                &self.config.deployment_id,
+            )
+            .await
+            .map_err(|error| {
+                if matches!(error, AdapterError::Unavailable(_)) {
+                    AttachmentFailure::InspectionUnavailable(attachment_refusal(error))
+                } else {
+                    AttachmentFailure::Store(attachment_refusal(error))
+                }
+            })?;
+            if runtime.as_str() != receipt.runtime_id {
+                return Err(SandboxStoreError::Conflict.into());
             }
-        })?;
-        if runtime.as_str() != receipt.runtime_id {
-            return Err(SandboxStoreError::Conflict.into());
-        }
+            runtime
+        };
         let options = runtime_options(&observed.agent, &observed.sandbox, &observed.worktree);
         let identity = HostedAttachmentIdentity {
             runtime: runtime.clone(),
