@@ -12,13 +12,13 @@ pub(crate) fn render(
     head: &str,
     body: &str,
 ) -> Response {
-    let html = cmaeg_console::console::pages::layout::render(
+    let (prefix, suffix) = cmaeg_console::console::pages::layout::chrome(
         crate::console::headers::STYLE,
         frame,
         title,
         head,
-        body,
     );
+    let html = format!("{prefix}{body}{suffix}");
     (status, Html(html)).into_response()
 }
 

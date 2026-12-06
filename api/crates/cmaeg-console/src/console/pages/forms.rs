@@ -252,9 +252,13 @@ mod tests {
 
     #[test]
     fn a_re_rendered_form_keeps_typed_values_but_never_a_secret() {
-        let submitted = Submitted::of(
-            b"type=telegram&bot_id=%22%3E%3Cimg+src%3Dx%3E&telegram_bot_token=token-value&admission=scoped&groups=all",
-        );
+        let submitted = Submitted::from_sanitized([
+            ("type".to_owned(), "telegram".to_owned()),
+            ("bot_id".to_owned(), "\"><img src=x>".to_owned()),
+            ("telegram_bot_token".to_owned(), "token-value".to_owned()),
+            ("admission".to_owned(), "scoped".to_owned()),
+            ("groups".to_owned(), "all".to_owned()),
+        ]);
         let html = render(
             &record(1),
             "csrf-value",

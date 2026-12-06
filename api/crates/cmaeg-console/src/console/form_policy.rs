@@ -2,10 +2,10 @@
 
 use cmaeg_core::channel::{AdmissionPolicy, GroupAdmission, IdentityAdmission, PartitionKey};
 
-use super::form_fields::Fields;
+use super::form_fields::NonSecretFields;
 
 /// The admission fields shared by Telegram and relay forms.
-pub fn admission(fields: &Fields) -> Result<AdmissionPolicy, &'static str> {
+pub fn admission(fields: &NonSecretFields) -> Result<AdmissionPolicy, &'static str> {
     match fields.text("admission") {
         "" | "all" => Ok(AdmissionPolicy::All {}),
         "allowlist" => Ok(AdmissionPolicy::Allowlist {

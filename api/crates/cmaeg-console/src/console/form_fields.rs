@@ -1,4 +1,8 @@
-//! Console form fields and safe values for re-rendering.
+//! Sanitized non-secret console form fields and values for re-rendering.
+//!
+//! Raw URL-encoded form decoding, duplicate-key rejection, and credential
+//! extraction stay in the host runtime so plaintext credentials and CSRF
+//! tokens never cross into this crate.
 
 use std::collections::HashMap;
 
@@ -9,6 +13,13 @@ pub const SECRET_FIELDS: &[&str] = &[
     "channel_key",
     "hmac_secret",
 ];
+
+/// Whether a form field name carries a secret or CSRF token and must be
+/// stripped before crossing into pure form policy or rendering.
+pub fn is_excluded(name: &str) -> bool {
+    name == "csrf" || SECRET_FIELDS.contains(&name)
+}
+
 /// The non-secret fields of a submitted form, to re-render it.
 #[derive(Debug, Clone, Default)]
 pub struct Submitted {
@@ -16,10 +27,15 @@ pub struct Submitted {
 }
 
 impl Submitted {
-    pub fn of(form: &[u8]) -> Self {
-        let values = url::form_urlencoded::parse(form)
-            .filter(|(name, _)| name != "csrf" && !SECRET_FIELDS.contains(&name.as_ref()))
-            .map(|(name, value)| (name.into_owned(), value.into_owned()))
+    /// Build a re-render snapshot from runtime-decoded non-secret field pairs.
+    /// Any secret or CSRF field name is defensively dropped.
+    pub fn from_sanitized<I>(pairs: I) -> Self
+    where
+        I: IntoIterator<Item = (String, String)>,
+    {
+        let values = pairs
+            .into_iter()
+            .filter(|(name, _)| !is_excluded(name))
             .collect();
         Self { values }
     }
@@ -34,21 +50,22 @@ impl Submitted {
     }
 }
 
-/// A form's fields, each given at most once.
-pub struct Fields(HashMap<String, String>);
+/// Runtime-validated, non-secret form fields for structural policy parsing.
+pub struct NonSecretFields(HashMap<String, String>);
 
-impl Fields {
-    pub fn of(form: &[u8]) -> Result<Self, &'static str> {
-        let mut fields = HashMap::new();
-        for (name, value) in url::form_urlencoded::parse(form) {
-            if fields
-                .insert(name.into_owned(), value.into_owned())
-                .is_some()
-            {
-                return Err("This form could not be read. Reload the page and try again.");
-            }
-        }
-        Ok(Self(fields))
+impl NonSecretFields {
+    /// Build non-secret fields from runtime-validated pairs.
+    /// Any secret or CSRF field name is defensively dropped.
+    pub fn from_sanitized<I>(pairs: I) -> Self
+    where
+        I: IntoIterator<Item = (String, String)>,
+    {
+        Self(
+            pairs
+                .into_iter()
+                .filter(|(name, _)| !is_excluded(name))
+                .collect(),
+        )
     }
 
     pub fn text(&self, name: &str) -> &str {
@@ -63,14 +80,6 @@ impl Fields {
         self.optional(name).ok_or(missing)
     }
 
-    /// The raw non-empty value as typed (untrimmed); empty is absent.
-    pub fn raw_non_empty(&self, name: &str) -> Option<&str> {
-        self.0
-            .get(name)
-            .filter(|value| !value.is_empty())
-            .map(String::as_str)
-    }
-
     pub fn checked(&self, name: &str) -> bool {
         self.0.contains_key(name)
     }
@@ -83,5 +92,56 @@ impl Fields {
             .filter(|item| !item.is_empty())
             .map(str::to_owned)
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_sanitized_defensively_drops_csrf_and_secret_fields() {
+        let pairs = [
+            ("csrf", "csrf-value"),
+            ("type", "telegram"),
+            ("bot_id", " 7000000001 "),
+            ("telegram_bot_token", "token-value"),
+            ("telegram_webhook_secret", "webhook-value"),
+            ("channel_key", "channel-value"),
+            ("hmac_secret", "hmac-value"),
+        ];
+        let submitted = Submitted::from_sanitized(
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+        );
+        assert_eq!(submitted.kind(), "telegram");
+        assert_eq!(submitted.value("bot_id"), " 7000000001 ");
+        for name in [
+            "csrf",
+            "telegram_bot_token",
+            "telegram_webhook_secret",
+            "channel_key",
+            "hmac_secret",
+        ] {
+            assert_eq!(submitted.value(name), "", "{name}");
+        }
+
+        let fields = NonSecretFields::from_sanitized(
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+        );
+        assert_eq!(fields.text("bot_id"), "7000000001");
+        for name in [
+            "csrf",
+            "telegram_bot_token",
+            "telegram_webhook_secret",
+            "channel_key",
+            "hmac_secret",
+        ] {
+            assert_eq!(fields.text(name), "", "{name}");
+            assert!(!fields.checked(name), "{name}");
+        }
     }
 }

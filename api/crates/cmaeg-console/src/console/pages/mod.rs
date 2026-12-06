@@ -11,7 +11,6 @@ mod html;
 pub mod layout;
 pub mod navigation;
 pub mod overview;
-pub mod reveal;
 pub mod routing;
 pub mod signin;
 pub mod sources;
@@ -20,13 +19,27 @@ mod test_support;
 
 pub use html::escape;
 
+/// Pure surrounding document chrome: `(prefix, suffix)` receiving no page body.
+pub fn document_chrome(
+    style: &str,
+    title: &str,
+    head: &str,
+    account: &str,
+) -> (String, &'static str) {
+    (
+        format!(
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\">{head}<title>{} · CMA Event Gateway</title><style>{style}</style></head><body><header><span class=\"brand\">CMA Event Gateway console</span>{account}</header><main>",
+            escape(title)
+        ),
+        "</main></body></html>",
+    )
+}
+
 /// One complete page. `head` (extra head elements), `account` (the header's
 /// right side) and `body` are markup the caller built from escaped values.
 pub fn document(style: &str, title: &str, head: &str, account: &str, body: &str) -> String {
-    format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\">{head}<title>{} · CMA Event Gateway</title><style>{style}</style></head><body><header><span class=\"brand\">CMA Event Gateway console</span>{account}</header><main>{body}</main></body></html>",
-        escape(title)
-    )
+    let (prefix, suffix) = document_chrome(style, title, head, account);
+    format!("{prefix}{body}{suffix}")
 }
 
 /// A table with `headers` and rows of `<td>` markup the caller escaped.

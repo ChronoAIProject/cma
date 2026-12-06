@@ -4,6 +4,8 @@
 //! Parsing is structural only; management applies the same validation as
 //! REST. What an owner typed is kept for a re-render, except every secret
 //! field, so an error page never carries a submitted token, key or secret.
+use std::collections::HashMap;
+
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 #[cfg(test)]
 use cmaeg_core::channel::{AdmissionPolicy, GroupAdmission, IdentityAdmission, PartitionKey};
@@ -12,7 +14,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 
 pub(crate) use cmaeg_console::console::form_fields::Submitted;
 use cmaeg_console::console::{
-    form_fields::Fields,
+    form_fields::{is_excluded, NonSecretFields},
     form_policy::{admission, partition_key},
 };
 
@@ -41,13 +43,55 @@ pub(crate) struct Parsed {
     pub generated: Option<Generated>,
 }
 
-fn secret_field(fields: &Fields, name: &str) -> Option<Secret> {
-    fields.raw_non_empty(name).map(Secret::new)
+/// Raw URL-encoded fields decoded strictly inside the runtime, each given at
+/// most once. Secrets are extracted and stripped before crossing into the
+/// pure console leaf.
+struct RawFields(HashMap<String, String>);
+
+impl RawFields {
+    fn of(form: &[u8]) -> Result<Self, &'static str> {
+        let mut fields = HashMap::new();
+        for (name, value) in url::form_urlencoded::parse(form) {
+            if fields
+                .insert(name.into_owned(), value.into_owned())
+                .is_some()
+            {
+                return Err("This form could not be read. Reload the page and try again.");
+            }
+        }
+        Ok(Self(fields))
+    }
+
+    fn secret(&self, name: &str) -> Option<Secret> {
+        self.0
+            .get(name)
+            .filter(|value| !value.is_empty())
+            .map(|value| Secret::new(value.clone()))
+    }
+
+    fn into_non_secret(self) -> NonSecretFields {
+        NonSecretFields::from_sanitized(self.0.into_iter().filter(|(name, _)| !is_excluded(name)))
+    }
+}
+
+/// Decode a submitted form in the runtime and strip CSRF and secret fields
+/// before passing the non-secret snapshot to the renderer.
+pub(crate) fn submitted(form: &[u8]) -> Submitted {
+    Submitted::from_sanitized(
+        url::form_urlencoded::parse(form)
+            .filter(|(name, _)| !is_excluded(name.as_ref()))
+            .map(|(name, value)| (name.into_owned(), value.into_owned())),
+    )
 }
 
 /// Parse a submitted attach form. The error is fixed console text.
 pub(crate) fn parse(form: &[u8]) -> Result<Parsed, &'static str> {
-    let fields = Fields::of(form)?;
+    let raw = RawFields::of(form)?;
+    let telegram_bot_token = raw.secret("telegram_bot_token");
+    let telegram_webhook_secret = raw.secret("telegram_webhook_secret");
+    let channel_key = raw.secret("channel_key");
+    let hmac_secret = raw.secret("hmac_secret");
+    let fields = raw.into_non_secret();
     let expected_version = fields
         .text("expected_version")
         .parse()
@@ -57,8 +101,8 @@ pub(crate) fn parse(form: &[u8]) -> Result<Parsed, &'static str> {
     let mut partition_custom_key = None;
     let source = match fields.text("type") {
         "telegram" => {
-            credentials.telegram_bot_token = secret_field(&fields, "telegram_bot_token");
-            credentials.telegram_webhook_secret = secret_field(&fields, "telegram_webhook_secret");
+            credentials.telegram_bot_token = telegram_bot_token;
+            credentials.telegram_webhook_secret = telegram_webhook_secret;
             SourceRequest::Telegram {
                 topic_lifecycle: false,
                 topic_creation: false,
@@ -71,7 +115,7 @@ pub(crate) fn parse(form: &[u8]) -> Result<Parsed, &'static str> {
             }
         }
         "nyxid_relay" => {
-            credentials.channel_key = secret_field(&fields, "channel_key");
+            credentials.channel_key = channel_key;
             let platform = fields.text("platform");
             SourceRequest::NyxidRelay {
                 issuer: fields.required("issuer", "Enter the relay issuer.")?,
@@ -103,7 +147,7 @@ pub(crate) fn parse(form: &[u8]) -> Result<Parsed, &'static str> {
                         });
                         Some(secret)
                     } else {
-                        secret_field(&fields, "hmac_secret")
+                        hmac_secret
                     };
                     if let Some(secret) = secret {
                         credentials.hmac_secrets.push(HmacSecretRequest {

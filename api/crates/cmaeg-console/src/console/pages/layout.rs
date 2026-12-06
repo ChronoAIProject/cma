@@ -1,6 +1,6 @@
 //! The signed-in layout: the masked subject, the owner switcher, sign-out,
 //! a one-time notice and the main area every channel page fills.
-use super::{document, escape, post_button};
+use super::{document_chrome, escape, post_button};
 use crate::console::{
     account::{Flash, OrgChoice, OwnerSelection},
     pages::navigation::{LOGOUT, OWNER},
@@ -18,9 +18,8 @@ pub struct Frame<'a> {
     pub flash: Option<&'a Flash>,
 }
 
-/// A complete signed-in page. `head` and `body` are markup the caller built
-/// from escaped values.
-pub fn render(style: &str, frame: &Frame<'_>, title: &str, head: &str, body: &str) -> String {
+/// Pure surrounding signed-in chrome `(prefix, suffix)` receiving no page body.
+pub fn chrome(style: &str, frame: &Frame<'_>, title: &str, head: &str) -> (String, &'static str) {
     let account = format!(
         "<div class=\"account\"><span>Signed in as {}</span>{}{}</div>",
         escape(frame.subject),
@@ -33,7 +32,8 @@ pub fn render(style: &str, frame: &Frame<'_>, title: &str, head: &str, body: &st
             escape(&flash_text(flash, frame.orgs))
         )
     });
-    document(style, title, head, &account, &format!("{notice}{body}"))
+    let (prefix, suffix) = document_chrome(style, title, head, &account);
+    (format!("{prefix}{notice}"), suffix)
 }
 
 /// Whose channels a page shows: "your personal account" or the selected
