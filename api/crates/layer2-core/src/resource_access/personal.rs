@@ -12,7 +12,20 @@ impl ResourceAccessService {
         target: &ResourceTarget,
         capability: ResourceCapability,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
-        self.authorize_personal_initial(caller, target, capability, None)
+        self.authorize_personal_with_opening_standing(caller, target, capability, None)
+            .await
+    }
+
+    pub(crate) async fn authorize_personal_with_opening_standing(
+        &self,
+        caller: &Caller,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        let caller_standing_checked =
+            opening.is_some_and(|proof| self.accepts_opening_standing(proof, &caller.subject));
+        self.authorize_personal_inner(caller, target, capability, None, caller_standing_checked)
             .await
     }
 
@@ -23,8 +36,22 @@ impl ResourceAccessService {
         capability: ResourceCapability,
         runtime: Option<crate::RuntimeCapability>,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
-        self.require_account_available(&caller.subject, false)
-            .await?;
+        self.authorize_personal_inner(caller, target, capability, runtime, false)
+            .await
+    }
+
+    async fn authorize_personal_inner(
+        &self,
+        caller: &Caller,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        runtime: Option<crate::RuntimeCapability>,
+        caller_standing_checked: bool,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        if !caller_standing_checked {
+            self.require_account_available(&caller.subject, false)
+                .await?;
+        }
         let snapshot = self
             .opening_snapshot(
                 target,
@@ -41,8 +68,10 @@ impl ResourceAccessService {
         };
         let decision = AccessDecision::personal(caller, &subject);
         decision.require(capability)?;
-        self.require_owner_available(&snapshot.scope(target)?.owner, false)
-            .await?;
+        if subject != caller.subject {
+            self.require_owner_available(&snapshot.scope(target)?.owner, false)
+                .await?;
+        }
         Ok(AuthorizedResource {
             snapshot,
             decision,
@@ -158,8 +187,12 @@ impl ResourceAccessService {
     ) -> Result<(), ResourceAccessError> {
         self.require_account_available(&authorized.caller.subject, false)
             .await?;
-        self.require_owner_available(&authorized.snapshot.scope(target)?.owner, false)
-            .await
+        let owner = authorized.snapshot.scope(target)?.owner;
+        if !matches!(&owner, ResourceOwner::Person { subject } if subject == &authorized.caller.subject)
+        {
+            self.require_owner_available(&owner, false).await?;
+        }
+        Ok(())
     }
 }
 

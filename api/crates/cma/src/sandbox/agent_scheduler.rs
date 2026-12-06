@@ -193,6 +193,15 @@ impl AgentScheduler {
                             // even when event-driven discovery has no new wake.
                             _ = tokio::time::sleep_until(work.reconciliation.next_run_at()),
                                 if work.reconciliation_pending && !work.reconciling => work.reconcile(),
+                            _ = deadline_wake(work.foreign_reconcile_wake),
+                                if work.foreign_reconcile_wake.is_some()
+                                    && !work.reconciling
+                                    && !work.reconciliation_pending =>
+                            {
+                                work.foreign_reconcile_wake = None;
+                                work.reconciliation.wake_idle();
+                                work.reconcile();
+                            }
                             _ = admitted.notified(), if !discovery_requested => discovery_requested = true,
                             _ = deadline_wake(startup_probe), if startup_probe.is_some() && work.placement_revision.is_some() && work.can_discover() => work.discover(),
                             _ = deadline_wake(claim_retry), if claim_retry.is_some() => {},
@@ -288,6 +297,7 @@ struct ScheduledWork {
     reconciliation: crate::background::BackgroundWork,
     reconciliation_sweep: Option<Arc<AsyncMutex<ConnectionSweep>>>,
     reconciliation_pending: bool,
+    foreign_reconcile_wake: Option<Instant>,
     worker: Arc<dyn AgentScheduleWork>,
     concurrency: usize,
     tasks: JoinSet<TaskResult>,
@@ -324,6 +334,7 @@ impl ScheduledWork {
             ),
             reconciliation_sweep: None,
             reconciliation_pending: false,
+            foreign_reconcile_wake: None,
             worker,
             concurrency,
             tasks: JoinSet::new(),
@@ -400,22 +411,6 @@ impl ScheduledWork {
             self.kinds.insert(task.id(), metadata);
             self.reconciling = true;
         }
-    }
-
-    fn refresh_placement(&mut self) -> Option<Arc<crate::agent_manager::shard_router::ShardView>> {
-        let view = self.routing.snapshot(Instant::now());
-        let revision = view.as_ref().map(|view| view.placement_revision());
-        if revision != self.placement_revision {
-            self.placement_revision = revision;
-            self.queued.clear();
-            self.claim_retries.clear();
-            self.queued_discovery_id = None;
-            self.reconciliation_pending = false;
-            if let Some(sweep) = self.reconciliation_sweep.as_mut() {
-                *sweep = Arc::new(AsyncMutex::default());
-            }
-        }
-        view
     }
 
     fn has_execution_slot(&self) -> bool {

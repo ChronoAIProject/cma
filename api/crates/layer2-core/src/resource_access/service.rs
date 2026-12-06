@@ -131,13 +131,31 @@ impl ResourceAccessService {
         target: &ResourceTarget,
         opening: &crate::account_deletion::OpeningAccountStanding,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_with_opening_standing(
+            context,
+            credential,
+            target,
+            ResourceCapability::ViewDetails,
+            opening,
+        )
+        .await
+    }
+
+    pub(crate) async fn authorize_with_opening_standing(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        opening: &crate::account_deletion::OpeningAccountStanding,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
         let caller_standing_checked =
             self.accepts_opening_standing(opening, &context.caller.subject);
         self.authorize_initial(
             context,
             credential,
             target,
-            ResourceCapability::ViewDetails,
+            capability,
             AccessPurpose::Read,
             OpeningAuthorization {
                 runtime: None,

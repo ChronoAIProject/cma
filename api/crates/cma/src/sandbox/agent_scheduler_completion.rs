@@ -7,6 +7,9 @@ pub(super) trait AgentScheduleWork: Send + Sync {
     fn next_startup_probe(&self) -> Option<Instant> {
         None
     }
+    fn take_foreign_reconcile_wake(&self) -> Option<Instant> {
+        None
+    }
     async fn due(
         &self,
         now: SystemTime,
@@ -40,6 +43,10 @@ pub(super) trait AgentScheduleWork: Send + Sync {
 impl AgentScheduleWork for AgentWorker {
     fn next_startup_probe(&self) -> Option<Instant> {
         AgentWorker::next_startup_probe(self)
+    }
+
+    fn take_foreign_reconcile_wake(&self) -> Option<Instant> {
+        AgentWorker::take_foreign_reconcile_wake(self)
     }
 
     async fn due(
@@ -99,6 +106,28 @@ impl AgentScheduleWork for AgentWorker {
 }
 
 impl ScheduledWork {
+    pub(super) fn refresh_placement(
+        &mut self,
+    ) -> Option<Arc<crate::agent_manager::shard_router::ShardView>> {
+        let view = self.routing.snapshot(Instant::now());
+        let revision = view.as_ref().map(|view| view.placement_revision());
+        if revision != self.placement_revision {
+            self.placement_revision = revision;
+            self.queued.clear();
+            self.claim_retries.clear();
+            self.queued_discovery_id = None;
+            self.foreign_reconcile_wake = None;
+            if let Some(sweep) = self.reconciliation_sweep.as_mut() {
+                *sweep = Arc::new(AsyncMutex::default());
+            }
+            self.reconciliation_pending = revision.is_some();
+            if self.reconciliation_pending {
+                self.reconciliation.wake_idle();
+            }
+        }
+        view
+    }
+
     pub(super) fn completed(
         &mut self,
         result: Result<(Id, TaskResult), JoinError>,
@@ -177,6 +206,14 @@ impl ScheduledWork {
                     matches!(task.kind, TaskKind::Reconcile(revision) if Some(revision) == self.placement_revision)
                 }) {
                     self.reconciliation_pending = !complete;
+                    self.foreign_reconcile_wake = complete
+                        .then(|| self.worker.take_foreign_reconcile_wake())
+                        .flatten();
+                } else {
+                    let _ = self.worker.take_foreign_reconcile_wake();
+                    if self.reconciliation_pending {
+                        self.reconciliation.wake_idle();
+                    }
                 }
             }
             Ok((_, Ok(TaskOutput::Due(candidates)))) => {
@@ -190,15 +227,39 @@ impl ScheduledWork {
                     .filter(|candidate| scope.accepts(candidate) && !self.in_flight.contains(&candidate.id))
                     .collect();
             }
-            Ok((_, Ok(TaskOutput::Completed(completed)))) if completed > 0 => {
-                tracing::debug!(completed, "agent lifecycle work completed");
+            Ok((_, Ok(TaskOutput::Completed(completed)))) => {
+                if metadata.as_ref().is_some_and(|task| {
+                    matches!(task.kind, TaskKind::Reconcile(revision) if Some(revision) == self.placement_revision)
+                }) {
+                    self.foreign_reconcile_wake = self.worker.take_foreign_reconcile_wake();
+                } else {
+                    let _ = self.worker.take_foreign_reconcile_wake();
+                    if self.reconciliation_pending {
+                        self.reconciliation.wake_idle();
+                    }
+                }
+                if completed > 0 {
+                    tracing::debug!(completed, "agent lifecycle work completed");
+                }
             }
             Ok((_, Ok(_))) => {}
             Ok((_, Err(error))) => {
+                if metadata
+                    .as_ref()
+                    .is_some_and(|task| matches!(task.kind, TaskKind::Reconcile(_)))
+                {
+                    let _ = self.worker.take_foreign_reconcile_wake();
+                }
                 diagnostics::failed(&error.observation);
                 drop(error.into_compatibility());
             }
             Err(error) => {
+                if metadata
+                    .as_ref()
+                    .is_some_and(|task| matches!(task.kind, TaskKind::Reconcile(_)))
+                {
+                    let _ = self.worker.take_foreign_reconcile_wake();
+                }
                 let fallback;
                 let attempt = match &metadata {
                     Some(task) => &task.attempt,

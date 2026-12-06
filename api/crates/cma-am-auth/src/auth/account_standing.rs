@@ -257,7 +257,12 @@ impl AuthState {
             && request
                 .extensions()
                 .get::<MatchedPath>()
-                .is_some_and(|path| path.as_str() == "/api/v1/sandboxes/{id}")
+                .is_some_and(|path| {
+                    matches!(
+                        path.as_str(),
+                        "/api/v1/sandboxes/{id}" | "/api/v1/agui/events"
+                    )
+                })
         {
             return match OpeningAccountStanding::check(&self.standing, subject).await {
                 Ok(Some(opening)) => {
