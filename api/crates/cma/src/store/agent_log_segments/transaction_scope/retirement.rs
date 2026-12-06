@@ -18,7 +18,7 @@ use crate::store::sandbox_transactions::repository_failure::{
     finish_repository_retirement, prepare_repository_retirement, PreparedRepositoryRetirement,
 };
 use crate::store::sandbox_transactions::{
-    atomic_retire::{finish_seal, prepare_seal, PendingSeal},
+    atomic_retire::{finish_seal, prepare_seal, PendingSeal, RetirePrefetch},
     ApplyError,
 };
 use crate::store::MongoSandboxStore;
@@ -52,8 +52,9 @@ impl TransactionScope<'_> {
         store: &MongoSandboxStore,
         previous: &Document,
         origin: &Origin,
+        prefetch: Option<&mut RetirePrefetch>,
     ) -> Result<RetirementInventory, ApplyError> {
-        retirement_inventory(store, self.session, previous, origin).await
+        retirement_inventory(store, self.session, previous, origin, prefetch).await
     }
 
     pub(in crate::store) async fn close_retirement_workspaces(
@@ -62,20 +63,23 @@ impl TransactionScope<'_> {
         origin: &Origin,
         at: &str,
         lease: &Document,
-    ) -> Result<(), ApplyError> {
-        close_workspaces_and_worktrees(store, self.session, origin, at, lease).await
+        prefetched: Option<(Vec<Document>, Vec<Document>)>,
+    ) -> Result<bool, ApplyError> {
+        close_workspaces_and_worktrees(store, self.session, origin, at, lease, prefetched).await
     }
 
     pub(in crate::store) async fn disable_retirement_triggers(
         &mut self,
         store: &MongoSandboxStore,
         origin: &Origin,
+        prefetched_bindings: Option<Vec<Document>>,
     ) -> Result<Vec<UnbindTarget>, ApplyError> {
         crate::store::trigger_definitions::disable_owned_triggers(
             store,
             self.session,
             &origin.sandbox_id,
             &origin.owner_id,
+            prefetched_bindings,
         )
         .await
         .map_err(|error| match error.get_custom::<SandboxStoreError>() {

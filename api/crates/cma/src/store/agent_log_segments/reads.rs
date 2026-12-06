@@ -42,7 +42,8 @@ pub(in crate::store) struct LogRange {
 pub(super) mod metadata;
 pub(in crate::store) use metadata::read_head;
 pub(super) use metadata::{
-    containing, preview_containing, preview_head, preview_seal_at, read_export_head, seal_at,
+    containing, preview_containing, preview_head, preview_seal_at, read_export_head,
+    read_head_with_prefetched, seal_at, PrefetchedHead,
 };
 use metadata::{containing_from, read_head_from, seal_at_from, validate_unsealed_creation};
 
@@ -84,6 +85,54 @@ where
         } else {
             None
         };
+    visit_range_from(
+        &database(store),
+        head,
+        range,
+        session,
+        snapshot,
+        leaves.as_ref(),
+        visit,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn visit_range_with_agent<F>(
+    store: &MongoSandboxStore,
+    head: &Head,
+    agent_row: &Document,
+    prefetched_active_proof: Option<Option<Document>>,
+    range: LogRange,
+    session: &mut ClientSession,
+    snapshot: bool,
+    visit: F,
+) -> Result<()>
+where
+    F: FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send,
+{
+    let end = range
+        .through
+        .min(range.after.saturating_add(u64::from(range.limit)));
+    let leaves = if store.active_log_proofs
+        && (end >= head.active_start_seq as u64 || range.after == end)
+    {
+        let agent = crate::store::agents::read_agent(agent_row)?;
+        if agent.id.as_str() != head.agent_id
+            || read_format(agent_row)? != Some((head.incarnation.as_str(), head.revision))
+            || agent.conversation.last_seq != head.last_seq as u64
+        {
+            return Err(corrupt().into());
+        }
+        match prefetched_active_proof {
+            Some(row) => super::active_proof::decode_optional(row, head, agent.revision)?,
+            None => {
+                super::active_proof::read(store, head, agent.revision, session, snapshot).await?
+            }
+        }
+    } else {
+        None
+    };
     visit_range_from(
         &database(store),
         head,
@@ -280,7 +329,7 @@ pub(in crate::store) async fn retained_turn(
         return Ok(false);
     }
     let entry = if read_format(aggregate)?.is_some() {
-        let head = read_head_from(db, aggregate, session, true, None, None).await?;
+        let head = read_head_from(db, aggregate, session, true, None, None, None).await?;
         let mut entry = None;
         visit_range_from(
             db,
