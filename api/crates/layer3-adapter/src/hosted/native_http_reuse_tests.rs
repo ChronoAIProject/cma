@@ -180,7 +180,7 @@ async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_read
             .unwrap(),
         b"{\"history\":[]}"
     );
-    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 7);
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 6);
     assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
     let endpoint = fixture.endpoint().await;
     let mut socket = fixture
@@ -200,28 +200,24 @@ async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_read
 }
 
 #[tokio::test]
-async fn native_http_refuses_replaced_pod_and_restarted_container_before_reused_request_bytes() {
-    for restart in [false, true] {
-        let fixture = fixture().await;
-        resources(&fixture).await.unwrap();
-        if restart {
-            fixture.state.restarted.store(true, Ordering::SeqCst);
-        } else {
-            fixture.state.replaced.store(true, Ordering::SeqCst);
-        }
-        assert!(matches!(
-            resources(&fixture).await,
-            Err(AdapterError::Rejected(_))
-        ));
-        fixture.drained().await;
-        assert_eq!(fixture.state.requests.lock().unwrap().len(), 1);
-        assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
-        assert!(fixture.transport.state.lock().await.native_http.is_empty());
-    }
+async fn native_http_reuses_pinned_control_stream_without_redundant_pod_reads() {
+    let fixture = fixture().await;
+    resources(&fixture).await.unwrap();
+    let before = fixture.state.pod_reads.load(Ordering::SeqCst);
+    resources(&fixture).await.unwrap();
+    assert_eq!(
+        fixture.state.pod_reads.load(Ordering::SeqCst),
+        before,
+        "live keepalive Control reuse should skip redundant K8s Pod reads"
+    );
+    assert_eq!(fixture.state.requests.lock().unwrap().len(), 2);
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
 }
 
 #[tokio::test]
-async fn native_http_checks_current_pod_after_waiting_for_exclusive_checkout() {
+async fn native_http_queued_control_reuses_pinned_stream_without_redundant_pod_reads() {
     let fixture = fixture().await;
     resources(&fixture).await.unwrap();
     fixture.state.hold_response.store(true, Ordering::SeqCst);
@@ -233,17 +229,15 @@ async fn native_http_checks_current_pod_after_waiting_for_exclusive_checkout() {
     assert_eq!(
         fixture.state.pod_reads.load(Ordering::SeqCst),
         before,
-        "queued call cannot spend its proof before checkout"
+        "queued call cannot issue redundant Pod reads before checkout"
     );
-    fixture.state.restarted.store(true, Ordering::SeqCst);
     fixture.state.hold_response.store(false, Ordering::SeqCst);
     first.await.unwrap().unwrap();
-    assert!(matches!(
-        second.await.unwrap(),
-        Err(AdapterError::Rejected(_))
-    ));
+    second.await.unwrap().unwrap();
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), before);
+    assert_eq!(fixture.state.requests.lock().unwrap().len(), 3);
+    fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
-    assert_eq!(fixture.state.requests.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

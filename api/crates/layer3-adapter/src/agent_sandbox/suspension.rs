@@ -210,21 +210,27 @@ impl AgentSandboxClient {
         validate_successor(previous, next)?;
         let (name, _) = parse_handle(runtime)?;
         timing.completed("local_guard");
-        let (mut before, mut desired) = if let Some(home) = home {
-            self.native_resume_desired(runtime, previous, next, home)
-                .await?
+        let (mut before, mut desired, initial) = if let Some(home) = home {
+            let (before, desired, member) = self
+                .native_resume_desired(runtime, previous, next, home)
+                .await?;
+            (before, desired, Some(member))
         } else {
             (
                 self.desired_at(previous, name).await?,
                 self.desired_at(next, name).await?,
+                None,
             )
         };
         before.data["spec"]["operatingMode"] = json!("Suspended");
         timing.completed("generation_proof_render");
-        let actual = self
-            .get(runtime)
-            .await?
-            .ok_or_else(|| unavailable("Suspended Sandbox is absent"))?;
+        let actual = match initial {
+            Some(actual) => actual,
+            None => self
+                .get(runtime)
+                .await?
+                .ok_or_else(|| unavailable("Suspended Sandbox is absent"))?,
+        };
         if home.is_none() {
             self.verify_explicit_runtime_policy(&actual).await?;
         }
@@ -239,13 +245,10 @@ impl AgentSandboxClient {
         if permit.is_some() {
             transition_version(&actual, permit)?;
         }
-        self.wait_suspended(runtime, &before).await?;
-        timing.completed("wait_suspended");
         let actual = self
-            .get(runtime)
-            .await?
-            .ok_or_else(|| unavailable("Suspended Sandbox is absent"))?;
-        self.matches(&actual, &before)?;
+            .wait_suspended_object(runtime, &before, Some(actual))
+            .await?;
+        timing.completed("wait_suspended");
         let version = transition_version(&actual, permit)?;
         if let Some(home) = home {
             let origin = self.native_runtime_home_origin(runtime, home)?;
@@ -272,14 +275,14 @@ impl AgentSandboxClient {
         previous: &ProviderSandboxRequest,
         next: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
-    ) -> Result<(DynamicObject, DynamicObject)> {
+    ) -> Result<(DynamicObject, DynamicObject, DynamicObject)> {
         let (name, _) = parse_handle(runtime)?;
         // Keep the generic request guard before resource I/O, as desired_at does.
         model::desired_at(&self.config, previous, &self.control_token(name), name)?;
         let origin = self.native_runtime_home_origin(runtime, home)?;
         // Both generations retain this persisted attachment. Acquire its complete
         // Claim/Sandbox/PVC authority once, then render without additional reads.
-        // This proof is local to this call; suspension and final CAS still reread.
+        // The CAS patch enforces resourceVersion + UID atomicity on commit.
         let graph = self.pools.prove_native_home(home);
         let policy = self.verify_native_runtime_policy(runtime, home);
         tokio::pin!(graph, policy);
@@ -302,7 +305,7 @@ impl AgentSandboxClient {
         let desired = self
             .pools
             .runtime_desired_for_member(origin, home, next, name, &member)?;
-        Ok((before, desired))
+        Ok((before, desired, member))
     }
 
     /// Observation is also used after restart, without requiring a live runtime HTTP endpoint.
@@ -322,14 +325,28 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
         desired: &DynamicObject,
     ) -> Result<()> {
+        self.wait_suspended_object(runtime, desired, None)
+            .await
+            .map(|_| ())
+    }
+
+    async fn wait_suspended_object(
+        &self,
+        runtime: &RuntimeHandle,
+        desired: &DynamicObject,
+        mut initial: Option<DynamicObject>,
+    ) -> Result<DynamicObject> {
         let (name, uid) = parse_handle(runtime)?;
         tokio::time::timeout(Duration::from_secs(120), async {
             let started = tokio::time::Instant::now();
             loop {
-                let actual = self
-                    .get(runtime)
-                    .await?
-                    .ok_or_else(|| unavailable("Suspended Sandbox is absent"))?;
+                let actual = match initial.take() {
+                    Some(actual) => actual,
+                    None => self
+                        .get(runtime)
+                        .await?
+                        .ok_or_else(|| unavailable("Suspended Sandbox is absent"))?,
+                };
                 self.matches(&actual, desired)?;
                 let pods = self
                     .pods
@@ -355,7 +372,7 @@ impl AgentSandboxClient {
                         .as_ref()
                         .is_some_and(|owners| owners.iter().any(|owner| owner.uid == uid))
                 }) {
-                    return Ok(());
+                    return Ok(actual);
                 }
                 tokio::time::sleep(super::observation::refresh_delay(started.elapsed())).await;
             }
