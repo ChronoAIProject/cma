@@ -145,6 +145,7 @@ pub fn error_kind(error: &AdapterError) -> &'static str {
         RuntimeLedgerHold(_) => "runtime_ledger_hold",
         RuntimeStartupHold(_) => "runtime_startup_hold",
         AtCapacity(_) => "at_capacity",
+        TransactionCleanupCapacityExhausted => "transaction_cleanup_capacity_exhausted",
         RuntimeCapacity(_) => "runtime_capacity",
         Unsupported(_) => "unsupported",
         RuntimeContractMismatch(_) => "runtime_contract_mismatch",

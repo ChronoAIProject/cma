@@ -396,6 +396,147 @@ async fn revoked_owner_epoch_stops_before_opening_transaction() {
 }
 
 #[tokio::test]
+async fn saturated_quarantine_capacity_returns_distinct_error_immediately_without_waiting_deadline()
+{
+    use crate::store::transaction_terminal::{
+        join_cleanup, KillHook, QuarantineCapacity, QuarantinedSession,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::{watch, Notify};
+
+    const CAPACITY: usize = 2;
+    let options = mongodb::options::ClientOptions::parse("mongodb://127.0.0.1:1")
+        .await
+        .unwrap();
+    let client = mongodb::Client::with_options(options.clone()).unwrap();
+    let started_kills = Arc::new(AtomicUsize::new(0));
+    let both_stalled = Arc::new(Notify::new());
+    let (release_tx, release_rx) = watch::channel(false);
+    let hook_started = Arc::clone(&started_kills);
+    let hook_both = Arc::clone(&both_stalled);
+    let hook: KillHook = Arc::new(move |_client, _lsid| {
+        let started = Arc::clone(&hook_started);
+        let both = Arc::clone(&hook_both);
+        let mut release = release_rx.clone();
+        Box::pin(async move {
+            if started.fetch_add(1, Ordering::SeqCst) + 1 == CAPACITY {
+                both.notify_one();
+            }
+            let _ = release.wait_for(|&released| released).await;
+            Ok(())
+        })
+    });
+    let quarantine = Arc::new(
+        QuarantineCapacity::for_test_with_options(CAPACITY, Duration::from_secs(10), options)
+            .with_kill_hook_for_test(hook),
+    );
+    let store = Arc::new(
+        MongoSandboxStore::audit_handles(&client, "cma_access_quarantine_cap_unit")
+            .with_transaction_quarantine(Arc::clone(&quarantine)),
+    );
+    // Keep the full default 4s operation deadline so any blocking wait would
+    // be immediately obvious.
+    let source =
+        MongoAgentAccessToolSource::new(store.clone(), "https://control.example.test", &key(9))
+            .unwrap();
+    let record = sample_open_record();
+    let agent_id = record.scope.creation.agent_id.clone();
+    let parent_id = record.scope.creation.sandbox_id.clone();
+    let runtime = RuntimeHandle(record.scope.runtime.runtime_id.clone());
+    let capability = source.capability(&record.scope).ok().unwrap();
+    let provenance = layer3_adapter::wire::v4::MutationProvenance {
+        originating_fence: 1,
+        runtime: layer3_adapter::wire::v4::RuntimeIdentity {
+            sandbox_id: parent_id.0.clone(),
+            generation: 1,
+            home_identity: "a".repeat(64),
+            boot_id: "b".repeat(32),
+        },
+        workspace_id: Some(record.scope.creation.workspace_id.0.clone()),
+    };
+    let payload_sha256 = "c".repeat(64);
+    let open = NumberedAccessToolOpen {
+        attachment: &record.request,
+        payload_sha256: &payload_sha256,
+        provenance: &provenance,
+        authority_fence: 1,
+    };
+
+    join_cleanup(async {
+        for _ in 0..CAPACITY {
+            let slot = quarantine.try_reserve().unwrap();
+            let epoch = quarantine.checkout_client().unwrap();
+            let raw = epoch.client().start_session().await.unwrap();
+            let (mut session, scope) = QuarantinedSession::new(raw, epoch, slot);
+            scope
+                .run(async {
+                    session.arm();
+                    session.quarantine();
+                })
+                .await;
+        }
+        if started_kills.load(Ordering::SeqCst) < CAPACITY {
+            both_stalled.notified().await;
+        }
+        assert_eq!(quarantine.retained_sessions(), CAPACITY);
+        assert_eq!(quarantine.active_cleanup_tasks(), CAPACITY);
+        assert_eq!(quarantine.available_slots(), 0);
+
+        let started = Instant::now();
+        let resolve_numbered = source.resolve_numbered(&runtime, &open).await;
+        let resolve = source.resolve(&runtime, &record.request, 1).await;
+        let authenticate = MongoAgentAccessToolSource::authenticate(&source, &capability).await;
+        let setup = MongoAgentAccessToolSource::authenticate_setup(&source, &capability).await;
+        let elapsed = started.elapsed();
+
+        assert!(matches!(
+            resolve_numbered,
+            Err(AdapterError::TransactionCleanupCapacityExhausted)
+        ));
+        assert!(matches!(
+            resolve,
+            Err(AdapterError::TransactionCleanupCapacityExhausted)
+        ));
+        assert!(matches!(
+            authenticate,
+            Err(AdapterError::TransactionCleanupCapacityExhausted)
+        ));
+        assert!(matches!(
+            setup,
+            Err(AdapterError::TransactionCleanupCapacityExhausted)
+        ));
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "saturated access-tool calls must return distinct capacity error immediately without waiting 4s deadline: elapsed={elapsed:?}"
+        );
+        assert!(
+            store
+                .agent_writes
+                .lock_sandbox_until(&parent_id, Instant::now() + Duration::from_millis(50))
+                .await
+                .is_some(),
+            "parent Sandbox lock must remain immediately acquirable while cleanup is saturated"
+        );
+        assert!(
+            store
+                .agent_writes
+                .lock_until(&agent_id, Instant::now() + Duration::from_millis(50))
+                .await
+                .is_some(),
+            "Agent lock must remain immediately acquirable while cleanup is saturated"
+        );
+
+        let _ = release_tx.send(true);
+    })
+    .await;
+
+    assert_eq!(quarantine.retained_sessions(), 0);
+    assert_eq!(quarantine.active_cleanup_tasks(), 0);
+    assert_eq!(quarantine.available_slots(), CAPACITY);
+    assert!(quarantine.try_reserve().is_ok());
+}
+
+#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_sibling_agents_sharing_parent_sandbox_coordinate_before_snapshot() {
     let (client, database, store, first_state) = persisted().await;

@@ -142,6 +142,7 @@ fn error_class(error: &SandboxStoreError) -> &'static str {
         Budget(_) => "Budget",
         AdmissionPaused => "AdmissionPaused",
         SessionCapacityUnavailable => "SessionCapacityUnavailable",
+        TransactionCleanupCapacityExhausted => "TransactionCleanupCapacityExhausted",
         NotFound => "NotFound",
         Duplicate => "Duplicate",
         Conflict => "Conflict",

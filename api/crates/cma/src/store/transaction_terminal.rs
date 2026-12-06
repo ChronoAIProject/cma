@@ -20,8 +20,14 @@
 //! transaction or retryable write then aborts the stranded transaction with
 //! its newer txnNumber, while a plain read does not. Either way the late kill
 //! interrupts that one operation once (11601), which its caller sees as an
-//! ordinary store failure. Closing that window needs the driver to send the
-//! terminal command from its own drop path (#3288).
+//! ordinary store failure. Closing that window for unowned drops needs the
+//! driver to send the terminal command from its own drop path (#3288).
+//! Deadline-bounded transactions instead reserve a bounded slot immediately
+//! from [`QuarantineCapacity`] and run on an isolated driver client epoch
+//! owned by [`QuarantinedSession`] so one owner schedules at most one
+//! `killSessions`, returns the `ClientSession` to its isolated pool on
+//! definitive safe acknowledgment, and retires that whole isolated client
+//! epoch (reclaiming admission capacity immediately) on ambiguous cleanup.
 
 use std::{
     collections::BTreeMap,
@@ -33,12 +39,21 @@ use std::{
 use super::agent_ownership::admission::MemberPermit;
 use super::member_write_diagnostics::CommandTiming;
 use mongodb::{
-    bson::{doc, Document},
-    error::Result,
+    bson::{doc, Bson, Document},
+    error::{Error, Result},
     Client, ClientSession,
 };
 use tokio::task::JoinHandle;
 use tracing::Instrument as _;
+
+mod isolated_pool;
+mod quarantine;
+mod quarantine_metrics;
+#[cfg(test)]
+pub(crate) use quarantine::{KillHook, DEFAULT_QUARANTINE_CAPACITY};
+pub(crate) use quarantine::{
+    QuarantineCapacity, QuarantineCapacityExhausted, QuarantineScope, QuarantinedSession,
+};
 
 /// Bounds the detached `killSessions` so a lost primary cannot pin the task.
 const KILL_DEADLINE: Duration = Duration::from_secs(10);
@@ -165,6 +180,13 @@ impl AdmittedTransaction {
     pub(crate) fn disarm(self) {
         self.guard.disarm();
     }
+
+    fn into_scope_and_permits(mut self) -> (AdmittedScope, Vec<MemberPermit>) {
+        let scope = AdmittedScope::from_permits(self.session_id.clone(), &self.guard.permits);
+        self.guard.armed = None;
+        let permits = std::mem::take(&mut self.guard.permits);
+        (scope, permits)
+    }
 }
 
 #[inline(never)]
@@ -276,21 +298,23 @@ impl GuardedTerminal for ClientSession {
 
 /// Ends `lsid`'s server session, aborting any transaction it still holds.
 /// Users may end their own sessions without an additional privilege.
+/// Returns `Ok(())` only on a definitively acknowledged server reply.
 pub(crate) async fn kill_session(client: &Client, lsid: &Document) -> Result<()> {
-    client
+    let reply = client
         .database("admin")
         .run_command(doc! { "killSessions": [lsid.clone()] })
-        .await
-        .map(|_| ())
+        .await?;
+    if acknowledged_kill_reply(&reply) {
+        return Ok(());
+    }
+    Err(Error::custom("killSessions acknowledgment is uncertain"))
 }
 
-/// End a timed-out transaction's server session in the background without
-/// retaining caller permits past the original deadline.
-pub(crate) fn end_timed_out_session(session: &ClientSession) {
-    drop(KillOnDrop {
-        armed: Some((session.client(), session.id().clone())),
-        permits: Vec::new(),
-    });
+fn acknowledged_kill_reply(reply: &Document) -> bool {
+    !reply.contains_key("writeConcernError")
+        && !reply.contains_key("errorLabels")
+        && (matches!(reply.get("ok"), Some(Bson::Int32(1) | Bson::Int64(1)))
+            || matches!(reply.get("ok"), Some(Bson::Double(value)) if *value == 1.0))
 }
 
 pub(super) struct KillOnDrop {
@@ -300,10 +324,12 @@ pub(super) struct KillOnDrop {
 
 impl KillOnDrop {
     pub(super) fn arm(session: &ClientSession) -> Self {
-        // The whole-attempt guard already owns cancellation for this session.
+        // The whole-attempt guard or an owning quarantine scope already owns
+        // cancellation for this session.
         let covered = ADMITTED_SESSION
             .try_with(|scope| scope.session_id == *session.id())
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || quarantine::session_is_quarantined(session.id());
         Self {
             armed: (!covered).then(|| (session.client(), session.id().clone())),
             permits: Vec::new(),
@@ -321,44 +347,51 @@ impl Drop for KillOnDrop {
             return;
         };
         let permits = std::mem::take(&mut self.permits);
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            tracing::warn!(
-                "cancelled transaction terminal command has no runtime to end its session"
-            );
-            return;
-        };
-        let cleanup = runtime.spawn(
-            async move {
-                let mut timing = CommandTiming::start("kill_session", Some(&lsid));
-                if let Some(timing) = &mut timing {
-                    timing.set_permit(permits.first().and_then(MemberPermit::diagnostic_id));
-                }
-                let _permits = permits;
-                let result =
-                    tokio::time::timeout(KILL_DEADLINE, kill_session(&client, &lsid)).await;
-                if let Some(timing) = &mut timing {
-                    match &result {
-                        Ok(result) => timing.finish(result, None),
-                        Err(_) => timing.deadline(),
-                    }
-                }
-                match result {
-                    Ok(Ok(())) => {
-                        tracing::debug!("ended the session of a cancelled terminal command")
-                    }
-                    Ok(Err(error)) => tracing::warn!(
-                        %error,
-                        "cancelled transaction terminal command could not end its session"
-                    ),
-                    Err(_) => tracing::warn!(
-                        "ending the session of a cancelled terminal command exceeded its deadline"
-                    ),
+        let permit_id = permits.first().and_then(MemberPermit::diagnostic_id);
+        spawn_unowned_session_kill(client, lsid, permits, permit_id);
+    }
+}
+
+fn spawn_unowned_session_kill(
+    client: Client,
+    lsid: Document,
+    permits: Vec<MemberPermit>,
+    permit_id: Option<u64>,
+) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        tracing::warn!("cancelled transaction terminal command has no runtime to end its session");
+        return;
+    };
+    let cleanup = runtime.spawn(
+        async move {
+            let mut timing = CommandTiming::start("kill_session", Some(&lsid));
+            if let Some(timing) = &mut timing {
+                timing.set_permit(permit_id);
+            }
+            let result = tokio::time::timeout(KILL_DEADLINE, kill_session(&client, &lsid)).await;
+            if let Some(timing) = &mut timing {
+                match &result {
+                    Ok(result) => timing.finish(result, None),
+                    Err(_) => timing.deadline(),
                 }
             }
-            .in_current_span(),
-        );
-        track_cleanup(cleanup);
-    }
+            match result {
+                Ok(Ok(())) => {
+                    tracing::debug!("ended the session of a cancelled terminal command")
+                }
+                Ok(Err(error)) => tracing::warn!(
+                    %error,
+                    "cancelled transaction terminal command could not end its session"
+                ),
+                Err(_) => tracing::warn!(
+                    "ending the session of a cancelled terminal command exceeded its deadline"
+                ),
+            }
+            drop(permits);
+        }
+        .in_current_span(),
+    );
+    track_cleanup(cleanup);
 }
 
 #[cfg(test)]

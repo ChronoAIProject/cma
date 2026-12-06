@@ -680,3 +680,261 @@ async fn member_permit_released_immediately_when_in_flight_purge_attempt_hits_de
     assert!(next.is_ok());
     assert_eq!(started.elapsed(), budget);
 }
+
+#[tokio::test]
+async fn saturated_quarantine_capacity_fails_purge_reservation_within_deadline_and_recovers() {
+    use crate::sandbox::worker::fenced_timeout::{
+        QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, RollbackCause,
+    };
+    use crate::store::startup_open::StartupRollbackProof;
+    use crate::store::transaction_terminal::{KillHook, QuarantineCapacity, QuarantinedSession};
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+    use tokio::sync::{watch, Notify};
+    use tokio::time::Instant;
+
+    const MEMBER: &str = "purge-quarantine-cap-member";
+    const CAPACITY: usize = 2;
+    let options = mongodb::options::ClientOptions::parse("mongodb://127.0.0.1:1")
+        .await
+        .unwrap();
+    let client = Client::with_options(options.clone()).unwrap();
+    let started_kills = Arc::new(AtomicUsize::new(0));
+    let both_stalled = Arc::new(Notify::new());
+    let (release_tx, release_rx) = watch::channel(false);
+    let hook_started = Arc::clone(&started_kills);
+    let hook_both = Arc::clone(&both_stalled);
+    let hook: KillHook = Arc::new(move |_client, _lsid| {
+        let started = Arc::clone(&hook_started);
+        let both = Arc::clone(&hook_both);
+        let mut release = release_rx.clone();
+        Box::pin(async move {
+            if started.fetch_add(1, Ordering::SeqCst) + 1 == CAPACITY {
+                both.notify_one();
+            }
+            let _ = release.wait_for(|&released| released).await;
+            Ok(())
+        })
+    });
+    let quarantine = Arc::new(
+        QuarantineCapacity::for_test_with_options(CAPACITY, Duration::from_secs(10), options)
+            .with_kill_hook_for_test(hook),
+    );
+    let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_quarantine_cap")
+        .enable_agent_ownership_with_admission(MEMBER.into(), true)
+        .await
+        .unwrap()
+        .with_transaction_quarantine(Arc::clone(&quarantine));
+    let ownership = store.agent_ownership.as_ref().unwrap().clone();
+    // Use the full 2s store deadline so any blocking wait would be caught.
+    let custody = Arc::new(
+        super::MongoAgentStartupCustody::new(Arc::new(store))
+            .with_deadline_for_test(Duration::from_secs(2)),
+    );
+    let (claim, context) = synthetic_purge_claim_and_context(MEMBER);
+    let proof = StartupRollbackProof::Purged(
+        QuiescenceProof::confirm(
+            &context,
+            QuiescenceEvidence::AgentSlot {
+                authority: QuiescenceAuthority {
+                    action_key: context.quiescence_key().as_str().into(),
+                    runtime_generation: context.runtime_generation,
+                    owner_member: context.lease.owner_member.clone(),
+                    owner_epoch: context.owner_epoch,
+                },
+                runtime_id: "purge-runtime".into(),
+                boot_id: "b".repeat(32),
+                slot: claim.agent.id.to_string(),
+                authority_fence: claim.lease.op_fence + 1,
+                surviving_processes: 0,
+            },
+        )
+        .unwrap(),
+    );
+    let mut hold_claim = claim.clone();
+    hold_claim.lease.phase = OpExecPhase::Executing;
+    let mut hold_context = context.clone();
+    hold_context.lease.phase = OpExecPhase::Executing;
+    let current: &(dyn Fn() -> bool + Sync) = &|| true;
+
+    crate::store::transaction_terminal::join_cleanup(async {
+        // Fill both cleanup slots with stalled killSessions tasks.
+        for _ in 0..CAPACITY {
+            let slot = quarantine.try_reserve().unwrap();
+            let epoch = quarantine.checkout_client().unwrap();
+            let raw = epoch.client().start_session().await.unwrap();
+            let (mut session, scope) = QuarantinedSession::new(raw, epoch, slot);
+            scope
+                .run(async {
+                    session.arm();
+                    session.quarantine();
+                })
+                .await;
+        }
+        if started_kills.load(Ordering::SeqCst) < CAPACITY {
+            both_stalled.notified().await;
+        }
+        assert_eq!(quarantine.retained_sessions(), CAPACITY);
+        assert_eq!(quarantine.active_cleanup_tasks(), CAPACITY);
+        assert_eq!(quarantine.available_slots(), 0);
+
+        // Excess rollback/hold callers fail immediately with the distinct
+        // TransactionCleanupCapacityExhausted error without waiting 2s or
+        // hoarding MemberPermits.
+        let started = Instant::now();
+        let results = futures_util::future::join_all((0..4).map(|_| {
+            let custody = Arc::clone(&custody);
+            let claim = &claim;
+            let context = &context;
+            async move { custody.reserve_startup_purge(claim, context, current).await }
+        }))
+        .await;
+        let publish = custody
+            .publish_failed_startup(&claim, &context, &proof, RollbackCause::EffectRefused, current)
+            .await;
+        let hold = custody
+            .schedule_startup_hold(
+                &hold_claim,
+                &hold_context,
+                hold_claim.lease.deadline_at_ms,
+                current,
+            )
+            .await;
+        let elapsed = started.elapsed();
+        let reserve_errors: Vec<_> = results.iter().map(|r| r.as_ref().err()).collect();
+        assert!(
+            results
+                .iter()
+                .all(|result| matches!(result, Err(SandboxStoreError::TransactionCleanupCapacityExhausted))),
+            "saturated quarantine capacity must reject excess reserve_startup_purge callers with TransactionCleanupCapacityExhausted: {reserve_errors:?}"
+        );
+        assert!(
+            matches!(
+                publish,
+                Err(SandboxStoreError::TransactionCleanupCapacityExhausted)
+            ),
+            "saturated quarantine capacity must reject publish_failed_startup with TransactionCleanupCapacityExhausted: {publish:?}"
+        );
+        assert!(
+            matches!(
+                hold,
+                Err(SandboxStoreError::TransactionCleanupCapacityExhausted)
+            ),
+            "saturated quarantine capacity must reject schedule_startup_hold with TransactionCleanupCapacityExhausted: {hold:?}"
+        );
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "excess callers must fail immediately without waiting out 2s deadline: elapsed={elapsed:?}"
+        );
+        assert_eq!(quarantine.peak_retained_sessions(), CAPACITY);
+        assert_eq!(quarantine.peak_cleanup_tasks(), CAPACITY);
+        let permit = ownership
+            .admit_member_write(MEMBER, Instant::now() + Duration::from_millis(50), "renew")
+            .await
+            .expect("MemberPermit must remain promptly acquirable while cleanup is saturated");
+        assert!(permit.is_some());
+        drop(permit);
+
+        let _ = release_tx.send(true);
+    })
+    .await;
+
+    assert_eq!(quarantine.retained_sessions(), 0);
+    assert_eq!(quarantine.active_cleanup_tasks(), 0);
+    assert_eq!(quarantine.available_slots(), CAPACITY);
+    assert!(quarantine.try_reserve().is_ok());
+}
+
+#[tokio::test]
+async fn sixty_four_ambiguous_kills_reclaim_capacity_for_startup_rollback_immediately() {
+    use crate::store::transaction_terminal::{
+        KillHook, QuarantineCapacity, QuarantinedSession, DEFAULT_QUARANTINE_CAPACITY,
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    const MEMBER: &str = "purge-64-kills-member";
+    let options = mongodb::options::ClientOptions::parse("mongodb://127.0.0.1:1")
+        .await
+        .unwrap();
+    let client = Client::with_options(options.clone()).unwrap();
+    let hook: KillHook = Arc::new(|_client, _lsid| {
+        Box::pin(async {
+            Err(mongodb::error::Error::custom(
+                "injected ambiguous killSessions failure",
+            ))
+        })
+    });
+    let quarantine = Arc::new(
+        QuarantineCapacity::for_test_with_options(
+            DEFAULT_QUARANTINE_CAPACITY,
+            Duration::from_millis(100),
+            options,
+        )
+        .with_kill_hook_for_test(hook),
+    );
+    let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_64_kills")
+        .enable_agent_ownership_with_admission(MEMBER.into(), true)
+        .await
+        .unwrap()
+        .with_transaction_quarantine(Arc::clone(&quarantine));
+    let custody = super::MongoAgentStartupCustody::new(Arc::new(store))
+        .with_deadline_for_test(Duration::from_millis(80));
+    let (claim, context) = synthetic_purge_claim_and_context(MEMBER);
+    let current = || true;
+
+    for idx in 0..DEFAULT_QUARANTINE_CAPACITY {
+        crate::store::transaction_terminal::join_cleanup(async {
+            let slot = quarantine
+                .try_reserve()
+                .expect("ambiguous kill must reclaim cleanup slot immediately");
+            let epoch = quarantine.checkout_client().unwrap();
+            let raw = epoch.client().start_session().await.unwrap();
+            let (mut session, scope) = QuarantinedSession::new(raw, epoch, slot);
+            scope
+                .run(async {
+                    session.arm();
+                    if idx % 2 == 0 {
+                        drop(session);
+                    } else {
+                        session.quarantine();
+                    }
+                })
+                .await;
+        })
+        .await;
+    }
+
+    assert_eq!(quarantine.available_slots(), DEFAULT_QUARANTINE_CAPACITY);
+    assert_eq!(quarantine.retained_sessions(), 0);
+    assert_eq!(quarantine.active_cleanup_tasks(), 0);
+    assert_eq!(quarantine.epoch_rotations(), DEFAULT_QUARANTINE_CAPACITY);
+    assert_eq!(
+        quarantine.current_epoch(),
+        Some((DEFAULT_QUARANTINE_CAPACITY + 1) as u64)
+    );
+    assert_eq!(quarantine.retired_clients(), DEFAULT_QUARANTINE_CAPACITY);
+
+    // Immediately after 64 ambiguous kills (no TTL wait), startup rollback
+    // admission succeeds and reaches the driver instead of returning
+    // TransactionCleanupCapacityExhausted.
+    let result = crate::store::transaction_terminal::join_cleanup(
+        custody.reserve_startup_purge(&claim, &context, &current),
+    )
+    .await;
+    let error = result.err();
+    assert!(
+        !matches!(
+            error,
+            Some(SandboxStoreError::TransactionCleanupCapacityExhausted)
+        ),
+        "startup rollback must not be blocked by cleanup capacity after 64 ambiguous kills: {error:?}"
+    );
+    assert_eq!(quarantine.available_slots(), DEFAULT_QUARANTINE_CAPACITY);
+}

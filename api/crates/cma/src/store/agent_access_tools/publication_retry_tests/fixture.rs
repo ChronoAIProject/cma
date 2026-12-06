@@ -25,13 +25,15 @@ struct AfterAbort {
 
 pub(super) struct Fixture {
     pub admin: mongodb::Client,
+    pub client_options: ClientOptions,
     pub independent: MongoSandboxStore,
     pub store: Arc<MongoSandboxStore>,
     pub source: Arc<MongoAgentAccessToolSource>,
     pub state: layer2_core::sandbox::store::AgentProvenanceSnapshot,
     pub open: AgentOpenRequest,
     pub runtime: RuntimeHandle,
-    database: String,
+    pub database: String,
+    app: String,
     fault: Arc<Mutex<Option<Fault>>>,
     fired: Arc<AtomicBool>,
     commands: Arc<Mutex<Vec<Document>>>,
@@ -101,6 +103,7 @@ impl Fixture {
         let changed_after_abort = Arc::new(AtomicBool::new(false));
         let changed = changed_after_abort.clone();
         let change_database = database.clone();
+        let fixture_app = app.clone();
         let mut options = ClientOptions::parse(&uri).await.unwrap();
         options.app_name = Some(app.clone());
         options.command_event_handler = Some(EventHandler::callback(move |event| {
@@ -173,11 +176,13 @@ impl Fixture {
             }).join().unwrap();
             injected.store(true, Ordering::SeqCst);
         }));
+        let client_options = options.clone();
         let client = mongodb::Client::with_options(options).unwrap();
         let store = Arc::new(
             MongoSandboxStore::open(&client, &database)
                 .await
                 .unwrap()
+                .with_isolated_client_options(client_options.clone())
                 .with_renewable_work(true),
         );
         let source = MongoAgentAccessToolSource::new(
@@ -188,6 +193,7 @@ impl Fixture {
         .unwrap();
         Self {
             admin,
+            client_options,
             independent,
             store,
             source,
@@ -195,6 +201,7 @@ impl Fixture {
             open,
             runtime,
             database,
+            app: fixture_app,
             fault,
             fired,
             commands,
@@ -236,6 +243,25 @@ impl Fixture {
             times,
             doc! {"errorCode":112_i32,"errorLabels":["TransientTransactionError"]},
         );
+    }
+
+    pub async fn configure_fail_commands(&self, commands: &[&str], times: i32, mut data: Document) {
+        self.commands.lock().unwrap().clear();
+        self.commit_replies.lock().unwrap().clear();
+        *self.fault.lock().unwrap() = None;
+        self.fired.store(true, Ordering::SeqCst);
+        let names: Vec<String> = commands.iter().map(|name| (*name).to_owned()).collect();
+        data.insert("failCommands", names);
+        data.insert("appName", self.app.clone());
+        self.admin
+            .database("admin")
+            .run_command(doc! {
+                "configureFailPoint": "failCommand",
+                "mode": {"times": times},
+                "data": data,
+            })
+            .await
+            .unwrap();
     }
 
     pub async fn clear(&self) -> (bool, Vec<Document>) {

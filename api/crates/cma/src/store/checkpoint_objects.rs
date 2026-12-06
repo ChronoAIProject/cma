@@ -87,6 +87,14 @@ impl MongoCheckpointObjectStore {
         }
     }
 
+    pub(in crate::store) fn with_client(&self, client: &Client) -> Self {
+        Self::handles(
+            client,
+            &self.manifests.namespace().db,
+            Arc::clone(&self.objects),
+        )
+    }
+
     pub(super) fn for_sandbox(
         &self,
         sandbox_id: &str,

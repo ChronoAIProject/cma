@@ -23,6 +23,7 @@ mod commit_receipt;
 #[cfg(test)]
 mod contention_tests;
 mod execution;
+mod execution_parent;
 #[cfg(test)]
 pub(crate) mod fixtures;
 #[cfg(test)]
@@ -50,7 +51,7 @@ pub(crate) use layer2_core::sandbox::agent_access_tool::AgentAccessRequester as 
 pub(crate) struct MongoAgentAccessToolSource {
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     store: Arc<MongoSandboxStore>,
-    records: AccessRecordAuthority,
+    records: Arc<AccessRecordAuthority>,
     operation_deadline: std::time::Duration,
 }
 

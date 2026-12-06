@@ -69,6 +69,15 @@ impl CaptureStore {
         &self.config.namespace
     }
 
+    pub(in crate::store) fn with_client(&self, client: &Client) -> Self {
+        Self {
+            client: client.clone(),
+            database: client.database(self.database.name()),
+            config: self.config.clone(),
+            measured_member: self.measured_member.clone(),
+        }
+    }
+
     fn collection(&self, name: &str) -> Collection<Document> {
         majority_collection(&self.database, name)
     }

@@ -173,6 +173,9 @@ impl LifecycleAttempt {
         use crate::store::agent_worker_transaction::startup_transaction;
         let (cause, detail) = match &error {
             SandboxStoreError::Conflict => (CauseClass::StoreConflict, DetailCode::NotApplicable),
+            SandboxStoreError::TransactionCleanupCapacityExhausted => {
+                (CauseClass::StoreUnavailable, DetailCode::NotApplicable)
+            }
             SandboxStoreError::Unavailable(text) => (
                 CauseClass::StoreUnavailable,
                 match (origin, text.as_str()) {

@@ -29,7 +29,9 @@ impl From<PhaseBError> for AgentOpenError {
 impl From<SandboxStoreError> for AgentOpenError {
     fn from(error: SandboxStoreError) -> Self {
         match error {
-            SandboxStoreError::Unavailable(_) | SandboxStoreError::Conflict => {
+            SandboxStoreError::Unavailable(_)
+            | SandboxStoreError::Conflict
+            | SandboxStoreError::TransactionCleanupCapacityExhausted => {
                 PhaseBError::RetryAfter(Duration::from_millis(250)).into()
             }
             _ => PhaseBError::Fatal.into(),
@@ -52,7 +54,8 @@ impl From<AdapterError> for AgentOpenError {
             }
             AdapterError::Unavailable(_)
             | AdapterError::RuntimeCapacity(_)
-            | AdapterError::AtCapacity(_) => {
+            | AdapterError::AtCapacity(_)
+            | AdapterError::TransactionCleanupCapacityExhausted => {
                 PhaseBError::RetryAfter(Duration::from_millis(250)).into()
             }
             _ => PhaseBError::Fatal.into(),

@@ -82,6 +82,10 @@ impl MongoReleasedRuntimes {
         }
     }
 
+    pub(in crate::store) fn with_database(&self, database: &Database) -> Self {
+        Self::open(database, &self.deployment)
+    }
+
     #[cfg(test)]
     pub(crate) async fn initialize(&self) -> Result<(), layer2_core::StoreError> {
         super::schema::ensure_collections(&self.database, &[COLLECTION, TRANSITIONS_COLLECTION])
