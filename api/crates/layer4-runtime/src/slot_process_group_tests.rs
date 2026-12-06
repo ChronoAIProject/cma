@@ -4,6 +4,8 @@ use std::process::Stdio;
 use super::*;
 use crate::writer_fence::{ManagedChild, ManagedSpawnPermit};
 
+static SLOT_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct RunningSlot {
     child: tokio::process::Child,
     group: SlotProcessGroup,
@@ -65,7 +67,7 @@ impl RunningSlot {
         }
     }
 
-    async fn verify_finality(mut self, detached: bool) {
+    async fn wait_for_writer(&self, detached: bool) -> i32 {
         let marker = self.home.join("marker");
         let writer = self.home.join("writer.pid");
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -78,7 +80,17 @@ impl RunningSlot {
         let writer: i32 = fs::read_to_string(writer).unwrap().trim().parse().unwrap();
         let record = read_process(writer).unwrap().unwrap();
         assert_eq!(record.session != self.group.root, detached);
-        self.group.quiesce(&[]).await.unwrap();
+        writer
+    }
+
+    async fn verify_finality(self, detached: bool) {
+        self.verify_finality_with_siblings(detached, &[]).await;
+    }
+
+    async fn verify_finality_with_siblings(mut self, detached: bool, siblings: &[(i32, u64)]) {
+        let marker = self.home.join("marker");
+        let writer = self.wait_for_writer(detached).await;
+        self.group.quiesce(siblings).await.unwrap();
         self.child.wait().await.unwrap();
         let count = self.group.live_members().unwrap().1.len();
         assert_eq!(count, 0);
@@ -106,6 +118,7 @@ impl Drop for RunningSlot {
 
 #[tokio::test]
 async fn v4_slot_stop_clears_nohup_child_and_keeps_home() {
+    let _guard = SLOT_TEST_LOCK.lock().await;
     RunningSlot::new(None, false)
         .await
         .verify_finality(false)
@@ -113,8 +126,42 @@ async fn v4_slot_stop_clears_nohup_child_and_keeps_home() {
 }
 
 #[tokio::test]
+async fn v4_slot_stop_clears_detached_session_without_cgroup() {
+    let _guard = SLOT_TEST_LOCK.lock().await;
+    RunningSlot::new(None, true)
+        .await
+        .verify_finality(true)
+        .await;
+}
+
+#[tokio::test]
+async fn v4_slot_stop_detached_session_preserves_sibling_slot() {
+    let _guard = SLOT_TEST_LOCK.lock().await;
+    let sibling = RunningSlot::new(None, true).await;
+    let sibling_writer = sibling.wait_for_writer(true).await;
+    let sibling_identity = sibling.group.identity();
+    let sibling_marker = sibling.home.join("marker");
+
+    RunningSlot::new(None, true)
+        .await
+        .verify_finality_with_siblings(true, &[sibling_identity])
+        .await;
+
+    assert!(read_process(sibling_identity.0)
+        .unwrap()
+        .is_some_and(is_live));
+    assert!(read_process(sibling_writer).unwrap().is_some_and(is_live));
+    let before = fs::read(&sibling_marker).unwrap().len();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(fs::read(&sibling_marker).unwrap().len() > before);
+
+    sibling.verify_finality(true).await;
+}
+
+#[tokio::test]
 #[ignore = "requires a writable delegated Linux cgroup v2"]
 async fn v4_slot_linux_cgroup_kills_detached_session() {
+    let _guard = SLOT_TEST_LOCK.lock().await;
     let cgroup = SlotCgroup::create(&std::process::id().to_string(), "detached", "slot-open")
         .unwrap()
         .expect("the qualification fixture must provide a delegated cgroup");
