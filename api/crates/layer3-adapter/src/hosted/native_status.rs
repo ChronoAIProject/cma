@@ -152,14 +152,6 @@ impl ProviderHostedControlTransport {
         endpoint: RuntimeEndpoint,
         binding: &crate::agent_sandbox::PodBinding,
     ) -> crate::Result<Option<crate::RuntimeInspection>> {
-        let Ok(_request) = self
-            .runtime_capacity
-            .acquire_request(RuntimeWorkloadClass::Ordinary)
-            .await
-        else {
-            // Retain graph-before-capacity errors on the ordinary path.
-            return Ok(None);
-        };
         let slot = self
             .native_slot_for(&endpoint, native_pool::NativeHttpLane::Status)
             .await?;
@@ -172,6 +164,17 @@ impl ProviderHostedControlTransport {
                 self.native_checkout(&endpoint, slot.clone()),
             )
             .await?;
+            let Ok(_request) = self
+                .runtime_capacity
+                .acquire_request(RuntimeWorkloadClass::Ordinary)
+                .await
+            else {
+                // Retain graph-before-capacity errors on the ordinary path.
+                if lease.connection.is_some() {
+                    let _ = lease.recycle().await;
+                }
+                return Ok(None);
+            };
             if lease
                 .connection
                 .as_ref()

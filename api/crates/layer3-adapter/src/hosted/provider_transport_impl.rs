@@ -470,14 +470,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             state
                 .attachment_order
                 .retain(|(runtime, _), _| runtime != handle);
-            state.native_http.retain(|(runtime, _), slot| {
-                if runtime == handle {
-                    slot.cancel();
-                    false
-                } else {
-                    true
-                }
-            });
+            native_transport::ephemeral::cancel_runtime(&mut state, handle);
             state
                 .slot_epochs
                 .retain(|(runtime, _), _| runtime != handle);

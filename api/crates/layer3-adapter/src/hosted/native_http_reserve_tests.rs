@@ -254,7 +254,7 @@ async fn session_reserve_releases_cancelled_and_panicked_admission_without_evict
             .scope(fixture.transport.control(&busy, &RequestFrame::Resources)),
     );
     assert!(futures_util::poll!(waiting.as_mut()).is_pending());
-    assert_eq!(fixture.transport.runtime_capacity.available_requests(), 30);
+    assert_eq!(fixture.transport.runtime_capacity.available_requests(), 31);
     drop(waiting);
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 31);
     assert!(tokio::time::timeout(

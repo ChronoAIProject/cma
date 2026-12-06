@@ -1,5 +1,11 @@
 use super::*;
+use std::time::Duration;
 use tokio::time::Instant;
+
+// Bounded priority wait for Continuity/Control requests so transient cap spikes
+// do not trigger immediate pre-send refusal while staying well inside the 3s
+// ownership negotiation deadline.
+const PRIVILEGED_WAIT_CAP: Duration = Duration::from_millis(250);
 
 // RAII removes cancelled waiters synchronously; no detached cleanup task and no
 // abandoned ticket can strand later work. Only ordinary requests queue.
@@ -22,13 +28,32 @@ impl Drop for Ticket {
         self.authority.wake.notify_waiters();
     }
 }
+
+struct PrivilegedWaiter {
+    authority: Arc<RuntimeCapacityAuthority>,
+}
+impl Drop for PrivilegedWaiter {
+    fn drop(&mut self) {
+        let mut state = self
+            .authority
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.privileged_waiters = state.privileged_waiters.saturating_sub(1);
+        self.authority.wake.notify_waiters();
+    }
+}
+
 impl RuntimeCapacityAuthority {
     pub(crate) async fn acquire_request(
         self: &Arc<Self>,
         class: RuntimeWorkloadClass,
     ) -> Result<RuntimePermit, RuntimeCapacityFailure> {
         let class = class.effective();
-        if class != RuntimeWorkloadClass::Ordinary || self.config.request_queue_limit == 0 {
+        if class != RuntimeWorkloadClass::Ordinary {
+            return self.acquire_privileged_request(class).await;
+        }
+        if self.config.request_queue_limit == 0 {
             return self.try_acquire(RuntimePermitKind::Request, class);
         }
         let mut ticket = {
@@ -36,7 +61,7 @@ impl RuntimeCapacityAuthority {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if state.queue.is_empty() {
+            if state.queue.is_empty() && state.privileged_waiters == 0 {
                 if let Some(permit) = self.take(RuntimePermitKind::Request, class) {
                     return Ok(permit);
                 }
@@ -79,7 +104,7 @@ impl RuntimeCapacityAuthority {
                     .state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if state.queue.front() == Some(&ticket.id) {
+                if state.privileged_waiters == 0 && state.queue.front() == Some(&ticket.id) {
                     if let Some(permit) = self.take(RuntimePermitKind::Request, class) {
                         state.queue.pop_front();
                         ticket.outcome = "acquired";
@@ -95,6 +120,97 @@ impl RuntimeCapacityAuthority {
                     RuntimeCapacityReason::QueueTimedOut,
                 ));
             }
+        }
+    }
+
+    async fn acquire_privileged_request(
+        self: &Arc<Self>,
+        class: RuntimeWorkloadClass,
+    ) -> Result<RuntimePermit, RuntimeCapacityFailure> {
+        {
+            let _state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(permit) = self.take(RuntimePermitKind::Request, class) {
+                return Ok(permit);
+            }
+        }
+        let _waiter = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(permit) = self.take(RuntimePermitKind::Request, class) {
+                return Ok(permit);
+            }
+            state.privileged_waiters += 1;
+            PrivilegedWaiter {
+                authority: self.clone(),
+            }
+        };
+        let deadline = Instant::now() + self.config.request_queue_max_wait.min(PRIVILEGED_WAIT_CAP);
+        loop {
+            if Instant::now() >= deadline {
+                return Err(self.refuse(
+                    RuntimePermitKind::Request,
+                    class,
+                    RuntimeCapacityReason::Exhausted,
+                ));
+            }
+            // Register before checking availability so release cannot be missed.
+            let notified = self.wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let _state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(permit) = self.take(RuntimePermitKind::Request, class) {
+                    return Ok(permit);
+                }
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return Err(self.refuse(
+                    RuntimePermitKind::Request,
+                    class,
+                    RuntimeCapacityReason::Exhausted,
+                ));
+            }
+        }
+    }
+
+    /// Admit an unpooled `open_agent_complete` request within the existing
+    /// request cap while keeping Continuity/Control headroom protected.
+    /// Waiters hold zero `RuntimePermit`s until capacity opens.
+    pub(crate) async fn acquire_open_request(
+        self: &Arc<Self>,
+        class: RuntimeWorkloadClass,
+    ) -> Result<RuntimePermit, RuntimeCapacityFailure> {
+        let class = class.effective();
+        if class != RuntimeWorkloadClass::Ordinary {
+            return self.acquire_privileged_request(class).await;
+        }
+        let reserve = self.unpooled_request_reserve();
+        loop {
+            let notified = self.wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if state.privileged_waiters == 0 && state.queue.is_empty() {
+                    if let Some(permit) =
+                        self.take_with_reserve(RuntimePermitKind::Request, class, reserve)
+                    {
+                        return Ok(permit);
+                    }
+                }
+            }
+            notified.await;
         }
     }
 }

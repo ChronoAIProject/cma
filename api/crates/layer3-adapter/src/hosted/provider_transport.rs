@@ -80,6 +80,7 @@ struct TransportState {
     attachment_order: BTreeMap<(RuntimeHandle, AgentSlot), AttachmentOrder>,
     native_http:
         BTreeMap<(RuntimeHandle, native_pool::NativeHttpLane), Arc<native_pool::NativeHttpSlot>>,
+    native_ephemeral: BTreeMap<RuntimeHandle, Vec<native_transport::ephemeral::EphemeralFence>>,
 }
 
 #[derive(Clone)]

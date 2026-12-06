@@ -244,7 +244,9 @@ impl RetainedRefusal<'_> {
         let probe = !had_probe
             && matches!(
                 self.failure.reason,
-                OwnershipFailureReason::Deadline | OwnershipFailureReason::TransportUnavailable
+                OwnershipFailureReason::Deadline
+                    | OwnershipFailureReason::LocalCapacityRefused
+                    | OwnershipFailureReason::TransportUnavailable
             );
         Ok((id, marker, probe))
     }

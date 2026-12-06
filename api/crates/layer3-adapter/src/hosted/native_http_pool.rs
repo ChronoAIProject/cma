@@ -442,17 +442,12 @@ fn cancel_incarnation(
     observed: &Arc<NativeHttpSlot>,
 ) {
     observed.cancel();
-    state.native_http.retain(|(runtime, _), slot| {
-        if runtime == handle
-            && slot.identity == observed.identity
-            && slot.binding == observed.binding
-        {
-            slot.cancel();
-            false
-        } else {
-            true
-        }
-    });
+    native_transport::ephemeral::cancel_all_incarnation(
+        state,
+        handle,
+        &observed.identity,
+        &observed.binding,
+    );
 }
 
 fn identity(state: &TransportState, handle: &RuntimeHandle) -> NativeRuntimeIdentity {

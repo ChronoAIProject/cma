@@ -149,6 +149,7 @@ async fn queue_timeout_and_cancellation_remove_tickets_and_return_permits() {
 async fn disabled_queue_refuses_immediately_and_clones_share_authority() {
     let authority = RuntimeCapacityAuthority::new(RuntimeCapacityConfig {
         request_limit: 1,
+        request_reserve: 0,
         ..Default::default()
     })
     .unwrap();
@@ -363,4 +364,57 @@ async fn queue_metrics_account_for_timeout_without_retaining_waiters() {
     assert!(text.contains("outcome=\"timed_out\""));
     drop(held);
     assert_eq!(authority.available_requests(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn continuity_waits_with_priority_ahead_of_ordinary_and_open_burst_preserves_headroom() {
+    let authority = RuntimeCapacityAuthority::new(RuntimeCapacityConfig {
+        request_limit: 2,
+        request_reserve: 0,
+        request_queue_limit: 2,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut held: Vec<_> = (0..2)
+        .map(|_| authority.try_acquire(Request, Ordinary).unwrap())
+        .collect();
+    let ordinary = tokio::spawn({
+        let authority = authority.clone();
+        async move { authority.acquire_request(Ordinary).await }
+    });
+    tokio::task::yield_now().await;
+    let continuity = tokio::spawn({
+        let authority = authority.clone();
+        async move { authority.acquire_request(Continuity).await }
+    });
+    tokio::task::yield_now().await;
+    drop(held.pop());
+    let continuity_permit = continuity.await.unwrap().unwrap();
+    assert!(!ordinary.is_finished());
+    drop(continuity_permit);
+    let ordinary_permit = ordinary.await.unwrap().unwrap();
+    drop((held, ordinary_permit));
+    assert_eq!(authority.available_requests(), 2);
+
+    let burst = RuntimeCapacityAuthority::new(RuntimeCapacityConfig {
+        request_limit: 4,
+        request_reserve: 0,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut open_permits = Vec::new();
+    for _ in 0..3 {
+        open_permits.push(burst.acquire_open_request(Ordinary).await.unwrap());
+    }
+    assert_eq!(burst.available_requests(), 1);
+    let mut fourth_open = Box::pin(burst.acquire_open_request(Ordinary));
+    assert!(futures_util::poll!(fourth_open.as_mut()).is_pending());
+    let continuity_permit = burst.acquire_request(Continuity).await.unwrap();
+    assert_eq!(burst.available_requests(), 0);
+    drop(continuity_permit);
+    assert!(futures_util::poll!(fourth_open.as_mut()).is_pending());
+    drop(open_permits.pop());
+    let fourth = fourth_open.await.unwrap();
+    drop((fourth, open_permits));
+    assert_eq!(burst.available_requests(), 4);
 }
