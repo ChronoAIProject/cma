@@ -16,6 +16,83 @@ impl ProviderClient {
             })
     }
 
+    /// Read-only check against CMA's binding resource to observe out-of-band
+    /// retirement (for example when a target Agent or Sandbox was deleted).
+    /// Fails open (`None`) on non-CMA providers, unrecognized/ambiguous
+    /// responses, transport errors, timeouts, or 5xx.
+    pub(crate) async fn binding_retired(
+        &self,
+        provider: &ProviderSlug,
+        binding_id: &BindingId,
+        agent_key: &Secret,
+    ) -> Option<bool> {
+        if !self.has_cma_binding_contract(provider) {
+            return None;
+        }
+        let handle = self.handle(provider).ok()?;
+        let url = handle
+            .entry
+            .url("binding", &[("binding_id", binding_id.as_str())])
+            .ok()?;
+        let bearer = self
+            .management_bearer(provider, &url, agent_key)
+            .await
+            .ok()?;
+        let _permit = acquire(&handle.inflight).await.ok()?;
+        let timeout = self.request_timeout.min(std::time::Duration::from_secs(3));
+        let mut response = tokio::time::timeout(
+            timeout,
+            handle
+                .client
+                .get(url)
+                .bearer_auth(bearer.as_str())
+                .timeout(timeout)
+                .send(),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let status = response.status();
+        if response.content_length().is_some_and(|len| len > 64 * 1024) {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = tokio::time::timeout(timeout, response.chunk())
+            .await
+            .ok()?
+            .ok()?
+        {
+            if bytes.len().saturating_add(chunk.len()) > 64 * 1024 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let body: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        if status == reqwest::StatusCode::OK {
+            let matches_id = body
+                .get("binding_id")
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(|id| id == binding_id.as_str());
+            if !matches_id {
+                return None;
+            }
+            return match body.get("state").and_then(serde_json::Value::as_str) {
+                Some("retired") => Some(true),
+                Some("provisioning" | "ready" | "failed") => Some(false),
+                _ => None,
+            };
+        }
+        let code = body
+            .get("code")
+            .or_else(|| body.get("error").and_then(|error| error.get("code")))
+            .and_then(serde_json::Value::as_str);
+        match (status, code) {
+            (reqwest::StatusCode::NOT_FOUND, Some("binding_not_found"))
+            | (reqwest::StatusCode::CONFLICT, Some("binding_resources_unavailable")) => Some(true),
+            _ => None,
+        }
+    }
+
     pub async fn bind(
         &self,
         provider: &ProviderSlug,

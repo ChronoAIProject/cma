@@ -169,3 +169,51 @@ async fn public_custom_authentication_failure_does_not_admit_or_contact_provider
     assert!(app.provider.seen().is_empty());
     assert!(app.waiters.is_empty());
 }
+
+#[tokio::test]
+async fn public_custom_http_stream_refuses_immediately_when_binding_is_retired_or_missing() {
+    for (status, code) in [
+        (409, "binding_resources_unavailable"),
+        (404, "binding_not_found"),
+    ] {
+        let mut app = App::new(true).await;
+        {
+            let mut memory = app.provider.memory.lock().unwrap();
+            memory.config.conversation_status = status;
+            memory.config.conversation_body = Some(serde_json::json!({"code": code}).to_string());
+        }
+        let response = app
+            .request(app.event(&format!("retired-{status}")).to_string(), true)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        let stream = tokio::time::timeout(std::time::Duration::from_secs(3), response.text())
+            .await
+            .expect("terminal refusal must close the stream without looping")
+            .unwrap();
+        assert_eq!(stream.matches("event: cmaeg.failed").count(), 1, "{stream}");
+        assert!(stream.contains(code), "{stream}");
+        assert!(!stream.contains("event: cmaeg.completed"), "{stream}");
+        app.drain().await;
+        assert!(app.waiters.is_empty());
+        let plans = app.plans().await;
+        assert_eq!(plans.len(), 1);
+        let state = app
+            .journal
+            .read::<TargetState>(&plans[0].targets[0].id)
+            .await
+            .unwrap()
+            .unwrap()
+            .0;
+        assert!(
+            matches!(&state.phase, Phase::Refused { code: observed } if observed == code),
+            "unexpected phase: {:?}",
+            state.phase
+        );
+        let seen = app.provider.seen();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].method, "PUT");
+    }
+}

@@ -12,7 +12,7 @@ use crate::{
 };
 use std::sync::Arc;
 
-pub use super::execution_port::{ExecutionPort, StartResult};
+pub use super::execution_port::{ExecutionPort, PrepareOutcome, StartResult};
 
 #[path = "dispatcher_preparation.rs"]
 mod preparation;
@@ -169,7 +169,7 @@ impl Dispatcher {
         plan: &AdmittedPlan,
         target: &StoredTarget,
         lease: &mut Lease,
-    ) -> Result<Option<u64>, ExecutionError> {
+    ) -> Result<PrepareOutcome<Option<u64>>, ExecutionError> {
         const BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
         if lease.state.binding_preparation.is_none() {
             let current = self.current(plan, target).await?;
@@ -183,23 +183,29 @@ impl Dispatcher {
                     .await?
                 {
                     GenerationProvenance::Fresh => {
-                        self.port.inspect_binding(plan, target, &current).await
+                        self.port
+                            .inspect_binding_outcome(plan, target, &current)
+                            .await
                     }
                     GenerationProvenance::Inherited {
                         original_admission_id,
                         original_target_id,
                         generation,
-                    } => Ok(BindingPreparation::Inherited {
+                    } => Ok(PrepareOutcome::ready(BindingPreparation::Inherited {
                         version: 1,
                         binding_id: target.launch.provider.binding_id.to_string(),
                         original_admission_id,
                         original_target_id,
                         generation,
-                    }),
+                    })),
                 }
             })
             .await
             .map_err(|_| ExecutionError::Unavailable)??;
+            let observed = match observed {
+                PrepareOutcome::Ready(observed) => *observed,
+                PrepareOutcome::Refused { code } => return Ok(PrepareOutcome::Refused { code }),
+            };
             self.journal
                 .pin_binding_preparation(lease, plan, target, observed)
                 .await?;
@@ -215,10 +221,16 @@ impl Dispatcher {
             if lease.state.event_expires_at <= (self.journal.clock)() {
                 return Err(ExecutionError::Expired);
             }
-            let receipt =
-                tokio::time::timeout(BUDGET, self.port.reserve_binding(target, &current, &intent))
-                    .await
-                    .map_err(|_| ExecutionError::Unavailable)??;
+            let receipt = tokio::time::timeout(
+                BUDGET,
+                self.port.reserve_binding_outcome(target, &current, &intent),
+            )
+            .await
+            .map_err(|_| ExecutionError::Unavailable)??;
+            let receipt = match receipt {
+                PrepareOutcome::Ready(receipt) => *receipt,
+                PrepareOutcome::Refused { code } => return Ok(PrepareOutcome::Refused { code }),
+            };
             self.journal
                 .record_binding_preparation(lease, plan, target, receipt)
                 .await?;
@@ -229,6 +241,7 @@ impl Dispatcher {
             .as_ref()
             .ok_or(ExecutionError::Corrupt)?
             .resolved_generation()
+            .map(PrepareOutcome::ready)
     }
 
     async fn run(
@@ -277,9 +290,17 @@ impl Dispatcher {
         // target may already have posted from another owner and been refused.
         let first_attempt = lease.state.phase == Phase::Pending;
         if first_attempt {
-            if let Err(error) = self.prepare_pending(plan, target, lease, current).await {
-                self.observe_preparation_failure(plan, target, &error).await;
-                return Err(error);
+            match self.prepare_pending(plan, target, lease, current).await {
+                Ok(None) => {}
+                Ok(Some(code)) => {
+                    let phase = Phase::Refused { code };
+                    self.journal.transition(lease, phase.clone()).await?;
+                    return Ok(RunResult::Done(DispatchOutcome::Terminal(phase)));
+                }
+                Err(error) => {
+                    self.observe_preparation_failure(plan, target, &error).await;
+                    return Err(error);
+                }
             }
         }
         let body = self.journal.body(lease).await?;
