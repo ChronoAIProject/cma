@@ -1,7 +1,7 @@
 use super::*;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 
-pub(super) fn lifecycle_coll(resource: LifecycleResource) -> &'static str {
+pub(in super::super) fn lifecycle_coll(resource: LifecycleResource) -> &'static str {
     match resource {
         LifecycleResource::Sandbox => super::super::super::sandbox_mongo::SANDBOXES,
         LifecycleResource::Workspace => super::super::super::sandbox_mongo::WORKSPACES,
@@ -10,12 +10,12 @@ pub(super) fn lifecycle_coll(resource: LifecycleResource) -> &'static str {
     }
 }
 
-pub(super) type LifecycleRenewalSets<'a> = std::collections::BTreeMap<
+pub(in super::super) type LifecycleRenewalSets<'a> = std::collections::BTreeMap<
     LifecycleResource,
     Vec<(&'a LifecycleLeaseClaim, LifecycleLeaseClaim)>,
 >;
 
-pub(super) fn lifecycle_renewal_sets<'a>(
+pub(in super::super) fn lifecycle_renewal_sets<'a>(
     member: &str,
     claims: &'a [LifecycleLeaseClaim],
     now_ms: i64,
