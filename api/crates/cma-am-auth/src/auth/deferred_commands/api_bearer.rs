@@ -16,11 +16,37 @@ impl AuthState {
         credential: &str,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
         let record = self.checked_api_custody(context, credential).await?;
-        self.store
-            .insert_api_bearer(record.clone())
+        if record
+            .expires_at
+            .is_some_and(|expiry| expiry <= SystemTime::now())
+        {
+            return Err(CommandAuthorizationError::Revoked);
+        }
+        // Read before inserting so steady-state API requests avoid a duplicate-key
+        // write failure and second lookup on every command.
+        match self
+            .store
+            .api_bearer(&record.id)
             .await
-            .map_err(|_| CommandAuthorizationError::Unavailable)?;
-        self.require_api_custody(&record).await?;
+            .map_err(|_| CommandAuthorizationError::Unavailable)?
+        {
+            Some(existing) if existing == record => {
+                if record
+                    .expires_at
+                    .is_some_and(|expiry| expiry <= SystemTime::now())
+                {
+                    return Err(CommandAuthorizationError::Revoked);
+                }
+            }
+            Some(_) => return Err(CommandAuthorizationError::Revoked),
+            None => {
+                self.store
+                    .insert_api_bearer(record.clone())
+                    .await
+                    .map_err(|_| CommandAuthorizationError::Unavailable)?;
+                self.require_api_custody(&record).await?;
+            }
+        }
         api_authority(&record)
     }
 
@@ -163,13 +189,20 @@ impl AuthState {
             return Err(CommandAuthorizationError::Revoked);
         }
         self.require_ordinary_api_credential(credential).await?;
-        let metadata = self
-            .metadata()
-            .await
-            .map_err(|_| CommandAuthorizationError::Unavailable)?;
-        let verified = bearer_authorization::verify_subject(self, &metadata, credential)
-            .await
-            .map_err(ProviderVerificationError::command_error)?;
+        let (verified, used_provider_io) = if let Some(evidence) =
+            super::super::identity_lifetime::request_bearer_evidence(self, credential)
+        {
+            (evidence, false)
+        } else {
+            let metadata = self
+                .metadata()
+                .await
+                .map_err(|_| CommandAuthorizationError::Unavailable)?;
+            let evidence = bearer_authorization::verify_subject(self, &metadata, credential)
+                .await
+                .map_err(ProviderVerificationError::command_error)?;
+            (evidence, true)
+        };
         let PermissionEvidence::Active(permissions) = &verified.permissions else {
             return Err(CommandAuthorizationError::Revoked);
         };
@@ -188,7 +221,9 @@ impl AuthState {
         }
         // Binding registration can race provider IO. A key that acquired a
         // restricted binding identity cannot retain earlier ambient authority.
-        self.require_ordinary_api_credential(credential).await?;
+        if used_provider_io {
+            self.require_ordinary_api_credential(credential).await?;
+        }
         Ok(RequestAuth {
             binding: None,
             credential_source: CredentialSource::Independent { expires_at },

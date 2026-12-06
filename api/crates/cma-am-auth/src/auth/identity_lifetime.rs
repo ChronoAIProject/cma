@@ -55,6 +55,10 @@ impl VerificationLifetime {
         self
     }
 
+    pub(super) fn matches_key(&self, key: &TokenHash) -> bool {
+        self.key == *key
+    }
+
     fn failure(&self, auth: &AuthState) -> Option<VerificationCause> {
         if self
             .expires_at
@@ -112,18 +116,24 @@ pub(super) async fn scope<T, E>(
     future: impl Future<Output = Result<Option<T>, E>>,
     expired: impl FnOnce() -> E,
 ) -> Result<Option<T>, E> {
+    scope_with_receipts(auth, future, expired)
+        .await
+        .map(|resolved| resolved.map(|(result, _)| result))
+}
+
+pub(super) async fn scope_with_receipts<T, E>(
+    auth: &AuthState,
+    future: impl Future<Output = Result<Option<T>, E>>,
+    expired: impl FnOnce() -> E,
+) -> Result<Option<(T, Vec<Arc<VerifiedSubject>>)>, E> {
     CURRENT
         .scope(RefCell::new(Vec::new()), async {
             let Some(result) = future.await? else {
                 return Ok(None);
             };
-            if CURRENT.with(|receipts| {
-                receipts
-                    .borrow()
-                    .iter()
-                    .all(|receipt| current(auth, receipt))
-            }) {
-                Ok(Some(result))
+            let receipts = CURRENT.with(|receipts| receipts.borrow().clone());
+            if receipts.iter().all(|receipt| current(auth, receipt)) {
+                Ok(Some((result, receipts)))
             } else {
                 tracing::debug!(parent: None, event = "identity_evidence_changed",
                 "Live identity evidence changed or expired during authorization");
@@ -131,4 +141,99 @@ pub(super) async fn scope<T, E>(
             }
         })
         .await
+}
+
+/// Request-local verification and standing evidence captured by HTTP ingress
+/// middleware and dropped when the single request finishes; never cached across requests.
+pub(super) struct RequestEvidence {
+    auth: std::sync::Weak<AuthState>,
+    bearer: Option<(TokenHash, Arc<VerifiedSubject>)>,
+    opening_standing: Option<layer2_core::account_deletion::OpeningAccountStanding>,
+}
+
+impl RequestEvidence {
+    pub(super) fn capture(
+        auth: &Arc<AuthState>,
+        resolved: &super::RequestAuth,
+        receipts: &[Arc<VerifiedSubject>],
+        opening_standing: Option<layer2_core::account_deletion::OpeningAccountStanding>,
+    ) -> Option<Self> {
+        let bearer = match (
+            resolved.credential_source,
+            resolved.delegated_credential.as_deref(),
+        ) {
+            (layer2_core::resource_access::CredentialSource::Independent { .. }, Some(token)) => {
+                let key = auth.identity_store.key(token);
+                receipts
+                    .iter()
+                    .rev()
+                    .find(|evidence| {
+                        evidence
+                            .verification
+                            .as_ref()
+                            .is_some_and(|proof| proof.matches_key(&key))
+                            && current(auth, evidence)
+                    })
+                    .cloned()
+                    .map(|evidence| (key, evidence))
+            }
+            _ => None,
+        };
+        if bearer.is_none() && opening_standing.is_none() {
+            return None;
+        }
+        Some(Self {
+            auth: Arc::downgrade(auth),
+            bearer,
+            opening_standing,
+        })
+    }
+}
+
+tokio::task_local! { static REQUEST_EVIDENCE: RequestEvidence; }
+
+pub(super) async fn run_with_request_evidence<T>(
+    evidence: Option<RequestEvidence>,
+    future: impl Future<Output = T>,
+) -> T {
+    match evidence {
+        Some(evidence) => REQUEST_EVIDENCE.scope(evidence, future).await,
+        None => future.await,
+    }
+}
+
+pub(super) fn request_bearer_evidence(
+    auth: &AuthState,
+    credential: &str,
+) -> Option<Arc<VerifiedSubject>> {
+    let key = auth.identity_store.key(credential);
+    REQUEST_EVIDENCE
+        .try_with(|entry| {
+            let owner = entry.auth.upgrade()?;
+            if !std::ptr::eq(Arc::as_ptr(&owner), auth) {
+                return None;
+            }
+            let (stored_key, evidence) = entry.bearer.as_ref()?;
+            (*stored_key == key && current(auth, evidence)).then(|| evidence.clone())
+        })
+        .ok()
+        .flatten()
+}
+
+pub(super) fn request_opening_standing_covers(
+    auth: &AuthState,
+    subject: &layer2_core::SubjectId,
+) -> bool {
+    REQUEST_EVIDENCE
+        .try_with(|entry| {
+            let Some(owner) = entry.auth.upgrade() else {
+                return false;
+            };
+            std::ptr::eq(Arc::as_ptr(&owner), auth)
+                && entry
+                    .opening_standing
+                    .as_ref()
+                    .is_some_and(|opening| opening.covers(&auth.standing, subject))
+        })
+        .unwrap_or(false)
 }

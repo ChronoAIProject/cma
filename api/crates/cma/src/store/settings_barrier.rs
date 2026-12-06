@@ -92,6 +92,31 @@ pub(super) async fn increment(
     Ok(())
 }
 
+/// Atomically increment the settings fence counter and return the updated
+/// settings document in one round trip inside the caller's transaction.
+pub(super) async fn increment_and_read(
+    collection: &Collection<Document>,
+    counter: &str,
+    session: &mut ClientSession,
+) -> Result<Document, Error> {
+    collection
+        .find_one_and_update(
+            doc! {
+                "_id": "platform", "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "$or": [
+                    {counter: {"$exists": false}},
+                    {counter: {"$type": ["int", "long"], "$gte": 0_i64, "$lt": i64::MAX}},
+                ],
+            },
+            doc! {"$inc": {counter: 1_i64}},
+        )
+        .return_document(mongodb::options::ReturnDocument::After)
+        .session(session)
+        .await
+        .map_err(Error::Driver)?
+        .ok_or(Error::Unreadable)
+}
+
 #[cfg(test)]
 pub(super) mod test_support;
 

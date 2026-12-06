@@ -5,6 +5,57 @@ use super::*;
 
 const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
 
+struct ValidatedSubmission {
+    started_at: SystemTime,
+    command: AgentCommand,
+    key_sha256: String,
+    capability: ResourceCapability,
+    target: ResourceTarget,
+    submission: CommandSubmission,
+}
+
+fn validate_submission(
+    context: &CallerContext,
+    source: CommandSubmissionSource,
+    submission: CommandSubmission,
+) -> Result<ValidatedSubmission, CommandAdmissionError> {
+    let started_at = SystemTime::now();
+    if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
+        return Err(ResourceAccessError::Access(AccessError::NotFound).into());
+    }
+    if matches!(
+        &context.actor,
+        AgentActor::Api {
+            delegation_id: Some(_),
+            ..
+        }
+    ) && !matches!(source, CommandSubmissionSource::Api)
+    {
+        return Err(ResourceAccessError::Access(AccessError::NotFound).into());
+    }
+    let command = submission.command.canonical()?;
+    // Current runtime content support must not silently discard attachments.
+    if let AgentCommand::Message { input, .. } | AgentCommand::Steer { input } = &command {
+        input.clone().into_text()?;
+    }
+    let key_sha256 = command_key_digest(&submission.idempotency_key)?;
+    if submission.expected_agent_revision == Some(0) {
+        return Err(CommandLedgerError::Invalid.into());
+    }
+    let capability = command_capability(&command);
+    let target = ResourceTarget::Agent {
+        agent_id: submission.agent_id.clone(),
+    };
+    Ok(ValidatedSubmission {
+        started_at,
+        command,
+        key_sha256,
+        capability,
+        target,
+        submission,
+    })
+}
+
 impl AgentCommandService {
     pub(in crate::sandbox::agent_io) async fn prepare(
         &self,
@@ -13,41 +64,59 @@ impl AgentCommandService {
         source: CommandSubmissionSource,
         submission: CommandSubmission,
     ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
-        let started_at = SystemTime::now();
-        if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
-            return Err(ResourceAccessError::Access(AccessError::NotFound).into());
-        }
-        if matches!(
-            &context.actor,
-            AgentActor::Api {
-                delegation_id: Some(_),
-                ..
-            }
-        ) && !matches!(source, CommandSubmissionSource::Api)
-        {
-            return Err(ResourceAccessError::Access(AccessError::NotFound).into());
-        }
-        let command = submission.command.canonical()?;
-        // Current runtime content support must not silently discard attachments.
-        if let AgentCommand::Message { input, .. } | AgentCommand::Steer { input } = &command {
-            input.clone().into_text()?;
-        }
-        let key_sha256 = command_key_digest(&submission.idempotency_key)?;
-        if submission.expected_agent_revision == Some(0) {
-            return Err(CommandLedgerError::Invalid.into());
-        }
-        let capability = command_capability(&command);
-        let target = ResourceTarget::Agent {
-            agent_id: submission.agent_id.clone(),
-        };
+        let validated = validate_submission(context, source, submission)?;
         let authorized = bounded(self.access.authorize(
             context,
             Some(credential),
-            &target,
-            capability,
-            AccessPurpose::Mutation { started_at },
+            &validated.target,
+            validated.capability,
+            AccessPurpose::Mutation {
+                started_at: validated.started_at,
+            },
         ))
         .await??;
+        self.prepare_validated(authorized, validated, context, credential, source, true)
+            .await
+    }
+
+    pub(in crate::sandbox::agent_io) async fn prepare_authorized(
+        &self,
+        authorized: AuthorizedResource,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: CommandSubmission,
+        fence_after_authority_success: bool,
+    ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
+        let validated = validate_submission(context, source, submission)?;
+        self.prepare_validated(
+            authorized,
+            validated,
+            context,
+            credential,
+            source,
+            fence_after_authority_success,
+        )
+        .await
+    }
+
+    async fn prepare_validated(
+        &self,
+        authorized: AuthorizedResource,
+        validated: ValidatedSubmission,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        fence_after_authority_success: bool,
+    ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
+        let ValidatedSubmission {
+            started_at,
+            command,
+            key_sha256,
+            capability,
+            target,
+            submission,
+        } = validated;
         let owner = authorized
             .snapshot
             .scope(&target)
@@ -61,9 +130,11 @@ impl AgentCommandService {
                     .command_admission_authority(context, credential, &owner),
             )
             .await;
-        // Fence authority failures too, so a concurrent policy change cannot be
-        // hidden by the result of unrelated provider IO.
-        self.fence(&authorized, &target, capability).await?;
+        if fence_after_authority_success || !matches!(authority, Ok(Ok(_))) {
+            // Fence authority failures too, so a concurrent policy change cannot be
+            // hidden by the result of unrelated provider IO.
+            self.fence(&authorized, &target, capability).await?;
+        }
         let authority = authority??;
         let agent = authorized
             .snapshot
