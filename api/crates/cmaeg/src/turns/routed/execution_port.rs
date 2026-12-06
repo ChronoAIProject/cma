@@ -46,6 +46,43 @@ pub trait ExecutionPort: Send + Sync {
             self.prepare(plan, target, current)
         }
     }
+    fn prepare_outcome_at_generation<'a>(
+        &'a self,
+        plan: &'a AdmittedPlan,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+        generation: Option<u64>,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<FrozenTurn>, ExecutionError>> {
+        Box::pin(async move {
+            self.prepare_at_generation(plan, target, current, generation)
+                .await
+                .map(PrepareOutcome::ready)
+        })
+    }
+    fn inspect_binding_outcome<'a>(
+        &'a self,
+        plan: &'a AdmittedPlan,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<BindingPreparation>, ExecutionError>> {
+        Box::pin(async move {
+            self.inspect_binding(plan, target, current)
+                .await
+                .map(PrepareOutcome::ready)
+        })
+    }
+    fn reserve_binding_outcome<'a>(
+        &'a self,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+        intent: &'a PreparationIntent,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<PreparationReceipt>, ExecutionError>> {
+        Box::pin(async move {
+            self.reserve_binding(target, current, intent)
+                .await
+                .map(PrepareOutcome::ready)
+        })
+    }
     fn start<'a>(
         &'a self,
         body: &'a FrozenTurn,
@@ -71,6 +108,20 @@ pub trait ExecutionPort: Send + Sync {
         _body: &'a FrozenTurn,
     ) -> BoxFuture<'a, Result<(), ExecutionError>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+pub enum PrepareOutcome<T = FrozenTurn> {
+    Ready(Box<T>),
+    /// A terminal refusal proved by the provider during preparation (never a
+    /// transient transport/5xx or provisioning-in-progress error).
+    Refused {
+        code: String,
+    },
+}
+impl<T> PrepareOutcome<T> {
+    pub fn ready(value: T) -> Self {
+        Self::Ready(Box::new(value))
     }
 }
 
