@@ -109,7 +109,7 @@ end
 validate(documents, actions)
 dag_step = {
   'name' => 'CMAEG internal crate DAG rule',
-  'run' => "python3 -B .github/scripts/check_cmaeg_dag_tests.py\npython3 -B .github/scripts/check_cmaeg_dag.py\n"
+  'run' => "python3 -B .github/scripts/check_cmaeg_dag_tests.py\npython3 -B .github/scripts/check_cmaeg_dag.py --require-all-leaves\n"
 }
 require_check(documents.dig('ci-repo', 'jobs', 'structure', 'steps').select { |s| s['name'] == dag_step['name'] } == [dag_step],
   'CMAEG DAG tests and gate must run unconditionally in Repository structure')
