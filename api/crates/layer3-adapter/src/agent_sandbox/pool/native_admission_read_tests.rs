@@ -129,9 +129,10 @@ async fn pre_bind_startup_error(
     pod["metadata"]["uid"] = json!(read_uid);
     {
         let mut state = admission.fixture.state.lock().unwrap();
-        state
-            .rows
-            .insert(format!("{}/sandboxes/{name}", prefix()), member);
+        state.rows.insert(
+            format!("/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/{name}"),
+            member,
+        );
         state
             .read_replies
             .push_back((pod_path.clone(), 200, candidate));

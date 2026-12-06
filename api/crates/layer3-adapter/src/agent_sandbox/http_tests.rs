@@ -146,7 +146,7 @@ async fn lost_create_response_recovers_same_uid_and_changed_spec_is_refused() {
 #[tokio::test]
 async fn suspend_and_delete_send_exact_uid_version_and_foreground_policy() {
     let (_, object) = object();
-    let name = object["metadata"]["name"].as_str().unwrap();
+    let name = object["metadata"]["name"].as_str().unwrap().to_owned();
     let handle = RuntimeHandle(format!("agent-sandbox:{name}:sandbox-uid"));
     let mut suspended = object.clone();
     suspended["spec"]["operatingMode"] = json!("Suspended");
@@ -187,7 +187,7 @@ async fn suspend_and_delete_send_exact_uid_version_and_foreground_policy() {
 #[tokio::test]
 async fn deletion_retry_waits_for_the_original_pod_even_after_the_crd_is_gone() {
     let (_, object) = object();
-    let name = object["metadata"]["name"].as_str().unwrap();
+    let name = object["metadata"]["name"].as_str().unwrap().to_owned();
     let handle = RuntimeHandle(format!("agent-sandbox:{name}:sandbox-uid"));
     let lingering = json!({"apiVersion":"v1","kind":"Pod","metadata":{
         "name":name,"namespace":"cma-test","uid":"pod-uid",

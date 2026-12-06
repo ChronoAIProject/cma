@@ -162,7 +162,7 @@ async fn missing_claim_does_not_hide_unreported_member_or_replaced_claim_member_
                 fixture.state.lock().unwrap().rows.get_mut(VOLUME).unwrap()["metadata"]
                     ["ownerReferences"][0]["uid"] = json!("replacement")
             }
-            "orphan" => pod(&fixture, "unknown-member", "unknown-uid"),
+            "orphan" => pod(&fixture, "warm-member", "unknown-uid"),
             _ => (),
         }
         let result = fixture.client.cleanup(&planned).await;

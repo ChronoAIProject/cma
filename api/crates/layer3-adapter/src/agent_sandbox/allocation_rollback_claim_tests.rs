@@ -172,8 +172,11 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
     assert!(proof.matches(&rollback));
     assert!(proof.controller().is_none());
     assert!(proof.claim().is_none());
-    assert_eq!(proof.claim_list_version(), Some("13"));
-    assert_eq!(proof.claim_compute_inventory(), Some(("11", "12")));
+    assert_eq!(proof.claim_list_version(), Some("absent-get"));
+    assert_eq!(
+        proof.claim_compute_inventory(),
+        Some(("absent-get", "absent-get"))
+    );
     let calls = provider.calls.lock().unwrap();
     assert_eq!(
         calls

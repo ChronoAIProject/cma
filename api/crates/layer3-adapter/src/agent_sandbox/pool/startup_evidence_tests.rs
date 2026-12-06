@@ -17,20 +17,30 @@ async fn skipped_evidence_preserves_count(change: &str) {
     adopt(&bound).await.unwrap().unwrap(); // One counted failure.
     restart(&bound, 2, 0, 2, "Error");
     if change == "error" {
-        // A non-retryable HTTP refusal reaches the optional-read boundary;
-        // kube-rs transparently retries a one-shot 503 before returning.
+        // First GET serves ordinary adoption proof; second GET is the optional
+        // breaker evidence read where the non-retryable HTTP refusal lands.
+        let pod = bound.fixture.state.lock().unwrap().rows[POD].clone();
+        bound
+            .fixture
+            .state
+            .lock()
+            .unwrap()
+            .read_replies
+            .push_back((POD.into(), 200, pod));
         failed_read(&bound, POD, 403);
     } else {
         let mut state = bound.fixture.state.lock().unwrap();
-        let mut evidence = state.rows[POD].clone();
+        let current = state.rows[POD].clone();
+        let mut evidence = current.clone();
         match change {
             "uid" => evidence["metadata"]["uid"] = json!("replacement-pod"),
             "name" => evidence["metadata"]["name"] = json!("replacement-name"),
             "owner" => evidence["metadata"]["ownerReferences"][0]["uid"] = json!("foreign-owner"),
             _ => unreachable!(),
         }
-        // Only the optional GET sees this conflicting snapshot. Subsequent
-        // ordinary assignment proofs retain their independent authority checks.
+        // First GET serves ordinary adoption proof; only the optional evidence
+        // GET sees this conflicting snapshot.
+        state.read_replies.push_back((POD.into(), 200, current));
         state.read_replies.push_back((POD.into(), 200, evidence));
     }
     adopt(&bound).await.unwrap().unwrap();

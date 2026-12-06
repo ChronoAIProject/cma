@@ -64,7 +64,7 @@ pub(super) async fn assigned_spec_with_member(
     {
         let mut state = fixture.state.lock().unwrap();
         state.rows.insert(
-            format!("{}/sandboxes/{name}", super::fixture::prefix()),
+            format!("/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/{name}"),
             member,
         );
         state.rows.insert(

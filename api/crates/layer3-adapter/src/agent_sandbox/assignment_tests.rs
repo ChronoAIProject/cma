@@ -486,7 +486,7 @@ async fn exec_maps_permanent_nonzero_refusal_to_rejected_and_emits_structured_wa
     let crate::AdapterError::Rejected(message) = error else {
         panic!("expected permanent refusal to return Rejected, got {error:?}");
     };
-    assert!(message.contains("pod=claimed-pod"), "{message}");
+    assert!(message.contains("pod=claimed"), "{message}");
     assert!(message.contains("pod_uid=original-pod"), "{message}");
     assert!(message.contains("exit_code=1"), "{message}");
     assert!(message.contains("injected_bad_handshake"), "{message}");
@@ -497,7 +497,7 @@ async fn exec_maps_permanent_nonzero_refusal_to_rejected_and_emits_structured_wa
         1,
         "{log}"
     );
-    assert!(log.contains("pod_name=claimed-pod"), "{log}");
+    assert!(log.contains("pod_name=claimed"), "{log}");
     assert!(log.contains("pod_uid=original-pod"), "{log}");
     assert!(log.contains("sandbox_id=logical-sandbox"), "{log}");
     assert!(log.contains("exit_code=Some(1)"), "{log}");

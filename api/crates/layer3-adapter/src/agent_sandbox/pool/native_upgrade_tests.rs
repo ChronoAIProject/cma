@@ -316,9 +316,9 @@ async fn native_upgrade_rejects_live_drift_and_missing_or_changed_upgrade_proof(
 async fn native_upgrade_waits_for_old_pod_absence_before_any_write() {
     let fixture = Resume::new().await;
     let next = target(&fixture.home, 2, &image('b'));
-    let path = "/api/v1/namespaces/cma-test/pods/old-runtime";
+    let path = "/api/v1/namespaces/cma-test/pods/warm-member";
     fixture.fixture.state.lock().unwrap().rows.insert(path.into(), json!({"apiVersion":"v1","kind":"Pod",
-        "metadata":{"name":"old-runtime","namespace":"cma-test","uid":"old-pod",
+        "metadata":{"name":"warm-member","namespace":"cma-test","uid":"old-pod",
             "labels":{crate::agent_sandbox::pods::TRACKING_LABEL:crate::agent_sandbox::pods::name_hash("warm-member")},
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"warm-member","uid":"member-uid","controller":true}]}}));
     assert!(tokio::time::timeout(

@@ -180,7 +180,7 @@ async fn transition_lost_reply_is_fenced(action: RuntimeTransitionAction) {
 async fn suspension_retains_crd_and_pvc_and_waits_for_terminating_pods() {
     let (request, object, pvc) = retained(2, None);
     let handle = runtime(&object);
-    let name = object["metadata"]["name"].as_str().unwrap();
+    let name = object["metadata"]["name"].as_str().unwrap().to_owned();
     let mut suspended = object.clone();
     suspended["spec"]["operatingMode"] = json!("Suspended");
     let pod = json!({"apiVersion":"v1","kind":"Pod","metadata":{"name":name,"deletionTimestamp":"2026-10-13T00:00:00Z","ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":name,"uid":"original-crd"}]}});

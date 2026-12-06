@@ -81,24 +81,31 @@ async fn io<T>(future: impl std::future::Future<Output = T>) -> T {
 #[tokio::test]
 async fn startup_breaker_disabled_preserves_deliveries_and_never_reads_termination() {
     let bound = fixture(false).await;
+    bound.fixture.state.lock().unwrap().calls.clear();
     for n in 1..=6 {
         restart(&bound, n, 0, 2, "Error");
         adopt(&bound).await.unwrap().unwrap();
     }
     assert_eq!(deliveries(&bound), 7);
-    assert!(!bound
-        .fixture
-        .state
-        .lock()
-        .unwrap()
-        .calls
+    let calls = bound.fixture.state.lock().unwrap().calls.clone();
+    assert!(!calls
         .iter()
-        .any(|(call, _)| call == &format!("GET {POD}")));
+        .any(|(call, _)| call == "GET /api/v1/namespaces/cma-test/pods"));
+    // Each adopt does 3 ordinary direct Pod GETs (proof, readiness, assignment)
+    // and 0 extra termination-evidence GETs when the breaker is disabled.
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(call, _)| call == &format!("GET {POD}"))
+            .count(),
+        18
+    );
 }
 
 #[tokio::test]
 async fn startup_breaker_opens_only_after_three_fast_acknowledged_failures() {
     let bound = fixture(true).await;
+    bound.fixture.state.lock().unwrap().calls.clear();
     open(&bound).await;
     let reads = bound
         .fixture
@@ -109,7 +116,9 @@ async fn startup_breaker_opens_only_after_three_fast_acknowledged_failures() {
         .iter()
         .filter(|(call, _)| call == &format!("GET {POD}"))
         .count();
-    assert_eq!(reads, 3);
+    // 3 ordinary GETs + 1 evidence GET for attempts 1 & 2, plus 1 proof + 1
+    // evidence GET before attempt 3 opens the hold (10 total, 3 evidence reads).
+    assert_eq!(reads, 10);
     for _ in 0..5 {
         assert_eq!(hold(adopt(&bound).await).consecutive, 3);
     }
@@ -449,7 +458,7 @@ async fn startup_breaker_keeps_concurrent_healthy_deliveries_and_reads_identical
             .map(|(call, _)| call.clone())
             .collect();
         calls.sort();
-        assert!(!calls.contains(&format!("GET {POD}")));
+        assert!(!calls.contains(&"GET /api/v1/namespaces/cma-test/pods".to_string()));
         traces.push(calls);
     }
     // Includes all readiness/authority lists: startup_boot must add no read

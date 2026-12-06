@@ -36,35 +36,36 @@ async fn verified_retirement_requires_suspension_and_absence_of_unlabeled_owned_
         .retire_suspended(&handle, &request, &home)
         .await
         .is_err());
-    let pod = "/api/v1/namespaces/cma-test/pods/retiring-original";
     {
-        let mut state = fixture.state.lock().unwrap();
+        let state = fixture.state.lock().unwrap();
         assert!(!state
             .calls
             .iter()
             .any(|(call, _)| call.starts_with("DELETE ")));
-        state.rows.insert(
-            pod.into(),
-            json!({
-                "apiVersion":"v1", "kind":"Pod", "metadata":{
-                    "name":"retiring-original", "namespace":"cma-test", "uid":"original-pod",
-                    "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
-                        "name":"warm-member","uid":"member-uid","controller":true}]
-                },
-                "status":{"phase":"Running"}
-            }),
-        );
     }
     client.suspend(&handle, &request).await.unwrap();
-    for outcome in [
-        client.verify_retirement_suspension(&handle, &request).await,
+    let pod = "/api/v1/namespaces/cma-test/pods/warm-member";
+    fixture.state.lock().unwrap().rows.insert(
+        pod.into(),
+        json!({
+            "apiVersion":"v1", "kind":"Pod", "metadata":{
+                "name":"warm-member", "namespace":"cma-test", "uid":"original-pod",
+                "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+                    "name":"warm-member","uid":"member-uid","controller":true}]
+            },
+            "status":{"phase":"Running"}
+        }),
+    );
+    assert!(tokio::time::timeout(
+        Duration::from_millis(100),
+        client.verify_retirement_suspension(&handle, &request)
+    )
+    .await
+    .is_err());
+    assert!(matches!(
         client.retire_suspended(&handle, &request, &home).await,
-    ] {
-        assert!(matches!(
-            outcome,
-            Err(AdapterError::Unavailable(reason)) if reason == "native member Pods remain present"
-        ));
-    }
+        Err(AdapterError::Unavailable(reason)) if reason == "native member Pods remain present"
+    ));
     {
         let mut state = fixture.state.lock().unwrap();
         assert!(!state
@@ -618,7 +619,7 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
         panic!("expected an unreachable retirement receiver");
     };
     assert!(runtime.validate_request(&handle, &request).await.is_err());
-    let deleted = fixture.gate(format!("GET {pods_path}"), Some(format!("DELETE {MEMBER}")));
+    let deleted = fixture.gate(format!("GET {pod_path}"), Some(format!("DELETE {MEMBER}")));
     let retirement = runtime.retire_verified(&handle, &request, &home, Some(&proved));
     tokio::pin!(retirement);
     let deadline = Duration::from_secs(5);

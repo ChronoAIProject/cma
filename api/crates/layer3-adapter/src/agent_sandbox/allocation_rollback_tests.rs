@@ -394,7 +394,7 @@ async fn fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete() 
     assert!(finality.matches(&rollback));
     assert!(!finality.matches(&stale));
     assert_eq!(finality.controller().unwrap().uid, "original-controller");
-    assert_eq!(finality.inventory_versions(), ("11", "12"));
+    assert_eq!(finality.inventory_versions(), ("absent-get", "absent-get"));
     let calls = provider.calls.lock().unwrap();
     assert_eq!(
         calls
@@ -466,7 +466,7 @@ async fn definitive_create_refusal_settles_without_deleting_an_allocation() {
         .unwrap();
     assert!(proof.matches(&rollback));
     assert!(proof.controller().is_none());
-    assert_eq!(proof.inventory_versions(), ("11", "12"));
+    assert_eq!(proof.inventory_versions(), ("absent-get", "absent-get"));
     assert_eq!(
         *provider.calls.lock().unwrap(),
         [Method::POST, Method::GET, Method::GET, Method::GET]

@@ -277,10 +277,10 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
                     "resourceVersion":"7", "generation":1, "labels":{"cma/control-plane":"fixture"}},
                 "status":{"conditions":[{"type":"Ready", "status":"True", "observedGeneration":1}]}})
         } else {
-            assert!(header.lines().next().unwrap().contains("/pods?"));
+            assert!(header.lines().next().unwrap().contains("/pods/claimed "));
             let hash = "claimed".bytes().fold(2_166_136_261u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619));
-            json!({"apiVersion":"v1", "kind":"PodList", "metadata":{"resourceVersion":"8"}, "items":[{
-                "metadata":{"name":"claimed-pod", "namespace":"fixture", "uid":"original-pod",
+            json!({"apiVersion":"v1", "kind":"Pod",
+                "metadata":{"name":"claimed", "namespace":"fixture", "uid":"original-pod", "resourceVersion":"8",
                     "labels":{"cma/control-plane":"fixture", "agents.x-k8s.io/sandbox-name-hash":format!("{hash:08x}")},
                     "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1", "kind":"Sandbox",
                         "name":"claimed", "uid":"sandbox-uid", "controller":true}]},
@@ -289,7 +289,7 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
                     "containerStatuses":[{"name":"runtime", "image":"runtime", "imageID":"sha256:runtime",
                         "ready":true, "restartCount":0,
                         "containerID":"containerd://original",
-                        "state":{"running":{"startedAt":"2000-01-01T00:00:00Z"}}}]}}]})
+                        "state":{"running":{"startedAt":"2000-01-01T00:00:00Z"}}}]}})
         }.to_string();
         socket
             .write_all(response(200, &body).as_bytes())

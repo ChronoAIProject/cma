@@ -130,8 +130,10 @@ async fn retained_cold_adoption_ignores_incomplete_or_nonqualifying_history() {
                 case,
                 "replacement" | "restart_changed" | "container_changed" | "owner_changed"
             ) {
-                // The optional history read sees conflicting identity. Ordinary
-                // assignment retains its own separate current authority proof.
+                // First GET serves ordinary adoption proof; only the optional
+                // history read sees conflicting identity.
+                let current = state.rows[POD].clone();
+                state.read_replies.push_back((POD.into(), 200, current));
                 state.read_replies.push_back((POD.into(), 200, pod));
             } else {
                 state.rows.insert(POD.into(), pod);
