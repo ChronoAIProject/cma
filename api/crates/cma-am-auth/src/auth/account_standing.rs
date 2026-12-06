@@ -6,7 +6,6 @@ use std::{
 };
 
 use axum::{
-    extract::{MatchedPath, Request},
     http::{header, Method},
     response::Response,
 };
@@ -247,20 +246,16 @@ impl AuthState {
     ) -> Vec<&'static str> {
         super::entitlements::reported(caller, authority, self.account_deletion_enabled)
     }
-    pub(super) async fn attach_account_standing(
+    pub(super) async fn check_account_standing(
         &self,
-        request: &mut Request,
+        method: &Method,
+        path: &str,
+        matched_path: Option<&str>,
         subject: &SubjectId,
         owner_session: bool,
     ) -> Result<Option<OpeningAccountStanding>, Response> {
         let reuse_opening = matches!(
-            (
-                request.method(),
-                request
-                    .extensions()
-                    .get::<MatchedPath>()
-                    .map(MatchedPath::as_str),
-            ),
+            (method, matched_path),
             (
                 &Method::GET,
                 Some("/api/v1/sandboxes/{id}" | "/api/v1/workspaces/{id}" | "/api/v1/agui/events"),
@@ -276,21 +271,13 @@ impl AuthState {
         );
         if reuse_opening {
             return match OpeningAccountStanding::check(&self.standing, subject).await {
-                Ok(Some(opening)) => {
-                    request.extensions_mut().insert(opening.clone());
-                    Ok(Some(opening))
-                }
+                Ok(Some(opening)) => Ok(Some(opening)),
                 Ok(None) => Err(deletion_problem()),
                 Err(_) => Err(unavailable()),
             };
         }
         match self
-            .account_gate(
-                request.method().as_str(),
-                request.uri().path(),
-                subject,
-                owner_session,
-            )
+            .account_gate(method.as_str(), path, subject, owner_session)
             .await
         {
             Some(response) => Err(response),
