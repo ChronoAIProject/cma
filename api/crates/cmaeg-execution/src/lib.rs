@@ -1,6 +1,15 @@
 //! Gateway turn execution components.
 
 pub mod delivery;
+pub mod sse;
+
+pub mod telemetry {
+    pub mod external_outcome;
+    pub mod names;
+    pub mod operations;
+    pub mod provider_start;
+    pub mod timing;
+}
 
 pub mod turns {
     pub mod routed_scheduler;
