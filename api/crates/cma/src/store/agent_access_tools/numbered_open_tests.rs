@@ -23,7 +23,7 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
         .await
         .unwrap();
     let agent = lineage.agent.as_mut().unwrap();
-    agent.status = AgentStatus::Starting;
+    agent.status = AgentStatus::Restarting;
     agent.conversation.conversation_id = Some("original-native".into());
     agent.conversation.runtime_generation = Some(2);
     agent.work = AgentWorkState::settled(NOW.into());
@@ -37,6 +37,7 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
         mongodb::bson::DateTime::now().timestamp_millis(),
     )
     .unwrap();
+    agent.hydrate_operation_lease(Some(lease.clone()));
     let effect = lease
         .effect_keys(agent.id.as_str())
         .supervisor_operation_key("restart_agent");
@@ -113,6 +114,8 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
     ready.status = AgentStatus::Ready;
     ready.ready_at = Some(NOW.into());
     ready.revision += 1;
+    ready.hydrate_operation_lease(None);
+    ready.hydrate_operation_fence(lease.op_fence);
     lineage.agent = Some(ready.clone());
     let mut row = crate::store::agents::agent_document(&ready).unwrap();
     row.insert("op_lease", retained_lease);
