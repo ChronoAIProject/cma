@@ -215,11 +215,14 @@ impl HostedBackend for StartupCrashes {
         self.backend.provision(request.clone()).await?;
         let mut allocations = self.allocations.lock().unwrap();
         allocations.push(request);
+        let starts = allocations.len().try_into().unwrap();
+        if starts < RuntimeStartupFailure::START_LIMIT {
+            return Err(AdapterError::Unavailable(
+                "native pool member is not ready".into(),
+            ));
+        }
         Err(AdapterError::RuntimeStartupHold(
-            RuntimeStartupFailure::new(
-                RuntimeStartupFailureClass::ExitedBeforeServing,
-                allocations.len().try_into().unwrap(),
-            ),
+            RuntimeStartupFailure::new(RuntimeStartupFailureClass::ExitedBeforeServing, starts),
         ))
     }
 

@@ -51,6 +51,8 @@ impl std::fmt::Debug for RuntimeStartupProbe {
 }
 
 impl RuntimeStartupFailure {
+    pub const START_LIMIT: u32 = 3;
+
     pub fn new(class: RuntimeStartupFailureClass, consecutive: u32) -> Self {
         Self {
             class,

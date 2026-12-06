@@ -2,8 +2,8 @@
 //! same unmodified containerID format used by model::pod_binding.
 use super::{model, pods, AgentSandboxClient, PodBinding};
 use crate::runtime_startup::{StartupHistory, StartupIncarnation, StartupTermination};
-use crate::RuntimeStartupFailureClass;
-use k8s_openapi::api::core::v1::Pod;
+use crate::{RuntimeStartupFailure, RuntimeStartupFailureClass};
+use k8s_openapi::api::core::v1::{ContainerStateTerminated, Pod};
 use kube::{api::DynamicObject, api::ListParams, ResourceExt};
 
 pub(crate) fn startup_boot_identity(binding: &PodBinding) -> &str {
@@ -40,19 +40,81 @@ impl AgentSandboxClient {
     }
 
     async fn owned_startup_pod(&self, expected: &PodBinding) -> Option<Pod> {
-        let pod = self.pods.get(&expected.pod_name).await.ok()?;
-        if pod.name_any() != expected.pod_name
-            || pod.uid().as_deref() != Some(&expected.pod_uid)
-            || !model::owned_pod(
-                &pod,
-                &self.config,
-                &expected.sandbox_name,
-                &expected.sandbox_uid,
-            )
+        self.read_owned_startup_pod(
+            &expected.pod_name,
+            &expected.pod_uid,
+            &expected.sandbox_name,
+            &expected.sandbox_uid,
+        )
+        .await
+    }
+
+    async fn read_owned_startup_pod(
+        &self,
+        pod_name: &str,
+        pod_uid: &str,
+        sandbox_name: &str,
+        sandbox_uid: &str,
+    ) -> Option<Pod> {
+        let pod = self.pods.get(pod_name).await.ok()?;
+        if pod.name_any() != pod_name
+            || pod.uid().as_deref() != Some(pod_uid)
+            || !model::owned_pod(&pod, &self.config, sandbox_name, sandbox_uid)
         {
             return None;
         }
         Some(pod)
+    }
+
+    pub(super) async fn pre_bind_startup_failure(
+        &self,
+        member: &DynamicObject,
+    ) -> Option<RuntimeStartupFailure> {
+        let result = tokio::time::timeout(super::claim_guard::BUDGET, async {
+            let sandbox_name = member.metadata.name.as_deref()?;
+            let sandbox_uid = member
+                .metadata
+                .uid
+                .as_deref()
+                .filter(|uid| !uid.is_empty())?;
+            let page = self
+                .pods
+                .list(
+                    &ListParams::default()
+                        .labels(&pods::selector(sandbox_name))
+                        .limit(3),
+                )
+                .await
+                .ok()?;
+            let candidate = self.owned_pod_from_page(member, page).ok()?;
+            let pod_name = candidate
+                .metadata
+                .name
+                .as_deref()
+                .filter(|name| !name.is_empty())?;
+            let pod_uid = candidate
+                .metadata
+                .uid
+                .as_deref()
+                .filter(|uid| !uid.is_empty())?;
+            // Read the captured UID again so a same-name replacement cannot
+            // supply a terminal observation for the disproved incarnation.
+            let pod = self
+                .read_owned_startup_pod(pod_name, pod_uid, sandbox_name, sandbox_uid)
+                .await?;
+            let failure = exhausted_startup_budget(&pod)?;
+            tracing::warn!(
+                sandbox_uid,
+                pod_uid,
+                starts = failure.consecutive,
+                failure_class = %failure.class,
+                "native runtime exhausted its startup budget before binding"
+            );
+            Some(failure)
+        })
+        .await;
+        // The ordinary readiness retry still owns a missing or incomplete proof.
+        result.ok().flatten()
     }
 
     // Used only while open: establish a replacement boot without waiting for Ready.
@@ -152,7 +214,44 @@ pub(super) fn termination(pod: &Pod) -> Option<StartupTermination> {
         .as_ref()?
         .iter()
         .find(|status| status.name == "runtime")?;
-    let terminated = status.last_state.as_ref()?.terminated.as_ref()?;
+    termination_evidence(status.last_state.as_ref()?.terminated.as_ref()?)
+}
+
+fn exhausted_startup_budget(pod: &Pod) -> Option<RuntimeStartupFailure> {
+    if pod.metadata.deletion_timestamp.is_some() {
+        return None;
+    }
+    let runtime = pod
+        .status
+        .as_ref()?
+        .container_statuses
+        .as_ref()?
+        .iter()
+        .find(|status| status.name == "runtime")?;
+    if runtime.ready {
+        return None;
+    }
+    let state = runtime.state.as_ref()?;
+    let waiting = state
+        .waiting
+        .as_ref()
+        .and_then(|state| state.reason.as_deref());
+    let terminated = match (state.terminated.as_ref(), waiting) {
+        (Some(terminated), _) => terminated,
+        (None, Some("CrashLoopBackOff")) => runtime.last_state.as_ref()?.terminated.as_ref()?,
+        _ => return None,
+    };
+    // Kubelet counts restarts after the first start. During CrashLoopBackOff
+    // lastState describes the terminated attempt while the next start backs off.
+    let starts = u32::try_from(runtime.restart_count).ok()?.saturating_add(1);
+    let evidence = termination_evidence(terminated)?;
+    (starts >= RuntimeStartupFailure::START_LIMIT
+        && evidence.failed
+        && !evidence.process.is_empty())
+    .then(|| RuntimeStartupFailure::new(evidence.class, starts))
+}
+
+fn termination_evidence(terminated: &ContainerStateTerminated) -> Option<StartupTermination> {
     let oom = terminated.reason.as_deref() == Some("OOMKilled");
     Some(StartupTermination {
         process: terminated.container_id.clone()?,
