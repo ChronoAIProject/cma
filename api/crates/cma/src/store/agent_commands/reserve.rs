@@ -20,6 +20,7 @@ use super::{records, ApplyError};
 use fences::{read_reservation_parent, require_admission_fence};
 
 pub(super) mod fences;
+mod snapshot;
 
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,
@@ -96,36 +97,16 @@ async fn apply_reservation(
     } else {
         cause
     };
-    let agent_id = &request.envelope.agent_id;
-    if let Some(existing) = store
-        .agent_commands
-        .find_one(doc! { "scope": request.scope(), "key_sha256": &request.key_sha256 })
-        .session(&mut *session)
-        .await?
-    {
-        if pending_startup {
-            super::startup::verify_startup_replay(store, agent_id, &existing, session).await?;
-        }
-        return Ok(request.replay(records::read(&existing)?)?);
-    }
-    if let Some(key) = request.envelope.external_event_key() {
-        if store
-            .agent_commands
-            .find_one(doc! { "external_event_key": key })
-            .session(&mut *session)
-            .await?
-            .is_some()
-        {
-            return Err(CommandLedgerError::IdempotencyConflict.into());
-        }
-    }
-    store.bindings.current_input(request, session).await?;
-    let agent_row = store
-        .agents
-        .find_one(doc! { "_id": agent_id.as_str() })
-        .session(&mut *session)
-        .await?
-        .ok_or(CommandLedgerError::NotFound)?;
+    let (agent_row, mut prefetched) =
+        match snapshot::load_initial(store, request, pending_startup, session).await? {
+            snapshot::InitialRead::Existing(existing) => {
+                return Ok(request.replay(records::read(&existing)?)?);
+            }
+            snapshot::InitialRead::Loaded {
+                agent_row,
+                prefetched,
+            } => (agent_row, prefetched),
+        };
     // Already accepted scope/key replay returned above. Controls for accepted
     // turns keep their existing validation; only new messages are closed.
     if matches!(request.envelope.command, AgentCommand::Message { .. })
@@ -151,12 +132,21 @@ async fn apply_reservation(
             return Err(CommandLedgerError::Conflict.into());
         }
     }
-    let parent_row = store
-        .sandboxes
-        .find_one(doc! { "_id": agent.sandbox_id.as_str() })
-        .session(&mut *session)
-        .await?
-        .ok_or(CommandLedgerError::NotFound)?;
+    let (parent_row, policy_from_snapshot) = match prefetched.as_mut().and_then(|snap| {
+        snap.parent_row
+            .take_if(|row| row.get_str("_id").ok() == Some(agent.sandbox_id.as_str()))
+    }) {
+        Some(row) => (row, true),
+        None => (
+            store
+                .sandboxes
+                .find_one(doc! { "_id": agent.sandbox_id.as_str() })
+                .session(&mut *session)
+                .await?
+                .ok_or(CommandLedgerError::NotFound)?,
+            false,
+        ),
+    };
     let parent = read_reservation_parent(&parent_row, sandbox_fence)?;
     validate_command_reservation(request, &agent, &parent)?;
     if matches!(request.envelope.command, AgentCommand::Message { .. })
@@ -201,11 +191,16 @@ async fn apply_reservation(
             parent.revision,
         )?;
     }
-    let policy = store
-        .resource_policies
-        .find_one(doc! { "_id": parent.id.as_str() })
-        .session(&mut *session)
-        .await?
+    let policy_row = if policy_from_snapshot {
+        prefetched.as_mut().and_then(|snap| snap.policy_row.take())
+    } else {
+        store
+            .resource_policies
+            .find_one(doc! { "_id": parent.id.as_str() })
+            .session(&mut *session)
+            .await?
+    };
+    let policy = policy_row
         .as_ref()
         .map(super::super::resource_access::read_inventory_policy)
         .transpose()
@@ -261,15 +256,16 @@ async fn apply_reservation(
         parent.revision,
     )?;
 
-    let waiting = store
-        .agent_commands
-        .count_documents(doc! { "agent_id": agent.id.as_str(), "$or": [
-            {"status": {"$in": ["queued", records::ADMITTED, records::PENDING_STARTUP]}},
-            {"status": "waiting_action", "channel_admission.execution_hold": "worker_unavailable"},
-            {"status": "waiting_action", "channel_control_admission.execution_hold": "worker_unavailable"}
-        ] })
-        .session(&mut *session)
-        .await?;
+    let waiting = match &prefetched {
+        Some(snap) => snap.waiting,
+        None => {
+            store
+                .agent_commands
+                .count_documents(snapshot::waiting_filter(agent.id.as_str()))
+                .session(&mut *session)
+                .await?
+        }
+    };
     if waiting >= u64::from(request.queue_capacity) {
         return Err(CommandLedgerError::QueueFull.into());
     }
@@ -380,13 +376,16 @@ async fn apply_reservation(
         };
         layer2_core::sandbox::agent_io::require_answer_context(request, &agent, waiting, answer)?;
     }
-    if store
-        .agent_commands
-        .find_one(doc! { "_id": request.envelope.command_id.as_str() })
-        .session(&mut *session)
-        .await?
-        .is_some()
-    {
+    let command_id_exists = match &prefetched {
+        Some(snap) => snap.command_id_exists,
+        None => store
+            .agent_commands
+            .find_one(doc! { "_id": request.envelope.command_id.as_str() })
+            .session(&mut *session)
+            .await?
+            .is_some(),
+    };
+    if command_id_exists {
         tracing::info!(agent_hash = %request.admission_agent_hash(),
             condition = "command_id_exists",
             expected_agent_revision = request.expected_agent_revision,
@@ -396,11 +395,16 @@ async fn apply_reservation(
             "Command admission identity refused");
         return Err(CommandLedgerError::Conflict.into());
     }
-    let previous = store
-        .agent_command_orders
-        .find_one(doc! { "_id": agent.id.as_str() })
-        .session(&mut *session)
-        .await?;
+    let previous = match prefetched.as_mut() {
+        Some(snap) => snap.order_row.take(),
+        None => {
+            store
+                .agent_command_orders
+                .find_one(doc! { "_id": agent.id.as_str() })
+                .session(&mut *session)
+                .await?
+        }
+    };
     let order = match previous {
         Some(previous) => {
             require_version(&previous).map_err(|_| CommandLedgerError::Corrupt)?;

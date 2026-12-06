@@ -32,7 +32,7 @@ impl OpeningAccountStanding {
         }))
     }
 
-    pub(crate) fn covers(&self, source: &Arc<dyn AccountStanding>, subject: &SubjectId) -> bool {
+    pub fn covers(&self, source: &Arc<dyn AccountStanding>, subject: &SubjectId) -> bool {
         &self.subject == subject && Arc::ptr_eq(&self.source, source)
     }
 }

@@ -221,6 +221,7 @@ pub(super) enum Idempotency {
     Acquired {
         store: Arc<dyn OperationStore>,
         claim: OperationClaim,
+        replaced_expired: bool,
     },
     Replay(Response),
     /// A newer domain ledger may prove acceptance without repeating execution.
@@ -264,12 +265,16 @@ impl Idempotency {
             now + EXECUTION_LEASE,
             RETENTION,
         );
-        let reservation = store
-            .reserve(&claim)
+        let (reservation, replaced_expired) = store
+            .reserve_detailed(&claim)
             .await
             .map_err(|error| RequestFailure::from(error).into_response())?;
         Ok(match reservation {
-            OperationReservation::Acquired => Self::Acquired { store, claim },
+            OperationReservation::Acquired => Self::Acquired {
+                store,
+                claim,
+                replaced_expired,
+            },
             OperationReservation::Pending => Self::Fenced(IdempotencyProblem::Pending),
             OperationReservation::RecoveryRequired => {
                 Self::Fenced(IdempotencyProblem::RecoveryRequired)
@@ -290,7 +295,7 @@ impl Idempotency {
         E: IntoResponse,
     {
         let response = result.unwrap_or_else(IntoResponse::into_response);
-        let Self::Acquired { store, claim } = self else {
+        let Self::Acquired { store, claim, .. } = self else {
             return response;
         };
         let (response, outcome) = match encode_response(response).await {
