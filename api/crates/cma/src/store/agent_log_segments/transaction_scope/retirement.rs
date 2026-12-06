@@ -33,8 +33,9 @@ impl TransactionScope<'_> {
         &mut self,
         store: &MongoSandboxStore,
         request: &RetireRequest<'_>,
-    ) -> Result<ControlFlow<RetirementOutcome, PendingSeal>, ApplyError> {
-        prepare_seal(store, self.session, request).await
+        reject_retained_transition: bool,
+    ) -> Result<ControlFlow<(RetirementOutcome, Sandbox), PendingSeal>, ApplyError> {
+        prepare_seal(store, self.session, request, reject_retained_transition).await
     }
 
     pub(in crate::store) async fn finish_retirement_seal(
@@ -42,7 +43,7 @@ impl TransactionScope<'_> {
         store: &MongoSandboxStore,
         prepared: PendingSeal,
         inventory: RetirementInventory,
-    ) -> Result<RetirementOutcome, ApplyError> {
+    ) -> Result<(RetirementOutcome, Sandbox), ApplyError> {
         finish_seal(store, self.session, prepared, inventory).await
     }
 

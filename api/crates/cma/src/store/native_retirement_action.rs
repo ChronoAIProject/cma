@@ -3,7 +3,9 @@ use crate::sandbox::native_retire::{mark_home_released, RetireRequest, Retiremen
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::outbox_debts::{Origin, WriterError};
 pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::retirement_origin_fence;
-use crate::store::sandbox_transactions::atomic_retire::{seal_in_transaction, Seal};
+use crate::store::sandbox_transactions::atomic_retire::{
+    seal_in_transaction, seal_in_transaction_with_sandbox,
+};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -13,7 +15,6 @@ use layer2_core::{AgentId, SandboxId, SubjectId};
 use layer3_adapter::receiver_failure::RetirementReceiver;
 use mongodb::{
     bson::{doc, Document},
-    options::ReadConcern,
     ClientSession,
 };
 use serde::{Deserialize, Serialize};
@@ -332,6 +333,23 @@ fn seal_in_transaction_boxed<'a, 'session>(
     Box::pin(seal_in_transaction(store, scope, request))
 }
 
+fn seal_in_transaction_with_sandbox_boxed<'a, 'session>(
+    store: &'a MongoSandboxStore,
+    scope: &'a mut TransactionScope<'session>,
+    request: &'a RetireRequest<'a>,
+    reject_retained_transition: bool,
+) -> futures_util::future::BoxFuture<
+    'a,
+    Result<(RetirementOutcome, Sandbox), crate::store::sandbox_transactions::ApplyError>,
+> {
+    Box::pin(seal_in_transaction_with_sandbox(
+        store,
+        scope,
+        request,
+        reject_retained_transition,
+    ))
+}
+
 impl MongoSandboxStore {
     pub(crate) async fn seal_retirement_with_wake(
         &self,
@@ -381,6 +399,18 @@ impl MongoSandboxStore {
         requested_at: &str,
         wake: impl FnOnce(&SandboxId, &RetirementOutcome),
     ) -> Result<Sandbox, SandboxStoreError> {
+        self.retire_owner_sandbox_by_id(&sandbox.owner, &sandbox.id, requested_at, false, wake)
+            .await
+    }
+
+    pub(crate) async fn retire_owner_sandbox_by_id(
+        &self,
+        owner: &SubjectId,
+        sandbox_id: &SandboxId,
+        requested_at: &str,
+        reject_retained_transition: bool,
+        wake: impl FnOnce(&SandboxId, &RetirementOutcome),
+    ) -> Result<Sandbox, SandboxStoreError> {
         let now_ms = mongodb::bson::DateTime::parse_rfc3339_str(requested_at)
             .map_err(|_| SandboxStoreError::InvalidTransaction("invalid retirement timestamp"))?
             .timestamp_millis();
@@ -390,33 +420,52 @@ impl MongoSandboxStore {
                 "owner retirement has no manager identity",
             ))?;
         let op_id = layer2_core::DeterministicKeyTree::ingress_scope_key(
-            sandbox.owner.as_str(),
+            owner.as_str(),
             "retire_sandbox",
-            sandbox.id.as_str(),
+            sandbox_id.as_str(),
         );
-        let request = RetireRequest {
-            sandbox_id: &sandbox.id,
-            owner: &sandbox.owner,
-            op_id: &op_id,
-            member,
-            now_ms,
-        };
-        let outcome = self.seal_retirement_with_wake(&request, wake).await?;
-        let row = self
-            .sandboxes
-            .find_one(doc! {
-                "_id": sandbox.id.as_str(),
-                "owner": sandbox.owner.as_str(),
-                "status": { "$in": ["retiring", "retired"] },
-            })
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(unavailable)?
-            .ok_or(SandboxStoreError::Conflict)?;
-        let (parent, _, seal) = Seal::read_snapshot(&row)?;
-        if &seal.receipt != outcome.receipt() {
-            return Err(SandboxStoreError::Conflict);
+        let write_store = self.clone();
+        let verify_store = self.clone();
+        let tx_sandbox_id = sandbox_id.clone();
+        let tx_owner = owner.clone();
+        let tx_op_id = op_id;
+        let tx_member = member.to_owned();
+        let (outcome, sandbox) = self
+            .retirement_transaction_attempts(
+                RetirementTransactionStart::CallerScope,
+                async move |tx| {
+                    let request = RetireRequest {
+                        sandbox_id: &tx_sandbox_id,
+                        owner: &tx_owner,
+                        op_id: &tx_op_id,
+                        member: &tx_member,
+                        now_ms,
+                    };
+                    let mut scope = TransactionScope::start(tx)
+                        .await
+                        .map_err(RetirementAttemptError::Start)?;
+                    seal_in_transaction_with_sandbox_boxed(
+                        &write_store,
+                        &mut scope,
+                        &request,
+                        reject_retained_transition,
+                    )
+                    .await
+                    .map_err(RetirementAttemptError::Body)
+                },
+                async move |(outcome, _)| {
+                    verify_store
+                        .confirm_retirement_seal_with_sandbox(outcome)
+                        .await
+                },
+            )
+            .await?;
+        if matches!(
+            outcome,
+            RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_)
+        ) {
+            wake(sandbox_id, &outcome);
         }
-        Ok(parent)
+        Ok(sandbox)
     }
 }

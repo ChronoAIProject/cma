@@ -49,7 +49,15 @@ impl PendingIntent {
 }
 
 impl OutboxDebtStore {
-    async fn aggregate(
+    pub(super) fn authorize_pending_intent(
+        row: &Document,
+        resource: &DebtResource,
+        intent: &PendingIntent,
+    ) -> Result<(), WriterError> {
+        pending_auth::authorize_pending(row, resource, intent)
+    }
+
+    pub(super) async fn aggregate(
         &self,
         tx: &mut ClientSession,
         origin: &Origin,
@@ -61,26 +69,22 @@ impl OutboxDebtStore {
             DebtResource::Agent(_) => &self.agents,
         };
         let id = origin.resource.id();
-        match check_fence(collection, tx, id, origin.write_fence).await? {
-            FenceCheck::Current => {}
-            FenceCheck::StaleFence => return Err(WriterError::StaleFence),
-            FenceCheck::Superseded => return Err(WriterError::Superseded),
-        }
+        let expected_fence = signed(origin.write_fence)?;
         let row = collection
-            .find_one(doc! {"_id": id, "owner": origin.owner_id.as_str()})
+            .find_one(doc! {"_id": id})
             .session(&mut *tx)
             .await?
             .ok_or(WriterError::Superseded)?;
-        let lease = row
-            .get_document("op_lease")
-            .map_err(|_| WriterError::Superseded)?;
-        if string(lease, "op_id")? != origin.op_id {
+        let lease = super::fields::fenced_lease(&row, expected_fence)?;
+        if row.get_str("owner").ok() != Some(origin.owner_id.as_str())
+            || string(lease, "op_id")? != origin.op_id
+        {
             return Err(WriterError::Superseded);
         }
         let admitted = if lease.contains_key("admitted_fence") {
             integer(lease, "admitted_fence")?
         } else {
-            integer(lease, "op_fence")?
+            expected_fence
         };
         if admitted != signed(origin.op_fence)? {
             return Err(WriterError::DuplicateConflict);
@@ -106,10 +110,11 @@ impl OutboxDebtStore {
         Ok(row)
     }
 
-    async fn insert(
+    pub(super) async fn insert_with_extra(
         &self,
         tx: &mut ClientSession,
         mut envelope: Document,
+        extra: Option<(&str, Document)>,
         initial: OutboxStatus,
         now_ms: i64,
     ) -> Result<InsertOutcome, WriterError> {
@@ -119,6 +124,9 @@ impl OutboxDebtStore {
                 return Err(WriterError::DuplicateConflict);
             }
             return Ok(InsertOutcome::Existing(status(&row)?));
+        }
+        if let Some((field, value)) = extra {
+            envelope.insert(field, value);
         }
         envelope.extend(doc! {
             "status": initial.as_str(), "created_at_ms": now_ms,
@@ -234,7 +242,9 @@ impl OutboxDebtStore {
             "source_guard",
             source_guard.map(Bson::from).unwrap_or(Bson::Null),
         );
-        let outcome = self.insert(tx, envelope, PENDING, now_ms).await?;
+        let outcome = self
+            .insert_with_extra(tx, envelope, None, PENDING, now_ms)
+            .await?;
         if outcome == InsertOutcome::Existing(GUARD) {
             return Err(WriterError::DuplicateConflict);
         }
@@ -279,7 +289,8 @@ impl DebtWriter for OutboxDebtStore {
             mint_key: mint_key.clone(),
         };
         if !matches!(
-            self.insert(tx, guard.envelope()?, GUARD, now_ms).await?,
+            self.insert_with_extra(tx, guard.envelope()?, None, GUARD, now_ms)
+                .await?,
             InsertOutcome::Inserted | InsertOutcome::Existing(GUARD)
         ) {
             return Err(WriterError::Superseded);
