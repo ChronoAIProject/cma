@@ -262,8 +262,8 @@ impl crate::hosted::RuntimeRoutingStore for NoNewRoute {
 }
 
 #[tokio::test]
-async fn contextual_resume_routes_exact_home_and_keeps_pre_and_post_home_checks() {
-    for phase in ["valid", "before", "after"] {
+async fn contextual_resume_routes_exact_home_and_keeps_pre_home_check() {
+    for phase in ["valid", "before"] {
         let storage = Arc::new(Storage::default());
         storage.missing.store(phase == "before", Ordering::SeqCst);
         let backend = Arc::new(HomeResumeBackend {

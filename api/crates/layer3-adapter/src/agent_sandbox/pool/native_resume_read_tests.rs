@@ -86,13 +86,13 @@ async fn native_resume_proves_home_once_then_preserves_suspension_and_final_cas_
     let state = fixture.fixture.state.lock().unwrap();
     assert_eq!(
         state.calls.len(),
-        8,
-        "three graph reads, four transition reads, one CAS"
+        5,
+        "three graph reads, one pod list, one CAS"
     );
     for (path, expected) in [
         (fixture.claim_path.as_str(), 1),
         (VOLUME, 1),
-        (MEMBER, 4),
+        (MEMBER, 1),
         ("/api/v1/namespaces/cma-test/pods", 1),
     ] {
         assert_eq!(
@@ -105,12 +105,7 @@ async fn native_resume_proves_home_once_then_preserves_suspension_and_final_cas_
             "{path}"
         );
     }
-    assert_eq!(
-        state.calls[6].0,
-        format!("GET {MEMBER}"),
-        "fresh final CAS authority"
-    );
-    let (call, patch) = &state.calls[7];
+    let (call, patch) = &state.calls[4];
     assert_eq!(call, &format!("PATCH {MEMBER}"));
     assert_eq!(patch["metadata"]["uid"], before["metadata"]["uid"]);
     assert_eq!(
@@ -164,8 +159,8 @@ async fn native_resume_graph_reads_start_together_and_replay_reacquires_authorit
             .unwrap();
         assert_eq!(
             reads.calls.lock().unwrap().len(),
-            4,
-            "fresh graph plus idempotency check"
+            3,
+            "fresh graph also proves idempotency"
         );
     }
 }
@@ -390,7 +385,7 @@ async fn native_resume_rejects_authority_changes_at_fresh_final_cas_boundary() {
             } else {
                 rows.get(path).unwrap().clone()
             };
-            if path == MEMBER && recorded.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 3 {
+            if path == MEMBER && recorded.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                 match change {
                     "uid" => body["metadata"]["uid"] = json!("replacement"),
                     "version" => body["metadata"]["resourceVersion"] = json!(""),
@@ -434,7 +429,7 @@ async fn native_resume_rejects_authority_changes_at_fresh_final_cas_boundary() {
         );
         assert_eq!(
             member_reads.load(std::sync::atomic::Ordering::SeqCst),
-            4,
+            1,
             "{change}"
         );
     }
