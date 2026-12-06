@@ -316,7 +316,7 @@ async fn observation_does_not_wait_for_operation_gate_or_recover_journals() {
     let corrupt = workspace_journal.join(format!("{}.json", "0".repeat(64)));
     std::fs::write(&corrupt, "{broken").unwrap();
     let marker_before = std::fs::read(fixture.marker()).unwrap();
-    let guard = supervisor.operation_gate.lock().await;
+    let guard = supervisor.operation_gate.write().await;
     let observed = status(
         tokio::time::timeout(
             Duration::from_millis(500),

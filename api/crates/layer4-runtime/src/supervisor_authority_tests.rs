@@ -242,7 +242,7 @@ async fn exact_completed_retry_uses_the_new_authority_fence() {
 async fn create_ahead_of_cleanup_completes_first_and_cleanup_wins() {
     let fixture = Fixture::new();
     let supervisor = fixture.provision().await;
-    let gate = supervisor.operation_gate.lock().await;
+    let gate = supervisor.operation_gate.write().await;
     let create = tokio::spawn({
         let supervisor = Arc::clone(&supervisor);
         async move {

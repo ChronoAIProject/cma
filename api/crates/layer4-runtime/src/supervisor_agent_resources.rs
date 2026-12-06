@@ -213,9 +213,11 @@ impl Supervisor {
                 let git = crate::git::GitRunner::new(self.config.allow_local_git);
                 let repository = self.config.home.join(&request.worktree.workspace);
                 crate::paths::validate_selector(&request.base, "worktree base")?;
-                let base_commit =
+                let base_commit = {
+                    let _worktree = self.worktree_gate.lock().await;
                     crate::workspace_source::resolve_commit(&repository, &git, &request.base)
-                        .await?;
+                        .await?
+                };
                 let branch = crate::worktree::slot_branch(&request.worktree.name, operation);
                 let binding = SlotBinding {
                     slot: request.agent_id.clone(),

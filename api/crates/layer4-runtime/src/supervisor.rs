@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use layer3_adapter::wire::{
@@ -38,6 +38,8 @@ mod browser;
 #[path = "supervisor_execute.rs"]
 mod execute;
 pub(crate) use execute::{mark_mutation_replayed, scope_mutation_replay, MutationObservation};
+#[path = "supervisor_gate.rs"]
+mod gate;
 #[path = "supervisor_guards.rs"]
 mod guards;
 pub(crate) use guards::{mutation_fingerprint, MutationChecks, MutationExecutor};
@@ -103,7 +105,10 @@ pub(crate) struct Supervisor {
     // Only a fresh runtime may prepare unowned work. Recovered homes require
     // renewed owner credentials even when their installation receipt survives.
     allow_unowned_preparation: bool,
-    operation_gate: Arc<Mutex<()>>,
+    operation_gate: Arc<RwLock<()>>,
+    slot_gates: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    worktree_gate: Arc<Mutex<()>>,
+    spawn_slot_gate: Arc<Mutex<()>>,
     credential: CredentialHolder,
     agents: RwLock<BTreeMap<AgentSlot, AgentProcess>>,
     browsers: Mutex<BTreeMap<AgentSlot, crate::browser::Browser>>,
@@ -309,7 +314,7 @@ impl Supervisor {
                 Err(error) => error.response(operation),
             };
         }
-        let _operation = self.operation_gate.lock().await;
+        let _operation = self.operation_gate.write().await;
         if let Err(error) = self.mutations.require_serving().await {
             return error.response(operation);
         }
@@ -415,7 +420,7 @@ impl Supervisor {
         &self,
         request: &crate::install::InstallIntent,
     ) -> Result<crate::install::InstallCompletion> {
-        let _operation = self.operation_gate.lock().await;
+        let _operation = self.operation_gate.write().await;
         self.recover_journals_locked().await?;
         let completed = crate::install::run(&self.config, request).await?;
         let mut phase = self.phase.write().await;

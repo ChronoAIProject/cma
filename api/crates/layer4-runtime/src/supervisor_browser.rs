@@ -20,7 +20,7 @@ impl Supervisor {
             ));
         }
         self.require_credentialed().await?;
-        let _operation = self.operation_gate.lock().await;
+        let _operation = self.operation_gate.write().await;
         self.mutations.require_serving().await?;
         let mut browsers = self.browsers.lock().await;
         let browser = browsers.get_mut(&request.agent_id).ok_or_else(|| {
@@ -45,7 +45,7 @@ impl Supervisor {
             ));
         }
         self.require_credentialed().await?;
-        let _operation = self.operation_gate.lock().await;
+        let _operation = self.operation_gate.write().await;
         self.mutations.require_serving().await?;
         let mut browsers = self.browsers.lock().await;
         if request.operation == BrowserOperation::Enable

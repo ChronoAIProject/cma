@@ -163,12 +163,12 @@ async fn detached_workspace_remove_retains_transferred_gate_after_caller_cancell
     let mut removal = Box::pin(fixture.post(REMOVE_WORKSPACE_PATH, request.clone()));
     fixture.wait_for_removal_gate(removal.as_mut()).await;
     drop(removal);
-    assert!(fixture.supervisor().operation_gate.try_lock().is_err());
+    assert!(fixture.supervisor().operation_gate.try_write().is_err());
     assert!(fixture.config.home.join("target").exists());
     drop(inventory);
     let guard = tokio::time::timeout(
         Duration::from_secs(3),
-        fixture.supervisor().operation_gate.lock(),
+        fixture.supervisor().operation_gate.write(),
     )
     .await
     .unwrap();
@@ -281,7 +281,7 @@ impl WorkspaceFixture {
         tokio::select! {
             _ = operation => panic!("removal finished while its inventory was held"),
             result = tokio::time::timeout(Duration::from_secs(3), async {
-                while self.supervisor().operation_gate.try_lock().is_ok() {
+                while self.supervisor().operation_gate.try_write().is_ok() {
                     tokio::time::sleep(Duration::from_millis(2)).await;
                 }
             }) => result.expect("removal must acquire the operation gate"),

@@ -192,15 +192,22 @@ impl Supervisor {
         for session in sessions {
             session.permit().await?;
         }
-        let _operation = self.operation_gate.lock().await;
+        let operation = self.acquire_operation_gate(&mutation).await;
         let mut permits = Vec::with_capacity(sessions.len());
         for session in sessions {
             permits.push(session.permit().await?);
         }
         let result = self
-            .dispatch_admitted(fence, mutation, payload, effect, checks)
+            .dispatch_admitted(
+                fence,
+                mutation,
+                payload,
+                effect,
+                checks,
+                operation.is_shared(),
+            )
             .await;
-        drop(_operation);
+        drop(operation);
         drop(permits);
         for session in sessions {
             session.permit().await?;
@@ -215,12 +222,17 @@ impl Supervisor {
         payload: P,
         effect: MutationExecutor<P, R>,
         checks: Option<MutationChecks<P, R>>,
+        shared_writer: bool,
     ) -> Fenced<R>
     where
         R: DeserializeOwned + Serialize,
     {
         self.mutations.require_serving().await?;
-        let _writer = self.removal_writer_guard()?;
+        let _writer = if shared_writer {
+            self.removal_writer_shared_guard()?
+        } else {
+            self.removal_writer_guard()?
+        };
         let ledger = self.mutations.mutation_ledger()?;
         if let Err(refusal) = ledger.check_mutation_fence(fence, &mutation).await? {
             return Ok(Err(refusal));

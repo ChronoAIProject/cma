@@ -26,7 +26,7 @@ pub(super) fn recover_installation_phase(
 
 impl Supervisor {
     pub(super) async fn recover_journals(&self) -> Result<()> {
-        let _operation = self.operation_gate.lock().await;
+        let _operation = self.operation_gate.write().await;
         self.recover_journals_locked().await
     }
 

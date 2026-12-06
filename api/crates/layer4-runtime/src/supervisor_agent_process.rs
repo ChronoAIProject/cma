@@ -3,7 +3,7 @@ use std::sync::Arc;
 use layer3_adapter::wire::v4::{AgentProcessPlan, PreparedAgentResources};
 use layer3_adapter::AgentLaunch;
 
-use super::agent::receipts::{SlotBinding, SlotWriter};
+use super::agent::receipts::{invalid_slot_record, SlotBinding, SlotWriter};
 use super::agent::slot_v4::SlotProcess;
 #[cfg(target_os = "linux")]
 use super::agent::slot_v4::{finality, SlotCustody};
@@ -13,9 +13,44 @@ use crate::mutation_ledger::{Fenced, MutationPermit};
 #[cfg(target_os = "linux")]
 use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 
-use super::Supervisor;
+use super::{AgentProcess, Supervisor};
 
 impl Supervisor {
+    /// Serialize the short launch validation, spawn, and `agents` registration
+    /// window so concurrent opens enforce `MAX_AGENT_SLOTS` and unique worktrees
+    /// atomically without holding any lock across ACP/MCP startup confirmation.
+    pub(in crate::supervisor) async fn spawn_and_register_slot_process(
+        &self,
+        permit: &MutationPermit,
+        operation: &str,
+        resources: &PreparedAgentResources,
+        plan: AgentProcessPlan,
+    ) -> Fenced<Arc<SlotProcess>> {
+        let _spawn = self.spawn_slot_gate.lock().await;
+        let binding = SlotBinding::read(&self.config, &resources.agent_id)?
+            .ok_or_else(invalid_slot_record)?;
+        if let Some(writer) = &binding.writer {
+            self.require_prior_writer_absence(&writer.boot)?;
+        }
+        let process = match self
+            .start_slot_process(permit, binding, operation, resources, plan)
+            .await?
+        {
+            Ok(process) => Arc::new(process),
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        self.agents.write().await.insert(
+            resources.agent_id.clone(),
+            AgentProcess {
+                launch: process.launch.clone(),
+                bridge: process.bridge.clone(),
+                slot: Some(process.clone()),
+                prepared_probe_fence: std::sync::atomic::AtomicU64::new(0),
+            },
+        );
+        Ok(Ok(process))
+    }
+
     pub(in crate::supervisor) async fn start_slot_process(
         &self,
         permit: &MutationPermit,

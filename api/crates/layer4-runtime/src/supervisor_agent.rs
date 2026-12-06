@@ -78,6 +78,7 @@ impl Supervisor {
         if binding.writer.is_some() || self.agents.read().await.contains_key(&binding.slot) {
             return Err(invalid_slot_record());
         }
+        let _worktree = self.worktree_gate.lock().await;
         let ledger = self.mutations.mutation_ledger()?;
         let config = self.config.clone();
         let operation_id = operation.to_owned();

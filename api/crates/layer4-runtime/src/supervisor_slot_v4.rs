@@ -10,7 +10,6 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::{AgentLaunch, AgentSlot, ConversationId};
 use tokio::time::Instant;
 
-use super::super::AgentProcess;
 use super::receipts::{invalid_slot_record, SlotBinding};
 use super::Supervisor;
 use crate::bridge::{Bridge, StartupConversation};
@@ -313,6 +312,8 @@ impl Supervisor {
         if let Err(refusal) = self.check_slot_publication(permit).await? {
             return Ok(Err(refusal));
         }
+        let _worktree = self.worktree_gate.lock().await;
+        let _spawn = self.spawn_slot_gate.lock().await;
         let process = {
             let active = self.agents.read().await;
             match active.get(slot) {
@@ -385,7 +386,7 @@ impl Supervisor {
         Ok(Ok(()))
     }
 
-    fn require_prior_writer_absence(&self, boot: &str) -> Result<()> {
+    pub(in crate::supervisor) fn require_prior_writer_absence(&self, boot: &str) -> Result<()> {
         if boot == self.boot_id {
             return Err(finality("known slot writer has no in-memory custody"));
         }
@@ -422,28 +423,13 @@ impl Supervisor {
             }
             prior
         } else {
-            let binding = SlotBinding::read(&self.config, &resources.agent_id)?
-                .ok_or_else(invalid_slot_record)?;
-            if let Some(writer) = &binding.writer {
-                self.require_prior_writer_absence(&writer.boot)?;
-            }
-            let process = match self
-                .start_slot_process(permit, binding, operation, resources, plan)
+            match self
+                .spawn_and_register_slot_process(permit, operation, resources, plan)
                 .await?
             {
-                Ok(process) => Arc::new(process),
+                Ok(process) => process,
                 Err(refusal) => return Ok(Err(refusal)),
-            };
-            self.agents.write().await.insert(
-                resources.agent_id.clone(),
-                AgentProcess {
-                    launch: process.launch.clone(),
-                    bridge: process.bridge.clone(),
-                    slot: Some(process.clone()),
-                    prepared_probe_fence: std::sync::atomic::AtomicU64::new(0),
-                },
-            );
-            process
+            }
         };
         if conversation.is_none() {
             let _ = process.opening.set(permit.clone());

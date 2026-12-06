@@ -51,7 +51,7 @@ fn corrupt_install_journal(config: &RuntimeConfig) {
 }
 
 async fn deliver_credential(supervisor: &Supervisor, operation_id: &str) -> Result<()> {
-    let _operation = supervisor.operation_gate.lock().await;
+    let _operation = supervisor.operation_gate.write().await;
     supervisor.recover_journals_locked().await?;
     supervisor
         .install_credential_for_test(
