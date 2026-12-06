@@ -478,3 +478,449 @@ async fn stop_agent_action_waits_for_in_flight_distinct_slot_open() {
     drop(supervisor);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn restart_prior_boot_absence_scan_waits_for_worktree_gate_holder() {
+    use crate::supervisor::agent::receipts::{DirectoryIdentity, SlotBinding, SlotWriter};
+    use layer3_adapter::wire::v4::{
+        AgentProcessPlan, PreparedAgentResources, ReopenAgent, RestartAgentPayload, WorktreeTarget,
+    };
+    use layer3_adapter::{AgentSlot, ConversationId};
+    use std::collections::BTreeMap;
+
+    let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+        "cma-gate-restart-worktree-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+        .await
+        .unwrap();
+
+    let slot = AgentSlot::new("slot-restart");
+    let workspace_id = "workspace";
+    let repo_name = "project";
+    let repo_info = supervisor.config.home.join(repo_name).join(".git/info");
+    std::fs::create_dir_all(&repo_info).unwrap();
+    std::fs::write(repo_info.join("cma-workspace-id"), workspace_id).unwrap();
+
+    let worktree = crate::worktree::expected_path(&supervisor.config.home, repo_name, "shared");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let home = supervisor.config.agent_home(slot.as_str());
+    std::fs::create_dir_all(home.join("sessions")).unwrap();
+    let conversation = ConversationId("conv-restart-1".into());
+    std::fs::write(
+        home.join("sessions/rollout.jsonl"),
+        br#"{"payload":{"id":"conv-restart-1"}}
+"#,
+    )
+    .unwrap();
+
+    let op_id = "1".repeat(64);
+    let resources = PreparedAgentResources {
+        agent_id: slot.clone(),
+        worktree_path: worktree.to_string_lossy().into_owned(),
+        branch: crate::worktree::slot_branch("shared", &op_id),
+        base_commit: "a".repeat(40),
+        home: home.to_string_lossy().into_owned(),
+    };
+    SlotBinding {
+        slot: slot.clone(),
+        workspace: workspace_id.into(),
+        worktree: WorktreeTarget {
+            workspace: repo_name.into(),
+            name: "shared".into(),
+        },
+        operation: op_id.clone(),
+        resources: Some(resources),
+        home_identity: DirectoryIdentity::inspect(&home).unwrap(),
+        home_plan_digest: None,
+        home_adoption: None,
+        worktree_identity: DirectoryIdentity::inspect(&worktree).unwrap(),
+        worktree_stage_attempt: 0,
+        checkout_refusal: None,
+        registration: None,
+        conversation: Some(conversation.clone()),
+        // Same-boot recorded writer forces require_prior_writer_absence to fail
+        // deterministically without spawning a child, proving the scan waits on worktree_gate.
+        writer: Some(SlotWriter {
+            boot: supervisor.boot_id().into(),
+            operation: op_id,
+        }),
+    }
+    .write(&supervisor.config)
+    .unwrap();
+
+    // Simulate a sibling slot holding worktree_gate while running a Git child.
+    let sibling_worktree = supervisor.worktree_gate.lock().await;
+
+    let payload = RestartAgentPayload {
+        rt_op_id: "2".repeat(64),
+        agent: ReopenAgent {
+            agent_id: slot,
+            cwd: worktree.to_string_lossy().into_owned(),
+            home: home.to_string_lossy().into_owned(),
+            conversation_id: conversation,
+            launch: AgentProcessPlan {
+                program: "/bin/true".into(),
+                args: Vec::new(),
+                env: BTreeMap::new(),
+            },
+        },
+    };
+    let mut restart = Box::pin(supervisor.dispatch_mutation(
+        1,
+        slot_mutation("slot-restart", "restart_agent", '2', 1),
+        payload,
+        None,
+        |supervisor, permit, started, payload| {
+            Box::pin(supervisor.restart_agent_effect(permit, started, payload))
+        },
+    ));
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(80), restart.as_mut())
+            .await
+            .is_err(),
+        "restart_agent must wait for an in-flight sibling worktree_gate holder before scanning"
+    );
+    assert!(
+        supervisor.spawn_slot_gate.try_lock().is_ok(),
+        "restart_agent must acquire worktree_gate before spawn_slot_gate"
+    );
+
+    drop(sibling_worktree);
+
+    let error = tokio::time::timeout(Duration::from_secs(3), restart)
+        .await
+        .expect("restart_agent must proceed once worktree_gate is released")
+        .unwrap_err();
+    assert_eq!(error.code, "agent_process_finality_unconfirmed");
+
+    drop(supervisor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn init_gate_test_git_repo(repo: &std::path::Path, workspace_id: &str) {
+    std::fs::create_dir_all(repo).unwrap();
+    let run_git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?} failed: {output:?}");
+    };
+    run_git(&["init"]);
+    run_git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "init",
+    ]);
+    std::fs::create_dir_all(repo.join(".git/info")).unwrap();
+    std::fs::write(repo.join(".git/info/cma-workspace-id"), workspace_id).unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_same_worktree_target_publish_leaves_no_loser_stage_or_registration() {
+    use crate::supervisor::agent::receipts::{
+        slot_registration, worktree_stage, DirectoryIdentity, SlotBinding,
+    };
+    use crate::supervisor::agent_validation::inspect_staged_worktree;
+    use layer3_adapter::wire::v4::{AgentResourcePlan, PreparedAgentResources, WorktreeTarget};
+    use layer3_adapter::AgentSlot;
+
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("cma-gate-worktree-race-{}", uuid::Uuid::new_v4()));
+    let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+        .await
+        .unwrap();
+    let repo = supervisor.config.home.join("project");
+    init_gate_test_git_repo(&repo, "workspace");
+
+    // Part A: Two distinct slots concurrently preparing the exact same worktree target.
+    let shared_target = WorktreeTarget {
+        workspace: "project".into(),
+        name: "shared-target".into(),
+    };
+    let make_plan = |slot: &str| AgentResourcePlan {
+        agent_id: AgentSlot::new(slot),
+        worktree: shared_target.clone(),
+        base: "HEAD".into(),
+        files: Vec::new(),
+        symlinks: Vec::new(),
+        skills: Vec::new(),
+    };
+    let prepare_effect: MutationExecutor<(String, AgentResourcePlan), serde_json::Value> =
+        |supervisor, permit, _started, (operation, plan)| {
+            Box::pin(async move {
+                match supervisor
+                    .prepare_slot_artifacts(permit, &operation, plan)
+                    .await?
+                {
+                    Ok(_) => Ok(Ok(serde_json::json!({"published": true}))),
+                    Err(refusal) => Ok(Err(refusal)),
+                }
+            })
+        };
+    let op_a = "1".repeat(64);
+    let op_b = "2".repeat(64);
+    let (res_a, res_b) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            supervisor.dispatch_mutation(
+                1,
+                slot_mutation("slot-a", "open_agent_complete", '1', 1),
+                (op_a.clone(), make_plan("slot-a")),
+                None,
+                prepare_effect,
+            ),
+            supervisor.dispatch_mutation(
+                1,
+                slot_mutation("slot-b", "open_agent_complete", '2', 1),
+                (op_b.clone(), make_plan("slot-b")),
+                None,
+                prepare_effect,
+            ),
+        )
+    })
+    .await
+    .expect("concurrent distinct slots must serialize cleanly on worktree_gate");
+
+    let (winner_op, loser_slot, loser_op) = match (res_a, res_b) {
+        (Ok(Ok(_)), Err(error)) => {
+            assert_eq!(error.code, "agent_slot_identity_changed");
+            (op_a, "slot-b", op_b)
+        }
+        (Err(error), Ok(Ok(_))) => {
+            assert_eq!(error.code, "agent_slot_identity_changed");
+            (op_b, "slot-a", op_a)
+        }
+        other => panic!("expected exactly one winner and one target conflict loser: {other:?}"),
+    };
+
+    let published_a =
+        crate::worktree::expected_path(&supervisor.config.home, "project", "shared-target");
+    assert!(published_a.is_dir());
+    assert!(!worktree_stage(&supervisor.config.home, &loser_op)
+        .unwrap()
+        .exists());
+    assert!(
+        SlotBinding::read(&supervisor.config, &AgentSlot::new(loser_slot))
+            .unwrap()
+            .is_none()
+    );
+    let regs: Vec<_> = std::fs::read_dir(repo.join(".git/worktrees"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(regs.len(), 1, "only winner Git registration may remain");
+    assert_eq!(
+        std::fs::read_to_string(regs[0].join("locked"))
+            .unwrap()
+            .trim_end(),
+        winner_op
+    );
+    assert_eq!(
+        std::fs::read_to_string(regs[0].join("gitdir"))
+            .unwrap()
+            .trim_end(),
+        published_a.join(".git").to_str().unwrap()
+    );
+    let branches_a = std::process::Command::new("git")
+        .current_dir(&repo)
+        .args([
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads/cma/shared-target-*",
+        ])
+        .output()
+        .unwrap();
+    assert!(branches_a.status.success());
+    let branch_list_a: Vec<_> = String::from_utf8(branches_a.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        branch_list_a,
+        vec![format!(
+            "refs/heads/{}",
+            crate::worktree::slot_branch("shared-target", &winner_op)
+        )]
+    );
+
+    // Part B: Even if two distinct slots already hold staged checkouts + Git
+    // registrations for the same target, concurrent publication serializes under
+    // worktree_gate and removes the loser's stage, Git registration, and branch.
+    let staged_target = WorktreeTarget {
+        workspace: "project".into(),
+        name: "shared-staged".into(),
+    };
+    let published_b =
+        crate::worktree::expected_path(&supervisor.config.home, "project", "shared-staged");
+    let op_c = "3".repeat(64);
+    let op_d = "4".repeat(64);
+
+    let stage_binding = |slot_name: &str, op: &str| {
+        let config = supervisor.config.clone();
+        let target = staged_target.clone();
+        let published = published_b.clone();
+        let slot_name = slot_name.to_owned();
+        let op = op.to_owned();
+        async move {
+            let stage = worktree_stage(&config.home, &op).unwrap();
+            let tree = crate::worktree::stage_resource(
+                &config.home,
+                config.allow_local_git,
+                &target,
+                "HEAD",
+                &op,
+                stage.clone(),
+            )
+            .await
+            .unwrap();
+            inspect_staged_worktree(&config, &target, &stage, &op, &tree.base_commit)
+                .await
+                .unwrap()
+                .unwrap();
+            let reg = slot_registration(&config.home, &target, &stage, &op)
+                .unwrap()
+                .unwrap();
+            let reg_id = DirectoryIdentity::inspect(&reg).unwrap().unwrap();
+            let slot = AgentSlot::new(slot_name);
+            let binding = SlotBinding {
+                slot: slot.clone(),
+                workspace: "workspace".into(),
+                worktree: target,
+                operation: op,
+                resources: Some(PreparedAgentResources {
+                    agent_id: slot.clone(),
+                    worktree_path: published.to_string_lossy().into_owned(),
+                    branch: tree.branch,
+                    base_commit: tree.base_commit,
+                    home: config
+                        .agent_home(slot.as_str())
+                        .to_string_lossy()
+                        .into_owned(),
+                }),
+                home_identity: None,
+                home_plan_digest: None,
+                home_adoption: None,
+                worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
+                worktree_stage_attempt: 0,
+                checkout_refusal: None,
+                registration: Some((reg.clone(), reg_id)),
+                conversation: None,
+                writer: None,
+            };
+            binding.write(&config).unwrap();
+            (binding, stage, reg)
+        }
+    };
+
+    let (binding_c, stage_c, reg_c) = stage_binding("slot-c", &op_c).await;
+    let (binding_d, stage_d, reg_d) = stage_binding("slot-d", &op_d).await;
+    assert!(stage_c.is_dir() && reg_c.is_dir());
+    assert!(stage_d.is_dir() && reg_d.is_dir());
+
+    let publish_effect: MutationExecutor<SlotBinding, serde_json::Value> =
+        |supervisor, permit, _started, binding| {
+            Box::pin(async move {
+                match supervisor.publish_slot_worktree(permit, &binding).await? {
+                    Ok(()) => Ok(Ok(serde_json::json!({"published": true}))),
+                    Err(refusal) => Ok(Err(refusal)),
+                }
+            })
+        };
+    let (res_c, res_d) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            supervisor.dispatch_mutation(
+                1,
+                slot_mutation("slot-c", "open_agent_complete", '3', 1),
+                binding_c.clone(),
+                None,
+                publish_effect,
+            ),
+            supervisor.dispatch_mutation(
+                1,
+                slot_mutation("slot-d", "open_agent_complete", '4', 1),
+                binding_d.clone(),
+                None,
+                publish_effect,
+            ),
+        )
+    })
+    .await
+    .expect("concurrent staged publication must serialize on worktree_gate");
+
+    let (win_binding, win_reg, lose_binding, lose_stage, lose_reg) = match (res_c, res_d) {
+        (Ok(Ok(_)), Err(error)) => {
+            assert_eq!(error.code, "agent_slot_identity_changed");
+            (binding_c, reg_c, binding_d, stage_d, reg_d)
+        }
+        (Err(error), Ok(Ok(_))) => {
+            assert_eq!(error.code, "agent_slot_identity_changed");
+            (binding_d, reg_d, binding_c, stage_c, reg_c)
+        }
+        other => panic!("expected exactly one publisher winner and one loser: {other:?}"),
+    };
+
+    assert!(published_b.is_dir());
+    win_binding
+        .worktree_identity
+        .unwrap()
+        .require(&published_b)
+        .unwrap();
+    assert!(win_reg.is_dir());
+    assert_eq!(
+        std::fs::read_to_string(win_reg.join("gitdir"))
+            .unwrap()
+            .trim_end(),
+        published_b.join(".git").to_str().unwrap()
+    );
+    assert!(
+        !lose_stage.exists(),
+        "loser staged checkout must be cleaned up inside worktree_gate"
+    );
+    assert!(
+        !lose_reg.exists(),
+        "loser Git registration must be cleaned up inside worktree_gate"
+    );
+    assert!(
+        SlotBinding::read(&supervisor.config, &lose_binding.slot)
+            .unwrap()
+            .is_none(),
+        "loser unpublished slot record must be removed"
+    );
+    let branches_b = std::process::Command::new("git")
+        .current_dir(&repo)
+        .args([
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads/cma/shared-staged-*",
+        ])
+        .output()
+        .unwrap();
+    assert!(branches_b.status.success());
+    let branch_list_b: Vec<_> = String::from_utf8(branches_b.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        branch_list_b,
+        vec![format!(
+            "refs/heads/{}",
+            crate::worktree::slot_branch("shared-staged", &win_binding.operation)
+        )]
+    );
+
+    drop(supervisor);
+    std::fs::remove_dir_all(root).unwrap();
+}
