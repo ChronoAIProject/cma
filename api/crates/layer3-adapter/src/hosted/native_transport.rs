@@ -304,15 +304,17 @@ impl ProviderHostedControlTransport {
                     crate::agent_sandbox::relay_readiness_retry::verify_reconnect(client).await?;
                     lease.current().await?;
                 }
-                // Attach driver_permit and physical slot directly onto the
-                // Kubernetes RuntimeStream teardown so neither drops before the
-                // underlying exec/port-forward task finishes exiting. Tuple
-                // fields drop in declaration order: driver_permit, then physical.
+                // Attach driver_permit, physical slot, and teardown guard directly
+                // onto the Kubernetes RuntimeStream teardown so none drops before
+                // the underlying exec/port-forward task finishes exiting. Tuple
+                // fields drop in declaration order: driver_permit, physical, then
+                // teardown_guard.
+                let (closing_mark, teardown_guard) = slot.begin_stream_lifecycle();
                 let stream = match self
                     .native_request_stream(
                         endpoint,
                         &request,
-                        (driver_permit, slot.physical_handle()),
+                        (driver_permit, slot.physical_handle(), teardown_guard),
                     )
                     .await
                 {
@@ -339,14 +341,18 @@ impl ProviderHostedControlTransport {
                             unavailable("runtime HTTP handshake over Kubernetes failed")
                         })?;
                 let mut retired = slot.cancellation();
+                let driver_closing = closing_mark.clone_marker();
                 let driver = tokio::spawn(async move {
+                    tokio::pin!(connection);
                     tokio::select! { biased;
                         _ = retired.wait_for(|cancelled| *cancelled) => {},
-                        _ = connection => {},
+                        _ = &mut connection => {},
                     }
+                    drop(driver_closing);
                 });
                 lease.connection = Some(NativeConnection {
                     sender,
+                    _closing: Some(closing_mark),
                     _driver: AbortOnDrop(driver),
                 });
             }

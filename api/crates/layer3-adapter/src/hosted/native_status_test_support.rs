@@ -36,6 +36,7 @@ impl ProviderHostedControlTransport {
             .unwrap();
         lease.connection = Some(native_pool::NativeConnection {
             sender,
+            _closing: None,
             _driver: native_pool::AbortOnDrop(tokio::spawn(async move {
                 let _ = connection.await;
             })),

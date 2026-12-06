@@ -115,7 +115,7 @@ fn assert_capacity(error: AdapterError, class: RuntimeWorkloadClass) {
     assert_eq!(failure.code(), "runtime_request_capacity_exhausted");
 }
 
-async fn challenge(
+pub(super) async fn challenge(
     fixture: &Fixture,
     endpoint: &RuntimeEndpoint,
     lane: native_pool::NativeHttpLane,

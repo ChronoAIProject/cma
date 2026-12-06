@@ -34,6 +34,7 @@ impl Drop for AbortOnDrop {
 
 pub(super) struct NativeConnection {
     pub sender: hyper::client::conn::http1::SendRequest<http_body_util::Full<bytes::Bytes>>,
+    pub _closing: Option<session::MarkPooledClosingOnDrop>,
     pub _driver: AbortOnDrop,
 }
 
@@ -101,6 +102,15 @@ impl NativeHttpSlot {
 
     pub(super) fn physical_handle(&self) -> Arc<session::PhysicalSlot> {
         self.physical.clone()
+    }
+
+    pub(super) fn begin_stream_lifecycle(
+        &self,
+    ) -> (
+        session::MarkPooledClosingOnDrop,
+        session::PooledStreamTeardownGuard,
+    ) {
+        session::begin_pooled_stream_lifecycle(&self.physical)
     }
 
     pub fn cancellation(&self) -> watch::Receiver<bool> {
