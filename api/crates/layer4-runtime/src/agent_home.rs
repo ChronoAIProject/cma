@@ -123,8 +123,14 @@ pub(crate) async fn populate_home_stage(
 ) -> Result<()> {
     let planned = validate_plan(plan)?;
     crate::agent_home_template::seed(&stage.staging, &planned)?;
+    let (mut dirty_dirs, mut files) = (
+        std::collections::BTreeSet::new(),
+        Vec::with_capacity(plan.files.len()),
+    );
     for file in &plan.files {
-        write_file(&stage.staging, file)?;
+        let (output, parent) = write_file(&stage.staging, file)?;
+        files.push(output);
+        dirty_dirs.insert(parent);
     }
     for skill in &plan.skills {
         let destination = stage.staging.join("skills").join(&skill.id);
@@ -132,8 +138,16 @@ pub(crate) async fn populate_home_stage(
         crate::skills::install_prepared(config, client, skill, &destination).await?;
     }
     for link in &plan.symlinks {
-        write_symlink(&stage.staging, &stage.target, &config.home, link)?;
+        dirty_dirs.insert(write_symlink(
+            &stage.staging,
+            &stage.target,
+            &config.home,
+            link,
+        )?);
     }
+    let dirs: Vec<PathBuf> = dirty_dirs.into_iter().collect();
+    crate::fs_durability::sync_files_and_dirs(&files, &dirs)
+        .map_err(home_io("sync agent home stage"))?;
     verify_materialized(&stage.staging, &planned)
 }
 
@@ -259,23 +273,21 @@ fn validate_plan(plan: &AgentHomePlan) -> Result<BTreeMap<PathBuf, PlannedKind>>
             PlannedKind::Skill,
         )?;
     }
-    for (path, kind) in &planned {
-        for ancestor in path
+    for path in planned.keys() {
+        if path
             .ancestors()
             .skip(1)
-            .filter(|path| !path.as_os_str().is_empty())
+            .filter(|p| !p.as_os_str().is_empty())
+            .any(|p| planned.contains_key(p))
         {
-            if planned.contains_key(ancestor) {
-                return Err(RuntimeError::rejected(
-                    "agent_home_path_conflict",
-                    format!(
-                        "agent home path {} is below another planned entry",
-                        path.display()
-                    ),
-                ));
-            }
+            return Err(RuntimeError::rejected(
+                "agent_home_path_conflict",
+                format!(
+                    "agent home path {} is below another planned entry",
+                    path.display()
+                ),
+            ));
         }
-        let _ = kind;
     }
     Ok(planned)
 }
@@ -297,10 +309,11 @@ fn insert_plan(
     Ok(())
 }
 
-fn write_file(root: &Path, file: &HomeFile) -> Result<()> {
+fn write_file(root: &Path, file: &HomeFile) -> Result<(std::fs::File, PathBuf)> {
     let relative = safe_relative(&file.path, "home file path")?;
     let path = root.join(relative);
-    ensure_parents(root, path.parent().unwrap())?;
+    let parent = path.parent().unwrap().to_path_buf();
+    ensure_parents(root, &parent)?;
     let mut output = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -309,11 +322,15 @@ fn write_file(root: &Path, file: &HomeFile) -> Result<()> {
     output
         .write_all(&file.bytes)
         .map_err(home_io("write agent home file"))?;
-    output.sync_all().map_err(home_io("sync agent home file"))?;
-    crate::fs_durability::sync_parent(&path).map_err(home_io("sync agent home file parent"))
+    Ok((output, parent))
 }
 
-fn write_symlink(root: &Path, final_root: &Path, sandbox: &Path, link: &HomeSymlink) -> Result<()> {
+fn write_symlink(
+    root: &Path,
+    final_root: &Path,
+    sandbox: &Path,
+    link: &HomeSymlink,
+) -> Result<PathBuf> {
     let relative = safe_relative(&link.path, "home symlink path")?;
     let staged_path = root.join(&relative);
     let final_path = final_root.join(&relative);
@@ -324,9 +341,11 @@ fn write_symlink(root: &Path, final_root: &Path, sandbox: &Path, link: &HomeSyml
             format!("agent home symlink {} escapes the sandbox home", link.path),
         ));
     }
-    ensure_parents(root, staged_path.parent().unwrap())?;
-    crate::fs_durability::symlink(target, &staged_path)
-        .map_err(home_io("create agent home symlink"))
+    let parent = staged_path.parent().unwrap().to_path_buf();
+    ensure_parents(root, &parent)?;
+    std::os::unix::fs::symlink(target, &staged_path)
+        .map_err(home_io("create agent home symlink"))?;
+    Ok(parent)
 }
 
 pub(crate) fn ensure_parents(root: &Path, parent: &Path) -> Result<()> {
@@ -409,15 +428,11 @@ fn verify_materialized(root: &Path, planned: &BTreeMap<PathBuf, PlannedKind>) ->
 
 pub(crate) fn staging_path(config: &RuntimeConfig, agent_id: &str, operation_id: &str) -> PathBuf {
     let digest = Sha256::digest(operation_id.as_bytes());
-    let name = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
     config
         .agent_home(agent_id)
         .parent()
         .expect("an agent home has a parent")
-        .join(format!(".home-staging-{name}"))
+        .join(format!(".home-staging-{digest:x}"))
 }
 
 pub(crate) fn adoption_stage_path(
@@ -460,25 +475,20 @@ fn home_io(operation: &'static str) -> impl FnOnce(std::io::Error) -> RuntimeErr
 }
 
 #[cfg(test)]
-struct Cleanup {
-    path: Option<PathBuf>,
-}
-
+struct Cleanup(Option<PathBuf>);
 #[cfg(test)]
 impl Cleanup {
     fn new(path: PathBuf) -> Self {
-        Self { path: Some(path) }
+        Self(Some(path))
     }
-
     fn disarm(&mut self) {
-        self.path = None;
+        self.0 = None;
     }
 }
-
 #[cfg(test)]
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        if let Some(path) = self.path.take() {
+        if let Some(path) = self.0.take() {
             let _ = crate::fs_durability::remove_dir_all(&path);
         }
     }

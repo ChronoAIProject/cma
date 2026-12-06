@@ -35,7 +35,7 @@ pub(crate) struct Mutation {
 #[derive(Clone, Debug)]
 pub(crate) struct MutationPermit {
     pub(super) mutation: Mutation,
-    scope: String,
+    pub(super) scope: String,
     fence: u64,
     generation: [u8; 8],
     store: Vec<u8>,
@@ -120,69 +120,6 @@ struct StoredIdentity {
 }
 
 impl Ledger {
-    pub(crate) async fn admit_mutation(
-        &self,
-        authority_fence: u64,
-        mutation: Mutation,
-    ) -> Fenced<MutationPermit> {
-        self.verify()?;
-        let scope = mutation.scope.key()?;
-        let generation = fence::encode(self.config.generation);
-        let directory = self.directory.clone();
-        let require_reserve = move || crate::ledger_storage::reserve::require(&directory);
-        let home = self.config.home.clone();
-        self.storage
-            .call(move |db| {
-                let start = Instant::now();
-                let tx = db.transaction().map_err(|_| storage_error())?;
-                let result = admit(
-                    &tx,
-                    require_reserve,
-                    &home,
-                    generation,
-                    scope,
-                    authority_fence,
-                    mutation,
-                )?;
-                if let Ok((permit, new)) = result {
-                    super::budget::revision(&tx)?;
-                    tx.commit().map_err(|_| storage_error())?;
-                    permit.observe("admit", new, None, 0, start);
-                    return Ok(Ok(permit));
-                }
-                Ok(result.map(|(permit, _)| permit))
-            })
-            .await
-    }
-
-    pub(crate) async fn begin_mutation(&self, permit: &MutationPermit) -> Fenced<MutationEntry> {
-        let start = Instant::now();
-        let result = self
-            .with_mutation(permit, |db, permit| {
-                let state = read_outcome(db, permit)?;
-                let entry = match state {
-                    (0, None) => {
-                        db.execute(
-                            "UPDATE mutation_receipts SET state=1 WHERE scope=? AND operation=?",
-                            params![permit.scope, permit.mutation.rt_op_id],
-                        )
-                        .map_err(|_| storage_error())?;
-                        super::budget::revision(db)?;
-                        MutationEntry::New
-                    }
-                    (1, None) => MutationEntry::Started,
-                    (2..=4, Some(outcome)) => MutationEntry::Settled(outcome),
-                    _ => return Err(invalid()),
-                };
-                Ok(entry)
-            })
-            .await?;
-        if let Ok(entry) = &result {
-            permit.observe("begin", matches!(entry, MutationEntry::New), None, 0, start);
-        }
-        Ok(result)
-    }
-
     // Publish final renames, registrations and other short synchronous effects
     // on the writer with their permit check in the same serialized callback.
     pub(crate) async fn publish_mutation<T: Send + 'static>(
@@ -270,7 +207,7 @@ impl Ledger {
     }
 }
 
-fn admit(
+pub(super) fn admit(
     db: &Connection,
     require_reserve: impl FnOnce() -> Result<()>,
     home: &Path,

@@ -50,6 +50,7 @@ pub struct BridgeState {
     pub client_session_failure: AtomicBool,
     pub codex: AsyncMutex<Option<Arc<CodexProc>>>,
     pub codex_factory: AsyncMutex<Option<CodexFactory>>,
+    pub eager_codex: StdMutex<Option<tokio::task::JoinHandle<Result<(), RpcError>>>>,
     pub codex_alive: AtomicBool,
     pub sessions: StdMutex<HashMap<String, SessionEntry>>,
     pub session_generations: StdMutex<HashMap<String, u64>>,
@@ -77,6 +78,7 @@ impl BridgeState {
             client_session_failure: AtomicBool::new(false),
             codex: AsyncMutex::new(None),
             codex_factory: AsyncMutex::new(factory),
+            eager_codex: StdMutex::new(None),
             codex_alive: AtomicBool::new(false),
             sessions: StdMutex::new(HashMap::new()),
             session_generations: StdMutex::new(HashMap::new()),
@@ -323,28 +325,7 @@ impl BridgeState {
         self.client_session_failure
             .store(supports_failure, Ordering::SeqCst);
 
-        let st_notif = Arc::clone(self);
-        let st_req = Arc::clone(self);
-        let st_exit = Arc::clone(self);
-        let on_notif: NotificationHandler = Arc::new(move |n| st_notif.on_codex_notification(n));
-        let on_req: ServerRequestHandler = Arc::new(move |r| st_req.on_codex_server_request(r));
-        let on_exit: ExitHandler = Arc::new(move || st_exit.on_codex_exit());
-
-        let factory = self.codex_factory.lock().await.take();
-        let codex = match factory {
-            Some(build) => build(on_notif, on_req, on_exit),
-            None => match CodexProc::spawn(on_notif, on_req, on_exit) {
-                Ok(proc) => proc,
-                Err(err) => {
-                    self.initialized.store(false, Ordering::SeqCst);
-                    return Err(err);
-                }
-            },
-        };
-        self.codex_alive.store(codex.is_alive(), Ordering::SeqCst);
-        *self.codex.lock().await = Some(Arc::clone(&codex));
-
-        if let Err(err) = codex.initialize().await {
+        if let Err(err) = self.ensure_codex_initialized().await {
             self.initialized.store(false, Ordering::SeqCst);
             return Err(err);
         }
