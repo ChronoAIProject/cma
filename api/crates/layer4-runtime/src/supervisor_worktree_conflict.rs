@@ -3,7 +3,6 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
 use layer3_adapter::wire::v4::WorktreeTarget;
-use layer3_adapter::AgentSlot;
 
 use super::conflict_evidence::{
     has_locked_worktree_registration, slot_branch_absent, WorktreeConflictCleanupEvidence,
@@ -30,6 +29,36 @@ fn matches_conflict_lineage(current: &SlotBinding, expected: &SlotBinding) -> bo
         return current.same_writer_lineage(&resumed);
     }
     false
+}
+
+fn matches_publish_lineage(current: &SlotBinding, expected: &SlotBinding) -> bool {
+    if matches_conflict_lineage(current, expected) {
+        return true;
+    }
+    if current.registration.is_none() && expected.registration.is_some() {
+        let mut candidate = current.clone();
+        candidate.registration = expected.registration.clone();
+        return matches_conflict_lineage(&candidate, expected);
+    }
+    false
+}
+
+fn unpopulated_home_stage(
+    config: &RuntimeConfig,
+    binding: &SlotBinding,
+) -> Option<(std::path::PathBuf, DirectoryIdentity)> {
+    let adoption = binding.home_adoption.as_ref().filter(|adoption| {
+        binding.home_identity.is_none()
+            && !adoption.populated
+            && adoption.operation == binding.operation
+    })?;
+    let path = crate::agent_home::adoption_stage_path(
+        config,
+        binding.slot.as_str(),
+        &adoption.operation,
+        adoption.stage_attempt,
+    );
+    Some((path, adoption.replacement))
 }
 
 /// Isolate a loser's unpublished staged checkout and Git worktree registration
@@ -101,6 +130,16 @@ fn cleanup_conflicting_worktree_stage(
         },
         None => interrupted_git_registration(config, &binding.worktree, &stage, operation)?,
     };
+    let owned_home_stage = match unpopulated_home_stage(config, binding) {
+        Some((path, replacement)) => match DirectoryIdentity::inspect(&path)? {
+            Some(observed) if observed == replacement => {
+                Some(OwnedPath::capture(&config.home, &path)?)
+            }
+            None => None,
+            Some(_) => return Ok(None),
+        },
+        None => None,
+    };
     let mut updated = binding.clone();
     if !updated.worktree_conflict_cleanup {
         updated.worktree_conflict_cleanup = true;
@@ -111,6 +150,9 @@ fn cleanup_conflicting_worktree_stage(
     }
     if let Some(owned_stage) = owned_stage {
         atomic_move_to_trash(&config.home, &owned_stage, operation)?;
+    }
+    if let Some(owned_home_stage) = owned_home_stage {
+        atomic_move_to_trash(&config.home, &owned_home_stage, operation)?;
     }
     Ok(Some(updated))
 }
@@ -237,7 +279,13 @@ fn finalize_conflicting_worktree_binding(
     {
         return Err(invalid_slot_record());
     }
-    if current.home_adoption.is_none() {
+    let unpopulated_home = unpopulated_home_stage(config, &current);
+    if let Some((home_stage, replacement)) = &unpopulated_home {
+        if DirectoryIdentity::inspect(home_stage)? == Some(*replacement) {
+            return Err(invalid_slot_record());
+        }
+    }
+    if current.home_adoption.is_none() || unpopulated_home.is_some() {
         let evidence = WorktreeConflictCleanupEvidence::from_binding(config, &current, fence)?;
         evidence.write(config)?;
         SlotBinding::remove(config, &current.slot)
@@ -274,9 +322,9 @@ impl Supervisor {
             .mutations
             .mutation_ledger()?
             .publish_mutation(permit, move || {
-                let current =
+                let mut current =
                     SlotBinding::read(&config, &expected.slot)?.ok_or_else(invalid_slot_record)?;
-                if !matches_conflict_lineage(&current, &expected) {
+                if !matches_publish_lineage(&current, &expected) {
                     return Err(invalid_slot_record());
                 }
                 let worktree = crate::worktree::expected_path(
@@ -289,6 +337,10 @@ impl Supervisor {
                         Some(cleaned) => Ok(Some((cleaned, invalid_slot_record()))),
                         None => Err(invalid_slot_record()),
                     };
+                }
+                if current.registration.is_none() && expected.registration.is_some() {
+                    current.registration = expected.registration.clone();
+                    current.write(&config)?;
                 }
                 match publish_worktree(&config, &current, &worktree) {
                     Ok(()) => Ok(None),
@@ -374,57 +426,6 @@ impl Supervisor {
             Ok(None) => Ok(Ok(())),
             Err(refusal) => Ok(Err(refusal)),
         }
-    }
-
-    pub(in crate::supervisor) fn pending_conflicting_worktree_bindings(
-        &self,
-        workspace_id: Option<&str>,
-    ) -> Result<Vec<SlotBinding>> {
-        let root = self.config.home.join(".cma/agents");
-        if !crate::agent_home::existing_parents_are_directories(&self.config.home, &root)? {
-            return Ok(Vec::new());
-        }
-        let mut pending = Vec::new();
-        for entry in std::fs::read_dir(&root).map_err(slot_record_io)? {
-            let entry = entry.map_err(slot_record_io)?;
-            if !entry.file_type().map_err(slot_record_io)?.is_dir() {
-                continue;
-            }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            let Ok(Some(binding)) = SlotBinding::read(&self.config, &AgentSlot::new(name)) else {
-                continue;
-            };
-            if binding.worktree_conflict_cleanup
-                && workspace_id.is_none_or(|workspace| binding.workspace == workspace)
-            {
-                pending.push(binding);
-            }
-        }
-        pending.sort_by(|left, right| left.slot.cmp(&right.slot));
-        Ok(pending)
-    }
-
-    pub(in crate::supervisor) async fn retry_workspace_conflicting_worktree_cleanups(
-        &self,
-        permit: &MutationPermit,
-        workspace_id: &str,
-    ) -> Fenced<()> {
-        let pending = self.pending_conflicting_worktree_bindings(Some(workspace_id))?;
-        if pending.is_empty() {
-            return Ok(Ok(()));
-        }
-        let worktree_guard = self.worktree_gate.lock().await;
-        for binding in &pending {
-            if let Err(refusal) = self
-                .resume_conflicting_worktree_cleanup(permit, binding, &worktree_guard)
-                .await?
-            {
-                return Ok(Err(refusal));
-            }
-        }
-        Ok(Ok(()))
     }
 
     pub(in crate::supervisor) async fn recover_conflicting_worktree_binding(

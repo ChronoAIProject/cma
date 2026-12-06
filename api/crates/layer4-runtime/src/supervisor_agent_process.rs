@@ -1,21 +1,221 @@
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 
-use layer3_adapter::wire::v4::{AgentProcessPlan, PreparedAgentResources};
-use layer3_adapter::AgentLaunch;
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, OpenAgentCompleteReceipt, PreparedAgentResources, RestartAgentPayload,
+    RestartAgentReceipt, StopAgentPayload, StopAgentReceipt,
+};
+use layer3_adapter::{AgentHomePlan, AgentLaunch, AgentSlot};
 
-use super::agent::receipts::{invalid_slot_record, SlotBinding, SlotWriter};
+use super::agent::receipts::{
+    invalid_slot_record, slot_record_io, slot_registration, DirectoryIdentity, SlotBinding,
+    SlotWriter,
+};
 use super::agent::slot_v4::SlotProcess;
 #[cfg(target_os = "linux")]
 use super::agent::slot_v4::{finality, SlotCustody};
+use super::agent_resources::slot_workspace;
 use crate::bridge::Bridge;
-use crate::failure::RuntimeError;
-use crate::mutation_ledger::{Fenced, MutationPermit};
+use crate::failure::{Result, RuntimeError};
+use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 #[cfg(target_os = "linux")]
 use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 
 use super::{AgentProcess, Supervisor};
 
 impl Supervisor {
+    pub(crate) fn validate_slot_launch_plan(&self, plan: &AgentProcessPlan) -> Result<()> {
+        super::agent::validate_program(&plan.program, &plan.args)?;
+        self.process_environment(&plan.env).map(drop)
+    }
+
+    fn launch_environment(&self, launch: &AgentLaunch) -> Result<BTreeMap<String, String>> {
+        let mut environment = self.process_environment(&launch.env)?;
+        environment.insert("HOME".into(), launch.home.clone());
+        environment.insert(
+            "CMA_BROWSER_SOCKET".into(),
+            crate::browser::directory(&self.config, &self.boot_id, launch.agent_id.as_str())
+                .join("browser.sock")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        Ok(environment)
+    }
+
+    pub(crate) fn validate_retained_worktree_incarnation(incarnation_id: &str) -> Result<()> {
+        if incarnation_id.len() != 64
+            || !incarnation_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(RuntimeError::rejected(
+                "worktree_incarnation_unconfirmed",
+                "the tombstone does not name a retained Worktree operation",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn slot_branch_marker(operation: &str) -> String {
+        format!("CMA slot {operation}")
+    }
+
+    pub(crate) async fn matches_slot_branch(
+        git: &crate::git::GitRunner,
+        repository: &Path,
+        reference: &str,
+        operation: &str,
+        base_commit: &str,
+    ) -> Result<bool> {
+        let expected = format!("{base_commit} {}", Self::slot_branch_marker(operation));
+        let observed = git
+            .checked(
+                repository,
+                ["reflog", "show", "-1", "--format=%H %gs", reference],
+                "verify the slot branch",
+            )
+            .await?;
+        Ok(observed.stdout.trim() == expected)
+    }
+
+    pub(crate) fn matches_retained_worktree(
+        home: &Path,
+        workspace: &str,
+        name: &str,
+        incarnation_id: &str,
+    ) -> Result<bool> {
+        let tree = crate::worktree::expected_path(home, workspace, name);
+        if !crate::agent_home::existing_parents_are_directories(home, &tree)? {
+            return Ok(false);
+        }
+        let identity = DirectoryIdentity::inspect(&tree)?.ok_or_else(invalid_slot_record)?;
+        let root = home.join(".cma/agents");
+        let unconfirmed = || {
+            RuntimeError::rejected(
+                "worktree_incarnation_unconfirmed",
+                "the current Worktree lacks exact retained incarnation evidence",
+            )
+        };
+        if !crate::agent_home::existing_parents_are_directories(home, &root)? {
+            return Err(unconfirmed());
+        }
+        let mut outcome = None;
+        for entry in std::fs::read_dir(&root).map_err(slot_record_io)? {
+            let entry = entry.map_err(slot_record_io)?;
+            let name_on_disk = entry.file_name();
+            let slot = name_on_disk.to_str().ok_or_else(unconfirmed)?;
+            let slot = AgentSlot::new(slot);
+            let Some(binding) =
+                SlotBinding::read_record(home, &slot, &entry.path().join("slot.json"))?
+            else {
+                continue;
+            };
+            if binding.worktree.workspace != workspace
+                || binding.worktree.name != name
+                || binding.worktree_identity != Some(identity)
+            {
+                continue;
+            }
+            let operation = binding.worktree_operation()?;
+            let (registration, identity) = binding.registration.as_ref().ok_or_else(unconfirmed)?;
+            identity.require(registration)?;
+            if slot_registration(home, &binding.worktree, &tree, operation)?.as_ref()
+                != Some(registration)
+                || outcome.replace(operation == incarnation_id).is_some()
+            {
+                return Err(unconfirmed());
+            }
+        }
+        outcome.ok_or_else(unconfirmed)
+    }
+
+    pub(crate) async fn stop_agent_effect(
+        &self,
+        permit: &MutationPermit,
+        _started: bool,
+        request: StopAgentPayload,
+    ) -> Fenced<StopAgentReceipt> {
+        if matches!(
+            permit.scope(),
+            MutationScope::Sandbox | MutationScope::Credential
+        ) {
+            return Err(invalid_slot_record());
+        }
+        if let Err(refusal) = self.stop_owned_slot(permit, &request.slot).await? {
+            return Ok(Err(refusal));
+        }
+        tracing::info!(
+            event = "agent_slot_operation",
+            action = "stop",
+            boot = self.boot_id,
+            slot = request.slot.as_str(),
+            rt_op_id = request.rt_op_id,
+            live_processes = 0,
+        );
+        Ok(Ok(StopAgentReceipt {
+            rt_op_id: request.rt_op_id,
+            slot: request.slot,
+            live_processes: 0,
+        }))
+    }
+
+    pub(crate) async fn restart_agent_effect(
+        &self,
+        permit: &MutationPermit,
+        _started: bool,
+        request: RestartAgentPayload,
+    ) -> Fenced<RestartAgentReceipt> {
+        match self
+            .reopen_slot(permit, &request.rt_op_id, request.agent)
+            .await?
+        {
+            Ok(reopened) => Ok(Ok(RestartAgentReceipt {
+                rt_op_id: request.rt_op_id,
+                reopened,
+            })),
+            Err(refusal) => Ok(Err(refusal)),
+        }
+    }
+
+    pub(crate) async fn validate_open_agent_receipt(
+        &self,
+        permit: &MutationPermit,
+        receipt: &OpenAgentCompleteReceipt,
+    ) -> Result<()> {
+        let resources = &receipt.resources;
+        let workspace = slot_workspace(permit, &resources.agent_id)?;
+        let not_live = || {
+            RuntimeError::unavailable(
+                "agent_process_not_live",
+                "the original OpenAgentComplete writer is no longer live",
+            )
+        };
+        let binding = SlotBinding::read(&self.config, &resources.agent_id)?.ok_or_else(not_live)?;
+        binding.require_workspace(workspace)?;
+        if binding.operation != receipt.rt_op_id
+            || binding.resources.as_ref() != Some(resources)
+            || binding.conversation.as_ref() != Some(&receipt.conversation_id)
+            || binding.writer.as_ref().is_none_or(|writer| {
+                writer.boot != self.boot_id || writer.operation != receipt.rt_op_id
+            })
+        {
+            return Err(not_live());
+        }
+        let agents = self.agents.read().await;
+        let process = agents
+            .get(&resources.agent_id)
+            .and_then(|process| process.slot.as_ref())
+            .ok_or_else(not_live)?;
+        if process.attachment_launch_key(&receipt.rt_op_id).as_deref()
+            != Some(receipt.rt_op_id.as_str())
+            || !process.confirms_conversation(&receipt.conversation_id)
+        {
+            return Err(not_live());
+        }
+        Ok(())
+    }
+
     /// Serialize the short prior-boot absence check, launch validation, spawn,
     /// and `agents` registration window under `worktree_gate -> spawn_slot_gate`
     /// so concurrent opens and restarts enforce `MAX_AGENT_SLOTS` and unique
@@ -28,6 +228,7 @@ impl Supervisor {
         operation: &str,
         resources: &PreparedAgentResources,
         plan: AgentProcessPlan,
+        pending_initial_home: Option<AgentHomePlan>,
     ) -> Fenced<Arc<SlotProcess>> {
         let _worktree = self.worktree_gate.lock().await;
         let _spawn = self.spawn_slot_gate.lock().await;
@@ -37,7 +238,14 @@ impl Supervisor {
             self.require_prior_writer_absence(&writer.boot)?;
         }
         let process = match self
-            .start_slot_process(permit, binding, operation, resources, plan)
+            .start_slot_process(
+                permit,
+                binding,
+                operation,
+                resources,
+                plan,
+                pending_initial_home,
+            )
             .await?
         {
             Ok(process) => Arc::new(process),
@@ -62,6 +270,7 @@ impl Supervisor {
         operation: &str,
         resources: &PreparedAgentResources,
         plan: AgentProcessPlan,
+        pending_initial_home: Option<AgentHomePlan>,
     ) -> Fenced<SlotProcess> {
         let mut launch = AgentLaunch {
             operation_id: operation.to_owned(),
@@ -74,7 +283,8 @@ impl Supervisor {
             env: plan.env,
         };
         launch.request_sha256 = launch.payload_sha256();
-        self.validate_launch(&launch).await?;
+        self.validate_launch(&launch, pending_initial_home.is_none())
+            .await?;
         let mut environment = self.launch_environment(&launch)?;
         environment.insert("CMA_SLOT_OPERATION".into(), operation.to_owned());
         // Skip duplicate config/read deduplication in ACP's createSessionConfig;
@@ -103,13 +313,38 @@ impl Supervisor {
         #[cfg(not(target_os = "linux"))]
         let entry = None;
 
-        binding.writer = Some(SlotWriter {
+        let writer = SlotWriter {
             boot: self.boot_id.clone(),
             operation: operation.to_owned(),
-        });
-        if let Err(refusal) = self.write_slot_binding(permit, binding.clone()).await? {
-            return Ok(Err(refusal));
-        }
+        };
+        binding = if let Some(home_plan) = pending_initial_home {
+            let config = self.config.clone();
+            match self
+                .mutations
+                .mutation_ledger()?
+                .publish_mutation(permit, move || {
+                    let mut current = SlotBinding::read(&config, &binding.slot)?
+                        .ok_or_else(invalid_slot_record)?;
+                    if !current.same_writer_lineage(&binding) {
+                        return Err(invalid_slot_record());
+                    }
+                    if let Some(adoption) = current.home_adoption.as_mut() {
+                        adoption.populated = true;
+                    }
+                    current.publish_initial_home(&config, &home_plan, Some(writer))
+                })
+                .await?
+            {
+                Ok(updated) => updated,
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+        } else {
+            binding.writer = Some(writer);
+            if let Err(refusal) = self.write_slot_binding(permit, binding.clone()).await? {
+                return Ok(Err(refusal));
+            }
+            binding
+        };
         let bridge = match Bridge::start_contained(&launch, &environment, true, entry) {
             Ok(bridge) => Arc::new(bridge),
             Err(error) => {

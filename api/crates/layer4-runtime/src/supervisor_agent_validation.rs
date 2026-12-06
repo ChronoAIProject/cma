@@ -1,4 +1,4 @@
-use layer3_adapter::wire::v4::{AgentResourcePlan, WorktreeTarget};
+use layer3_adapter::wire::v4::WorktreeTarget;
 use layer3_adapter::AgentSlot;
 use std::ffi::CString;
 use std::fs::OpenOptions;
@@ -15,44 +15,6 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath};
-
-impl super::Supervisor {
-    pub(crate) fn validate_retained_worktree_incarnation(incarnation_id: &str) -> Result<()> {
-        if incarnation_id.len() != 64
-            || !incarnation_id
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
-            return Err(RuntimeError::rejected(
-                "worktree_incarnation_unconfirmed",
-                "the tombstone does not name a retained Worktree operation",
-            ));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn slot_branch_marker(operation: &str) -> String {
-        format!("CMA slot {operation}")
-    }
-
-    pub(crate) async fn matches_slot_branch(
-        git: &crate::git::GitRunner,
-        repository: &Path,
-        reference: &str,
-        operation: &str,
-        base_commit: &str,
-    ) -> Result<bool> {
-        let expected = format!("{base_commit} {}", Self::slot_branch_marker(operation));
-        let observed = git
-            .checked(
-                repository,
-                ["reflog", "show", "-1", "--format=%H %gs", reference],
-                "verify the slot branch",
-            )
-            .await?;
-        Ok(observed.stdout.trim() == expected)
-    }
-}
 
 pub(super) async fn inspect_staged_worktree(
     config: &RuntimeConfig,
@@ -122,7 +84,11 @@ impl Supervisor {
         permit: &MutationPermit,
         mut binding: SlotBinding,
         worktree: &tokio::sync::MutexGuard<'_, ()>,
-    ) -> Fenced<SlotBinding> {
+        concurrent_home: Option<(
+            &layer3_adapter::AgentHomePlan,
+            &crate::agent_home::StagedHome,
+        )>,
+    ) -> Fenced<(SlotBinding, bool)> {
         let ledger = self.mutations.mutation_ledger()?;
         let target = crate::worktree::expected_path(
             &self.config.home,
@@ -154,7 +120,9 @@ impl Supervisor {
             let config = self.config.clone();
             binding = match ledger
                 .publish_mutation(permit, move || {
-                    super::agent::reserve_worktree_stage_dir(&config, &mut binding)?;
+                    let mut dirty = std::collections::BTreeSet::new();
+                    super::agent::reserve_worktree_stage_dir(&config, &mut binding, &mut dirty)?;
+                    crate::fs_durability::sync_dir_set(dirty).map_err(slot_record_io)?;
                     binding.write(&config)?;
                     Ok(binding)
                 })
@@ -168,6 +136,7 @@ impl Supervisor {
         let identity = binding.worktree_identity.ok_or_else(invalid_slot_record)?;
         identity.require(&stage)?;
         let mut freshly_staged = false;
+        let mut home_populated = false;
         if std::fs::read_dir(&stage)
             .map_err(slot_record_io)?
             .next()
@@ -175,15 +144,29 @@ impl Supervisor {
             && interrupted_git_registration(&self.config, &binding.worktree, &stage, &operation)?
                 .is_none()
         {
-            let staged = crate::worktree::stage_resource(
+            let stage_fut = crate::worktree::stage_resource(
                 &self.config.home,
                 self.config.allow_local_git,
                 &binding.worktree,
                 &base,
                 &operation,
                 stage.clone(),
-            )
-            .await?;
+            );
+            let staged = if let Some((home_plan, home_stage)) = concurrent_home {
+                let home_fut = crate::agent_home::populate_home_stage(
+                    &self.config,
+                    &self.http,
+                    home_plan,
+                    home_stage,
+                );
+                let (stage_res, home_res) = tokio::join!(stage_fut, home_fut);
+                let staged = stage_res?;
+                home_res?;
+                home_populated = true;
+                staged
+            } else {
+                stage_fut.await?
+            };
             let expected = binding.resources.as_ref().ok_or_else(invalid_slot_record)?;
             if staged.path != stage
                 || staged.base_commit != base
@@ -240,37 +223,38 @@ impl Supervisor {
         let registered =
             DirectoryIdentity::inspect(&registration)?.ok_or_else(invalid_slot_record)?;
         binding.registration = Some((registration, registered));
-        match self.write_slot_binding(permit, binding.clone()).await? {
-            Ok(()) => Ok(Ok(binding)),
-            Err(refusal) => Ok(Err(refusal)),
-        }
+        Ok(Ok((binding, home_populated)))
     }
 
     pub(in crate::supervisor) async fn resolve_slot_base_commit_before_binding(
         &self,
         permit: &MutationPermit,
         operation: &str,
-        request: &AgentResourcePlan,
+        target: (&AgentSlot, &WorktreeTarget, &str),
         unbound: bool,
         worktree_guard: &tokio::sync::MutexGuard<'_, ()>,
     ) -> Fenced<String> {
-        let home = self.config.agent_home(request.agent_id.as_str());
+        let (agent_id, worktree_target, base) = target;
+        let home = self.config.agent_home(agent_id.as_str());
         if DirectoryIdentity::inspect(&home)?.is_some() {
             return Err(invalid_slot_record());
         }
         let worktree = crate::worktree::expected_path(
             &self.config.home,
-            &request.worktree.workspace,
-            &request.worktree.name,
+            &worktree_target.workspace,
+            &worktree_target.name,
         );
         let (occupied, resolved) = if DirectoryIdentity::inspect(&worktree)?.is_some() {
             (Some(worktree.as_path()), Err(invalid_slot_record()))
         } else {
-            let git = crate::git::GitRunner::new(self.config.allow_local_git);
-            let repository = self.config.home.join(&request.worktree.workspace);
-            let resolved = match crate::paths::validate_selector(&request.base, "worktree base") {
+            let repository = self.config.home.join(&worktree_target.workspace);
+            let resolved = match crate::paths::validate_selector(base, "worktree base") {
+                Ok(()) if crate::git::loose_commit_object_exists(&repository, base) => {
+                    Ok(base.to_owned())
+                }
                 Ok(()) => {
-                    crate::workspace_source::resolve_commit(&repository, &git, &request.base).await
+                    let git = crate::git::GitRunner::new(self.config.allow_local_git);
+                    crate::workspace_source::resolve_commit(&repository, &git, base).await
                 }
                 Err(error) => Err(error),
             };
@@ -430,10 +414,6 @@ pub(super) fn publish_worktree(
     if linked {
         return identity.require(target);
     }
-    if !already_moved {
-        crate::fs_durability::rename_noreplace(&stage, target).map_err(slot_record_io)?;
-    }
-    identity.require(target)?;
     let path = canonical.to_str().ok_or_else(invalid_slot_record)?;
     let (name, mut file) = crate::agent_attachment::staging_names("gitdir.cma-stage".into())
         .find_map(|name| {
@@ -453,11 +433,31 @@ pub(super) fn publish_worktree(
     file.sync_all().map_err(slot_record_io)?;
     let source = CString::new(name).map_err(|_| invalid_slot_record())?;
     let fd = directory.as_raw_fd();
+    if !already_moved {
+        if let Err(error) = crate::fs_durability::rename_noreplace_entry(&stage, target) {
+            // SAFETY: `source` was just created exclusively inside `directory`.
+            unsafe {
+                libc::unlinkat(fd, source.as_ptr(), 0);
+            }
+            return Err(slot_record_io(error));
+        }
+    }
+    identity.require(target)?;
     // Both entries are relative to the verified Git registration directory.
     if unsafe { libc::renameat(fd, source.as_ptr(), fd, c"gitdir".as_ptr()) } != 0 {
         return Err(slot_record_io(std::io::Error::last_os_error()));
     }
-    directory.sync_all().map_err(slot_record_io)
+    if already_moved {
+        return directory.sync_all().map_err(slot_record_io);
+    }
+    let stage_parent = stage.parent().ok_or_else(invalid_slot_record)?;
+    let target_parent = target.parent().ok_or_else(invalid_slot_record)?;
+    let extra: &[&Path] = if stage_parent == target_parent {
+        &[target_parent]
+    } else {
+        &[target_parent, stage_parent]
+    };
+    crate::fs_durability::sync_file_and_dirs(&directory, extra).map_err(slot_record_io)
 }
 
 #[path = "supervisor_worktree_conflict.rs"]

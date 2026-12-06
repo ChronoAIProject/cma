@@ -21,14 +21,56 @@ fn seed_from<V>(template: &Path, staging: &Path, planned: &BTreeMap<PathBuf, V>)
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Ok(());
     }
-    copy_dir(template, template, staging, planned)
+    let mut copies = Vec::new();
+    collect_dir(template, template, staging, planned, &mut copies)?;
+    if copies.len() <= 1 {
+        for (source, target) in &copies {
+            copy_file(source, target)?;
+        }
+        return Ok(());
+    }
+    let workers = copies.len().min(4);
+    let chunk_size = copies.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = copies
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    for (source, target) in chunk {
+                        copy_file(source, target)?;
+                    }
+                    Ok::<(), RuntimeError>(())
+                })
+            })
+            .collect();
+        let mut first_err = None;
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) if first_err.is_none() => first_err = Some(error),
+                Ok(Err(_)) => {}
+                Err(_) if first_err.is_none() => {
+                    first_err = Some(RuntimeError::unavailable(
+                        "agent_home_io_failed",
+                        "template copy worker panicked",
+                    ));
+                }
+                Err(_) => {}
+            }
+        }
+        match first_err {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    })
 }
 
-fn copy_dir<V>(
+fn collect_dir<V>(
     root: &Path,
     source_dir: &Path,
     staging: &Path,
     planned: &BTreeMap<PathBuf, V>,
+    copies: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<()> {
     for entry in fs::read_dir(source_dir).map_err(template_io("read agent home template"))? {
         let entry = entry.map_err(template_io("read agent home template entry"))?;
@@ -58,19 +100,22 @@ fn copy_dir<V>(
                     return Err(template_io("create seeded agent home directory")(error));
                 }
             }
-            copy_dir(root, &source, staging, planned)?;
+            collect_dir(root, &source, staging, planned, copies)?;
         } else if file_type.is_file() {
-            let mut input =
-                File::open(&source).map_err(template_io("open agent home template file"))?;
-            let mut output = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&target)
-                .map_err(template_io("create seeded agent home file"))?;
-            io::copy(&mut input, &mut output)
-                .map_err(template_io("copy agent home template file"))?;
+            copies.push((source, target));
         }
     }
+    Ok(())
+}
+
+fn copy_file(source: &Path, target: &Path) -> Result<()> {
+    let mut input = File::open(source).map_err(template_io("open agent home template file"))?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(template_io("create seeded agent home file"))?;
+    io::copy(&mut input, &mut output).map_err(template_io("copy agent home template file"))?;
     Ok(())
 }
 
