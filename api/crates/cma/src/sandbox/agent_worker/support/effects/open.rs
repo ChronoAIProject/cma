@@ -224,6 +224,10 @@ impl AgentOperationClaim {
         let open_request_sha256 =
             layer2_core::profiles::content_digest(&payload).map_err(|_| PhaseBError::Fatal)?;
         let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
+        let open_permits = worker.acquire_open_permits(&self.context.sandbox_id).await;
+        if !scope_is_current() {
+            return Err(AgentOpenError::Superseded);
+        }
         let runtime = self
             .inspect_claimed_runtime(worker, &self.context.lease)
             .await?;
@@ -305,6 +309,7 @@ impl AgentOperationClaim {
             }
             error.into()
         })?;
+        drop(open_permits);
         timing.completed("open_runtime");
         let verified = self.verify_open_reply(
             reply,
