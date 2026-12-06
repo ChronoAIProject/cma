@@ -132,6 +132,35 @@ fn detects_first_terminated_exit_and_crashloop_last_state_for_exact_target() {
         .expect("CrashLoopBackOff with lastState exit 2 must trigger refusal");
     assert_eq!(observed.exit_code, 2);
     assert_eq!(observed.container_id, container_id);
+
+    // Containerd reports the OCI image config digest in containerStatuses[].image
+    // while containerStatuses[].imageID carries the pulled manifest repo digest.
+    let containerd_config_image = pod_with_status(
+        &image,
+        json!([{
+            "name": "runtime",
+            "image": format!("sha256:{}", "d".repeat(64)),
+            "imageID": image,
+            "ready": false,
+            "restartCount": 1,
+            "state": {
+                "waiting": {"reason": "CrashLoopBackOff"}
+            },
+            "lastState": {
+                "terminated": {
+                    "containerID": container_id,
+                    "exitCode": 2,
+                    "reason": "Error",
+                    "startedAt": "2026-12-06T12:55:00Z",
+                    "finishedAt": "2026-12-06T12:55:04Z"
+                }
+            }
+        }]),
+    );
+    let observed = nonzero_startup_exit(&object, &containerd_config_image, &expected)
+        .expect("containerd config digest in status.image must match via spec.image and imageID");
+    assert_eq!(observed.exit_code, 2);
+    assert_eq!(observed.container_id, container_id);
 }
 
 #[test]

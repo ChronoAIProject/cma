@@ -71,7 +71,6 @@ pub(crate) fn nonzero_startup_exit(
         .iter()
         .find(|status| status.name == "runtime")?;
     if runtime.ready
-        || !image_matches_target(&runtime.image, &expected.target_image, target_digest)
         || !image_matches_target(&runtime.image_id, &expected.target_image, target_digest)
     {
         return None;
