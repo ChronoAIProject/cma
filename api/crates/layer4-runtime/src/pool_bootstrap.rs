@@ -292,14 +292,16 @@ fn socket_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(RUNTIME_BOOTSTRAP_SOCKET))
 }
 
-pub(crate) async fn wait_for_assignment() -> Result<(AssignedRuntime, AssignmentServer), String> {
+pub(crate) async fn wait_for_assignment(
+    shutdown: &mut crate::ShutdownSignal,
+) -> Result<(AssignedRuntime, AssignmentServer), String> {
     let pod_uid =
         std::env::var("CHRONO_RUNTIME_POD_UID").map_err(|_| "runtime Pod UID is absent")?;
     let (server, receiver) =
         AssignmentServer::start(socket_path(), pod_uid, std::env::vars().collect()).await?;
     tokio::select! {
         runtime = receiver => runtime.map(|runtime| (runtime, server)).map_err(|_| "runtime assignment stopped".into()),
-        () = crate::shutdown_signal() => Err("runtime assignment interrupted".into()),
+        () = shutdown.wait() => Err("runtime assignment interrupted".into()),
     }
 }
 

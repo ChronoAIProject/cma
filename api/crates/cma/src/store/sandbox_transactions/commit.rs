@@ -197,6 +197,19 @@ impl SandboxTransactionStore for MongoSandboxStore {
         .await
     }
 
+    async fn try_retire_owned_sandbox_direct(
+        &self,
+        owner: &layer2_core::SubjectId,
+        id: &layer2_core::SandboxId,
+        requested_at: &str,
+    ) -> Result<Option<layer2_core::sandbox::Sandbox>, SandboxStoreError> {
+        self.retire_owner_sandbox_by_id(owner, id, requested_at, true, |_, _| {
+            self.notify_sandbox_admitted(id);
+        })
+        .await
+        .map(Some)
+    }
+
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
         Ok(self.commit_with_outcome(transaction).await.map(|_| ())?)
     }

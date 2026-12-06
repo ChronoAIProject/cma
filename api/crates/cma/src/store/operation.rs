@@ -104,13 +104,6 @@ impl OperationStore for MongoOperationStore {
     async fn reserve(&self, claim: &OperationClaim) -> Result<OperationReservation, StoreError> {
         for _ in 0..RESERVATION_RETRIES {
             let now = SystemTime::now();
-            self.operations
-                .delete_one(expired_filter(claim, now))
-                .await
-                .map_err(|error| {
-                    StoreError::Unavailable(format!("expire operation claim: {error}"))
-                })?;
-
             match self.operations.insert_one(to_doc(claim)).await {
                 Ok(_) => return Ok(OperationReservation::Acquired),
                 Err(error) if is_duplicate_key(&error) => {}
@@ -127,17 +120,24 @@ impl OperationStore for MongoOperationStore {
                 // than reporting an operation that no longer exists.
                 continue;
             };
+            if stored.outcome.is_some()
+                && stored
+                    .expires_at
+                    .is_some_and(|expires_at| expires_at.to_system_time() <= now)
+            {
+                self.operations
+                    .delete_one(expired_filter(claim, now))
+                    .await
+                    .map_err(|error| {
+                        StoreError::Unavailable(format!("expire operation claim: {error}"))
+                    })?;
+                continue;
+            }
             let fingerprint = fingerprint_bytes(&stored)?;
             if fingerprint != claim.fingerprint() {
                 return Ok(OperationReservation::FingerprintMismatch);
             }
             if let Some(outcome) = stored.outcome {
-                if stored
-                    .expires_at
-                    .is_some_and(|expires_at| expires_at.to_system_time() <= now)
-                {
-                    continue;
-                }
                 return Ok(OperationReservation::Complete(outcome.bytes));
             }
             if stored.recovery_required {
