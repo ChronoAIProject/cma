@@ -12,13 +12,13 @@ use crate::{AdapterError, ConversationUpdate};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct OutputCapability {
+pub(in crate::hosted) struct OutputCapability {
     version: u32,
     stream_id: uuid::Uuid,
 }
 
 impl OutputCapability {
-    pub(super) fn validate(self) -> crate::Result<uuid::Uuid> {
+    pub(in crate::hosted) fn validate(self) -> crate::Result<uuid::Uuid> {
         if self.version != 1 || self.stream_id.is_nil() {
             return Err(AdapterError::Rejected(text(
                 "unsupported runtime output acknowledgement",
@@ -28,20 +28,20 @@ impl OutputCapability {
     }
 }
 
-pub(super) struct HeldOutput {
-    pub(super) cursor: u64,
-    pub(super) payload: Vec<u8>,
-    pub(super) decoded: Option<crate::hosted::retained_json::JsonFrame>,
+pub(in crate::hosted) struct HeldOutput {
+    pub(in crate::hosted) cursor: u64,
+    pub(in crate::hosted) payload: Vec<u8>,
+    pub(in crate::hosted) decoded: Option<crate::hosted::retained_json::JsonFrame>,
     /// Bootstrap RPCs must run now; their domain effect still owns this cursor.
-    pub(super) prepared: Option<Option<ConversationUpdate>>,
-    pub(super) sign_in: Option<crate::hosted::sign_in_retention::Admission>,
-    pub(super) observation: Option<crate::RuntimeOutputUpdate>,
+    pub(in crate::hosted) prepared: Option<Option<ConversationUpdate>>,
+    pub(in crate::hosted) sign_in: Option<crate::hosted::sign_in_retention::Admission>,
+    pub(in crate::hosted) observation: Option<crate::RuntimeOutputUpdate>,
     // Last field: release only after the payload and queued node are gone.
-    pub(super) _storage: Option<IngressReservation>,
+    pub(in crate::hosted) _storage: Option<IngressReservation>,
 }
 
 impl HeldOutput {
-    pub(super) fn frame(&self) -> Option<std::borrow::Cow<'_, serde_json::Value>> {
+    pub(in crate::hosted) fn frame(&self) -> Option<std::borrow::Cow<'_, serde_json::Value>> {
         match &self.decoded {
             Some(frame) => Some(std::borrow::Cow::Borrowed(frame)),
             None => serde_json::from_slice(&self.payload)
@@ -50,7 +50,7 @@ impl HeldOutput {
         }
     }
 
-    pub(super) fn validate_session(&self, session: Option<&str>) -> crate::Result<()> {
+    pub(in crate::hosted) fn validate_session(&self, session: Option<&str>) -> crate::Result<()> {
         if let Some(frame) = self.frame() {
             if matches!(
                 frame.get("method").and_then(serde_json::Value::as_str),
