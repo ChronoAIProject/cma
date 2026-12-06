@@ -173,6 +173,11 @@ impl AgentSandboxPools {
             model::verify(template, &desired_template)?;
         }
         let Some(pool) = pool.map_err(api_error)? else {
+            if self.reflector.is_some() && !spec.cold_canary {
+                return Err(unavailable(
+                    "native cold pool must be provisioned through warm pool v2",
+                ));
+            }
             // A zero-sized pool is the controller's cold-creation template.
             // Re-read before creation to preserve concurrent-create recovery.
             return self.ensure_cold_pool(spec).await;
