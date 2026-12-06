@@ -1,9 +1,9 @@
-use super::retirement::{has_retirement_work, inactive_receiver};
+use super::retirement::{has_cooperative_handoff_blocker, inactive_receiver};
 use super::*;
 use futures_util::{stream, StreamExt};
 use layer2_core::{
     agent_ownership::{Authority, OwnershipError, OwnershipToken, RetirementIntent},
-    sandbox::Agent,
+    sandbox::{store::AgentWorkerStore as _, Agent},
     AgentId,
 };
 use std::collections::BTreeMap;
@@ -97,8 +97,37 @@ impl AgentManager {
             agent.is_none(),
         );
         match agent {
-            Some(agent) => authority.is_current() && !has_retirement_work(agent),
+            Some(agent) => {
+                authority.is_current() && !has_cooperative_handoff_blocker(authority, agent)
+            }
             None => missing_elapsed,
+        }
+    }
+
+    pub(super) async fn release_displaced_lease(
+        &self,
+        authority: &Authority,
+        agent: Option<&Agent>,
+    ) {
+        let (Some(store), Some(lease)) = (
+            self.mongo_store.as_ref(),
+            agent.and_then(|agent| agent.operation_lease()),
+        ) else {
+            return;
+        };
+        if lease.owner_member != authority.token.instance_id {
+            return;
+        }
+        if let Err(error) = store
+            .release_displaced_agent_operation_lease(&authority.token.agent_id, lease)
+            .await
+        {
+            tracing::warn!(
+                agent_id = %authority.token.agent_id,
+                op_id = %lease.op_id,
+                error = %error,
+                "Failed to release displaced Agent operation lease during cooperative handoff"
+            );
         }
     }
 
@@ -166,6 +195,10 @@ impl AgentManager {
                         }
                     };
                     if eligible {
+                        if matches!(intent, RetirementIntent::Cooperative) {
+                            self.release_displaced_lease(&authority, agent.as_ref())
+                                .await;
+                        }
                         match authority.begin_retirement(intent) {
                             Ok(()) => self.registry.detach_owner(&authority.token),
                             Err(error) => authority.log_retirement_pending(&error),

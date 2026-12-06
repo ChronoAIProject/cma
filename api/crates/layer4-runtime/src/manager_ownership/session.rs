@@ -39,6 +39,26 @@ impl OwnerSession {
         }
     }
 
+    pub(crate) async fn check_current(&self) -> Result<()> {
+        let state = self.gate.state.lock().await;
+        let current = match &self.owner {
+            None => !state.record.required && state.record.revision == self.revision,
+            Some(owner) => {
+                state.record.required
+                    && !state.record.retired
+                    && state.record.owner.as_ref() == Some(owner)
+                    && state
+                        .deadline
+                        .is_some_and(|deadline| deadline > Instant::now())
+            }
+        };
+        if current {
+            Ok(())
+        } else {
+            Err(refused())
+        }
+    }
+
     pub(crate) async fn expired(&self) {
         let mut changed = self.gate.changed.subscribe();
         loop {

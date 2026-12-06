@@ -135,18 +135,22 @@ impl AgentWorker {
                 ),
             ));
         }
-        let scope_is_current = || {
-            authority.is_current()
-                && routing
-                    .snapshot(tokio::time::Instant::now())
-                    .is_some_and(|view| {
-                        view.work_scope().is_some_and(|scope| {
-                            scope.member_instance_id == authority.token.instance_id
-                                && scope.protocol == authority.token.protocol
-                                && scope.accepts(candidate)
-                        })
+        let owns_shard = || {
+            routing
+                .snapshot(tokio::time::Instant::now())
+                .is_some_and(|view| {
+                    view.work_scope().is_some_and(|scope| {
+                        scope.member_instance_id == authority.token.instance_id
+                            && scope.protocol == authority.token.protocol
+                            && candidate.shard_id
+                                == layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str())
+                            && scope.buckets.binary_search(&candidate.shard_id).is_ok()
                     })
+                })
         };
+        let scope_is_current = || authority.is_current() && owns_shard();
+        let claimed_lease =
+            std::sync::OnceLock::<layer2_core::sandbox::lifecycle::ActiveOpLease>::new();
         let inspection = self
             .dependencies
             .store
@@ -243,6 +247,7 @@ impl AgentWorker {
                             ),
                         ));
                     }
+                    let _ = claimed_lease.set(claim.context.lease.clone());
                     if !scope_is_current() {
                         return Ok(ScheduleOutcome::Idle);
                     }
@@ -277,6 +282,35 @@ impl AgentWorker {
             }
         }
         let result = result.map_err(|error| attempt.ownership(Origin::AuthorityScope, error))??;
+        if !owns_shard() {
+            if let Some(lease) = claimed_lease.get() {
+                if let Err(error) = self
+                    .dependencies
+                    .store
+                    .release_displaced_agent_operation_lease(&candidate.id, lease)
+                    .await
+                {
+                    tracing::warn!(
+                        agent_id = %candidate.id,
+                        op_id = %lease.op_id,
+                        error = %error,
+                        "Failed to release displaced Agent operation lease"
+                    );
+                }
+            }
+            if authority.is_current() {
+                self.dependencies.registry.detach_owner(&authority.token);
+                if let Err(error) = ownership.handoff_background(&authority).await {
+                    tracing::warn!(
+                        agent_id = %candidate.id,
+                        epoch = authority.token.epoch,
+                        error = %error,
+                        "Failed to hand off displaced Agent receiver ownership"
+                    );
+                }
+            }
+            return Ok(result);
+        }
         if result == ScheduleOutcome::Completed {
             let finishing = tokio::time::Instant::now();
             let finished = self
