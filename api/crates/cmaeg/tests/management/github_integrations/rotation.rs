@@ -93,9 +93,10 @@ async fn secret_replacement_is_owner_scoped_write_only_and_replay_safe() {
             .unwrap(),
         metadata
     );
-    for index in 0..fixture.children.len() {
-        let log =
-            std::fs::read_to_string(fixture.files.dir.join(format!("github-{index}.log"))).unwrap();
+    for gateway in fixture.children.drain(..) {
+        let log_path = gateway.log_path.clone();
+        gateway.shutdown().await;
+        let log = std::fs::read_to_string(log_path).unwrap();
         assert!(!log.contains(first_secret));
         assert!(!log.contains(next_secret));
     }

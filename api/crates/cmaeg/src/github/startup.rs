@@ -1,11 +1,15 @@
 use std::{sync::Arc, time::Duration};
 
 use cmaeg_core::seal::MasterKeyRing;
-use mongodb::{bson::doc, Database};
+use mongodb::{bson::doc, options::ClientOptions, Client, Database};
 
 use super::{schema, Gateway};
 
-pub(super) async fn initialize(database: Database, keys: Arc<MasterKeyRing>) -> Option<Gateway> {
+async fn initialize(
+    database: Database,
+    keys: Arc<MasterKeyRing>,
+    options: &ClientOptions,
+) -> Option<Gateway> {
     let initialization = async {
         if schema::migration_required(&database)
             .await
@@ -21,9 +25,7 @@ pub(super) async fn initialize(database: Database, keys: Arc<MasterKeyRing>) -> 
                 &schema::migration_role(database.name()),
             )
             .map_err(|_| "startup_migration_permission_required")?;
-            crate::migrations::legacy_startup(&database, "--migrate-automation")
-                .await
-                .map_err(|_| "startup_migration_failed")?;
+            migrate(&database, options, "--migrate-automation").await?;
         }
         Gateway::open(database, keys)
             .await
@@ -45,20 +47,36 @@ pub(super) async fn initialize(database: Database, keys: Arc<MasterKeyRing>) -> 
     }
 }
 
+async fn migrate(
+    records: &Database,
+    options: &ClientOptions,
+    command: &str,
+) -> Result<(), &'static str> {
+    // Optional startup DDL must leave the serving pool available for replica
+    // membership renewal and ordinary requests while it waits on MongoDB.
+    let client = Client::with_options(options.clone())
+        .map_err(|_| "startup_migration_client_unavailable")?;
+    crate::migrations::legacy_startup(&client.database(records.name()), command)
+        .await
+        .map_err(|_| "startup_migration_failed")
+}
+
 /// Bounded optional storage initialization, independent of ordinary HTTP readiness.
 pub(crate) struct Initialization(tokio::task::JoinHandle<()>);
 impl Initialization {
     pub(crate) fn start(
         state: crate::http::ManagementState,
         ingress: crate::ingress::IngressState,
+        options: Option<ClientOptions>,
     ) -> Self {
         Self(tokio::spawn(async move {
-            let Some(records_database) = state.records.database() else {
+            let (Some(records_database), Some(options)) = (state.records.database(), options)
+            else {
                 return;
             };
             match crate::records::mongo::guard_migration_required(&records_database).await {
                 Ok(true) => {
-                    if crate::migrations::legacy_startup(&records_database, "--migrate")
+                    if migrate(&records_database, &options, "--migrate")
                         .await
                         .is_err()
                     {
@@ -73,7 +91,7 @@ impl Initialization {
                 }
             }
             let Some(mut gateway) =
-                Gateway::from_records(&state.records, state.master_keys.clone()).await
+                initialize(records_database, state.master_keys.clone(), &options).await
             else {
                 return;
             };
