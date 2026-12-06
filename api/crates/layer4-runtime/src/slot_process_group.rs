@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::{parse_stat, process_table, slot_live_members, verify_fallback_absence, ProcessRecord};
 
-const GRACE: Duration = Duration::from_millis(500);
+const GRACE: Duration = Duration::from_millis(100);
 const DEADLINE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(10);
 
@@ -122,15 +122,19 @@ impl SlotCgroup {
     }
 
     pub(crate) async fn kill_and_wait_empty(&self) -> Result<(), String> {
-        self.kill().map_err(|error| error.to_string())?;
+        self.kill()
+            .map_err(|error| format!("kill slot cgroup: {error}"))?;
         tokio::time::timeout(DEADLINE, async {
-            while self.populated().map_err(|error| error.to_string())? {
+            while self
+                .populated()
+                .map_err(|error| format!("inspect slot cgroup: {error}"))?
+            {
                 tokio::time::sleep(POLL).await;
             }
             Ok::<_, String>(())
         })
         .await
-        .map_err(|_| "unconfirmed slot cgroup still has live processes".to_owned())?
+        .map_err(|_| "slot cgroup still has live processes".to_owned())?
     }
 
     pub(crate) fn kill(&self) -> io::Result<()> {
@@ -208,6 +212,10 @@ impl SlotProcessGroup {
         (self.root, self.start)
     }
 
+    pub(crate) fn has_cgroup(&self) -> bool {
+        self.cgroup.is_some()
+    }
+
     pub(crate) async fn quiesce(&self, siblings: &[(i32, u64)]) -> Result<(), String> {
         let started = Instant::now();
         let result = self.quiesce_inner(started, siblings).await;
@@ -237,9 +245,7 @@ impl SlotProcessGroup {
 
     async fn quiesce_inner(&self, started: Instant, siblings: &[(i32, u64)]) -> Result<(), String> {
         if let Some(group) = &self.cgroup {
-            group
-                .kill()
-                .map_err(|error| format!("kill slot cgroup: {error}"))?;
+            return group.kill_and_wait_empty().await;
         }
         let mut quiet = false;
         let mut verified = BTreeSet::from([(self.root, self.start)]);
@@ -254,22 +260,13 @@ impl SlotProcessGroup {
                 return Err("slot session has no member with a verified identity".into());
             }
             verified.extend(members.iter().map(|(pid, record)| (*pid, record.started)));
-            let cgroup_populated = self
-                .cgroup
-                .as_deref()
-                .map(SlotCgroup::populated)
-                .transpose()
-                .map_err(|error| format!("inspect slot cgroup: {error}"))?
-                .unwrap_or(false);
-            if members.is_empty() && !cgroup_populated {
-                if self.cgroup.is_none() {
-                    verify_fallback_absence(
-                        &process_table()?,
-                        std::process::id() as i32,
-                        siblings,
-                        crate::writer_control_relay::is_nonwriting_relay,
-                    )?;
-                }
+            if members.is_empty() {
+                verify_fallback_absence(
+                    &process_table()?,
+                    std::process::id() as i32,
+                    siblings,
+                    crate::writer_control_relay::is_nonwriting_relay,
+                )?;
                 if quiet {
                     return Ok(());
                 }
