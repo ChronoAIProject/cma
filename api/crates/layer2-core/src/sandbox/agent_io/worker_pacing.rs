@@ -15,7 +15,7 @@ pub(super) fn is_channel_message(command: &AdmittedAgentCommand) -> bool {
 }
 
 pub(super) fn unclaimed_recheck_delay(command: &AdmittedAgentCommand) -> Duration {
-    if !is_channel_message(command) {
+    if !is_channel_message(command) && !command.receipt.envelope.is_first_message() {
         return UNCLAIMED_RECHECK_DELAY;
     }
     // A transient observation must not add fifteen seconds to a fresh chat

@@ -1,13 +1,18 @@
 use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
-use layer2_core::agent_ownership::{execution_authority, WorkScope};
+use layer2_core::agent_ownership::{
+    execution_authority, AgentPlacementTarget, Authority, OwnershipToken, WorkScope,
+};
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
+use layer2_core::SandboxId;
 
 use super::attempt::scoped_store_unavailable;
+use super::startup_support::UPDATE_BUFFER;
 use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
 use super::{AgentWorker, ConnectionSweep};
-use crate::sandbox::live_agents::LiveAgentTarget;
+use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
+use crate::sandbox::worker::native_create::PreparedCreateReceipt;
 use crate::store::MongoSandboxStore;
 
 impl super::AgentWorkerConfig {
@@ -70,6 +75,168 @@ impl AgentWorker {
             store,
         })
     }
+
+    pub(in crate::sandbox) fn prepared_ready_targets(
+        receipt: &PreparedCreateReceipt,
+        runtime_generation: u64,
+    ) -> Vec<LiveAgentTarget> {
+        let fallback_conversation = receipt.resources.receipt.conversation_id.0.as_ref();
+        receipt
+            .lineage
+            .reserved
+            .workspaces
+            .iter()
+            .flat_map(|workspace| workspace.agents.iter())
+            .filter_map(|member| {
+                let conversation_id = member
+                    .conversation_id
+                    .as_deref()
+                    .unwrap_or(fallback_conversation);
+                (!conversation_id.is_empty()).then(|| LiveAgentTarget {
+                    agent_id: member.id.clone(),
+                    conversation_id: conversation_id.to_owned(),
+                    runtime_generation,
+                })
+            })
+            .collect()
+    }
+
+    pub(in crate::sandbox) async fn attach_prepared_ready(
+        &self,
+        store: &MongoSandboxStore,
+        sandbox_id: &SandboxId,
+        targets: &[LiveAgentTarget],
+    ) {
+        let Some(coordinator) = self.config.ownership.as_ref() else {
+            store.notify_prepared_agent_command_ready(sandbox_id);
+            return;
+        };
+        for target in targets {
+            let placement = AgentPlacementTarget {
+                agent_id: target.agent_id.clone(),
+                sandbox_id: sandbox_id.clone(),
+            };
+            let authority = match coordinator.acquire_target(&placement).await {
+                Ok(Some(authority)) => authority,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::debug!(
+                        agent_id = %target.agent_id,
+                        sandbox_id = %sandbox_id,
+                        %error,
+                        "Prepared Agent immediate ownership acquisition failed"
+                    );
+                    continue;
+                }
+            };
+            if authority.placement_target() != Some(&placement) || !authority.is_current() {
+                continue;
+            }
+            let attached = authority
+                .run(Box::pin(self.attach_prepared_target(
+                    store, &authority, target, sandbox_id,
+                )))
+                .await;
+            match attached {
+                Ok(Ok(_)) => self.wake_command_scheduler(&target.agent_id),
+                Ok(Err(error)) => {
+                    tracing::debug!(
+                        agent_id = %target.agent_id,
+                        sandbox_id = %sandbox_id,
+                        %error,
+                        "Prepared Agent immediate attach deferred to reconciliation"
+                    );
+                }
+                Err(_) => {
+                    tracing::debug!(
+                        agent_id = %target.agent_id,
+                        sandbox_id = %sandbox_id,
+                        "Prepared Agent ownership lost during immediate attach"
+                    );
+                }
+            }
+        }
+        store.notify_prepared_agent_command_ready(sandbox_id);
+    }
+
+    async fn attach_prepared_target(
+        &self,
+        store: &MongoSandboxStore,
+        authority: &Authority,
+        target: &LiveAgentTarget,
+        sandbox_id: &SandboxId,
+    ) -> Result<bool, SandboxStoreError> {
+        if authority.token.agent_id != target.agent_id || !authority.is_current() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let registry = &self.dependencies.registry;
+        let _attachment = registry.lock_verified_attachment(&target.agent_id).await;
+        let observed = store
+            .read_runtime_attachment(&authority.token, None)
+            .await?
+            .ok_or(SandboxStoreError::Conflict)?;
+        if observed.sandbox.id != *sandbox_id
+            || observed.attachment.conversation_id != target.conversation_id
+            || observed.attachment.conversation_generation != target.runtime_generation
+            || !authority.is_current()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let fence = observed.attachment.authority_fence;
+        let reuse = prepared_records_attachment(registry, target, &authority.token, fence);
+        if !reuse {
+            if registry
+                .published_attachment(target)
+                .is_some_and(|recording| recording.identity().authority_fence > fence)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let (updates, receive) = tokio::sync::mpsc::channel(UPDATE_BUFFER);
+            let channel = self
+                .reconnect_runtime_witness(authority, &observed, updates, true)
+                .await
+                .map_err(SandboxStoreError::from)?;
+            if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
+                return Err(SandboxStoreError::Conflict);
+            }
+            if !authority.is_current()
+                || registry
+                    .published_attachment(target)
+                    .is_some_and(|recording| recording.identity().authority_fence > fence)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            registry
+                .attach_verified_runtime(
+                    &observed,
+                    channel.input,
+                    receive,
+                    self.dependencies.updates.clone(),
+                )
+                .map_err(|_| SandboxStoreError::Conflict)?;
+        }
+        if !authority.is_current()
+            || !prepared_records_attachment(registry, target, &authority.token, fence)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(!reuse)
+    }
+}
+
+fn prepared_records_attachment(
+    registry: &LiveAgentRegistry,
+    target: &LiveAgentTarget,
+    owner: &OwnershipToken,
+    fence: u64,
+) -> bool {
+    let Some(recording) = registry.published_attachment(target) else {
+        return false;
+    };
+    recording.identity().authority_fence == fence
+        && registry.owned_target_is_recording(target, owner)
+        && registry.recovery_attachment_is_active(target, fence)
+        && registry.published_attachment(target).as_ref() == Some(&recording)
 }
 
 #[async_trait::async_trait]
