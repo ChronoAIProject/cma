@@ -7,13 +7,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use layer2_core::warm_pool::{WarmPoolLane, WarmPoolStatus, DEFAULT_COLD_IDLE_TTL_MS};
+use layer2_core::warm_pool::{
+    pool_shard_id, WarmPoolLane, WarmPoolStatus, DEFAULT_COLD_IDLE_TTL_MS,
+};
 use layer3_adapter::agent_sandbox::NativePoolSpec;
 use tokio::time::Instant;
 
 use super::ports::{
     ColdTargetRequest, PoolControl, PoolPlanner, PoolStore, PoolTargetRecord, PoolWake,
-    WarmPoolV2Error,
+    ShardOwnership, WarmPoolV2Error,
 };
 use super::ArmedWake;
 
@@ -25,6 +27,7 @@ pub(crate) struct ColdPools {
     control: Arc<dyn PoolControl>,
     planner: Arc<dyn PoolPlanner>,
     wake: Arc<dyn PoolWake>,
+    shards: Option<Arc<dyn ShardOwnership>>,
 }
 
 impl ColdPools {
@@ -39,7 +42,13 @@ impl ColdPools {
             control,
             planner,
             wake,
+            shards: None,
         }
+    }
+
+    pub(crate) fn with_shards(mut self, shards: Arc<dyn ShardOwnership>) -> Self {
+        self.shards = Some(shards);
+        self
     }
 
     /// Record the shape's cold target and wake its owner unless it already serves.
@@ -52,13 +61,21 @@ impl ColdPools {
     ) -> Result<PoolTargetRecord, WarmPoolV2Error> {
         const MAX_COLD_GENERATIONS: u64 = 1024;
         let mut planned = self.planner.plan(spec)?;
-        for generation in 0..MAX_COLD_GENERATIONS {
-            if generation > 0 {
+        let start_generation = spec.generation;
+        for offset in 0..MAX_COLD_GENERATIONS {
+            if offset > 0 {
+                let generation = start_generation.checked_add(offset).ok_or_else(|| {
+                    WarmPoolV2Error::Source("exhausted cold pool generations".into())
+                })?;
                 planned = self.planner.plan(&spec.with_generation(generation))?;
             }
-            match self.store.pool_target(&planned.configuration.config_sha256).await? {
+            match self
+                .store
+                .pool_target(&planned.configuration.config_sha256)
+                .await?
+            {
                 Some(existing) if existing.target.status == WarmPoolStatus::Retired => {
-                    if generation + 1 == MAX_COLD_GENERATIONS {
+                    if offset + 1 == MAX_COLD_GENERATIONS {
                         return Err(WarmPoolV2Error::Source(
                             "exhausted cold pool generations".into(),
                         ));
@@ -68,15 +85,21 @@ impl ColdPools {
                 _ => break,
             }
         }
+        let pool_id = planned.configuration.config_sha256.as_str();
+        let owner_member = self
+            .shards
+            .as_ref()
+            .and_then(|shards| shards.owner_of(pool_shard_id(pool_id)))
+            .unwrap_or_else(|| member.to_owned());
         let record = self
             .store
             .ensure_cold_target(&ColdTargetRequest {
-                pool_id: &planned.configuration.config_sha256,
+                pool_id,
                 lane,
                 configuration: &planned.configuration,
                 isolation_profile_sha256: &planned.isolation_profile_sha256,
                 idle_ttl_ms: DEFAULT_COLD_IDLE_TTL_MS,
-                owner_member: member,
+                owner_member: &owner_member,
                 now_ms,
             })
             .await?;

@@ -322,6 +322,10 @@ impl OwnedShards {
 pub(crate) trait ShardOwnership: Send + Sync {
     /// Sorted buckets this member owns; `None` while placement is not confirmed.
     fn owned(&self) -> Option<OwnedShards>;
+    /// Current owner member for `bucket`, if confirmed placement assigns one.
+    fn owner_of(&self, _bucket: u16) -> Option<String> {
+        None
+    }
 }
 
 /// A planned provider configuration with its static isolation profile digest.
