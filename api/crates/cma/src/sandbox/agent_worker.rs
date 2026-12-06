@@ -211,6 +211,7 @@ pub(crate) struct AgentWorker {
     acquisition_backoff: acquisition_backoff::Backoff,
     startup_holds: Option<startup_holds::StartupHolds>,
     maintenance: reconcile::MaintenanceChecks,
+    foreign_reconcile_wake: Mutex<Option<tokio::time::Instant>>,
     capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
     startup_timings: Mutex<HashMap<AgentId, startup_timing::StartupPhaseDurations>>,
     /// Exact consumed parks whose verified attachment is live here but whose retirement
@@ -246,6 +247,7 @@ impl AgentWorker {
             startup_discovery: tokio::sync::Mutex::default(),
             acquisition_backoff: acquisition_backoff::Backoff::default(),
             maintenance: reconcile::MaintenanceChecks::default(),
+            foreign_reconcile_wake: Mutex::new(None),
             capacity_restart,
             startup_timings: Mutex::new(HashMap::new()),
             retained_retirements: Mutex::new(HashMap::new()),
@@ -340,6 +342,19 @@ impl AgentWorker {
         if let Some(wake) = &self.config.command_wake {
             let _ = wake.send(agent_id.clone());
         }
+    }
+
+    pub(super) fn set_foreign_reconcile_wake(&self, earliest: Option<tokio::time::Instant>) {
+        const MARGIN: Duration = Duration::from_millis(50);
+        let wake = earliest.and_then(|deadline| {
+            let floor = tokio::time::Instant::now() + MARGIN;
+            deadline.checked_add(MARGIN).map(|at| at.max(floor))
+        });
+        *self.foreign_reconcile_wake.lock().unwrap() = wake;
+    }
+
+    pub(in crate::sandbox) fn take_foreign_reconcile_wake(&self) -> Option<tokio::time::Instant> {
+        self.foreign_reconcile_wake.lock().unwrap().take()
     }
 
     #[cfg(test)]

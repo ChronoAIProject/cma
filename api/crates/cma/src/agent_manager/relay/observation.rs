@@ -238,11 +238,15 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             Err(_) => return StatusCode::BAD_REQUEST.into_response(),
         }
     };
+    let opening = request
+        .extensions()
+        .get::<layer2_core::account_deletion::OpeningAccountStanding>()
+        .cloned();
     // Both replicas authenticate actual wire credentials independently. The read
     // proof only selects custody; the public handler still authorizes commands.
     let authorized = match observation
         .reads
-        .authorize_event_stream(context, credential, &id)
+        .authorize_event_stream_with_opening_standing(context, credential, &id, opening.as_ref())
         .await
     {
         Ok(value) => value,
@@ -340,6 +344,9 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         // Only a verified peer may request the internal admission envelope.
         let envelope = peer.is_some() && admission::requested(ingress::headers(&request));
         request.headers_mut().remove(admission::HEADER);
+        if request.method() == Method::GET && request.uri().path() == "/api/v1/agui/events" {
+            request.extensions_mut().insert(authorized);
+        }
         let response = async move {
             let _budget = _budget;
             let response = live::admitted_observation(
@@ -469,7 +476,7 @@ async fn forward(
     };
     // The peer has admitted capacity and custody. Cold replay now runs under
     // the existing read/transport bounds, outside the admission deadline.
-    match admission::response(response).await {
+    match admission::response_for_path(response, request.uri().path()).await {
         Ok(response) => {
             if let Some(trace) = trace {
                 trace.forwarded(&response, &token);

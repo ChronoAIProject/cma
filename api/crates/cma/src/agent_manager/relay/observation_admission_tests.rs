@@ -177,3 +177,44 @@ fn negotiation_requires_one_supported_version() {
     headers.append(HEADER, HeaderValue::from_static(VERSION));
     assert!(!requested(&headers));
 }
+
+#[tokio::test]
+async fn peer_forwarded_sse_reattaches_stream_telemetry_contract() {
+    use layer1_public::stream_telemetry::{Contract, ContractKind};
+    let app = Router::new().route(
+        "/sse",
+        get(|| async {
+            acknowledge(async {
+                let mut res = Response::new(Body::from("data: ok\n\n"));
+                res.headers_mut().insert(
+                    "content-type",
+                    HeaderValue::from_static("text/event-stream; charset=utf-8"),
+                );
+                res
+            })
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/sse", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for (path, expected) in [
+        ("/api/v1/agui/events", Some(ContractKind::Agui.label())),
+        (
+            "/api/v2/responses/resp_1/events",
+            Some(ContractKind::ResponsesV2.label()),
+        ),
+        ("/api/v2/agents/agt_1/events", None),
+    ] {
+        let peer = client.get(&url).send().await.unwrap();
+        let decoded = response_for_path(peer, path).await.unwrap();
+        let observed = decoded
+            .extensions()
+            .get::<Contract>()
+            .map(|contract| contract.kind().label());
+        assert_eq!(observed, expected, "{path}");
+    }
+    let non_sse = attach_contract(public_response(), "/api/v1/agui/events");
+    assert!(non_sse.extensions().get::<Contract>().is_none());
+    server.abort();
+}
