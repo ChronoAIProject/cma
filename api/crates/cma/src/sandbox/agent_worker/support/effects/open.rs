@@ -296,7 +296,10 @@ impl AgentOperationClaim {
                         let Some(challenge) = reply.receipt.notice else {
                             continue;
                         };
-                        match persistence.publish_open_notice(&self.context, challenge).await {
+                        match persistence
+                            .publish_open_notice(&self.context, challenge)
+                            .await
+                        {
                             Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => {
                                 return std::future::pending().await;
                             }

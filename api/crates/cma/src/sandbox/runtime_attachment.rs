@@ -319,9 +319,7 @@ pub(crate) fn needs_fresh_open_inspection<T>(result: &layer3_adapter::Result<T>)
     match result {
         Err(AdapterError::AccessRevoked) => true,
         Err(AdapterError::Unavailable(message)) => message.starts_with("unknown runtime "),
-        Err(AdapterError::Rejected(message)) => {
-            message.starts_with("runtime_mutation_identity:")
-        }
+        Err(AdapterError::Rejected(message)) => message.starts_with("runtime_mutation_identity:"),
         _ => false,
     }
 }
