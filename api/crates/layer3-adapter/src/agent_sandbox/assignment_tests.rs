@@ -210,7 +210,15 @@ impl Fixture {
                         }
                         Mode::PermanentRefusalEchoPayload => {
                             let mut stderr = vec![2];
-                            stderr.extend_from_slice(&input);
+                            stderr.extend(
+                                serde_json::to_vec(&json!({
+                                    "error": "echoed_payload",
+                                    "contract": "invalid",
+                                    "payload": String::from_utf8_lossy(&input),
+                                }))
+                                .unwrap(),
+                            );
+                            stderr.push(b'\n');
                             let _ = ws.send(Message::Binary(stderr)).await;
                             let mut status = vec![3];
                             status.extend(
@@ -503,6 +511,35 @@ async fn exec_maps_permanent_nonzero_refusal_to_rejected_and_emits_structured_wa
     assert!(log.contains("exit_code=Some(1)"), "{log}");
     assert!(log.contains("injected_bad_handshake"), "{log}");
     assert!(!log.contains(&token), "{log}");
+
+    for (label, exit_code, stderr, expected_token) in [
+        (
+            "layer4_runtime_explicit_refusal",
+            2,
+            "{\"error\":\"runtime_assignment_rejected\",\"refusal\":true}\n2026-12-06T09:15:00Z ERROR layer4_runtime: runtime supervisor stopped error=runtime assignment was rejected\n",
+            "runtime_assignment_rejected",
+        ),
+        (
+            "class_refused",
+            1,
+            "{\"error\":\"policy_denied\",\"class\":\"refused\"}\n",
+            "policy_denied",
+        ),
+    ] {
+        let fixture = Fixture::start(Mode::PermanentRefusal {
+            exit_code,
+            stderr,
+            early_exit: false,
+        })
+        .await;
+        let request = fixture.request();
+        let error = fixture.assign(&request).await.unwrap_err();
+        let crate::AdapterError::Rejected(message) = error else {
+            panic!("case {label} expected Rejected, got {error:?}");
+        };
+        assert!(message.contains(&format!("exit_code={exit_code}")), "{message}");
+        assert!(message.contains(expected_token), "{message}");
+    }
 }
 
 #[tokio::test]
@@ -546,8 +583,7 @@ async fn exec_redacts_control_token_and_custom_secret_env_values_on_refusal() {
 
     let custom_fixture = Fixture::start(Mode::PermanentRefusal {
         exit_code: 1,
-        stderr:
-            "handshake rejected: fixture-secret-val-987654 and fixture-\\\"quoted\\\"-secret-42\n",
+        stderr: "{\"error\":\"handshake rejected: fixture-secret-val-987654 and fixture-\\\"quoted\\\"-secret-42\",\"contract\":\"invalid\"}\n",
         early_exit: false,
     })
     .await;
@@ -575,7 +611,7 @@ async fn exec_redacts_control_token_and_custom_secret_env_values_on_refusal() {
 async fn exec_drains_stderr_and_returns_rejected_on_early_exit_before_stdin_finishes() {
     let fixture = Fixture::start(Mode::PermanentRefusal {
         exit_code: 2,
-        stderr: "early_refusal_before_stdin_eof\n",
+        stderr: "{\"error\":\"early_refusal_before_stdin_eof\",\"contract\":\"invalid\"}\n",
         early_exit: true,
     })
     .await;
@@ -597,41 +633,93 @@ async fn exec_drains_stderr_and_returns_rejected_on_early_exit_before_stdin_fini
 
 #[tokio::test]
 async fn exec_keeps_transient_failures_unavailable_and_succeeds_on_retry() {
-    let mut cases: Vec<(
+    let cases: Vec<(
         &str,
         Option<(&'static str, Option<&'static str>, Option<i32>)>,
         &'static str,
     )> = vec![
         ("missing_status", None, "connection reset"),
         (
-            "internal_error",
+            "internal_error_even_with_typed_json",
             Some(("Failure", Some("InternalError"), Some(1))),
-            "kubelet error",
+            "{\"error\":\"injected_bad_handshake\",\"contract\":\"invalid\"}\n",
         ),
-        ("reason_none", Some(("Failure", None, Some(1))), "generic"),
         (
-            "missing_exit_code",
+            "reason_none_even_with_typed_json",
+            Some(("Failure", None, Some(1))),
+            "{\"error\":\"injected_bad_handshake\",\"contract\":\"invalid\"}\n",
+        ),
+        (
+            "missing_exit_code_even_with_typed_json",
             Some(("Failure", Some("NonZeroExitCode"), None)),
-            "no exit code",
+            "{\"error\":\"injected_bad_handshake\",\"contract\":\"invalid\"}\n",
         ),
         (
-            "sigkill_137",
+            "sigkill_137_even_with_typed_json",
             Some(("Failure", Some("NonZeroExitCode"), Some(137))),
-            "killed",
+            "{\"error\":\"injected_bad_handshake\",\"contract\":\"invalid\"}\n",
         ),
         (
-            "sigterm_143",
+            "sigterm_143_even_with_typed_json",
             Some(("Failure", Some("NonZeroExitCode"), Some(143))),
-            "terminated",
+            "{\"error\":\"injected_bad_handshake\",\"contract\":\"invalid\"}\n",
+        ),
+        (
+            "lost_receipt_stdout_write_plain",
+            Some(("Failure", Some("NonZeroExitCode"), Some(2))),
+            "cannot write runtime assignment receipt\n",
+        ),
+        (
+            "lost_receipt_stdout_write_tracing",
+            Some(("Failure", Some("NonZeroExitCode"), Some(2))),
+            "2026-12-06T09:15:00Z ERROR layer4_runtime: runtime supervisor stopped error=cannot write runtime assignment receipt\n",
+        ),
+        (
+            "plain_unknown_exit_2",
+            Some(("Failure", Some("NonZeroExitCode"), Some(2))),
+            "unexpected plain text failure\n",
+        ),
+        (
+            "empty_stderr_exit_1",
+            Some(("Failure", Some("NonZeroExitCode"), Some(1))),
+            "",
+        ),
+        (
+            "truncated_json",
+            Some(("Failure", Some("NonZeroExitCode"), Some(1))),
+            "{\"error\":\"injected_bad_handshake\",\"contract\":\"invalid\"",
+        ),
+        (
+            "malformed_json",
+            Some(("Failure", Some("NonZeroExitCode"), Some(1))),
+            "{not json}\n",
+        ),
+        (
+            "untyped_json_error",
+            Some(("Failure", Some("NonZeroExitCode"), Some(1))),
+            "{\"error\":\"transient_failure\"}\n",
+        ),
+        (
+            "empty_error_field",
+            Some(("Failure", Some("NonZeroExitCode"), Some(1))),
+            "{\"error\":\"   \",\"contract\":\"invalid\"}\n",
+        ),
+        (
+            "refusal_false_veto",
+            Some(("Failure", Some("NonZeroExitCode"), Some(1))),
+            "{\"error\":\"transient\",\"contract\":\"invalid\",\"refusal\":false}\n",
+        ),
+        (
+            "socket_unavailable",
+            Some(("Failure", Some("NonZeroExitCode"), Some(2))),
+            "runtime assignment socket is unavailable\n",
+        ),
+        (
+            "assignment_timed_out",
+            Some(("Failure", Some("NonZeroExitCode"), Some(2))),
+            "runtime assignment timed out\n",
         ),
     ];
-    for marker in TRANSIENT_ASSIGNMENT_STDERR_MARKERS {
-        cases.push((
-            marker,
-            Some(("Failure", Some("NonZeroExitCode"), Some(2))),
-            marker,
-        ));
-    }
     for (label, status, stderr) in cases {
         let fixture = Fixture::start(Mode::TransientOnceThenSuccess { status, stderr }).await;
         let request = fixture.request();
@@ -648,4 +736,47 @@ async fn exec_keeps_transient_failures_unavailable_and_succeeds_on_retry() {
             .unwrap();
         assert_eq!(fixture.executions.load(Ordering::SeqCst), 2, "{label}");
     }
+}
+
+#[test]
+fn parse_typed_assignment_refusal_accepts_only_positive_bounded_refusals() {
+    assert_eq!(
+        parse_typed_assignment_refusal(
+            b"{\"error\":\"injected_bad_handshake\",\"contract\":\"invalid\"}\n"
+        ),
+        Some(TypedAssignmentRefusal::InvalidContract)
+    );
+    assert_eq!(
+        parse_typed_assignment_refusal(
+            b"{\"error\":\"runtime_assignment_rejected\",\"refusal\":true}\n2026-12-06T09:15:00Z ERROR layer4_runtime: runtime supervisor stopped error=runtime assignment was rejected\n"
+        ),
+        Some(TypedAssignmentRefusal::ExplicitRefusal)
+    );
+    assert_eq!(
+        parse_typed_assignment_refusal(b"{\"error\":\"policy_denied\",\"class\":\"refused\"}\n"),
+        Some(TypedAssignmentRefusal::RefusedClass)
+    );
+    let non_refusals: &[&[u8]] = &[
+        b"",
+        b"cannot write runtime assignment receipt\n",
+        b"2026-12-06T09:15:00Z ERROR layer4_runtime: runtime supervisor stopped error=cannot write runtime assignment receipt\n",
+        b"ERROR layer4_runtime: {\"error\":\"inline\",\"contract\":\"invalid\"}\n",
+        b"{\"error\":\"injected_bad_handshake\"}\n",
+        b"{\"error\":\"\",\"contract\":\"invalid\"}\n",
+        b"{\"error\":\"x\",\"contract\":\"valid\"}\n",
+        b"{\"error\":\"x\",\"refusal\":false}\n",
+        b"{\"error\":\"x\",\"contract\":\"invalid\",\"refusal\":false}\n",
+        b"{\"error\":\"x\",\"class\":\"transient\"}\n",
+        b"{\"error\":\"x\",\"contract\":\"invalid\"",
+        b"{\"version\":1,\"pod_uid\":\"original-pod\",\"environment\":{}}\n",
+        &[0xff, 0xfe],
+    ];
+    for &raw in non_refusals {
+        assert_eq!(parse_typed_assignment_refusal(raw), None);
+    }
+    let oversized = format!(
+        "{{\"error\":\"{}\",\"contract\":\"invalid\"}}",
+        "a".repeat(STDERR_LIMIT)
+    );
+    assert_eq!(parse_typed_assignment_refusal(oversized.as_bytes()), None);
 }

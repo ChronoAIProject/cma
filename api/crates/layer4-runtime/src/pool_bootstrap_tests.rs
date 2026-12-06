@@ -258,3 +258,36 @@ async fn warm_start_requires_downward_pod_identity_and_no_existing_tenant_or_con
         assert!(!directory.socket().exists());
     }
 }
+
+#[tokio::test]
+async fn typed_assignment_refusals_are_distinguished_from_retryable_socket_errors() {
+    let directory = Directory::new();
+    let request = directory.request();
+    assert!(matches!(
+        assign(&directory.socket(), &request).await,
+        Err(AssignError::Retryable(_))
+    ));
+    let (_server, _ready) = directory.start().await;
+    let mut wrong_pod = request.clone();
+    wrong_pod.pod_uid = "replacement-pod".into();
+    assert_eq!(
+        assign(&directory.socket(), &wrong_pod).await,
+        Err(AssignError::Refused {
+            code: "runtime_assignment_rejected",
+            message: "runtime assignment was rejected",
+        })
+    );
+    let mut invalid = request.clone();
+    invalid.version = 0;
+    assert_eq!(
+        assign(&directory.socket(), &invalid).await,
+        Err(AssignError::Refused {
+            code: "invalid_runtime_assignment_request",
+            message: "invalid runtime assignment input",
+        })
+    );
+    let encoded = format_typed_assignment_refusal("runtime_assignment_rejected");
+    let parsed: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(parsed["error"], "runtime_assignment_rejected");
+    assert_eq!(parsed["refusal"], true);
+}

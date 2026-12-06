@@ -18,15 +18,6 @@ const SAFE_ASSIGNMENT_ENV_KEYS: &[&str] = &[
     "CHRONO_RUNTIME_GENERATION",
     "CHRONO_RUNTIME_HOME_IDENTITY",
 ];
-const TRANSIENT_ASSIGNMENT_STDERR_MARKERS: &[&str] = &[
-    "runtime assignment socket is unavailable",
-    "runtime assignment timed out",
-    "runtime assignment input timed out",
-    "runtime assignment input task failed",
-    "cannot read runtime assignment",
-    "cannot send runtime assignment",
-    "cannot finish runtime assignment input",
-];
 
 impl AgentSandboxClient {
     /// The caller must validate/adopt the claim, immutable template and PVC first.
@@ -220,6 +211,8 @@ impl AgentSandboxClient {
                 .as_ref()
                 .and_then(|s| s.reason.as_deref())
                 .unwrap_or("");
+            let typed_refusal =
+                permanent_assignment_refusal(exit_status.as_ref(), exit_code, &stderr);
             tracing::warn!(
                 pod_name = %pod_name,
                 pod_uid = %request.pod_uid,
@@ -227,12 +220,11 @@ impl AgentSandboxClient {
                 status,
                 reason,
                 exit_code = ?exit_code,
+                typed_refusal = typed_refusal.map_or("none", |(_, refusal)| refusal.as_str()),
                 stderr = %sanitized,
                 "runtime assignment command failed"
             );
-            if let Some(code) = exit_code.filter(|_| {
-                is_permanent_assignment_refusal(exit_status.as_ref(), exit_code, &stderr)
-            }) {
+            if let Some((code, _)) = typed_refusal {
                 return Err(rejected(&format!(
                     "runtime assignment refused by pod={pod_name} pod_uid={} exit_code={code} detail={sanitized}",
                     request.pod_uid
@@ -263,25 +255,75 @@ fn exit_code_from_status(status: Option<&KubeStatus>) -> Option<i32> {
         .find_map(|cause| cause.message.as_deref()?.trim().parse::<i32>().ok())
 }
 
-fn is_transient_assignment_stderr(stderr: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(stderr);
-    TRANSIENT_ASSIGNMENT_STDERR_MARKERS
-        .iter()
-        .any(|marker| text.contains(marker))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypedAssignmentRefusal {
+    InvalidContract,
+    ExplicitRefusal,
+    RefusedClass,
 }
 
-fn is_permanent_assignment_refusal(
+impl TypedAssignmentRefusal {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidContract => "invalid_contract",
+            Self::ExplicitRefusal => "explicit_refusal",
+            Self::RefusedClass => "refused_class",
+        }
+    }
+}
+
+fn parse_typed_assignment_refusal(stderr: &[u8]) -> Option<TypedAssignmentRefusal> {
+    if stderr.is_empty() || stderr.len() > STDERR_LIMIT {
+        return None;
+    }
+    let text = std::str::from_utf8(stderr).ok()?;
+    let trimmed = text.trim();
+    if let Some(refusal) = parse_typed_assignment_refusal_json(trimmed) {
+        return Some(refusal);
+    }
+    text.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with('{') && line.ends_with('}'))
+        .find_map(parse_typed_assignment_refusal_json)
+}
+
+fn parse_typed_assignment_refusal_json(candidate: &str) -> Option<TypedAssignmentRefusal> {
+    let value: serde_json::Value = serde_json::from_str(candidate).ok()?;
+    let object = value.as_object()?;
+    object
+        .get("error")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|error| !error.is_empty())?;
+    if object.get("refusal").and_then(serde_json::Value::as_bool) == Some(false) {
+        return None;
+    }
+    if object.get("contract").and_then(serde_json::Value::as_str) == Some("invalid") {
+        return Some(TypedAssignmentRefusal::InvalidContract);
+    }
+    if object.get("refusal").and_then(serde_json::Value::as_bool) == Some(true) {
+        return Some(TypedAssignmentRefusal::ExplicitRefusal);
+    }
+    if object.get("class").and_then(serde_json::Value::as_str) == Some("refused") {
+        return Some(TypedAssignmentRefusal::RefusedClass);
+    }
+    None
+}
+
+fn permanent_assignment_refusal(
     status: Option<&KubeStatus>,
     exit_code: Option<i32>,
     stderr: &[u8],
-) -> bool {
-    let Some(status) = status else {
-        return false;
-    };
-    status.status.as_deref() == Some("Failure")
-        && status.reason.as_deref() == Some("NonZeroExitCode")
-        && exit_code.is_some_and(|code| (1..=127).contains(&code))
-        && !is_transient_assignment_stderr(stderr)
+) -> Option<(i32, TypedAssignmentRefusal)> {
+    let status = status?;
+    if status.status.as_deref() != Some("Failure")
+        || status.reason.as_deref() != Some("NonZeroExitCode")
+    {
+        return None;
+    }
+    let code = exit_code.filter(|code| (1..=127).contains(code))?;
+    let refusal = parse_typed_assignment_refusal(stderr)?;
+    Some((code, refusal))
 }
 
 fn json_escaped_interior(value: &str) -> Option<String> {
