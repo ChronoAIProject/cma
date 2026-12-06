@@ -39,6 +39,7 @@ impl MemberQueue {
 
     async fn acquire(
         self: &Arc<Self>,
+        member: &str,
         deadline: Instant,
         maintenance: bool,
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
@@ -84,7 +85,11 @@ impl MemberQueue {
                     if let Some(waiter) = &mut normal {
                         waiter.ticket = None;
                     }
-                    return MemberPermit(self.clone(), None);
+                    return MemberPermit {
+                        member: member.to_owned(),
+                        queue: self.clone(),
+                        timing: None,
+                    };
                 }
                 if Instant::now() >= deadline {
                     std::future::pending::<()>().await;
@@ -149,7 +154,7 @@ impl MemberAdmission {
         maintenance: bool,
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
         let queue = self.lane(member);
-        queue.acquire(deadline, maintenance).await
+        queue.acquire(member, deadline, maintenance).await
     }
 
     pub(crate) async fn admit_member(
@@ -166,7 +171,7 @@ impl MemberAdmission {
             if let Some(timing) = &mut timing {
                 timing.acquired(Instant::now());
             }
-            permit.1 = timing.take();
+            permit.timing = timing.take();
         }
         metrics::histogram!(
             "cma_member_write_admission_wait_seconds",
@@ -256,17 +261,25 @@ impl Drop for NormalWaiter<'_> {
     }
 }
 
-pub(crate) struct MemberPermit(Arc<MemberQueue>, Option<AdmissionTiming>);
+pub(crate) struct MemberPermit {
+    member: String,
+    queue: Arc<MemberQueue>,
+    timing: Option<AdmissionTiming>,
+}
 
 impl MemberPermit {
+    pub(in crate::store) fn member(&self) -> &str {
+        &self.member
+    }
+
     pub(in crate::store) fn diagnostic_id(&self) -> Option<u64> {
-        self.1.as_ref().map(|timing| timing.id)
+        self.timing.as_ref().map(|timing| timing.id)
     }
 }
 
 impl Drop for MemberPermit {
     fn drop(&mut self) {
-        self.0.state.send_modify(|state| state.held = false);
+        self.queue.state.send_modify(|state| state.held = false);
     }
 }
 

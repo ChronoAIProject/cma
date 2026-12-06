@@ -94,6 +94,23 @@ fn read_checkpoint(document: Document) -> Result<CheckpointDoc, SandboxStoreErro
 enum PublishError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+    NeedMembers(Vec<String>),
+}
+
+impl From<crate::store::agent_ownership::CapturedFenceError> for PublishError {
+    fn from(error: crate::store::agent_ownership::CapturedFenceError) -> Self {
+        match error {
+            crate::store::agent_ownership::CapturedFenceError::NeedMembers(members) => {
+                Self::NeedMembers(members)
+            }
+            crate::store::agent_ownership::CapturedFenceError::Fence(
+                crate::store::agent_ownership::FenceError::Domain(error),
+            ) => Self::Domain(error),
+            crate::store::agent_ownership::CapturedFenceError::Fence(
+                crate::store::agent_ownership::FenceError::Driver(error),
+            ) => Self::Driver(error),
+        }
+    }
 }
 
 impl From<LifecycleLoadError> for PublishError {
@@ -137,6 +154,7 @@ pub(super) async fn publish_checkpoint(
     enum Step {
         Committed,
         Retry,
+        NeedMembers(Vec<String>),
         Domain(SandboxStoreError),
         Unknown(
             PublicationReceipt,
@@ -145,35 +163,50 @@ pub(super) async fn publish_checkpoint(
         ),
     }
 
-    let member = (!mutation.nonblocking && !mutation.checkpoint.conversations.is_empty())
-        .then(|| store.admitted_local_member())
-        .flatten();
+    let mut target_members: std::collections::BTreeSet<String> = store
+        .checkpoint_fence_members(&mutation)
+        .into_iter()
+        .collect();
+    let deadline = store_deadline();
     let mut last_transient = None;
-    for attempt in 0..TRANSACTION_ATTEMPTS {
-        if attempt > 0 {
+    let mut attempt = 0usize;
+    let mut member_refreshes = 0usize;
+    let mut yield_before_attempt = false;
+    while attempt < TRANSACTION_ATTEMPTS {
+        if yield_before_attempt {
             tokio::task::yield_now().await;
+            yield_before_attempt = false;
         }
-        let (mut session, admission) = match store
-            .open_admitted_session(member, store_deadline(), "sandbox_checkpoint")
-            .await
-        {
-            Ok(opened) => opened,
-            Err(AdmittedOpenError::Timeout) => {
-                return Err(SandboxStoreError::Unavailable(
-                    "member write admission deadline exceeded".into(),
-                ));
-            }
-            Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            Err(AdmittedOpenError::Driver(error)) => {
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
+        let (mut session, admission) = {
+            let members: Vec<&str> = target_members.iter().map(String::as_str).collect();
+            match store
+                .open_admitted_session_for_members(&members, deadline, "sandbox_checkpoint")
+                .await
+            {
+                Ok(opened) => opened,
+                Err(AdmittedOpenError::Timeout) => {
+                    return Err(SandboxStoreError::Unavailable(
+                        "member write admission deadline exceeded".into(),
+                    ));
+                }
+                Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
+                    last_transient = Some(error.to_string());
+                    attempt += 1;
+                    yield_before_attempt = true;
+                    continue;
+                }
+                Err(AdmittedOpenError::Driver(error)) => {
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
             }
         };
         let step = with_member_permit(admission, async {
             let receipt = match transaction::attempt(store, &mutation, &mut session).await {
                 Ok(receipt) => receipt,
+                Err(PublishError::NeedMembers(missing)) => {
+                    let _ = session.abort_guarded().await;
+                    return Ok(Step::NeedMembers(missing));
+                }
                 Err(PublishError::Domain(error)) => {
                     let _ = session.abort_guarded().await;
                     return Ok(Step::Domain(error));
@@ -205,7 +238,19 @@ pub(super) async fn publish_checkpoint(
         .await?;
         match step {
             Step::Committed => return Ok(()),
-            Step::Retry => continue,
+            Step::Retry => {
+                attempt += 1;
+                yield_before_attempt = true;
+                continue;
+            }
+            Step::NeedMembers(missing) => {
+                member_refreshes += 1;
+                if member_refreshes > TRANSACTION_ATTEMPTS {
+                    return Err(SandboxStoreError::Conflict);
+                }
+                target_members.extend(missing);
+                continue;
+            }
             Step::Domain(error) => {
                 if (error == SandboxStoreError::Duplicate
                     || (mutation.nonblocking && error == SandboxStoreError::Conflict))
