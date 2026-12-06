@@ -82,6 +82,11 @@ pub(in crate::store) async fn apply(
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
+    // The Revive transaction owns the outcome while the command is parked.
+    if row.get_str("status").ok() == Some(records::ADMITTED) && row.contains_key("revive_operation")
+    {
+        return Err(CommandLedgerError::StaleClaim.into());
+    }
     let mut current = records::read(&row)?;
     if current.receipt != expected.receipt || current.key_sha256 != expected.key_sha256 {
         return Err(CommandLedgerError::Corrupt.into());

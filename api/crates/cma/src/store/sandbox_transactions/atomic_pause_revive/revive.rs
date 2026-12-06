@@ -1,3 +1,4 @@
+use crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND;
 use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
@@ -19,6 +20,8 @@ use super::{
     conflict, corrupt, db_unavailable, domain_error, guarded_error, retained_publication_filter,
     CurrentRevivePublication, RetainedAgentPublication, ReviveCredentialRenewal,
 };
+#[path = "revive/command_settlement.rs"]
+mod command_settlement;
 
 impl MongoSandboxStore {
     /// Stage the same-image first leg of a scoped retained runtime grant.
@@ -224,7 +227,7 @@ impl MongoSandboxStore {
             let encode = |error: bson::error::Error| corrupt(error.to_string());
             let write = phases.prepare_phase_c(
                 ctx,
-                doc! {"$set": fields},
+                doc! {"$set": fields, "$unset": {REVIVE_TRIGGER_COMMAND: ""}},
                 doc! {
                     "dispatch_sha256": dispatch_sha256,
                     "receipt_sha256": receipt_sha256,
@@ -312,7 +315,7 @@ impl MongoSandboxStore {
             }
             self.clear_retained_reopen_tombstones(session, next, ctx.lease.op_fence, &tombstones)
                 .await?;
-            self.settle_published_revive_commands(session, ctx, &mutation)
+            self.settle_published_revive_commands(session, ctx, &mutation, &row)
                 .await?;
             crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
                 .await?;
@@ -367,50 +370,6 @@ impl MongoSandboxStore {
             "Revive publication confirmed"
         );
         Ok(result)
-    }
-
-    async fn settle_published_revive_commands(
-        &self,
-        session: &mut ClientSession,
-        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
-        mutation: &layer2_core::sandbox::store::SandboxLifecycleMutation,
-    ) -> Result<(), ApplyError> {
-        use crate::store::agent_commands::binding::{CommandReviveOperation, ReviveSettlement};
-        use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
-        use layer2_core::sandbox::AgentStatus;
-
-        for change in &mutation.agents {
-            let child = &change.agent;
-            let outcome = match child.status {
-                AgentStatus::Ready => ReviveSettlement::Runnable,
-                AgentStatus::Failed => ReviveSettlement::Failed(CommandFailure {
-                    code: CommandFailureCode::AgentUnavailable,
-                    at: mutation.appended_at.clone(),
-                }),
-                _ => return Err(conflict()),
-            };
-            self.settle_revive(
-                session,
-                CommandReviveOperation {
-                    sandbox_id: &ctx.sandbox_id,
-                    op_id: &ctx.lease.op_id,
-                    op_fence: ctx.lease.op_fence,
-                },
-                &child.id,
-                SandboxStatus::Active,
-                outcome,
-            )
-            .await
-            .map_err(|error| match error {
-                crate::store::agent_commands::ApplyError::Domain(error) => {
-                    ApplyError::Domain(crate::store::agent_commands::binding::domain_error(error))
-                }
-                crate::store::agent_commands::ApplyError::Driver(error) => {
-                    ApplyError::Driver(error)
-                }
-            })?;
-        }
-        Ok(())
     }
 }
 

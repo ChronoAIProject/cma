@@ -79,13 +79,30 @@ async fn admit_shared(
     agent: &Agent,
     parent: &Sandbox,
 ) -> AdmittedAgentCommand {
+    store
+        .reserve_command(shared_message_reservation(store, agent, parent, "shared").await)
+        .await
+        .unwrap();
+    store
+        .claim_next_command(claim_request(agent, "worker", &layer2_core::now_rfc3339()))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn shared_message_reservation(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    parent: &Sandbox,
+    key: &str,
+) -> CommandReservation {
     let snapshot = store
         .resource_access_snapshot(&ResourceTarget::Agent {
             agent_id: agent.id.clone(),
         })
         .await
         .unwrap();
-    let mut request = live_request(agent, parent, "shared");
+    let mut request = live_request(agent, parent, key);
     request.envelope.actor = context().actor;
     request.envelope.owner = snapshot
         .scope(&ResourceTarget::Agent {
@@ -94,12 +111,7 @@ async fn admit_shared(
         .unwrap()
         .owner;
     request.policy = snapshot.fence();
-    store.reserve_command(request).await.unwrap();
-    store
-        .claim_next_command(claim_request(agent, "worker", &layer2_core::now_rfc3339()))
-        .await
-        .unwrap()
-        .unwrap()
+    request
 }
 
 async fn proof(

@@ -1,5 +1,6 @@
 //! Commit one fenced Sandbox state transition with its ledger event.
 use super::*;
+use crate::store::agent_commands::binding::CommandReviveOperation;
 use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox, SandboxStatus};
 
 #[path = "sandbox_save/operation_phase.rs"]
@@ -103,13 +104,27 @@ pub(super) async fn apply(
         appended_at: event_at.to_owned(),
         kind: event.clone(),
     };
-    if revival_receipt.is_some()
-        && current.status == SandboxStatus::Paused
-        && sandbox.status == SandboxStatus::Reviving
-    {
+    if let Some(proof) = revival.0.filter(|_| {
+        current.status == SandboxStatus::Paused && sandbox.status == SandboxStatus::Reviving
+    }) {
         store
             .stage_command_revive(session, &current, &aggregate, sandbox)
             .await?;
+        let lease = sandbox
+            .in_flight_operation()
+            .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+        store
+            .park_revive_trigger(
+                session,
+                CommandReviveOperation {
+                    sandbox_id: &sandbox.id,
+                    op_id: &lease.op_id,
+                    op_fence: lease.op_fence,
+                },
+                proof.command().clone(),
+            )
+            .await
+            .map_err(command_revival::command_error)?;
         return Ok(Receipt::SaveSandbox(saved_event, revival_receipt, None));
     }
     let mut fields = sandbox_replacement_fields(sandbox).map_err(ApplyError::Domain)?;

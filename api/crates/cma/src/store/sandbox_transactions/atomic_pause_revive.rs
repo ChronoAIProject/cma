@@ -38,6 +38,7 @@ pub(in crate::store) const RETAINED_OPERATION_RESET_FIELDS: &[&str] = &[
     "op_retry_at_ms",
     "op_rollback_cause",
     "op_committed_phase",
+    crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND,
     "op_revive_dispatch",
     "op_revive_receipt_sha256",
     "op_revive_receiver_predecessor",
