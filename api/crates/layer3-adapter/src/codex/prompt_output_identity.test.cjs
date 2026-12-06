@@ -8,6 +8,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { controlledBinary, control } = require("./native_control_fixture.cjs");
 const { processRpc } = require("./native_tools_fixture.cjs");
 const { applyNativeBoundDispatch, withoutNativeBoundDispatch } = require("./native_bound_dispatch.cjs");
+const { withoutStartupFastPath } = require("./startup_fast_path.cjs");
 const { bridgePath } = require("./persist_conversations.cjs");
 const { promptOutputIdentity, withoutPromptOutputIdentity } = require("./prompt_output_identity.cjs");
 
@@ -51,7 +52,7 @@ test("prompt output patch requires the reviewed source and is reversible", () =>
 });
 
 test("native dispatch composition preserves the reviewed prompt output source", () => {
-  const installed = readFileSync(program, "utf8");
+  const installed = withoutStartupFastPath(readFileSync(program, "utf8"));
   const identity = withoutNativeBoundDispatch(installed);
   const candidate = applyNativeBoundDispatch(identity);
   assert.equal(withoutNativeBoundDispatch(candidate), identity);

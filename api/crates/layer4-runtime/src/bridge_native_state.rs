@@ -4,10 +4,8 @@ use layer3_adapter::wire::v4::OpenAgentSignInNotice;
 use layer3_adapter::{ConversationId, PromptIdentity, PromptResponse, RequestPermissionRequest};
 use serde_json::{json, Value};
 use std::io;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Mutex,
-};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tokio::sync::oneshot;
 
 use crate::bridge::{Bridge, StartupConversation};
@@ -20,16 +18,17 @@ struct StartupCall {
 #[derive(Default)]
 pub(in crate::bridge) struct Startup {
     started: AtomicBool,
+    #[cfg(target_os = "linux")]
+    persist_deferred: AtomicBool,
     pending: Mutex<Option<StartupCall>>,
     sign_in: Mutex<Option<OpenAgentSignInNotice>>,
 }
 
 impl Startup {
     pub(in crate::bridge) fn observe_sign_in(&self, frame: &[u8]) -> Option<Vec<u8>> {
-        self.pending
-            .lock()
-            .expect("startup state lock poisoned")
-            .as_ref()?;
+        let pending = self.pending.lock().expect("startup state lock poisoned");
+        pending.as_ref()?;
+        drop(pending);
         let frame: Value = serde_json::from_slice(frame).ok()?;
         if frame.get("method").and_then(Value::as_str) != Some("elicitation/create") {
             return None;
@@ -62,8 +61,7 @@ impl Startup {
         } else {
             "decline"
         };
-        // Accept the browser challenge for presentation. The provider still
-        // controls when the opening conversation completes.
+        // Accept the browser challenge; the provider still controls completion.
         serde_json::to_vec(&json!({"jsonrpc": "2.0", "id": id, "result": {"action": action}})).ok()
     }
 
@@ -90,9 +88,13 @@ impl Bridge {
             .clone()
     }
 
-    /// Verify one native conversation before publishing this bridge. If the
-    /// future fails or is cancelled, the slot owner must finish process cleanup
-    /// and use the durable open record to decide whether another launch is safe.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn persist_deferred(&self) -> bool {
+        self.startup.persist_deferred.load(Ordering::Acquire)
+    }
+
+    /// Verify one native conversation before publishing; on failure/cancel,
+    /// the slot owner cleans up and checks the durable record before relaunch.
     pub(crate) async fn verify_startup(
         &self,
         cwd: &str,
@@ -106,27 +108,12 @@ impl Bridge {
             ));
         }
         let verify = async {
+            let init = json!({"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "elicitation": {"url": {}}, "_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["sessionFailure"]}}}}});
             let initialized = self
-                .startup_call(
-                    deadline,
-                    "cma-runtime-initialize",
-                    "initialize",
-                    json!({
-                        "protocolVersion": 1,
-                        "clientCapabilities": {
-                            "fs": { "readTextFile": false, "writeTextFile": false },
-                            "elicitation": { "url": {} },
-                            "_meta": {
-                                "jetbrains": { "air": { "version": 1, "capabilities": ["sessionFailure"] } }
-                            }
-                        }
-                    }),
-                )
+                .startup_call(deadline, "cma-runtime-initialize", "initialize", init)
                 .await?;
             if initialized.get("protocolVersion").and_then(Value::as_u64) != Some(1) {
-                return Err(invalid_startup(
-                    "native initialization returned another protocol",
-                ));
+                return Err(invalid("native initialization returned another protocol"));
             }
             let servers: Vec<_> = crate::link::startup_access_tool().into_iter().collect();
             let mut params = json!({ "cwd": cwd, "mcpServers": servers });
@@ -136,7 +123,7 @@ impl Bridge {
                     if initialized.pointer("/agentCapabilities/loadSession")
                         != Some(&Value::Bool(true))
                     {
-                        return Err(invalid_startup(
+                        return Err(invalid(
                             "native agent does not support loading a conversation",
                         ));
                     }
@@ -144,7 +131,7 @@ impl Bridge {
                     ("session/load", Some(id))
                 }
                 StartupConversation::Load(_) => {
-                    return Err(invalid_startup("native conversation ID is invalid"));
+                    return Err(invalid("native conversation ID is invalid"));
                 }
             };
             let result = self
@@ -154,9 +141,13 @@ impl Bridge {
                 (Some(id), None) => Ok(id.clone()),
                 (Some(id), Some(value)) if value.as_str() == Some(id.0.as_ref()) => Ok(id.clone()),
                 (None, Some(Value::String(id))) if valid_conversation_id(id) => {
+                    #[cfg(target_os = "linux")]
+                    if result.pointer("/_meta/cma/persistDeferred") == Some(&Value::Bool(true)) {
+                        self.startup.persist_deferred.store(true, Ordering::Release);
+                    }
                     Ok(ConversationId::new(id.as_str()))
                 }
-                _ => Err(invalid_startup(
+                _ => Err(invalid(
                     "native startup returned a different or missing conversation",
                 )),
             }
@@ -183,37 +174,37 @@ impl Bridge {
             return Err(io::Error::from(io::ErrorKind::TimedOut));
         }
         let (reply, receiver) = oneshot::channel();
-        let frame = serde_json::to_vec(&json!({
-            "jsonrpc": "2.0", "id": id, "method": method, "params": params
-        }))?;
-        self.startup
+        let frame = serde_json::to_vec(
+            &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        )?;
+        let mut pending = self
+            .startup
             .pending
             .lock()
-            .expect("startup state lock poisoned")
-            .replace(StartupCall { id, reply });
+            .expect("startup state lock poisoned");
+        pending.replace(StartupCall { id, reply });
+        drop(pending);
+        let pipe = |msg| io::Error::new(io::ErrorKind::BrokenPipe, msg);
         if !self.send_input(frame, None).await {
-            return Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "native startup input was closed",
-            ));
+            return Err(pipe("native startup input was closed"));
         }
-        let mut response = receiver.await.map_err(|_| {
-            io::Error::new(io::ErrorKind::BrokenPipe, "native startup reply was lost")
-        })?;
+        let mut response = receiver
+            .await
+            .map_err(|_| pipe("native startup reply was lost"))?;
         if response.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
             || response.get("error").is_some()
         {
-            return Err(invalid_startup("native startup was refused"));
+            return Err(invalid("native startup was refused"));
         }
         let result = response["result"].take();
         if !result.is_object() {
-            return Err(invalid_startup("native startup returned no result"));
+            return Err(invalid("native startup returned no result"));
         }
         Ok(result)
     }
 }
 
-fn invalid_startup(detail: &'static str) -> io::Error {
+fn invalid(detail: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, detail)
 }
 
@@ -369,7 +360,11 @@ impl NativeObservation {
             }
             return;
         }
-        if self.pending_close.as_ref().is_some_and(|id| value.get("id") == Some(id)) {
+        if self
+            .pending_close
+            .as_ref()
+            .is_some_and(|id| value.get("id") == Some(id))
+        {
             self.pending_close = None;
             if value.get("error").is_some()
                 || value.get("result").is_none_or(|result| !result.is_object())

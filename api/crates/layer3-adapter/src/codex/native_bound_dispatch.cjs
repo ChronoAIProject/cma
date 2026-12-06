@@ -199,6 +199,7 @@ function applyNativeBoundDispatch(source) {
 }
 
 function withoutNativeBoundDispatch(source) {
+  source = require("./startup_fast_path.cjs").withoutStartupFastPath(source);
   if (!source.includes(stopMarker)) return source;
   // An already packaged historical composition can still be inspected.
   const historical = createHash("sha256").update(source).digest("hex") === "11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4";
