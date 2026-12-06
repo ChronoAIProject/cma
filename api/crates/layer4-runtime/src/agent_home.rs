@@ -122,6 +122,7 @@ pub(crate) async fn populate_home_stage(
     stage: &StagedHome,
 ) -> Result<()> {
     let planned = validate_plan(plan)?;
+    crate::agent_home_template::seed(&stage.staging, &planned)?;
     for file in &plan.files {
         write_file(&stage.staging, file)?;
     }

@@ -1,6 +1,10 @@
 use std::io::{BufRead as _, Read as _};
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", test))]
+use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use layer3_adapter::ConversationId;
 use layer3_adapter::ConversationSnapshot;
 use sha2::{Digest, Sha256};
 
@@ -10,6 +14,12 @@ use crate::failure::{Result, RuntimeError};
 const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_OPENING_BYTES: u64 = 64 * 1024;
 const MAX_ENTRIES: usize = 100_000;
+#[cfg(target_os = "linux")]
+const DEFERRED_PERSIST_WAIT: Duration = Duration::from_secs(3);
+#[cfg(any(target_os = "linux", test))]
+const DEFERRED_PERSIST_POLL: Duration = Duration::from_millis(15);
+#[cfg(target_os = "linux")]
+const DEFERRED_PERSIST_SETTLE: Duration = Duration::from_millis(25);
 
 #[cfg(test)]
 fn capture(agent_home: &Path) -> Result<ConversationSnapshot> {
@@ -39,6 +49,51 @@ pub(crate) fn capture_named(agent_home: &Path, expected: &str) -> Result<Convers
 
 pub(crate) fn verify_named(agent_home: &Path, expected: &str) -> Result<()> {
     named_file(agent_home, expected).map(|_| ())
+}
+
+/// If startup deferred flushing an empty conversation, wait briefly for the
+/// conversation header to appear before closing stdin or stopping the process.
+#[cfg(target_os = "linux")]
+pub(crate) async fn wait_before_quiesce(
+    bridge: &crate::bridge::Bridge,
+    home: &str,
+    confirmed: Option<&ConversationId>,
+) {
+    if !bridge.persist_deferred() {
+        return;
+    }
+    let Some(id) = confirmed else {
+        return;
+    };
+    let waited = wait_named_present(Path::new(home), &id.0, DEFERRED_PERSIST_WAIT, || {
+        bridge.is_ended()
+    })
+    .await;
+    if waited && !bridge.is_ended() {
+        tokio::time::sleep(DEFERRED_PERSIST_SETTLE).await;
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+async fn wait_named_present(
+    agent_home: &Path,
+    expected: &str,
+    timeout: Duration,
+    ended: impl Fn() -> bool,
+) -> bool {
+    if verify_named(agent_home, expected).is_ok() {
+        return false;
+    }
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if ended() || tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(DEFERRED_PERSIST_POLL).await;
+        if verify_named(agent_home, expected).is_ok() {
+            return true;
+        }
+    }
 }
 
 /// Carry the verified retained conversation directory into a staged owner home.
@@ -246,6 +301,38 @@ mod tests {
         assert_eq!(
             verify_named(&root, "conversation-7").unwrap_err().code,
             "conversation_ambiguous"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn wait_named_present_handles_immediate_delayed_and_ended_paths() {
+        let root = std::env::temp_dir().join(format!("cma-conversation-{}", uuid::Uuid::new_v4()));
+        let sessions = root.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let line = serde_json::to_vec(&serde_json::json!({"payload": {"id": "conv-1"}})).unwrap();
+        let file = sessions.join("rollout.jsonl");
+
+        assert!(
+            !wait_named_present(&root, "conv-1", Duration::from_secs(1), || true).await,
+            "ended bridge must exit immediately without waiting"
+        );
+
+        let writer_file = file.clone();
+        let writer_line = line.clone();
+        let writer = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            std::fs::write(&writer_file, &writer_line).unwrap();
+        });
+        assert!(
+            wait_named_present(&root, "conv-1", Duration::from_secs(1), || false).await,
+            "delayed header write must be observed before deadline"
+        );
+        writer.await.unwrap();
+
+        assert!(
+            !wait_named_present(&root, "conv-1", Duration::from_secs(1), || false).await,
+            "already-present header must return immediately without sleeping"
         );
         std::fs::remove_dir_all(root).unwrap();
     }

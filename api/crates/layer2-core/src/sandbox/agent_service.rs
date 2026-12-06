@@ -227,7 +227,16 @@ impl AgentService {
             .require([RuntimeCapability::Conversation])
             .map_err(|capability| AgentServiceError::CapabilityUnsupported { capability })?;
         validate_title(request.title.as_deref())?;
-        let workspace = self.owned_workspace(caller, workspace_id).await?;
+        let (workspace, revision) =
+            tokio::join!(self.owned_workspace(caller, workspace_id), async {
+                if frozen_profile {
+                    self.exact_revision(&request.profile).await
+                } else {
+                    self.read_visible_revision(&caller.subject, &request.profile)
+                        .await
+                }
+            });
+        let workspace = workspace?;
         let sandbox = self.parent_sandbox(caller, &workspace).await?;
         let bootstrap = matches!(&request.origin, AgentOrigin::Lifecycle { operation_id }
             if sandbox.accepts_lifecycle_bootstrap(operation_id))
@@ -237,16 +246,6 @@ impl AgentService {
         {
             return Err(AgentServiceError::WorkspaceNotReady);
         }
-        let (connections, revision) =
-            tokio::join!(self.connections.check_sandbox(&sandbox), async {
-                if frozen_profile {
-                    self.exact_revision(&request.profile).await
-                } else {
-                    self.read_visible_revision(&caller.subject, &request.profile)
-                        .await
-                }
-            });
-        connections?;
         if !bootstrap && !sandbox.accepts_creation_admission() {
             return Err(AgentServiceError::SandboxNotReady);
         }
@@ -373,10 +372,12 @@ impl AgentService {
         consumer: &SubjectId,
         reference: &AgentProfileRef,
     ) -> Result<AgentProfileRevision, AgentServiceError> {
-        let profile = self
-            .profiles
-            .agent_profile(&reference.id)
-            .await
+        let (profile, revision) = tokio::join!(
+            self.profiles.agent_profile(&reference.id),
+            self.profiles
+                .agent_profile_revision(&reference.id, reference.revision),
+        );
+        let profile = profile
             .map_err(profile_error)?
             .ok_or(AgentServiceError::ProfileNotFound)?;
         validate_agent_profile(reference, &profile).map_err(profile_error)?;
@@ -385,7 +386,11 @@ impl AgentService {
         {
             return Err(AgentServiceError::ProfileNotFound);
         }
-        self.exact_revision(reference).await
+        let revision = revision
+            .map_err(profile_error)?
+            .ok_or(AgentServiceError::ProfileNotFound)?;
+        validate_agent_revision(reference, &revision).map_err(profile_error)?;
+        Ok(revision)
     }
 
     async fn exact_revision(
