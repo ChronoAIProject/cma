@@ -117,6 +117,24 @@ async fn open_complete(fixture: &Fixture) -> crate::Result<HostedMutationReceipt
         .await
 }
 
+async fn stop_agent(fixture: &Fixture) -> crate::Result<HostedMutationReceipt> {
+    let (open, _) = super::super::super::open::open_fixture();
+    let mut provenance = open.provenance.unwrap();
+    provenance.runtime.sandbox_id = "sandbox-one".into();
+    let request = FencedRequest::new_v4(
+        7,
+        crate::wire::v4::StopAgentPayload {
+            rt_op_id: "d".repeat(64),
+            slot: AgentSlot::new("agent-a"),
+        },
+        provenance,
+    );
+    fixture
+        .transport
+        .exchange_mutation(&handle(), &HostedMutation::Stop(request))
+        .await
+}
+
 async fn resources(fixture: &Fixture) -> crate::Result<ResponseFrame> {
     fixture
         .transport
@@ -150,8 +168,8 @@ async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_read
     fixture.transport.exchange(&handle(), status).await.unwrap();
     assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 3);
     assert!(matches!(
-        open_complete(&fixture).await.unwrap(),
-        HostedMutationReceipt::OpenComplete(_)
+        stop_agent(&fixture).await.unwrap(),
+        HostedMutationReceipt::Stop(_)
     ));
     assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 6);
     assert_eq!(
@@ -232,12 +250,9 @@ async fn native_http_checks_current_pod_after_waiting_for_exclusive_checkout() {
 async fn native_http_concurrent_calls_serialize_without_mixing_status_and_mutation_replies() {
     let fixture = fixture().await;
     resources(&fixture).await.unwrap();
-    let (resources, opened) = tokio::join!(resources(&fixture), open_complete(&fixture));
+    let (resources, stopped) = tokio::join!(resources(&fixture), stop_agent(&fixture));
     assert!(matches!(resources.unwrap(), ResponseFrame::Resources(_)));
-    assert!(matches!(
-        opened.unwrap(),
-        HostedMutationReceipt::OpenComplete(_)
-    ));
+    assert!(matches!(stopped.unwrap(), HostedMutationReceipt::Stop(_)));
     assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
@@ -250,7 +265,7 @@ async fn native_http_lost_partial_error_oversized_and_invalid_replies_poison_wit
         resources(&fixture).await.unwrap();
         fixture.state.fault.store(fault, Ordering::SeqCst);
         let result = if fault == 1 {
-            open_complete(&fixture).await.map(|_| ())
+            stop_agent(&fixture).await.map(|_| ())
         } else {
             resources(&fixture).await.map(|_| ())
         };

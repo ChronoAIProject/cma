@@ -31,6 +31,7 @@ pub(super) async fn respond(
         return false;
     }
     match fault % 1000 {
+        0 => {}
         1 => {
             stream
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")

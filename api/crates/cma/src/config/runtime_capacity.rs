@@ -9,7 +9,7 @@ pub(super) fn from_lookup(
         stream_limit: number(lookup, "CHRONO_RUNTIME_STREAM_LIMIT", 64, 1, 4096)?,
         request_limit: number(lookup, "CHRONO_RUNTIME_REQUEST_LIMIT", 32, 1, 4096)?,
         stream_reserve: number(lookup, "CHRONO_RUNTIME_STREAM_RESERVE", 0, 0, 4095)?,
-        request_reserve: number(lookup, "CHRONO_RUNTIME_REQUEST_RESERVE", 0, 0, 4095)?,
+        request_reserve: number(lookup, "CHRONO_RUNTIME_REQUEST_RESERVE", 8, 0, 4095)?,
         native_http_session_reserve: number(
             lookup,
             "CHRONO_RUNTIME_NATIVE_HTTP_SESSION_RESERVE",

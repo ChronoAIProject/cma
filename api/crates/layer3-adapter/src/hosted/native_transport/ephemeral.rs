@@ -1,0 +1,369 @@
+//! Dedicated unpooled native HTTP exchange for long-running agent opens,
+//! plus shared HTTP/1.1 request/response execution.
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper_util::rt::TokioIo;
+use tokio::sync::watch;
+
+use super::super::native_pool::{AbortOnDrop, NativeConnection, NativeHttpLane};
+use super::super::*;
+use super::{
+    caller_witness, cancelled_exchange, unavailable, NativeHttpObservation, HTTP_OBSERVATION,
+};
+use crate::agent_sandbox::PodBinding;
+use crate::owner_protocol::ReceiverSettlementFailure as SettlementFailure;
+
+pub(in crate::hosted::provider_transport) struct EphemeralFence {
+    identity: NativeRuntimeIdentity,
+    binding: PodBinding,
+    cancelled: std::sync::Weak<watch::Sender<bool>>,
+}
+
+pub(in crate::hosted::provider_transport) fn cancel_runtime(
+    state: &mut TransportState,
+    handle: &RuntimeHandle,
+) {
+    state.native_http.retain(|(runtime, _), slot| {
+        if runtime == handle {
+            slot.cancel();
+            false
+        } else {
+            true
+        }
+    });
+    if let Some(fences) = state.native_ephemeral.remove(handle) {
+        for fence in fences {
+            if let Some(cancelled) = fence.cancelled.upgrade() {
+                cancelled.send_replace(true);
+            }
+        }
+    }
+}
+
+pub(in crate::hosted::provider_transport) fn cancel_all_incarnation(
+    state: &mut TransportState,
+    handle: &RuntimeHandle,
+    identity: &NativeRuntimeIdentity,
+    binding: &PodBinding,
+) {
+    cancel_incarnation_excluding(state, handle, identity, binding, None);
+}
+
+fn cancel_incarnation_excluding(
+    state: &mut TransportState,
+    handle: &RuntimeHandle,
+    identity: &NativeRuntimeIdentity,
+    binding: &PodBinding,
+    exclude: Option<&Arc<watch::Sender<bool>>>,
+) {
+    state.native_http.retain(|(runtime, _), slot| {
+        if runtime == handle && slot.identity == *identity && slot.binding == *binding {
+            slot.cancel();
+            false
+        } else {
+            true
+        }
+    });
+    if let Some(fences) = state.native_ephemeral.get_mut(handle) {
+        fences.retain(|fence| {
+            let Some(cancelled) = fence.cancelled.upgrade() else {
+                return false;
+            };
+            if fence.identity == *identity && fence.binding == *binding {
+                if exclude.is_none_or(|skip| !Arc::ptr_eq(&cancelled, skip)) {
+                    cancelled.send_replace(true);
+                }
+                false
+            } else {
+                true
+            }
+        });
+        if fences.is_empty() {
+            state.native_ephemeral.remove(handle);
+        }
+    }
+}
+
+pub(super) struct SentNativeHttp {
+    pub(super) status: http::StatusCode,
+    pub(super) bytes: Vec<u8>,
+    pub(super) content_type: Option<http::HeaderValue>,
+    pub(super) desktop_state: Option<&'static str>,
+}
+
+impl ProviderHostedControlTransport {
+    pub(in crate::hosted::provider_transport) async fn native_mutation_http(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        url: url::Url,
+        body: Vec<u8>,
+        limit: usize,
+        policy: (NativeHttpLane, RuntimeWorkloadClass),
+        ephemeral: bool,
+    ) -> crate::Result<(http::StatusCode, Vec<u8>)> {
+        if ephemeral {
+            return self
+                .native_http_ephemeral(endpoint, http::Method::POST, url, body, limit, policy.1)
+                .await;
+        }
+        let reply = self
+            .native_http_for(endpoint, http::Method::POST, url, body, limit, policy)
+            .await?;
+        let status = reply.status;
+        Ok((status, reply.recycle().await?))
+    }
+
+    async fn native_http_ephemeral(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        method: http::Method,
+        url: url::Url,
+        body: Vec<u8>,
+        limit: usize,
+        class: RuntimeWorkloadClass,
+    ) -> crate::Result<(http::StatusCode, Vec<u8>)> {
+        let Some((handle, binding)) = endpoint.native_binding() else {
+            return Err(native_pool::retired());
+        };
+        let Some(expected) = endpoint.native_identity() else {
+            return Err(native_pool::retired());
+        };
+        let _ = HTTP_OBSERVATION.try_with(|observation| observation.clear());
+        let (cancel_tx, mut cancelled) = {
+            let mut state = self.state.lock().await;
+            if !native_pool::state_matches_endpoint(&state, endpoint) {
+                return Err(native_pool::retired());
+            }
+            let tx = Arc::new(watch::channel(false).0);
+            let rx = tx.subscribe();
+            let fences = state.native_ephemeral.entry(handle.clone()).or_default();
+            fences.retain(|fence| fence.cancelled.strong_count() > 0);
+            fences.push(EphemeralFence {
+                identity: expected.clone(),
+                binding: binding.clone(),
+                cancelled: Arc::downgrade(&tx),
+            });
+            (tx, rx)
+        };
+        let class = class.effective();
+        let exchange = async {
+            let permit = self
+                .runtime_capacity
+                .acquire_open_request(class)
+                .await
+                .inspect_err(|_| {
+                    NativeHttpObservation::record_origin(SettlementFailure::Unavailable);
+                })?;
+            if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
+                return Err(native_pool::retired());
+            }
+            let stream = match self.native_request_stream(endpoint, &permit).await {
+                Ok(stream) => stream,
+                Err(error) => {
+                    if matches!(&error, AdapterError::Rejected(_)) {
+                        let mut state = self.state.lock().await;
+                        cancel_incarnation_excluding(
+                            &mut state,
+                            handle,
+                            expected,
+                            binding,
+                            Some(&cancel_tx),
+                        );
+                    }
+                    return Err(error);
+                }
+            };
+            let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                .await
+                .map_err(|error| {
+                    NativeHttpObservation::record_http_failure(&error);
+                    crate::workspace_prepare_observation::native_transport();
+                    unavailable("runtime HTTP handshake over Kubernetes failed")
+                })?;
+            let mut retired = cancel_tx.subscribe();
+            let driver = tokio::spawn(async move {
+                tokio::select! { biased;
+                    _ = retired.wait_for(|cancelled| *cancelled) => {},
+                    _ = connection => {},
+                }
+            });
+            let mut connection = NativeConnection {
+                sender,
+                _driver: AbortOnDrop(driver),
+            };
+            if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
+                return Err(native_pool::retired());
+            }
+            let sent = self
+                .send_native_http(
+                    endpoint,
+                    method,
+                    url,
+                    body,
+                    limit,
+                    &binding.pod_uid,
+                    &mut connection,
+                )
+                .await?;
+            if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
+                return Err(native_pool::retired());
+            }
+            Ok((sent.status, sent.bytes))
+        };
+        let cancellation = async {
+            let _ = cancelled.wait_for(|cancelled| *cancelled).await;
+        };
+        let result = tokio::select! { biased;
+            _ = cancellation => Err(cancelled_exchange()),
+            result = exchange => result,
+        };
+        cancel_tx.send_replace(true);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn send_native_http(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        method: http::Method,
+        url: url::Url,
+        body: Vec<u8>,
+        limit: usize,
+        pod_uid: &str,
+        connection: &mut NativeConnection,
+    ) -> crate::Result<SentNativeHttp> {
+        let is_challenge = method == http::Method::POST
+            && url.path().ends_with("/runtime/desktop/ownership/challenge");
+        let (name, token) = self.auth_header(endpoint);
+        let mut token = http::HeaderValue::from_str(token).map_err(|_| {
+            NativeHttpObservation::record_origin(SettlementFailure::Invalid);
+            AdapterError::Rejected("runtime token is not a valid header".into())
+        })?;
+        token.set_sensitive(true);
+        let body = Bytes::from(body);
+        let witness = caller_witness::capture(&method, url.path(), &body);
+        let mut request = http::Request::builder()
+            .method(method)
+            .uri(&url[url::Position::BeforePath..])
+            .header(
+                http::header::HOST,
+                &url[url::Position::BeforeHost..url::Position::AfterPort],
+            )
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .header(
+                http::header::ACCEPT,
+                endpoint.accept().map_or_else(
+                    || {
+                        format!(
+                            "{}, {}, {}, {}, {}, {}",
+                            crate::wire::AGENT_RESOURCES_STATUS_MEDIA_TYPE,
+                            crate::wire::AGENT_COMPUTER_STATUS_MEDIA_TYPE,
+                            crate::wire::AGENT_PROCESS_RESTART_STATUS_MEDIA_TYPE,
+                            crate::wire::AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE,
+                            crate::wire::GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE,
+                            crate::wire::GITHUB_REPOSITORY_SCOPE_STATUS_MEDIA_TYPE,
+                        )
+                    },
+                    str::to_owned,
+                ),
+            )
+            .header(name, token);
+        if let Some((name, owner)) = endpoint.sandbox_owner() {
+            request = request.header(name, owner);
+        } else if let Some(owner) = crate::owner_protocol::current_header()? {
+            request = request.header(crate::owner_protocol::OWNER_HEADER, owner);
+        }
+        let request = request.body(Full::new(body)).map_err(|_| {
+            NativeHttpObservation::record_origin(SettlementFailure::Invalid);
+            AdapterError::Rejected("runtime HTTP request is invalid".into())
+        })?;
+        // One attempt to this fenced Pod. An ambiguous response must never cause
+        // an implicit second mutation, or rediscovery/replay on a replacement Pod.
+        let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_request_started());
+        if is_challenge {
+            crate::desktop_ownership::diagnostics::challenge_post_started();
+        }
+        let response = connection
+            .sender
+            .try_send_request(request)
+            .await
+            .map_err(|error| {
+                // Hyper returns the request when it never started serializing it.
+                if let (None, Some(witness)) = (error.message(), witness) {
+                    witness.observe(pod_uid, error.error());
+                }
+                NativeHttpObservation::record_http_failure(error.error());
+                crate::workspace_prepare_observation::native_transport();
+                unavailable("runtime HTTP exchange over Kubernetes failed")
+            })?;
+        let status = response.status();
+        if is_challenge {
+            crate::desktop_ownership::diagnostics::challenge_post_response(
+                status,
+                response.headers(),
+            );
+        }
+        let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_status(status.as_u16()));
+        if !status.is_success() && !endpoint.expects_mutation_response() {
+            let desktop_state = if status == http::StatusCode::SERVICE_UNAVAILABLE {
+                crate::desktop_ownership::wire::desktop_refusal_state(response.headers())
+            } else {
+                None
+            };
+            // An error body may echo request credentials. Keep only the bounded
+            // status and desktop state for refusal classification.
+            return Ok(SentNativeHttp {
+                status,
+                bytes: Vec::new(),
+                content_type: None,
+                desktop_state,
+            });
+        }
+        // Only the mutation decoder needs error bodies. Its allowlisted
+        // fields are interpreted separately from untrusted diagnostic detail.
+        let limit = if status.is_success() {
+            limit
+        } else {
+            limit.min(crate::hosted::provider_http::MUTATION_REFUSAL_BYTES)
+        };
+        if response
+            .headers()
+            .get(http::header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|length| length > limit as u64)
+        {
+            NativeHttpObservation::record_oversized();
+            return Err(AdapterError::Rejected(
+                "runtime HTTP response exceeds the size limit".into(),
+            ));
+        }
+        let content_type = endpoint
+            .accept()
+            .and_then(|_| response.headers().get(http::header::CONTENT_TYPE).cloned());
+        let mut body = response.into_body();
+        let mut bytes = Vec::new();
+        while let Some(frame) = body.frame().await {
+            let frame = frame.map_err(|error| {
+                NativeHttpObservation::record_http_failure(&error);
+                crate::workspace_prepare_observation::native_transport();
+                unavailable("runtime HTTP body over Kubernetes failed")
+            })?;
+            if let Some(data) = frame.data_ref() {
+                if data.len() > limit.saturating_sub(bytes.len()) {
+                    NativeHttpObservation::record_oversized();
+                    return Err(AdapterError::Rejected(
+                        "runtime HTTP response exceeds the size limit".into(),
+                    ));
+                }
+                bytes.extend_from_slice(data);
+            }
+        }
+        Ok(SentNativeHttp {
+            status,
+            bytes,
+            content_type,
+            desktop_state: None,
+        })
+    }
+}

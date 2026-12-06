@@ -60,7 +60,7 @@ impl Default for RuntimeCapacityConfig {
             stream_limit: 64,
             request_limit: 32,
             stream_reserve: 0,
-            request_reserve: 0,
+            request_reserve: 8,
             native_http_session_reserve: 0,
             request_queue_limit: 0,
             request_queue_max_wait: Duration::from_secs(1),

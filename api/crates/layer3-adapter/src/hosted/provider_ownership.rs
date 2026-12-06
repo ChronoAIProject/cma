@@ -298,8 +298,11 @@ impl ProviderHostedControlTransport {
                 ))
                 .await
                 .map_err(|error| {
+                    let pre_send = !observed_status.request_started();
                     let reason = if observed_status.oversized() {
                         Reason::MalformedReply
+                    } else if pre_send && matches!(error, AdapterError::RuntimeCapacity(_)) {
+                        Reason::LocalCapacityRefused
                     } else {
                         Reason::TransportUnavailable
                     };
@@ -312,6 +315,14 @@ impl ProviderHostedControlTransport {
                             .settlement_origin()
                             .unwrap_or(ReceiverSettlementFailure::Unclassified)
                     };
+                    tracing::warn!(
+                        target: "receiver_ownership",
+                        phase = phase.as_str(),
+                        reason = reason.as_str(),
+                        delivery_stage = if pre_send { "before_send" } else { "after_send" },
+                        http_status = failure.http_status,
+                        "receiver ownership transport exchange failed"
+                    );
                     failure.with_error(error).with_settlement_origin(origin)
                 })?;
             let status = reply.status.as_u16();

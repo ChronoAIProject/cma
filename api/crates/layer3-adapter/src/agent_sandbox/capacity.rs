@@ -26,6 +26,7 @@ pub struct RuntimeCapacityAuthority {
 struct State {
     queue: VecDeque<u64>,
     next_ticket: u64,
+    privileged_waiters: usize,
 }
 
 /// Ownership covers exactly one stream lifetime or one request operation.
@@ -106,15 +107,40 @@ impl RuntimeCapacityAuthority {
         }
     }
 
+    /// Protect Continuity and Control request capacity from unpooled burst
+    /// operations (such as concurrent `open_agent_complete` calls) within the
+    /// existing physical request cap, even when explicit `request_reserve` is 0.
+    fn unpooled_request_reserve(&self) -> usize {
+        let floor = if self.config.request_limit >= 2 {
+            (self.config.request_limit / 4).clamp(1, 8)
+        } else {
+            0
+        };
+        self.config
+            .request_reserve
+            .max(floor)
+            .min(self.config.request_limit.saturating_sub(1))
+    }
+
     // Caller holds state: checking reserve and physical acquisition is atomic.
     fn take(
         self: &Arc<Self>,
         kind: RuntimePermitKind,
         class: RuntimeWorkloadClass,
     ) -> Option<RuntimePermit> {
+        self.take_with_reserve(kind, class, self.limits(kind).1)
+    }
+
+    // Caller holds state: checking reserve and physical acquisition is atomic.
+    fn take_with_reserve(
+        self: &Arc<Self>,
+        kind: RuntimePermitKind,
+        class: RuntimeWorkloadClass,
+        ordinary_reserve: usize,
+    ) -> Option<RuntimePermit> {
         let semaphore = self.semaphore(kind);
         if class == RuntimeWorkloadClass::Ordinary
-            && semaphore.available_permits() <= self.limits(kind).1
+            && semaphore.available_permits() <= ordinary_reserve
         {
             return None;
         }
@@ -140,7 +166,7 @@ impl RuntimeCapacityAuthority {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let may_take = kind != RuntimePermitKind::Request
             || class != RuntimeWorkloadClass::Ordinary
-            || state.queue.is_empty();
+            || (state.queue.is_empty() && state.privileged_waiters == 0);
         if may_take {
             if let Some(permit) = self.take(kind, class) {
                 return Ok(permit);

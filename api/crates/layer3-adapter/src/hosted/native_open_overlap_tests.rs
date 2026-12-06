@@ -53,7 +53,7 @@ async fn await_open_request(fixture: &Fixture) {
     })
     .await
     .expect("OpenComplete reaches the held receiver");
-    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
     let requests = fixture.state.requests.lock().unwrap();
     assert!(requests[1].contains(&launch().request.rt_op_id));
     assert!(requests
@@ -125,12 +125,12 @@ async fn native_open_rechecks_replacement_after_receipt_before_websocket_credent
 #[tokio::test]
 async fn native_open_returns_its_receipt_before_a_failed_websocket_upgrade() {
     let fixture = fixture(NativeRuntimeTransport::KubernetesExec).await;
+    let opening = start(&fixture);
+    await_open_request(&fixture).await;
     fixture
         .state
         .reject_next_upgrade
         .store(true, Ordering::SeqCst);
-    let opening = start(&fixture);
-    await_open_request(&fixture).await;
     // The pending mutation must settle without consuming the WebSocket fault.
     assert!(tokio::time::timeout(Duration::from_millis(30), async {
         while !opening.is_finished() {
