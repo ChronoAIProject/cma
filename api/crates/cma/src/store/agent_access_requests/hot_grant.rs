@@ -1,7 +1,7 @@
 //! Commit exact owner scope and same-runtime credential renewal with its lease.
 use super::*;
 use crate::store::sandbox_events::{
-    append_in_transaction, validate_in_transaction, TransactionEventError,
+    append_access_grant_in_transaction, validate_in_transaction, TransactionEventError,
 };
 use crate::store::sandbox_mongo::{signed, unsigned};
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
@@ -94,14 +94,9 @@ async fn apply_at(
         return Err(AgentAccessError::Conflict.into());
     }
     let runtime = current.runtime.clone().ok_or(AgentAccessError::Conflict)?;
-    let agent = snapshot
-        .resource
-        .lineage
-        .agent
-        .as_ref()
-        .ok_or(AgentAccessError::NotFound)?;
-    if runtime.provision_generation.is_none()
-        || agent.conversation.runtime_generation != runtime.provision_generation
+    if super::lineage::read_current_conversation_generation(store, &snapshot, session)
+        .await?
+        .is_none()
     {
         return Err(AgentAccessError::Conflict.into());
     }
@@ -143,10 +138,15 @@ async fn apply_at(
     if result.matched_count != 1 {
         return Err(AgentAccessError::Conflict.into());
     }
-    crate::store::sandbox_usage::save::record_saved(store, session, &sandbox, current.revision)
-        .await
-        .map_err(event_error)?;
-    append_in_transaction(store, session, &current.id, at.clone(), event)
+    crate::store::sandbox_usage::save::record_saved_for_access_grant(
+        store,
+        session,
+        &sandbox,
+        current.revision,
+    )
+    .await
+    .map_err(event_error)?;
+    append_access_grant_in_transaction(store, session, &current.id, at.clone(), event)
         .await
         .map_err(event_error)?;
     let revision = record.revision;
