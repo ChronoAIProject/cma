@@ -68,7 +68,8 @@ pub(crate) struct CreateRollbackReceipt {
     pub(crate) parent: Sandbox,
     pub(crate) startup: Option<CreateStartup>,
     pub(crate) observed_home: Option<layer3_adapter::HomeVolumeReceipt>,
-    pub(crate) detached_home: Option<crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority>,
+    pub(crate) detached_home:
+        Option<crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority>,
     pub(crate) claim_cleanup: Option<layer3_adapter::agent_sandbox::NativePoolCleanup>,
 }
 
@@ -379,7 +380,8 @@ pub(in crate::sandbox) fn provider_failure(
 ) -> PhaseBError {
     if matches!(error, AdapterError::StaleFence { .. }) {
         PhaseBError::CustodyLost
-    } else if matches!(&error, AdapterError::RuntimeStartupHold(failure) if failure.consecutive >= 3)
+    } else if matches!(&error, AdapterError::RuntimeStartupHold(failure)
+        if failure.consecutive >= layer3_adapter::RuntimeStartupFailure::START_LIMIT)
     {
         PhaseBError::Fatal
     } else if adapter_failure(error).is_retryable() {

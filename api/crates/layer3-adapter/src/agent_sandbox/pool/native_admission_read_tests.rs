@@ -75,6 +75,105 @@ impl Admission {
     }
 }
 
+async fn pre_bind_startup_error(
+    restart_count: i32,
+    exit_code: Option<i32>,
+    read_uid: &str,
+) -> AdapterError {
+    const PODS: &str = "/api/v1/namespaces/cma-test/pods";
+    const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-pod";
+    let admission = Admission::new(HomeVolumeMode::NativeVctFullHomeV2).await;
+    let mut member = admission.fixture.row("sandboxes", "warm-member");
+    member["status"]["conditions"][0]["status"] = json!("False");
+    let mut pod = json!({
+        "apiVersion": "v1", "kind": "Pod",
+        "metadata": {
+            "name": "warm-pod", "namespace": "cma-test", "uid": "original-pod",
+            "labels": {
+                "cma/control-plane": "cma-test",
+                "agents.x-k8s.io/sandbox-name-hash": super::super::pods::name_hash("warm-member")
+            },
+            "ownerReferences": [{
+                "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox", "name": "warm-member",
+                "uid": "member-uid", "controller": true
+            }]
+        },
+        "status": {"containerStatuses": [{
+            "name": "runtime", "image": "runtime", "imageID": "image", "ready": false,
+            "restartCount": restart_count,
+            "state": {"waiting": {"reason": "CrashLoopBackOff"}}
+        }]}
+    });
+    if let Some(exit_code) = exit_code {
+        pod["status"]["containerStatuses"][0]["lastState"] = json!({"terminated": {
+            "exitCode": exit_code, "reason": "Error", "containerID": "containerd://last",
+            "finishedAt": "2026-11-17T00:00:02Z"
+        }});
+    }
+    let candidate = pod.clone();
+    pod["metadata"]["uid"] = json!(read_uid);
+    let reads = Reads::new(
+        &admission.fixture,
+        BTreeMap::from([
+            (MEMBER.into(), (200, member)),
+            (
+                PODS.into(),
+                (
+                    200,
+                    json!({"apiVersion": "v1", "kind": "PodList",
+                "metadata": {}, "items": [candidate]}),
+                ),
+            ),
+            (POD.into(), (200, pod)),
+        ]),
+        BTreeMap::new(),
+    );
+    let error = admission
+        .client(&reads)
+        .admit_pool_runtime(&admission.claim, &admission.home, &admission.request)
+        .await
+        .unwrap_err();
+    let calls = reads.calls.lock().unwrap();
+    let listed = calls.iter().position(|path| path == PODS).unwrap();
+    let verified = calls.iter().position(|path| path == POD).unwrap();
+    assert!(
+        listed < verified,
+        "termination evidence must follow UID capture"
+    );
+    error
+}
+
+#[tokio::test]
+async fn pre_bind_exit_two_exhausts_the_budget_on_the_third_start() {
+    assert!(matches!(
+        pre_bind_startup_error(1, Some(2), "original-pod").await,
+        AdapterError::Unavailable(_)
+    ));
+    assert_eq!(
+        pre_bind_startup_error(2, Some(2), "original-pod").await,
+        AdapterError::RuntimeStartupHold(crate::RuntimeStartupFailure::new(
+            crate::RuntimeStartupFailureClass::ExitedBeforeServing,
+            3,
+        ))
+    );
+}
+
+#[tokio::test]
+async fn pre_bind_unready_member_without_termination_remains_retryable() {
+    assert!(matches!(
+        pre_bind_startup_error(2, None, "original-pod").await,
+        AdapterError::Unavailable(_)
+    ));
+}
+
+#[tokio::test]
+async fn pre_bind_termination_from_a_replaced_pod_is_ignored() {
+    assert!(matches!(
+        pre_bind_startup_error(2, Some(2), "replaced-pod").await,
+        AdapterError::Unavailable(_)
+    ));
+}
+
 #[tokio::test]
 async fn native_admission_policy_and_home_reads_start_together_and_stay_fresh() {
     for mode in [
