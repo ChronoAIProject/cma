@@ -37,18 +37,10 @@ pub(in super::super) fn lifecycle_renewal_sets<'a>(
         {
             continue;
         }
-        let mut renewed = claim
+        let renewed = claim
             .lease
             .renew(now_ms)
             .unwrap_or_else(|| claim.lease.clone());
-        if executing {
-            // A takeover can already hold custody past the execution deadline.
-            // Preserve that expiry and cap any Executing extension at the deadline.
-            renewed.lease_until_ms = renewed
-                .lease_until_ms
-                .min(renewed.deadline_at_ms)
-                .max(claim.lease.lease_until_ms);
-        }
         grouped
             .entry(claim.resource)
             .or_insert_with(Vec::new)

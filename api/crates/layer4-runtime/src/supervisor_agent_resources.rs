@@ -110,6 +110,7 @@ impl Supervisor {
         _started: bool,
         request: OpenAgentCompletePayload,
     ) -> Fenced<OpenAgentCompleteReceipt> {
+        let started = std::time::Instant::now();
         self.require_preparation().await?;
         self.validate_slot_launch_plan(&request.launch)?;
         let binding = match self
@@ -119,12 +120,13 @@ impl Supervisor {
             Ok(binding) => binding,
             Err(refusal) => return Ok(Err(refusal)),
         };
+        let prepare_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
-        let conversation = match self
+        let (conversation, spawn_ms, verify_startup_ms) = match self
             .confirm_slot_process(permit, &request.rt_op_id, &resources, request.launch, None)
             .await
         {
-            Ok(Ok(conversation)) => conversation,
+            Ok(Ok(confirmed)) => confirmed,
             Ok(Err(refusal)) => return Ok(Err(refusal)),
             Err(error) if !error.retryable => {
                 let mut binding = binding;
@@ -139,6 +141,7 @@ impl Supervisor {
             }
             Err(error) => return Err(error),
         };
+        let total_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::info!(
             event = "agent_slot_operation",
             action = "open_complete",
@@ -146,6 +149,10 @@ impl Supervisor {
             slot = resources.agent_id.as_str(),
             rt_op_id = request.rt_op_id,
             outcome = "conversation_confirmed",
+            prepare_ms,
+            spawn_ms,
+            verify_startup_ms,
+            total_ms,
         );
         let receipt = OpenAgentCompleteReceipt {
             rt_op_id: request.rt_op_id,
@@ -429,9 +436,6 @@ impl Supervisor {
             } else {
                 expected.require(&home)?;
             }
-        }
-        if let Err(refusal) = self.publish_slot_worktree(permit, &binding).await? {
-            return Ok(Err(refusal));
         }
         Ok(Ok(binding))
     }

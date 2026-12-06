@@ -222,7 +222,7 @@ impl Supervisor {
             )
             .await?
         {
-            Ok(conversation) => conversation,
+            Ok((conversation, _, _)) => conversation,
             Err(refusal) => return Ok(Err(refusal)),
         };
         Ok(Ok(PrepareAgentResourcesReceipt {
