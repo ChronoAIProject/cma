@@ -120,7 +120,7 @@ impl Supervisor {
         &self,
         permit: &MutationPermit,
         mut binding: SlotBinding,
-        _worktree: &tokio::sync::MutexGuard<'_, ()>,
+        worktree: &tokio::sync::MutexGuard<'_, ()>,
     ) -> Fenced<SlotBinding> {
         let ledger = self.mutations.mutation_ledger()?;
         let target = crate::worktree::expected_path(
@@ -129,24 +129,11 @@ impl Supervisor {
             &binding.worktree.name,
         );
         if DirectoryIdentity::inspect(&target)?.is_some() {
-            let config = self.config.clone();
-            let expected = binding.clone();
-            let cleaned = ledger
-                .publish_mutation(permit, move || {
-                    let current = SlotBinding::read(&config, &expected.slot)?
-                        .ok_or_else(invalid_slot_record)?;
-                    if !current.same_writer_lineage(&expected) {
-                        return Err(invalid_slot_record());
-                    }
-                    cleanup_conflicting_worktree_stage(&config, &current, &target)
-                })
-                .await?;
-            match cleaned {
-                Ok(true) => {
-                    super::agent::receipts::remove_slot_branch(&self.config, &binding).await?;
-                }
-                Ok(false) => {}
-                Err(refusal) => return Ok(Err(refusal)),
+            if let Err(refusal) = self
+                .resume_conflicting_worktree_cleanup(permit, &binding, worktree)
+                .await?
+            {
+                return Ok(Err(refusal));
             }
             return Err(invalid_slot_record());
         }
@@ -406,59 +393,8 @@ pub(super) fn publish_worktree(
     directory.sync_all().map_err(slot_record_io)
 }
 
-/// Remove a loser's unpublished staged checkout and Git worktree registration
-/// when another slot already owns `target`. Leaves untouched any stage whose
-/// target is absent, already matches this binding, or fails custody checks.
-pub(super) fn cleanup_conflicting_worktree_stage(
-    config: &RuntimeConfig,
-    binding: &SlotBinding,
-    target: &Path,
-) -> Result<bool> {
-    let Some(identity) = binding.worktree_identity else {
-        return Ok(false);
-    };
-    let Some(observed_target) = DirectoryIdentity::inspect(target)? else {
-        return Ok(false);
-    };
-    if observed_target == identity
-        || binding.writer.is_some()
-        || binding.conversation.is_some()
-        || binding.home_identity.is_some()
-    {
-        return Ok(false);
-    }
-    let stage = binding.worktree_stage(&config.home)?;
-    if DirectoryIdentity::inspect(&stage)? != Some(identity) {
-        return Ok(false);
-    }
-    let operation = binding.worktree_operation()?;
-    let registration = match &binding.registration {
-        Some((metadata, registered)) => {
-            if DirectoryIdentity::inspect(metadata)? != Some(*registered)
-                || slot_registration(&config.home, &binding.worktree, &stage, operation)?.as_ref()
-                    != Some(metadata)
-            {
-                return Ok(false);
-            }
-            Some(OwnedPath::capture(&config.home, metadata)?)
-        }
-        None => interrupted_git_registration(config, &binding.worktree, &stage, operation)?,
-    };
-    let owned_stage = OwnedPath::capture(&config.home, &stage)?;
-    if let Some(registration) = registration {
-        atomic_move_to_trash(&config.home, &registration, operation)?;
-    }
-    atomic_move_to_trash(&config.home, &owned_stage, operation)?;
-    if binding.home_adoption.is_none() {
-        SlotBinding::remove(config, &binding.slot)?;
-    } else {
-        let mut updated = binding.clone();
-        updated.worktree_identity = None;
-        updated.registration = None;
-        updated.write(config)?;
-    }
-    Ok(true)
-}
+#[path = "supervisor_worktree_conflict.rs"]
+mod conflict;
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "supervisor_agent_validation_tests.rs"]
