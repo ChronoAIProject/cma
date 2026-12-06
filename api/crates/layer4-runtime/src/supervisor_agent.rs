@@ -422,6 +422,38 @@ pub(super) fn verify_worktree_publication(
     Ok(())
 }
 
+pub(in crate::supervisor) fn reserve_worktree_stage_dir(
+    config: &crate::config::RuntimeConfig,
+    binding: &mut receipts::SlotBinding,
+) -> Result<()> {
+    use receipts::{invalid_slot_record, slot_record_io, DirectoryIdentity};
+    loop {
+        let stage = binding.worktree_stage(&config.home)?;
+        if let Some(identity) = binding.worktree_identity {
+            if DirectoryIdentity::inspect(&stage)?.is_some() {
+                return identity.require(&stage);
+            }
+            binding.worktree_identity = None;
+        } else {
+            let parent = stage.parent().ok_or_else(invalid_slot_record)?;
+            crate::agent_home::ensure_parents(&config.home, parent)?;
+            match crate::fs_durability::create_dir(&stage) {
+                Ok(()) => {
+                    binding.worktree_identity =
+                        Some(DirectoryIdentity::inspect(&stage)?.ok_or_else(invalid_slot_record)?);
+                    return Ok(());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(slot_record_io(error)),
+            }
+        }
+        binding.worktree_stage_attempt = binding
+            .worktree_stage_attempt
+            .checked_add(1)
+            .ok_or_else(invalid_slot_record)?;
+    }
+}
+
 pub(super) fn read_git_record(directory: &std::fs::File, name: &str) -> Result<Option<String>> {
     bounded_registration_record(directory, name, 4096)
 }

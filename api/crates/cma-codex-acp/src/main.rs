@@ -27,7 +27,7 @@ use crate::prompt::{
 };
 use crate::session::{BridgeState, CodexFactory};
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("cma-codex-acp {}", env!("CARGO_PKG_VERSION"));
@@ -57,7 +57,11 @@ pub(crate) async fn run_stdio<R, W>(
 {
     let tx = RpcPeer::spawn_line_writer(writer);
     let client = RpcPeer::new(tx);
+    let eager_spawn = codex_factory.is_none();
     let state = BridgeState::new(client.clone(), stop, codex_factory, defer_empty_persist);
+    if eager_spawn {
+        state.start_eager_codex();
+    }
 
     let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {

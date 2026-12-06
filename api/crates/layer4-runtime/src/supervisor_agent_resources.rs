@@ -279,22 +279,24 @@ impl Supervisor {
                         writer: None,
                     };
                     let config = self.config.clone();
-                    let created = binding.clone();
-                    if let Err(refusal) = self
+                    let mut created = binding;
+                    match self
                         .mutations
                         .mutation_ledger()?
                         .publish_mutation(permit, move || {
+                            super::agent::reserve_worktree_stage_dir(&config, &mut created)?;
                             created.write(&config)?;
                             WorktreeConflictCleanupEvidence::remove_if_present(
                                 &config,
                                 &created.slot,
-                            )
+                            )?;
+                            Ok(created)
                         })
                         .await?
                     {
-                        return Ok(Err(refusal));
+                        Ok(binding) => binding,
+                        Err(refusal) => return Ok(Err(refusal)),
                     }
-                    binding
                 }
             };
             if let Some(refusal) = &binding.checkout_refusal {

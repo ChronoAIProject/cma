@@ -145,51 +145,26 @@ impl Supervisor {
             .ok_or_else(invalid_slot_record)?
             .base_commit
             .clone();
-        let config = self.config.clone();
-        let claimed = ledger
-            .publish_mutation(permit, move || {
-                loop {
-                    let stage = binding.worktree_stage(&config.home)?;
-                    if let Some(identity) = binding.worktree_identity {
-                        if DirectoryIdentity::inspect(&stage)?.is_some() {
-                            identity.require(&stage)?;
-                            return Ok(binding);
-                        }
-                        // The prepublication stage was already isolated or removed.
-                        binding.worktree_identity = None;
-                        binding.worktree_stage_attempt = binding
-                            .worktree_stage_attempt
-                            .checked_add(1)
-                            .ok_or_else(invalid_slot_record)?;
-                        continue;
-                    }
-                    let parent = stage.parent().ok_or_else(invalid_slot_record)?;
-                    crate::agent_home::ensure_parents(&config.home, parent)?;
-                    match crate::fs_durability::create_dir(&stage) {
-                        Ok(()) => {
-                            binding.worktree_identity = Some(
-                                DirectoryIdentity::inspect(&stage)?
-                                    .ok_or_else(invalid_slot_record)?,
-                            );
-                            binding.write(&config)?;
-                            return Ok(binding);
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                            binding.worktree_stage_attempt = binding
-                                .worktree_stage_attempt
-                                .checked_add(1)
-                                .ok_or_else(invalid_slot_record)?;
-                        }
-                        Err(error) => return Err(slot_record_io(error)),
-                    }
-                }
-            })
-            .await?;
-        binding = match claimed {
-            Ok(binding) => binding,
-            Err(refusal) => return Ok(Err(refusal)),
+        let mut stage = binding.worktree_stage(&self.config.home)?;
+        let reserved = match binding.worktree_identity {
+            Some(identity) => DirectoryIdentity::inspect(&stage)? == Some(identity),
+            None => false,
         };
-        let stage = binding.worktree_stage(&self.config.home)?;
+        if !reserved {
+            let config = self.config.clone();
+            binding = match ledger
+                .publish_mutation(permit, move || {
+                    super::agent::reserve_worktree_stage_dir(&config, &mut binding)?;
+                    binding.write(&config)?;
+                    Ok(binding)
+                })
+                .await?
+            {
+                Ok(binding) => binding,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            stage = binding.worktree_stage(&self.config.home)?;
+        }
         let identity = binding.worktree_identity.ok_or_else(invalid_slot_record)?;
         identity.require(&stage)?;
         let mut freshly_staged = false;

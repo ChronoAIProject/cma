@@ -139,10 +139,11 @@ async fn add_at(
         }
         return Err(error);
     }
-    crate::git::sync_added_worktree_metadata(&repository.join(".git"), &path, &branch).map_err(
-        worktree_io("sync repository metadata after adding worktree"),
-    )?;
-    crate::fs_durability::sync_tree(&path).map_err(worktree_io("sync added worktree"))?;
+    let (git_dir, sp, sb) = (repository.join(".git"), path.clone(), branch.clone());
+    tokio::task::spawn_blocking(move || crate::git::sync_added_worktree(&git_dir, &sp, &sb))
+        .await
+        .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+        .map_err(worktree_io("sync added worktree"))?;
     Ok(AddedWorktree {
         path,
         branch,
