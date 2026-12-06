@@ -34,10 +34,19 @@ fn bucket_filter(buckets: &[u16]) -> Result<Document, WriterError> {
     )
 }
 
-fn due_filter(now_ms: i64) -> Document {
+fn due_filter(now_ms: i64, terminated_members: &[String]) -> Document {
+    let claim = if terminated_members.is_empty() {
+        claim_available(Bson::Int64(now_ms))
+    } else {
+        let dead: Vec<&str> = terminated_members.iter().map(String::as_str).collect();
+        doc! {"$or": [
+            claim_available(Bson::Int64(now_ms)),
+            {"$in": ["$claim.member", dead]},
+        ]}
+    };
     doc! {
         "status": PENDING.as_str(), "next_attempt_at_ms": {"$lte": now_ms},
-        "hold": {"$exists": false}, "$expr": claim_available(Bson::Int64(now_ms)),
+        "hold": {"$exists": false}, "$expr": claim,
     }
 }
 
@@ -91,6 +100,72 @@ fn restrict_effect(filter: &mut Document, effect: &Document) {
 }
 
 impl OutboxDebtStore {
+    async fn terminated_claim_holders(
+        &self,
+        buckets: &[u16],
+        now_ms: i64,
+    ) -> Result<Vec<String>, WriterError> {
+        use mongodb::options::{ReadConcern, ReadPreference};
+
+        let mut filter = bucket_filter(buckets)?;
+        filter.extend(doc! {
+            "status": PENDING.as_str(),
+            "next_attempt_at_ms": {"$lte": now_ms},
+            "hold": {"$exists": false},
+            "claim.expires_at_ms": {"$gt": now_ms},
+        });
+        let holders = self.rows.distinct("claim.member", filter).await?;
+        let members_in_claim: Vec<String> = holders
+            .into_iter()
+            .filter_map(|value| match value {
+                Bson::String(member) if !member.is_empty() => Some(member),
+                _ => None,
+            })
+            .collect();
+        if members_in_claim.is_empty() {
+            return Ok(Vec::new());
+        }
+        let members = self
+            .rows
+            .client()
+            .database(&self.rows.namespace().db)
+            .collection::<Document>(crate::store::agent_ownership::MEMBERS);
+        let mut termination = crate::store::agent_ownership::terminated_incarnation_filter();
+        termination.insert("_id", doc! {"$in": members_in_claim});
+        let mut cursor = members
+            .find(termination)
+            .projection(doc! {"_id": 1})
+            .selection_criteria(ReadPreference::Primary.into())
+            .read_concern(ReadConcern::majority())
+            .await?;
+        let mut dead = Vec::new();
+        while let Some(row) = cursor.next().await.transpose()? {
+            if let Ok(id) = row.get_str("_id") {
+                dead.push(id.to_owned());
+            }
+        }
+        Ok(dead)
+    }
+
+    async fn is_member_terminated(&self, member_id: &str) -> Result<bool, WriterError> {
+        use mongodb::options::{ReadConcern, ReadPreference};
+
+        let members = self
+            .rows
+            .client()
+            .database(&self.rows.namespace().db)
+            .collection::<Document>(crate::store::agent_ownership::MEMBERS);
+        let mut termination = crate::store::agent_ownership::terminated_incarnation_filter();
+        termination.insert("_id", member_id);
+        let row = members
+            .find_one(termination)
+            .projection(doc! {"_id": 1})
+            .selection_criteria(ReadPreference::Primary.into())
+            .read_concern(ReadConcern::majority())
+            .await?;
+        Ok(row.is_some())
+    }
+
     pub(crate) async fn due_in(
         &self,
         buckets: &[u16],
@@ -104,7 +179,11 @@ impl OutboxDebtStore {
         if limit == 0 || buckets.is_empty() {
             return Ok(Vec::new());
         }
-        filter.extend(due_filter(now_ms));
+        let dead = self
+            .terminated_claim_holders(buckets, now_ms)
+            .await
+            .unwrap_or_default();
+        filter.extend(due_filter(now_ms, &dead));
         let mut cursor = self
             .rows
             .find(filter)
@@ -152,6 +231,24 @@ impl OutboxDebtStore {
         if expires_at_ms <= now_ms || candidate.next_attempt_at_ms > now_ms {
             return Err(WriterError::Invalid("claim lease"));
         }
+        let prev_member = candidate
+            .stored_claim
+            .as_ref()
+            .and_then(Bson::as_document)
+            .and_then(|claim| claim.get_str("member").ok())
+            .filter(|holder| !holder.is_empty() && *holder != member);
+        let prev_terminated = match prev_member {
+            Some(prev) => self.is_member_terminated(prev).await?,
+            None => false,
+        };
+        let claim_clause = if let Some(prev) = prev_member.filter(|_| prev_terminated) {
+            doc! {"$or": [
+                claim_available(Bson::Document(doc! {"$toLong": "$$NOW"})),
+                {"$eq": ["$claim.member", {"$literal": prev}]},
+            ]}
+        } else {
+            claim_available(Bson::Document(doc! {"$toLong": "$$NOW"}))
+        };
         let mut filter = doc! {
             "_id": &candidate.debt_key, "sandbox_id": &candidate.sandbox_id,
             "owner_id": candidate.owner_id.as_str(),
@@ -161,7 +258,7 @@ impl OutboxDebtStore {
             "$expr": {"$and": [
                 {"$gt": [expires_at_ms, {"$toLong": "$$NOW"}]},
                 {"$lte": ["$next_attempt_at_ms", {"$toLong": "$$NOW"}]},
-                claim_available(Bson::Document(doc! {"$toLong": "$$NOW"})),
+                claim_clause,
                 exact_field("$op_fence", candidate.stored_origin_fence.as_ref()),
                 exact_field("$claim", candidate.stored_claim.as_ref()),
                 exact_field("$claim_revision", candidate.stored_claim_revision.as_ref()),

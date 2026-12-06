@@ -15,8 +15,12 @@ pub(super) fn spawn(manager: &Arc<AgentManager>) -> tokio::task::JoinHandle<Resu
     let weak = Arc::downgrade(manager);
     let dependency = crate::startup::Dependency::current();
     let coordinator = manager.coordinator.clone();
+    let ownership = manager.ownership.clone();
     // Start at activation, when membership is first registered.
     tokio::spawn(async move {
+        let watcher = ownership.map(|ownership| {
+            tokio::spawn(watch_membership_changes(ownership, coordinator.clone()))
+        });
         let work_manager = weak.clone();
         let result = run_observed(
             coordinator.clone(),
@@ -37,6 +41,9 @@ pub(super) fn spawn(manager: &Arc<AgentManager>) -> tokio::task::JoinHandle<Resu
             },
         )
         .await;
+        if let Some(watcher) = watcher {
+            watcher.abort();
+        }
         let failed = result.is_err();
         if let (Some(manager), Err(failure)) = (weak.upgrade(), &result) {
             let expired = matches!(failure.phase, "ownership_maintenance" | "membership_view")
@@ -250,6 +257,39 @@ async fn maintain_lifecycle_leases(
                     tracing::warn!(%error, "Lifecycle lease renewal remains unconfirmed");
                 }
             }
+        }
+    }
+}
+
+async fn watch_membership_changes(
+    ownership: Arc<crate::store::agent_ownership::MongoAgentOwnership>,
+    coordinator: Arc<OwnershipCoordinator>,
+) {
+    use futures_util::TryStreamExt as _;
+
+    loop {
+        let stream = tokio::select! {
+            biased;
+            _ = coordinator.maintenance_stopped() => return,
+            result = ownership.watch_membership_transitions() => result,
+        };
+        if let Ok(mut stream) = stream {
+            loop {
+                let event = tokio::select! {
+                    biased;
+                    _ = coordinator.maintenance_stopped() => return,
+                    event = stream.try_next() => event,
+                };
+                match event {
+                    Ok(Some(_)) => coordinator.request_membership_refresh(),
+                    Ok(None) | Err(_) => break,
+                }
+            }
+        }
+        tokio::select! {
+            biased;
+            _ = coordinator.maintenance_stopped() => return,
+            _ = tokio::time::sleep(Duration::from_secs(1)) => (),
         }
     }
 }
