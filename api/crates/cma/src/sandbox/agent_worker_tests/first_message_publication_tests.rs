@@ -317,6 +317,7 @@ async fn startup_witness_rejects_changed_origin(
             witness.get("first_command_hold").unwrap().clone(),
         )
         .unwrap(),
+        startup_open_payload: None,
     };
     assert!(store
         .read_runtime_attachment(&authority.token, Some((&claim, &proof)))

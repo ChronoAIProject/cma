@@ -14,7 +14,7 @@ async fn transport_overrides_renderer_shared_policy_in_both_directions() {
 }
 
 #[tokio::test]
-async fn owned_open_and_attachment_each_negotiate_and_keep_a_lease_on_link() {
+async fn owned_open_and_attachment_reuse_one_lease_and_keep_it_on_link() {
     open_with_output_policy(false, false, true, false).await;
 }
 
@@ -27,8 +27,8 @@ async fn open_with_output_policy(shared: bool, retained: bool, owned: bool, resu
     let (_, negotiations) = measure_open(shared, retained, owned, resume, Duration::ZERO).await;
     assert_eq!(
         negotiations,
-        usize::from(owned) * if resume { 1 } else { 2 },
-        "the runtime confirms attachment custody"
+        usize::from(owned),
+        "the runtime confirms attachment custody once and reuses it across open and attach"
     );
 }
 
@@ -315,18 +315,7 @@ async fn measure_open(
     } else {
         assert!(resume);
     }
-    assert_eq!(
-        confirmations,
-        if owned {
-            if resume {
-                1
-            } else {
-                2
-            }
-        } else {
-            0
-        }
-    );
+    assert_eq!(confirmations, usize::from(owned));
     let (observed, auth) = websocket_request
         .lock()
         .expect("WebSocket request record lock")

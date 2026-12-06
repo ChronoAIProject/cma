@@ -165,31 +165,18 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
     }
 
     async fn open_material(&self) -> Result<Option<StartupOpenMaterial>, SandboxStoreError> {
-        let row = self
-            .writes
-            .agents
-            .find_one(self.filter(StartupTiming::Executing)?)
-            .projection(doc! {"startup_open_payload": 1})
-            .await
-            .map_err(write_unavailable)?;
-        let Some(row) = row else {
+        if self.claim.lease.phase != OpExecPhase::Executing {
             return Ok(None);
-        };
+        }
         let originating_fence = self.claim.lease.originating_fence();
         if originating_fence == 0 || originating_fence > self.claim.lease.op_fence {
             return Err(SandboxStoreError::Corrupt(
                 "Invalid originating Agent fence".into(),
             ));
         }
-        let payload = row
-            .get("startup_open_payload")
-            .cloned()
-            .map(mongodb::bson::deserialize_from_bson)
-            .transpose()
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         Ok(Some(StartupOpenMaterial {
             originating_fence,
-            payload,
+            payload: self.claim.startup_open_payload.clone(),
         }))
     }
 

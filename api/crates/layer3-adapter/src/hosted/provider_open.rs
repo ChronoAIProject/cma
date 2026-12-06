@@ -119,7 +119,7 @@ impl ProviderHostedControlTransport {
         };
         let receiver = match (slot, authority.as_ref()) {
             (Some(slot), Some(authority)) if authority.owner().agent_id == slot.as_str() => {
-                self.receiver_lease(&endpoint).await?
+                self.acquire_receiver_lease(&endpoint, None).await?
             }
             (_, None) => None,
             _ => return Err(AdapterError::AccessRevoked),
@@ -129,7 +129,7 @@ impl ProviderHostedControlTransport {
         let (status, bytes) = self
             .exchange_on_receiver(
                 &endpoint,
-                receiver.as_ref(),
+                receiver.as_ref().map(ownership::AcquiredLease::as_lease),
                 authority.as_ref().and(slot),
                 || {
                     dispatch_started.store(true, Ordering::Relaxed);
@@ -138,7 +138,10 @@ impl ProviderHostedControlTransport {
                 },
             )
             .await?;
-        decode_mutation(&endpoint, mutation, status, &bytes)
+        let receipt = decode_mutation(&endpoint, mutation, status, &bytes)?;
+        self.park_receiver_lease(Some(handle), &endpoint, receiver)
+            .await;
+        Ok(receipt)
     }
 
     async fn mutation_http(
