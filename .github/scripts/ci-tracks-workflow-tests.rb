@@ -435,20 +435,7 @@ documents['ci-images']['jobs']['images']['steps'].each_with_index do |step, inde
   mutations << ->(d) { d['ci-images']['jobs']['images']['steps'][index]['with'].delete('package-manager-cache') }
   mutations << ->(d) { d['ci-images']['jobs']['images']['steps'][index]['with']['cache'] = 'npm' }
 end
-repo_jobs = ->(d) { d['ci-repo']['jobs'] }
-mutations.concat([
-  ->(d) { repo_jobs.call(d)['secrets']['steps'].first['with']['fetch-depth'] = 1 },
-  ->(d) { repo_jobs.call(d)['secrets']['steps'].pop },
-  ->(d) { repo_jobs.call(d)['scanner-tests'].delete('needs') },
-  ->(d) { repo_jobs.call(d)['scanner-tests']['steps'].first['with'].delete('ref') },
-  ->(d) { repo_jobs.call(d)['scanner-tests']['strategy']['fail-fast'] = true },
-  ->(d) { repo_jobs.call(d)['scanner-tests']['strategy']['matrix']['shard'].pop },
-  ->(d) { repo_jobs.call(d)['scanner-tests']['outputs'].delete('shard_1') },
-  ->(d) { repo_jobs.call(d)['scanner-tests']['steps'].last['continue-on-error'] = true },
-  ->(d) { repo_jobs.call(d)['result'].delete('if') },
-  ->(d) { repo_jobs.call(d)['result']['needs'].delete('scanner-tests') },
-  ->(d) { repo_jobs.call(d)['result']['steps'].last['run'] = 'true' }
-])
+mutations.concat(repo_secret_mutations)
 (mutations + KeyProviderCIContract.mutations).each do |mutate|
   copy = Marshal.load(Marshal.dump(documents))
   mutate.call(copy)
