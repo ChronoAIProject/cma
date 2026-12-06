@@ -180,6 +180,7 @@ impl Fixture {
                 .unwrap()
                 .with_renewable_work(true),
         );
+        store.install_sandbox_admission_routing_fixture().unwrap();
         let source = MongoAgentAccessToolSource::new(
             store.clone(),
             "https://control.example.test",
@@ -333,6 +334,21 @@ impl Fixture {
     }
 
     pub async fn with_work<T>(&self, work: impl std::future::Future<Output = T>) -> T {
+        // Retained unclaimed ordinary work uses the queue hint. Newly persisted
+        // Sandboxes carry it only with an ordinary lease.
+        let queued = self
+            .independent
+            .sandboxes
+            .update_one(
+                doc! {
+                    "_id": self.state.resource.lineage.sandbox.id.as_str(),
+                    "work_pending": false,
+                },
+                doc! { "$set": { "work_pending": true } },
+            )
+            .await
+            .unwrap();
+        assert_eq!(queued.modified_count, 1);
         let claimed = self
             .independent
             .claim_sandbox_work(
