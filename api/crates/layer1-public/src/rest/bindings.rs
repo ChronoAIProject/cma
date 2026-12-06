@@ -32,14 +32,16 @@ pub struct PutBindingRequest {
     pub agent_key: String,
     pub tools: BindingTools,
 }
-#[derive(Default, Deserialize, Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BindingTarget {
-    #[default]
     Profile {},
-    ExistingAgent {
-        agent_id: String,
-    },
+    ExistingAgent { agent_id: String },
+}
+impl Default for BindingTarget {
+    fn default() -> Self {
+        Self::Profile {}
+    }
 }
 impl BindingTarget {
     fn is_profile(&self) -> bool {
@@ -316,13 +318,18 @@ async fn put_conversation(
             if binding.existing_agent.is_none()
                 && binding.profile.session_affinity == SessionAffinity::SourceUser =>
         {
-            if binding.require_generation(generation).is_err()
-                || binding.state == BindingState::Provisioning
+            if binding.state != BindingState::Ready
+                || binding.require_generation(generation).is_err()
             {
-                return error(BindingError::Conflict);
-            }
-            if binding.state != BindingState::Ready {
-                return error(BindingError::ResourcesUnavailable);
+                return error(
+                    if binding.require_generation(generation).is_err()
+                        || binding.state == BindingState::Provisioning
+                    {
+                        BindingError::Conflict
+                    } else {
+                        BindingError::ResourcesUnavailable
+                    },
+                );
             }
             if !valid_conversation(&conversation) {
                 return error(BindingError::InvalidRequest(
