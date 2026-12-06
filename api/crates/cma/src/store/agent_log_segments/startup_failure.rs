@@ -27,9 +27,13 @@ use crate::store::sandbox_mongo::{
 use crate::store::startup_open::{
     StartupRollbackProof, RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL,
 };
-use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
+use crate::store::transaction_terminal::{
+    end_timed_out_session, with_member_permit, GuardedTerminal as _,
+};
 use crate::store::MongoSandboxStore;
+use tokio::time::{timeout_at, Instant};
 
+mod claim;
 mod lineage;
 mod notice;
 pub(in crate::store) use lineage::reject_lineage;
@@ -50,6 +54,8 @@ const WITNESS: &str = "startup_failure_receipt";
 
 pub(crate) struct MongoAgentStartupCustody {
     store: Arc<MongoSandboxStore>,
+    #[cfg(test)]
+    deadline_override: Option<std::time::Duration>,
 }
 
 pub(crate) struct ReservedPurge {
@@ -60,7 +66,25 @@ pub(crate) struct ReservedPurge {
 
 impl MongoAgentStartupCustody {
     pub(crate) fn new(store: Arc<MongoSandboxStore>) -> Self {
-        Self { store }
+        Self {
+            store,
+            #[cfg(test)]
+            deadline_override: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_deadline_for_test(mut self, duration: std::time::Duration) -> Self {
+        self.deadline_override = Some(duration);
+        self
+    }
+
+    pub(super) fn deadline(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(duration) = self.deadline_override {
+            return Instant::now() + duration;
+        }
+        store_deadline()
     }
 }
 
@@ -69,115 +93,6 @@ struct Rollback<'a> {
     claim: &'a AgentStartupClaim,
     context: &'a OperationContext,
     scope_is_current: &'a (dyn Fn() -> bool + Sync),
-}
-
-impl Rollback<'_> {
-    fn matches_claim(&self) -> bool {
-        self.matches_claim_in_phase(OpExecPhase::FencingRollback)
-    }
-
-    fn matches_claim_in_phase(&self, phase: OpExecPhase) -> bool {
-        let Self { claim, context, .. } = self;
-        let Some(binding) = claim.sandbox.runtime.as_ref() else {
-            return false;
-        };
-        let mut lease = claim.lease.clone();
-        lease.phase = phase;
-        lease == context.lease
-            && lease.op_kind == MajorOpKind::StartAgent
-            && claim.agent.status == AgentStatus::Starting
-            && claim.receiver_epoch == Some(context.owner_epoch)
-            && claim.sandbox.id == context.sandbox_id
-            && claim.agent.sandbox_id == claim.sandbox.id
-            && claim.agent.workspace_id == claim.workspace.id
-            && claim.agent.worktree_id == claim.worktree.id
-            && claim.worktree.agent_id.as_ref() == Some(&claim.agent.id)
-            && self.context.resource == OperationResource::Agent(claim.agent.id.to_string())
-            && binding.provision_generation == Some(context.runtime_generation)
-            && matches!(
-                &context.quiescence_target,
-                QuiescenceTarget::AgentSlot { runtime_id, boot_id, slot, authority_fence }
-                    if runtime_id == &binding.runtime_id &&
-                        binding.boot_id.as_ref() == Some(boot_id) &&
-                        slot == claim.agent.id.as_str() &&
-                        authority_fence == &lease.op_fence
-            )
-    }
-
-    fn live_filter(&self) -> Result<Document, ApplyError> {
-        let mut filter = self.lease_filter()?;
-        filter.insert(
-            "$and",
-            vec![doc! {"$or": startup_revision_filter(self.claim)?}],
-        );
-        Ok(filter)
-    }
-
-    fn lease_filter(&self) -> Result<Document, ApplyError> {
-        let claim = self.claim;
-        let lease = &self.context.lease;
-        let mut stored = serialize_to_document(lease).map_err(invalid)?;
-        let phase = stored
-            .remove("phase")
-            .ok_or_else(|| invalid("Agent lease has no phase"))?;
-        let origin = stored
-            .remove("admitted_fence")
-            .unwrap_or_else(|| Bson::Document(doc! {"$exists": false}));
-        let now = doc! {"$toLong": "$$NOW"};
-        let mut clock = vec![doc! {"$gt": ["$op_lease.lease_until_ms", &now]}];
-        if lease.phase == OpExecPhase::Executing {
-            clock.push(doc! {"$lt": [&now, "$op_lease.deadline_at_ms"]});
-        }
-        Ok(doc! {
-            "_id": claim.agent.id.as_str(),
-            "owner": claim.agent.owner.as_str(),
-            "status": "starting",
-            "sandbox_id": claim.sandbox.id.as_str(),
-            "workspace_id": claim.workspace.id.as_str(),
-            "worktree_id": claim.worktree.id.as_str(),
-            "op_lease.op_id": &lease.op_id,
-            "op_lease.op_kind": "start_agent",
-            "op_lease.op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,
-            "op_lease.admitted_fence": origin,
-            "op_lease.owner_member": &lease.owner_member,
-            "op_lease.phase": phase,
-            "op_lease.deadline_at_ms": lease.deadline_at_ms,
-            "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid)?,
-            "$expr": {"$and": clock},
-        })
-    }
-
-    async fn pin_hierarchy(
-        &self,
-        store: &MongoSandboxStore,
-        scope: &mut TransactionScope<'_>,
-        agent: &Agent,
-    ) -> Result<bool, ApplyError> {
-        let claim = self.claim;
-        let lease = &self.context.lease;
-        let Some(hierarchy) = startup_hierarchy(store, agent, scope.session()).await? else {
-            return Ok(false);
-        };
-        if hierarchy.sandbox_fence != claim.sandbox_fence
-            || hierarchy.workspace_fence != claim.workspace_fence
-            || hierarchy.sandbox.runtime != claim.sandbox.runtime
-            || hierarchy.sandbox.lifecycle.home != claim.sandbox.lifecycle.home
-            || hierarchy.workspace != claim.workspace
-            || hierarchy.worktree != claim.worktree
-            || !(self.scope_is_current)()
-        {
-            return Ok(false);
-        }
-        Ok(fence_startup_receiver(
-            store,
-            &agent.id,
-            &lease.owner_member,
-            claim.receiver_epoch,
-            scope.session(),
-        )
-        .await?
-            && pin_startup_hierarchy(store, &hierarchy, scope.session()).await?)
-    }
 }
 
 struct Failure<'a> {
@@ -300,56 +215,79 @@ impl MongoAgentStartupCustody {
             ));
         }
         let reservation = rollback.reservation().map_err(ApplyError::into_store)?;
-        let deadline = store_deadline();
+        let deadline = self.deadline();
         for attempt in 0..TRANSACTION_ATTEMPTS {
-            if tokio::time::timeout_at(deadline, crate::store::contention::backoff(attempt))
+            if timeout_at(deadline, crate::store::contention::backoff(attempt))
                 .await
                 .is_err()
-                || tokio::time::Instant::now() >= deadline
+                || Instant::now() >= deadline
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            let (mut session, admission) = self
-                .store
-                .open_admitted_session(
+            let (mut session, admission) = match timeout_at(
+                deadline,
+                self.store.open_admitted_session(
                     Some(&claim.lease.owner_member),
                     deadline,
                     "startup_purge_reserve",
-                )
-                .await
-                .map_err(AdmittedOpenError::into_conflict)?;
+                ),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
+                Err(_) => return Err(SandboxStoreError::Conflict),
+            };
             let outcome = with_member_permit(admission, async {
-                if tokio::time::Instant::now() >= deadline {
+                if Instant::now() >= deadline {
                     return Err(SandboxStoreError::Conflict);
                 }
-                let mut scope = TransactionScope::start(&mut session)
-                    .await
-                    .map_err(unavailable)?;
-                let result = rollback
-                    .reserve(&self.store, &mut scope, &reservation)
-                    .await;
+                let mut scope =
+                    match timeout_at(deadline, TransactionScope::start(&mut session)).await {
+                        Ok(Ok(scope)) => scope,
+                        Ok(Err(error)) => return Err(unavailable(error)),
+                        Err(_) => {
+                            end_timed_out_session(&session);
+                            return Err(SandboxStoreError::Conflict);
+                        }
+                    };
+                let result = timeout_at(
+                    deadline,
+                    rollback.reserve(&self.store, &mut scope, &reservation),
+                )
+                .await;
                 let session = scope.release();
                 let (transition, bound_reservation) = match result {
-                    Ok(result) => result,
-                    Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                        let _ = session.abort_guarded().await;
+                    Ok(Ok(result)) => result,
+                    Err(_) => {
+                        end_timed_out_session(session);
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    Ok(Err(ApplyError::Driver(error))) if is_transient(&error) => {
+                        if timeout_at(deadline, session.abort_guarded()).await.is_err() {
+                            end_timed_out_session(session);
+                            return Err(SandboxStoreError::Conflict);
+                        }
                         return Ok(ReserveStep::Retry);
                     }
-                    Err(error) => {
-                        session.abort_guarded().await.map_err(unavailable)?;
+                    Ok(Err(error)) => {
+                        reconcile::abort_before_deadline(session, deadline).await?;
                         return Err(error.into_store());
                     }
                 };
                 if transition != TransitionOutcome::Applied || !scope_is_current() {
-                    session.abort_guarded().await.map_err(unavailable)?;
+                    reconcile::abort_before_deadline(session, deadline).await?;
                     return Ok(ReserveStep::Done(None));
                 }
                 let Some(bound_reservation) = bound_reservation else {
-                    session.abort_guarded().await.map_err(unavailable)?;
+                    reconcile::abort_before_deadline(session, deadline).await?;
                     return Ok(ReserveStep::Done(None));
                 };
-                match commit_transaction(session).await {
-                    CommitOutcome::Committed if scope_is_current() => {
+                if Instant::now() >= deadline {
+                    end_timed_out_session(session);
+                    return Err(SandboxStoreError::Conflict);
+                }
+                match timeout_at(deadline, commit_transaction(session)).await {
+                    Ok(CommitOutcome::Committed) if scope_is_current() => {
                         let mut plan = rollback.purge_plan().map_err(ApplyError::into_store)?;
                         plan.open_payload_sha256 = bound_reservation
                             .get_str("open_payload_sha256")
@@ -357,10 +295,14 @@ impl MongoAgentStartupCustody {
                             .map(str::to_owned);
                         Ok(ReserveStep::Done(Some(plan)))
                     }
-                    CommitOutcome::Committed => Ok(ReserveStep::Done(None)),
-                    CommitOutcome::Retry(_) => Ok(ReserveStep::Retry),
-                    CommitOutcome::Unknown(_) => Ok(ReserveStep::Unknown(bound_reservation)),
-                    CommitOutcome::Failed(error) => Err(unavailable(error)),
+                    Ok(CommitOutcome::Committed) => Ok(ReserveStep::Done(None)),
+                    Ok(CommitOutcome::Retry(_)) => Ok(ReserveStep::Retry),
+                    Ok(CommitOutcome::Unknown(_)) => Ok(ReserveStep::Unknown(bound_reservation)),
+                    Err(_) => {
+                        end_timed_out_session(session);
+                        Ok(ReserveStep::Unknown(bound_reservation))
+                    }
+                    Ok(CommitOutcome::Failed(error)) => Err(unavailable(error)),
                 }
             })
             .await?;
@@ -369,7 +311,7 @@ impl MongoAgentStartupCustody {
                 ReserveStep::Done(plan) => return Ok(plan),
                 ReserveStep::Unknown(bound_reservation) => {
                     return rollback
-                        .reconcile_reservation(&self.store, &bound_reservation)
+                        .reconcile_reservation(&self.store, &bound_reservation, deadline)
                         .await;
                 }
             }
@@ -407,45 +349,66 @@ impl MongoAgentStartupCustody {
         failure
             .validate_proof(&reservation)
             .map_err(ApplyError::into_store)?;
-        let deadline = store_deadline();
+        let deadline = self.deadline();
         for attempt in 0..TRANSACTION_ATTEMPTS {
-            if tokio::time::timeout_at(deadline, crate::store::contention::backoff(attempt))
+            if timeout_at(deadline, crate::store::contention::backoff(attempt))
                 .await
                 .is_err()
-                || tokio::time::Instant::now() >= deadline
+                || Instant::now() >= deadline
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            let (mut session, admission) = self
-                .store
-                .open_admitted_session(
+            let (mut session, admission) = match timeout_at(
+                deadline,
+                self.store.open_admitted_session(
                     Some(&claim.lease.owner_member),
                     deadline,
                     "startup_publish_failed",
-                )
-                .await
-                .map_err(AdmittedOpenError::into_conflict)?;
+                ),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
+                Err(_) => return Err(SandboxStoreError::Conflict),
+            };
             let outcome = with_member_permit(admission, async {
-                if tokio::time::Instant::now() >= deadline {
+                if Instant::now() >= deadline {
                     return Err(SandboxStoreError::Conflict);
                 }
-                let mut scope = TransactionScope::start(&mut session)
-                    .await
-                    .map_err(unavailable)?;
-                let result = failure.apply(&self.store, &mut scope, &reservation).await;
+                let mut scope =
+                    match timeout_at(deadline, TransactionScope::start(&mut session)).await {
+                        Ok(Ok(scope)) => scope,
+                        Ok(Err(error)) => return Err(unavailable(error)),
+                        Err(_) => {
+                            end_timed_out_session(&session);
+                            return Err(SandboxStoreError::Conflict);
+                        }
+                    };
+                let result = timeout_at(
+                    deadline,
+                    failure.apply(&self.store, &mut scope, &reservation),
+                )
+                .await;
                 let session = scope.release();
+                let result = match result {
+                    Ok(result) => result,
+                    Err(_) => {
+                        end_timed_out_session(session);
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                };
                 match result {
                     Ok(Confirmed::Applied(())) if scope_is_current() => {}
                     Ok(Confirmed::Applied(())) => {
-                        session.abort_guarded().await.map_err(unavailable)?;
+                        reconcile::abort_before_deadline(session, deadline).await?;
                         return Ok(Some(Ok(Confirmed::Superseded)));
                     }
                     Ok(Confirmed::Superseded) => {
-                        session.abort_guarded().await.map_err(unavailable)?;
+                        reconcile::abort_before_deadline(session, deadline).await?;
                         return Ok(Some(Err(false)));
                     }
                     outcome => {
-                        session.abort_guarded().await.map_err(unavailable)?;
+                        reconcile::abort_before_deadline(session, deadline).await?;
                         if matches!(&outcome, Err(ApplyError::Driver(error)) if is_transient(error))
                         {
                             return Ok(None);
@@ -453,11 +416,19 @@ impl MongoAgentStartupCustody {
                         return outcome.map(|v| Some(Ok(v))).map_err(ApplyError::into_store);
                     }
                 }
-                match commit_transaction(session).await {
-                    CommitOutcome::Committed => Ok(Some(Ok(Confirmed::Applied(())))),
-                    CommitOutcome::Retry(_) => Ok(None),
-                    CommitOutcome::Unknown(_) => Ok(Some(Err(true))),
-                    CommitOutcome::Failed(error) => Err(unavailable(error)),
+                if Instant::now() >= deadline {
+                    end_timed_out_session(session);
+                    return Err(SandboxStoreError::Conflict);
+                }
+                match timeout_at(deadline, commit_transaction(session)).await {
+                    Ok(CommitOutcome::Committed) => Ok(Some(Ok(Confirmed::Applied(())))),
+                    Ok(CommitOutcome::Retry(_)) => Ok(None),
+                    Ok(CommitOutcome::Unknown(_)) => Ok(Some(Err(true))),
+                    Err(_) => {
+                        end_timed_out_session(session);
+                        Ok(Some(Err(true)))
+                    }
+                    Ok(CommitOutcome::Failed(error)) => Err(unavailable(error)),
                 }
             })
             .await?;
@@ -466,7 +437,7 @@ impl MongoAgentStartupCustody {
                 Some(Ok(confirmed)) => return Ok(confirmed),
                 Some(Err(unknown_commit)) => {
                     return failure
-                        .reconcile(&self.store, &reservation, unknown_commit)
+                        .reconcile(&self.store, &reservation, unknown_commit, deadline)
                         .await;
                 }
             }

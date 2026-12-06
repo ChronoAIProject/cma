@@ -247,35 +247,62 @@ impl MongoAgentStartupCustody {
         }
         let custody = Rollback { context, ..custody };
         let store = &self.store;
-        let deadline = store_deadline();
+        let deadline = self.deadline();
         for attempt in 0..TRANSACTION_ATTEMPTS {
-            if tokio::time::timeout_at(deadline, crate::store::contention::backoff(attempt))
+            if timeout_at(deadline, crate::store::contention::backoff(attempt))
                 .await
                 .is_err()
-                || tokio::time::Instant::now() >= deadline
+                || Instant::now() >= deadline
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            let (mut session, admission) = store
-                .open_admitted_session(Some(&claim.lease.owner_member), deadline, "startup_hold")
-                .await
-                .map_err(AdmittedOpenError::into_conflict)?;
+            let (mut session, admission) = match timeout_at(
+                deadline,
+                store.open_admitted_session(
+                    Some(&claim.lease.owner_member),
+                    deadline,
+                    "startup_hold",
+                ),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
+                Err(_) => return Err(SandboxStoreError::Conflict),
+            };
             let outcome = with_member_permit(admission, async {
-                let mut scope = TransactionScope::start(&mut session)
-                    .await
-                    .map_err(unavailable)?;
-                let result = custody
-                    .write_hold(store, &mut scope, retry_not_before_ms)
-                    .await;
+                if Instant::now() >= deadline {
+                    return Err(SandboxStoreError::Conflict);
+                }
+                let mut scope =
+                    match timeout_at(deadline, TransactionScope::start(&mut session)).await {
+                        Ok(Ok(scope)) => scope,
+                        Ok(Err(error)) => return Err(unavailable(error)),
+                        Err(_) => {
+                            end_timed_out_session(&session);
+                            return Err(SandboxStoreError::Conflict);
+                        }
+                    };
+                let result = timeout_at(
+                    deadline,
+                    custody.write_hold(store, &mut scope, retry_not_before_ms),
+                )
+                .await;
                 let session = scope.release();
                 let expected = match result {
-                    Ok(Confirmed::Applied(expected)) => expected,
-                    Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                        let _ = session.abort_guarded().await;
+                    Ok(Ok(Confirmed::Applied(expected))) => expected,
+                    Err(_) => {
+                        end_timed_out_session(session);
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    Ok(Err(ApplyError::Driver(error))) if is_transient(&error) => {
+                        if timeout_at(deadline, session.abort_guarded()).await.is_err() {
+                            end_timed_out_session(session);
+                            return Err(SandboxStoreError::Conflict);
+                        }
                         return Ok(None);
                     }
-                    other => {
-                        session.abort_guarded().await.map_err(unavailable)?;
+                    Ok(other) => {
+                        reconcile::abort_before_deadline(session, deadline).await?;
                         return other
                             .map(|outcome| {
                                 Some(Ok(match outcome {
@@ -287,11 +314,26 @@ impl MongoAgentStartupCustody {
                             .map_err(ApplyError::into_store);
                     }
                 };
-                match commit_transaction(session).await {
-                    CommitOutcome::Committed => Ok(Some(Ok(Confirmed::Applied(())))),
-                    CommitOutcome::Retry(_) => Ok(None),
-                    CommitOutcome::Unknown(error) => Ok(Some(Err((expected, error)))),
-                    CommitOutcome::Failed(error) => Err(unavailable(error)),
+                if Instant::now() >= deadline {
+                    end_timed_out_session(session);
+                    return Err(SandboxStoreError::Conflict);
+                }
+                match timeout_at(deadline, commit_transaction(session)).await {
+                    Ok(CommitOutcome::Committed) => Ok(Some(Ok(Confirmed::Applied(())))),
+                    Ok(CommitOutcome::Retry(_)) => Ok(None),
+                    Ok(CommitOutcome::Unknown(error)) => {
+                        Ok(Some(Err((expected, unavailable(error)))))
+                    }
+                    Err(_) => {
+                        end_timed_out_session(session);
+                        Ok(Some(Err((
+                            expected,
+                            SandboxStoreError::Unavailable(
+                                "Agent startup hold commit remains unconfirmed".into(),
+                            ),
+                        ))))
+                    }
+                    Ok(CommitOutcome::Failed(error)) => Err(unavailable(error)),
                 }
             })
             .await?;
@@ -300,9 +342,9 @@ impl MongoAgentStartupCustody {
                 Some(Ok(confirmed)) => return Ok(confirmed),
                 Some(Err((expected, error))) => {
                     return self
-                        .reconcile_startup_hold(claim, &expected, scope_is_current)
+                        .reconcile_startup_hold_until(claim, &expected, scope_is_current, deadline)
                         .await?
-                        .ok_or_else(|| unavailable(error));
+                        .ok_or(error);
                 }
             }
         }

@@ -227,6 +227,7 @@ async fn tool_start_abort_bound_and_prepared_identity_refusal_preserve_enrollmen
     failures: i32,
 ) {
     let f = Fixture::new(false).await;
+    let budget = std::time::Duration::from_millis(600);
     let source = if failures == 1 {
         f.source.clone()
     } else {
@@ -236,15 +237,19 @@ async fn tool_start_abort_bound_and_prepared_identity_refusal_preserve_enrollmen
             &crate::store::agent_access_tools::tests::key(9),
         )
         .unwrap()
-        .with_operation_deadline(std::time::Duration::from_millis(600))
+        .with_operation_deadline(budget)
     };
     f.abort(
         "update",
         Some("sandboxes"),
         if failures == 1 { 1 } else { 10_000 },
     );
-    let result = f
-        .with_work(source.resolve(&f.runtime, &f.open, f.open_fence()))
+    let (result, elapsed) = f
+        .with_work(async {
+            let started = tokio::time::Instant::now();
+            let result = source.resolve(&f.runtime, &f.open, f.open_fence()).await;
+            (result, started.elapsed())
+        })
         .await;
     let (fired, commands) = f.clear().await;
     let count = f
@@ -267,6 +272,12 @@ async fn tool_start_abort_bound_and_prepared_identity_refusal_preserve_enrollmen
         assert!(
             starts >= 2,
             "persistent transient aborts must retry within the original absolute deadline"
+        );
+        assert_starts(&commands, starts);
+        let tolerance = std::time::Duration::from_millis(1_500);
+        assert!(
+            elapsed <= budget + tolerance,
+            "persistent transient aborts must return within deadline plus scheduling tolerance: elapsed={elapsed:?}"
         );
         assert!(matches!(result, Err(AdapterError::Unavailable(_))));
         assert_eq!(count, 0);
@@ -347,6 +358,188 @@ async fn tool_unknown_commit_returns_without_second_enrollment_transaction() {
     assert_eq!(replay.unwrap().unwrap(), resolved);
     assert_eq!(count, 1);
     assert_eq!(before, after);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn tool_unknown_commit_missing_receipt_returns_unavailable_without_second_transaction() {
+    let f = Fixture::new(false).await;
+    let budget = std::time::Duration::from_millis(350);
+    let source = MongoAgentAccessToolSource::new(
+        f.store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap()
+    .with_operation_deadline(budget);
+    f.arm(
+        "commitTransaction",
+        None,
+        5,
+        doc! {"errorCode": 50_i32, "errorLabels": ["UnknownTransactionCommitResult"]},
+    );
+    let started = tokio::time::Instant::now();
+    let result = source.resolve(&f.runtime, &f.open, f.open_fence()).await;
+    let elapsed = started.elapsed();
+    let (fired, commands) = f.clear().await;
+    let count = f
+        .independent
+        .agent_access_tools
+        .count_documents(doc! {})
+        .await
+        .unwrap();
+    f.cleanup().await;
+    assert!(fired);
+    assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+    assert_starts(&commands, 1);
+    assert_eq!(count, 0);
+    assert!(
+        elapsed <= budget + std::time::Duration::from_millis(1_500),
+        "unknown-commit missing receipt reconciliation must stay bounded: elapsed={elapsed:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn tool_unknown_commit_mismatched_receipt_returns_unavailable_without_second_transaction() {
+    let f = Fixture::new(false).await;
+    let binding = f
+        .source
+        .resolve(&f.runtime, &f.open, f.open_fence())
+        .await
+        .unwrap()
+        .unwrap();
+    let before = f
+        .independent
+        .agent_access_tools
+        .find_one(doc! {})
+        .await
+        .unwrap();
+    let budget = std::time::Duration::from_millis(350);
+    let source = MongoAgentAccessToolSource::new(
+        f.store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap()
+    .with_operation_deadline(budget);
+    f.arm(
+        "commitTransaction",
+        None,
+        5,
+        doc! {"errorCode": 50_i32, "errorLabels": ["UnknownTransactionCommitResult"]},
+    );
+    let started = tokio::time::Instant::now();
+    let result = source.confirm_open(&binding, "uncommitted-session").await;
+    let elapsed = started.elapsed();
+    let (fired, commands) = f.clear().await;
+    let after = f
+        .independent
+        .agent_access_tools
+        .find_one(doc! {})
+        .await
+        .unwrap();
+    f.cleanup().await;
+    assert!(fired);
+    assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+    assert_starts(&commands, 1);
+    assert_eq!(before, after);
+    assert!(
+        elapsed <= budget + std::time::Duration::from_millis(1_500),
+        "unknown-commit mismatched receipt reconciliation must stay bounded: elapsed={elapsed:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn tool_delayed_body_releases_parent_lock_within_original_deadline() {
+    let f = Fixture::new(false).await;
+    let budget = std::time::Duration::from_millis(250);
+    let source = MongoAgentAccessToolSource::new(
+        f.store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap()
+    .with_operation_deadline(budget);
+    let parent_id = f.state.resource.lineage.sandbox.id.clone();
+    f.arm(
+        "update",
+        Some("agent_access_tools"),
+        1,
+        doc! {"blockConnection": true, "blockTimeMS": 1_500_i32},
+    );
+    let started = tokio::time::Instant::now();
+    let result = source.resolve(&f.runtime, &f.open, f.open_fence()).await;
+    let elapsed = started.elapsed();
+    let parent_released = f
+        .store
+        .agent_writes
+        .lock_sandbox_until(
+            &parent_id,
+            tokio::time::Instant::now() + std::time::Duration::from_millis(50),
+        )
+        .await
+        .is_some();
+    let (fired, commands) = f.clear().await;
+    f.cleanup().await;
+    assert!(fired);
+    assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+    assert!(
+        elapsed < std::time::Duration::from_millis(1_200),
+        "delayed transaction body must time out within original deadline: elapsed={elapsed:?}"
+    );
+    assert!(
+        parent_released,
+        "parent Sandbox lock must be released promptly when transaction body times out"
+    );
+    assert_starts(&commands, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn tool_delayed_commit_releases_parent_lock_without_second_transaction() {
+    let f = Fixture::new(false).await;
+    let budget = std::time::Duration::from_millis(250);
+    let source = MongoAgentAccessToolSource::new(
+        f.store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap()
+    .with_operation_deadline(budget);
+    let parent_id = f.state.resource.lineage.sandbox.id.clone();
+    f.arm(
+        "commitTransaction",
+        None,
+        1,
+        doc! {"blockConnection": true, "blockTimeMS": 1_500_i32},
+    );
+    let started = tokio::time::Instant::now();
+    let result = source.resolve(&f.runtime, &f.open, f.open_fence()).await;
+    let elapsed = started.elapsed();
+    let parent_released = f
+        .store
+        .agent_writes
+        .lock_sandbox_until(
+            &parent_id,
+            tokio::time::Instant::now() + std::time::Duration::from_millis(50),
+        )
+        .await
+        .is_some();
+    let (fired, commands) = f.clear().await;
+    f.cleanup().await;
+    assert!(fired);
+    assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+    assert!(
+        elapsed < std::time::Duration::from_millis(1_200),
+        "delayed commit must time out within original deadline: elapsed={elapsed:?}"
+    );
+    assert!(
+        parent_released,
+        "parent Sandbox lock must be released promptly when commit times out"
+    );
+    assert_starts(&commands, 1);
 }
 
 async fn uncertain_duplicate_error_never_authorizes_consent_or_prepared_tool_retry_case(
