@@ -119,7 +119,6 @@ impl AgentService {
         if !sandbox.accepts_creation_admission() {
             return Err(AgentServiceError::SandboxNotReady);
         }
-        self.connections.check_sandbox(&sandbox).await?;
         Ok((workspace, sandbox))
     }
 

@@ -3,6 +3,7 @@
 mod agent_attachment;
 mod agent_filesystem;
 mod agent_home;
+mod agent_home_template;
 mod agent_skill_install;
 mod agent_skill_upgrade;
 mod bridge;
