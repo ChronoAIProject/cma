@@ -27,9 +27,17 @@ pub struct SandboxRuntimeUpdateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<TypedFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retained_transition: Option<Box<super::RetainedRuntimeTransition>>,
+}
+
+impl SandboxRuntimeUpdateRequest {
+    pub fn is_terminal(&self) -> bool {
+        self.completed_at.is_some() || self.failed_at.is_some()
+    }
 }
 
 impl SandboxRuntimeUpdateState {
@@ -42,12 +50,22 @@ impl SandboxRuntimeUpdateState {
         if let Some(request) = &self.request {
             if !valid_version(&request.target_version)
                 || seconds_from_rfc3339(&request.requested_at).is_none()
-                || [&request.started_at, &request.completed_at]
-                    .into_iter()
-                    .flatten()
-                    .any(|at| seconds_from_rfc3339(at).is_none())
+                || [
+                    &request.started_at,
+                    &request.completed_at,
+                    &request.failed_at,
+                ]
+                .into_iter()
+                .flatten()
+                .any(|at| seconds_from_rfc3339(at).is_none())
                 || (request.completed_at.is_some()
-                    && (request.started_at.is_none() || request.failure.is_some()))
+                    && (request.started_at.is_none()
+                        || request.failure.is_some()
+                        || request.failed_at.is_some()))
+                || (request.failed_at.is_some()
+                    && (request.started_at.is_none()
+                        || request.failure.is_none()
+                        || request.completed_at.is_some()))
             {
                 return Err(invalid());
             }
@@ -115,14 +133,55 @@ impl Sandbox {
             .and_then(|state| state.request.as_ref())
     }
 
+    pub fn runtime_update_request_is_settled(&self) -> bool {
+        let Some(request) = self.runtime_update_request() else {
+            return true;
+        };
+        request.is_terminal()
+            || (self.lifecycle.settled_rollback_update
+                && matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
+                && self.in_flight_operation().is_none()
+                && request.started_at.is_some()
+                && request.failure.is_some()
+                && request.retained_transition.is_none())
+    }
+
+    pub fn open_runtime_update_request(&self) -> Option<&SandboxRuntimeUpdateRequest> {
+        (!self.runtime_update_request_is_settled())
+            .then(|| self.runtime_update_request())
+            .flatten()
+    }
+
+    pub fn fail_followup_runtime_update(&mut self, failure: TypedFailure, at: String) {
+        let Some(target) = self.pending_followup_update().map(str::to_owned) else {
+            return;
+        };
+        let Some(request) = self
+            .lifecycle
+            .runtime_update
+            .as_mut()
+            .and_then(|state| state.request.as_mut())
+            .filter(|request| {
+                request.target_version == target
+                    && request.started_at.is_none()
+                    && !request.is_terminal()
+            })
+        else {
+            return;
+        };
+        request.started_at = Some(request.requested_at.clone());
+        request.failure = Some(failure);
+        request.failed_at = Some(at);
+    }
+
     /// Only an admitted lifecycle operation can change the retained image.
     /// Ordinary recovery keeps the prior image unless an owner update was pinned.
     pub fn admitted_runtime_update_target(&self) -> Option<&str> {
         if self.status != SandboxStatus::Rotating || self.in_flight_operation().is_none() {
             return None;
         }
-        self.runtime_update_request()
-            .filter(|request| request.started_at.is_some() && request.completed_at.is_none())
+        self.open_runtime_update_request()
+            .filter(|request| request.started_at.is_some())
             .map(|request| request.target_version.as_str())
     }
 
@@ -142,10 +201,7 @@ impl Sandbox {
         {
             return Err(invalid());
         }
-        if let Some(request) = self
-            .runtime_update_request()
-            .filter(|r| r.completed_at.is_none())
-        {
+        if let Some(request) = self.open_runtime_update_request() {
             if request.retained_transition.is_some() || request.target_version != target {
                 return Err(invalid());
             }
@@ -169,6 +225,7 @@ impl Sandbox {
         {
             return Err(invalid());
         }
+        self.lifecycle.settled_rollback_update = false;
         let state =
             self.lifecycle
                 .runtime_update
@@ -183,6 +240,7 @@ impl Sandbox {
             automatic,
             started_at: None,
             completed_at: None,
+            failed_at: None,
             failure: None,
             retained_transition: None,
         });

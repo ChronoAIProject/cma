@@ -56,7 +56,9 @@ impl Sandbox {
                     .and_then(|state| state.request.as_mut())
                     .ok_or_else(invalid)?;
                 update.started_at = None;
+                update.failed_at = None;
                 update.failure = None;
+                next.lifecycle.settled_rollback_update = false;
                 next.touch_custom_runtime(at)?;
                 *self = next;
                 return Ok(true);
@@ -66,8 +68,7 @@ impl Sandbox {
             }
         }
         let in_flight_update_target = self
-            .runtime_update_request()
-            .filter(|update| update.completed_at.is_none())
+            .open_runtime_update_request()
             .map(|update| update.target_version.as_str());
         let decision = admit(
             AdmissionState {
@@ -107,6 +108,7 @@ impl Sandbox {
             .filter(|generation| *generation > 0)
             .ok_or_else(invalid)?;
         let mut next = self.clone();
+        next.lifecycle.settled_rollback_update = false;
         next.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
             checked_at: at.clone(),
             observed_version: request.target_image.clone(),
@@ -116,6 +118,7 @@ impl Sandbox {
                 automatic: false,
                 started_at: None,
                 completed_at: None,
+                failed_at: None,
                 failure: None,
                 retained_transition: None,
             }),

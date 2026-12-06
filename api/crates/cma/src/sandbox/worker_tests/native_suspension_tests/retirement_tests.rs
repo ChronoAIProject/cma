@@ -81,6 +81,7 @@ fn seed_retained_retirement_predecessor_with_pair(
                 automatic: false,
                 started_at: None,
                 completed_at: None,
+                failed_at: None,
                 failure: None,
                 retained_transition: None,
             }),

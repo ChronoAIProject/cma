@@ -112,6 +112,13 @@ impl RetainedReviveRollback {
             }
         }
         next.lifecycle.runtime_provision = None;
+        next.fail_followup_runtime_update(
+            layer2_core::sandbox::TypedFailure {
+                class: "runtime_update_failed".into(),
+                detail: "the runtime revive before image update did not complete".into(),
+            },
+            at.to_owned(),
+        );
         next.hydrate_pending_followup_update(None)
             .map_err(model_error)?;
         next.transition(SandboxStatus::Paused, at.to_owned(), None)

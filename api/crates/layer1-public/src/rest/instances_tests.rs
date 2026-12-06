@@ -502,6 +502,7 @@ pub(super) fn failed_runtime_update_sandbox(id: &str, status: SandboxStatus) -> 
             automatic: false,
             started_at: Some(NOW.into()),
             completed_at: None,
+            failed_at: None,
             failure: Some(TypedFailure {
                 class: "terminal_validation".into(),
                 detail: "Synthetic provider refusal".into(),

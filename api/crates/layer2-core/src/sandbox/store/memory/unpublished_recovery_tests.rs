@@ -112,6 +112,7 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
                 automatic: false,
                 started_at: None,
                 completed_at: None,
+                failed_at: None,
                 failure: None,
                 retained_transition: None,
             }),

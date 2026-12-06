@@ -1083,6 +1083,7 @@ fn queue_fixture_image_update(value: &mut Sandbox) {
             automatic: false,
             started_at: None,
             completed_at: None,
+            failed_at: None,
             failure: None,
             retained_transition: None,
         }),

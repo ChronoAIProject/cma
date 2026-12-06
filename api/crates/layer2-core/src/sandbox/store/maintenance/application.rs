@@ -95,7 +95,7 @@ pub fn apply_image_rotation(
         || !image_rotation_required(current, &request.expected_runtime_version)
         || !crate::sandbox::runtime_update::runtime_update_agents_are_idle_for(current, agents)
         || current.runtime_update_request().is_none_or(|update| {
-            update.completed_at.is_some()
+            update.is_terminal()
                 || update.target_version != request.expected_runtime_version
                 || update.failure.is_some()
         })

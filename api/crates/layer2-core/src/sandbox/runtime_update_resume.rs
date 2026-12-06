@@ -38,9 +38,7 @@ impl Sandbox {
             || !self.supports_retained_runtime_update()
             || self.in_flight_operation().is_some()
             || self.lifecycle.unpublished_recovery.is_some()
-            || self
-                .runtime_update_request()
-                .is_some_and(|request| request.completed_at.is_none())
+            || self.open_runtime_update_request().is_some()
             || !runtime_update_agents_are_idle(agents)
             || agents.iter().any(|agent| agent.owner != self.owner)
             || home
@@ -90,6 +88,7 @@ impl Sandbox {
         next.begin_revive(at.clone(), lease)?;
         let target_version = transition.request.target_image.clone();
         next.hydrate_pending_followup_update(Some(target_version.clone()))?;
+        next.lifecycle.settled_rollback_update = false;
         let state =
             next.lifecycle
                 .runtime_update
@@ -104,6 +103,7 @@ impl Sandbox {
             automatic: false,
             started_at: Some(at),
             completed_at: None,
+            failed_at: None,
             failure: None,
             retained_transition: Some(Box::new(transition.clone())),
         });

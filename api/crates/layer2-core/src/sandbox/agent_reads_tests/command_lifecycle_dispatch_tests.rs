@@ -28,6 +28,7 @@ async fn publishing_parent(store: &InMemorySandboxStore, agent: &Agent, rotation
                 automatic: false,
                 started_at: Some(stamp.clone()),
                 completed_at: None,
+                failed_at: None,
                 failure: None,
                 retained_transition: None,
             }),

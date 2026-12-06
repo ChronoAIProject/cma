@@ -388,7 +388,7 @@ impl MongoSandboxStore {
                 .and_then(|state| state.request.as_mut())
                 .filter(|retained| retained.target_version == request.target_image)
             {
-                if retained.completed_at.is_some() || retained.failure.is_some() {
+                if retained.is_terminal() || retained.failure.is_some() {
                     return Err(conflict());
                 }
                 retained.started_at = Some(request.at.into());
