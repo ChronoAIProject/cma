@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    auth::persistence::SecretValue,
     dependency_test_support::Peer,
     store::outbox_debts::{
         CredentialTarget, SealedCredentialAuthority, SealedCredentialIssuance,

@@ -14,19 +14,20 @@ use mongodb::{
 use tokio::sync::{mpsc, watch};
 
 use super::fixture::{
-    home_policy, k8s_config, native_plan, run_in_fixture_thread, ColdAmEnv, CLUSTER_API_AUTHORITY,
+    k8s_config, native_plan, run_in_fixture_thread, ColdAmEnv, CLUSTER_API_AUTHORITY,
 };
 use crate::{
-    sandbox::native_prepared::worker_v2::{
-        tests::test_routing, NativePreparedWorkerV2, PreparedBufferTargets,
+    sandbox::native_prepared::{
+        plan::PreparedPlans,
+        worker_v2::{tests::test_routing, NativePreparedWorkerV2, PreparedBufferTargets},
         PreparedReservationRunner,
     },
     store::{
         native_prepared::tests::admit_existing_prepared,
         warm_pools_v2::{
-            layer3_bridge::Layer3WarmPoolBridge, prepared_buffer::MongoPreparedBufferPort,
-            MongoWarmPoolV2Store, PromoteLaneCandidateInput, StageLaneCandidateInput,
-            WarmPoolV2Store,
+            layer3_bridge::Layer3WarmPoolBridge, migrate_test_db,
+            prepared_buffer::MongoPreparedBufferPort, MongoWarmPoolV2Store,
+            PromoteLaneCandidateInput, StageLaneCandidateInput, WarmPoolV2Store,
         },
         MongoSandboxStore,
     },
@@ -40,6 +41,7 @@ fn production_admission_cannot_restore_ready_after_v2_cutover() {
 
 async fn cutover_during_health() {
     let env = ColdAmEnv::start().await;
+    migrate_test_db(&env.client_a.database(&env.db_name)).await;
     let (prepared, _, ready) = Box::pin(env.prepare_to_ready()).await;
     let id = prepared.id.as_str();
     let revision = ready.get_i64("revision").unwrap();
@@ -152,14 +154,30 @@ async fn cutover_during_health() {
             .unwrap();
     let provider =
         Layer3WarmPoolBridge::new(Arc::new(pool_client.warm_pools().clone())).into_port();
+    let follower = Arc::new(
+        env.am_b
+            .store
+            .as_ref()
+            .clone()
+            .with_released_runtime(Arc::new(layer3_adapter::PinnedReleasedRuntime::new(
+                next_image.to_owned(),
+                None,
+            ))),
+    );
+    let buffer = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
+        follower,
+        pools.clone(),
+        PreparedPlans::agent_fixture(native_plan(next_image)),
+        env.am_b.adapter.clone(),
+        "test",
+    ));
     let (_router, routing, wake) = test_routing("member-a");
     let worker = NativePreparedWorkerV2::new(
         pools,
         provider,
-        Arc::new(MongoPreparedBufferPort::for_sandbox_store(&env.am_b.store)),
+        buffer,
         routing,
         wake,
-        home_policy(),
         PreparedBufferTargets {
             agent: 0,
             machine: 0,
@@ -214,7 +232,7 @@ async fn monitor_ready_completion(id: &str) -> (Client, mpsc::UnboundedReceiver<
     let (sender, receiver) = mpsc::unbounded_channel();
     options.command_event_handler = Some(EventHandler::callback(move |event| match event {
         CommandEvent::Started(event)
-            if event.command.get_str("update") == Ok("native_prepared_sandboxes") =>
+            if event.command.get_str("update").ok() == Some("native_prepared_sandboxes") =>
         {
             let Some(update) = event
                 .command
@@ -229,8 +247,8 @@ async fn monitor_ready_completion(id: &str) -> (Client, mpsc::UnboundedReceiver<
             else {
                 return;
             };
-            if query.get_str("_id") == Ok(id.as_str())
-                && replacement.get_str("state") == Ok("ready")
+            if query.get_str("_id").ok() == Some(id.as_str())
+                && replacement.get_str("state").ok() == Some("ready")
             {
                 *pending.lock().unwrap() = Some((event.request_id, query.clone()));
             }

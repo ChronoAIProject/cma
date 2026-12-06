@@ -46,6 +46,7 @@ pub(super) fn image(lane: WarmPoolLane, version: u32) -> String {
 pub(super) fn spec(image: &str, cpu_millis: u32, memory_mib: u32) -> NativePoolSpec {
     NativePoolSpec {
         cold_canary: false,
+        generation: 0,
         image: RuntimeImage {
             uri: image.into(),
             labels: Default::default(),

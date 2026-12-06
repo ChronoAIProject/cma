@@ -160,7 +160,7 @@ pub(super) async fn assert_trigger_rollback(
         let mut failed = trigger.clone();
         failed.revision += 1;
         failed.status = AgentResponseStatus::Failed;
-        failed.work.failure = Some(failure);
+        failed.work.failure = Some(failure.clone());
         assert_eq!(store.get_command(command_id).await.unwrap(), Some(failed));
     }
     assert_eq!(

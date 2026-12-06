@@ -320,6 +320,7 @@ async fn fifty_concurrent_tasks_race_one_claim_and_decrement_it_exactly_once() {
                 let superseded = PoolClaimSettlement {
                     disposition: WriteDisposition::Superseded,
                     decremented_pool_id: None,
+                    deferred_for_finality: false,
                 };
                 assert_eq!(settled, &superseded);
                 settle_superseded += 1;

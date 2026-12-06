@@ -443,3 +443,5 @@ impl WarmPoolV2Store for MongoWarmPoolV2Store {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::migrate_test_db;

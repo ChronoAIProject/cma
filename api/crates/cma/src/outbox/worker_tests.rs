@@ -63,6 +63,7 @@ mod mongo_tests {
     };
 
     use super::*;
+    use crate::auth::persistence::SecretValue;
 
     struct Fixture {
         db: Database,

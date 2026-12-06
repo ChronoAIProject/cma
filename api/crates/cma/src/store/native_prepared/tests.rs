@@ -20,8 +20,6 @@ mod guidance_revision_tests;
 mod installation_transfer_tests;
 mod machine_origin_tests;
 pub(super) mod machine_tests;
-#[cfg(feature = "qualification-hooks")]
-pub(crate) use machine_tests::assert_wp4_machine_create_image;
 mod model_tests;
 pub(crate) mod open_ready_fixture;
 #[path = "tests/private_profile.rs"]

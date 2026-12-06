@@ -335,11 +335,13 @@ async fn hundred_concurrent_claim_operations_conserve_active_claims() {
         let applied = PoolClaimSettlement {
             disposition: WriteDisposition::Applied(OutboxStatus::Settled),
             decremented_pool_id: Some(CONSERVE_POOL.into()),
+            deferred_for_finality: false,
         };
         assert_eq!(settled, applied, "{claim_key}");
         let superseded = PoolClaimSettlement {
             disposition: WriteDisposition::Superseded,
             decremented_pool_id: None,
+            deferred_for_finality: false,
         };
         assert_eq!(replayed, superseded, "{claim_key}: replayed settlement");
         let op = operations

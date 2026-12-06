@@ -38,9 +38,7 @@ use super::{
     scoped_startup::Fixture,
 };
 use crate::auth::{
-    persistence::{
-        AuthStore, DurableSubjectTokens, MemoryAuthStore, SecretValue, SubjectAuthState,
-    },
+    persistence::{DurableSubjectTokens, MemoryAuthStore, SecretValue, SubjectAuthState},
     AuthMode, AuthState, ProviderMetadata,
 };
 use crate::{commands::ResourceCommandExecution, store::MongoSandboxStore};

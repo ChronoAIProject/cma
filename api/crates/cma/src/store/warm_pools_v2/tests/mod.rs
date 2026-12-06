@@ -56,8 +56,13 @@ pub(super) async fn open_migrated_test_db(prefix: &str) -> (Database, MongoWarmP
         .expect("CHRONO_TEST_MONGODB_URI pointing at a disposable replica set is required");
     let client = Client::with_uri_str(uri).await.unwrap();
     let db = client.database(&format!("{prefix}_{}", uuid::Uuid::new_v4().simple()));
+    migrate_test_db(&db).await;
+    let store = MongoWarmPoolV2Store::new(&db, "fixture-deploy");
+    (db, store)
+}
 
-    let runner = atomic_lifecycle::runner(&db).await.unwrap();
+pub(crate) async fn migrate_test_db(db: &Database) {
+    let runner = atomic_lifecycle::runner(db).await.unwrap();
     runner.activate("WP-2 store test").await.unwrap();
     let conv = runner
         .manifest(atomic_lifecycle::MIGRATION_ID)
@@ -86,9 +91,6 @@ pub(super) async fn open_migrated_test_db(prefix: &str) -> (Database, MongoWarmP
     for collection in ["sandboxes", "operation_claims"] {
         let _ = db.create_collection(collection).await;
     }
-
-    let store = MongoWarmPoolV2Store::new(&db, "fixture-deploy");
-    (db, store)
 }
 
 pub(super) fn synthetic_op_ctx(
