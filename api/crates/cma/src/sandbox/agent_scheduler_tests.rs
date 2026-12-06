@@ -37,6 +37,7 @@ pub(super) struct Probe {
     pub(super) observed_retry_revisions: Mutex<BTreeMap<AgentId, Option<u64>>>,
     pub(super) retry_revision_reads: AtomicUsize,
     poll_release: Mutex<Option<Arc<Notify>>>,
+    pub(super) foreign_reconcile_wake: Mutex<Option<Instant>>,
 }
 
 impl Probe {
@@ -84,6 +85,10 @@ impl Drop for ActiveCall<'_> {
 
 #[async_trait::async_trait]
 impl AgentScheduleWork for Probe {
+    fn take_foreign_reconcile_wake(&self) -> Option<Instant> {
+        self.foreign_reconcile_wake.lock().unwrap().take()
+    }
+
     async fn due(
         &self,
         _now: SystemTime,

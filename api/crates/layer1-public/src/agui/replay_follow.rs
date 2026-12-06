@@ -1,14 +1,20 @@
 use super::*;
 use crate::stream_telemetry::{CloseReason, Contract, ContractKind};
-use layer2_core::sandbox::{AgentEventStreamHeader, AgentEventStreamSnapshot, AgentReadError};
+use layer2_core::{
+    account_deletion::OpeningAccountStanding,
+    sandbox::{AgentEventStreamHeader, AgentEventStreamSnapshot, AgentReadError},
+};
 use std::future::pending;
 
 impl Following {
-    async fn header(&self) -> Result<AgentEventStreamHeader, AgentReadError> {
+    async fn header(
+        &self,
+        opening: Option<&OpeningAccountStanding>,
+    ) -> Result<AgentEventStreamHeader, AgentReadError> {
         if let Some(authorization) = &self.authorization {
             self.state
                 .reads
-                .current_event_stream_header(authorization)
+                .current_event_stream_header_with_opening(authorization, opening)
                 .await
         } else {
             let agent = self.state.reads.read(&self.caller, &self.id).await?;
@@ -25,11 +31,12 @@ impl Following {
     async fn page(
         &mut self,
         through: Option<u64>,
+        opening: Option<&OpeningAccountStanding>,
     ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
         self.observed_at = tokio::time::Instant::now();
         // The response body can be polled outside the request's durable scope.
         let durable = !self.follow && self.observation.is_none();
-        let read = self.read_page(through);
+        let read = self.read_page(through, opening);
         if durable {
             durable_read_scope(read).await
         } else {
@@ -37,16 +44,22 @@ impl Following {
         }
     }
 
-    fn read_page(
-        &mut self,
+    fn read_page<'a>(
+        &'a mut self,
         through: Option<u64>,
-    ) -> futures_util::future::BoxFuture<'_, Result<AgentEventStreamSnapshot, AgentReadError>> {
+        opening: Option<&'a OpeningAccountStanding>,
+    ) -> futures_util::future::BoxFuture<'a, Result<AgentEventStreamSnapshot, AgentReadError>> {
         // Keep the page read out of the async scope's stack frame.
         Box::pin(async move {
             if let Some(authorization) = &self.authorization {
                 self.state
                     .reads
-                    .event_stream_page(authorization, &mut self.cursor, through)
+                    .event_stream_page_with_opening(
+                        authorization,
+                        &mut self.cursor,
+                        through,
+                        opening,
+                    )
                     .await
             } else {
                 self.state
@@ -57,8 +70,12 @@ impl Following {
         })
     }
 
-    pub(super) async fn initialize(&mut self, resume_turn: bool) -> Result<(), OpenError> {
-        let header = self.observe(true).await?;
+    pub(super) async fn initialize(
+        &mut self,
+        resume_turn: bool,
+        opening: Option<&OpeningAccountStanding>,
+    ) -> Result<(), OpenError> {
+        let header = self.observe(true, opening).await?;
         if self.after > header.head {
             self.header = Some(header);
             return Err(AgentReadError::InvalidPage.into());
@@ -74,7 +91,7 @@ impl Following {
         // Seek using bounded pages. A page that has not reached the requested
         // run coordinate says nothing about whether that run exists.
         while self.cursor.sequence() < prefix {
-            let page = self.page(Some(prefix)).await?;
+            let page = self.page(Some(prefix), opening).await?;
             for entry in page.history {
                 if let Some(kind) = entry.kind {
                     if let AgentLogKind::TurnStarted { turn_sequence, .. } = kind {
@@ -147,7 +164,7 @@ impl Following {
                 self.after = prefix;
             }
         }
-        self.fill().await
+        self.fill(opening).await
     }
 
     fn queue_replay_boundary(&mut self, turn: u64, reason: &'static str) {
@@ -163,8 +180,8 @@ impl Following {
         self.ended = true;
     }
 
-    async fn fill(&mut self) -> Result<(), OpenError> {
-        let page = self.page(self.through).await?;
+    async fn fill(&mut self, opening: Option<&OpeningAccountStanding>) -> Result<(), OpenError> {
+        let page = self.page(self.through, opening).await?;
         if self
             .header
             .as_ref()
@@ -247,14 +264,14 @@ impl Following {
                 }
             }
         }
-        let current = self.observe(force).await?;
+        let current = self.observe(force, None).await?;
         if self.header.as_ref().is_some_and(|header| {
             header.created_at != current.created_at || current.head < header.head
         }) {
             return Err(AgentReadError::NotFound.into());
         }
         if self.header.as_ref() != Some(&current) || self.after < current.head {
-            return self.fill().await;
+            return self.fill(None).await;
         }
         if self.discarded_fragments > 0 {
             let frames = std::mem::take(&mut self.discarded_fragments);
@@ -273,14 +290,18 @@ impl Following {
         Ok(())
     }
 
-    async fn observe(&mut self, force: bool) -> Result<AgentEventStreamHeader, AgentReadError> {
+    async fn observe(
+        &mut self,
+        force: bool,
+        opening: Option<&OpeningAccountStanding>,
+    ) -> Result<AgentEventStreamHeader, AgentReadError> {
         let now = tokio::time::Instant::now();
         if !force && now.duration_since(self.observed_at) < Duration::from_secs(1) {
             if let Some(header) = &self.observed_header {
                 return Ok(header.clone());
             }
         }
-        let current = self.header().await?;
+        let current = self.header(opening).await?;
         self.observed_at = now;
         self.observed_header = Some(current.clone());
         Ok(current)
@@ -304,10 +325,10 @@ impl Following {
             if !self.follow || self.observation.is_some() || !authorization.is_personal_owner() {
                 // The fresh release fence also observes the head, so a live
                 // batch cannot outlive durable output committed while blocked.
-                self.observe(true).await?;
+                self.observe(true, None).await?;
             }
         }
-        let current = self.observe(false).await?;
+        let current = self.observe(false, None).await?;
         if self
             .header
             .as_ref()
@@ -388,7 +409,7 @@ pub(super) fn response(open: Following) -> Response {
                     .as_ref()
                     .is_some_and(|header| open.after < header.head)
                 {
-                    open.fill().await
+                    open.fill(None).await
                 } else {
                     open.wait().await
                 };

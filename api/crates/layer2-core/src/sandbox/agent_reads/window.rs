@@ -54,10 +54,21 @@ impl AgentReadService {
         &self,
         authorization: &AgentEventStreamAuthorization,
     ) -> Result<AgentEventStreamHeader, AgentReadError> {
+        self.current_event_stream_header_with_opening(authorization, None)
+            .await
+    }
+
+    pub async fn current_event_stream_header_with_opening(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AgentEventStreamHeader, AgentReadError> {
         diagnostics::phase("tail_header_snapshot");
         authorization
             .bounded(async {
-                let snapshot = self.current_event_stream_snapshot(authorization).await?;
+                let snapshot = self
+                    .current_event_stream_snapshot_with_opening(authorization, opening)
+                    .await?;
                 let agent = snapshot
                     .lineage
                     .agent

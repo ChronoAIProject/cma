@@ -441,7 +441,7 @@ impl Bridge {
         };
         if let Some(session) = &startup_session {
             bridge.activate_session(session.clone(), &updates).await?;
-            bridge.activate_output(session, &updates).await?;
+            bridge.arm_output_activation(session).await?;
         }
         let input = M::input(&bridge, &updates).await?;
 
@@ -485,7 +485,7 @@ impl Bridge {
             .transpose()?;
         let conversation_id = bridge.session().await?;
         bridge.release_recovered_prompt(&updates).await;
-        bridge.activate_output(&conversation_id, &updates).await?;
+        bridge.arm_output_activation(&conversation_id).await?;
         let channel = M::finish(input, conversation_id, public_identity)?;
         opening_tasks.armed = false;
         Ok(OpenedBridge {
