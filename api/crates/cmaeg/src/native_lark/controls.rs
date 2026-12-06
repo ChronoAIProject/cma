@@ -1,21 +1,9 @@
 //! Native interactive transport: own-app sends and exact-message PATCH only.
 use super::{Client, Error};
 use cmaeg_core::channel::{NativeLarkReply, Secret};
+use cmaeg_lark::native_lark::cards;
 use reqwest::Method;
-use serde_json::{json, Value};
-fn content(card: &Value) -> Result<String, Error> {
-    let text = serde_json::to_string(card).map_err(|_| Error::Invalid)?;
-    if card["schema"] != "2.0" || card["config"]["update_multi"] != true || text.len() > 28 * 1024 {
-        return Err(Error::Invalid);
-    }
-    Ok(text)
-}
-fn bounded(body: &Value) -> Result<(), Error> {
-    if serde_json::to_vec(body).map_err(|_| Error::Invalid)?.len() > 30 * 1024 {
-        return Err(Error::Invalid);
-    }
-    Ok(())
-}
+use serde_json::Value;
 impl Client {
     pub(crate) async fn send_card(
         &self,
@@ -23,13 +11,7 @@ impl Client {
         reply: &NativeLarkReply,
         card: &Value,
     ) -> Result<String, Error> {
-        let content = content(card)?;
-        let body = if reply.thread_id.is_some() {
-            json!({"msg_type":"interactive","content":content,"reply_in_thread":true})
-        } else {
-            json!({"receive_id":reply.chat_id,"msg_type":"interactive","content":content})
-        };
-        bounded(&body)?;
+        cards::check_send(reply, card)?;
         self.send_content(token, reply, "interactive", card.clone())
             .await
     }
@@ -51,29 +33,7 @@ impl Client {
                 None,
             )
             .await?;
-        let rows = value["data"]["items"]
-            .as_array()
-            .filter(|r| r.len() == 1)
-            .ok_or(Error::Rejected)?;
-        let message = &rows[0];
-        let thread = match message.get("thread_id") {
-            None => None,
-            Some(Value::String(id)) => (!id.is_empty()).then_some(id.as_str()),
-            _ => return Err(Error::Rejected),
-        };
-        if message["message_id"].as_str() != Some(&reply.message_id)
-            || message["chat_id"].as_str() != Some(&reply.chat_id)
-            || message["msg_type"] != "interactive"
-            || message["deleted"] != false
-            || thread != reply.thread_id.as_deref()
-            || message["sender"]["sender_type"] != "app"
-            || message["sender"]["id_type"] != "app_id"
-            || message["sender"]["id"].as_str() != Some(&reply.identity.app_id)
-            || message["sender"]["tenant_key"].as_str() != Some(&reply.identity.tenant_key)
-        {
-            return Err(Error::Rejected);
-        }
-        Ok(())
+        cards::check_message(&value, reply)
     }
     pub(crate) async fn patch_card(
         &self,
@@ -82,8 +42,7 @@ impl Client {
         card: &Value,
     ) -> Result<(), Error> {
         reply.validate().map_err(|_| Error::Invalid)?;
-        let body = json!({"content":content(card)?});
-        bounded(&body)?;
+        let body = cards::patch_body(card)?;
         let value = self
             .call(
                 &reply.identity,
@@ -93,9 +52,6 @@ impl Client {
                 Some(body),
             )
             .await?;
-        if value["data"].as_object().is_none_or(|v| !v.is_empty()) {
-            return Err(Error::Unconfirmed);
-        }
-        Ok(())
+        cards::confirm_patch(&value)
     }
 }

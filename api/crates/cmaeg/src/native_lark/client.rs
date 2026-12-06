@@ -1,8 +1,8 @@
 //! Regional, redirect-free API client. Only explicit success proves a send.
 use crate::net::exchange::{read_bounded, HttpReply, TransportError};
-use cmaeg_core::channel::{
-    native_lark::safe_id, NativeLarkCredentials, NativeLarkIdentity, NativeLarkReply, Secret,
-};
+use cmaeg_core::channel::{NativeLarkCredentials, NativeLarkIdentity, NativeLarkReply, Secret};
+use cmaeg_lark::native_lark::protocol;
+pub use cmaeg_lark::native_lark::protocol::Error;
 use futures_util::future::BoxFuture;
 use reqwest::{
     header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE},
@@ -10,13 +10,6 @@ use reqwest::{
 };
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Error {
-    Invalid,
-    Rejected,
-    RateLimited,
-    Unconfirmed,
-}
 pub trait Transport: Send + Sync {
     fn exchange(
         &self,
@@ -91,15 +84,7 @@ impl Client {
         token: Option<&Secret>,
         body: Option<Value>,
     ) -> Result<Value, Error> {
-        let bytes = body
-            .map(|b| serde_json::to_vec(&b))
-            .transpose()
-            .map_err(|_| Error::Invalid)?
-            .unwrap_or_default();
-        // The official text endpoint allows 150 KB, including the double-encoded content.
-        if bytes.len() > 150 * 1024 {
-            return Err(Error::Invalid);
-        }
+        let bytes = protocol::encode_body(body)?;
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         self.call_bytes(identity, method, path, token, headers, bytes)
@@ -143,12 +128,7 @@ impl Client {
         if bytes.len() > self.response_limit {
             return Err(Error::Unconfirmed);
         }
-        let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Unconfirmed)?;
-        match value["code"].as_i64() {
-            Some(0) => Ok(value),
-            Some(_) => Err(Error::Rejected),
-            None => Err(Error::Unconfirmed),
-        }
+        protocol::decode_body(&bytes)
     }
     pub(crate) async fn token(
         &self,
@@ -167,16 +147,7 @@ impl Client {
                 ),
             )
             .await?;
-        let token = value["tenant_access_token"]
-            .as_str()
-            .filter(|s| {
-                s.len() >= 16 && s.len() <= 4096 && s.bytes().all(|b| (33..=126).contains(&b))
-            })
-            .ok_or(Error::Unconfirmed)?;
-        if !value["expire"].as_u64().is_some_and(|v| v > 0 && v <= 7200) {
-            return Err(Error::Unconfirmed);
-        }
-        Ok(Secret::new(token))
+        protocol::token(&value)
     }
     pub async fn verify_custody(
         &self,
@@ -200,9 +171,7 @@ impl Client {
                 None,
             )
             .await?;
-        if value["bot"]["open_id"].as_str() != Some(&identity.bot_open_id) {
-            return Err(Error::Rejected);
-        }
+        protocol::verify_bot(&value, identity)?;
         Ok(token)
     }
     pub(crate) async fn send_text(
@@ -212,13 +181,9 @@ impl Client {
         text: &str,
     ) -> Result<String, Error> {
         reply.validate().map_err(|_| Error::Invalid)?;
-        if text.is_empty() || text.len() > 28 * 1024 {
-            return Err(Error::Invalid);
-        }
+        protocol::check_text(text)?;
         let (kind, content) = crate::delivery::render::lark::content(text, None);
-        if content.to_string().len() > 28 * 1024 {
-            return Err(Error::Invalid);
-        }
+        protocol::check_text_content(&content)?;
         self.send_content(token, reply, kind.as_str(), content)
             .await
     }
@@ -230,19 +195,7 @@ impl Client {
         content: Value,
     ) -> Result<String, Error> {
         reply.validate().map_err(|_| Error::Invalid)?;
-        // Send to the retained chat so recalled originals remain replyable. Thread replies
-        // use the retained original message; a platform rejection is never rerouted.
-        let (path, body) = if reply.thread_id.is_some() {
-            (
-                format!("/open-apis/im/v1/messages/{}/reply", reply.message_id),
-                json!({"msg_type":kind,"content":content.to_string(),"reply_in_thread":true}),
-            )
-        } else {
-            (
-                "/open-apis/im/v1/messages?receive_id_type=chat_id".into(),
-                json!({"receive_id":reply.chat_id,"msg_type":kind,"content":content.to_string()}),
-            )
-        };
+        let (path, body) = protocol::send_request(reply, kind, &content);
         let value = self
             .call(
                 &reply.identity,
@@ -252,22 +205,6 @@ impl Client {
                 Some(body),
             )
             .await?;
-        let message = &value["data"];
-        let id = message["message_id"]
-            .as_str()
-            .filter(|id| safe_id(id) && id.starts_with("om_"))
-            .ok_or(Error::Unconfirmed)?;
-        if id == reply.message_id || message["chat_id"].as_str() != Some(&reply.chat_id) {
-            return Err(Error::Unconfirmed);
-        }
-        let actual_thread = match message.get("thread_id") {
-            None => None,
-            Some(Value::String(id)) => (!id.is_empty()).then_some(id.as_str()),
-            _ => return Err(Error::Unconfirmed),
-        };
-        if actual_thread != reply.thread_id.as_deref() {
-            return Err(Error::Unconfirmed);
-        }
-        Ok(id.into())
+        protocol::sent_message(&value, reply)
     }
 }

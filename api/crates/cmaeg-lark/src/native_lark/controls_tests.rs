@@ -5,6 +5,33 @@ fn message(value: Value) -> OutboundMessage {
 }
 
 #[test]
+fn native_controls_keep_their_namespace_and_thread_rules_separate_from_relay_cards() {
+    let message = message(json!({"thread_reply":true,"blocks":[
+        {"type":"buttons","id":"confirm","options":[{"id":"yes","label":"Yes"}]}
+    ]}));
+    assert!(render(&message, "30d4d6fe46f64e2db382123456789abc", 2).is_err());
+    let (card, _) =
+        render_native(&message, "30d4d6fe-46f6-4e2d-b382-123456789abc", 2, false).unwrap();
+    assert_eq!(
+        card["body"]["elements"][0]["behaviors"][0]["value"]["cma_action"],
+        "cnl1:30d4d6fe46f64e2db382123456789abc:2:0"
+    );
+    let mut invalid = message.clone();
+    invalid.reply_to = Some(cmaeg_core::ids::MessageRef::new("om_parent").unwrap());
+    assert!(render_native(&invalid, "30d4d6fe46f64e2db382123456789abc", 2, false).is_err());
+    assert!(render_native(&message, "30d4d6fe46f64e2db382123456789abc", 0, false).is_err());
+    let form = super::tests::message(json!({"blocks":[{"type":"form","id":"f","fields":[
+        {"id":"reason","label":"Reason","required":true,"kind":{"type":"text"}}
+    ]}]}));
+    let (card, _) = render_native(&form, "30d4d6fe46f64e2db382123456789abc", 2, true).unwrap();
+    let elements = card["body"]["elements"][0]["elements"].as_array().unwrap();
+    assert_eq!(
+        elements.last().unwrap()["behaviors"][0]["value"]["cma_action"],
+        "cnlf1:30d4d6fe46f64e2db382123456789abc:2:0"
+    );
+}
+
+#[test]
 fn native_controls_use_json2_behaviors_and_plain_text_without_provider_values() {
     let message = message(json!({"text":"<at id=all>all</at>","blocks":[
         {"type":"card","title":"Summary","body":"Done","fields":[{"label":"Result","value":"Pass"}]},

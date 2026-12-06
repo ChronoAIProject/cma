@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-pub const RETENTION: i64 = 7 * 86400;
+pub use cmaeg_lark::native_lark::read_status::RETENTION;
 #[derive(Clone)]
 pub struct Store {
     records: RecordClient,

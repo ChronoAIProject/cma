@@ -52,7 +52,7 @@ fn malformed_cross_tenant_and_unbounded_batches_are_refused_wholly() {
         ),
         (
             "/event/reader/read_time",
-            json!(((NOW - super::super::receipts::RETENTION) * 1000).to_string()),
+            json!(((NOW - super::RETENTION) * 1000).to_string()),
         ),
         ("/event/message_id_list", json!([])),
         ("/event/message_id_list", json!(["om_valid", "bad/message"])),
