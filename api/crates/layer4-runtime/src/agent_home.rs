@@ -140,13 +140,8 @@ pub(crate) async fn populate_home_stage(
             dirty_dirs.insert(parent);
         }
         for link in &plan_symlinks {
-            dirty_dirs.insert(write_symlink(
-                &staging,
-                &target,
-                &sandbox,
-                link,
-                &mut dirty_dirs,
-            )?);
+            let dir = write_symlink(&staging, &target, &sandbox, link, &mut dirty_dirs)?;
+            dirty_dirs.insert(dir);
         }
         let dirs: Vec<PathBuf> = dirty_dirs.into_iter().collect();
         crate::fs_durability::sync_files_and_dirs(&files, &dirs)

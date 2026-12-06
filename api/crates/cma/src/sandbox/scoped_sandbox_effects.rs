@@ -126,7 +126,10 @@ impl RetainedSandboxEffects {
                     AgentWorker::prepared_ready_targets(&receipt, ctx.runtime_generation);
                 let result =
                     constructed(|| store.commit_prepared_create(ctx, custody, *receipt, &at)).await;
-                if matches!(&result, Ok(Confirmed::Applied(()) | Confirmed::Replayed(()))) {
+                if matches!(
+                    &result,
+                    Ok(Confirmed::Applied(()) | Confirmed::Replayed(()))
+                ) {
                     if let Some(worker) = agent_worker {
                         worker
                             .attach_prepared_ready(store, &ctx.sandbox_id, &prepared)
@@ -146,7 +149,9 @@ impl RetainedSandboxEffects {
                     .duration_since(UNIX_EPOCH)
                     .ok()
                     .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-                    .ok_or(SandboxStoreError::InvalidTransaction("invalid publication time"))?;
+                    .ok_or(SandboxStoreError::InvalidTransaction(
+                        "invalid publication time",
+                    ))?;
                 constructed(|| receipt.publish(store, ctx, now_ms, &at)).await
             }
             (MajorOpKind::UpdateSandboxImage, RetainedReceipt::ImageUpdate(receipt)) => {
@@ -407,7 +412,11 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
                 constructed(|| receipt.publish(store, custody, ctx, cause, &at)).await
             }
             (MajorOpKind::UpdateSandboxImage, RetainedRollbackReceipt::ImageUpdate(receipt)) => {
-                constructed(|| self.image_update.commit_rollback(ctx, proof, *receipt, cause)).await
+                constructed(|| {
+                    self.image_update
+                        .commit_rollback(ctx, proof, *receipt, cause)
+                })
+                .await
             }
             _ => Err(SandboxStoreError::InvalidTransaction(
                 "rollback receipt does not match the admitted Sandbox operation",

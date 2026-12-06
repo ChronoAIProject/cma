@@ -324,11 +324,11 @@ async fn run(
                     }
                 }
             }
-            let destructive = rules.iter().any(|rule| {
-                selectors::destructive(*rule)
+            let destructive = entry.rules.iter().any(|rule| {
+                selectors::destructive(rule.erasure)
                     && contexts
                         .iter()
-                        .any(|context| batches::matches(entry, *rule, row, context))
+                        .any(|context| batches::matches(entry, rule.erasure, row, context))
             });
             if destructive {
                 if super::resource_execution::managed(entry.collection) {

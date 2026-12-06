@@ -180,10 +180,7 @@ impl MongoSandboxStore {
         unreachable!("the last publication attempt returns its result")
     }
 
-    pub(crate) fn notify_prepared_agent_command_ready(
-        &self,
-        sandbox_id: &layer2_core::SandboxId,
-    ) {
+    pub(crate) fn notify_prepared_agent_command_ready(&self, sandbox_id: &layer2_core::SandboxId) {
         self.notify_agent_command_admitted_for_sandbox(sandbox_id);
     }
 }
