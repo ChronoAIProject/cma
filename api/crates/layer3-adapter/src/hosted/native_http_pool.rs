@@ -4,6 +4,8 @@ use crate::agent_sandbox::PodBinding;
 use std::sync::Mutex as StdMutex;
 use tokio::sync::{watch, OwnedMutexGuard};
 
+#[path = "native_http_pool/session.rs"]
+pub(super) mod session;
 #[path = "native_http_pool/telemetry.rs"]
 pub(super) mod telemetry;
 use telemetry::{Gauge, Outcome, Refusal};
@@ -44,6 +46,7 @@ pub(super) struct NativeHttpSlot {
     telemetry: Arc<telemetry::Pool>,
     _slot: telemetry::Guard,
     cached: StdMutex<Option<telemetry::Guard>>,
+    _wake: session::NotifyOnDrop,
 }
 
 impl NativeHttpSlot {
@@ -54,6 +57,10 @@ impl NativeHttpSlot {
 
     pub fn cancellation(&self) -> watch::Receiver<bool> {
         self.cancelled.subscribe()
+    }
+
+    pub(in crate::hosted::provider_transport) fn wake_handle(&self) -> Arc<tokio::sync::Notify> {
+        self._wake.0.clone()
     }
 
     fn reusable(&self) -> bool {
@@ -87,6 +94,7 @@ pub(super) struct NativeLease {
     handle: RuntimeHandle,
     state: Arc<Mutex<TransportState>>,
     checkout: OwnedMutexGuard<Option<NativeConnection>>,
+    _wake: session::NotifyOnDrop,
 }
 
 impl NativeLease {
@@ -144,6 +152,7 @@ impl NativeLease {
             {
                 state.native_http.remove(&key);
                 slot.cancel();
+                state.native_session_wake.notify_waiters();
             }
         })));
         Ok(())
@@ -193,6 +202,18 @@ impl ProviderHostedControlTransport {
             .await
     }
 
+    pub(super) fn pool_telemetry(&self, state: &mut TransportState) -> Arc<telemetry::Pool> {
+        state
+            .native_http_telemetry
+            .get_or_insert_with(|| {
+                telemetry::Pool::metrics(
+                    matches!(self.client, RuntimeDiscovery::AgentSandbox(_)),
+                    self.runtime_capacity.config().native_http_session_reserve,
+                )
+            })
+            .clone()
+    }
+
     pub(super) async fn native_slot_for_class(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -203,15 +224,7 @@ impl ProviderHostedControlTransport {
         let expected = endpoint.native_identity().ok_or_else(retired)?;
         let key = (handle.clone(), lane);
         let mut state = self.state.lock().await;
-        let telemetry = state
-            .native_http_telemetry
-            .get_or_insert_with(|| {
-                telemetry::Pool::metrics(
-                    matches!(self.client, RuntimeDiscovery::AgentSandbox(_)),
-                    self.runtime_capacity.config().native_http_session_reserve,
-                )
-            })
-            .clone();
+        let telemetry = self.pool_telemetry(&mut state);
         if identity(&state, handle) != *expected {
             return Err(retired());
         }
@@ -261,7 +274,7 @@ impl ProviderHostedControlTransport {
                 ));
             }
         }
-        admit_native_slot(
+        session::admit_native_slot(
             &state,
             &key,
             class,
@@ -276,19 +289,8 @@ impl ProviderHostedControlTransport {
                 slot.cancel();
             }
         }
-        if state.native_http.len() >= MAX_HTTP_SESSIONS {
-            // Evict the least recently used idle resource before opening another.
-            // Resource-name order can repeatedly discard hot prepared runtimes.
-            // Cached sockets are independently bounded; request permits cover operations.
-            let idle = state
-                .native_http
-                .iter()
-                .filter(|(_, slot)| !busy_slot(slot))
-                .min_by_key(|(_, slot)| *slot.last_used.lock().unwrap())
-                .map(|(handle, _)| handle.clone());
-            if let Some(idle) = idle {
-                state.native_http.remove(&idle);
-            } else {
+        while state.native_http.len() + state.ephemeral_sessions() >= MAX_HTTP_SESSIONS {
+            if !session::evict_idle_pooled(&mut state) {
                 telemetry.refused(lane, class, Refusal::Exhausted);
                 return Err(
                     crate::agent_sandbox::RuntimeCapacityFailure::native_http_sessions(class)
@@ -296,6 +298,7 @@ impl ProviderHostedControlTransport {
                 );
             }
         }
+        let wake = state.native_session_wake.clone();
         let slot = Arc::new(NativeHttpSlot {
             lane,
             identity: expected.clone(),
@@ -307,6 +310,7 @@ impl ProviderHostedControlTransport {
             _slot: telemetry.guard(Gauge::Slots),
             telemetry,
             cached: StdMutex::new(None),
+            _wake: session::NotifyOnDrop(wake),
         });
         state.native_http.insert(key, slot.clone());
         Ok(slot)
@@ -329,6 +333,7 @@ impl ProviderHostedControlTransport {
         let busy = observation.acquired();
         let wait_ms = u64::try_from(waiting.elapsed().as_millis()).unwrap_or(u64::MAX);
         slot.idle_timer.lock().unwrap().take();
+        let wake = slot.wake_handle();
         let lease = NativeLease {
             connection: checkout.take(),
             slot,
@@ -336,6 +341,7 @@ impl ProviderHostedControlTransport {
             state: self.state.clone(),
             checkout,
             _busy: Some(busy),
+            _wake: session::NotifyOnDrop(wake),
         };
         lease
             .current()
@@ -380,6 +386,7 @@ impl ProviderHostedControlTransport {
         {
             state.native_http.remove(&(handle.clone(), slot.lane));
             slot.cancel();
+            state.native_session_wake.notify_waiters();
         }
     }
 
@@ -401,39 +408,8 @@ impl ProviderHostedControlTransport {
     }
 }
 
-fn busy_slot(slot: &Arc<NativeHttpSlot>) -> bool {
+pub(super) fn busy_slot(slot: &Arc<NativeHttpSlot>) -> bool {
     Arc::strong_count(slot) > 1 || slot.connection.try_lock().is_err()
-}
-
-fn admit_native_slot(
-    state: &TransportState,
-    key: &(RuntimeHandle, NativeHttpLane),
-    class: RuntimeWorkloadClass,
-    reserve: usize,
-) -> crate::Result<()> {
-    if reserve == 0 || class != RuntimeWorkloadClass::Ordinary {
-        return Ok(());
-    }
-    // Slot handles cover queued requests and checked-out leases. Their existing
-    // RAII lifetime releases admission on cancellation/unwind; idle cache entries
-    // need no permit. Reusing a lane cannot add another occupied session, but it
-    // still needs this check so an idle privileged slot cannot bypass the reserve.
-    let busy_others = state
-        .native_http
-        .iter()
-        .filter(|(other, slot)| *other != key && busy_slot(slot))
-        .count();
-    if busy_others >= MAX_HTTP_SESSIONS - reserve {
-        tracing::debug!(
-            busy_others,
-            reserve,
-            "Native HTTP session reserve refused ordinary admission"
-        );
-        return Err(
-            crate::agent_sandbox::RuntimeCapacityFailure::native_http_sessions(class).into(),
-        );
-    }
-    Ok(())
 }
 
 fn cancel_incarnation(

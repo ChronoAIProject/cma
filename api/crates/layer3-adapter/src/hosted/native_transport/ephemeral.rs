@@ -5,7 +5,7 @@ use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
 use tokio::sync::watch;
 
-use super::super::native_pool::{AbortOnDrop, NativeConnection, NativeHttpLane};
+use super::super::native_pool::NativeHttpLane;
 use super::super::*;
 use super::{
     caller_witness, cancelled_exchange, unavailable, NativeHttpObservation, HTTP_OBSERVATION,
@@ -38,6 +38,7 @@ pub(in crate::hosted::provider_transport) fn cancel_runtime(
             }
         }
     }
+    state.native_session_wake.notify_waiters();
 }
 
 pub(in crate::hosted::provider_transport) fn cancel_all_incarnation(
@@ -82,6 +83,7 @@ fn cancel_incarnation_excluding(
             state.native_ephemeral.remove(handle);
         }
     }
+    state.native_session_wake.notify_waiters();
 }
 
 pub(super) struct SentNativeHttp {
@@ -147,13 +149,21 @@ impl ProviderHostedControlTransport {
         };
         let class = class.effective();
         let exchange = async {
-            let permit = self
-                .runtime_capacity
-                .acquire_open_request(class)
-                .await
-                .inspect_err(|_| {
-                    NativeHttpObservation::record_origin(SettlementFailure::Unavailable);
-                })?;
+            // Acquire unified 16-session slot first, then request permit without
+            // holding either resource while waiting for the other.
+            let (_session, permit) = loop {
+                let session = self.acquire_ephemeral_session(endpoint, class).await?;
+                if let Some(permit) = self.runtime_capacity.try_acquire_open_request(class) {
+                    break (session, permit);
+                }
+                drop(session);
+                self.runtime_capacity
+                    .wait_open_request_available(class)
+                    .await
+                    .inspect_err(|_| {
+                        NativeHttpObservation::record_origin(SettlementFailure::Unavailable);
+                    })?;
+            };
             if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
                 return Err(native_pool::retired());
             }
@@ -173,38 +183,32 @@ impl ProviderHostedControlTransport {
                     return Err(error);
                 }
             };
-            let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-                .await
-                .map_err(|error| {
-                    NativeHttpObservation::record_http_failure(&error);
-                    crate::workspace_prepare_observation::native_transport();
-                    unavailable("runtime HTTP handshake over Kubernetes failed")
-                })?;
-            let mut retired = cancel_tx.subscribe();
-            let driver = tokio::spawn(async move {
-                tokio::select! { biased;
-                    _ = retired.wait_for(|cancelled| *cancelled) => {},
-                    _ = connection => {},
-                }
-            });
-            let mut connection = NativeConnection {
-                sender,
-                _driver: AbortOnDrop(driver),
-            };
+            let (mut sender, connection) =
+                hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                    .await
+                    .map_err(|error| {
+                        NativeHttpObservation::record_http_failure(&error);
+                        crate::workspace_prepare_observation::native_transport();
+                        unavailable("runtime HTTP handshake over Kubernetes failed")
+                    })?;
             if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
                 return Err(native_pool::retired());
             }
-            let sent = self
-                .send_native_http(
+            let sent = drive_connection(
+                connection,
+                self.send_native_http(
                     endpoint,
                     method,
                     url,
                     body,
                     limit,
                     &binding.pod_uid,
-                    &mut connection,
-                )
-                .await?;
+                    &mut sender,
+                    true,
+                ),
+            )
+            .await?;
+            drop(sender);
             if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
                 return Err(native_pool::retired());
             }
@@ -230,7 +234,8 @@ impl ProviderHostedControlTransport {
         body: Vec<u8>,
         limit: usize,
         pod_uid: &str,
-        connection: &mut NativeConnection,
+        sender: &mut hyper::client::conn::http1::SendRequest<Full<Bytes>>,
+        close_connection: bool,
     ) -> crate::Result<SentNativeHttp> {
         let is_challenge = method == http::Method::POST
             && url.path().ends_with("/runtime/desktop/ownership/challenge");
@@ -273,6 +278,9 @@ impl ProviderHostedControlTransport {
         } else if let Some(owner) = crate::owner_protocol::current_header()? {
             request = request.header(crate::owner_protocol::OWNER_HEADER, owner);
         }
+        if close_connection {
+            request = request.header(http::header::CONNECTION, "close");
+        }
         let request = request.body(Full::new(body)).map_err(|_| {
             NativeHttpObservation::record_origin(SettlementFailure::Invalid);
             AdapterError::Rejected("runtime HTTP request is invalid".into())
@@ -283,19 +291,15 @@ impl ProviderHostedControlTransport {
         if is_challenge {
             crate::desktop_ownership::diagnostics::challenge_post_started();
         }
-        let response = connection
-            .sender
-            .try_send_request(request)
-            .await
-            .map_err(|error| {
-                // Hyper returns the request when it never started serializing it.
-                if let (None, Some(witness)) = (error.message(), witness) {
-                    witness.observe(pod_uid, error.error());
-                }
-                NativeHttpObservation::record_http_failure(error.error());
-                crate::workspace_prepare_observation::native_transport();
-                unavailable("runtime HTTP exchange over Kubernetes failed")
-            })?;
+        let response = sender.try_send_request(request).await.map_err(|error| {
+            // Hyper returns the request when it never started serializing it.
+            if let (None, Some(witness)) = (error.message(), witness) {
+                witness.observe(pod_uid, error.error());
+            }
+            NativeHttpObservation::record_http_failure(error.error());
+            crate::workspace_prepare_observation::native_transport();
+            unavailable("runtime HTTP exchange over Kubernetes failed")
+        })?;
         let status = response.status();
         if is_challenge {
             crate::desktop_ownership::diagnostics::challenge_post_response(
@@ -366,4 +370,33 @@ impl ProviderHostedControlTransport {
             desktop_state: None,
         })
     }
+}
+
+async fn drive_connection<C, F, T>(connection: C, operation: F) -> T
+where
+    C: std::future::Future,
+    F: std::future::Future<Output = T>,
+{
+    use std::future::Future as _;
+    use std::task::Poll;
+
+    tokio::pin!(connection);
+    tokio::pin!(operation);
+    let mut connection_done = false;
+    std::future::poll_fn(|cx| {
+        if !connection_done && connection.as_mut().poll(cx).is_ready() {
+            connection_done = true;
+        }
+        if let Poll::Ready(output) = operation.as_mut().poll(cx) {
+            return Poll::Ready(output);
+        }
+        if !connection_done && connection.as_mut().poll(cx).is_ready() {
+            connection_done = true;
+            if let Poll::Ready(output) = operation.as_mut().poll(cx) {
+                return Poll::Ready(output);
+            }
+        }
+        Poll::Pending
+    })
+    .await
 }

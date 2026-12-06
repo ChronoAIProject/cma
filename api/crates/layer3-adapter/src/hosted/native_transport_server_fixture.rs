@@ -363,13 +363,13 @@ pub(super) async fn serve_runtime(
                 assert!(request.starts_with("GET /runtime/agents/agent-a/history "));
                 "{\"history\":[]}".into()
             };
-            let connection = if matches!(mode, Mode::Persistent) {
-                "keep-alive"
-            } else {
-                "close"
-            };
+            let keep_alive = matches!(mode, Mode::Persistent)
+                && !request
+                    .to_ascii_lowercase()
+                    .contains("\r\nconnection: close\r\n");
+            let connection = if keep_alive { "keep-alive" } else { "close" };
             if stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n{body}", body.len()).as_bytes()).await.is_err() { return; }
-            if matches!(mode, Mode::Persistent) {
+            if keep_alive {
                 continue;
             }
         }

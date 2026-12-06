@@ -219,7 +219,7 @@ impl AgentSandboxClient {
     ) -> Result<RuntimeStream> {
         let started = tokio::time::Instant::now();
         let stream = tokio::time::timeout(OPEN_TIMEOUT, async {
-            if self.pod_binding(runtime).await? != *expected {
+            if self.verify_expected_pod_binding(runtime, expected).await? != *expected {
                 NativeHttpObservation::record_origin(ReceiverSettlementFailure::AuthorityLost);
                 return Err(rejected("Sandbox Pod changed before runtime stream opened"));
             }
@@ -243,7 +243,7 @@ impl AgentSandboxClient {
         let remaining = OPEN_TIMEOUT.saturating_sub(started.elapsed());
         authorized.await?;
         tokio::time::timeout(remaining, async {
-            if self.pod_binding(runtime).await? != *expected {
+            if self.verify_expected_pod_binding(runtime, expected).await? != *expected {
                 NativeHttpObservation::record_origin(ReceiverSettlementFailure::AuthorityLost);
                 return Err(rejected("Sandbox Pod changed while runtime stream opened"));
             }

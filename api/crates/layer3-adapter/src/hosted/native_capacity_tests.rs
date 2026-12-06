@@ -446,7 +446,15 @@ async fn permit_starvation_open_complete_burst_preserves_continuity_ownership_he
         1,
         "unpooled OpenComplete burst must preserve Continuity headroom"
     );
-    assert!(fixture.transport.state.lock().await.native_http.is_empty());
+    {
+        let state = fixture.transport.state.lock().await;
+        assert!(state.native_http.is_empty());
+        assert_eq!(state.ephemeral_sessions(), 3);
+        assert!(
+            state.native_http.len() + state.ephemeral_sessions() <= native_pool::MAX_HTTP_SESSIONS
+        );
+    }
+    assert!(fixture.state.peak_active.load(Ordering::SeqCst) <= native_pool::MAX_HTTP_SESSIONS);
     let authority = TestAuthority::new(7);
     let lease = tokio::time::timeout(
         Duration::from_secs(2),
@@ -479,6 +487,7 @@ async fn permit_starvation_open_complete_burst_preserves_continuity_ownership_he
     }
     assert_eq!(completed, 5);
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 4);
+    assert_eq!(fixture.transport.state.lock().await.ephemeral_sessions(), 0);
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
 }
@@ -525,10 +534,15 @@ async fn permit_starvation_concurrent_open_complete_runs_in_parallel_without_blo
     })
     .await
     .expect("both distinct OpenComplete calls must reach the runtime concurrently");
-    assert!(
-        fixture.transport.state.lock().await.native_http.is_empty(),
-        "ephemeral OpenComplete streams must not occupy pooled HTTP session slots"
-    );
+    {
+        let state = fixture.transport.state.lock().await;
+        assert!(state.native_http.is_empty());
+        assert_eq!(
+            state.ephemeral_sessions(),
+            2,
+            "ephemeral OpenComplete streams must count against the unified 16-session ceiling"
+        );
+    }
     let control = tokio::time::timeout(
         Duration::from_secs(2),
         fixture
@@ -581,6 +595,8 @@ async fn permit_starvation_concurrent_open_complete_runs_in_parallel_without_blo
         "conversation-agent-b"
     );
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
+    assert_eq!(fixture.transport.state.lock().await.ephemeral_sessions(), 0);
+    assert!(fixture.state.peak_active.load(Ordering::SeqCst) <= native_pool::MAX_HTTP_SESSIONS);
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
 }
@@ -638,6 +654,8 @@ async fn permit_starvation_ordinary_capacity_exhaustion_preserves_continuity_res
     );
     drop((lease, held));
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
+    assert_eq!(fixture.transport.state.lock().await.ephemeral_sessions(), 0);
+    assert!(fixture.state.peak_active.load(Ordering::SeqCst) <= native_pool::MAX_HTTP_SESSIONS);
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
 }
@@ -861,4 +879,223 @@ async fn permit_starvation_distinguishes_pre_send_capacity_refusal_from_ambiguou
     );
     post_send.transport.retire(&handle()).await.unwrap();
     post_send.drained().await;
+}
+
+#[tokio::test]
+async fn permit_starvation_40_startup_burst_enforces_unified_16_session_cap_and_ownership_deadline()
+{
+    use crate::hosted::HostedMutationReceipt;
+    use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
+
+    let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
+    fixture
+        .transport
+        .bind_native_runtime(&handle(), "sandbox-one", &"a".repeat(64))
+        .await
+        .unwrap();
+    let config = fixture.transport.runtime_capacity.config();
+    assert_eq!(config.request_limit, 32);
+    assert_eq!(config.request_reserve, 8);
+    assert_eq!(native_pool::MAX_HTTP_SESSIONS, 16);
+
+    // Warm one pooled Control session so pooled + ephemeral share the same
+    // 16-session ceiling and steady-state OpenComplete performs zero Pod LISTs.
+    assert!(matches!(
+        fixture
+            .transport
+            .exchange(&handle(), RequestFrame::Resources)
+            .await
+            .unwrap(),
+        ResponseFrame::Resources(_)
+    ));
+    let endpoint = fixture.endpoint().await;
+    let pod_lists_before = fixture.state.pod_list_reads.load(Ordering::SeqCst);
+    let pod_gets_before = fixture.state.pod_get_reads.load(Ordering::SeqCst);
+
+    let sampling = Arc::new(AtomicBool::new(true));
+    let peak_unified_sessions = Arc::new(AtomicUsize::new(0));
+    let peak_in_use_permits = Arc::new(AtomicUsize::new(0));
+    let sampler = tokio::spawn({
+        let transport = fixture.transport.clone();
+        let sampling = sampling.clone();
+        let peak_sessions = peak_unified_sessions.clone();
+        let peak_permits = peak_in_use_permits.clone();
+        async move {
+            while sampling.load(Ordering::Relaxed) {
+                let in_use = config
+                    .request_limit
+                    .saturating_sub(transport.runtime_capacity.available_requests());
+                peak_permits.fetch_max(in_use, Ordering::SeqCst);
+                if let Ok(state) = transport.state.try_lock() {
+                    let total = state.native_http.len() + state.ephemeral_sessions();
+                    peak_sessions.fetch_max(total, Ordering::SeqCst);
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+    });
+
+    fixture
+        .state
+        .hold_open_response
+        .store(true, Ordering::SeqCst);
+    let mut opens = tokio::task::JoinSet::new();
+    for index in 0..40 {
+        let transport = fixture.transport.clone();
+        let mutation = open_mutation_for(&format!("agent-{index}"), &format!("{index:064x}"));
+        opens.spawn(async move { transport.exchange_mutation(&handle(), &mutation).await });
+    }
+    let expected_ordinary_ephemeral = native_pool::MAX_HTTP_SESSIONS - 4;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let arrived = fixture
+                .state
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|req| req.contains(crate::wire::v4::OPEN_AGENT_COMPLETE_PATH))
+                .count();
+            if arrived >= expected_ordinary_ephemeral {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("ordinary startup burst filled available ephemeral session slots");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+
+    // Measure actual live sessions and request permits while 40 startup calls are held.
+    let arrived_opens = fixture
+        .state
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|req| req.contains(crate::wire::v4::OPEN_AGENT_COMPLETE_PATH))
+        .count();
+    assert_eq!(arrived_opens, expected_ordinary_ephemeral);
+    let (pooled_count, ephemeral_count) = {
+        let state = fixture.transport.state.lock().await;
+        (state.native_http.len(), state.ephemeral_sessions())
+    };
+    let unified_total = pooled_count + ephemeral_count;
+    peak_unified_sessions.fetch_max(unified_total, Ordering::SeqCst);
+    let in_use_permits = config
+        .request_limit
+        .saturating_sub(fixture.transport.runtime_capacity.available_requests());
+    peak_in_use_permits.fetch_max(in_use_permits, Ordering::SeqCst);
+    assert_eq!(ephemeral_count, expected_ordinary_ephemeral);
+    assert!(
+        unified_total <= native_pool::MAX_HTTP_SESSIONS,
+        "pooled ({pooled_count}) + ephemeral ({ephemeral_count}) exceeded 16-session cap"
+    );
+    assert!(
+        fixture.state.active.load(Ordering::SeqCst) <= native_pool::MAX_HTTP_SESSIONS,
+        "actual live connections exceeded 16-session cap"
+    );
+    assert_eq!(
+        in_use_permits, expected_ordinary_ephemeral,
+        "queued startup waiters must hold zero request permits"
+    );
+    assert!(
+        fixture.transport.runtime_capacity.available_requests() >= config.request_reserve,
+        "Continuity request reserve must remain intact under 40-startup burst"
+    );
+
+    // Ownership challenge and confirmation must BOTH complete within their
+    // common 3-second negotiation deadline while all 40 startup calls are held.
+    let authority = TestAuthority::new(7);
+    let negotiation_started = std::time::Instant::now();
+    let lease = tokio::time::timeout(
+        Duration::from_secs(3),
+        scope(
+            authority.clone(),
+            fixture.transport.receiver_lease(&endpoint),
+        ),
+    )
+    .await
+    .expect("Ownership challenge and confirmation must complete inside their 3s deadline")
+    .unwrap()
+    .unwrap();
+    assert!(negotiation_started.elapsed() < Duration::from_secs(3));
+    assert!(authority.is_current());
+    assert_eq!(
+        fixture.state.ownership_confirmations.load(Ordering::SeqCst),
+        1
+    );
+    {
+        let requests = fixture.state.requests.lock().unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|req| req.contains("/manager-ownership/challenge "))
+                .count(),
+            1
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|req| req.contains("/manager-ownership/confirm "))
+                .count(),
+            1
+        );
+    }
+    {
+        let state = fixture.transport.state.lock().await;
+        let total = state.native_http.len() + state.ephemeral_sessions();
+        peak_unified_sessions.fetch_max(total, Ordering::SeqCst);
+        assert!(total <= native_pool::MAX_HTTP_SESSIONS);
+    }
+    drop(lease);
+
+    // Release startup traffic and verify all 40 complete while peak caps hold.
+    fixture
+        .state
+        .hold_open_response
+        .store(false, Ordering::SeqCst);
+    let mut completed = 0;
+    while let Some(result) = opens.join_next().await {
+        assert!(matches!(
+            result.unwrap().unwrap(),
+            HostedMutationReceipt::OpenComplete(_)
+        ));
+        completed += 1;
+    }
+    assert_eq!(completed, 40);
+
+    sampling.store(false, Ordering::Relaxed);
+    sampler.await.unwrap();
+
+    let peak_live = fixture.state.peak_active.load(Ordering::SeqCst);
+    let peak_sessions = peak_unified_sessions.load(Ordering::SeqCst);
+    let peak_permits = peak_in_use_permits.load(Ordering::SeqCst);
+    assert!(
+        peak_live <= native_pool::MAX_HTTP_SESSIONS,
+        "peak actual live connections ({peak_live}) exceeded 16"
+    );
+    assert!(
+        peak_sessions <= native_pool::MAX_HTTP_SESSIONS,
+        "peak unified sessions ({peak_sessions}) exceeded 16"
+    );
+    assert!(
+        peak_permits <= config.request_limit,
+        "peak in-use request permits ({peak_permits}) exceeded 32"
+    );
+    assert!(peak_permits >= expected_ordinary_ephemeral);
+    assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
+    assert_eq!(fixture.transport.state.lock().await.ephemeral_sessions(), 0);
+    assert_eq!(
+        fixture.state.pod_list_reads.load(Ordering::SeqCst),
+        pod_lists_before,
+        "steady-state OpenComplete burst and Ownership must issue zero Pod LISTs"
+    );
+    assert!(
+        fixture.state.pod_get_reads.load(Ordering::SeqCst) > pod_gets_before,
+        "steady-state verification must use named Pod GETs"
+    );
+
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
 }

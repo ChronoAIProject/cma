@@ -220,14 +220,17 @@ impl ProviderHostedControlTransport {
     ) -> crate::Result<(NativeLease, crate::agent_sandbox::RuntimePermit)> {
         let (lane, class) = policy;
         let class = class.effective();
-        let slot = self
-            .native_slot_for_class(endpoint, lane, class)
-            .await
-            .inspect_err(|error| {
-                if matches!(error, AdapterError::RuntimeCapacity(_)) {
-                    NativeHttpObservation::record_origin(SettlementFailure::Unavailable);
-                }
-            })?;
+        let (_wake, slot) = {
+            let slot = self
+                .native_slot_for_class(endpoint, lane, class)
+                .await
+                .inspect_err(|error| {
+                    if matches!(error, AdapterError::RuntimeCapacity(_)) {
+                        NativeHttpObservation::record_origin(SettlementFailure::Unavailable);
+                    }
+                })?;
+            (native_pool::session::NotifyOnDrop(slot.wake_handle()), slot)
+        };
         let mut cancelled = slot.cancellation();
         let exchange = async {
             let mut lease = self.native_checkout(endpoint, slot.clone()).await?;
@@ -258,7 +261,7 @@ impl ProviderHostedControlTransport {
                     return Err(native_pool::retired());
                 };
                 // A queued request must obtain its fresh proof after checkout.
-                let current = match client.pod_binding(handle).await {
+                let current = match client.verify_expected_pod_binding(handle, binding).await {
                     Ok(current) => current,
                     Err(error) => {
                         if matches!(&error, AdapterError::Rejected(_)) {
@@ -355,7 +358,12 @@ impl ProviderHostedControlTransport {
                 body,
                 limit,
                 &lease.slot.binding.pod_uid,
-                lease.connection.as_mut().expect("checked-out connection"),
+                &mut lease
+                    .connection
+                    .as_mut()
+                    .expect("checked-out connection")
+                    .sender,
+                false,
             )
             .await?;
         Ok(NativeHttpResponse {

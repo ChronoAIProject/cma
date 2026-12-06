@@ -418,3 +418,31 @@ async fn continuity_waits_with_priority_ahead_of_ordinary_and_open_burst_preserv
     drop((fourth, open_permits));
     assert_eq!(burst.available_requests(), 4);
 }
+
+#[tokio::test]
+async fn default_request_reserve_scales_for_small_limits_without_blocking_limit_one() {
+    for (limit, expected_reserve) in [(1, 0), (2, 1), (4, 1), (8, 2), (32, 8)] {
+        let reserve = RuntimeCapacityConfig::default_request_reserve_for(limit);
+        assert_eq!(reserve, expected_reserve, "limit={limit}");
+        assert!(reserve < limit);
+        let config = RuntimeCapacityConfig {
+            request_limit: limit,
+            request_reserve: reserve,
+            ..Default::default()
+        };
+        assert!(config.validate().is_ok());
+        assert!(config.usable_requests() >= 1);
+    }
+    let single = RuntimeCapacityAuthority::new(RuntimeCapacityConfig {
+        request_limit: 1,
+        request_reserve: 0,
+        ..Default::default()
+    })
+    .unwrap();
+    let permit = single
+        .try_acquire_open_request(Ordinary)
+        .expect("limit=1 with reserve=0 must admit one ordinary open request");
+    assert!(single.try_acquire_open_request(Ordinary).is_none());
+    drop(permit);
+    assert_eq!(single.available_requests(), 1);
+}
