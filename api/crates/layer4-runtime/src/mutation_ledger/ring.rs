@@ -34,13 +34,13 @@ pub(crate) struct Mutation {
 /// Evidence for the accepted fence, store, generation, request and parent barriers.
 #[derive(Clone, Debug)]
 pub(crate) struct MutationPermit {
-    mutation: Mutation,
+    pub(super) mutation: Mutation,
     scope: String,
     fence: u64,
     generation: [u8; 8],
     store: Vec<u8>,
     parents: [i64; 2],
-    admission_rank: i64,
+    pub(super) admission_rank: i64,
 }
 
 impl MutationPermit {
@@ -80,7 +80,7 @@ impl MutationPermit {
         }
     }
 
-    fn observe(
+    pub(super) fn observe(
         &self,
         phase: &'static str,
         new: bool,
@@ -451,7 +451,7 @@ pub(super) fn read_outcome(
     Ok((state, outcome))
 }
 
-fn finish(
+pub(super) fn finish(
     db: &Connection,
     permit: &MutationPermit,
     outcome: MutationOutcome,
@@ -459,7 +459,7 @@ fn finish(
 ) -> Result<(bool, Option<i64>, usize)> {
     let (state, prior) = read_outcome(db, permit)?;
     if state != 1 {
-        return if prior.as_ref() == Some(&outcome) {
+        return if prior.as_ref().is_some_and(|p| p.matches_finish(&outcome)) {
             Ok((false, None, 0))
         } else {
             Err(invalid())

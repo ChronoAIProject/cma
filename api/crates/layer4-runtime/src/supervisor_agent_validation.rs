@@ -1,4 +1,5 @@
-use layer3_adapter::wire::v4::WorktreeTarget;
+use layer3_adapter::wire::v4::{AgentResourcePlan, WorktreeTarget};
+use layer3_adapter::AgentSlot;
 use std::ffi::CString;
 use std::fs::OpenOptions;
 use std::io::{Read as _, Write as _};
@@ -12,7 +13,7 @@ use super::agent::receipts::{
 use super::Supervisor;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::mutation_ledger::{Fenced, MutationPermit};
+use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath};
 
 impl super::Supervisor {
@@ -264,6 +265,93 @@ impl Supervisor {
             Ok(()) => Ok(Ok(binding)),
             Err(refusal) => Ok(Err(refusal)),
         }
+    }
+
+    pub(in crate::supervisor) async fn resolve_slot_base_commit_before_binding(
+        &self,
+        permit: &MutationPermit,
+        operation: &str,
+        request: &AgentResourcePlan,
+        unbound: bool,
+        worktree_guard: &tokio::sync::MutexGuard<'_, ()>,
+    ) -> Fenced<String> {
+        let home = self.config.agent_home(request.agent_id.as_str());
+        if DirectoryIdentity::inspect(&home)?.is_some() {
+            return Err(invalid_slot_record());
+        }
+        let worktree = crate::worktree::expected_path(
+            &self.config.home,
+            &request.worktree.workspace,
+            &request.worktree.name,
+        );
+        let (occupied, resolved) = if DirectoryIdentity::inspect(&worktree)?.is_some() {
+            (Some(worktree.as_path()), Err(invalid_slot_record()))
+        } else {
+            let git = crate::git::GitRunner::new(self.config.allow_local_git);
+            let repository = self.config.home.join(&request.worktree.workspace);
+            let resolved = match crate::paths::validate_selector(&request.base, "worktree base") {
+                Ok(()) => {
+                    crate::workspace_source::resolve_commit(&repository, &git, &request.base).await
+                }
+                Err(error) => Err(error),
+            };
+            (None, resolved)
+        };
+        match resolved {
+            Ok(commit) => Ok(Ok(commit)),
+            Err(error) if unbound && !error.retryable => {
+                self.refuse_pre_binding_open(permit, operation, occupied, error, worktree_guard)
+                    .await
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn refuse_pre_binding_open<T>(
+        &self,
+        permit: &MutationPermit,
+        operation: &str,
+        occupied_worktree: Option<&Path>,
+        error: RuntimeError,
+        _worktree: &tokio::sync::MutexGuard<'_, ()>,
+    ) -> Fenced<T> {
+        let MutationScope::AgentSlot { slot, .. } = permit.scope() else {
+            return Err(error);
+        };
+        let config = self.config.clone();
+        let slot = AgentSlot::new(slot.clone());
+        let occupied_worktree = occupied_worktree.map(Path::to_path_buf);
+        let expected_op = operation.to_owned();
+        if let Err(refusal) = self
+            .mutations
+            .mutation_ledger()?
+            .finish_pre_binding_refusal(
+                permit,
+                expected_op.clone(),
+                error.code.clone(),
+                error.detail.clone(),
+                move || {
+                    let home = config.agent_home(slot.as_str());
+                    if SlotBinding::read(&config, &slot)?.is_some()
+                        || DirectoryIdentity::inspect(&home)?.is_some()
+                        || conflict_evidence::WorktreeConflictCleanupEvidence::read(&config, &slot)?
+                            .is_some_and(|evidence| evidence.operation == expected_op)
+                    {
+                        return Err(invalid_slot_record());
+                    }
+                    if let Some(path) = occupied_worktree.as_deref() {
+                        if DirectoryIdentity::inspect(path)?.is_none() {
+                            return Err(invalid_slot_record());
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .await?
+        {
+            return Ok(Err(refusal));
+        }
+        Err(error)
     }
 }
 
