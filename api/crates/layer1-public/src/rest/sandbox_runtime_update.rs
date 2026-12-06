@@ -130,7 +130,9 @@ impl SandboxRuntimeUpdateView {
         let request = sandbox
             .runtime_update_request()
             .filter(|_| followup_target.is_none());
-        let pending = request.filter(|request| request.completed_at.is_none());
+        let pending = sandbox
+            .open_runtime_update_request()
+            .filter(|_| followup_target.is_none());
         let state = match (followup_target, pending) {
             (Some(_), _) => SandboxRuntimeUpdateStatus::Queued,
             (_, Some(request)) if request.failure.is_some() => SandboxRuntimeUpdateStatus::Failed,

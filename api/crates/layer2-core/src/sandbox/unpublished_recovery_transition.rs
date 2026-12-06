@@ -82,6 +82,7 @@ impl Sandbox {
         next.lifecycle.paused_notice = Some(
             "Your saved environment and original conversations are being reopened after runtime startup failed.".into(),
         );
+        next.lifecycle.settled_rollback_update = false;
         next.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
             checked_at: at.into(),
             observed_version: target.into(),
@@ -91,6 +92,7 @@ impl Sandbox {
                 automatic,
                 started_at: Some(at.into()),
                 completed_at: None,
+                failed_at: None,
                 failure: None,
                 retained_transition: None,
             }),

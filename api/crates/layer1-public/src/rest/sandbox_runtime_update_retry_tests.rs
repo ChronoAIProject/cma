@@ -141,3 +141,112 @@ async fn parked_update_exposes_the_exact_retry_target_and_keeps_the_pinned_reque
         );
     }
 }
+
+#[tokio::test]
+async fn settled_rollback_projects_available_and_accepts_fresh_update_post() {
+    for (paused, durable) in [(false, true), (true, true), (false, false), (true, false)] {
+        let mut f = fixture(3);
+        let mut sandbox = failed_manual_update(false);
+        let original = sandbox.runtime.as_ref().unwrap().runtime_version.clone();
+        if paused {
+            sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+            sandbox.status = SandboxStatus::Paused;
+        } else {
+            sandbox.lifecycle.home_recovery = None;
+            sandbox.status = SandboxStatus::Active;
+        }
+        sandbox.lifecycle.rollback_image = None;
+        let state = sandbox.lifecycle.runtime_update.as_mut().unwrap();
+        state.observed_version = original;
+        if durable {
+            state.request.as_mut().unwrap().failed_at = Some(NOW.into());
+        } else {
+            sandbox.lifecycle.settled_rollback_update = true;
+        }
+        sandbox.validate().unwrap();
+        f.store.create_sandbox(sandbox.clone()).await.unwrap();
+        let service = SandboxRuntimeUpdateService::new(f.store.clone(), "runtime-v3".into());
+        f.state = f.state.with_runtime_updates(Arc::new(service));
+        let router = hierarchy_router(f.state);
+
+        let (status, body) = json_response(
+            &router,
+            authenticated(Method::GET, "/api/v1/sandboxes/sbx_update", None, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let update = &body["runtime_update"];
+        assert_eq!(update["state"], "available");
+        assert_eq!(update["can_update"], true);
+        assert!(update["blocked_reason"].is_null());
+        assert!(update["failure"].is_null());
+        assert!(update["retry_target_version"].is_null());
+
+        // Stale target from the rolled-back update returns TargetChanged.
+        let (status, problem) = json_response(
+            &router,
+            authenticated(
+                Method::POST,
+                PATH,
+                Some(json!({"target_version": "runtime-v2"})),
+                Some("stale-after-rollback"),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+        assert_eq!(problem["code"], "runtime_update_target_changed");
+
+        // Current latest target returns 202 and queues a clean fresh update.
+        let (status, accepted) = json_response(
+            &router,
+            authenticated(
+                Method::POST,
+                PATH,
+                Some(json!({"target_version": "runtime-v3"})),
+                Some("fresh-after-rollback"),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+        assert_eq!(accepted["runtime_update"]["state"], "queued");
+        assert_eq!(accepted["runtime_update"]["target_version"], "runtime-v3");
+        let stored = f.store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        let req = stored.open_runtime_update_request().unwrap();
+        assert_eq!(req.target_version, "runtime-v3");
+        assert!(req.started_at.is_none());
+        assert!(req.failed_at.is_none());
+        assert!(req.failure.is_none());
+        assert!(!stored.lifecycle.settled_rollback_update);
+    }
+
+    // Unverified legacy row (no failed_at and settled_rollback_update=false) stays blocked.
+    let mut f = fixture(3);
+    let mut unverified = failed_manual_update(false);
+    unverified.lifecycle.home_recovery = None;
+    unverified.lifecycle.rollback_image = None;
+    unverified.status = SandboxStatus::Active;
+    unverified.validate().unwrap();
+    f.store.create_sandbox(unverified).await.unwrap();
+    let service = SandboxRuntimeUpdateService::new(f.store.clone(), "runtime-v3".into());
+    f.state = f.state.with_runtime_updates(Arc::new(service));
+    let router = hierarchy_router(f.state);
+    let (status, body) = json_response(
+        &router,
+        authenticated(Method::GET, "/api/v1/sandboxes/sbx_update", None, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["runtime_update"]["state"], "failed");
+    assert_eq!(body["runtime_update"]["can_update"], false);
+    let (status, _) = json_response(
+        &router,
+        authenticated(
+            Method::POST,
+            PATH,
+            Some(json!({"target_version": "runtime-v3"})),
+            Some("unverified-legacy"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}

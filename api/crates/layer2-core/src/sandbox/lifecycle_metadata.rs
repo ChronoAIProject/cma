@@ -66,6 +66,9 @@ pub struct SandboxLifecycleMetadata {
     /// Hydrated from the store's original image pin for an admitted update.
     #[serde(skip)]
     pub rollback_image: Option<String>,
+    /// Hydrated from the store's terminal rollback receipt for legacy stuck rows.
+    #[serde(skip)]
+    pub settled_rollback_update: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_image_origin: Option<super::SandboxRuntimeImageOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -115,6 +118,7 @@ impl Default for SandboxLifecycleMetadata {
             op_lease: None,
             owner_slot_released: false,
             rollback_image: None,
+            settled_rollback_update: false,
             runtime_image_origin: None,
             retained_startup_policy: None,
             custom_runtime: None,
@@ -160,6 +164,9 @@ impl SandboxLifecycleMetadata {
         if let Some(update) = &self.runtime_update {
             update.validate()?;
             if let Some(request) = &update.request {
+                if request.failed_at.is_some() && sandbox.status == SandboxStatus::Rotating {
+                    return Err(invalid_lifecycle());
+                }
                 if let Some(retained) = &request.retained_transition {
                     retained.validate_for(sandbox, request)?;
                 }

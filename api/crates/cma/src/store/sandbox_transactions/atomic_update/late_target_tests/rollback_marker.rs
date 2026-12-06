@@ -27,6 +27,7 @@ async fn seed_marker(store: &MongoSandboxStore, legacy: bool) -> (Sandbox, Opera
             automatic: false,
             started_at: Some(current.updated_at.clone()),
             completed_at: None,
+            failed_at: None,
             failure: None,
             retained_transition: None,
         }),

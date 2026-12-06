@@ -145,9 +145,7 @@ impl Sandbox {
         let parked_update = lease.op_kind == MajorOpKind::UpdateSandboxImage
             && lease.phase == OpExecPhase::FencingRollback
             && self.runtime_update_request().is_some_and(|request| {
-                request.started_at.is_some()
-                    && request.completed_at.is_none()
-                    && request.failure.is_some()
+                request.started_at.is_some() && !request.is_terminal() && request.failure.is_some()
             });
         let executing_retry = lease.phase == OpExecPhase::Executing && self.work.attempts > 0;
         (parked_update || executing_retry)
@@ -180,9 +178,9 @@ impl Sandbox {
             .runtime_version
             .as_str();
         if !super::runtime_update::valid_version(source)
-            || self.runtime_update_request().is_some_and(|request| {
-                request.completed_at.is_none() && request.target_version != source
-            })
+            || self
+                .open_runtime_update_request()
+                .is_some_and(|request| request.target_version != source)
         {
             return None;
         }

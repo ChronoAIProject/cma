@@ -444,12 +444,15 @@ impl Sandbox {
             .ok_or_else(invalid)?
             .runtime_version
             .clone();
+        if next.runtime_update_request_is_settled() {
+            return Err(invalid());
+        }
         let request = next
             .lifecycle
             .runtime_update
             .as_mut()
             .and_then(|state| state.request.as_mut())
-            .filter(|request| request.completed_at.is_none())
+            .filter(|request| !request.is_terminal())
             .ok_or_else(invalid)?;
         if request.target_version != target_runtime_version {
             return Err(invalid());

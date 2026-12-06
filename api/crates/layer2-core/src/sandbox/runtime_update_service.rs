@@ -100,8 +100,7 @@ impl SandboxRuntimeUpdateService {
         }
         if sandbox.unpublished_recovery_candidate() {
             let pinned = sandbox
-                .runtime_update_request()
-                .filter(|request| request.completed_at.is_none())
+                .open_runtime_update_request()
                 .map(|request| request.target_version.as_str());
             return self.recovery.is_some()
                 && self
@@ -113,10 +112,7 @@ impl SandboxRuntimeUpdateService {
         if !sandbox.supports_retained_runtime_update() && !parked_rotation {
             return false;
         }
-        if let Some(request) = sandbox
-            .runtime_update_request()
-            .filter(|r| r.completed_at.is_none())
-        {
+        if let Some(request) = sandbox.open_runtime_update_request() {
             return request.retained_transition.is_none()
                 && request.failure.is_some()
                 && sandbox.work.lease.is_none()
@@ -138,9 +134,7 @@ impl SandboxRuntimeUpdateService {
         if !self.can_update_to(sandbox, latest) {
             return None;
         }
-        let pending = sandbox
-            .runtime_update_request()
-            .filter(|request| request.completed_at.is_none());
+        let pending = sandbox.open_runtime_update_request();
         if sandbox.unpublished_recovery_candidate() {
             let pinned = pending.map(|request| request.target_version.as_str());
             return self.explicit_recovery_target(sandbox, pinned, latest);
@@ -300,11 +294,12 @@ impl SandboxRuntimeUpdateService {
                 return Err(SandboxRuntimeUpdateError::NotAvailable);
             }
             let latest = lane.version_in(&released).unwrap_or_default();
-            let pinned = sandbox.runtime_update_request().is_some_and(|request| {
-                request.retained_transition.is_none()
-                    && request.completed_at.is_none()
-                    && request.target_version == target_version
-            });
+            let pinned = sandbox
+                .open_runtime_update_request()
+                .is_some_and(|request| {
+                    request.retained_transition.is_none()
+                        && request.target_version == target_version
+                });
             if !pinned && latest.is_empty() {
                 return Err(SandboxRuntimeUpdateError::NotAvailable);
             }
@@ -395,10 +390,8 @@ impl Sandbox {
                 ) && lease.phase == OpExecPhase::Executing)
                     || (lease.op_kind == MajorOpKind::UpdateSandboxImage
                         && lease.phase == OpExecPhase::FencingRollback
-                        && self.runtime_update_request().is_some_and(|request| {
-                            request.started_at.is_some()
-                                && request.completed_at.is_none()
-                                && request.failure.is_some()
+                        && self.open_runtime_update_request().is_some_and(|request| {
+                            request.started_at.is_some() && request.failure.is_some()
                         }))
             })
             && self.runtime.as_ref().is_some_and(|binding| {
@@ -417,8 +410,8 @@ fn scoped_explicit_retry(sandbox: &Sandbox) -> bool {
     sandbox.lifecycle.runtime_migration_admission.is_some()
         && (sandbox.unpublished_recovery_candidate()
             || sandbox
-                .runtime_update_request()
-                .is_some_and(|request| request.completed_at.is_none() && request.failure.is_some()))
+                .open_runtime_update_request()
+                .is_some_and(|request| request.failure.is_some()))
 }
 
 fn store_error(error: SandboxStoreError) -> SandboxRuntimeUpdateError {

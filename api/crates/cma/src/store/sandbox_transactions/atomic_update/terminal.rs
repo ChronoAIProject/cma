@@ -23,19 +23,21 @@ fn record_rollback_failure(
     restored_image: &str,
     cause: RollbackCause,
 ) {
+    let failed_at = sandbox.updated_at.clone();
     let Some(state) = sandbox.lifecycle.runtime_update.as_mut() else {
         return;
     };
     let Some(request) = state.request.as_mut().filter(|request| {
         request.target_version == target_image
             && request.started_at.is_some()
-            && request.completed_at.is_none()
+            && !request.is_terminal()
     }) else {
         return;
     };
     request
         .failure
         .get_or_insert_with(|| rollback_failure(cause));
+    request.failed_at = Some(failed_at);
     state.observed_version = restored_image.into();
 }
 

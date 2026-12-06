@@ -468,6 +468,8 @@ mod runtime_update_parked_tests;
 #[cfg(test)]
 mod runtime_update_resume_tests;
 #[cfg(test)]
+mod runtime_update_settled_rollback_tests;
+#[cfg(test)]
 mod runtime_update_test_support;
 #[cfg(test)]
 mod runtime_update_tests;

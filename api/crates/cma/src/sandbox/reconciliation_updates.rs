@@ -42,8 +42,8 @@ impl SandboxReconciler {
             return Ok(true);
         }
         let Some(request) = sandbox
-            .runtime_update_request()
-            .filter(|request| !request.automatic && request.completed_at.is_none())
+            .open_runtime_update_request()
+            .filter(|request| !request.automatic)
         else {
             return Ok(false);
         };

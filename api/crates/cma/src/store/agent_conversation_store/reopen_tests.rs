@@ -70,6 +70,7 @@ async fn run_case(count: usize, park: bool, machine: bool) {
                 automatic: false,
                 started_at: Some(at.clone()),
                 completed_at: None,
+                failed_at: None,
                 failure: None,
                 retained_transition: None,
             }),

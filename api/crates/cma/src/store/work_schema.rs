@@ -11,6 +11,9 @@ use serde::de::DeserializeOwned;
 
 mod checkpoint_capture;
 mod legacy_work_step;
+mod settled_rollback;
+#[cfg(test)]
+mod settled_rollback_tests;
 
 pub(super) mod floor;
 
@@ -163,7 +166,10 @@ pub(super) fn hydrate_sandbox_operation(
     sandbox.lifecycle.rollback_image = rollback_image;
     sandbox
         .hydrate_pending_followup_update(pending)
-        .map_err(|_| invalid())
+        .map_err(|_| invalid())?;
+    sandbox.lifecycle.settled_rollback_update =
+        settled_rollback::is_settled_rollback_update(sandbox, document);
+    Ok(())
 }
 
 mod numbered_phase;
