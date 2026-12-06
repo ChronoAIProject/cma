@@ -1,7 +1,79 @@
 import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
 import { readOnlyGuard } from './security';
+import { allowStagingAgentReadiness } from './staging-smoke-connections';
 import { allowStagingUsageReads } from './staging-smoke-usage';
+
+test('LOCAL staging smoke allows only passive Agent connection readiness POSTs', async ({
+  context,
+  page,
+}) => {
+  const received: string[] = [];
+  const check = '/auth/connections/check';
+  const server = createServer((request, response) => {
+    if (request.method === 'GET') {
+      response.end('<!doctype html><title>Local connection guard</title>');
+      return;
+    }
+    request.resume();
+    received.push(`${request.method} ${request.url}`);
+    if (request.headers['x-fixture-redirect'] === 'yes') {
+      response.writeHead(307, { Location: '/auth/connections/start' }).end();
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string')
+      throw new Error('Local connection guard port missing');
+    const origin = `http://127.0.0.1:${address.port}`;
+    const blocked: string[] = [];
+    await readOnlyGuard(context, blocked);
+    await allowStagingAgentReadiness(page, origin, blocked);
+    await page.goto(origin);
+
+    const passive = { target: { type: 'agent', id: 'fixture-agent' } };
+    const send = (path: string, body: unknown = passive, redirect = false) =>
+      page.evaluate(
+        async ({ path, body, redirect }) => {
+          try {
+            const response = await fetch(path, {
+              method: 'POST',
+              body: JSON.stringify(body),
+              headers: {
+                'Content-Type': 'application/json',
+                ...(redirect ? { 'X-Fixture-Redirect': 'yes' } : {}),
+              },
+            });
+            return response.status;
+          } catch {
+            return 'blocked';
+          }
+        },
+        { path, body, redirect },
+      );
+
+    expect(await send(check)).toBe(200);
+    expect(blocked).toEqual([]);
+    for (const suffix of ['start', 'cancel', 'repository-access', 'check/', 'check?extra=1']) {
+      expect(await send(`/auth/connections/${suffix}`)).toBe('blocked');
+    }
+    expect(
+      await send(check, { ...passive, active: { service_id: 'example', intent_id: 'example' } }),
+    ).toBe('blocked');
+    expect(await send(check, { target: { type: 'sandbox', id: 'fixture' } })).toBe('blocked');
+    expect(await send(check, passive, true)).toBe('blocked');
+    expect(received).toEqual([`POST ${check}`, `POST ${check}`]);
+    expect(blocked).toHaveLength(8);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
 
 for (const admin of [true, false]) {
   test(`LOCAL staging smoke guards ${admin ? 'Operations' : 'Usage'} report requests`, async ({
