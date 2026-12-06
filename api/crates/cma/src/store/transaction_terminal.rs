@@ -24,6 +24,7 @@
 //! terminal command from its own drop path (#3288).
 
 use std::{
+    collections::BTreeMap,
     future::Future,
     sync::{Arc, Mutex},
     time::Duration,
@@ -42,22 +43,81 @@ use tracing::Instrument as _;
 /// Bounds the detached `killSessions` so a lost primary cannot pin the task.
 const KILL_DEADLINE: Duration = Duration::from_secs(10);
 
+struct AdmittedScope {
+    session_id: Document,
+    first_permit_id: Option<u64>,
+    members: BTreeMap<String, Option<u64>>,
+}
+
+impl AdmittedScope {
+    fn from_permits(session_id: Document, permits: &[MemberPermit]) -> Self {
+        Self {
+            session_id,
+            first_permit_id: permits.first().and_then(MemberPermit::diagnostic_id),
+            members: permits
+                .iter()
+                .map(|permit| (permit.member().to_owned(), permit.diagnostic_id()))
+                .collect(),
+        }
+    }
+}
+
 tokio::task_local! {
     static TERMINAL_CLEANUP: Arc<Mutex<Vec<JoinHandle<()>>>>;
-    static ADMITTED_SESSION: (Document, Option<u64>);
+    static ADMITTED_SESSION: AdmittedScope;
 }
 
 pub(super) fn admitted_permit_id(session: &Document) -> Option<u64> {
     ADMITTED_SESSION
-        .try_with(|(id, permit)| if id == session { *permit } else { None })
+        .try_with(|scope| {
+            if scope.session_id == *session {
+                scope.first_permit_id
+            } else {
+                None
+            }
+        })
         .ok()
         .flatten()
 }
 
-pub(super) fn session_is_admitted(session: &Document) -> bool {
+pub(super) fn admitted_permit_id_for_member(session: &Document, member: &str) -> Option<u64> {
     ADMITTED_SESSION
-        .try_with(|(id, _)| id == session)
+        .try_with(|scope| {
+            if scope.session_id == *session {
+                scope.members.get(member).copied().flatten()
+            } else {
+                None
+            }
+        })
+        .ok()
+        .flatten()
+}
+
+pub(super) fn session_is_admitted_for(session: &Document, member: &str) -> bool {
+    ADMITTED_SESSION
+        .try_with(|scope| scope.session_id == *session && scope.members.contains_key(member))
         .unwrap_or(false)
+}
+
+pub(super) fn session_has_mismatched_member_permit(session: &Document, member: &str) -> bool {
+    ADMITTED_SESSION
+        .try_with(|scope| {
+            scope.session_id == *session
+                && !scope.members.is_empty()
+                && !scope.members.contains_key(member)
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+pub(super) async fn scope_permits_for_test<T>(
+    session_id: Document,
+    permits: &[MemberPermit],
+    attempt: impl Future<Output = T>,
+) -> T {
+    ADMITTED_SESSION
+        .scope(AdmittedScope::from_permits(session_id, permits), attempt)
+        .await
 }
 
 /// An admitted attempt keeps its slot through session cleanup if its caller
@@ -87,14 +147,8 @@ impl AdmittedTransaction {
     }
 
     pub(crate) async fn scope<T>(&self, attempt: impl Future<Output = T>) -> T {
-        let permit_id = self
-            .guard
-            .permits
-            .first()
-            .and_then(MemberPermit::diagnostic_id);
-        ADMITTED_SESSION
-            .scope((self.session_id.clone(), permit_id), attempt)
-            .await
+        let scope = AdmittedScope::from_permits(self.session_id.clone(), &self.guard.permits);
+        ADMITTED_SESSION.scope(scope, attempt).await
     }
 
     pub(crate) fn disarm(self) {
@@ -149,10 +203,8 @@ async fn run_admitted_boxed<T>(
     let Some(AdmittedTransaction { session_id, guard }) = admission else {
         return attempt.await;
     };
-    let permit_id = guard.permits.first().and_then(MemberPermit::diagnostic_id);
-    let result = ADMITTED_SESSION
-        .scope((session_id, permit_id), attempt)
-        .await;
+    let scope = AdmittedScope::from_permits(session_id, &guard.permits);
+    let result = ADMITTED_SESSION.scope(scope, attempt).await;
     if settled(&result) {
         guard.disarm();
     }
@@ -230,7 +282,7 @@ impl KillOnDrop {
     pub(super) fn arm(session: &ClientSession) -> Self {
         // The whole-attempt guard already owns cancellation for this session.
         let covered = ADMITTED_SESSION
-            .try_with(|(id, _)| id == session.id())
+            .try_with(|scope| scope.session_id == *session.id())
             .unwrap_or(false);
         Self {
             armed: (!covered).then(|| (session.client(), session.id().clone())),
