@@ -27,7 +27,9 @@ impl MongoSandboxStore {
         prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
-        use crate::store::agent_commands::binding::{CommandReviveOperation, ReviveSettlement};
+        use crate::store::agent_commands::binding::{
+            CommandReviveOperation, ReviveSettlement, ReviveTriggerOutcome, REVIVE_TRIGGER_COMMAND,
+        };
         use crate::store::outbox_debts::{
             CredentialTarget, DebtResource, DebtWriter, Origin, PendingIntent, WriterError,
         };
@@ -144,6 +146,7 @@ impl MongoSandboxStore {
                     "pending_followup_update": "",
                     "op_retry_at_ms": "",
                     "op_revive_credential_renewal": "",
+                    REVIVE_TRIGGER_COMMAND: "",
                 }},
                 doc! {
                     "wake_failure": bson::serialize_to_bson(&failure).map_err(encode)?,
@@ -181,6 +184,18 @@ impl MongoSandboxStore {
                         error => corrupt(error.to_string()),
                     })?;
             }
+            self.settle_revive_trigger(
+                &mut session,
+                CommandReviveOperation {
+                    sandbox_id: &previous.id,
+                    op_id: &ctx.lease.op_id,
+                    op_fence: ctx.lease.op_fence,
+                },
+                &row,
+                ReviveTriggerOutcome::RolledBack(&failure),
+            )
+            .await
+            .map_err(command_apply_error)?;
             for agent in &agents {
                 self.settle_revive(
                     &mut session,

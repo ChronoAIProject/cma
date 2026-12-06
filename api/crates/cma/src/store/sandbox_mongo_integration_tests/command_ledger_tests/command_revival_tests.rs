@@ -3,6 +3,11 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{CommandRevivalStore, SandboxLifecycleCommandResult};
 use layer2_core::sandbox::SandboxLifecycleCommandDisposition;
 
+#[path = "command_revival_tests/rollback.rs"]
+mod rollback;
+#[path = "command_revival_tests/starting.rs"]
+mod starting;
+
 struct Fixture {
     store: Arc<MongoSandboxStore>,
     agent: Agent,
@@ -14,7 +19,15 @@ struct Fixture {
 
 impl Fixture {
     async fn new(client: &Client, name: &str) -> Self {
-        let (store, agent, mut parent, execution, _, sends) = composed(client, name).await;
+        Self::with_budget(client, name, false).await
+    }
+
+    async fn with_budget(client: &Client, name: &str, budget: bool) -> Self {
+        let (store, mut agent, mut parent, execution, _, sends) = composed(client, name).await;
+        if budget {
+            super::super::budget_tests::configure_metered(&store, &agent.owner).await;
+            agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+        }
         grant(&store, &parent).await;
         let claimed = admit_shared(&store, &agent, &parent).await;
         store
@@ -137,21 +150,21 @@ impl AgentCommandAuthorizer for ResourceAuthority {
     }
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn production_shared_preparation_revives_once_without_sending_or_rewriting_command() {
-    run_shared_revival(false).await;
+fn production_shared_preparation_revives_once_without_sending_or_rewriting_command() {
+    crate::dependency_test_support::on_test_stack(|| run_shared_revival(false));
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn operator_stop_keeps_admitted_command_revival_exactly_once() {
-    run_shared_revival(true).await;
+fn operator_stop_keeps_admitted_command_revival_exactly_once() {
+    crate::dependency_test_support::on_test_stack(|| run_shared_revival(true));
 }
 
 async fn run_shared_revival(stopped: bool) {
     let (client, name) = database("command_revival_prepare").await;
-    let mut fixture = Fixture::new(&client, &name).await;
+    let mut fixture = Box::pin(Fixture::with_budget(&client, &name, !stopped)).await;
     let revision = fixture.agent.revision;
     fixture.agent.status = AgentStatus::Paused;
     fixture.agent.revision += 1;
@@ -257,19 +270,21 @@ async fn run_shared_revival(stopped: bool) {
         .unwrap();
     assert_eq!(
         fixture.store.get_sandbox(&fixture.parent.id).await.unwrap(),
-        Some(first)
+        Some(first.clone())
     );
+    let mut parked = fixture.command.clone();
+    parked.revision += 1;
     assert_eq!(
         fixture
             .store
             .get_command(&fixture.command.receipt.envelope.command_id)
             .await
             .unwrap(),
-        Some(fixture.command.clone())
+        Some(parked.clone())
     );
     assert_eq!(
         fixture.store.get_agent(&fixture.agent.id).await.unwrap(),
-        Some(fixture.agent)
+        Some(fixture.agent.clone())
     );
     assert_eq!(fixture.sends.load(Ordering::SeqCst), 0);
     let row = fixture
@@ -280,6 +295,15 @@ async fn run_shared_revival(stopped: bool) {
         .unwrap()
         .unwrap();
     assert!(row.get_str("last_command_revival").is_ok());
+    assert_eq!(row.get_str("status").unwrap(), "admitted");
+    let lease = row.get_document("revive_operation").unwrap();
+    assert_eq!(lease.get_str("sandbox_id").unwrap(), first.id.as_str());
+    let parent_lease = first.in_flight_operation().unwrap();
+    assert_eq!(lease.get_str("op_id").unwrap(), parent_lease.op_id);
+    assert_eq!(lease.get_i64("op_fence").unwrap(), 1);
+    if !stopped {
+        Box::pin(rollback::assert_trigger_rollback(&fixture, &first, &parked)).await;
+    }
     client.database(&name).drop().await.unwrap();
 }
 

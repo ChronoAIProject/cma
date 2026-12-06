@@ -102,9 +102,11 @@ impl SandboxWorker {
                 .unwrap(),
             &predecessor,
         );
+        let mut held = command.clone();
+        held.revision += 1;
         assert_eq!(
             store.get_command(command_id).await.unwrap(),
-            Some(command.clone())
+            Some(held.clone())
         );
 
         interval_until_ms(&store, operation.lease.lease_until_ms).await;
@@ -210,10 +212,20 @@ impl SandboxWorker {
             child.conversation.runtime_generation,
             Some(claim.runtime_generation)
         );
+        held.revision += 1;
         assert_eq!(
             store.get_command(command_id).await.unwrap(),
-            Some(command.clone())
+            Some(held.clone())
         );
+        let command_row = fixture
+            .database()
+            .collection::<Document>("agent_commands")
+            .find_one(doc! {"_id": command_id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(command_row.get_str("status").unwrap(), "queued");
+        assert!(!command_row.contains_key("revive_operation"));
         let calls = fixture.backend().calls.snapshot();
         for effect in ["create", "suspend", "resume", "resume-replay"] {
             assert_eq!(
@@ -233,7 +245,7 @@ impl SandboxWorker {
             .unwrap());
         assert_eq!(fixture.backend().calls.snapshot(), calls);
         assert_eq!(fixture.stored(&active.id).await, settled);
-        assert_eq!(store.get_command(command_id).await.unwrap(), Some(command));
+        assert_eq!(store.get_command(command_id).await.unwrap(), Some(held));
         fixture.finish().await;
         (reviving, paused)
     }

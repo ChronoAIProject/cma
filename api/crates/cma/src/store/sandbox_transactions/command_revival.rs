@@ -61,12 +61,7 @@ pub(super) async fn fence(
     .map_err(|error| ApplyError::Domain(agent_commands::binding::domain_error(error)))?;
     agent_commands::audit::append(store, &audit, session)
         .await
-        .map_err(|error| match error {
-            agent_commands::ApplyError::Domain(error) => {
-                ApplyError::Domain(agent_commands::binding::domain_error(error))
-            }
-            agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
-        })?;
+        .map_err(command_error)?;
     // Keep uncertain-commit reconciliation stable across transaction retries.
     // The serial increment guarantees a write conflict with competing claims.
     let marker = DeterministicKeyTree::new(
@@ -125,6 +120,15 @@ pub(super) async fn matches(
 
 fn conflict() -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Conflict)
+}
+
+pub(super) fn command_error(error: agent_commands::ApplyError) -> ApplyError {
+    match error {
+        agent_commands::ApplyError::Domain(error) => {
+            ApplyError::Domain(agent_commands::binding::domain_error(error))
+        }
+        agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+    }
 }
 
 impl MongoSandboxStore {
