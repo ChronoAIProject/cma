@@ -177,13 +177,14 @@ impl Bridge {
         let frame = serde_json::to_vec(
             &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
         )?;
-        let mut pending = self
-            .startup
-            .pending
-            .lock()
-            .expect("startup state lock poisoned");
-        pending.replace(StartupCall { id, reply });
-        drop(pending);
+        {
+            let mut pending = self
+                .startup
+                .pending
+                .lock()
+                .expect("startup state lock poisoned");
+            pending.replace(StartupCall { id, reply });
+        }
         let pipe = |msg| io::Error::new(io::ErrorKind::BrokenPipe, msg);
         if !self.send_input(frame, None).await {
             return Err(pipe("native startup input was closed"));
