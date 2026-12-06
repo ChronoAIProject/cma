@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 
-use super::session::evict_idle_pooled;
 use super::{NativeHttpSlot, RuntimeWorkloadClass, TransportState, MAX_HTTP_SESSIONS};
 
 /// Minimum session headroom preserved for Continuity/Control (e.g. Ownership)
@@ -32,6 +31,7 @@ struct PooledOccupancy {
     slot: Weak<NativeHttpSlot>,
     in_pool: Arc<AtomicBool>,
     checked_out: Arc<AtomicBool>,
+    closing_streams: usize,
     ordinary: bool,
 }
 
@@ -42,11 +42,18 @@ impl PooledOccupancy {
             // exiting connection teardown still owns this physical slot.
             return true;
         }
-        self.slot.strong_count() > 1 || self.checked_out.load(Ordering::Acquire)
+        self.slot.strong_count() > 1
+            || self.checked_out.load(Ordering::Acquire)
+            || self.closing_streams > 0
     }
 
     fn is_exiting(&self) -> bool {
-        !self.in_pool.load(Ordering::Acquire) && self.slot.strong_count() == 0
+        let in_pool = self.in_pool.load(Ordering::Acquire);
+        (!in_pool && self.slot.strong_count() == 0)
+            || (in_pool
+                && self.slot.strong_count() <= 1
+                && !self.checked_out.load(Ordering::Acquire)
+                && self.closing_streams > 0)
     }
 
     fn is_ordinary_busy(&self) -> bool {
@@ -104,9 +111,10 @@ enum OrdinaryReserveBlock {
 }
 
 impl GateState {
-    fn busy_counts(&self, exclude_id: Option<u64>) -> (usize, usize) {
+    fn busy_counts(&self, exclude_id: Option<u64>) -> (usize, usize, usize) {
         let mut total_busy = 0;
         let mut non_exiting_busy = 0;
+        let mut non_exiting_ordinary = 0;
         for (id, entry) in &self.slots {
             if exclude_id == Some(*id) {
                 continue;
@@ -115,10 +123,13 @@ impl GateState {
                 total_busy += 1;
                 if !entry.is_exiting() {
                     non_exiting_busy += 1;
+                    if entry.is_ordinary_busy() {
+                        non_exiting_ordinary += 1;
+                    }
                 }
             }
         }
-        (total_busy, non_exiting_busy)
+        (total_busy, non_exiting_busy, non_exiting_ordinary)
     }
 
     fn check_ordinary_reserve(
@@ -128,8 +139,12 @@ impl GateState {
     ) -> Option<OrdinaryReserveBlock> {
         let reserve = effective_session_reserve(configured_reserve);
         let limit = MAX_HTTP_SESSIONS - reserve;
-        let (total_busy, non_exiting_busy) = self.busy_counts(exclude_id);
+        let (total_busy, non_exiting_busy, non_exiting_ordinary) = self.busy_counts(exclude_id);
+        let has_exiting = total_busy > non_exiting_busy;
         if non_exiting_busy >= limit {
+            if has_exiting && non_exiting_ordinary < limit {
+                return Some(OrdinaryReserveBlock::WaitExiting);
+            }
             tracing::debug!(
                 busy_others = non_exiting_busy,
                 reserve,
@@ -162,24 +177,14 @@ impl GateState {
 
 /// Shared physical 16-session admission authority across live transports,
 /// detached receiver settlement, and isolated boot-proof probes.
+#[derive(Default)]
 pub(in crate::hosted::provider_transport) struct PhysicalSessionGate {
     inner: StdMutex<GateState>,
     wake: Arc<tokio::sync::Notify>,
     peak_allocated: AtomicUsize,
     peak_ordinary_in_use: AtomicUsize,
     waiting_ephemeral: Arc<AtomicUsize>,
-}
-
-impl Default for PhysicalSessionGate {
-    fn default() -> Self {
-        Self {
-            inner: StdMutex::new(GateState::default()),
-            wake: Arc::new(tokio::sync::Notify::new()),
-            peak_allocated: AtomicUsize::new(0),
-            peak_ordinary_in_use: AtomicUsize::new(0),
-            waiting_ephemeral: Arc::new(AtomicUsize::new(0)),
-        }
-    }
+    waiting_pooled_exiting: Arc<AtomicUsize>,
 }
 
 /// RAII token for one slot inside `PhysicalSessionGate`'s 16-session ceiling.
@@ -198,6 +203,10 @@ impl PhysicalSlot {
 
     pub(super) fn wake_handle(&self) -> Arc<tokio::sync::Notify> {
         self.gate.wake_handle()
+    }
+
+    pub(super) fn gate_handle(&self) -> Arc<PhysicalSessionGate> {
+        self.gate.clone()
     }
 }
 
@@ -278,34 +287,27 @@ impl PhysicalSessionGate {
         }
     }
 
-    #[cfg(test)]
-    pub(in crate::hosted::provider_transport) fn ephemeral_count(&self) -> usize {
-        self.lock().ephemeral_count
-    }
-
-    #[cfg(test)]
-    pub(in crate::hosted::provider_transport) fn ordinary_in_use(&self) -> usize {
-        self.lock().ordinary_in_use()
-    }
-
-    #[cfg(test)]
-    pub(in crate::hosted::provider_transport) fn peak_allocated(&self) -> usize {
-        self.peak_allocated.load(Ordering::SeqCst)
-    }
-
-    #[cfg(test)]
-    pub(in crate::hosted::provider_transport) fn peak_ordinary_in_use(&self) -> usize {
-        self.peak_ordinary_in_use.load(Ordering::SeqCst)
-    }
-
-    #[cfg(test)]
-    pub(in crate::hosted::provider_transport) fn waiting_ephemeral(&self) -> usize {
-        self.waiting_ephemeral.load(Ordering::SeqCst)
-    }
-
     pub(in crate::hosted::provider_transport) fn enter_ephemeral_wait(&self) -> EphemeralWaitGuard {
         self.waiting_ephemeral.fetch_add(1, Ordering::SeqCst);
         EphemeralWaitGuard(self.waiting_ephemeral.clone())
+    }
+
+    pub(super) fn enter_pooled_exiting_wait(&self) -> EphemeralWaitGuard {
+        self.waiting_pooled_exiting.fetch_add(1, Ordering::SeqCst);
+        EphemeralWaitGuard(self.waiting_pooled_exiting.clone())
+    }
+
+    pub(super) fn add_pooled_closing(&self, id: u64) {
+        if let Some(SlotEntry::Pooled(occupancy)) = self.lock().slots.get_mut(&id) {
+            occupancy.closing_streams += 1;
+        }
+    }
+
+    pub(super) fn finish_pooled_closing(&self, id: u64) {
+        if let Some(SlotEntry::Pooled(occupancy)) = self.lock().slots.get_mut(&id) {
+            occupancy.closing_streams = occupancy.closing_streams.saturating_sub(1);
+        }
+        self.wake.notify_waiters();
     }
 
     pub(in crate::hosted::provider_transport) fn register_pool(
@@ -339,7 +341,7 @@ impl PhysicalSessionGate {
             }
         }
         if let Some(SlotEntry::Pooled(occupancy)) = gate.slots.get_mut(&id) {
-            if !occupancy.is_busy() || ordinary {
+            if !occupancy.is_busy() || occupancy.is_exiting() || ordinary {
                 occupancy.ordinary = ordinary;
             }
         }
@@ -398,6 +400,7 @@ impl PhysicalSessionGate {
                     slot: Arc::downgrade(&slot),
                     in_pool,
                     checked_out,
+                    closing_streams: 0,
                     ordinary,
                 }),
             );
@@ -419,7 +422,7 @@ impl PhysicalSessionGate {
             MAX_HTTP_SESSIONS
         };
         let mut gate = self.lock();
-        let (total_busy, _) = gate.busy_counts(None);
+        let (total_busy, _, _) = gate.busy_counts(None);
         if total_busy >= limit {
             return EphemeralAttempt::Wait;
         }
@@ -446,32 +449,48 @@ impl PhysicalSessionGate {
         )
     }
 
-    /// Evict one idle pooled slot from another pool sharing this gate (for
-    /// example, detached receiver settlement reclaiming an idle live slot).
-    /// Callers must hold NO `TransportState` mutex when invoking this method.
-    pub(super) async fn evict_idle_from_other_pools(
+    pub(super) fn other_pools(
         &self,
         current: &Arc<tokio::sync::Mutex<TransportState>>,
-    ) -> bool {
-        let others: Vec<Arc<tokio::sync::Mutex<TransportState>>> = {
-            let mut gate = self.lock();
-            gate.pools.retain(|pool| pool.strong_count() > 0);
-            gate.pools
-                .iter()
-                .filter_map(Weak::upgrade)
-                .filter(|pool| !Arc::ptr_eq(pool, current))
-                .collect()
-        };
-        for pool in others {
-            let evicted = {
-                let mut state = pool.lock().await;
-                evict_idle_pooled(&mut state)
-            };
-            if let Some(slot) = evicted {
-                drop(slot);
-                return true;
-            }
-        }
-        false
+    ) -> Vec<Arc<tokio::sync::Mutex<TransportState>>> {
+        let mut gate = self.lock();
+        gate.pools.retain(|pool| pool.strong_count() > 0);
+        gate.pools
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|pool| !Arc::ptr_eq(pool, current))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+impl PhysicalSessionGate {
+    pub(in crate::hosted::provider_transport) fn ephemeral_count(&self) -> usize {
+        self.lock().ephemeral_count
+    }
+    pub(in crate::hosted::provider_transport) fn ordinary_in_use(&self) -> usize {
+        self.lock().ordinary_in_use()
+    }
+    pub(in crate::hosted::provider_transport) fn peak_allocated(&self) -> usize {
+        self.peak_allocated.load(Ordering::SeqCst)
+    }
+    pub(in crate::hosted::provider_transport) fn peak_ordinary_in_use(&self) -> usize {
+        self.peak_ordinary_in_use.load(Ordering::SeqCst)
+    }
+    pub(in crate::hosted::provider_transport) fn waiting_ephemeral(&self) -> usize {
+        self.waiting_ephemeral.load(Ordering::SeqCst)
+    }
+    pub(in crate::hosted::provider_transport) fn waiting_pooled_exiting(&self) -> usize {
+        self.waiting_pooled_exiting.load(Ordering::SeqCst)
+    }
+    pub(in crate::hosted::provider_transport) fn closing_pooled_streams(&self) -> usize {
+        self.lock()
+            .slots
+            .values()
+            .map(|entry| match entry {
+                SlotEntry::Pooled(occupancy) => occupancy.closing_streams,
+                _ => 0,
+            })
+            .sum()
     }
 }

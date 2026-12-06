@@ -48,6 +48,111 @@ impl Drop for MarkExitingOnDrop {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClosingState {
+    Active,
+    Closing,
+    Finished,
+}
+
+struct PooledStreamLifecycle {
+    slot_id: u64,
+    gate: Arc<PhysicalSessionGate>,
+    state: std::sync::Mutex<ClosingState>,
+}
+
+impl PooledStreamLifecycle {
+    fn mark_closing(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *state == ClosingState::Active {
+            *state = ClosingState::Closing;
+            self.gate.add_pooled_closing(self.slot_id);
+        }
+    }
+
+    fn finish_teardown(&self) {
+        let was_closing = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let prev = *state;
+            *state = ClosingState::Finished;
+            prev == ClosingState::Closing
+        };
+        if was_closing {
+            self.gate.finish_pooled_closing(self.slot_id);
+        }
+    }
+}
+
+/// Marks a pooled `RuntimeStream` as closing on drop so the slot stays charged
+/// against the ordinary limit before checkout or slot handles release.
+pub(in crate::hosted::provider_transport) struct MarkPooledClosingOnDrop(
+    Arc<PooledStreamLifecycle>,
+);
+
+impl MarkPooledClosingOnDrop {
+    pub(in crate::hosted::provider_transport) fn clone_marker(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl Drop for MarkPooledClosingOnDrop {
+    fn drop(&mut self) {
+        self.0.mark_closing();
+    }
+}
+
+/// Attached to `RuntimeStream` teardown so a closing pooled connection stays
+/// charged until the Kubernetes driver task joins, then wakes gate waiters.
+pub(in crate::hosted::provider_transport) struct PooledStreamTeardownGuard(
+    Arc<PooledStreamLifecycle>,
+);
+
+impl Drop for PooledStreamTeardownGuard {
+    fn drop(&mut self) {
+        self.0.finish_teardown();
+    }
+}
+
+pub(super) fn begin_pooled_stream_lifecycle(
+    physical: &PhysicalSlot,
+) -> (MarkPooledClosingOnDrop, PooledStreamTeardownGuard) {
+    let lifecycle = Arc::new(PooledStreamLifecycle {
+        slot_id: physical.id(),
+        gate: physical.gate_handle(),
+        state: std::sync::Mutex::new(ClosingState::Active),
+    });
+    (
+        MarkPooledClosingOnDrop(lifecycle.clone()),
+        PooledStreamTeardownGuard(lifecycle),
+    )
+}
+
+/// Evict one idle pooled slot from another pool sharing this gate (for
+/// example, detached receiver settlement reclaiming an idle live slot).
+/// Callers must hold NO `TransportState` mutex when invoking this method.
+async fn evict_idle_from_other_pools(
+    gate: &PhysicalSessionGate,
+    current: &Arc<tokio::sync::Mutex<TransportState>>,
+) -> bool {
+    for pool in gate.other_pools(current) {
+        let evicted = {
+            let mut state = pool.lock().await;
+            evict_idle_pooled(&mut state)
+        };
+        if let Some(slot) = evicted {
+            drop(slot);
+            return true;
+        }
+    }
+    false
+}
+
 /// RAII occupancy for one live unpooled ephemeral native HTTP stream inside
 /// the unified `MAX_HTTP_SESSIONS` (16) ceiling.
 /// Field drop order releases telemetry (`Busy` before `Slots`), then drops the
@@ -67,7 +172,7 @@ impl EphemeralSessionGuard {
 
 /// Evict the least recently used idle pooled slot, preferring non-Ownership
 /// lanes before Ownership lanes so Ownership stays warm under burst traffic.
-pub(super) fn evict_idle_pooled(state: &mut TransportState) -> Option<Arc<NativeHttpSlot>> {
+fn evict_idle_pooled(state: &mut TransportState) -> Option<Arc<NativeHttpSlot>> {
     let idle = state
         .native_http
         .iter()
@@ -179,6 +284,7 @@ impl ProviderHostedControlTransport {
                     }
                     PooledReuseAttempt::WaitExiting => {
                         drop(state);
+                        let _waiting = self.native_sessions.enter_pooled_exiting_wait();
                         notified.await;
                         continue;
                     }
@@ -215,6 +321,7 @@ impl ProviderHostedControlTransport {
                 }
                 PooledAllocation::WaitExiting => {
                     drop(state);
+                    let _waiting = self.native_sessions.enter_pooled_exiting_wait();
                     notified.await;
                     continue;
                 }
@@ -226,9 +333,7 @@ impl ProviderHostedControlTransport {
                 drop(slot);
                 true
             } else {
-                self.native_sessions
-                    .evict_idle_from_other_pools(&self.state)
-                    .await
+                evict_idle_from_other_pools(&self.native_sessions, &self.state).await
             };
             if reclaimed {
                 if self.native_sessions.allocated_count() >= MAX_HTTP_SESSIONS {
@@ -297,9 +402,7 @@ impl ProviderHostedControlTransport {
                             drop(slot);
                             true
                         } else {
-                            self.native_sessions
-                                .evict_idle_from_other_pools(&self.state)
-                                .await
+                            evict_idle_from_other_pools(&self.native_sessions, &self.state).await
                         };
                         if evicted_any && self.native_sessions.allocated_count() < MAX_HTTP_SESSIONS
                         {
