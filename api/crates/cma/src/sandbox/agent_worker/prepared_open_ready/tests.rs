@@ -64,6 +64,7 @@ impl Fixture {
             workspace,
             worktree,
             runtime,
+            runtime_status: None,
         };
         Self {
             client,

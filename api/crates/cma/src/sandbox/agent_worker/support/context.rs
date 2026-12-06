@@ -139,7 +139,7 @@ impl AgentWorker {
             false,
             attached.as_ref().err(),
         );
-        let (attached, _) = attached.map_err(adapter_failure)?;
+        let (attached, runtime_status) = attached.map_err(adapter_failure)?;
         if let Some(lease) = lease {
             self.confirm_inspection(agent, &sandbox, lease).await?;
         }
@@ -148,6 +148,7 @@ impl AgentWorker {
             workspace,
             worktree,
             runtime: attached,
+            runtime_status: Some(runtime_status),
         })
     }
 

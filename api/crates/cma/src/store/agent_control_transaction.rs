@@ -399,3 +399,59 @@ fn advance_fence(fence: u64) -> Result<u64, ApplyError> {
         .filter(|next| i64::try_from(*next).is_ok())
         .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))
 }
+
+pub(in crate::store) fn same_agent_with_renewed_lease(
+    current: &Agent,
+    expected: &Agent,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> bool {
+    let Some(persisted) = current.operation_lease() else {
+        return false;
+    };
+    if !persisted.renews(lease)
+        || expected
+            .operation_lease()
+            .is_some_and(|earlier| !persisted.renews(earlier))
+    {
+        return false;
+    }
+    let mut normalized = current.clone();
+    normalized.hydrate_operation_lease(expected.operation_lease().cloned());
+    normalized == *expected
+}
+
+pub(in crate::store) fn insert_renewed_lease_filter(
+    filter: &mut mongodb::bson::Document,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> Result<mongodb::bson::Document, SandboxStoreError> {
+    let mongodb::bson::Bson::Document(document) =
+        super::sandbox_mongo::record_bson(lease).map_err(SandboxStoreError::Corrupt)?
+    else {
+        return Err(SandboxStoreError::Corrupt(
+            "op_lease is not a document".into(),
+        ));
+    };
+    for key in [
+        "op_id",
+        "op_kind",
+        "op_fence",
+        "owner_member",
+        "deadline_at_ms",
+        "phase",
+    ] {
+        let value = document
+            .get(key)
+            .cloned()
+            .ok_or(SandboxStoreError::Conflict)?;
+        filter.insert(format!("op_lease.{key}"), value);
+    }
+    match document.get("admitted_fence") {
+        Some(value) => {
+            filter.insert("op_lease.admitted_fence", value.clone());
+        }
+        None => {
+            filter.insert("op_lease.admitted_fence", doc! {"$exists": false});
+        }
+    }
+    Ok(doc! {"$gte": ["$op_lease.lease_until_ms", lease.lease_until_ms]})
+}
