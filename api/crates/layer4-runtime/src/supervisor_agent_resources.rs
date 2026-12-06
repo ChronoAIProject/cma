@@ -234,17 +234,19 @@ impl Supervisor {
                     }) {
                         return Err(invalid_slot_record());
                     }
-                    if DirectoryIdentity::inspect(&home)?.is_some()
-                        || DirectoryIdentity::inspect(&worktree)?.is_some()
+                    let base_commit = match self
+                        .resolve_slot_base_commit_before_binding(
+                            permit,
+                            operation,
+                            &request,
+                            prior.is_none(),
+                            &worktree_guard,
+                        )
+                        .await?
                     {
-                        return Err(invalid_slot_record());
-                    }
-                    let git = crate::git::GitRunner::new(self.config.allow_local_git);
-                    let repository = self.config.home.join(&request.worktree.workspace);
-                    crate::paths::validate_selector(&request.base, "worktree base")?;
-                    let base_commit =
-                        crate::workspace_source::resolve_commit(&repository, &git, &request.base)
-                            .await?;
+                        Ok(commit) => commit,
+                        Err(refusal) => return Ok(Err(refusal)),
+                    };
                     let branch = crate::worktree::slot_branch(&request.worktree.name, operation);
                     let binding = SlotBinding {
                         slot: request.agent_id.clone(),

@@ -1,12 +1,15 @@
 //! Fenced ledger lineage capture and supersession checks for worktree-conflict
 //! cleanup evidence.
+use std::time::Instant;
+
 use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    fence, invalid, ring::read_outcome, Fenced, Ledger, MutationOutcome, MutationPermit,
-    MutationScope,
+    fence, invalid,
+    ring::{self, read_outcome},
+    Fenced, Ledger, MutationOutcome, MutationPermit, MutationScope,
 };
 use crate::failure::Result;
 
@@ -30,6 +33,50 @@ pub(crate) struct ConflictCleanupFence {
     pub(crate) sandbox_barrier: i64,
     pub(crate) workspace_barrier: i64,
     pub(crate) admission_rank: Option<i64>,
+}
+
+/// Ledger authority snapshot recorded atomically when a later same-slot Open
+/// fails before creating a successor SlotBinding or mutating slot artifacts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PreBindingRefusalFence {
+    pub(crate) store_id: String,
+    pub(crate) generation: u64,
+    pub(crate) workspace_id: String,
+    pub(crate) slot_id: String,
+    pub(crate) operation: String,
+    pub(crate) fenced_at: u64,
+    pub(crate) originating_fence: u64,
+    pub(crate) sandbox_barrier: i64,
+    pub(crate) workspace_barrier: i64,
+    pub(crate) admission_rank: i64,
+}
+
+impl PreBindingRefusalFence {
+    pub(super) fn validate(&self) -> Result<()> {
+        if uuid::Uuid::parse_str(&self.store_id).is_err()
+            || self.generation == 0
+            || self.workspace_id.is_empty()
+            || self.workspace_id.len() > 256
+            || self.workspace_id.chars().any(char::is_control)
+            || self.slot_id.is_empty()
+            || self.slot_id.len() > 256
+            || self.slot_id.chars().any(char::is_control)
+            || self.operation.len() != 64
+            || !self
+                .operation
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || self.originating_fence == 0
+            || self.fenced_at < self.originating_fence
+            || self.sandbox_barrier < 0
+            || self.workspace_barrier < 0
+            || self.admission_rank <= 0
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct LoserReceipt {
@@ -170,6 +217,70 @@ impl Ledger {
             })
         })
         .await
+    }
+
+    /// Settle an admitted `open_agent_complete` as a fenced pre-binding
+    /// no-change refusal inside the permit transaction after verifying no
+    /// successor binding or home was created for the slot.
+    pub(crate) async fn finish_pre_binding_refusal(
+        &self,
+        permit: &MutationPermit,
+        expected_operation: String,
+        code: String,
+        detail: String,
+        verify_unchanged: impl FnOnce() -> Result<()> + Send + 'static,
+    ) -> Fenced<()> {
+        let generation = self.config.generation;
+        let start = Instant::now();
+        match self
+            .with_mutation(permit, move |db, permit| {
+                let MutationScope::AgentSlot { workspace, slot } = permit.scope() else {
+                    return Err(invalid());
+                };
+                if permit.mutation.action != "open_agent_complete"
+                    || permit.mutation.rt_op_id != expected_operation
+                {
+                    return Err(invalid());
+                }
+                let store_id = read_store_id(db)?;
+                let [sandbox_barrier, workspace_barrier] = permit.scope().parent_barriers(db)?;
+                let provenance = PreBindingRefusalFence {
+                    store_id,
+                    generation,
+                    workspace_id: workspace.clone(),
+                    slot_id: slot.clone(),
+                    operation: expected_operation,
+                    fenced_at: permit.accepted_fence(),
+                    originating_fence: permit.originating_fence(),
+                    sandbox_barrier,
+                    workspace_barrier,
+                    admission_rank: permit.admission_rank,
+                };
+                let outcome = MutationOutcome::PreBindingRefused {
+                    code,
+                    detail,
+                    provenance: Box::new(provenance),
+                };
+                let bytes = outcome.encode()?;
+                let (state, prior) = read_outcome(db, permit)?;
+                if state != 1 {
+                    return if prior.as_ref() == Some(&outcome) {
+                        Ok((false, None, 0))
+                    } else {
+                        Err(invalid())
+                    };
+                }
+                verify_unchanged()?;
+                ring::finish(db, permit, outcome, bytes)
+            })
+            .await?
+        {
+            Ok((new, rank, evicted)) => {
+                permit.observe("finish", new, rank, evicted, start);
+                Ok(Ok(()))
+            }
+            Err(refusal) => Ok(Err(refusal)),
+        }
     }
 
     /// Read durable store and barrier lineage during startup recovery of an
