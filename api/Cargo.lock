@@ -763,9 +763,12 @@ dependencies = [
 name = "cmaeg-discord"
 version = "0.1.0"
 dependencies = [
+ "cmaeg-core",
  "futures-util",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "time",
  "tokio",
  "url",
 ]
