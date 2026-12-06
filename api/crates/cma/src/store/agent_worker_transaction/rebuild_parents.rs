@@ -26,7 +26,6 @@ pub(in crate::store) async fn startup_custody(
         &claim.lease.owner_member,
         "startup_custody",
         deadline,
-        3,
         &(store, claim, renew, recovery),
         |&(store, claim, renew, recovery), scope| {
             Box::pin(async move {
@@ -41,7 +40,7 @@ pub(in crate::store) async fn startup_custody(
     match result {
         Outcome::Settled(lease) => Ok(lease),
         Outcome::Deadline => Err(startup_transaction::deadline_error()),
-        Outcome::Exhausted(error) => Err(startup_transaction::unavailable(error)),
+        Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
         Outcome::Unknown(Some(lease), error) => {
             // Match the postimage of the original renewal, including its receiver epoch.
             let filter = doc! {

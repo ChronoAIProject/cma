@@ -302,7 +302,9 @@ impl AgentOperationClaim {
             async {
                 let stop = |result| {
                     let _ = stopped.set(result);
-                    Err(PhaseBError::RetryAfter(Duration::ZERO))
+                    // The caller returns the original outcome after the guard exits.
+                    // Scheduling a retry here could hide an unresolved store write.
+                    Err(PhaseBError::CustodyLost)
                 };
                 let opened = tokio::select! {
                     biased;
@@ -406,9 +408,14 @@ impl AgentOperationClaim {
                     AgentStartupPublication::Replayed => Confirmed::Replayed(()),
                     AgentStartupPublication::StaleFence => return Ok(Confirmed::StaleFence),
                     AgentStartupPublication::Superseded => return Ok(Confirmed::Superseded),
-                    AgentStartupPublication::KnownAborted | AgentStartupPublication::Unresolved => {
+                    AgentStartupPublication::KnownAborted => {
                         return Err(SandboxStoreError::Unavailable(
-                            "Agent startup publication was not confirmed".into(),
+                            "Agent startup publication was aborted".into(),
+                        ));
+                    }
+                    AgentStartupPublication::Unresolved => {
+                        return Err(SandboxStoreError::Unavailable(
+                            crate::store::agent_worker_transaction::startup_transaction::UNKNOWN_COMMIT.into(),
                         ));
                     }
                 };

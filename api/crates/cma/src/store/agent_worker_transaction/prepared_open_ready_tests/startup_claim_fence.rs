@@ -378,7 +378,7 @@ async fn startup_custody_retries_aborted_member_effect_fence() {
     ];
     let before = read_evidence(&watched).await;
     let admin = observed.database("admin");
-    for (faults, expected_hits, attempts) in [(1_i32, 1_i64, 2), (4, 3, 3)] {
+    for (faults, expected_hits, attempts) in [(1_i32, 1_i64, 2), (4, 4, 5)] {
         writes.lock().unwrap().clear();
         let armed = admin
             .run_command(doc! {
@@ -403,14 +403,7 @@ async fn startup_custody_retries_aborted_member_effect_fence() {
                 .unwrap_or_else(|_| i64::from(reply.get_i32("count").unwrap()))
         };
         assert_eq!(count(&disarmed) - count(&armed), expected_hits);
-        if faults == 1 {
-            assert_eq!(result, Ok(Some(claim.lease.clone())));
-        } else {
-            assert!(
-                matches!(result, Err(SandboxStoreError::Unavailable(_))),
-                "{result:?}"
-            );
-        }
+        assert_eq!(result, Ok(Some(claim.lease.clone())));
         assert_eq!(read_evidence(&watched).await, before);
         assert_membership_attempts(&writes.lock().unwrap(), attempts);
     }

@@ -54,7 +54,11 @@ closed_codes!(DetailCode {
     ClaimRetryExhausted => "claim_retry_exhausted", ClaimReadFailed => "claim_read_failed",
     WorkspaceWaitParentFenceExhausted => "workspace_wait_parent_fence_exhausted",
     ClaimDriverFailed => "claim_driver_failed",
-    ClaimPublicationCustodyFailed => "claim_publication_custody_failed"
+    ClaimPublicationCustodyFailed => "claim_publication_custody_failed",
+    StartupWriteConflict => "startup_mongo_write_conflict",
+    StartupTransientAbort => "startup_mongo_transient_abort",
+    StartupUnknownCommit => "startup_mongo_unknown_commit",
+    StartupDeadline => "startup_store_deadline"
 });
 
 pub(super) const DISCOVERY_DEADLINE: &str = "discovery deadline";
@@ -166,6 +170,7 @@ impl LifecycleAttempt {
     }
 
     pub(super) fn store(&self, origin: Origin, error: SandboxStoreError) -> LifecycleTaskFailure {
+        use crate::store::agent_worker_transaction::startup_transaction;
         let (cause, detail) = match &error {
             SandboxStoreError::Conflict => (CauseClass::StoreConflict, DetailCode::NotApplicable),
             SandboxStoreError::Unavailable(text) => (
@@ -175,6 +180,10 @@ impl LifecycleAttempt {
                     (Origin::Discovery, OWNED_AGENT_DISCOVERY_DEADLINE) => {
                         DetailCode::OwnedAgentDiscoveryDeadline
                     }
+                    (_, startup_transaction::WRITE_CONFLICT) => DetailCode::StartupWriteConflict,
+                    (_, startup_transaction::TRANSIENT_ABORT) => DetailCode::StartupTransientAbort,
+                    (_, startup_transaction::UNKNOWN_COMMIT) => DetailCode::StartupUnknownCommit,
+                    (_, startup_transaction::DEADLINE) => DetailCode::StartupDeadline,
                     _ => DetailCode::Suppressed,
                 },
             ),

@@ -1,10 +1,9 @@
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_am_mongo_primitives::transactions::{commit_with, is_transient};
-use layer2_core::agent_ownership::execution_authority;
 use mongodb::bson::serialize_to_bson;
 
 use super::*;
-use crate::store::agent_ownership::FenceError;
+use crate::store::agent_worker_transaction::startup_transaction::WriteError;
 
 impl ScopedTimeout<'_> {
     pub(super) fn filter(&self, timing: StartupTiming) -> Result<Document, SandboxStoreError> {
@@ -48,49 +47,12 @@ impl ScopedTimeout<'_> {
         ctx: &OperationContext,
         session: &mut ClientSession,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        let claim = self.claim;
-        if !(self.scope_is_current)()
-            || ctx.resource_id() != claim.agent.id.as_str()
-            || ctx.lease.op_fence != claim.lease.op_fence
-            || ctx.lease.op_id != claim.lease.op_id
-            || Some(ctx.owner_epoch) != claim.receiver_epoch
-        {
-            return Ok(Confirmed::Superseded);
-        }
-        match check_fence(
-            &self.writes.agents,
-            session,
-            ctx.resource_id(),
-            ctx.lease.op_fence,
-        )
-        .await
-        .map_err(write_guard_error)?
-        {
-            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
-            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
-            FenceCheck::Current => {}
-        }
-        let Some(authority) = execution_authority().filter(|authority| {
-            authority.is_current()
-                && authority.token.agent_id == claim.agent.id
-                && authority.token.instance_id == claim.lease.owner_member
-                && Some(authority.token.epoch) == claim.receiver_epoch
-        }) else {
-            return Ok(Confirmed::Superseded);
-        };
-        match self
-            .writes
-            .ownership
-            .fence_transaction_typed(&authority.token, session)
+        self.check_typed(ctx, session)
             .await
-        {
-            Ok(()) if authority.is_current() => Ok(Confirmed::Applied(())),
-            Ok(()) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
-                Ok(Confirmed::Superseded)
-            }
-            Err(FenceError::Domain(error)) => Err(error),
-            Err(FenceError::Driver(error)) => Err(write_unavailable(error)),
-        }
+            .map_err(|error| match error {
+                WriteError::Driver(error) => write_unavailable(error),
+                WriteError::Store(error) => error,
+            })
     }
 
     pub(super) async fn update(

@@ -182,6 +182,10 @@ impl MongoAgentOwnership {
                 self.admit_member_write(&diagnostic.token().instance_id, deadline, "renew")
                     .await
                     .map_err(unavailable)?
+            } else if let Change::Acquire(_, member, _) = change {
+                self.admit_member_write(member, deadline, "acquire")
+                    .await
+                    .map_err(unavailable)?
             } else {
                 None
             };

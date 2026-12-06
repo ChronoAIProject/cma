@@ -1,13 +1,19 @@
 use super::*;
+use crate::store::agent_ownership::FenceError;
+use crate::store::agent_worker_transaction::startup_transaction::{self, Outcome, WriteError};
 use crate::store::startup_open::{
     record_skills, resolved_skills, RECORD_SKILLS, RESOLVED_SKILLS, SKILL_FAILURE,
 };
+use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
+use layer2_core::agent_ownership::execution_authority;
 use mongodb::bson::serialize_to_bson;
 
 pub(super) fn fields() -> Document {
     doc! {"startup_open_payload": 1, "startup_open_provenance": 1, (RESOLVED_SKILLS): 1,
     (RECORD_SKILLS): 1, (SKILL_FAILURE): 1, (super::WORKTREE_REFUSAL): 1}
 }
+
+type OpenPin = (Confirmed<()>, Option<Document>);
 
 impl ScopedTimeout<'_> {
     pub(super) async fn pin_open(
@@ -17,11 +23,95 @@ impl ScopedTimeout<'_> {
         provenance: &MutationProvenance,
         supplied: Option<&[ResolvedAgentSkill]>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        let mut session = self.writes.begin().await?;
-        let checked = self.check(context, &mut session).await?;
+        let deadline = startup_transaction::cutoff(Some(context.lease.deadline_at_ms));
+        let attempt = startup_transaction::run_attempts(
+            (&self.writes.client, Some(self.writes.ownership.as_ref())),
+            &self.claim.lease.owner_member,
+            "startup_open_pin",
+            deadline,
+            &(self, context, payload, provenance, supplied),
+            |&(persistence, context, payload, provenance, supplied), transaction| {
+                Box::pin(persistence.stage_open(
+                    context,
+                    payload,
+                    provenance,
+                    supplied,
+                    transaction.release(),
+                ))
+            },
+        )
+        .await?;
+        match attempt {
+            Outcome::Settled((confirmed, _)) => Ok(confirmed),
+            Outcome::Deadline => Err(startup_transaction::deadline_error()),
+            Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
+            Outcome::Unknown((_, Some(witness)), _) => {
+                self.reconcile_update(context, witness).await
+            }
+            Outcome::Unknown((_, None), error) => Err(startup_transaction::driver_error(error)),
+        }
+    }
+
+    pub(super) async fn check_typed(
+        &self,
+        ctx: &OperationContext,
+        session: &mut ClientSession,
+    ) -> Result<Confirmed<()>, WriteError> {
+        let claim = self.claim;
+        if !(self.scope_is_current)()
+            || ctx.resource_id() != claim.agent.id.as_str()
+            || ctx.lease.op_fence != claim.lease.op_fence
+            || ctx.lease.op_id != claim.lease.op_id
+            || Some(ctx.owner_epoch) != claim.receiver_epoch
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        match check_fence(
+            &self.writes.agents,
+            session,
+            ctx.resource_id(),
+            ctx.lease.op_fence,
+        )
+        .await?
+        {
+            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+            FenceCheck::Current => {}
+        }
+        let Some(authority) = execution_authority().filter(|authority| {
+            authority.is_current()
+                && authority.token.agent_id == claim.agent.id
+                && authority.token.instance_id == claim.lease.owner_member
+                && Some(authority.token.epoch) == claim.receiver_epoch
+        }) else {
+            return Ok(Confirmed::Superseded);
+        };
+        match self
+            .writes
+            .ownership
+            .fence_transaction_typed(&authority.token, session)
+            .await
+        {
+            Ok(()) if authority.is_current() => Ok(Confirmed::Applied(())),
+            Ok(()) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
+                Ok(Confirmed::Superseded)
+            }
+            Err(FenceError::Domain(error)) => Err(error.into()),
+            Err(FenceError::Driver(error)) => Err(error.into()),
+        }
+    }
+
+    async fn stage_open(
+        &self,
+        context: &OperationContext,
+        payload: &OpenAgentCompletePayload,
+        provenance: &MutationProvenance,
+        supplied: Option<&[ResolvedAgentSkill]>,
+        session: &mut ClientSession,
+    ) -> Result<(OpenPin, bool), WriteError> {
+        let checked = self.check_typed(context, session).await?;
         if checked != Confirmed::Applied(()) {
-            session.abort_guarded().await.map_err(write_unavailable)?;
-            return Ok(checked);
+            return Ok(((checked, None), false));
         }
         let encode_error =
             |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
@@ -33,12 +123,10 @@ impl ScopedTimeout<'_> {
             .agents
             .find_one(predicate.clone())
             .projection(fields())
-            .session(&mut session)
-            .await
-            .map_err(write_unavailable)?
+            .session(&mut *session)
+            .await?
         else {
-            session.abort_guarded().await.map_err(write_unavailable)?;
-            return Ok(Confirmed::Superseded);
+            return Ok(((Confirmed::Superseded, None), false));
         };
         match (
             row.get("startup_open_payload"),
@@ -55,43 +143,44 @@ impl ScopedTimeout<'_> {
                 predicate.insert("startup_open_provenance", existing_provenance);
             }
             (Some(_), Some(existing_provenance)) if existing_provenance == &provenance => {
-                session.abort_guarded().await.map_err(write_unavailable)?;
-                return Err(SandboxStoreError::Conflict);
+                return Err(SandboxStoreError::Conflict.into());
             }
             _ => {
-                session.abort_guarded().await.map_err(write_unavailable)?;
                 return Err(SandboxStoreError::Corrupt(
                     "Agent startup Open pin has missing or conflicting provenance".into(),
-                ));
+                )
+                .into());
             }
         }
-        let skills = match resolved_skills(&row, &self.claim.agent, payload, supplied) {
-            Ok(skills) => serialize_to_bson(&skills).map_err(encode_error)?,
-            Err(error) => {
-                session.abort_guarded().await.map_err(write_unavailable)?;
-                return Err(error);
-            }
-        };
+        let skills = resolved_skills(&row, &self.claim.agent, payload, supplied)
+            .and_then(|skills| serialize_to_bson(&skills).map_err(encode_error))?;
         let current = record_skills(&row);
         if current.is_some_and(|current| current != &skills) {
-            session.abort_guarded().await.map_err(write_unavailable)?;
-            return Err(SandboxStoreError::Conflict);
+            return Err(SandboxStoreError::Conflict.into());
         }
-        if current == Some(&skills) && row.get(RESOLVED_SKILLS) == Some(&skills) {
-            return self.confirm_observation(&mut session, ()).await;
-        }
-        predicate.insert(RECORD_SKILLS, current.cloned().unwrap_or(Bson::Null));
         let pin = doc! {"startup_open_payload": encoded_payload,
-        "startup_open_provenance": provenance, (RESOLVED_SKILLS): &skills, (RECORD_SKILLS): skills};
+        "startup_open_provenance": provenance, (RESOLVED_SKILLS): &skills, (RECORD_SKILLS): &skills};
         let mut witness = pin.clone();
         witness.insert("op_lease.phase", "executing");
-        self.update(
-            context,
-            &mut session,
+        if !(self.scope_is_current)() {
+            return Ok(((Confirmed::Superseded, None), false));
+        }
+        if current == Some(&skills) && row.get(RESOLVED_SKILLS) == Some(&skills) {
+            return Ok(((Confirmed::Applied(()), Some(witness)), true));
+        }
+        predicate.insert(RECORD_SKILLS, current.cloned().unwrap_or(Bson::Null));
+        let transition = transition_with_fence_where(
+            &self.writes.agents,
+            session,
+            context.resource_id(),
+            context.lease.op_fence,
+            "starting",
             predicate,
             doc! {"$set": pin},
-            witness,
         )
-        .await
+        .await?;
+        let confirmed = Confirmed::from(transition);
+        let commit = confirmed == Confirmed::Applied(());
+        Ok(((confirmed, commit.then_some(witness)), commit))
     }
 }

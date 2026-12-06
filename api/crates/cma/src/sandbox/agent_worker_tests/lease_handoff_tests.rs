@@ -145,7 +145,7 @@ async fn verify_publication_handoff(fault: PublicationFault) {
         assert!(matches!(
             attempt.expect_err("publication retries must be exhausted").into_compatibility(),
             SandboxStoreError::Unavailable(reason)
-                if reason == "Agent startup publication was not confirmed"
+                if reason == crate::store::agent_worker_transaction::startup_transaction::WRITE_CONFLICT
         ));
         assert!(fixture.wake.is_empty());
         let pending = harness.stored(&agent.id).await;

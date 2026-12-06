@@ -1,7 +1,7 @@
-use super::{AgentStartupClaim, AgentWorkClaimError, MongoSandboxStore, SandboxStoreError};
+use super::{AgentStartupClaim, AgentWorkClaimError, MongoSandboxStore};
 use crate::store::{
     agent_worker_transaction::startup_transaction::{self, Outcome},
-    sandbox_mongo::{record_bson, TRANSACTION_ATTEMPTS},
+    sandbox_mongo::record_bson,
 };
 use layer2_core::agent_ownership::{execution_authority, ScopedCandidate, WorkScope};
 use layer2_core::AgentId;
@@ -23,7 +23,6 @@ pub(super) async fn claim(
         scope.member_instance_id,
         "startup_claim",
         startup_transaction::cutoff(None),
-        TRANSACTION_ATTEMPTS,
         &(store, scope, candidate, now, retry_revision, &observed),
         |&(store, scope, candidate, now, retry_revision, observed), transaction| {
             Box::pin(async move {
@@ -46,8 +45,8 @@ pub(super) async fn claim(
     .map_err(AgentWorkClaimError::from)?;
     match result {
         Outcome::Settled(claim) => Ok(claim.map(|claim| *claim)),
-        Outcome::Deadline => Ok(None),
-        Outcome::Exhausted(_) => Err(SandboxStoreError::Conflict.into()),
+        Outcome::Deadline => Err(startup_transaction::deadline_error().into()),
+        Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error).into()),
         Outcome::Unknown(Some(claim), error) => {
             let predicate = doc! {
                 "_id": claim.agent.id.as_str(), "status": "starting",

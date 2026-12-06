@@ -114,8 +114,15 @@ impl MongoAgentOwnership {
         };
         let started = Instant::now();
         let mut timing = AdmissionTiming::start(member, operation, started, deadline);
-        let maintenance = operation != "publish_connection"
-            && !super::super::agent_control_attempt::is_effect_operation(operation);
+        let maintenance = !matches!(
+            operation,
+            "publish_connection"
+                | "acquire"
+                | "startup_claim"
+                | "startup_custody"
+                | "startup_open_pin"
+                | "startup_ready"
+        ) && !super::super::agent_control_attempt::is_effect_operation(operation);
         let mut permit = gate.acquire(deadline, maintenance).await;
         if let Ok(permit) = &mut permit {
             if let Some(timing) = &mut timing {

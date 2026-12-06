@@ -23,6 +23,7 @@ pub(super) enum Failure {
     RepeatedAbort,
     MetadataConflict,
     ParentRetirement,
+    OwnerEpochChanged,
     ExpiredBeforePublication,
     ExpiresAfterAbort,
     Nonretryable(i32),
@@ -33,7 +34,10 @@ impl Failure {
     fn pauses_abort(self) -> bool {
         matches!(
             self,
-            Self::MetadataConflict | Self::ParentRetirement | Self::ExpiresAfterAbort
+            Self::MetadataConflict
+                | Self::ParentRetirement
+                | Self::OwnerEpochChanged
+                | Self::ExpiresAfterAbort
         )
     }
 }
@@ -317,7 +321,10 @@ pub(super) async fn exercise(failure: Failure) {
         _ => ("update", 112, vec![TRANSIENT]),
     };
     // The next attempt must reach parent validation after the competing retirement.
-    let injected_failures = if matches!(failure, Failure::ParentRetirement) {
+    let injected_failures = if matches!(
+        failure,
+        Failure::ParentRetirement | Failure::OwnerEpochChanged
+    ) {
         1_i32
     } else {
         32_i32
@@ -346,7 +353,7 @@ pub(super) async fn exercise(failure: Failure) {
 
     let edits = match failure {
         Failure::MetadataConflict => ATTEMPTS,
-        Failure::ParentRetirement | Failure::ExpiresAfterAbort => 1,
+        Failure::ParentRetirement | Failure::OwnerEpochChanged | Failure::ExpiresAfterAbort => 1,
         _ => 0,
     };
     for attempt in 0..edits {
@@ -370,6 +377,21 @@ pub(super) async fn exercise(failure: Failure) {
                         .await
                         .unwrap()
                         .matched_count,
+                    1
+                );
+            }
+            Failure::OwnerEpochChanged => {
+                let epoch = i64::try_from(claim.receiver_epoch.unwrap()).unwrap();
+                assert_eq!(
+                    database
+                        .collection::<Document>("cma_agent_manager_owners")
+                        .update_one(
+                            doc! {"_id": agent.id.as_str(), "epoch": epoch},
+                            doc! {"$inc": {"epoch": 1_i64}}
+                        )
+                        .await
+                        .unwrap()
+                        .modified_count,
                     1
                 );
             }
@@ -398,11 +420,18 @@ pub(super) async fn exercise(failure: Failure) {
     };
     match failure {
         Failure::RepeatedAbort | Failure::MetadataConflict => {
-            assert_eq!(result.unwrap(), AgentStartupPublication::KnownAborted);
-            assert_eq!(attempts.len(), ATTEMPTS);
+            assert_eq!(
+                result,
+                Err(SandboxStoreError::Unavailable(
+                    crate::store::agent_worker_transaction::startup_transaction::WRITE_CONFLICT
+                        .into()
+                ))
+            );
+            assert!(attempts.len() > ATTEMPTS);
             assert!(commits.is_empty());
         }
         Failure::ParentRetirement
+        | Failure::OwnerEpochChanged
         | Failure::ExpiredBeforePublication
         | Failure::ExpiresAfterAbort => {
             assert_eq!(result.unwrap(), AgentStartupPublication::Superseded);

@@ -13,7 +13,7 @@ mod page;
 mod retired_agent;
 mod retirement;
 
-pub(in crate::store) struct TransactionScope<'session> {
+pub(crate) struct TransactionScope<'session> {
     session: &'session mut ClientSession,
     identity: TransactionIdentity,
 }
@@ -337,7 +337,7 @@ impl<'session> TransactionScope<'session> {
 
     /// Release consumes the scope. The caller may commit/abort and do normal
     /// outcome reconciliation; a later transaction requires a new scope/stamp.
-    pub(in crate::store) fn release(self) -> &'session mut ClientSession {
+    pub(crate) fn release(self) -> &'session mut ClientSession {
         self.session
     }
 

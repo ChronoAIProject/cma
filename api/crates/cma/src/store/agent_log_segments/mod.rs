@@ -27,7 +27,7 @@ pub(in crate::store) mod retention;
 pub(in crate::store) mod schema;
 pub(in crate::store) mod source_keys;
 pub(crate) mod startup_failure;
-pub(in crate::store) mod transaction_scope;
+pub(crate) mod transaction_scope;
 pub(in crate::store) mod writer_admission;
 pub(in crate::store) mod writer_bootstrap;
 pub(in crate::store) mod writer_commit;

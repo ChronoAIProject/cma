@@ -35,7 +35,6 @@ pub(in crate::store) async fn publish_startup_ready(
         &claim.lease.owner_member,
         "startup_ready",
         deadline,
-        TRANSACTION_ATTEMPTS,
         &(store, claim, proof, appended_at),
         |&(store, claim, proof, appended_at), mut scope| {
             Box::pin(async move {
@@ -49,7 +48,7 @@ pub(in crate::store) async fn publish_startup_ready(
     match result {
         Outcome::Settled(outcome) => Ok(outcome),
         Outcome::Deadline => Err(startup_transaction::deadline_error()),
-        Outcome::Exhausted(_) => Ok(StartupOutcome::KnownAborted),
+        Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
         Outcome::Unknown(_, error) => {
             tracing::warn!(agent_id = %claim.agent.id, fence = claim.lease.op_fence,
                 error = %error, "Reconciling Agent startup publication");

@@ -270,3 +270,24 @@ fn only_the_ordinary_workspace_wait_claim_can_request_an_exact_retry() {
         DetailCode::WorkspaceWaitParentFenceExhausted
     );
 }
+
+#[test]
+fn startup_store_unavailable_retains_the_safe_write_conflict_cause() {
+    use crate::store::agent_worker_transaction::startup_transaction::WRITE_CONFLICT;
+
+    let attempt = LifecycleAttempt::new(Phase::Execution, None);
+    for origin in [Origin::Claim, Origin::Execute] {
+        let error = SandboxStoreError::Unavailable(WRITE_CONFLICT.into());
+        let failure = attempt.store(origin, error.clone());
+        assert_eq!(
+            failure.observation.cause_class,
+            CauseClass::StoreUnavailable
+        );
+        assert_eq!(
+            failure.observation.detail_code,
+            DetailCode::StartupWriteConflict
+        );
+        assert!(failure.observation.detail_retained);
+        assert_eq!(failure.into_compatibility(), error);
+    }
+}

@@ -160,6 +160,11 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
     } = lose_ready_commit_reply(!recover_attachment, None).await;
     let ready = fixture.harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(
+        fixture.open_calls(),
+        1,
+        "Ready readback must not repeat Open"
+    );
     let retained = fixture.command(&agent).await.unwrap();
     assert_eq!(retained.get("_id"), original.get("_id"));
     assert_eq!(

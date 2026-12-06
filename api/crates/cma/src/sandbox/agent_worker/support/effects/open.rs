@@ -230,7 +230,7 @@ impl AgentOperationClaim {
             .store
             .startup_custody(startup, None)
             .await
-            .map_err(|_| PhaseBError::RetryAfter(Duration::from_millis(250)))?;
+            .map_err(AgentOpenError::Write)?;
         if custody.is_none() {
             return Err(AgentOpenError::StaleFence);
         }

@@ -60,6 +60,12 @@ async fn unchanged_agent_conflict_still_checks_parent_retirement() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn startup_publication_rejects_stale_owner_epoch_after_write_conflict() {
+    numbered_retry::exercise(numbered_retry::Failure::OwnerEpochChanged).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn startup_publication_checks_expiry_before_first_attempt_and_after_conflict() {
     numbered_retry::exercise(numbered_retry::Failure::ExpiredBeforePublication).await;
     numbered_retry::exercise(numbered_retry::Failure::ExpiresAfterAbort).await;
@@ -375,7 +381,11 @@ pub(in crate::sandbox::agent_worker_tests) async fn unconfirmed_ready_stays_in_r
         assert!(matches!(
             error.into_compatibility(),
             SandboxStoreError::Unavailable(reason)
-                if reason == "Agent startup publication was not confirmed"
+                if reason == if unknown_commit {
+                    crate::store::agent_worker_transaction::startup_transaction::UNKNOWN_COMMIT
+                } else {
+                    crate::store::agent_worker_transaction::startup_transaction::WRITE_CONFLICT
+                }
         ));
         let commit_trace = std::mem::take(&mut *commits.lock().unwrap());
         if unknown_commit {
