@@ -374,11 +374,17 @@ impl Supervisor {
         };
         if binding.home_identity.is_none() {
             let plan = slot_home_plan(operation, request);
-            if binding
-                .home_adoption
-                .as_ref()
-                .is_none_or(|adoption| !adoption.populated)
-            {
+            let home_ready = match binding.home_adoption.as_mut() {
+                Some(adoption) if adoption.populated => true,
+                Some(adoption)
+                    if DirectoryIdentity::inspect(&home)? == Some(adoption.replacement) =>
+                {
+                    adoption.populated = true;
+                    true
+                }
+                _ => false,
+            };
+            if !home_ready {
                 let (mut claimed, stage) = match self
                     .reserve_slot_home_stage(permit, binding, &plan, false)
                     .await?
@@ -394,9 +400,6 @@ impl Supervisor {
                     .ok_or_else(invalid_slot_record)?;
                 adoption.replacement.require(&stage.staging)?;
                 adoption.populated = true;
-                if let Err(refusal) = self.write_slot_binding(permit, claimed.clone()).await? {
-                    return Ok(Err(refusal));
-                }
                 binding = claimed;
             }
             let config = self.config.clone();

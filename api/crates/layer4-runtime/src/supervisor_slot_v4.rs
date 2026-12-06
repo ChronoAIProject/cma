@@ -109,6 +109,19 @@ impl SlotProcess {
         None
     }
 
+    #[cfg(target_os = "linux")]
+    fn uses_cgroup_containment(&self) -> bool {
+        match &self.custody {
+            SlotCustody::Verified(group) => group.has_cgroup(),
+            SlotCustody::Unconfirmed(cgroup) => cgroup.is_some(),
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn uses_cgroup_containment(&self) -> bool {
+        false
+    }
+
     pub async fn confirm(&self, expected: Option<&ConversationId>) -> Result<ConversationId> {
         if let Some(confirmed) = self.confirmed.get() {
             if expected.is_some_and(|expected| expected != confirmed)
@@ -186,9 +199,6 @@ impl Supervisor {
         ) {
             return Err(invalid_slot_record());
         }
-        if let Err(refusal) = self.check_slot_publication(permit).await? {
-            return Ok(Err(refusal));
-        }
         if let Err(refusal) = self.stop_owned_slot(permit, &request.slot).await? {
             return Ok(Err(refusal));
         }
@@ -232,9 +242,6 @@ impl Supervisor {
         plan: ReopenAgent,
     ) -> Fenced<Reopened> {
         let started = Instant::now();
-        if let Err(refusal) = self.check_slot_publication(permit).await? {
-            return Ok(Err(refusal));
-        }
         let agent = plan.agent_id.clone();
         let binding = SlotBinding::read(&self.config, &agent)?.ok_or_else(invalid_slot_record)?;
         if !matches!(permit.scope(), MutationScope::Sandbox) {
@@ -319,23 +326,13 @@ impl Supervisor {
                 "historical slot writer has no verified v4 custody",
             ));
         }
-        if let Err(refusal) = self.check_slot_publication(permit).await? {
-            return Ok(Err(refusal));
-        }
-        let _worktree = self.worktree_gate.lock().await;
-        let _spawn = self.spawn_slot_gate.lock().await;
-        let process = {
-            let active = self.agents.read().await;
-            match active.get(slot) {
-                Some(process) => Some(
-                    process
-                        .slot
-                        .clone()
-                        .ok_or_else(|| finality("live bridge has no verified v4 slot custody"))?,
-                ),
-                None => None,
-            }
-        };
+        let process = self.agents.read().await.get(slot).map(|entry| {
+            entry
+                .slot
+                .clone()
+                .ok_or_else(|| finality("live bridge has no verified v4 slot custody"))
+        });
+        let process = process.transpose()?;
         let writer = binding.as_ref().and_then(|binding| binding.writer.as_ref());
         if let Some(process) = process {
             if writer.is_none_or(|writer| {
@@ -345,28 +342,27 @@ impl Supervisor {
                     "live bridge disagrees with the recorded slot writer",
                 ));
             }
-            let siblings = self
-                .agents
-                .read()
-                .await
-                .values()
-                .filter_map(|entry| {
+            // Hold worktree_gate -> spawn_slot_gate only for fallback /proc scans;
+            // delegated cgroups quiesce their own subtree directly.
+            let (_worktree, _spawn, siblings) = if process.uses_cgroup_containment() {
+                (None, None, Vec::new())
+            } else {
+                let worktree = self.worktree_gate.lock().await;
+                let spawn = self.spawn_slot_gate.lock().await;
+                let mut siblings = Vec::new();
+                siblings.extend(self.agents.read().await.values().filter_map(|entry| {
                     let sibling = entry.slot.as_ref()?;
-                    if Arc::ptr_eq(&process, sibling) {
-                        return None;
-                    }
-                    sibling.verified_writer_identity()
-                })
-                .collect::<Vec<_>>();
-            #[cfg(target_os = "linux")]
-            let siblings = {
-                let mut siblings = siblings;
+                    (!Arc::ptr_eq(&process, sibling))
+                        .then_some(sibling)?
+                        .verified_writer_identity()
+                }));
+                #[cfg(target_os = "linux")]
                 siblings.extend(
                     self.desktop_process
                         .as_ref()
                         .and_then(|desktop| desktop.live_process_identity()),
                 );
-                siblings
+                (Some(worktree), Some(spawn), siblings)
             };
             process.quiesce(&siblings).await?;
             if let Some(binding) = binding.take() {
@@ -386,6 +382,8 @@ impl Supervisor {
             drop(active);
             self.browsers.lock().await.remove(slot);
         } else if let Some(writer) = writer {
+            let _worktree = self.worktree_gate.lock().await;
+            let _spawn = self.spawn_slot_gate.lock().await;
             self.require_prior_writer_absence(&writer.boot)?;
             if let Some(binding) = binding {
                 if let Err(refusal) = self.clear_slot_writer(permit, binding).await? {

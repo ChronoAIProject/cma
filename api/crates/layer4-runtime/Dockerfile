@@ -429,10 +429,13 @@ RUN --mount=type=bind,source=api/crates/layer3-adapter/src/codex,target=/tmp/cma
     && node /tmp/cma-codex-source/native_bound_dispatch.cjs \
     && echo "${CODEX_ACP_SHA256}  /usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js" | sha256sum -c - \
     && test -x /usr/local/bin/codex-acp \
-    && mkdir -p /usr/local/share/cma-node-compile-cache \
-    && { timeout 5 env NODE_COMPILE_CACHE=/usr/local/share/cma-node-compile-cache \
-        node /usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js </dev/null >/dev/null 2>&1 || true; } \
-    && chmod -R a+rX /usr/local/share/cma-node-compile-cache
+    && rm -rf /usr/local/share/cma-node-compile-cache \
+    && install -d -o 10001 -g 10001 -m 0775 /usr/local/share/cma-node-compile-cache /tmp/cma-compile-prewarm \
+    && { timeout 10 su -s /bin/sh cma -c 'HOME=/tmp/cma-compile-prewarm CODEX_HOME=/tmp/cma-compile-prewarm CODEX_PATH=/bin/true NODE_COMPILE_CACHE=/usr/local/share/cma-node-compile-cache /usr/local/bin/node -e "const m=require(process.argv[1]);const d=()=>{m.flushCompileCache();process.exit(0);};setTimeout(d,2000);import(process.argv[2]).then(()=>setTimeout(d,200),d);" node:module /usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js </dev/null >/dev/null 2>&1' || true; } \
+    && rm -rf /tmp/cma-compile-prewarm \
+    && test -n "$(find /usr/local/share/cma-node-compile-cache -path '*-10001/*' -type f -print -quit)" \
+    && chown -R 10001:10001 /usr/local/share/cma-node-compile-cache \
+    && chmod -R u+rwX,g+rwX,o+rX /usr/local/share/cma-node-compile-cache
 
 
 # A single final payload changes with the supervisor and its browser/desktop assets.
