@@ -117,7 +117,17 @@ impl SandboxWorker {
                         .await?
                 }
             };
-            if let Some(v2) = self.warm_pool_v2.get() {
+            request.native_canary_image = self
+                .dependencies
+                .store
+                .canary_runtime_image(&parent)
+                .await
+                .map_err(|_| retry(ctx))?;
+            if let Some(v2) = self
+                .warm_pool_v2
+                .get()
+                .filter(|_| request.native_canary_image.is_none())
+            {
                 // Warm Pool v2 has no canary lane. Fence the release before the
                 // committed adoption, then pin the same release in the save.
                 let release = match (&self.config.released, &request.released) {
@@ -211,12 +221,6 @@ impl SandboxWorker {
                 }
             }
             if parent.lifecycle.home.is_none() {
-                request.native_canary_image = self
-                    .dependencies
-                    .store
-                    .canary_runtime_image(&parent)
-                    .await
-                    .map_err(|_| retry(ctx))?;
                 require_sandbox_provider_placement(ctx)?;
                 let home = crate::sandbox::home_native::reserve(adapter, &request, home)
                     .await
