@@ -40,12 +40,7 @@ pub(crate) fn allowed(
     })
 }
 
-pub(crate) fn special(kind: NativeMediaKind) -> bool {
-    matches!(
-        kind,
-        NativeMediaKind::Voice | NativeMediaKind::Animation | NativeMediaKind::Sticker
-    )
-}
+pub(crate) use cmaeg_media::media::presentation::special;
 
 #[cfg(test)]
 #[path = "presentations_tests.rs"]
