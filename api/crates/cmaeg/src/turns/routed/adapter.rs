@@ -35,6 +35,19 @@ pub trait FrozenTurnBuilder: Send + Sync {
             self.prepare(plan, target, current)
         }
     }
+    fn prepare_outcome_at_generation<'a>(
+        &'a self,
+        plan: &'a AdmittedPlan,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+        generation: Option<u64>,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<FrozenTurn>, ExecutionError>> {
+        Box::pin(async move {
+            self.prepare_at_generation(plan, target, current, generation)
+                .await
+                .map(PrepareOutcome::ready)
+        })
+    }
 }
 
 pub struct HttpExecutionPort {
@@ -233,6 +246,26 @@ impl ExecutionPort for HttpExecutionPort {
                 .map_err(super::builder::provider_error)
         })
     }
+    fn inspect_binding_outcome<'a>(
+        &'a self,
+        plan: &'a AdmittedPlan,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<BindingPreparation>, ExecutionError>> {
+        Box::pin(async move {
+            match self
+                .providers
+                .inspect_binding_preparation(plan, target, credential(current, target)?)
+                .await
+            {
+                Ok(value) => Ok(PrepareOutcome::ready(value)),
+                Err(error) => match super::builder::terminal_preparation_refusal(&error) {
+                    Some(code) => Ok(PrepareOutcome::Refused { code }),
+                    None => Err(super::builder::provider_error(error)),
+                },
+            }
+        })
+    }
     fn reserve_binding<'a>(
         &'a self,
         target: &'a StoredTarget,
@@ -251,6 +284,31 @@ impl ExecutionPort for HttpExecutionPort {
                 .map_err(super::builder::provider_error)
         })
     }
+    fn reserve_binding_outcome<'a>(
+        &'a self,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+        intent: &'a PreparationIntent,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<PreparationReceipt>, ExecutionError>> {
+        Box::pin(async move {
+            match self
+                .providers
+                .reserve_binding_preparation(
+                    &target.launch.provider.slug,
+                    &target.launch.provider.binding_id,
+                    intent,
+                    credential(current, target)?,
+                )
+                .await
+            {
+                Ok(value) => Ok(PrepareOutcome::ready(value)),
+                Err(error) => match super::builder::terminal_preparation_refusal(&error) {
+                    Some(code) => Ok(PrepareOutcome::Refused { code }),
+                    None => Err(super::builder::provider_error(error)),
+                },
+            }
+        })
+    }
     fn prepare_at_generation<'a>(
         &'a self,
         plan: &'a AdmittedPlan,
@@ -260,6 +318,16 @@ impl ExecutionPort for HttpExecutionPort {
     ) -> BoxFuture<'a, Result<FrozenTurn, ExecutionError>> {
         self.builder
             .prepare_at_generation(plan, target, current, generation)
+    }
+    fn prepare_outcome_at_generation<'a>(
+        &'a self,
+        plan: &'a AdmittedPlan,
+        target: &'a StoredTarget,
+        current: &'a ResolvedChannel,
+        generation: Option<u64>,
+    ) -> BoxFuture<'a, Result<PrepareOutcome<FrozenTurn>, ExecutionError>> {
+        self.builder
+            .prepare_outcome_at_generation(plan, target, current, generation)
     }
     fn start<'a>(
         &'a self,

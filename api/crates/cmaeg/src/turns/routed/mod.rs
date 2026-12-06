@@ -88,7 +88,9 @@ pub use delivery_state::{DeliveryCheckpoint, DeliveryStatus};
 pub use destinations::{
     validate_routed_delivery, validate_routed_delivery_with_sync, DefaultDestination,
 };
-pub use dispatcher::{Authority, DispatchOutcome, Dispatcher, ExecutionPort, StartResult};
+pub use dispatcher::{
+    Authority, DispatchOutcome, Dispatcher, ExecutionPort, PrepareOutcome, StartResult,
+};
 pub use event_attestation::{EventAttestationRequest, EventAttestationResponse};
 pub use executor::RoutedTargetExecutor;
 pub use journal::Journal;

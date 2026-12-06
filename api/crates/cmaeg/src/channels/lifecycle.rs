@@ -11,6 +11,72 @@ use cmaeg_core::{
     ValidationError,
 };
 
+/// Load a channel for an authenticated owner read, pruning the local record
+/// when CMA explicitly reports the backing binding retired or gone.
+pub(crate) async fn inspect_live(
+    state: &ManagementState,
+    creator: &Creator,
+    channel_id: &ChannelId,
+) -> Result<super::state::LoadedChannel, ManagementError> {
+    let (loaded, retirement) = inspect(state, creator, channel_id).await?;
+    if prune_if_binding_retired(state, &loaded, retirement).await {
+        return Err(ManagementError::NotFound);
+    }
+    Ok(loaded)
+}
+
+async fn prune_if_binding_retired(
+    state: &ManagementState,
+    loaded: &super::state::LoadedChannel,
+    retirement: Option<u64>,
+) -> bool {
+    if retirement.is_some()
+        || loaded.definition.mutation.is_some()
+        || loaded
+            .definition
+            .creation
+            .as_ref()
+            .is_some_and(|creation| !creation.ready)
+    {
+        return false;
+    }
+    let provider = &loaded.definition.provider;
+    if !state.providers.has_cma_binding_contract(&provider.slug) {
+        return false;
+    }
+    let Some(agent_key) = loaded.definition.secrets.provider_credential.as_ref() else {
+        return false;
+    };
+    if state
+        .providers
+        .binding_retired(&provider.slug, &provider.binding_id, agent_key)
+        .await
+        != Some(true)
+    {
+        return false;
+    }
+    let _guard = state
+        .mutation_guard(loaded.definition.record_id.as_str())
+        .await;
+    match state
+        .records
+        .delete(&loaded.definition.record_id, loaded.record.version)
+        .await
+    {
+        Ok(_) | Err(RecordError::NotFound) => {
+            state.index.removed(&loaded.definition.record_id);
+            let _ = crate::connections::binding::release(state, &loaded.definition).await;
+            invalidate(state, &loaded.definition, Some(&loaded.channel_id));
+            true
+        }
+        Err(RecordError::Conflict { .. }) => false,
+        Err(_) => {
+            invalidate(state, &loaded.definition, Some(&loaded.channel_id));
+            true
+        }
+    }
+}
+
 /// Retain provider cleanup without allowing the original create to activate.
 pub(crate) async fn retire_unready(
     state: &ManagementState,

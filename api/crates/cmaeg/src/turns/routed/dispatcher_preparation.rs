@@ -3,15 +3,19 @@ use super::*;
 
 impl Dispatcher {
     /// Prepare the binding, conversation and frozen body of a pending target.
+    /// Returns `Ok(Some(code))` when the provider proves a terminal refusal.
     pub(super) async fn prepare_pending(
         &self,
         plan: &AdmittedPlan,
         target: &StoredTarget,
         lease: &mut Lease,
         current: Arc<ResolvedChannel>,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<Option<String>, ExecutionError> {
         let generation = if plan.prepares_binding(target) {
-            self.prepare_binding(plan, target, lease).await?
+            match self.prepare_binding(plan, target, lease).await? {
+                PrepareOutcome::Ready(generation) => *generation,
+                PrepareOutcome::Refused { code } => return Ok(Some(code)),
+            }
         } else {
             None
         };
@@ -23,12 +27,17 @@ impl Dispatcher {
         } else {
             current
         };
-        let body = self
+        let body = match self
             .port
-            .prepare_at_generation(plan, target, &current, generation)
-            .await?;
+            .prepare_outcome_at_generation(plan, target, &current, generation)
+            .await?
+        {
+            PrepareOutcome::Ready(body) => body,
+            PrepareOutcome::Refused { code } => return Ok(Some(code)),
+        };
         validate_delivery(&body, &current, target)?;
-        self.journal.freeze(lease, plan, target, &body).await
+        self.journal.freeze(lease, plan, target, &body).await?;
+        Ok(None)
     }
 
     /// A target that cannot be prepared stays queued; name why on its activity
