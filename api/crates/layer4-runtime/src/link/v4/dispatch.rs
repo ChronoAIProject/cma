@@ -65,6 +65,23 @@ where
     R: DeserializeOwned + Serialize + Send + 'static,
 {
     let mut observation = observe(&supervisor, &request, &target, &fingerprint, action);
+    let started = std::time::Instant::now();
+    let trace_op = request.request.rt_op_id().to_owned();
+    let trace_slot = match &target {
+        Target::Slot(slot, _) | Target::Reopen(slot, _) => Some(slot.as_str().to_owned()),
+        Target::Sandbox | Target::Credential | Target::Workspace(..) => None,
+    };
+    let trace_origin_fence = request.provenance.as_ref().map(|p| p.originating_fence);
+    crate::restart_spans::emit_receive(
+        action,
+        supervisor.boot_id(),
+        supervisor.runtime_generation(),
+        &trace_op,
+        trace_slot.as_deref(),
+        request.authority_fence,
+        trace_origin_fence,
+        None,
+    );
     let validated = (|| {
         if request.startup_access_tool.as_ref().is_some_and(|tool| {
             !matches!(action, "open_agent_complete" | "restart_agent") || tool.mcp_server().is_err()
@@ -105,6 +122,20 @@ where
         Ok(ready) => ready,
         Err(error) => {
             let result = Err(error);
+            crate::restart_spans::emit_ack(
+                action,
+                supervisor.boot_id(),
+                supervisor.runtime_generation(),
+                &trace_op,
+                trace_slot.as_deref(),
+                request.authority_fence,
+                trace_origin_fence,
+                observation.presented_owner_epoch,
+                false,
+                None,
+                started,
+                &result,
+            );
             observation.record(&result);
             return result;
         }
@@ -114,32 +145,47 @@ where
     // The task retains the observation and permit if the HTTP waiter disconnects.
     // Dropping an unfinished observation records an interruption even without a waiter.
     let result = tokio::spawn(async move {
-        let (result, replayed) = crate::supervisor::scope_mutation_replay(
-            STARTUP_ACCESS_TOOL.scope(request.startup_access_tool, async {
-                // Validate both precheck permits before operation_gate and
-                // reacquire both live under operation_gate inside dispatch.
-                let prepared_slot = match &owner {
-                    MutationOwner::PreparedSlot { slot, .. } => {
-                        Some(supervisor.manager_ownership.session(slot, None).await?)
+        let ((result, replayed), recorded_decision) =
+            crate::restart_spans::scope_ledger_decision(crate::supervisor::scope_mutation_replay(
+                STARTUP_ACCESS_TOOL.scope(request.startup_access_tool, async {
+                    // Validate both precheck permits before operation_gate and
+                    // reacquire both live under operation_gate inside dispatch.
+                    let prepared_slot = match &owner {
+                        MutationOwner::PreparedSlot { slot, .. } => {
+                            Some(supervisor.manager_ownership.session(slot, None).await?)
+                        }
+                        _ => None,
+                    };
+                    let session = owner.session(&supervisor).await?;
+                    let mut sessions = Vec::with_capacity(2);
+                    if let Some(slot) = prepared_slot.as_ref() {
+                        sessions.push(slot);
                     }
-                    _ => None,
-                };
-                let session = owner.session(&supervisor).await?;
-                let mut sessions = Vec::with_capacity(2);
-                if let Some(slot) = prepared_slot.as_ref() {
-                    sessions.push(slot);
-                }
-                sessions.push(&session);
-                observation.confirmed_owner_epoch = observation.presented_owner_epoch;
-                let payload = request.request;
-                supervisor
-                    .dispatch_mutation_with_sessions(
-                        fence, mutation, payload, &sessions, effect, checks,
-                    )
-                    .await
-            }),
-        )
-        .await;
+                    sessions.push(&session);
+                    observation.confirmed_owner_epoch = observation.presented_owner_epoch;
+                    let payload = request.request;
+                    supervisor
+                        .dispatch_mutation_with_sessions(
+                            fence, mutation, payload, &sessions, effect, checks,
+                        )
+                        .await
+                }),
+            ))
+            .await;
+        crate::restart_spans::emit_ack(
+            action,
+            supervisor.boot_id(),
+            supervisor.runtime_generation(),
+            &trace_op,
+            trace_slot.as_deref(),
+            fence,
+            trace_origin_fence,
+            observation.confirmed_owner_epoch,
+            replayed,
+            recorded_decision,
+            started,
+            &result,
+        );
         observation.replayed = replayed;
         observation.record(&result);
         result

@@ -70,7 +70,8 @@ impl Supervisor {
             env: plan.env,
         };
         launch.request_sha256 = launch.payload_sha256();
-        self.validate_launch(&launch).await?;
+        crate::restart_spans::timed_result("launch_validation", self.validate_launch(&launch))
+            .await?;
         let mut environment = self.launch_environment(&launch)?;
         environment.insert("CMA_SLOT_OPERATION".into(), operation.to_owned());
         if self.credential.has_github_repository_scope().await {
@@ -80,25 +81,42 @@ impl Supervisor {
             );
         }
 
+        let cgroup_started = std::time::Instant::now();
         #[cfg(target_os = "linux")]
-        let cgroup = SlotCgroup::create(&self.boot_id, launch.agent_id.as_str(), operation)
-            .map_err(finality)?
-            .map(Arc::new);
+        let cgroup = {
+            let created = SlotCgroup::create(&self.boot_id, launch.agent_id.as_str(), operation)
+                .map_err(finality);
+            crate::restart_spans::phase("cgroup_reserve", cgroup_started, created.is_ok());
+            created?.map(Arc::new)
+        };
         #[cfg(target_os = "linux")]
         let entry = cgroup.as_deref().map(SlotCgroup::entry_file);
         #[cfg(not(target_os = "linux"))]
-        let entry = None;
+        let entry = {
+            crate::restart_spans::phase("cgroup_reserve", cgroup_started, true);
+            None
+        };
 
         binding.writer = Some(SlotWriter {
             boot: self.boot_id.clone(),
             operation: operation.to_owned(),
         });
-        if let Err(refusal) = self.write_slot_binding(permit, binding.clone()).await? {
+        if let Err(refusal) = crate::restart_spans::timed_fenced(
+            "binding_writer_write",
+            self.write_slot_binding(permit, binding.clone()),
+        )
+        .await?
+        {
             return Ok(Err(refusal));
         }
+        let exec_started = std::time::Instant::now();
         let bridge = match Bridge::start_contained(&launch, &environment, true, entry) {
-            Ok(bridge) => Arc::new(bridge),
+            Ok(bridge) => {
+                crate::restart_spans::phase("bridge_exec", exec_started, true);
+                Arc::new(bridge)
+            }
             Err(error) => {
+                crate::restart_spans::phase("bridge_exec", exec_started, false);
                 // Command::spawn supplies the OS error. Bridge post-spawn
                 // invariant errors carry no OS code and keep the writer held.
                 if error.raw_os_error().is_some() {

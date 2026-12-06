@@ -274,6 +274,7 @@ pub(crate) async fn read(
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
 ) -> Result<Response, InstanceProblem> {
+    let started = std::time::Instant::now();
     let id = AgentId(id);
     let detail = if let Some(resource) = resource {
         state
@@ -286,6 +287,14 @@ pub(crate) async fn read(
             .await?
     } else {
         AgentDetailReading::Personal(Box::new(state.reads.lineage(&caller, &id).await?))
+    };
+    let (observed_status, observed_revision, observed_generation) = match &detail {
+        AgentDetailReading::Personal(lineage) => (
+            lineage.agent.status.as_str(),
+            Some(lineage.agent.revision),
+            lineage.agent.conversation.runtime_generation,
+        ),
+        AgentDetailReading::Shared(shared) => (shared.status.as_str(), None, None),
     };
     let (view, private) = match detail {
         AgentDetailReading::Personal(lineage) => {
@@ -327,6 +336,18 @@ pub(crate) async fn read(
             axum::http::HeaderValue::from_static("private, no-store"),
         );
     }
+    tracing::info!(
+        target: "agent_restart_trace",
+        phase = "agent_get",
+        agent_hash = %super::owner_agent_restart::sha256_hex(id.as_str()),
+        observed_status,
+        revision = observed_revision,
+        runtime_generation = observed_generation,
+        elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+        monotonic_us = super::owner_agent_restart::restart_monotonic_us(),
+        outcome = "ok",
+        "Agent public GET observation completed"
+    );
     Ok(response)
 }
 

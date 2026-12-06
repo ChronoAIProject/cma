@@ -288,6 +288,10 @@ pub(crate) enum Outcome {
     Published,
     RolledBack,
     RetryScheduled,
+    Retry {
+        reason: &'static str,
+        delay: Duration,
+    },
     AwaitingQuiescence,
     StaleFence,
     Superseded,

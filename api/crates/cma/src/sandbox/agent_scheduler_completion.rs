@@ -141,18 +141,36 @@ impl ScheduledWork {
                     let (slot_result, wake, hint_id) = match &result {
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::RediscoverDueWait)))) => {
                             self.claim_retries.finish(id);
+                            self.retry_wakes.finish(id);
                             let (wake, hint_id) = self.submit_rediscovery(&task.attempt, admitted);
                             ("rediscover_due_wait", wake, hint_id)
                         }
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::Completed)))) => {
                             self.claim_retries.finish(id);
+                            self.retry_wakes.finish(id);
                             ("completed", "none", None)
+                        }
+                        Ok((
+                            _,
+                            Ok(TaskOutput::Agent(ScheduleOutcome::Retry { reason, delay })),
+                        )) => {
+                            let wake = if admitted.is_some()
+                                && scope.as_ref().is_some_and(|scope| scope.accepts(candidate))
+                            {
+                                self.retry_wakes.schedule(candidate, reason, *delay);
+                                "bounded_retry"
+                            } else {
+                                "none"
+                            };
+                            diagnostics::retry_wake_scheduled(&task.attempt, reason, *delay, wake);
+                            ("retry", wake, None)
                         }
                         Ok((
                             _,
                             Ok(TaskOutput::Agent(ScheduleOutcome::WorkspaceWaitRetrySuperseded)),
                         )) => {
                             self.claim_retries.finish(id);
+                            self.retry_wakes.finish(id);
                             ("workspace_wait_retry_superseded", "none", None)
                         }
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::Idle)))) => {

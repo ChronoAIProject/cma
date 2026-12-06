@@ -10,6 +10,10 @@ use super::*;
 pub(super) enum Behavior {
     Complete,
     DeferDue(Arc<Notify>),
+    RetryOnce {
+        reason: &'static str,
+        delay: Duration,
+    },
     Wait(Arc<Notify>),
     Fail,
     ClaimExhausted,
@@ -171,6 +175,10 @@ impl AgentScheduleWork for Probe {
                 release.notified().await;
                 self.put(id.as_str(), Behavior::Complete);
                 return Ok(ScheduleOutcome::RediscoverDueWait);
+            }
+            Behavior::RetryOnce { reason, delay } => {
+                self.put(id.as_str(), Behavior::Complete);
+                return Ok(ScheduleOutcome::Retry { reason, delay });
             }
             Behavior::Fail => {
                 return Err(attempt.store(
@@ -489,6 +497,40 @@ async fn due_workspace_wait_is_rediscovered_after_its_execution_slot_is_released
     assert_eq!(probe.calls(&id), 2);
     assert!(probe.completed.lock().unwrap().contains(&id));
     assert_eq!(probe.peak.load(Ordering::SeqCst), 1);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn explicit_retry_outcome_schedules_bounded_wake_before_sweep_and_not_completed() {
+    let probe = Arc::new(Probe::default());
+    let id = probe.put(
+        "agt_restart_retry",
+        Behavior::RetryOnce {
+            reason: "transport_unavailable",
+            delay: Duration::from_millis(250),
+        },
+    );
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe.scheduler(1).spawn(signal);
+    settle().await;
+    assert_eq!(probe.calls(&id), 1);
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
+    assert!(!probe.completed.lock().unwrap().contains(&id));
+
+    // Before the bounded retry wake fires, the candidate is neither completed nor re-run.
+    tokio::time::advance(Duration::from_millis(200)).await;
+    settle().await;
+    assert_eq!(probe.calls(&id), 1);
+    assert!(!probe.completed.lock().unwrap().contains(&id));
+
+    // At 250 ms (well before the 1 s SWEEP_INTERVAL), the bounded retry wake dispatches directly.
+    tokio::time::advance(Duration::from_millis(50)).await;
+    settle().await;
+    assert_eq!(probe.calls(&id), 2);
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
+    assert!(probe.completed.lock().unwrap().contains(&id));
+
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
 }

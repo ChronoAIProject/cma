@@ -16,7 +16,6 @@ impl AgentWorker {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::sandbox::worker::fenced_timeout::{
             ExecError, OperationContext, OperationResource, Outcome, QuiescenceTarget,
-            RollbackCause,
         };
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -51,36 +50,9 @@ impl AgentWorker {
         }
 
         if lease.op_kind == MajorOpKind::RestartAgent {
-            if lease.phase == OpExecPhase::FencingRollback {
-                return constructed(|| self.run_scoped_restart_rollback(store, &agent, lease))
-                    .await
-                    .map_err(Into::into);
-            }
-            let at = std::time::SystemTime::now();
-            let now_ms = at
-                .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                .ok()
-                .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-                .ok_or(ExecError::InvalidDeadline)?;
-            if now_ms >= lease.deadline_at_ms {
-                return Ok(
-                    match store
-                        .reserve_scoped_restart_rollback(
-                            &agent,
-                            lease,
-                            Some(RollbackCause::Deadline),
-                        )
-                        .await?
-                    {
-                        TransitionOutcome::Applied => Outcome::AwaitingQuiescence,
-                        TransitionOutcome::StaleFence => Outcome::StaleFence,
-                        TransitionOutcome::Superseded => Outcome::Superseded,
-                    },
-                );
-            }
-            return constructed(|| self.run_scoped_restart(store, &agent, lease))
-                .await
-                .map_err(Into::into);
+            return self
+                .run_claimed_restart(store, &agent, lease, operation.owner_epoch)
+                .await;
         }
 
         let &QuiescenceTarget::AgentSlot {

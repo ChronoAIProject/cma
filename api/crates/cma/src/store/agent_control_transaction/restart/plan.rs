@@ -108,23 +108,16 @@ impl MongoSandboxStore {
                             return Ok(Body::Unchanged(None));
                         }
                         store.fence_agent_effect_transaction(&agent.id, tx).await?;
-                        let revision = signed(agent.revision, "Restart Agent revision")
-                            .map_err(SandboxStoreError::Corrupt)?;
-                        let lease_record =
-                            record_bson(lease).map_err(SandboxStoreError::Corrupt)?;
-                        let custody = doc! {
-                            "_id": agent.id.as_str(), "revision": revision, "status": "restarting",
-                            "owner": agent.owner.as_str(), "op_lease": &lease_record,
-                            "$expr": {"$and": [
-                                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                                {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-                            ]},
-                        };
+                        let custody = super::custody::dispatch_custody_filter(agent, lease)?;
                         let Some(row) = store
                             .agents
                             .find_one(custody.clone())
                             .session(&mut *tx)
                             .await?
+                        else {
+                            return Ok(Body::Unchanged(None));
+                        };
+                        let Some(persisted) = super::custody::read_renewed_lease(&row, lease)?
                         else {
                             return Ok(Body::Unchanged(None));
                         };
@@ -152,8 +145,8 @@ impl MongoSandboxStore {
                             >(value.clone())
                             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
                             None => PinnedRestartDispatch {
-                                operation_id: lease.op_id.clone(),
-                                write_fence: lease.op_fence,
+                                operation_id: persisted.op_id.clone(),
+                                write_fence: persisted.op_fence,
                                 payload_sha256: layer2_core::profiles::content_digest(&request)
                                     .map_err(|error| {
                                         SandboxStoreError::Corrupt(error.to_string())
@@ -164,10 +157,10 @@ impl MongoSandboxStore {
                                 stream_id: None,
                             },
                         };
-                        if pinned.provenance != *provenance || !pinned.matches(agent, lease) {
+                        if pinned.provenance != *provenance || !pinned.matches(agent, &persisted) {
                             return Err(SandboxStoreError::Conflict.into());
                         }
-                        pinned.write_fence = lease.op_fence;
+                        pinned.write_fence = persisted.op_fence;
                         // Restart opens a new conversation incarnation with a fresh output stream.
                         // Clear predecessor streams also held by dispatches pinned before this change.
                         pinned.stream_id = None;
@@ -179,7 +172,7 @@ impl MongoSandboxStore {
                             &store.agents,
                             tx,
                             agent.id.as_str(),
-                            lease.op_fence,
+                            persisted.op_fence,
                             "restarting",
                             predicate,
                             doc! {"$set": {

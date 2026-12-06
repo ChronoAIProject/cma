@@ -2,9 +2,7 @@ use super::*;
 use super::{restart_publication, restart_receipt as receipts};
 use crate::store::{
     agent_control_lineage::fence_restart_lineage,
-    agent_control_receipt::{
-        matches_restart_predecessor, RESTART_PREDECESSOR_FIELD, STOP_RECEIPT_FIELD,
-    },
+    agent_control_receipt::STOP_RECEIPT_FIELD,
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
         publication::{self, PublicationIdentity},
@@ -27,6 +25,8 @@ use mongodb::{
     options::ReadConcern,
 };
 
+pub(in crate::store) mod custody;
+pub(in crate::store) use custody::qualified_restart_source;
 pub(in crate::store) mod plan;
 mod relay;
 use plan::plan;
@@ -39,6 +39,7 @@ pub(in crate::store) async fn schedule_restart(
     store: &MongoSandboxStore,
     request: AgentRestartRequest,
 ) -> Result<AgentRestartAcceptance, AgentControlStoreError> {
+    let started = std::time::Instant::now();
     if request.caller.subject != request.target.owner
         || !request
             .caller
@@ -75,15 +76,25 @@ pub(in crate::store) async fn schedule_restart(
         };
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {
+                let wake_emitted = wake.is_some();
                 if let Some(sandbox_id) = wake {
                     store.notify_agent_admitted(&sandbox_id);
                 }
+                custody::log_restart_admission(
+                    acceptance.agent_id.as_str(),
+                    &acceptance.operation_id,
+                    fresh,
+                    wake_emitted,
+                    started,
+                );
                 return Ok(acceptance);
             }
             CommitOutcome::Retry(_) => continue,
             CommitOutcome::Unknown(_) if !fresh => continue,
             CommitOutcome::Unknown(error) => {
-                let at = session.operation_time().ok_or_else(|| unknown_control(&error))?;
+                let at = session
+                    .operation_time()
+                    .ok_or_else(|| unknown_control(&error))?;
                 let reconcile_store = store.clone();
                 let (reconciled, reconciled_wake) =
                     wait_for_reconciliation("agent restart admission", async move {
@@ -91,9 +102,17 @@ pub(in crate::store) async fn schedule_restart(
                     })
                     .await
                     .map_err(AgentControlStoreError::Unavailable)??;
+                let wake_emitted = reconciled_wake.is_some();
                 if let Some(sandbox_id) = reconciled_wake {
                     store.notify_agent_admitted(&sandbox_id);
                 }
+                custody::log_restart_admission(
+                    reconciled.agent_id.as_str(),
+                    &reconciled.operation_id,
+                    fresh,
+                    wake_emitted,
+                    started,
+                );
                 return Ok(reconciled);
             }
             CommitOutcome::Failed(error) => return Err(unavailable(error)),
@@ -336,7 +355,12 @@ async fn apply(
         .session(session)
         .await
         .map_err(ApplyError::Driver)?;
-    Ok((acceptance, publication, true, Some(current.agent.sandbox_id)))
+    Ok((
+        acceptance,
+        publication,
+        true,
+        Some(current.agent.sandbox_id),
+    ))
 }
 
 fn validate_replay(
@@ -426,8 +450,8 @@ async fn reconcile(
     if let Some(publication) = publication {
         publication.verify(store, &mut session).await?;
     }
-    let wake = (snapshot.agent.status == AgentStatus::Restarting)
-        .then_some(snapshot.agent.sandbox_id);
+    let wake =
+        (snapshot.agent.status == AgentStatus::Restarting).then_some(snapshot.agent.sandbox_id);
     Ok((recorded, wake))
 }
 
@@ -445,75 +469,4 @@ fn guard_error(error: GuardedWriteError) -> ApplyError {
             ApplyError::Domain(AgentControlStoreError::Corrupt(detail))
         }
     }
-}
-
-impl MongoSandboxStore {
-    pub(crate) async fn scoped_restart_source(
-        &self,
-        agent: &Agent,
-        lease: &ActiveOpLease,
-    ) -> Result<AgentRestartSource, SandboxStoreError> {
-        let row = self.agents.find_one(doc! {
-            "_id": agent.id.as_str(),
-            "owner": agent.owner.as_str(),
-            "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
-            "status": "restarting",
-            "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-        }).projection(doc! {(ACTIVE_RESTART_FIELD): 1, (RESTART_PREDECESSOR_FIELD): 1})
-          .read_concern(ReadConcern::majority()).await.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-          .ok_or(SandboxStoreError::Conflict)?;
-        let acceptance: AgentRestartAcceptance = mongodb::bson::deserialize_from_bson(
-            row.get(ACTIVE_RESTART_FIELD)
-                .ok_or(SandboxStoreError::Conflict)?
-                .clone(),
-        )
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        qualified_restart_source(&row, agent, lease, &acceptance)
-            .cloned()
-            .ok_or(SandboxStoreError::Conflict)
-    }
-}
-
-pub(in crate::store) fn qualified_restart_source<'acceptance>(
-    row: &mongodb::bson::Document,
-    agent: &Agent,
-    lease: &ActiveOpLease,
-    acceptance: &'acceptance AgentRestartAcceptance,
-) -> Option<&'acceptance AgentRestartSource> {
-    let source = acceptance.source.as_ref()?;
-    let stop = &source.stop;
-    let originating_fence = lease.originating_fence();
-    (agent.status == AgentStatus::Restarting
-        && lease.op_kind == MajorOpKind::RestartAgent
-        && lease.op_fence >= originating_fence
-        && !acceptance.operation_id.is_empty()
-        && acceptance.operation_id == lease.op_id
-        && acceptance.agent_id == agent.id
-        && acceptance.worktree_id == agent.worktree_id
-        && acceptance.revision > 0
-        && acceptance.revision <= agent.revision
-        && acceptance.next_incarnation > 1
-        && agent
-            .conversation
-            .runtime_generation
-            .and_then(|generation| generation.checked_add(1))
-            == Some(acceptance.next_incarnation)
-        && !source.conversation_id.trim().is_empty()
-        && agent.conversation.conversation_id.as_deref() == Some(source.conversation_id.as_str())
-        && stop.agent_id == agent.id
-        && stop.workspace_id == agent.workspace_id
-        && stop.runtime.sandbox_id == agent.sandbox_id
-        && source.qualified_runtime.as_ref().is_none_or(|runtime| {
-            runtime.sandbox_id == stop.runtime.sandbox_id
-                && runtime.home_identity == stop.runtime.home_identity
-                && runtime.generation > stop.runtime.generation
-                && !runtime.boot_id.is_empty()
-                && runtime.boot_id != stop.runtime.boot_id
-        })
-        && !stop.operation_id.is_empty()
-        && stop.operation_id == acceptance.predecessor_stop_operation
-        && stop.originating_fence > 0
-        && stop.originating_fence < originating_fence
-        && matches_restart_predecessor(row, acceptance))
-    .then_some(source)
 }

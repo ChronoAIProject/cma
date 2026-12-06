@@ -44,6 +44,9 @@ mod prepared_open_ready;
 pub(in crate::sandbox) mod prepared_replay;
 mod reconcile;
 mod restart;
+mod restart_custody;
+mod restart_outcomes;
+mod restart_spans;
 mod restart_teardown;
 pub(crate) use reconcile::ConnectionSweep;
 #[cfg(test)]

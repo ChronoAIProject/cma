@@ -249,6 +249,10 @@ impl Supervisor {
         &self.boot_id
     }
 
+    pub(crate) fn runtime_generation(&self) -> u64 {
+        self.config.generation
+    }
+
     pub(crate) fn has_retained_home(&self) -> bool {
         self.config.home_identity.is_some()
     }

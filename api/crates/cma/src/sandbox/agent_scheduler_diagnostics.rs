@@ -85,3 +85,38 @@ pub(super) fn claim_retry_started(
         "Agent Workspace wait claim retry admitted"
     );
 }
+
+pub(super) fn retry_wake_scheduled(
+    attempt: &LifecycleAttempt,
+    reason: &'static str,
+    delay: Duration,
+    wake: &'static str,
+) {
+    let (attempt_id, agent_hash, _) = attempt.correlation();
+    tracing::info!(
+        target: "agent_restart_trace",
+        parent: None,
+        phase = "retry_wake_scheduled",
+        %attempt_id,
+        agent_hash,
+        outcome = "retry",
+        reason,
+        wake,
+        next_wake_ms = delay.as_millis().min(u128::from(u64::MAX)) as u64,
+        "Agent bounded retry wake scheduled"
+    );
+}
+
+pub(super) fn retry_wake_started(attempt: &LifecycleAttempt, wake: super::retry_wake::RetryWake) {
+    let (attempt_id, agent_hash, _) = attempt.correlation();
+    tracing::info!(
+        target: "agent_restart_trace",
+        parent: None,
+        phase = "retry_wake_started",
+        %attempt_id,
+        agent_hash,
+        reason = wake.reason,
+        queue_ms = wake.submitted_at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+        "Agent bounded retry wake dispatched"
+    );
+}

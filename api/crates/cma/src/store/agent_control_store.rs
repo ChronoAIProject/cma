@@ -263,7 +263,7 @@ impl MongoSandboxStore {
         let status_name = row.get_str("status").map_err(|_| bad())?;
         let status: AgentStatus =
             mongodb::bson::deserialize_from_bson(status_name.into()).map_err(|_| bad())?;
-        let successor = if incumbent.owner_member == CONTROL_UNCLAIMED {
+        let (successor, claim_mode) = if incumbent.owner_member == CONTROL_UNCLAIMED {
             if incumbent.lease_until_ms != 0
                 || incumbent.originating_fence() != incumbent.op_fence
                 || incumbent.phase != layer2_core::sandbox::lifecycle::OpExecPhase::Executing
@@ -277,15 +277,20 @@ impl MongoSandboxStore {
                     i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).map_err(|_| bad())?,
                 )
                 .ok_or_else(bad)?;
-            Some(claimed)
+            (Some(claimed), "initial_claim")
         } else if incumbent.owner_member == member_instance_id {
-            incumbent
-                .reacquire_expired(now_ms)
-                .or_else(|| incumbent.renew(now_ms))
+            if let Some(reacquired) = incumbent.reacquire_expired(now_ms) {
+                (Some(reacquired), "reacquire_expired")
+            } else {
+                (incumbent.renew(now_ms), "renew_reclaim")
+            }
         } else if incumbent.lease_until_ms <= now_ms {
-            incumbent.take_over(member_instance_id.into(), now_ms)
+            (
+                incumbent.take_over(member_instance_id.into(), now_ms),
+                "takeover",
+            )
         } else {
-            None
+            (None, "unclaimed")
         };
         let Some(lease) = successor else {
             return Ok(None);
@@ -385,6 +390,15 @@ impl MongoSandboxStore {
         if matched != 1 {
             return Ok(None);
         }
+        if lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::RestartAgent {
+            super::agent_control_transaction::restart::custody::log_restart_claim(
+                current.id.as_str(),
+                &incumbent,
+                &lease,
+                now_ms,
+                claim_mode,
+            );
+        }
         snapshot.agent.hydrate_operation_lease(Some(lease.clone()));
         Ok(Some(StagedAgentControl {
             snapshot,
@@ -422,9 +436,11 @@ impl MongoSandboxStore {
         let mut query = control_status_filter();
         query.extend(doc! {
             "_id": id.as_str(),
-            "op_lease": serialize_to_bson(lease).map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
             "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
         });
+        super::agent_control_transaction::restart::custody::extend_renews_filter(
+            &mut query, lease,
+        )?;
         Ok(self
             .agents
             .find_one(query)

@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "provider_open/notice.rs"]
 mod notice;
+#[path = "provider_open/restart_trace.rs"]
+mod restart_trace;
 
 impl ProviderHostedControlTransport {
     pub(in crate::hosted) async fn mutate(
@@ -117,17 +119,19 @@ impl ProviderHostedControlTransport {
             (None, _) => endpoint,
             (Some(_), Some(_)) => return Err(AdapterError::AccessRevoked),
         };
+        let epoch = authority.as_ref().map(|a| a.owner().epoch);
+        let trace = restart_trace::MutationTrace::new(mutation, provenance, epoch);
         let receiver = match (slot, authority.as_ref()) {
             (Some(slot), Some(authority)) if authority.owner().agent_id == slot.as_str() => {
-                self.receiver_lease(&endpoint).await?
+                trace.grant(self.receiver_lease(&endpoint)).await?
             }
             (_, None) => None,
             _ => return Err(AdapterError::AccessRevoked),
         };
         let url = endpoint.v4_mutation(mutation)?;
         let body = mutation.encode()?;
-        let (status, bytes) = self
-            .exchange_on_receiver(
+        let (status, bytes) = trace
+            .http(self.exchange_on_receiver(
                 &endpoint,
                 receiver.as_ref(),
                 authority.as_ref().and(slot),
@@ -136,7 +140,7 @@ impl ProviderHostedControlTransport {
                     crate::runtime_request_audit::record_mutation_attempt(mutation, provenance);
                     self.mutation_http(&endpoint, url, body, Some(mutation))
                 },
-            )
+            ))
             .await?;
         decode_mutation(&endpoint, mutation, status, &bytes)
     }

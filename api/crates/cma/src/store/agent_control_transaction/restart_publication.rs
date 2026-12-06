@@ -222,20 +222,21 @@ impl MongoSandboxStore {
                         let tx = scope.release();
                         store.fence_agent_effect_transaction(&agent.id, tx)
                             .await?;
+                        let mut predicate = doc! {
+                            "owner": agent.owner.as_str(),
+                            "sandbox_id": agent.sandbox_id.as_str(),
+                            "workspace_id": agent.workspace_id.as_str(),
+                            "worktree_id": agent.worktree_id.as_str(),
+                            "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
+                            "$expr": {"$and": [
+                                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                                deadline.clone(),
+                            ]},
+                        };
+                        super::restart::custody::extend_renews_filter(&mut predicate, lease)?;
                         let result = transition_with_fence_where(
                             &store.agents, tx, agent.id.as_str(), lease.op_fence, "restarting",
-                            doc! {
-                                "owner": agent.owner.as_str(),
-                                "sandbox_id": agent.sandbox_id.as_str(),
-                                "workspace_id": agent.workspace_id.as_str(),
-                                "worktree_id": agent.worktree_id.as_str(),
-                                "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
-                                "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-                                "$expr": {"$and": [
-                                    {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                                    deadline.clone(),
-                                ]},
-                            },
+                            predicate,
                             doc! {"$set": {"op_lease.phase": "fencing_rollback", RESTART_ROLLBACK_RESERVATION: reservation}},
                         ).await?;
                         if result != TransitionOutcome::Applied {
@@ -335,7 +336,11 @@ impl MongoSandboxStore {
                         let current = load_control_snapshot(store, &AgentControlTarget::from(agent), tx, false)
                             .await
                             .map_err(rollback_lineage_error)?;
-                        if current.agent != *agent {
+                        let Some(persisted) = super::restart::custody::read_renewed_lease(&current.row, lease)? else {
+                            return Ok(Body::Unchanged(TransitionOutcome::Superseded));
+                        };
+                        let expected_agent = super::restart::custody::agent_with_renewed_lease(agent, &persisted);
+                        if current.agent != expected_agent {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
                         let reservation = current
@@ -419,10 +424,10 @@ impl MongoSandboxStore {
                         );
                         let filter = lifecycle_admission_filter(
                             agent.id.as_str(),
-                            Some(lease.op_fence),
+                            Some(persisted.op_fence),
                             "restarting",
                             doc! {
-                                "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
+                                "op_lease": record_bson(&persisted).map_err(SandboxStoreError::Corrupt)?,
                                 "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
                                 RESTART_ROLLBACK_RESERVATION: reservation.clone(),
                                 "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},

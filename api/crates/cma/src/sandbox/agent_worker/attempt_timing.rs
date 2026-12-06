@@ -20,6 +20,8 @@ pub(super) struct AttemptTiming {
     pub(super) ownership_finish_ms: Option<u64>,
     pub(super) operation: Option<MajorOpKind>,
     pub(super) outcome: &'static str,
+    pub(super) retry_reason: Option<&'static str>,
+    pub(super) next_wake_ms: Option<u64>,
     capture_ms: Option<u64>,
     captured: bool,
 }
@@ -39,6 +41,8 @@ impl AttemptTiming {
             ownership_finish_ms: None,
             operation: None,
             outcome: "startup_admission",
+            retry_reason: None,
+            next_wake_ms: None,
             capture_ms: None,
             captured: false,
         }
@@ -89,6 +93,8 @@ impl AttemptTiming {
             total_ms,
             unmeasured_ms = total_ms.saturating_sub(measured),
             outcome = self.outcome,
+            retry_reason = self.retry_reason,
+            next_wake_ms = self.next_wake_ms,
             ok,
             "Agent work attempt completed"
         );
@@ -143,6 +149,7 @@ impl ScheduledTiming {
             Some(ScheduleOutcome::Idle) if self.pacing_hold => "pacing_hold",
             Some(ScheduleOutcome::Idle) => "idle",
             Some(ScheduleOutcome::Completed) => "completed",
+            Some(ScheduleOutcome::Retry { .. }) => "retry",
             Some(ScheduleOutcome::RediscoverDueWait) => "rediscover_due_wait",
             Some(ScheduleOutcome::WorkspaceWaitRetrySuperseded) => {
                 "workspace_wait_retry_superseded"

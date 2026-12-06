@@ -148,6 +148,12 @@ impl ClaimRetries {
 }
 
 impl ScheduledWork {
+    pub(super) fn next_retry_wake(&self) -> Option<Instant> {
+        self.has_execution_slot()
+            .then(|| retry_wake::earliest_wake(self.claim_retries.next(), self.retry_wakes.next()))
+            .flatten()
+    }
+
     pub(super) fn reap_claim_retries(&mut self) {
         let Some(view) = self.refresh_placement() else {
             return;
@@ -192,17 +198,22 @@ impl ScheduledWork {
         };
         let scope = view.work_scope().expect("local placement");
         while self.has_execution_slot() {
-            let (candidate, retry) = if let Some((_, retry)) = self.claim_retries.take_due() {
-                (retry.candidate.clone(), Some(retry))
-            } else {
-                let Some(candidate) = self.queued.pop_front() else {
-                    break;
+            let (candidate, retry, bounded_retry) =
+                if let Some((_, retry)) = self.claim_retries.take_due() {
+                    (retry.candidate.clone(), Some(retry), None)
+                } else if let Some(wake) = self.retry_wakes.take_due() {
+                    (wake.candidate.clone(), None, Some(wake))
+                } else {
+                    let Some(candidate) = self.queued.pop_front() else {
+                        break;
+                    };
+                    if self.claim_retries.pending(&candidate.id)
+                        || self.retry_wakes.pending(&candidate.id)
+                    {
+                        continue;
+                    }
+                    (candidate, None, None)
                 };
-                if self.claim_retries.pending(&candidate.id) {
-                    continue;
-                }
-                (candidate, None)
-            };
             if !scope.accepts(&candidate) || !self.in_flight.insert(candidate.id.clone()) {
                 continue;
             }
@@ -228,6 +239,8 @@ impl ScheduledWork {
                 }
                 if let Some(retry) = retry {
                     diagnostics::claim_retry_started(&attempt, retry);
+                } else if let Some(wake) = bounded_retry {
+                    diagnostics::retry_wake_started(&attempt, wake);
                 } else {
                     diagnostics::slot_started(&attempt, enqueued_at.elapsed(), discovery_id);
                 }

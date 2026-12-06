@@ -24,6 +24,8 @@ mod claim_retry;
 mod completion;
 #[path = "agent_scheduler_diagnostics.rs"]
 mod diagnostics;
+#[path = "agent_scheduler_retry_wake.rs"]
+mod retry_wake;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(3);
 const PACED_RECONCILIATION_INTERVAL: Duration = Duration::from_secs(5);
@@ -158,10 +160,7 @@ impl AgentScheduler {
                             break;
                         }
                         let startup_probe = work.worker.next_startup_probe();
-                        let claim_retry = work
-                            .has_execution_slot()
-                            .then(|| work.claim_retries.next())
-                            .flatten();
+                        let claim_retry = work.next_retry_wake();
                         tokio::select! {
                             changed = shutdown.changed() => {
                                 if changed.is_err() || *shutdown.borrow() {
@@ -298,6 +297,7 @@ struct ScheduledWork {
     queued_discovery_id: Option<Uuid>,
     pending_rediscovery: Option<RediscoveryHint>,
     claim_retries: claim_retry::ClaimRetries,
+    retry_wakes: retry_wake::RetryWakes,
     polling: bool,
     reconciling: bool,
 }
@@ -334,6 +334,7 @@ impl ScheduledWork {
             queued_discovery_id: None,
             pending_rediscovery: None,
             claim_retries: claim_retry::ClaimRetries::default(),
+            retry_wakes: retry_wake::RetryWakes::default(),
             polling: false,
             reconciling: false,
         }
@@ -409,6 +410,7 @@ impl ScheduledWork {
             self.placement_revision = revision;
             self.queued.clear();
             self.claim_retries.clear();
+            self.retry_wakes.clear();
             self.queued_discovery_id = None;
             self.reconciliation_pending = false;
             if let Some(sweep) = self.reconciliation_sweep.as_mut() {
@@ -488,12 +490,4 @@ pub(super) use diagnostic_tests::Output as DiagnosticOutput;
 mod claim_retry_tests;
 
 #[cfg(test)]
-fn fixture_candidate(id: AgentId, placement_revision: u64) -> Candidate {
-    let sandbox_id = layer2_core::SandboxId("sandbox-test".into());
-    Candidate {
-        id,
-        shard_id: layer2_core::sandbox_shard_id(sandbox_id.as_str()),
-        sandbox_id,
-        placement_revision,
-    }
-}
+pub(in crate::sandbox::agent_scheduler) use retry_wake::fixture_candidate;

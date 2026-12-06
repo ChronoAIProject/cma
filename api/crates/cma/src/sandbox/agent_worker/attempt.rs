@@ -18,6 +18,11 @@ pub(super) use discovery::StartupDiscovery;
 pub(in crate::sandbox) enum ScheduleOutcome {
     Idle,
     Completed,
+    /// Explicit bounded retry scheduled by an operation rather than silent completion.
+    Retry {
+        reason: &'static str,
+        delay: Duration,
+    },
     #[cfg_attr(
         not(test),
         expect(
@@ -51,6 +56,7 @@ impl AgentWorker {
         timing.outcome = match &result {
             Ok(ScheduleOutcome::Idle) => "idle",
             Ok(ScheduleOutcome::Completed) => "completed",
+            Ok(ScheduleOutcome::Retry { .. }) => "retry",
             Ok(ScheduleOutcome::RediscoverDueWait) => "rediscover_due_wait",
             Ok(ScheduleOutcome::WorkspaceWaitRetrySuperseded) => "workspace_wait_retry_superseded",
             Err(_) => "error",
@@ -246,7 +252,7 @@ impl AgentWorker {
                     if !scope_is_current() {
                         return Ok(ScheduleOutcome::Idle);
                     }
-                    use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
+                    use crate::sandbox::worker::fenced_timeout::ExecError;
                     timing.operation = Some(claim.context.lease.op_kind);
                     let executing = tokio::time::Instant::now();
                     let execute = || claim.execute(self, operations, &scope_is_current);
@@ -259,10 +265,7 @@ impl AgentWorker {
                         };
                         attempt.store(Origin::Execute, error)
                     })?;
-                    Ok(match outcome {
-                        Outcome::StaleFence | Outcome::Superseded => ScheduleOutcome::Idle,
-                        _ => ScheduleOutcome::Completed,
-                    })
+                    Ok(map_execution_outcome(outcome, timing))
                 }),
             ))
             .await;
@@ -446,6 +449,22 @@ impl AgentWorker {
         .map_err(|_| {
             SandboxStoreError::Unavailable("Workspace wait retry observation timed out".into())
         })?
+    }
+}
+
+pub(super) fn map_execution_outcome(
+    outcome: crate::sandbox::worker::fenced_timeout::Outcome,
+    timing: &mut AttemptTiming,
+) -> ScheduleOutcome {
+    use crate::sandbox::worker::fenced_timeout::Outcome;
+    match outcome {
+        Outcome::StaleFence | Outcome::Superseded => ScheduleOutcome::Idle,
+        Outcome::Retry { reason, delay } => {
+            timing.retry_reason = Some(reason);
+            timing.next_wake_ms = Some(delay.as_millis().min(u128::from(u64::MAX)) as u64);
+            ScheduleOutcome::Retry { reason, delay }
+        }
+        _ => ScheduleOutcome::Completed,
     }
 }
 

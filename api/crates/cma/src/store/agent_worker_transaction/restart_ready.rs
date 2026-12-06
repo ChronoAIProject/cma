@@ -217,13 +217,25 @@ impl MongoSandboxStore {
                         let pinned = record_bson(dispatch).map_err(SandboxStoreError::Corrupt)?;
                         let accepted: AgentRestartAcceptance = mongodb::bson::deserialize_from_bson(raw.clone())
                             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                        let Some(persisted) =
+                            crate::store::agent_control_transaction::restart::custody::read_renewed_lease(
+                                &snapshot.row,
+                                lease,
+                            )?
+                        else {
+                            return Ok(Body::Unchanged(TransitionOutcome::Superseded));
+                        };
+                        let expected_agent =
+                            crate::store::agent_control_transaction::restart::custody::agent_with_renewed_lease(
+                                agent, &persisted,
+                            );
                         let Some(source) =
-                            qualified_restart_source(&snapshot.row, &snapshot.agent, lease, &accepted)
+                            qualified_restart_source(&snapshot.row, &snapshot.agent, &persisted, &accepted)
                         else {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         };
                         let reopened_conversation: &str = response.receipt.reopened.conversation_id.0.as_ref();
-                        if snapshot.agent != *agent
+                        if snapshot.agent != expected_agent
                             || snapshot.agent.requested_stop_reason.is_some()
                             || snapshot.agent.conversation.active_turn.is_some()
                             || snapshot.worktree.revision != source.worktree_revision
@@ -242,17 +254,7 @@ impl MongoSandboxStore {
                         {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
-                        let persisted: layer2_core::sandbox::lifecycle::ActiveOpLease =
-                            mongodb::bson::deserialize_from_bson(
-                                snapshot
-                                    .row
-                                    .get("op_lease")
-                                    .cloned()
-                                    .ok_or(SandboxStoreError::Conflict)?,
-                            )
-                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                        if persisted != *lease
-                            || snapshot.agent.operation_fence() > lease.op_fence
+                        if snapshot.agent.operation_fence() > persisted.op_fence
                             || layer2_core::seconds_from_rfc3339(at)
                                 .zip(layer2_core::seconds_from_rfc3339(
                                     &snapshot.agent.updated_at,
@@ -337,10 +339,10 @@ impl MongoSandboxStore {
                             .map_err(SandboxStoreError::Corrupt)?;
                         let filter = lifecycle_admission_filter(
                             agent.id.as_str(),
-                            Some(lease.op_fence),
+                            Some(persisted.op_fence),
                             AgentStatus::Restarting.as_str(),
                             doc! {
-                            "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
+                            "op_lease": record_bson(&persisted).map_err(SandboxStoreError::Corrupt)?,
                             "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
                             "last_seq": sequence,
                             "record.conversation.last_seq": sequence,
@@ -372,7 +374,7 @@ impl MongoSandboxStore {
                             &snapshot.row,
                             PublicationInput {
                                 operation: &operation,
-                                current: agent,
+                                current: &expected_agent,
                                 next: &ready,
                                 logs: &logs,
                                 capacity: AppendCapacity::Normal,

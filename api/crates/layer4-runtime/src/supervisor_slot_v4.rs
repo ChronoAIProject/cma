@@ -15,6 +15,7 @@ use super::Supervisor;
 use crate::bridge::{Bridge, StartupConversation};
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
+use crate::restart_spans;
 use crate::supervisor::agent_resources::slot_workspace;
 use crate::workspace_removal_paths::{self, Presence};
 #[cfg(target_os = "linux")]
@@ -210,20 +211,16 @@ impl Supervisor {
     pub(crate) async fn restart_agent_effect(
         &self,
         permit: &MutationPermit,
-        _started: bool,
+        started: bool,
         request: RestartAgentPayload,
     ) -> Fenced<RestartAgentReceipt> {
-        let reopened = match self
-            .reopen_slot(permit, &request.rt_op_id, request.agent)
-            .await?
-        {
+        restart_spans::record_ledger_decision(started);
+        let rt_op_id = request.rt_op_id;
+        let reopened = match self.reopen_slot(permit, &rt_op_id, request.agent).await? {
             Ok(reopened) => reopened,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        Ok(Ok(RestartAgentReceipt {
-            rt_op_id: request.rt_op_id,
-            reopened,
-        }))
+        Ok(Ok(RestartAgentReceipt { rt_op_id, reopened }))
     }
 
     pub(crate) async fn reopen_slot(
@@ -232,53 +229,60 @@ impl Supervisor {
         operation: &str,
         plan: ReopenAgent,
     ) -> Fenced<Reopened> {
-        if let Err(refusal) = self.check_slot_publication(permit).await? {
-            return Ok(Err(refusal));
-        }
         let agent = plan.agent_id.clone();
-        let binding = SlotBinding::read(&self.config, &agent)?.ok_or_else(invalid_slot_record)?;
-        if !matches!(permit.scope(), MutationScope::Sandbox) {
-            binding.require_workspace(slot_workspace(permit, &agent)?)?;
-        }
-        let resources = binding.resources.as_ref().ok_or_else(invalid_slot_record)?;
-        if resources.worktree_path != plan.cwd
-            || resources.home != plan.home
-            || binding.conversation.as_ref() != Some(&plan.conversation_id)
-            || binding.home_adoption.is_some()
-            || workspace_removal_paths::inspect_live(
-                &self.config.home,
-                &binding.workspace,
-                &binding.worktree.workspace,
-            )? != Presence::Original
-        {
-            return Err(invalid_slot_record());
-        }
-        binding
-            .home_identity
-            .ok_or_else(invalid_slot_record)?
-            .require(Path::new(&plan.home))?;
-        binding
-            .worktree_identity
-            .ok_or_else(invalid_slot_record)?
-            .require(Path::new(&plan.cwd))?;
-        crate::conversation::verify_named(Path::new(&plan.home), &plan.conversation_id.0)?;
-        let conversation = match self
-            .confirm_slot_process(
-                permit,
-                operation,
-                resources,
-                plan.launch,
-                Some(&plan.conversation_id),
-            )
-            .await?
-        {
-            Ok(conversation) => conversation,
-            Err(refusal) => return Ok(Err(refusal)),
+        let slot = agent.as_str().to_owned();
+        let body = async move {
+            let verify_started = std::time::Instant::now();
+            if let Err(refusal) = self.check_slot_publication(permit).await? {
+                return Ok(Err(refusal));
+            }
+            let binding =
+                SlotBinding::read(&self.config, &agent)?.ok_or_else(invalid_slot_record)?;
+            if !matches!(permit.scope(), MutationScope::Sandbox) {
+                binding.require_workspace(slot_workspace(permit, &agent)?)?;
+            }
+            let resources = binding.resources.as_ref().ok_or_else(invalid_slot_record)?;
+            if resources.worktree_path != plan.cwd
+                || resources.home != plan.home
+                || binding.conversation.as_ref() != Some(&plan.conversation_id)
+                || binding.home_adoption.is_some()
+                || workspace_removal_paths::inspect_live(
+                    &self.config.home,
+                    &binding.workspace,
+                    &binding.worktree.workspace,
+                )? != Presence::Original
+            {
+                return Err(invalid_slot_record());
+            }
+            binding
+                .home_identity
+                .ok_or_else(invalid_slot_record)?
+                .require(Path::new(&plan.home))?;
+            binding
+                .worktree_identity
+                .ok_or_else(invalid_slot_record)?
+                .require(Path::new(&plan.cwd))?;
+            crate::conversation::verify_named(Path::new(&plan.home), &plan.conversation_id.0)?;
+            restart_spans::phase("reopen_binding_verify", verify_started, true);
+            let conversation = match self
+                .confirm_slot_process(
+                    permit,
+                    operation,
+                    resources,
+                    plan.launch,
+                    Some(&plan.conversation_id),
+                )
+                .await?
+            {
+                Ok(conversation) => conversation,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            Ok(Ok(Reopened {
+                agent_id: agent,
+                conversation_id: conversation,
+            }))
         };
-        Ok(Ok(Reopened {
-            agent_id: agent,
-            conversation_id: conversation,
-        }))
+        restart_spans::scope_reopen(self, permit, operation, &slot, body).await
     }
 
     pub(crate) async fn stop_owned_slot(
@@ -312,8 +316,7 @@ impl Supervisor {
         if let Err(refusal) = self.check_slot_publication(permit).await? {
             return Ok(Err(refusal));
         }
-        let _worktree = self.worktree_gate.lock().await;
-        let _spawn = self.spawn_slot_gate.lock().await;
+        let _gates = restart_spans::stop_gates(&self.worktree_gate, &self.spawn_slot_gate).await;
         let process = {
             let active = self.agents.read().await;
             match active.get(slot) {
@@ -387,10 +390,14 @@ impl Supervisor {
     }
 
     pub(in crate::supervisor) fn require_prior_writer_absence(&self, boot: &str) -> Result<()> {
-        if boot == self.boot_id {
-            return Err(finality("known slot writer has no in-memory custody"));
-        }
-        self.writer_boundary.require_no_writers().map_err(finality)
+        let started = std::time::Instant::now();
+        let result = if boot == self.boot_id {
+            Err(finality("known slot writer has no in-memory custody"))
+        } else {
+            self.writer_boundary.require_no_writers().map_err(finality)
+        };
+        restart_spans::phase("prior_writer_proof", started, result.is_ok());
+        result
     }
 
     pub(in crate::supervisor) async fn check_slot_publication(
@@ -423,10 +430,8 @@ impl Supervisor {
             }
             prior
         } else {
-            match self
-                .spawn_and_register_slot_process(permit, operation, resources, plan)
-                .await?
-            {
+            let spawn = self.spawn_and_register_slot_process(permit, operation, resources, plan);
+            match restart_spans::timed_fenced("reopen_spawn_register", spawn).await? {
                 Ok(process) => process,
                 Err(refusal) => return Ok(Err(refusal)),
             }
@@ -434,17 +439,21 @@ impl Supervisor {
         if conversation.is_none() {
             let _ = process.opening.set(permit.clone());
         }
-        let confirmed = match process.confirm(conversation).await {
-            Ok(confirmed) => confirmed,
-            Err(error) => {
-                if let Err(refusal) = self.stop_owned_slot(permit, &resources.agent_id).await? {
-                    return Ok(Err(refusal));
+        let confirmed =
+            match restart_spans::timed_result("reopen_acp_confirm", process.confirm(conversation))
+                .await
+            {
+                Ok(confirmed) => confirmed,
+                Err(error) => {
+                    if let Err(refusal) = self.stop_owned_slot(permit, &resources.agent_id).await? {
+                        return Ok(Err(refusal));
+                    }
+                    return Err(error);
                 }
-                return Err(error);
-            }
-        };
+            };
         let config = self.config.clone();
-        self.mutations
+        let publish = self
+            .mutations
             .mutation_ledger()?
             .publish_mutation(permit, move || {
                 let mut binding = SlotBinding::read(&config, &process.launch.agent_id)?
@@ -461,8 +470,8 @@ impl Supervisor {
                 binding.write(&config)?;
                 process.publish_operation(process.launch.operation_id.clone());
                 Ok(confirmed)
-            })
-            .await
+            });
+        restart_spans::timed_fenced("reopen_binding_publish", publish).await
     }
 
     pub(crate) async fn slot_attachment_launch_key(

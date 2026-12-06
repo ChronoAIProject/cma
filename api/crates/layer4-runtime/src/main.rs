@@ -51,6 +51,7 @@ mod repository_snapshot;
 mod resource_cgroup;
 mod resource_network;
 mod resources;
+mod restart_spans;
 mod retirement_archive;
 mod retirement_format;
 mod skills;

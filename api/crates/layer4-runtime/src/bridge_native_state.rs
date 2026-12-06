@@ -106,29 +106,21 @@ impl Bridge {
             ));
         }
         let verify = async {
-            let initialized = self
-                .startup_call(
-                    deadline,
-                    "cma-runtime-initialize",
-                    "initialize",
-                    json!({
-                        "protocolVersion": 1,
-                        "clientCapabilities": {
-                            "fs": { "readTextFile": false, "writeTextFile": false },
-                            "elicitation": { "url": {} },
-                            "_meta": {
-                                "jetbrains": { "air": { "version": 1, "capabilities": ["sessionFailure"] } }
-                            }
-                        }
-                    }),
-                )
-                .await?;
+            let init_params = crate::restart_spans::acp_initialize_params();
+            let init = self.startup_call(
+                deadline,
+                "cma-runtime-initialize",
+                "initialize",
+                init_params,
+            );
+            let initialized = crate::restart_spans::timed_acp_call("initialize", 0, init).await?;
             if initialized.get("protocolVersion").and_then(Value::as_u64) != Some(1) {
                 return Err(invalid_startup(
                     "native initialization returned another protocol",
                 ));
             }
             let servers: Vec<_> = crate::link::startup_access_tool().into_iter().collect();
+            let server_count = servers.len();
             let mut params = json!({ "cwd": cwd, "mcpServers": servers });
             let (method, expected) = match conversation {
                 StartupConversation::New => ("session/new", None),
@@ -147,9 +139,8 @@ impl Bridge {
                     return Err(invalid_startup("native conversation ID is invalid"));
                 }
             };
-            let result = self
-                .startup_call(deadline, "cma-runtime-session", method, params)
-                .await?;
+            let call = self.startup_call(deadline, "cma-runtime-session", method, params);
+            let result = crate::restart_spans::timed_acp_call(method, server_count, call).await?;
             match (expected, result.get("sessionId")) {
                 (Some(id), None) => Ok(id.clone()),
                 (Some(id), Some(value)) if value.as_str() == Some(id.0.as_ref()) => Ok(id.clone()),
@@ -369,7 +360,11 @@ impl NativeObservation {
             }
             return;
         }
-        if self.pending_close.as_ref().is_some_and(|id| value.get("id") == Some(id)) {
+        if self
+            .pending_close
+            .as_ref()
+            .is_some_and(|id| value.get("id") == Some(id))
+        {
             self.pending_close = None;
             if value.get("error").is_some()
                 || value.get("result").is_none_or(|result| !result.is_object())
