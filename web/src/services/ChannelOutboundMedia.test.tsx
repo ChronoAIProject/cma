@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Channel } from './ChannelEditor';
@@ -58,18 +58,26 @@ it('reviews and explicitly sends four typed media attachments with exact optiona
     .mockResolvedValueOnce(json(receipt('committed', { outcome: 'confirmed' })));
   vi.stubGlobal('fetch', fetch);
   render(content(true));
+  const media = within(screen.getByRole('group', { name: 'Media attachments' }));
+  const addAttachment = media.getByRole('button', { name: 'Add media attachment' });
   for (const [index, kind] of ['Image', 'File', 'Audio', 'Video'].entries()) {
-    add(`https://media.example/${kind.toLowerCase()}`);
-    fireEvent.click(screen.getByRole('button', { name: `Media type ${index + 1}` }));
-    fireEvent.click(screen.getByRole('option', { name: kind }));
+    fireEvent.click(addAttachment);
+    const attachment = within(media.getByRole('group', { name: `Attachment ${index + 1}` }));
+    fireEvent.change(attachment.getByLabelText(`HTTPS URL ${index + 1}`), {
+      target: { value: `https://media.example/${kind.toLowerCase()}` },
+    });
+    fireEvent.click(attachment.getByRole('button', { name: `Media type ${index + 1}` }));
+    const options = within(screen.getByRole('listbox', { name: `Media type ${index + 1}` }));
+    fireEvent.click(options.getByRole('option', { name: kind }));
   }
-  fireEvent.change(screen.getByLabelText('Filename 2 (optional)'), {
+  const file = within(media.getByRole('group', { name: 'Attachment 2' }));
+  fireEvent.change(file.getByLabelText('Filename 2 (optional)'), {
     target: { value: 'report.pdf' },
   });
-  fireEvent.change(screen.getByLabelText('MIME type 2 (optional)'), {
+  fireEvent.change(file.getByLabelText('MIME type 2 (optional)'), {
     target: { value: 'application/pdf' },
   });
-  fireEvent.change(screen.getByLabelText('Caption 2 (optional)'), {
+  fireEvent.change(file.getByLabelText('Caption 2 (optional)'), {
     target: { value: 'Quarterly report' },
   });
   expect(screen.getByRole('button', { name: 'Add media attachment' })).toBeDisabled();

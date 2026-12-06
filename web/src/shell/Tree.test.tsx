@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { navigationFixture } from '../test/hierarchy';
@@ -16,9 +16,19 @@ const READ_ONLY: TreePermissions = {
   exportHistory: false,
 };
 
+function withinTreeRow(label: string) {
+  const row = screen.getByText(label).closest<HTMLElement>('[role="treeitem"]');
+  if (!row) throw new Error(`Missing tree row for ${label}`);
+  return within(row);
+}
+
+function withinActions(label: string) {
+  return within(screen.getByRole('menu', { name: `Actions for ${label}` }));
+}
+
 describe('Sandbox navigation tree', () => {
   it('locks only the Sandbox whose lifecycle request is still being confirmed', async () => {
-    const actor = userEvent.setup();
+    const actor = userEvent.setup({ delay: null });
     renderTree({
       busySandboxIds: new Set(['sbx_1']),
       items: [
@@ -29,23 +39,32 @@ describe('Sandbox navigation tree', () => {
         })),
       ],
     });
-    await actor.click(screen.getByRole('button', { name: 'Options for Atlas' }));
-    expect(screen.getByRole('menuitem', { name: /Pause/ })).toHaveAttribute(
+    await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
+    expect(withinActions('Atlas').getByRole('menuitem', { name: /Pause/ })).toHaveAttribute(
       'aria-disabled',
       'true',
     );
     await actor.keyboard('{Escape}');
-    await actor.click(screen.getByRole('button', { name: 'Options for Other sandbox' }));
+    await actor.click(
+      withinTreeRow('Other sandbox').getByRole('button', { name: 'Options for Other sandbox' }),
+    );
+    const menu = withinActions('Other sandbox');
     for (const name of ['Pause', 'New agent', 'Delete'])
-      expect(screen.getByRole('menuitem', { name })).toHaveAttribute('aria-disabled', 'false');
+      expect(menu.getByRole('menuitem', { name })).toHaveAttribute('aria-disabled', 'false');
   });
 
   it('allows removing a Workspace with live Agents through the deletion dialog', async () => {
     const onAction = vi.fn();
     renderTree({ onAction });
-    const actor = userEvent.setup();
-    await actor.click(screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }));
-    const remove = screen.getByRole('menuitem', { name: 'Remove' });
+    const actor = userEvent.setup({ delay: null });
+    await actor.click(
+      withinTreeRow('/workspaces/chrono-bot').getByRole('button', {
+        name: 'Options for /workspaces/chrono-bot',
+      }),
+    );
+    const remove = withinActions('/workspaces/chrono-bot').getByRole('menuitem', {
+      name: 'Remove',
+    });
     expect(remove).toHaveAttribute('aria-disabled', 'false');
     await actor.click(remove);
     expect(onAction).toHaveBeenCalledExactlyOnceWith({
@@ -124,16 +143,22 @@ describe('Sandbox navigation tree', () => {
     renderTree({ items });
     expect(screen.getByRole('tree', { name: 'Changing sandboxes' })).toHaveTextContent('Atlas');
     expect(screen.getByRole('tree', { name: 'Paused sandboxes' })).not.toHaveTextContent('Atlas');
-    expect(screen.getByRole('link', { name: /Atlas/ })).toHaveTextContent('Resuming');
-    expect(screen.getByRole('button', { name: 'Collapse Atlas' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Agent one/ })).toHaveTextContent('Resuming');
+    expect(withinTreeRow('Atlas').getByRole('link', { name: /Atlas/ })).toHaveTextContent(
+      'Resuming',
+    );
+    expect(
+      withinTreeRow('Atlas').getByRole('button', { name: 'Collapse Atlas' }),
+    ).toBeInTheDocument();
+    expect(withinTreeRow('Agent one').getByRole('link', { name: /Agent one/ })).toHaveTextContent(
+      'Resuming',
+    );
   });
 
   it.each(['capture', 'resume_writers'] as const)(
     'keeps Live during %s and disables Pause without restricting child creation',
     async (phase) => {
       const onAction = vi.fn();
-      const actor = userEvent.setup();
+      const actor = userEvent.setup({ delay: null });
       const items = navigationFixture().map((item) => ({
         ...item,
         sandbox: {
@@ -146,23 +171,25 @@ describe('Sandbox navigation tree', () => {
         },
       }));
       renderTree({ items, onAction });
-      expect(screen.getByRole('link', { name: /Atlas/ })).toHaveTextContent('Live');
-      await actor.click(screen.getByRole('button', { name: 'Options for Atlas' }));
-      const pause = screen.getByRole('menuitem', { name: /^Pause/ });
+      expect(withinTreeRow('Atlas').getByRole('link', { name: /Atlas/ })).toHaveTextContent('Live');
+      await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
+      const sandboxMenu = withinActions('Atlas');
+      const pause = sandboxMenu.getByRole('menuitem', { name: /^Pause/ });
       expect(pause).toHaveAttribute('aria-disabled', 'true');
       expect(pause).toHaveTextContent('Progress is being saved.');
       await actor.click(pause);
       expect(onAction).not.toHaveBeenCalled();
-      expect(screen.getByRole('menuitem', { name: 'New workspace' })).toHaveAttribute(
-        'aria-disabled',
-        'false',
+      const newWorkspace = sandboxMenu.getByRole('menuitem', { name: 'New workspace' });
+      expect(newWorkspace).toHaveAttribute('aria-disabled', 'false');
+      await actor.click(newWorkspace);
+      await actor.click(
+        withinTreeRow('/workspaces/chrono-bot').getByRole('button', {
+          name: 'Options for /workspaces/chrono-bot',
+        }),
       );
-      await actor.click(screen.getByRole('menuitem', { name: 'New workspace' }));
-      await actor.click(screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }));
-      expect(screen.getByRole('menuitem', { name: 'New agent' })).toHaveAttribute(
-        'aria-disabled',
-        'false',
-      );
+      expect(
+        withinActions('/workspaces/chrono-bot').getByRole('menuitem', { name: 'New agent' }),
+      ).toHaveAttribute('aria-disabled', 'false');
     },
   );
 
@@ -206,12 +233,12 @@ describe('Sandbox navigation tree', () => {
         sandbox: { ...item.sandbox, lifecycle: undefined },
       })),
     });
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Options for Atlas' }));
-    expect(screen.getByRole('menuitem', { name: /^Pause/ })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
-    expect(screen.getByText('Action availability is not reported.')).toBeInTheDocument();
+    await userEvent
+      .setup({ delay: null })
+      .click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
+    const menu = withinActions('Atlas');
+    expect(menu.getByRole('menuitem', { name: /^Pause/ })).toHaveAttribute('aria-disabled', 'true');
+    expect(menu.getByText('Action availability is not reported.')).toBeInTheDocument();
   });
 
   it('keeps Agent navigation available during runtime updates', () => {
@@ -389,35 +416,44 @@ describe('Sandbox navigation tree', () => {
 
   it('offers the specified row actions and reports the chosen resource', async () => {
     const actions: TreeAction[] = [];
-    const actor = userEvent.setup();
+    const actor = userEvent.setup({ delay: null });
     renderTree({ onAction: (action) => actions.push(action) });
 
-    await actor.click(screen.getByRole('button', { name: 'Options for Atlas' }));
-    expect(screen.getByRole('menuitem', { name: 'Pause' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
-    await actor.click(screen.getByRole('menuitem', { name: 'New workspace' }));
+    await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
+    const sandboxMenu = withinActions('Atlas');
+    expect(sandboxMenu.getByRole('menuitem', { name: 'Pause' })).toBeInTheDocument();
+    expect(sandboxMenu.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
+    await actor.click(sandboxMenu.getByRole('menuitem', { name: 'New workspace' }));
     expect(actions).toEqual([{ kind: 'new_workspace', sandboxId: 'sbx_1' }]);
 
-    await actor.click(screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }));
-    await actor.click(screen.getByRole('menuitem', { name: 'New agent' }));
+    await actor.click(
+      withinTreeRow('/workspaces/chrono-bot').getByRole('button', {
+        name: 'Options for /workspaces/chrono-bot',
+      }),
+    );
+    await actor.click(
+      withinActions('/workspaces/chrono-bot').getByRole('menuitem', { name: 'New agent' }),
+    );
     expect(actions.at(-1)).toEqual({
       kind: 'new_agent',
       workspaceId: 'wsp_1',
       workspaceLabel: 'chrono-bot',
     });
 
-    await actor.click(screen.getByRole('button', { name: 'Options for Atlas' }));
-    await actor.click(screen.getByRole('menuitem', { name: 'New agent' }));
+    await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
+    await actor.click(withinActions('Atlas').getByRole('menuitem', { name: 'New agent' }));
     expect(actions.at(-1)).toEqual({ kind: 'new_agent', sandboxId: 'sbx_1' });
 
-    await actor.click(screen.getByRole('button', { name: 'Options for Agent one' }));
-    await actor.click(screen.getByRole('menuitem', { name: 'Stop' }));
+    await actor.click(
+      withinTreeRow('Agent one').getByRole('button', { name: 'Options for Agent one' }),
+    );
+    await actor.click(withinActions('Agent one').getByRole('menuitem', { name: 'Stop' }));
     expect(actions.at(-1)).toEqual({ kind: 'stop_agent', agentId: 'agt_1' });
   });
 
   it('keeps New agent on a Workspace that is not ready listed with its reason', async () => {
     const actions: TreeAction[] = [];
-    const actor = userEvent.setup();
+    const actor = userEvent.setup({ delay: null });
     renderTree({
       items: navigationFixture().map((item) => ({
         ...item,
