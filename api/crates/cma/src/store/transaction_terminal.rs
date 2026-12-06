@@ -146,6 +146,17 @@ impl AdmittedTransaction {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_permits_for_test(permits: Vec<MemberPermit>, session_id: Document) -> Self {
+        Self {
+            session_id,
+            guard: KillOnDrop {
+                armed: None,
+                permits,
+            },
+        }
+    }
+
     pub(crate) async fn scope<T>(&self, attempt: impl Future<Output = T>) -> T {
         let scope = AdmittedScope::from_permits(self.session_id.clone(), &self.guard.permits);
         ADMITTED_SESSION.scope(scope, attempt).await
@@ -271,6 +282,15 @@ pub(crate) async fn kill_session(client: &Client, lsid: &Document) -> Result<()>
         .run_command(doc! { "killSessions": [lsid.clone()] })
         .await
         .map(|_| ())
+}
+
+/// End a timed-out transaction's server session in the background without
+/// retaining caller permits past the original deadline.
+pub(crate) fn end_timed_out_session(session: &ClientSession) {
+    drop(KillOnDrop {
+        armed: Some((session.client(), session.id().clone())),
+        permits: Vec::new(),
+    });
 }
 
 pub(super) struct KillOnDrop {

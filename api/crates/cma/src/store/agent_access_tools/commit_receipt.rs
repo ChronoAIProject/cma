@@ -1,9 +1,12 @@
 //! Exact durable Open/binding receipt resolution after an unknown commit result.
+use std::future::Future;
+use std::time::Duration;
+
 use mongodb::bson::Timestamp;
 use mongodb::options::ReadConcern;
 use tokio::time::{timeout_at, Instant};
 
-use super::execution::{owner_is_stale, remaining_until};
+use super::execution::{bounded_retry_sleep, owner_is_stale, remaining_until};
 use super::records::WrittenReceipt;
 use super::*;
 
@@ -11,16 +14,28 @@ use super::*;
 pub(super) enum ReceiptMatch {
     MatchedTransitioned,
     MatchedUnchanged,
-    Absent,
+    Missing,
+    Mismatched,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReceiptResolution {
     Committed,
-    Absent,
+    Indeterminate,
     Refused,
     Erasing,
-    Unresolved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProbeOutcome {
+    Resolved(ReceiptResolution),
+    Missing,
+    Mismatched,
+    Transient,
+}
+
+pub(super) trait UnknownCommitProbe: Send {
+    fn probe(&mut self, remaining: Duration) -> impl Future<Output = ProbeOutcome> + Send;
 }
 
 pub(super) fn classify_receipt_match(
@@ -35,7 +50,99 @@ pub(super) fn classify_receipt_match(
                 ReceiptMatch::MatchedUnchanged
             }
         }
-        _ => ReceiptMatch::Absent,
+        Some(_) => ReceiptMatch::Mismatched,
+        None => ReceiptMatch::Missing,
+    }
+}
+
+/// Read-only reconciliation within the original deadline after an unknown commit.
+///
+/// Missing or mismatched durable records leave the commit indeterminate and only
+/// authorize bounded read-only re-probes within `deadline`, never a second write
+/// or enrollment transaction.
+pub(super) async fn reconcile_until_deadline<P: UnknownCommitProbe>(
+    agent_id: &AgentId,
+    deadline: Instant,
+    probe: &mut P,
+) -> ReceiptResolution {
+    if remaining_until(deadline).is_none() {
+        return ReceiptResolution::Indeterminate;
+    }
+    let jitter = uuid::Uuid::new_v4().as_u128() as u64;
+    let mut attempt = 0usize;
+    loop {
+        if attempt > 0 {
+            let Some(delay) = bounded_retry_sleep(attempt, jitter, Instant::now(), deadline) else {
+                return ReceiptResolution::Indeterminate;
+            };
+            tokio::time::sleep(delay).await;
+        }
+        if owner_is_stale(Some(agent_id)) {
+            return ReceiptResolution::Refused;
+        }
+        let Some(remaining) = remaining_until(deadline) else {
+            return ReceiptResolution::Indeterminate;
+        };
+        match timeout_at(deadline, probe.probe(remaining)).await {
+            Ok(ProbeOutcome::Resolved(resolution)) => return resolution,
+            Ok(ProbeOutcome::Missing | ProbeOutcome::Mismatched | ProbeOutcome::Transient) => {
+                attempt += 1;
+            }
+            Err(_) => return ReceiptResolution::Indeterminate,
+        }
+    }
+}
+
+struct MongoReceiptProbe<'a> {
+    source: &'a MongoAgentAccessToolSource,
+    receipt: &'a WrittenReceipt,
+    read_session: &'a mut ClientSession,
+    deadline: Instant,
+}
+
+impl UnknownCommitProbe for MongoReceiptProbe<'_> {
+    async fn probe(&mut self, remaining: Duration) -> ProbeOutcome {
+        let document = match self
+            .source
+            .store
+            .agent_access_tools
+            .find_one(doc! {"_id": &self.receipt.record_id})
+            .read_concern(ReadConcern::majority())
+            .max_time(remaining)
+            .session(&mut *self.read_session)
+            .await
+        {
+            Ok(document) => document,
+            Err(error) if is_transient(&error) => return ProbeOutcome::Transient,
+            Err(_) => return ProbeOutcome::Resolved(ReceiptResolution::Indeterminate),
+        };
+        let actual = match document {
+            Some(document) => match self.source.records.read(&document) {
+                Ok(record) => Some(record),
+                Err(_) => return ProbeOutcome::Resolved(ReceiptResolution::Indeterminate),
+            },
+            None => None,
+        };
+        match classify_receipt_match(self.receipt, actual.as_ref()) {
+            ReceiptMatch::MatchedTransitioned => {
+                if owner_is_stale(Some(&self.receipt.expected.scope.creation.agent_id)) {
+                    ProbeOutcome::Resolved(ReceiptResolution::Refused)
+                } else {
+                    ProbeOutcome::Resolved(ReceiptResolution::Committed)
+                }
+            }
+            ReceiptMatch::MatchedUnchanged => ProbeOutcome::Resolved(
+                self.source
+                    .verify_unchanged_receipt_authority(
+                        self.receipt,
+                        self.read_session,
+                        self.deadline,
+                    )
+                    .await,
+            ),
+            ReceiptMatch::Missing => ProbeOutcome::Missing,
+            ReceiptMatch::Mismatched => ProbeOutcome::Mismatched,
+        }
     }
 }
 
@@ -47,7 +154,7 @@ impl MongoAgentAccessToolSource {
         deadline: Instant,
     ) -> ReceiptResolution {
         if remaining_until(deadline).is_none() {
-            return ReceiptResolution::Unresolved;
+            return ReceiptResolution::Indeterminate;
         }
         let mut read_session = match timeout_at(
             deadline,
@@ -56,49 +163,23 @@ impl MongoAgentAccessToolSource {
         .await
         {
             Ok(Ok(session)) => session,
-            _ => return ReceiptResolution::Unresolved,
+            _ => return ReceiptResolution::Indeterminate,
         };
         if let Some(at) = operation_time {
             read_session.advance_operation_time(at);
         }
-        let Some(remaining) = remaining_until(deadline) else {
-            return ReceiptResolution::Unresolved;
-        };
-        let document = match timeout_at(
+        let mut probe = MongoReceiptProbe {
+            source: self,
+            receipt,
+            read_session: &mut read_session,
             deadline,
-            self.store
-                .agent_access_tools
-                .find_one(doc! {"_id": &receipt.record_id})
-                .read_concern(ReadConcern::majority())
-                .max_time(remaining)
-                .session(&mut read_session),
+        };
+        reconcile_until_deadline(
+            &receipt.expected.scope.creation.agent_id,
+            deadline,
+            &mut probe,
         )
         .await
-        {
-            Ok(Ok(document)) => document,
-            _ => return ReceiptResolution::Unresolved,
-        };
-        let actual = match document {
-            Some(document) => match self.records.read(&document) {
-                Ok(record) => Some(record),
-                Err(_) => return ReceiptResolution::Unresolved,
-            },
-            None => None,
-        };
-        match classify_receipt_match(receipt, actual.as_ref()) {
-            ReceiptMatch::MatchedTransitioned => {
-                if owner_is_stale(Some(&receipt.expected.scope.creation.agent_id)) {
-                    ReceiptResolution::Refused
-                } else {
-                    ReceiptResolution::Committed
-                }
-            }
-            ReceiptMatch::MatchedUnchanged => {
-                self.verify_unchanged_receipt_authority(receipt, &mut read_session, deadline)
-                    .await
-            }
-            ReceiptMatch::Absent => ReceiptResolution::Absent,
-        }
     }
 
     async fn verify_unchanged_receipt_authority(
@@ -118,7 +199,7 @@ impl MongoAgentAccessToolSource {
             Ok(Err(super::super::resource_access::ReadError::Domain(_))) => {
                 return ReceiptResolution::Refused;
             }
-            _ => return ReceiptResolution::Unresolved,
+            _ => return ReceiptResolution::Indeterminate,
         };
         let runtime = RuntimeHandle(receipt.expected.scope.runtime.runtime_id.clone());
         match validation::scope(&snapshot, &runtime) {
@@ -134,7 +215,7 @@ impl MongoAgentAccessToolSource {
             Ok(Ok(())) => {}
             Ok(Err(Error::Erasing)) => return ReceiptResolution::Erasing,
             Ok(Err(Error::Refused)) => return ReceiptResolution::Refused,
-            _ => return ReceiptResolution::Unresolved,
+            _ => return ReceiptResolution::Indeterminate,
         }
         match timeout_at(
             deadline,
@@ -147,7 +228,7 @@ impl MongoAgentAccessToolSource {
             Ok(Err(super::super::agent_ownership::FenceError::Domain(_))) => {
                 ReceiptResolution::Refused
             }
-            _ => ReceiptResolution::Unresolved,
+            _ => ReceiptResolution::Indeterminate,
         }
     }
 }
