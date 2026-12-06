@@ -22,16 +22,6 @@ enum PlannedKind {
     Skill,
 }
 
-#[cfg(test)]
-pub(crate) async fn materialize(
-    config: &RuntimeConfig,
-    client: &reqwest::Client,
-    plan: &AgentHomePlan,
-) -> Result<PathBuf> {
-    let staged = stage_home(config, client, plan).await?;
-    staged.publish()
-}
-
 pub(crate) struct StagedHome {
     pub(crate) staging: PathBuf,
     pub(crate) target: PathBuf,
@@ -39,6 +29,18 @@ pub(crate) struct StagedHome {
 
 impl StagedHome {
     pub(crate) fn publish(self) -> Result<PathBuf> {
+        let (directory, target) = self.publish_in_parent()?;
+        directory
+            .sync_all()
+            .map_err(home_io("sync published agent home"))?;
+        Ok(target)
+    }
+
+    pub(crate) fn publish_unsynced(self) -> Result<PathBuf> {
+        self.publish_in_parent().map(|(_, target)| target)
+    }
+
+    fn publish_in_parent(self) -> Result<(std::fs::File, PathBuf)> {
         let parent = self.target.parent().expect("an agent home has a parent");
         let directory = std::fs::OpenOptions::new()
             .read(true)
@@ -61,24 +63,8 @@ impl StagedHome {
             }
             return Err(home_io("publish agent home")(error));
         }
-        directory
-            .sync_all()
-            .map_err(home_io("sync published agent home"))?;
-        Ok(self.target)
+        Ok((directory, self.target))
     }
-}
-
-#[cfg(test)]
-pub(crate) async fn stage_home(
-    config: &RuntimeConfig,
-    client: &reqwest::Client,
-    plan: &AgentHomePlan,
-) -> Result<StagedHome> {
-    let (stage, _) = create_home_stage(config, plan, false)?;
-    let mut cleanup = Cleanup::new(stage.staging.clone());
-    populate_home_stage(config, client, plan, &stage).await?;
-    cleanup.disarm();
-    Ok(stage)
 }
 
 pub(crate) fn create_home_stage(
@@ -86,11 +72,23 @@ pub(crate) fn create_home_stage(
     plan: &AgentHomePlan,
     adopting: bool,
 ) -> Result<(StagedHome, u32)> {
+    let mut dirty = std::collections::BTreeSet::new();
+    let created = create_home_stage_deferred(config, plan, adopting, &mut dirty)?;
+    crate::fs_durability::sync_dir_set(dirty).map_err(home_io("sync agent home stage"))?;
+    Ok(created)
+}
+
+pub(crate) fn create_home_stage_deferred(
+    config: &RuntimeConfig,
+    plan: &AgentHomePlan,
+    adopting: bool,
+    dirty_parents: &mut std::collections::BTreeSet<PathBuf>,
+) -> Result<(StagedHome, u32)> {
     safe_component(plan.agent_id.as_str(), "agent id")?;
     validate_plan(plan)?;
     let target = config.agent_home(plan.agent_id.as_str());
     let agent_root = target.parent().expect("an agent home has a parent");
-    ensure_parents(&config.home, agent_root)?;
+    ensure_parents_deferred(&config.home, agent_root, dirty_parents)?;
     if !adopting && entry_exists(&target, "inspect existing agent home")? {
         return Err(RuntimeError::rejected(
             "agent_home_exists",
@@ -100,12 +98,12 @@ pub(crate) fn create_home_stage(
     for attempt in 0..=u32::MAX {
         let staging =
             adoption_stage_path(config, plan.agent_id.as_str(), &plan.operation_id, attempt);
-        match crate::fs_durability::create_dir(&staging) {
-            Ok(()) => return Ok((StagedHome { staging, target }, attempt)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                // A crash before recording the inode leaves no authority to reuse
-                // this entry. Reserve a fresh one without touching it.
+        match std::fs::create_dir(&staging) {
+            Ok(()) => {
+                dirty_parents.insert(agent_root.to_path_buf());
+                return Ok((StagedHome { staging, target }, attempt));
             }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(home_io("create staged agent home")(error)),
         }
     }
@@ -122,89 +120,53 @@ pub(crate) async fn populate_home_stage(
     stage: &StagedHome,
 ) -> Result<()> {
     let planned = validate_plan(plan)?;
-    crate::agent_home_template::seed(&stage.staging, &planned)?;
-    let (mut dirty_dirs, mut files) = (
-        std::collections::BTreeSet::new(),
-        Vec::with_capacity(plan.files.len()),
+    let (staging, target, sandbox) = (
+        stage.staging.clone(),
+        stage.target.clone(),
+        config.home.clone(),
     );
-    for file in &plan.files {
-        let (output, parent) = write_file(&stage.staging, file)?;
-        files.push(output);
-        dirty_dirs.insert(parent);
-    }
-    for skill in &plan.skills {
-        let destination = stage.staging.join("skills").join(&skill.id);
-        ensure_parents(&stage.staging, destination.parent().unwrap())?;
-        crate::skills::install_prepared(config, client, skill, &destination).await?;
-    }
-    for link in &plan.symlinks {
-        dirty_dirs.insert(write_symlink(
-            &stage.staging,
-            &stage.target,
-            &config.home,
-            link,
-        )?);
-    }
-    let dirs: Vec<PathBuf> = dirty_dirs.into_iter().collect();
-    crate::fs_durability::sync_files_and_dirs(&files, &dirs)
-        .map_err(home_io("sync agent home stage"))?;
-    verify_materialized(&stage.staging, &planned)
-}
-
-#[cfg(test)]
-fn recover_materialization(
-    config: &RuntimeConfig,
-    agent_id: &str,
-    operation_id: &str,
-) -> Result<Option<PathBuf>> {
-    safe_component(agent_id, "agent id")?;
-    let target = config.agent_home(agent_id);
-    let parent = target.parent().expect("an agent home has a parent");
-    if !existing_parents_are_directories(&config.home, parent)? {
-        return Ok(None);
-    }
-    let staging = staging_path(config, agent_id, operation_id);
-    let target_exists = real_directory_or_absent(&target, "agent home")?;
-    let staging_exists = real_directory_or_absent(&staging, "agent home staging path")?;
-    match (target_exists, staging_exists) {
-        (true, false) => Ok(Some(target)),
-        (false, true) => {
-            crate::fs_durability::remove_dir_all(&staging)
-                .map_err(home_io("remove incomplete staged agent home"))?;
-            Ok(None)
+    let (plan_files, plan_symlinks, verify_now) = (
+        plan.files.clone(),
+        plan.symlinks.clone(),
+        plan.skills.is_empty(),
+    );
+    let planned = tokio::task::spawn_blocking(move || -> Result<BTreeMap<PathBuf, PlannedKind>> {
+        crate::agent_home_template::seed(&staging, &planned)?;
+        let mut dirty_dirs = std::collections::BTreeSet::new();
+        let mut files = Vec::with_capacity(plan_files.len());
+        for file in &plan_files {
+            let (output, parent) = write_file(&staging, file, &mut dirty_dirs)?;
+            files.push(output);
+            dirty_dirs.insert(parent);
         }
-        (false, false) => Ok(None),
-        (true, true) => Err(RuntimeError::rejected(
-            "agent_home_create_indeterminate",
-            "agent home has both staged and published directories",
-        )),
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn remove(config: &RuntimeConfig, agent_id: &str) -> Result<bool> {
-    safe_component(agent_id, "agent id")?;
-    let home = config.agent_home(agent_id);
-    let parent = home.parent().expect("an agent home has a parent");
-    if !existing_parents_are_directories(&config.home, parent)? {
-        return Ok(false);
-    }
-    match std::fs::symlink_metadata(&home) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => {
-            return Err(RuntimeError::rejected(
-                "agent_home_invalid",
-                "agent home is not a directory",
-            ))
+        for link in &plan_symlinks {
+            dirty_dirs.insert(write_symlink(
+                &staging,
+                &target,
+                &sandbox,
+                link,
+                &mut dirty_dirs,
+            )?);
         }
-        Err(error) => return Err(home_io("inspect agent home")(error)),
+        let dirs: Vec<PathBuf> = dirty_dirs.into_iter().collect();
+        crate::fs_durability::sync_files_and_dirs(&files, &dirs)
+            .map_err(home_io("sync agent home stage"))?;
+        if verify_now {
+            verify_materialized(&staging, &planned)?;
+        }
+        Ok(planned)
+    })
+    .await
+    .map_err(|error| RuntimeError::unavailable("agent_home_io_failed", error.to_string()))??;
+    if !plan.skills.is_empty() {
+        for skill in &plan.skills {
+            let destination = stage.staging.join("skills").join(&skill.id);
+            ensure_parents(&stage.staging, destination.parent().unwrap())?;
+            crate::skills::install_prepared(config, client, skill, &destination).await?;
+        }
+        verify_materialized(&stage.staging, &planned)?;
     }
-    crate::fs_durability::remove_dir_all(&home).map_err(home_io("remove agent home"))?;
-    if let Some(parent) = home.parent() {
-        let _ = crate::fs_durability::remove_dir(parent);
-    }
-    Ok(true)
+    Ok(())
 }
 
 fn validate_plan(plan: &AgentHomePlan) -> Result<BTreeMap<PathBuf, PlannedKind>> {
@@ -309,11 +271,15 @@ fn insert_plan(
     Ok(())
 }
 
-fn write_file(root: &Path, file: &HomeFile) -> Result<(std::fs::File, PathBuf)> {
+fn write_file(
+    root: &Path,
+    file: &HomeFile,
+    dirty_dirs: &mut std::collections::BTreeSet<PathBuf>,
+) -> Result<(std::fs::File, PathBuf)> {
     let relative = safe_relative(&file.path, "home file path")?;
     let path = root.join(relative);
     let parent = path.parent().unwrap().to_path_buf();
-    ensure_parents(root, &parent)?;
+    ensure_parents_deferred(root, &parent, dirty_dirs)?;
     let mut output = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -330,6 +296,7 @@ fn write_symlink(
     final_root: &Path,
     sandbox: &Path,
     link: &HomeSymlink,
+    dirty_dirs: &mut std::collections::BTreeSet<PathBuf>,
 ) -> Result<PathBuf> {
     let relative = safe_relative(&link.path, "home symlink path")?;
     let staged_path = root.join(&relative);
@@ -342,13 +309,23 @@ fn write_symlink(
         ));
     }
     let parent = staged_path.parent().unwrap().to_path_buf();
-    ensure_parents(root, &parent)?;
+    ensure_parents_deferred(root, &parent, dirty_dirs)?;
     std::os::unix::fs::symlink(target, &staged_path)
         .map_err(home_io("create agent home symlink"))?;
     Ok(parent)
 }
 
 pub(crate) fn ensure_parents(root: &Path, parent: &Path) -> Result<()> {
+    let mut dirty = std::collections::BTreeSet::new();
+    ensure_parents_deferred(root, parent, &mut dirty)?;
+    crate::fs_durability::sync_dir_set(dirty).map_err(home_io("sync agent home directory"))
+}
+
+pub(crate) fn ensure_parents_deferred(
+    root: &Path,
+    parent: &Path,
+    dirty_parents: &mut std::collections::BTreeSet<PathBuf>,
+) -> Result<()> {
     if !crate::paths::path_is_directory(root) {
         return Err(RuntimeError::rejected(
             "agent_home_invalid",
@@ -360,6 +337,7 @@ pub(crate) fn ensure_parents(root: &Path, parent: &Path) -> Result<()> {
     })?;
     let mut current = root.to_path_buf();
     for part in relative.components() {
+        let dir_parent = current.clone();
         current.push(part);
         match std::fs::symlink_metadata(&current) {
             Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
@@ -370,8 +348,8 @@ pub(crate) fn ensure_parents(root: &Path, parent: &Path) -> Result<()> {
                 ))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                crate::fs_durability::create_dir(&current)
-                    .map_err(home_io("create agent home directory"))?;
+                std::fs::create_dir(&current).map_err(home_io("create agent home directory"))?;
+                dirty_parents.insert(dir_parent);
             }
             Err(error) => return Err(home_io("inspect agent home directory")(error)),
         }
@@ -449,19 +427,6 @@ pub(crate) fn adoption_stage_path(
     }
 }
 
-#[cfg(test)]
-fn real_directory_or_absent(path: &Path, label: &str) -> Result<bool> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
-        Ok(_) => Err(RuntimeError::rejected(
-            "agent_home_invalid",
-            format!("{label} is not a real directory"),
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(home_io("inspect agent home recovery path")(error)),
-    }
-}
-
 fn entry_exists(path: &Path, operation: &'static str) -> Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -475,24 +440,7 @@ fn home_io(operation: &'static str) -> impl FnOnce(std::io::Error) -> RuntimeErr
 }
 
 #[cfg(test)]
-struct Cleanup(Option<PathBuf>);
-#[cfg(test)]
-impl Cleanup {
-    fn new(path: PathBuf) -> Self {
-        Self(Some(path))
-    }
-    fn disarm(&mut self) {
-        self.0 = None;
-    }
-}
-#[cfg(test)]
-impl Drop for Cleanup {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = crate::fs_durability::remove_dir_all(&path);
-        }
-    }
-}
+pub(crate) use tests::{materialize, remove};
 
 #[cfg(test)]
 #[path = "agent_home_tests.rs"]

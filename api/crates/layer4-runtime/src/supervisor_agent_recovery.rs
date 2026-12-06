@@ -219,6 +219,7 @@ impl Supervisor {
                 &resources,
                 request.launch,
                 Some(&request.conversation_id),
+                None,
             )
             .await?
         {
