@@ -9,7 +9,7 @@ use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::AgentCreateAdmission;
 use layer2_core::sandbox::store::{AgentLifecycleStore, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentOperationService, AgentUpdateRecorder};
-use layer2_core::AgentId;
+use layer2_core::{AgentId, SandboxId};
 use layer3_adapter::SandboxAdapter;
 use tokio::sync::Semaphore;
 
@@ -37,6 +37,7 @@ mod create_completion;
 mod inspection_park;
 mod ledger_telemetry;
 mod live_skills;
+mod open_concurrency;
 mod ownership_pacing;
 #[cfg(test)]
 mod prepared_open_ready;
@@ -217,6 +218,7 @@ pub(crate) struct AgentWorker {
     /// Exact consumed parks whose verified attachment is live here but whose retirement
     /// was not yet confirmed. Only this witness lets a sweep finish without the receiver.
     retained_retirements: Mutex<HashMap<AgentId, Arc<inspection_park::RetainedAttempt>>>,
+    open_concurrency: open_concurrency::OpenConcurrencyGate,
     completion_admission_slots: Arc<Semaphore>,
     #[cfg(test)]
     completion_admission_lookup: Mutex<Option<CompletionAdmissionLookup>>,
@@ -251,6 +253,7 @@ impl AgentWorker {
             capacity_restart,
             startup_timings: Mutex::new(HashMap::new()),
             retained_retirements: Mutex::new(HashMap::new()),
+            open_concurrency: open_concurrency::OpenConcurrencyGate::default(),
             completion_admission_slots: Arc::new(Semaphore::new(CREATE_COMPLETION_ADMISSION_SLOTS)),
             #[cfg(test)]
             completion_admission_lookup: Mutex::new(None),
@@ -285,6 +288,13 @@ impl AgentWorker {
             .map_err(|_| {
                 SandboxStoreError::InvalidTransaction("Agent operation handlers already installed")
             })
+    }
+
+    async fn acquire_open_permits(
+        &self,
+        sandbox_id: &SandboxId,
+    ) -> open_concurrency::OpenConcurrencyPermits {
+        self.open_concurrency.acquire(sandbox_id).await
     }
 
     fn retain_startup_timing(
