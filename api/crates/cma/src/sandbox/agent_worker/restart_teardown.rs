@@ -13,7 +13,9 @@ use layer3_adapter::{AdapterError, AgentSlot};
 
 use super::{support::AgentContext, AgentWorker};
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-use crate::sandbox::worker::fenced_timeout::{Outcome, RollbackCause};
+use crate::sandbox::worker::fenced_timeout::{
+    Outcome, RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
+};
 
 const DEADLINE_SKEW_TOLERANCE_MS: i64 = 2_000;
 
@@ -40,7 +42,10 @@ impl AgentWorker {
             .await?;
         if outcome == TransitionOutcome::Superseded && cause == RollbackCause::Deadline {
             let server_now = store.sandbox_phases("restarting").server_time_ms().await?;
-            let wait_ms = lease.deadline_at_ms.saturating_sub(server_now);
+            let cutoff_ms = lease
+                .deadline_at_ms
+                .saturating_sub(RESTART_AGENT_ROLLBACK_HEADROOM_MS);
+            let wait_ms = cutoff_ms.saturating_sub(server_now);
             if wait_ms > 0 && wait_ms <= DEADLINE_SKEW_TOLERANCE_MS {
                 tokio::time::sleep(Duration::from_millis(wait_ms as u64 + 1)).await;
                 (outcome, rollback_lease) = store

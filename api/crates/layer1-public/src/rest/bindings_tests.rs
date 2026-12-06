@@ -492,5 +492,40 @@ fn native_tools_alias_validates_full_configured_urls_and_same_endpoint_fallback(
     }
 }
 
+#[tokio::test]
+async fn binding_route_accepts_configured_tools_nyxid_slug_and_rejects_invalid_slugs() {
+    let (app, _) = app();
+    for (index, slug) in ["cmaeg", "cma_local_eg", "cma_staging_eg"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut input = body();
+        input["tools"]["nyxid_service_slug"] = json!(slug);
+        let path = format!("/api/v1/cmaeg/bindings/binding-slug-{index}");
+        let response = app
+            .clone()
+            .oneshot(request("PUT", &path, Some(input), Some(authority())))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "slug={slug}");
+    }
+    let too_long = "a".repeat(33);
+    for slug in ["", "CMAEG", "cma-local-eg", "cma/eg", too_long.as_str()] {
+        let mut input = body();
+        input["tools"]["nyxid_service_slug"] = json!(slug);
+        let response = app
+            .clone()
+            .oneshot(request(
+                "PUT",
+                "/api/v1/cmaeg/bindings/binding-invalid-slug",
+                Some(input),
+                Some(authority()),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "slug={slug}");
+    }
+}
+
 #[path = "bindings_tests/queue_policy.rs"]
 mod queue_policy;

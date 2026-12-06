@@ -254,10 +254,10 @@ impl ProviderHostedControlTransport {
                 }
             };
             if fresh
-                || lease
-                    .connection
-                    .as_ref()
-                    .is_some_and(|connection| connection.sender.is_closed())
+                || match lease.connection.as_mut() {
+                    Some(connection) => connection.sender.ready().await.is_err(),
+                    None => false,
+                }
             {
                 lease.connection.take();
             }
