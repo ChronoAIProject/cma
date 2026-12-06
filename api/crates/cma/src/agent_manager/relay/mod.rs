@@ -158,6 +158,43 @@ impl Relay {
         self.file_preview_peer_identity.get_or_init(|| ());
     }
 
+    async fn verify_peer_sender(
+        &self,
+        sender: &str,
+    ) -> Result<bool, layer2_core::agent_ownership::OwnershipError> {
+        let sender_live = |membership: &layer2_core::agent_ownership::Membership, now_ms| {
+            membership.require_compatible().is_ok()
+                && membership.members.iter().any(|member| {
+                    member.instance_id == sender && member.is_live(now_ms) && !member.draining
+                })
+        };
+        let confirmed_locally = {
+            let now = tokio::time::Instant::now();
+            let snapshot = self.coordinator.subscribe_membership();
+            match &*snapshot.borrow() {
+                layer2_core::agent_ownership::MembershipUpdate::Confirmed(view)
+                    if now < view.valid_until =>
+                {
+                    let elapsed = i64::try_from(
+                        now.saturating_duration_since(view.sample_started_at)
+                            .as_millis(),
+                    )
+                    .unwrap_or(i64::MAX);
+                    sender_live(
+                        &view.membership,
+                        view.membership.now_ms.saturating_add(elapsed),
+                    )
+                }
+                _ => false,
+            }
+        };
+        if confirmed_locally {
+            return Ok(true);
+        }
+        let membership = bounded(self.coordinator.store.membership()).await?;
+        Ok(sender_live(&membership, membership.now_ms))
+    }
+
     async fn destination(&self, id: &AgentId) -> Result<Destination, Refusal> {
         self.destination_for_request(id, None).await
     }

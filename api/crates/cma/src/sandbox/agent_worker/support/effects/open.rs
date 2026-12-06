@@ -228,15 +228,6 @@ impl AgentOperationClaim {
             .inspect_claimed_runtime(worker, &self.context.lease)
             .await?;
         timing.completed("open_context");
-        let custody = worker
-            .dependencies
-            .store
-            .startup_custody(startup, None)
-            .await
-            .map_err(AgentOpenError::Write)?;
-        if custody.is_none() {
-            return Err(AgentOpenError::StaleFence);
-        }
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
         }
@@ -367,7 +358,9 @@ impl AgentOperationClaim {
             worker.observe_runtime_startup(&startup.sandbox, started, &inspected);
         }
         let (runtime, _) = inspected?;
-        if lease.phase == OpExecPhase::Executing {
+        // A fresh StartAgent claim (op_fence == originating_fence) cannot have
+        // consumed an inspection park; only a retry claim can carry one.
+        if lease.phase == OpExecPhase::Executing && lease.op_fence > lease.originating_fence() {
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, lease)
                 .await

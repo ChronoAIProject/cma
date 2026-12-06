@@ -318,8 +318,9 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
                 Some(verified.owner.epoch),
             );
         }
-        let membership = match bounded(relay.coordinator.store.membership()).await {
-            Ok(value) => value,
+        match relay.verify_peer_sender(&verified.sender).await {
+            Ok(true) => {}
+            Ok(false) => return StatusCode::FORBIDDEN.into_response(),
             Err(_) => {
                 return trace::refuse(
                     trace.as_ref(),
@@ -328,15 +329,6 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
                     None,
                 );
             }
-        };
-        if membership.require_compatible().is_err()
-            || !membership.members.iter().any(|member| {
-                member.instance_id == verified.sender
-                    && member.is_live(membership.now_ms)
-                    && !member.draining
-            })
-        {
-            return StatusCode::FORBIDDEN.into_response();
         }
         request.headers_mut().remove(PROOF);
     }
