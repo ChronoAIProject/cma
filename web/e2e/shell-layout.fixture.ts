@@ -11,8 +11,11 @@ export async function settleShell(page: Page, viewport: number, sidebar: number)
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const rail = document.querySelector('.frame__sidebar')!.getBoundingClientRect();
-        const center = document.querySelector('.frame__center')!.getBoundingClientRect();
+        const sidebar = document.querySelector('.frame__sidebar');
+        const main = document.querySelector('.frame__center');
+        if (!sidebar || !main) return null;
+        const rail = sidebar.getBoundingClientRect();
+        const center = main.getBoundingClientRect();
         return { rail: rail.width, right: center.right };
       }),
     )
