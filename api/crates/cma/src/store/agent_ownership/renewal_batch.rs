@@ -12,6 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use tokio::time::Instant;
 
+mod commit;
+pub(super) use commit::{finalize_batch_renewal, resolve_batch_commit, BatchCommit};
+
 struct RenewalSet<'a> {
     instance: &'a str,
     tokens: &'a [OwnershipToken],
@@ -111,12 +114,7 @@ impl MongoAgentOwnership {
             self.renew_batch_with_retry(&set, &mut diagnostic, deadline),
         )
         .await;
-        diagnostic.finish(match &result {
-            Ok(Err(OwnershipError::Unavailable(_))) => Some("store_unavailable"),
-            Err(_) => Some("transaction_deadline"),
-            _ => None,
-        });
-        result.map_err(|_| unavailable("Agent ownership batch exceeded its deadline"))?
+        finalize_batch_renewal(result, &mut diagnostic)
     }
 
     async fn renew_batch_with_retry(
@@ -181,29 +179,17 @@ impl MongoAgentOwnership {
             }
             Ok(Attempt::Updated(leases)) => {
                 diagnostic.phase("commit");
-                match commit_transaction(session).await {
-                    CommitOutcome::Committed => {
-                        Ok(AttemptOutcome::Finished(RenewalBatch::Committed(leases)))
+                let outcome = commit_transaction(session).await;
+                let decision = resolve_batch_commit(outcome, diagnostic, || {
+                    self.confirm_batch_after_unknown(set, &leases)
+                })
+                .await?;
+                Ok(match decision {
+                    BatchCommit::Committed => {
+                        AttemptOutcome::Finished(RenewalBatch::Committed(leases))
                     }
-                    CommitOutcome::Retry(error) => {
-                        diagnostic.driver_error(&error);
-                        Ok(AttemptOutcome::Retry(error))
-                    }
-                    CommitOutcome::Unknown(error) => {
-                        diagnostic.driver_error(&error);
-                        if self.confirm_batch_after_unknown(set, &leases).await? {
-                            metrics::counter!("cma_agent_ownership_batch_confirmed_total")
-                                .increment(1);
-                            Ok(AttemptOutcome::Finished(RenewalBatch::Committed(leases)))
-                        } else {
-                            Err(unavailable(error))
-                        }
-                    }
-                    CommitOutcome::Failed(error) => {
-                        diagnostic.driver_error(&error);
-                        Err(unavailable(error))
-                    }
-                }
+                    BatchCommit::Retry(error) => AttemptOutcome::Retry(error),
+                })
             }
             Err(AttemptError::Domain(error)) => {
                 close_transaction(session).await;
