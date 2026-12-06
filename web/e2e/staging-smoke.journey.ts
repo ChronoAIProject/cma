@@ -103,7 +103,7 @@ test('Read-only staging smoke', async ({ context, baseURL }, info) => {
   if (agentPath && /^\/agents\/[^/?#]+$/.test(agentPath)) {
     const path: string = agentPath;
     await check('Agent detail', 'agent-detail.png', async (page) => {
-      await allowStagingAgentReadiness(page, baseURL, blocked);
+      await allowStagingAgentReadiness(page, baseURL, path, blocked);
       await open(page, path);
       await expect(page.getByRole('button', { name: /^(Show|Hide) Agent details$/ })).toBeVisible();
     });
