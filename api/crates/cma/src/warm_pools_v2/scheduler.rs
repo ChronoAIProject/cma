@@ -67,25 +67,40 @@ impl ReconcileScheduler {
         let owned_targets = targets
             .into_iter()
             .filter(|record| owned.owns(record.target.shard_id));
-        let steps: Vec<(String, Result<PoolStep, WarmPoolV2Error>)> = stream::iter(owned_targets)
-            .map(|record| {
-                let lanes = &lanes;
-                let owned: &OwnedShards = &owned;
-                async move {
-                    let step = self
-                        .reconciler
-                        .reconcile(&record, lanes, &owned.member_id, now_ms)
-                        .await;
-                    (record.target.pool_id, step)
-                }
-            })
-            .buffer_unordered(MAX_CONCURRENT_RECONCILES)
-            .collect()
-            .await;
-        let next_due_ms = steps
+        let outcomes: Vec<(String, Option<i64>, Result<PoolStep, WarmPoolV2Error>)> =
+            stream::iter(owned_targets)
+                .map(|record| {
+                    let lanes = &lanes;
+                    let owned: &OwnedShards = &owned;
+                    async move {
+                        let busy_until = record
+                            .target
+                            .op_lease
+                            .as_ref()
+                            .map(|lease| lease.lease_until_ms);
+                        let step = self
+                            .reconciler
+                            .reconcile(&record, lanes, &owned.member_id, now_ms)
+                            .await;
+                        let retry_at = match &step {
+                            Ok(PoolStep::Busy) => busy_until,
+                            Ok(other) => other.retry_at_ms(),
+                            Err(_) => None,
+                        };
+                        (record.target.pool_id, retry_at, step)
+                    }
+                })
+                .buffer_unordered(MAX_CONCURRENT_RECONCILES)
+                .collect()
+                .await;
+        let next_due_ms = outcomes
             .iter()
-            .filter_map(|(_, step)| step.as_ref().ok().and_then(PoolStep::retry_at_ms))
+            .filter_map(|(_, retry_at, _)| *retry_at)
             .min();
+        let steps = outcomes
+            .into_iter()
+            .map(|(pool_id, _, step)| (pool_id, step))
+            .collect();
         Ok(PassReport { steps, next_due_ms })
     }
 
@@ -154,5 +169,11 @@ impl ShardOwnership for DispatchRouting {
             member_id: scope.member_instance_id.to_owned(),
             buckets,
         })
+    }
+
+    fn owner_of(&self, bucket: u16) -> Option<String> {
+        self.snapshot(Instant::now())?
+            .owner_of(bucket)
+            .map(|member| member.instance_id.clone())
     }
 }

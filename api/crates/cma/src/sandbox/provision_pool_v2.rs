@@ -4,15 +4,13 @@
 use std::{sync::Arc, time::Duration};
 
 use layer2_core::{
-    operation_keys::ingress_payload_digest,
-    warm_pool::{WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolPoint},
+    warm_pool::{WarmPoolHolder, WarmPoolLane, WarmPoolPoint},
     SubjectId,
 };
 use layer3_adapter::{
     agent_sandbox::{unrestricted_isolation_profile_sha256, NativePoolSpec},
     AdapterError, HomeVolumeRequest, SandboxAdapter, SandboxCapacity,
 };
-use tokio::time::Instant;
 
 use crate::{
     agent_manager::relay::WakeAfterCommit,
@@ -23,17 +21,20 @@ use crate::{
             V2ClaimRequest,
         },
         layer3_bridge::cached_create_pool,
-        EnsureColdTargetInput, Op1BClaimGuardInput, WarmPoolV2Store, WarmPoolV2StoreError,
+        Op1BClaimGuardInput, WarmPoolV2Store, WarmPoolV2StoreError, WritablePoolShape,
     },
     warm_pools_v2::{cold::ColdPools, commit_events, failpoints, metrics::timed_txn},
 };
 
 mod cleanup;
+mod cold;
 use cleanup::activate_abort_cleanup;
+#[cfg(test)]
+use cold::deterministic_cold_pool_id;
+use cold::{await_cold_pool_ready, ensure_cold_pool_ready, resolve_or_ensure_pool};
 
 const DEFAULT_COLD_WAIT_BUDGET: Duration = Duration::from_secs(15);
 const DEFAULT_MAX_REROUTE_ATTEMPTS: usize = 3;
-const MAX_COLD_GENERATION_ATTEMPTS: u32 = 4;
 
 /// Runtime dependencies for Warm Pool v2 Op 1B sandbox selection and adoption.
 #[derive(Clone)]
@@ -103,13 +104,16 @@ pub(crate) struct ProvisionPoolV2Request {
 }
 
 impl ProvisionPoolV2Request {
-    /// Bind a direct Create to the cached definition for its full admitted shape.
+    /// Bind a direct Create to the durable WPv2 definition for its full admitted shape.
     pub(crate) async fn adopt_matching_pool(
         mut self,
         deps: &ProvisionPoolV2Deps,
         adapter: &dyn SandboxAdapter,
         capacity: SandboxCapacity,
     ) -> Result<Option<ProvisionPoolV2Outcome>, ProvisionPoolV2Error> {
+        if !self.home_volume_request.policy.is_native_vct() {
+            return Ok(None);
+        }
         let pool_control = adapter
             .native_pools_for_home(&self.home_volume_request)
             .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?;
@@ -118,79 +122,70 @@ impl ProvisionPoolV2Request {
         };
         let plan = pool_control
             .plan(&NativePoolSpec {
-                cold_canary: false, generation: 0,
+                cold_canary: false,
+                generation: 0,
                 image: layer3_adapter::released_image(self.image.clone()),
                 cpu_millis: capacity.cpu_millis,
                 memory_mib: capacity.memory_mib,
                 home: self.home_volume_request.policy.clone(),
             })
             .map_err(|error| ProvisionPoolV2Error::Fatal(error.to_string()))?;
-        use crate::store::warm_pools_v2::WritablePoolShape;
         match deps
             .store
             .resolve_writable_pool_for_shape(self.lane, &plan)
             .await
             .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?
         {
-            WritablePoolShape::Live { pool_id, .. } => {
-                if deps.adapter.get_cached(&pool_id).is_none() {
+            WritablePoolShape::Live { pool_id, active } => {
+                let initial = if let (false, Some(cold)) = (active, &deps.cold_pools) {
+                    Some(await_cold_pool_ready(deps, &self, cold, &pool_id).await?)
+                } else if deps.adapter.get_cached(&pool_id).is_none() {
                     return Err(ProvisionPoolV2Error::Retryable(format!(
                         "writable warm pool `{pool_id}` not yet observed in reflector cache"
                     )));
-                }
+                } else {
+                    None
+                };
                 self.custom_pool_id = Some(pool_id);
-                return select_and_adopt_v2(deps, &self).await.map(Some);
+                select_and_adopt_with_initial(deps, &self, initial)
+                    .await
+                    .map(Some)
             }
-            WritablePoolShape::Transitioning => {
-                return Err(ProvisionPoolV2Error::Retryable(
-                    "warm pool generation for requested shape is draining/removing".into(),
-                ));
-            }
-            WritablePoolShape::Absent { next_generation } if next_generation > 0 => {
-                // Earlier generation(s) retired in WPv2: never fall back to native gen-0 creation.
-                let Some(cold) = &deps.cold_pools else {
+            WritablePoolShape::Transitioning => Err(ProvisionPoolV2Error::Retryable(
+                "warm pool generation for requested shape is draining/removing".into(),
+            )),
+            WritablePoolShape::Absent { next_generation } => {
+                if let Some(cold) = &deps.cold_pools {
+                    record_select_outcome("cold_miss");
+                    let next_spec = plan.spec.with_generation(next_generation);
+                    let (view, label) =
+                        ensure_cold_pool_ready(deps, &self, cold, &next_spec).await?;
+                    self.custom_pool_id = Some(view.pool_id.clone());
+                    return select_and_adopt_with_initial(deps, &self, Some((view, label)))
+                        .await
+                        .map(Some);
+                }
+                if next_generation > 0 {
                     return Err(ProvisionPoolV2Error::Retryable(
                         "retired warm pool generation awaits WPv2 replacement".into(),
                     ));
-                };
-                let next_spec = plan.spec.with_generation(next_generation);
-                let record = cold
-                    .ensure(&next_spec, self.lane, &deps.owner_member, now_ms())
-                    .await
-                    .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?;
-                if !cold
-                    .await_active(
-                        &record.target.pool_id,
-                        Instant::now() + deps.cold_ready_wait_budget,
-                    )
-                    .await
-                    .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?
-                {
-                    return Err(ProvisionPoolV2Error::Retryable(format!(
-                        "timed out waiting for replacement cold pool `{}`",
-                        record.target.pool_id
-                    )));
                 }
-                let _ = wait_for_cached_pool(deps, &self, &record.target.pool_id).await?;
-                self.custom_pool_id = Some(record.target.pool_id);
-                return select_and_adopt_v2(deps, &self).await.map(Some);
+                let selected = cached_create_pool(
+                    deps.adapter.as_ref(),
+                    pool_control,
+                    &self.image,
+                    capacity,
+                    &self.home_volume_request.policy,
+                )
+                .map_err(|error| ProvisionPoolV2Error::Fatal(error.to_string()))?;
+                let Some(selected) = selected else {
+                    record_select_outcome("cold_miss");
+                    return Ok(None);
+                };
+                self.custom_pool_id = Some(selected.pool_id);
+                select_and_adopt_v2(deps, &self).await.map(Some)
             }
-            WritablePoolShape::Absent { .. } => {}
         }
-        let selected = cached_create_pool(
-            deps.adapter.as_ref(),
-            pool_control,
-            &self.image,
-            capacity,
-            &self.home_volume_request.policy,
-        )
-        .map_err(|error| ProvisionPoolV2Error::Fatal(error.to_string()))?;
-        let Some(selected) = selected else {
-            record_select_outcome("cold_miss");
-            return Ok(None);
-        };
-        self.custom_pool_id = Some(selected.pool_id);
-        select_and_adopt_v2(deps, &self).await.map(Some)
     }
 }
 
@@ -213,26 +208,18 @@ pub(crate) enum ProvisionPoolV2Error {
     Fatal(String),
 }
 
-/// Derive a deterministic cold pool identifier for `(deployment, lane, image, isolation_profile, generation)`.
-pub(crate) fn deterministic_cold_pool_id(
-    deployment_id: &str,
-    lane: WarmPoolLane,
-    image: &str,
-    isolation_profile_sha256: &str,
-    generation: u32,
-) -> String {
-    let payload = format!(
-        "cold-v2:{deployment_id}:{}:{image}:{isolation_profile_sha256}:{generation}",
-        lane.as_str()
-    );
-    let digest = ingress_payload_digest(payload.as_bytes());
-    format!("cold-{}-{}", lane.as_str(), &digest[..16])
-}
-
 /// Execute the full Op 1B v2 path: cache select -> cold ensure -> Txn-1 -> Layer-3 adopt -> Txn-2.
 pub(crate) async fn select_and_adopt_v2(
     deps: &ProvisionPoolV2Deps,
     req: &ProvisionPoolV2Request,
+) -> Result<ProvisionPoolV2Outcome, ProvisionPoolV2Error> {
+    select_and_adopt_with_initial(deps, req, None).await
+}
+
+async fn select_and_adopt_with_initial(
+    deps: &ProvisionPoolV2Deps,
+    req: &ProvisionPoolV2Request,
+    mut initial: Option<(CachedPoolView, &'static str)>,
 ) -> Result<ProvisionPoolV2Outcome, ProvisionPoolV2Error> {
     if req.image.trim().is_empty() {
         return Err(ProvisionPoolV2Error::Fatal(
@@ -242,7 +229,10 @@ pub(crate) async fn select_and_adopt_v2(
 
     let max_attempts = deps.max_reroute_attempts.max(1);
     for attempt in 0..max_attempts {
-        let (selected, outcome_label) = resolve_or_ensure_pool(deps, req).await?;
+        let (selected, outcome_label) = match initial.take() {
+            Some(preselected) => preselected,
+            None => resolve_or_ensure_pool(deps, req).await?,
+        };
 
         let guard_input = Op1BClaimGuardInput {
             ctx: req.ctx.clone(),
@@ -413,170 +403,6 @@ pub(crate) async fn select_and_adopt_v2(
     Err(ProvisionPoolV2Error::Retryable(
         "exhausted warm pool v2 selection reroute attempts".into(),
     ))
-}
-
-async fn resolve_or_ensure_pool(
-    deps: &ProvisionPoolV2Deps,
-    req: &ProvisionPoolV2Request,
-) -> Result<(CachedPoolView, &'static str), ProvisionPoolV2Error> {
-    if let Some(pool_id) = req.custom_pool_id.as_deref() {
-        if let Some(view) = deps.adapter.get_cached(pool_id) {
-            trace_cached_view(&view);
-            cached_cold_definition(req, &view);
-            let hit = classify_cached_hit(&view);
-            return Ok((view, hit));
-        }
-        return Err(ProvisionPoolV2Error::Retryable(format!(
-            "custom warm pool `{pool_id}` not yet observed in cache"
-        )));
-    }
-    if let Some(view) = deps.adapter.select_cached(&req.image, Some(req.lane)) {
-        trace_cached_view(&view);
-        cached_cold_definition(req, &view);
-        let hit = classify_cached_hit(&view);
-        return Ok((view, hit));
-    }
-
-    // Cache miss -> PoolOp 3 on-demand zero-replica cold pool creation.
-    record_select_outcome("cold_miss");
-    if let Some(cold) = &deps.cold_pools {
-        let spec = NativePoolSpec {
-            cold_canary: false, generation: 0,
-            image: layer3_adapter::released_image(req.image.clone()),
-            cpu_millis: deps.default_capacity.cpu_millis,
-            memory_mib: deps.default_capacity.memory_mib,
-            home: req.home_volume_request.policy.clone(),
-        };
-        let record = cold
-            .ensure(&spec, req.lane, &deps.owner_member, now_ms())
-            .await
-            .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?;
-        let active = cold
-            .await_active(
-                &record.target.pool_id,
-                Instant::now() + deps.cold_ready_wait_budget,
-            )
-            .await
-            .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?;
-        if !active {
-            return Err(ProvisionPoolV2Error::Retryable(format!(
-                "timed out waiting for cold pool `{}` to activate",
-                record.target.pool_id
-            )));
-        }
-        let view = wait_for_cached_pool(deps, req, &record.target.pool_id).await?;
-        trace_cached_view(&view);
-        return Ok((view, "cold_pool_created"));
-    }
-    let cold_pool_id = ensure_cold_target(deps, req).await?;
-    deps.wake.warm_pool_committed(&cold_pool_id);
-
-    let view = wait_for_cached_pool(deps, req, &cold_pool_id).await?;
-    trace_cached_view(&view);
-    Ok((view, "cold_pool_created"))
-}
-
-async fn ensure_cold_target(
-    deps: &ProvisionPoolV2Deps,
-    req: &ProvisionPoolV2Request,
-) -> Result<String, ProvisionPoolV2Error> {
-    for generation in 0..MAX_COLD_GENERATION_ATTEMPTS {
-        let pool_id = deterministic_cold_pool_id(
-            &deps.deployment_id,
-            req.lane,
-            &req.image,
-            &req.isolation_profile_sha256,
-            generation,
-        );
-        let input = EnsureColdTargetInput {
-            pool_id: pool_id.clone(),
-            lane: req.lane,
-            image: req.image.clone(),
-            isolation_profile_sha256: req.isolation_profile_sha256.clone(),
-            configuration: None,
-            idle_ttl_ms: None,
-            op_id: format!("cold-ensure:{}:{generation}", req.ctx.lease.op_id),
-            owner_member: deps.owner_member.clone(),
-            now_ms: now_ms(),
-        };
-        match timed_txn(
-            "ensure_cold",
-            deps.store.tx_ensure_on_demand_cold_target(&input),
-        )
-        .await
-        {
-            Ok(doc) => return Ok(doc.target.pool_id),
-            Err(WarmPoolV2StoreError::NotWritable { .. }) => continue,
-            Err(WarmPoolV2StoreError::Invalid(reason)) => {
-                return Err(ProvisionPoolV2Error::Fatal(reason.to_owned()));
-            }
-            Err(error) => return Err(ProvisionPoolV2Error::Retryable(error.to_string())),
-        }
-    }
-    Err(ProvisionPoolV2Error::Retryable(
-        "could not allocate writable on-demand cold pool generation".into(),
-    ))
-}
-
-/// Wait for this Create's cold pool definition; its first observation is its ready edge.
-async fn wait_for_cached_pool(
-    deps: &ProvisionPoolV2Deps,
-    req: &ProvisionPoolV2Request,
-    pool_id: &str,
-) -> Result<CachedPoolView, ProvisionPoolV2Error> {
-    let mut watch_rx = deps.adapter.watch_changed();
-    let deadline = Instant::now() + deps.cold_ready_wait_budget;
-    loop {
-        if let Some(view) = deps.adapter.get_cached(pool_id) {
-            commit_events::cold_definition_ready(req, pool_id, &view, "awaited_definition");
-            return Ok(view);
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            return Err(ProvisionPoolV2Error::Retryable(format!(
-                "timed out waiting for cold pool `{pool_id}` to appear in cache"
-            )));
-        }
-        match tokio::time::timeout(deadline - now, watch_rx.changed()).await {
-            Ok(Ok(())) => continue,
-            Ok(Err(_)) | Err(_) => {
-                return Err(ProvisionPoolV2Error::Retryable(format!(
-                    "cold pool `{pool_id}` watch did not observe readiness before budget"
-                )));
-            }
-        }
-    }
-}
-
-fn trace_cached_view(view: &CachedPoolView) {
-    tracing::debug!(
-        pool_id = %view.pool_id,
-        image = %view.image,
-        lane = ?view.lane,
-        spec_replicas = view.spec_replicas,
-        ready_replicas = view.ready_replicas,
-        op_fence = view.op_fence,
-        observed_at_ms = view.observed_at_ms,
-        "selected cached warm pool v2 target"
-    );
-}
-
-/// A Create that selects an already visible cold pool observes its definition
-/// at that selection, as a Create that waited for it does.
-fn cached_cold_definition(req: &ProvisionPoolV2Request, view: &CachedPoolView) {
-    if view.mode == WarmPoolMode::OnDemandCold {
-        commit_events::cold_definition_ready(req, &view.pool_id, view, "cached_selection");
-    }
-}
-
-fn classify_cached_hit(view: &CachedPoolView) -> &'static str {
-    if view.ready_replicas > 0 {
-        "warm_hit"
-    } else if view.mode == WarmPoolMode::OnDemandCold {
-        "cold_pool_hit"
-    } else {
-        "warm_empty_cold_create"
-    }
 }
 
 fn record_select_outcome(outcome: &'static str) {

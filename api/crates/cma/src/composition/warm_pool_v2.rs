@@ -219,12 +219,15 @@ pub(super) fn attach(
         pool_wake.clone(),
         member_id.to_owned(),
     ));
-    let cold_pools = Arc::new(ColdPools::new(
-        pool_store.clone(),
-        pool_control.clone(),
-        planner,
-        pool_wake.clone(),
-    ));
+    let cold_pools = Arc::new(
+        ColdPools::new(
+            pool_store.clone(),
+            pool_control.clone(),
+            planner,
+            pool_wake.clone(),
+        )
+        .with_shards(shards.clone()),
+    );
     let provision_deps = Arc::new(
         ProvisionPoolV2Deps::new(
             v2_store.clone(),
