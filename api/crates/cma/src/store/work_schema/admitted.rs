@@ -102,6 +102,7 @@ impl MongoSandboxStore {
         }
         let mut ownership = vec![
             doc! { "op_lease.owner_member": scope.member_instance_id },
+            doc! { "op_lease.owner_member": "unclaimed" },
             doc! { "op_lease.lease_until_ms": { "$lte": now_ms } },
         ];
         if let Ok(dead) =

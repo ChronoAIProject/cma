@@ -9,15 +9,16 @@ use axum::{
 };
 use layer2_core::{
     agent_ownership::{MembershipUpdate, PROTOCOL_VERSION},
-    SHARD_BUCKET_COUNT,
+    sandbox_shard_id, SandboxId, SHARD_BUCKET_COUNT,
 };
+use std::sync::Arc;
 use tokio::{
-    sync::SemaphorePermit,
+    sync::{Notify, SemaphorePermit},
     time::{timeout, Instant},
 };
 
-use super::{recipient, record, WakeAfterCommit, NETWORK_BUDGET};
-use crate::agent_manager::relay::{authentication::Proof, Relay, PROOF};
+use super::{recipient, record, Routed, WakeAfterCommit, NETWORK_BUDGET};
+use crate::agent_manager::relay::{authentication::Proof, Relay, WorkKind, PROOF};
 
 /// A peer request whose proof verified, holding its inbound permit.
 pub(super) struct Inbound<'a> {
@@ -127,5 +128,56 @@ impl Inbound<'_> {
             return Err(StatusCode::FORBIDDEN);
         }
         Ok(())
+    }
+
+    pub(super) fn notify_lanes(&self) {
+        for kind in WorkKind::ALL {
+            self.wake.lanes[kind as usize].notify_one();
+        }
+        if let Some(wake) = self.wake.command_admitted.get() {
+            wake.notify_one();
+        }
+    }
+}
+
+impl WakeAfterCommit {
+    pub(crate) fn attach_command_admitted(&self, wake: Arc<Notify>) {
+        let _ = self.command_admitted.set(wake);
+    }
+
+    /// Wake the command scheduler on the current owner of `sandbox`'s shard so
+    /// commands admitted on a non-owner replica do not wait out idle discovery.
+    pub(crate) fn command_committed(&self, sandbox: &SandboxId) {
+        let bucket = sandbox_shard_id(sandbox.as_str());
+        match self.resolve(bucket) {
+            Routed::Local => {
+                if let Some(wake) = self.command_admitted.get() {
+                    wake.notify_one();
+                }
+                record("local");
+            }
+            Routed::Peer(target) => {
+                if let Some(peer) = &self.peer {
+                    peer.enqueue(self.clone(), target, bucket);
+                }
+            }
+            Routed::NoCurrentView => {
+                if let Some(wake) = self.command_admitted.get() {
+                    wake.notify_one();
+                }
+                record("no_current_view");
+            }
+            Routed::NoOwner => {
+                if let Some(wake) = self.command_admitted.get() {
+                    wake.notify_one();
+                }
+                record("no_owner");
+            }
+            Routed::Unrouted => {
+                if let Some(wake) = self.command_admitted.get() {
+                    wake.notify_one();
+                }
+            }
+        }
     }
 }

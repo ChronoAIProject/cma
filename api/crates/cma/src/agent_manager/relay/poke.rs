@@ -63,6 +63,7 @@ pub(crate) struct WakeAfterCommit {
     routing: DispatchRouting,
     local: String,
     lanes: [Arc<Notify>; 6],
+    command_admitted: Arc<std::sync::OnceLock<Arc<Notify>>>,
     reconciliation: Arc<Notify>,
     peer: Option<Arc<Peer>>,
     prepared: Arc<prepared_wake::PreparedHandoff>,
@@ -160,6 +161,7 @@ impl WakeAfterCommit {
             routing,
             local,
             lanes,
+            command_admitted: Arc::default(),
             reconciliation: Arc::new(Notify::new()),
             peer: None,
             prepared: Arc::default(),
@@ -445,9 +447,7 @@ pub(super) async fn serve(State(relay): State<Arc<Relay>>, request: Request) -> 
     if let Err(status) = inbound.owns(&relay, shard_id) {
         return status;
     }
-    for kind in WorkKind::ALL {
-        inbound.wake.lanes[kind as usize].notify_one();
-    }
+    inbound.notify_lanes();
     record("accepted");
     StatusCode::NO_CONTENT
 }
