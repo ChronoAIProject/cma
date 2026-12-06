@@ -50,10 +50,8 @@ mod isolated_pool;
 mod quarantine;
 mod quarantine_metrics;
 #[cfg(test)]
-pub(crate) use quarantine::{KillHook, DEFAULT_QUARANTINE_CAPACITY};
-pub(crate) use quarantine::{
-    QuarantineCapacity, QuarantineCapacityExhausted, QuarantineScope, QuarantinedSession,
-};
+pub(crate) use quarantine::{KillHook, QuarantineCapacityExhausted, DEFAULT_QUARANTINE_CAPACITY};
+pub(crate) use quarantine::{QuarantineCapacity, QuarantineScope, QuarantinedSession};
 
 /// Bounds the detached `killSessions` so a lost primary cannot pin the task.
 const KILL_DEADLINE: Duration = Duration::from_secs(10);

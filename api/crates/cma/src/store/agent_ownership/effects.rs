@@ -237,18 +237,6 @@ impl MongoSandboxStore {
         Ok(self)
     }
 
-    /// Fences an effect for callers that do not run a bounded retry loop; they
-    /// keep the historical error classification.
-    pub(in crate::store) async fn fence_agent_effect(
-        &self,
-        id: &AgentId,
-        session: &mut ClientSession,
-    ) -> Result<(), SandboxStoreError> {
-        self.fence_agent_effect_transaction(id, session)
-            .await
-            .map_err(FenceError::into_store)
-    }
-
     pub(in crate::store) async fn fence_agent_effect_transaction(
         &self,
         id: &AgentId,

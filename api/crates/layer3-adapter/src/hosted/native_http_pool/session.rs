@@ -2,8 +2,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+#[cfg(test)]
+pub(in crate::hosted::provider_transport) use super::gate::OWNERSHIP_SESSION_RESERVE_FLOOR;
 pub(in crate::hosted::provider_transport) use super::gate::{
-    effective_session_reserve, PhysicalSessionGate, PhysicalSlot, OWNERSHIP_SESSION_RESERVE_FLOOR,
+    effective_session_reserve, PhysicalSessionGate, PhysicalSlot,
 };
 use super::gate::{EphemeralAttempt, PooledAllocation, PooledReuseAttempt, RetryState};
 use super::telemetry::{Gauge, Refusal};

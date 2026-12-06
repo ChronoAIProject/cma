@@ -153,48 +153,60 @@ impl SandboxWorker {
         let adoption = RuntimeAdoptionRequest::new(ctx.runtime_generation, handle.clone(), spec)
             .with_expected_image(&binding.runtime_version);
         let adapter = self.dependencies.adapter.as_ref();
-        let observed = adapter
-            .inspect_runtime(&adoption)
-            .await
-            .map_err(|error| provider_failure(ctx, error))?
-            .ok_or_else(|| retry(ctx))?;
-        crate::sandbox::runtime_attachment::validate_bound_inspection(
-            &parent,
-            ctx.runtime_generation,
-            &observed,
-        )
-        .map_err(|error| provider_failure(ctx, error))?;
-        if !observed
-            .status
-            .as_ref()
-            .is_some_and(|status| status.installation_ready && !status.restore_pending)
-        {
-            return Err(PhaseBError::Fatal);
-        }
+        let inspect = async {
+            let observed = adapter
+                .inspect_runtime(&adoption)
+                .await
+                .map_err(|error| provider_failure(ctx, error))?
+                .ok_or_else(|| retry(ctx))?;
+            crate::sandbox::runtime_attachment::validate_bound_inspection(
+                &parent,
+                ctx.runtime_generation,
+                &observed,
+            )
+            .map_err(|error| provider_failure(ctx, error))?;
+            if !observed
+                .status
+                .as_ref()
+                .is_some_and(|status| status.installation_ready && !status.restore_pending)
+            {
+                return Err(PhaseBError::Fatal);
+            }
+            Ok(())
+        };
+        let mint = async {
+            credentials
+                .issue_for_create(custody, &parent, ctx, SystemTime::now())
+                .await
+                .map_err(|error| {
+                    if credential_failure(error).is_retryable() {
+                        retry(ctx)
+                    } else {
+                        PhaseBError::Fatal
+                    }
+                })
+        };
+        let (inspected, material) = tokio::join!(inspect, mint);
+        inspected?;
+        let material = material?;
         timing.completed("prepared_runtime_ready");
-        let material = credentials
-            .issue_for_create(custody, &parent, ctx, SystemTime::now())
-            .await
-            .map_err(|error| {
-                if credential_failure(error).is_retryable() {
-                    retry(ctx)
-                } else {
-                    PhaseBError::Fatal
-                }
-            })?;
-        let current = store
-            .read_executing_create(ctx)
-            .await
+        let (current, held) = tokio::join!(
+            store.read_executing_create(ctx),
+            store.read_owned_prepared_create(&parent),
+        );
+        let current = current
             .map_err(|_| retry(ctx))?
             .ok_or(PhaseBError::CustodyLost)?;
         if current.revision != parent.revision || current.runtime != parent.runtime {
             return Err(retry(ctx));
         }
-        let held = store
-            .read_owned_prepared_create(&current)
-            .await
-            .map_err(|_| retry(ctx))?;
-        if held.as_ref() != Some(&lineage) {
+        let held = held.map_err(|_| retry(ctx))?;
+        if held.as_ref() != Some(&lineage)
+            || current.owner != parent.owner
+            || current.origin != parent.origin
+            || current.profile != parent.profile
+            || current.lifecycle.home != parent.lifecycle.home
+        {
             return Err(PhaseBError::CustodyLost);
         }
         let authority = material.authority.clone();

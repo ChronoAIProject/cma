@@ -3,9 +3,9 @@ use crate::sandbox::native_retire::{mark_home_released, RetireRequest, Retiremen
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::outbox_debts::{Origin, WriterError};
 pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::retirement_origin_fence;
-use crate::store::sandbox_transactions::atomic_retire::{
-    seal_in_transaction, seal_in_transaction_with_sandbox,
-};
+#[cfg(test)]
+use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
+use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction_with_sandbox;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -322,6 +322,7 @@ pub(in crate::store) fn settled_home_fields(
     Ok(fields)
 }
 
+#[cfg(test)]
 fn seal_in_transaction_boxed<'a, 'session>(
     store: &'a MongoSandboxStore,
     scope: &'a mut TransactionScope<'session>,
@@ -351,6 +352,7 @@ fn seal_in_transaction_with_sandbox_boxed<'a, 'session>(
 }
 
 impl MongoSandboxStore {
+    #[cfg(test)]
     pub(crate) async fn seal_retirement_with_wake(
         &self,
         request: &RetireRequest<'_>,

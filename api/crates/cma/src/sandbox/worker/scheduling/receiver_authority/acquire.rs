@@ -17,6 +17,10 @@ fn renews_operation(persisted: &OperationContext, expected: &OperationContext) -
             }
 }
 
+fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
+    sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
+}
+
 impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
     pub(in crate::sandbox::worker::scheduling) async fn handle_displaced_claim(
         &self,
@@ -93,6 +97,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         }
         let status = persisted_sandbox_status(incumbent.lease.op_kind)?.as_str();
         let phases = self.store.sandbox_phases(status);
+        let sampled_at = Instant::now();
         let now_ms = phases.server_time_ms().await?;
         let available = incumbent.lease.lease_until_ms <= now_ms;
         let current_member = incumbent.lease.owner_member == scope.member_instance_id;
@@ -103,7 +108,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             }
             return Ok(None);
         }
-        let mut claim = if available {
+        let (mut claim, initial_clock) = if available {
             let epoch = if current_member {
                 incumbent.owner_epoch
             } else {
@@ -115,7 +120,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 .claim_expired_operation(&incumbent, scope.member_instance_id, epoch)
                 .await?
             {
-                Confirmed::Applied(claim) | Confirmed::Replayed(claim) => claim,
+                Confirmed::Applied(claim) | Confirmed::Replayed(claim) => (claim, None),
                 Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
             }
         } else if !current_member {
@@ -138,7 +143,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     .await?
             };
             match claimed {
-                Confirmed::Applied(claim) | Confirmed::Replayed(claim) => claim,
+                Confirmed::Applied(claim) | Confirmed::Replayed(claim) => (claim, None),
                 Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
             }
         } else if incumbent.lease.lease_until_ms.saturating_sub(now_ms)
@@ -146,15 +151,15 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 .unwrap_or(2_000)
         {
             match phases.renew_owned_operation_lease(&incumbent).await? {
-                OwnedLeaseRenewal::Renewed(updated) => *updated,
-                OwnedLeaseRenewal::AtDeadline => incumbent,
+                OwnedLeaseRenewal::Renewed(updated) => (*updated, None),
+                OwnedLeaseRenewal::AtDeadline => (incumbent, None),
                 OwnedLeaseRenewal::Mismatch => return Ok(None),
             }
         } else {
-            incumbent
+            (incumbent, Some((now_ms, sampled_at)))
         };
         let qualified = self
-            .qualify_claimed_operation(routing, scope, candidate, status, &mut claim)
+            .qualify_claimed_operation(routing, scope, candidate, status, &mut claim, initial_clock)
             .await;
         if matches!(&qualified, Ok(None) | Err(_)) {
             self.handle_displaced_claim(routing, &claim, candidate)
@@ -170,32 +175,37 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         candidate: &ScopedCandidate<SandboxId>,
         status: &'static str,
         claim: &mut OperationContext,
+        initial_clock: Option<(i64, Instant)>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
         let phases = self.store.sandbox_phases(status);
         // The receiver cannot grant an Executing lease past its deadline.
-        if claim.lease.phase == OpExecPhase::Executing
-            && claim.lease.deadline_at_ms <= phases.server_time_ms().await?
-        {
-            if !placement_accepts(routing, candidate)
-                || !matches!(
-                    phases
-                        .mark_fencing_rollback(claim, Some(RollbackCause::Deadline))
-                        .await?,
-                    Confirmed::Applied(_) | Confirmed::Replayed(_)
-                )
-            {
-                return Ok(None);
-            }
-            claim.lease.phase = OpExecPhase::FencingRollback;
-            let Some(persisted) = self
-                .store
-                .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
-                .await?
-                .filter(|persisted| renews_operation(persisted, claim))
-            else {
-                return Ok(None);
+        if claim.lease.phase == OpExecPhase::Executing {
+            let deadline_now_ms = match initial_clock {
+                Some((sampled_ms, sampled_at)) => advance_server_time_ms(sampled_ms, sampled_at),
+                None => phases.server_time_ms().await?,
             };
-            *claim = persisted;
+            if claim.lease.deadline_at_ms <= deadline_now_ms {
+                if !placement_accepts(routing, candidate)
+                    || !matches!(
+                        phases
+                            .mark_fencing_rollback(claim, Some(RollbackCause::Deadline))
+                            .await?,
+                        Confirmed::Applied(_) | Confirmed::Replayed(_)
+                    )
+                {
+                    return Ok(None);
+                }
+                claim.lease.phase = OpExecPhase::FencingRollback;
+                let Some(persisted) = self
+                    .store
+                    .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
+                    .await?
+                    .filter(|persisted| renews_operation(persisted, claim))
+                else {
+                    return Ok(None);
+                };
+                *claim = persisted;
+            }
         }
         // After takeover of a prepared Create whose predecessor left credential
         // issuance in Unknown, enter FencingRollback immediately (acceptance
@@ -321,6 +331,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 }) {
                     return Ok(None);
                 }
+                let server_sampled_at = Instant::now();
                 let server_now_ms = phases.server_time_ms().await?;
                 let op_remaining_ms = claim.lease.lease_until_ms.saturating_sub(server_now_ms);
                 let hard_remaining_ms = if claim.lease.phase == OpExecPhase::Executing {
@@ -338,7 +349,9 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     return Ok(None);
                 }
                 let mut refreshed = false;
+                let mut attempted_refresh = false;
                 if op_remaining_ms < min_ms {
+                    attempted_refresh = true;
                     match phases.renew_owned_operation_lease(claim).await? {
                         OwnedLeaseRenewal::Renewed(updated) => {
                             *claim = *updated;
@@ -349,6 +362,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     }
                 }
                 if placement_remaining_ms < min_ms {
+                    attempted_refresh = true;
                     let prev_until = view.valid_until();
                     if routing.refresh_placement_view(min_refresh).await {
                         let Some(next_view) = routing.snapshot(Instant::now()) else {
@@ -391,7 +405,11 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 }) {
                     return Ok(None);
                 }
-                let check_now_ms = phases.server_time_ms().await?;
+                let check_now_ms = if refreshed || attempted_refresh {
+                    phases.server_time_ms().await?
+                } else {
+                    advance_server_time_ms(server_now_ms, server_sampled_at)
+                };
                 let committed_op_ms = claim.lease.lease_until_ms.saturating_sub(check_now_ms);
                 let committed_hard_ms = if claim.lease.phase == OpExecPhase::Executing {
                     claim.lease.deadline_at_ms.saturating_sub(check_now_ms)
