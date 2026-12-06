@@ -45,7 +45,20 @@ impl Supervisor {
                     &target.name,
                 );
                 if DirectoryIdentity::inspect(&path)?.is_some() {
-                    return Err(invalid_slot_record());
+                    match self
+                        .verify_purge_conflict_cleanup_absence(
+                            permit,
+                            workspace,
+                            &request.slot,
+                            &request.rt_op_id,
+                            target,
+                        )
+                        .await?
+                    {
+                        Ok(true) => {}
+                        Ok(false) => return Err(invalid_slot_record()),
+                        Err(refusal) => return Ok(Err(refusal)),
+                    }
                 }
             }
         }

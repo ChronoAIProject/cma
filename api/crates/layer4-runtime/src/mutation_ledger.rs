@@ -1,6 +1,9 @@
 //! Indexed authority, private to the runtime. Serving integration is explicit.
 mod authority;
 mod budget;
+mod conflict_cleanup_checks;
+mod conflict_cleanup_evidence;
+pub(crate) use conflict_cleanup_evidence::ConflictCleanupFence;
 #[cfg(test)]
 mod crash_tests;
 #[cfg(test)]
