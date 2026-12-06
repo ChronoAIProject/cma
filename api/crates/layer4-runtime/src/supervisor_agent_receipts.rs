@@ -141,6 +141,7 @@ impl SlotBinding {
         mut self,
         config: &RuntimeConfig,
         plan: &layer3_adapter::AgentHomePlan,
+        writer: Option<SlotWriter>,
     ) -> Result<Self> {
         let adoption = self.home_adoption.take().ok_or_else(invalid_slot_record)?;
         if self.home_identity.is_some()
@@ -163,12 +164,15 @@ impl SlotBinding {
                 staging,
                 target: home,
             }
-            .publish()?;
+            .publish_unsynced()?;
         } else {
             adoption.replacement.require(&home)?;
         }
         self.home_identity = Some(adoption.replacement);
         self.home_plan_digest = Some(adoption.plan_digest);
+        if writer.is_some() {
+            self.writer = writer;
+        }
         self.write(config)?;
         Ok(self)
     }
@@ -226,7 +230,11 @@ impl SlotBinding {
         Self::read_record(&config.home, slot, &record)
     }
 
-    fn read_record(home: &Path, slot: &AgentSlot, record: &Path) -> Result<Option<Self>> {
+    pub(in crate::supervisor) fn read_record(
+        home: &Path,
+        slot: &AgentSlot,
+        record: &Path,
+    ) -> Result<Option<Self>> {
         let parent = record.parent().expect("slot record has an agent directory");
         if !crate::agent_home::existing_parents_are_directories(home, parent)? {
             return Ok(None);
@@ -292,59 +300,6 @@ impl SlotBinding {
             return Ok(stage);
         }
         Ok(stage.with_extension(self.worktree_stage_attempt.to_string()))
-    }
-}
-
-impl super::Supervisor {
-    pub(crate) fn matches_retained_worktree(
-        home: &Path,
-        workspace: &str,
-        name: &str,
-        incarnation_id: &str,
-    ) -> Result<bool> {
-        let tree = crate::worktree::expected_path(home, workspace, name);
-        if !crate::agent_home::existing_parents_are_directories(home, &tree)? {
-            return Ok(false);
-        }
-        let identity = DirectoryIdentity::inspect(&tree)?.ok_or_else(invalid_slot_record)?;
-        let root = home.join(".cma/agents");
-        let unconfirmed = || {
-            RuntimeError::rejected(
-                "worktree_incarnation_unconfirmed",
-                "the current Worktree lacks exact retained incarnation evidence",
-            )
-        };
-        if !crate::agent_home::existing_parents_are_directories(home, &root)? {
-            return Err(unconfirmed());
-        }
-        let mut outcome = None;
-        for entry in std::fs::read_dir(&root).map_err(slot_record_io)? {
-            let entry = entry.map_err(slot_record_io)?;
-            let name_on_disk = entry.file_name();
-            let slot = name_on_disk.to_str().ok_or_else(unconfirmed)?;
-            let slot = AgentSlot::new(slot);
-            let Some(binding) =
-                SlotBinding::read_record(home, &slot, &entry.path().join("slot.json"))?
-            else {
-                continue;
-            };
-            if binding.worktree.workspace != workspace
-                || binding.worktree.name != name
-                || binding.worktree_identity != Some(identity)
-            {
-                continue;
-            }
-            let operation = binding.worktree_operation()?;
-            let (registration, identity) = binding.registration.as_ref().ok_or_else(unconfirmed)?;
-            identity.require(registration)?;
-            if slot_registration(home, &binding.worktree, &tree, operation)?.as_ref()
-                != Some(registration)
-                || outcome.replace(operation == incarnation_id).is_some()
-            {
-                return Err(unconfirmed());
-            }
-        }
-        outcome.ok_or_else(unconfirmed)
     }
 }
 

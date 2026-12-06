@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use layer3_adapter::wire::v4::AgentProcessPlan;
 use layer3_adapter::AgentLaunch;
 
 use super::{AgentProcess, Supervisor, MAX_AGENT_SLOTS};
@@ -179,7 +178,11 @@ impl Supervisor {
             .await
     }
 
-    pub(super) async fn validate_launch(&self, launch: &AgentLaunch) -> Result<()> {
+    pub(super) async fn validate_launch(
+        &self,
+        launch: &AgentLaunch,
+        home_published: bool,
+    ) -> Result<()> {
         safe_component(launch.agent_id.as_str(), "agent id")?;
         let agents = self.agents.read().await;
         if agents.contains_key(&launch.agent_id) {
@@ -196,7 +199,9 @@ impl Supervisor {
         }
         drop(agents);
         let expected_home = self.config.agent_home(launch.agent_id.as_str());
-        if Path::new(&launch.home) != expected_home || !path_is_directory(&expected_home) {
+        if Path::new(&launch.home) != expected_home
+            || (home_published && !path_is_directory(&expected_home))
+        {
             return Err(RuntimeError::rejected(
                 "agent_home_invalid",
                 "agent launch does not name its materialized home",
@@ -247,28 +252,7 @@ impl Supervisor {
         validate_program(&launch.program, &launch.args)
     }
 
-    pub(crate) fn validate_slot_launch_plan(&self, plan: &AgentProcessPlan) -> Result<()> {
-        validate_program(&plan.program, &plan.args)?;
-        self.process_environment(&plan.env).map(drop)
-    }
-
-    pub(super) fn launch_environment(
-        &self,
-        launch: &AgentLaunch,
-    ) -> Result<BTreeMap<String, String>> {
-        let mut environment = self.process_environment(&launch.env)?;
-        environment.insert("HOME".into(), launch.home.clone());
-        environment.insert(
-            "CMA_BROWSER_SOCKET".into(),
-            crate::browser::directory(&self.config, &self.boot_id, launch.agent_id.as_str())
-                .join("browser.sock")
-                .to_string_lossy()
-                .into_owned(),
-        );
-        Ok(environment)
-    }
-
-    fn process_environment(
+    pub(super) fn process_environment(
         &self,
         overrides: &BTreeMap<String, String>,
     ) -> Result<BTreeMap<String, String>> {
@@ -291,7 +275,7 @@ impl Supervisor {
     }
 }
 
-fn validate_program(program: &str, args: &[String]) -> Result<()> {
+pub(super) fn validate_program(program: &str, args: &[String]) -> Result<()> {
     if program.is_empty()
         || program.contains('\0')
         || args.iter().any(|argument| argument.contains('\0'))
@@ -425,6 +409,7 @@ pub(super) fn verify_worktree_publication(
 pub(in crate::supervisor) fn reserve_worktree_stage_dir(
     config: &crate::config::RuntimeConfig,
     binding: &mut receipts::SlotBinding,
+    dirty_parents: &mut std::collections::BTreeSet<std::path::PathBuf>,
 ) -> Result<()> {
     use receipts::{invalid_slot_record, slot_record_io, DirectoryIdentity};
     loop {
@@ -436,9 +421,10 @@ pub(in crate::supervisor) fn reserve_worktree_stage_dir(
             binding.worktree_identity = None;
         } else {
             let parent = stage.parent().ok_or_else(invalid_slot_record)?;
-            crate::agent_home::ensure_parents(&config.home, parent)?;
-            match crate::fs_durability::create_dir(&stage) {
+            crate::agent_home::ensure_parents_deferred(&config.home, parent, dirty_parents)?;
+            match std::fs::create_dir(&stage) {
                 Ok(()) => {
+                    dirty_parents.insert(parent.to_path_buf());
                     binding.worktree_identity =
                         Some(DirectoryIdentity::inspect(&stage)?.ok_or_else(invalid_slot_record)?);
                     return Ok(());

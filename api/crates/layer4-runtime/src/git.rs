@@ -245,63 +245,77 @@ pub(crate) fn is_resolved_commit(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+pub(crate) fn loose_commit_object_exists(repository: &std::path::Path, oid: &str) -> bool {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    if !is_resolved_commit(oid) || !crate::worktree::repository_exists(repository).unwrap_or(false)
+    {
+        return false;
+    }
+    let (prefix, rest) = oid.split_at(2);
+    let path = repository.join(".git/objects").join(prefix).join(rest);
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return false;
+    }
+    let mut header = [0_u8; 7];
+    flate2::read::ZlibDecoder::new(file)
+        .read_exact(&mut header)
+        .is_ok()
+        && &header == b"commit "
+}
+
 /// Sync the newly created worktree checkout and its Git admin/ref/reflog
-/// metadata concurrently so ext4 batches independent journal commits.
+/// metadata in two concurrent waves (files, then unique directories) so ext4
+/// batches independent journal commits.
 pub(crate) fn sync_added_worktree(
     git_dir: &std::path::Path,
     worktree: &std::path::Path,
     branch: &str,
 ) -> std::io::Result<()> {
-    std::thread::scope(|scope| {
-        let meta = scope.spawn(|| sync_added_worktree_metadata(git_dir, worktree, branch));
-        let tree = crate::fs_durability::sync_tree(worktree);
-        let meta = meta
-            .join()
-            .unwrap_or_else(|_| Err(std::io::Error::other("metadata sync panicked")));
-        meta.and(tree)
-    })
-}
-
-fn sync_added_worktree_metadata(
-    git_dir: &std::path::Path,
-    worktree: &std::path::Path,
-    branch: &str,
-) -> std::io::Result<()> {
+    let mut files = Vec::new();
+    let mut dirs = std::collections::BTreeSet::new();
+    crate::fs_durability::collect_tree(worktree, &mut files, &mut dirs)?;
     let linked = std::fs::read_to_string(worktree.join(".git"))?;
-    let Some(admin) = linked
+    if let Some(admin) = linked
         .strip_prefix("gitdir: ")
         .map(str::trim_end)
         .map(std::path::Path::new)
-    else {
-        return crate::fs_durability::sync_tree(git_dir);
-    };
-    let refs_entry = git_dir.join(format!("refs/heads/{branch}"));
-    let logs_entry = git_dir.join(format!("logs/refs/heads/{branch}"));
-    let sync_ref = |entry: &std::path::Path| -> std::io::Result<()> {
-        if std::fs::symlink_metadata(entry).is_ok() {
-            crate::fs_durability::sync_tree(entry)?;
-            if let Some(parent) = entry.parent() {
-                crate::fs_durability::sync_parent(parent)?;
+    {
+        crate::fs_durability::collect_tree(admin, &mut files, &mut dirs)?;
+        dirs.insert(git_dir.to_path_buf());
+        for relative in [
+            format!("refs/heads/{branch}"),
+            format!("logs/refs/heads/{branch}"),
+        ] {
+            let entry = git_dir.join(relative);
+            if std::fs::symlink_metadata(&entry).is_ok() {
+                crate::fs_durability::collect_tree(&entry, &mut files, &mut dirs)?;
+                let mut cursor = entry.parent();
+                while let Some(dir) = cursor {
+                    if !dir.starts_with(git_dir) {
+                        break;
+                    }
+                    dirs.insert(dir.to_path_buf());
+                    if dir == git_dir {
+                        break;
+                    }
+                    cursor = dir.parent();
+                }
             }
         }
-        Ok(())
-    };
-    std::thread::scope(|scope| {
-        let admin_task = scope.spawn(|| crate::fs_durability::sync_tree(admin));
-        let refs_task = scope.spawn(|| sync_ref(&refs_entry));
-        let logs_task = scope.spawn(|| sync_ref(&logs_entry));
-        let dir_res = crate::fs_durability::sync_directory(git_dir);
-        let admin_res = admin_task
-            .join()
-            .unwrap_or_else(|_| Err(std::io::Error::other("admin sync panicked")));
-        let refs_res = refs_task
-            .join()
-            .unwrap_or_else(|_| Err(std::io::Error::other("ref sync panicked")));
-        let logs_res = logs_task
-            .join()
-            .unwrap_or_else(|_| Err(std::io::Error::other("reflog sync panicked")));
-        admin_res.and(dir_res).and(refs_res).and(logs_res)
-    })
+    } else {
+        crate::fs_durability::collect_tree(git_dir, &mut files, &mut dirs)?;
+    }
+    crate::fs_durability::sync_batch(&files, |file| crate::fs_durability::sync_file(file))?;
+    crate::fs_durability::sync_dir_set(dirs)
 }
 
 #[cfg(test)]
