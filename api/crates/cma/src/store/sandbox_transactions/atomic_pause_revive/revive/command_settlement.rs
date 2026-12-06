@@ -15,7 +15,7 @@ impl MongoSandboxStore {
             CommandReviveOperation, ReviveSettlement, ReviveTriggerOutcome,
         };
         use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
-        use layer2_core::sandbox::AgentStatus;
+        use layer2_core::sandbox::{AgentStatus, SandboxStatus};
 
         self.settle_revive_trigger(
             session,
