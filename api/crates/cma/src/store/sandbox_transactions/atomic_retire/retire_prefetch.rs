@@ -1,0 +1,194 @@
+//! Single-round-trip snapshot discovery for sandbox retirement admission.
+
+use layer2_core::{SandboxId, SubjectId};
+use mongodb::bson::{doc, Bson, Document};
+use mongodb::ClientSession;
+
+use super::{corrupt, Parent};
+use crate::store::sandbox_credentials::{
+    issuance::COLLECTION as ISSUANCE, retirement_identity::retirement_material_projection,
+    SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS,
+};
+use crate::store::sandbox_transactions::{ApplyError, MongoSandboxStore};
+
+pub(in crate::store) struct RetirePrefetch {
+    pub outbox_debts: Vec<Document>,
+    pub issuance: Option<Document>,
+    pub credentials: Vec<Document>,
+    pub revocations: Vec<Document>,
+    pub agents: Vec<Document>,
+    pub worktrees: Vec<Document>,
+    pub workspaces: Vec<Document>,
+    pub bindings: Vec<Document>,
+    pub sandbox_usage: Option<Option<Document>>,
+}
+
+pub(super) async fn load_for_seal(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    owner: &SubjectId,
+) -> Result<Option<(Parent, RetirePrefetch)>, ApplyError> {
+    let pipeline = build_pipeline(store, sandbox_id.as_str(), owner.as_str());
+    let mut cursor = store
+        .sandboxes
+        .aggregate(pipeline)
+        .batch_size(2)
+        .session(&mut *tx)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if !cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
+        return Ok(None);
+    }
+    let mut batch = cursor.deserialize_current().map_err(ApplyError::Driver)?;
+    if cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
+        return Err(corrupt("multiple sandbox rows matched retirement seal"));
+    }
+    let parent = Parent::from_row(take_doc(&mut batch, "sandbox")?)?;
+    let prefetch = RetirePrefetch {
+        outbox_debts: take_docs(&mut batch, "outbox_debts")?,
+        issuance: take_first_doc(&mut batch, "issuance")?,
+        credentials: take_docs(&mut batch, "credentials")?,
+        revocations: take_docs(&mut batch, "revocations")?,
+        agents: take_docs(&mut batch, "agents")?,
+        worktrees: take_docs(&mut batch, "worktrees")?,
+        workspaces: take_docs(&mut batch, "workspaces")?,
+        bindings: take_docs(&mut batch, "bindings")?,
+        sandbox_usage: Some(take_first_doc(&mut batch, "usage")?),
+    };
+    Ok(Some((parent, prefetch)))
+}
+
+fn build_pipeline(store: &MongoSandboxStore, sandbox_id: &str, owner: &str) -> Vec<Document> {
+    let mut pipeline = vec![
+        doc! { "$match": { "_id": sandbox_id, "owner": owner } },
+        doc! { "$replaceWith": { "sandbox": "$$ROOT" } },
+    ];
+    lookup(
+        &mut pipeline,
+        "outbox_debts",
+        vec![doc! { "$match": { "sandbox_id": sandbox_id, "owner_id": owner } }],
+        "outbox_debts",
+    );
+    lookup(
+        &mut pipeline,
+        ISSUANCE,
+        vec![
+            doc! { "$match": { "_id": sandbox_id } },
+            doc! { "$limit": 1_i64 },
+        ],
+        "issuance",
+    );
+    lookup(
+        &mut pipeline,
+        SANDBOX_CREDENTIALS,
+        vec![
+            doc! { "$match": { "sandbox_id": sandbox_id } },
+            doc! { "$project": retirement_material_projection() },
+        ],
+        "credentials",
+    );
+    lookup(
+        &mut pipeline,
+        SANDBOX_CREDENTIAL_REVOCATIONS,
+        vec![doc! { "$match": { "sandbox_id": sandbox_id } }],
+        "revocations",
+    );
+    lookup(
+        &mut pipeline,
+        store.agents.name(),
+        vec![
+            doc! { "$match": { "sandbox_id": sandbox_id, "status": { "$ne": "deleted" } } },
+            doc! { "$sort": { "_id": 1 } },
+            doc! { "$limit": 16_i64 },
+        ],
+        "agents",
+    );
+    lookup(
+        &mut pipeline,
+        store.worktrees.name(),
+        vec![doc! { "$match": { "sandbox_id": sandbox_id, "status": { "$ne": "removed" } } }],
+        "worktrees",
+    );
+    lookup(
+        &mut pipeline,
+        store.workspaces.name(),
+        vec![doc! { "$match": { "sandbox_id": sandbox_id, "status": { "$ne": "removed" } } }],
+        "workspaces",
+    );
+    lookup(
+        &mut pipeline,
+        store.bindings.records.name(),
+        vec![
+            doc! { "$match": {
+                "record.sandbox_id": sandbox_id,
+                "record.owner": owner,
+                "record.state.status": { "$ne": "retired" },
+            } },
+            doc! { "$sort": { "_id": 1 } },
+        ],
+        "bindings",
+    );
+    lookup(
+        &mut pipeline,
+        store.sandbox_usage.name(),
+        vec![
+            doc! { "$match": { "_id": sandbox_id } },
+            doc! { "$limit": 1_i64 },
+        ],
+        "usage",
+    );
+    pipeline
+}
+
+fn lookup(pipeline: &mut Vec<Document>, from: &str, subpipeline: Vec<Document>, field: &str) {
+    pipeline.push(doc! { "$lookup": {
+        "from": from,
+        "pipeline": subpipeline,
+        "as": field,
+    }});
+}
+
+fn take_doc(batch: &mut Document, field: &str) -> Result<Document, ApplyError> {
+    match batch.remove(field) {
+        Some(Bson::Document(doc)) => Ok(doc),
+        _ => Err(corrupt(format!("missing retirement prefetch {field}"))),
+    }
+}
+
+fn take_docs(batch: &mut Document, field: &str) -> Result<Vec<Document>, ApplyError> {
+    let Some(Bson::Array(items)) = batch.remove(field) else {
+        return Err(corrupt(format!("missing retirement prefetch {field}")));
+    };
+    items
+        .into_iter()
+        .map(|item| match item {
+            Bson::Document(doc) => Ok(doc),
+            _ => Err(corrupt(format!("invalid retirement prefetch {field}"))),
+        })
+        .collect()
+}
+
+pub(in crate::store) fn matches_migrated_debt(
+    row: &Document,
+    keys: &[String; 3],
+    fence: i64,
+) -> bool {
+    let fence_ok = match row.get("op_fence") {
+        Some(Bson::Int64(value)) => *value == fence,
+        Some(Bson::Int32(value)) => i64::from(*value) == fence,
+        _ => false,
+    };
+    fence_ok
+        && !row.contains_key("op_id")
+        && !row.contains_key("resource_id")
+        && !row.contains_key("resource_kind")
+        && row
+            .get_str("_id")
+            .ok()
+            .is_some_and(|id| keys.iter().any(|key| key == id))
+}
+
+fn take_first_doc(batch: &mut Document, field: &str) -> Result<Option<Document>, ApplyError> {
+    Ok(take_docs(batch, field)?.into_iter().next())
+}

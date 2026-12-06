@@ -1,9 +1,13 @@
 //! Session-bound writes for lifecycle documents and their asynchronous metadata.
 
-use std::{error::Error, fmt};
-
 use bson::{doc, Bson, Document};
 use mongodb::{ClientSession, Collection};
+
+#[path = "guarded_types.rs"]
+mod types;
+pub use types::{
+    FenceCheck, GuardedWriteError, PreemptionOutcome, RuntimeGenerationField, TransitionOutcome,
+};
 
 const LEASE: &str = "op_lease";
 const FENCE: &str = "op_fence";
@@ -14,83 +18,15 @@ const STATUS: &str = "status";
 const REVISION: &str = "revision";
 const TERMINAL_STATUSES: [&str; 3] = ["retired", "deleted", "removed"];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TransitionOutcome {
-    Applied,
-    Superseded,
-    StaleFence,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FenceCheck {
-    Current,
-    Superseded,
-    StaleFence,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PreemptionOutcome {
-    Applied { fence: u64 },
-    Superseded,
-    StaleFence,
-}
-
-/// Location of the persisted generation that authorized a metadata write.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RuntimeGenerationField {
-    AgentConversation,
-    SandboxProvision,
-}
-
-impl RuntimeGenerationField {
-    fn path(self) -> &'static str {
-        match self {
-            Self::AgentConversation => "record.conversation.runtime_generation",
-            Self::SandboxProvision => "record.runtime.provision_generation",
-        }
-    }
-}
-
-#[derive(Debug)]
-pub enum GuardedWriteError {
-    Invalid(String),
-    Mongo(mongodb::error::Error),
-}
-
-impl fmt::Display for GuardedWriteError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Invalid(message) => formatter.write_str(message),
-            Self::Mongo(error) => error.fmt(formatter),
-        }
-    }
-}
-
-impl Error for GuardedWriteError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Invalid(_) => None,
-            Self::Mongo(error) => Some(error),
-        }
-    }
-}
-
-impl From<mongodb::error::Error> for GuardedWriteError {
-    fn from(error: mongodb::error::Error) -> Self {
-        Self::Mongo(error)
-    }
-}
-
 fn nonterminal() -> Document {
     doc! { STATUS: { "$nin": TERMINAL_STATUSES } }
 }
 
 fn touches(path: &str, protected: &str) -> bool {
-    fn is_descendant(path: &str, parent: &str) -> bool {
-        path.strip_prefix(parent)
+    let is_descendant = |p: &str, parent: &str| {
+        p.strip_prefix(parent)
             .is_some_and(|suffix| suffix.starts_with('.'))
-    }
-
+    };
     path == protected || is_descendant(path, protected) || is_descendant(protected, path)
 }
 
@@ -277,14 +213,14 @@ fn lifecycle_filter(
 }
 
 /// Take over a document in any nonterminal status and return the new fence.
-/// The supplied lease replaces the old lease. A resource with no prior lease
-/// starts at fence one. Use the same transaction for related quota and debt writes.
+/// The supplied lease replaces the old lease; a resource with no prior lease
+/// starts at fence one.
 pub async fn preempt_with_fence(
     coll: &Collection<Document>,
     session: &mut ClientSession,
     id: &str,
-    mut new_lease: Document,
-    mut mutation: Document,
+    new_lease: Document,
+    mutation: Document,
 ) -> Result<PreemptionOutcome, GuardedWriteError> {
     validate_mutation(&mutation, &[LEASE])?;
     let Some(document) = read_lifecycle(coll, session, id).await? else {
@@ -297,6 +233,35 @@ pub async fn preempt_with_fence(
         return Ok(PreemptionOutcome::Superseded);
     }
     let current = stored_fence(&document)?;
+    preempt_cas(coll, session, id, current, new_lease, mutation).await
+}
+
+/// Take over a nonterminal document whose fence was already read in this
+/// snapshot transaction, running the same guarded compare-and-swap.
+pub async fn preempt_with_known_fence(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    current_fence: Option<u64>,
+    new_lease: Document,
+    mutation: Document,
+) -> Result<PreemptionOutcome, GuardedWriteError> {
+    validate_mutation(&mutation, &[LEASE])?;
+    let current = current_fence
+        .map(|fence| crate::signed(fence, FENCE))
+        .transpose()
+        .map_err(GuardedWriteError::Invalid)?;
+    preempt_cas(coll, session, id, current, new_lease, mutation).await
+}
+
+async fn preempt_cas(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    current: Option<i64>,
+    mut new_lease: Document,
+    mut mutation: Document,
+) -> Result<PreemptionOutcome, GuardedWriteError> {
     let next = current.unwrap_or_default().checked_add(1).ok_or_else(|| {
         GuardedWriteError::Invalid("op_fence exceeds the BSON integer range".into())
     })?;
@@ -308,8 +273,6 @@ pub async fn preempt_with_fence(
         .get_document_mut("$set")
         .expect("validated update operator")
         .insert(LEASE, new_lease);
-
-    // The compare-and-swap binds the replacement to the fence used to compute it.
     let mut filter = doc! { "_id": id, FENCE_PATH: current };
     filter.extend(nonterminal());
     let result = coll

@@ -181,7 +181,7 @@ async fn read_database(
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Option<Binary>, TransactionLogError> {
-    let agent_revision = i64::try_from(agent_revision).map_err(|_| corrupt())?;
+    let _ = i64::try_from(agent_revision).map_err(|_| corrupt())?;
     let rows = majority_collection::<Document>(database, COLLECTION);
     let query = crate::store::stale_turns::find_with_proof_budget(
         &rows,
@@ -189,10 +189,19 @@ async fn read_database(
         session,
         snapshot,
     );
-    let Some(row) = measure_evidence_read(EvidenceRead::SegmentedPoint, query)
+    let row = measure_evidence_read(EvidenceRead::SegmentedPoint, query)
         .await
-        .map_err(TransactionLogError::Driver)?
-    else {
+        .map_err(TransactionLogError::Driver)?;
+    decode_optional(row, head, agent_revision)
+}
+
+pub(super) fn decode_optional(
+    row: Option<Document>,
+    head: &Head,
+    agent_revision: u64,
+) -> Result<Option<Binary>, TransactionLogError> {
+    let agent_revision = i64::try_from(agent_revision).map_err(|_| corrupt())?;
+    let Some(row) = row else {
         return Ok(None);
     };
     let proof: ActiveProof = bson::deserialize_from_document(row.clone()).map_err(|_| corrupt())?;

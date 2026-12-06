@@ -147,6 +147,27 @@ pub(super) async fn lifecycle_event_for_document(
         event,
         expected_revision,
         super::sandboxes::read_sandbox,
+        None,
+    )
+    .await
+}
+
+pub(super) async fn lifecycle_event_for_document_with_usage(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    document: &Document,
+    event: &SandboxEvent,
+    expected_revision: Option<u64>,
+    prefetched_usage: Option<Option<Document>>,
+) -> Result<Sandbox, TransactionEventError> {
+    lifecycle_event_from_document_with(
+        store,
+        session,
+        document,
+        event,
+        expected_revision,
+        super::sandboxes::read_sandbox,
+        prefetched_usage,
     )
     .await
 }
@@ -168,6 +189,7 @@ pub(super) async fn lifecycle_event_for_access_grant_document(
         event,
         expected_revision,
         super::agent_access_requests::grant::read_sandbox_for_access_grant,
+        None,
     )
     .await
     .map(|_| ())
@@ -194,6 +216,7 @@ async fn lifecycle_event_with(
         event,
         expected_revision,
         read_sandbox,
+        None,
     )
     .await
     .map(|_| ())
@@ -206,9 +229,10 @@ async fn lifecycle_event_from_document_with(
     event: &SandboxEvent,
     expected_revision: Option<u64>,
     read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+    prefetched_usage: Option<Option<Document>>,
 ) -> Result<Sandbox, TransactionEventError> {
     let sandbox = read_sandbox(document).map_err(TransactionEventError::Domain)?;
-    record(
+    record_observation(
         store,
         session,
         &sandbox,
@@ -219,6 +243,7 @@ async fn lifecycle_event_from_document_with(
             expected_revision.unwrap_or(sandbox.revision),
         ),
         UsageObservation::Lifecycle,
+        prefetched_usage,
     )
     .await?;
     Ok(sandbox)
@@ -258,11 +283,13 @@ pub(super) async fn record(
         at,
         expected_source,
         mode,
+        None,
     )
     .await
     .map(|_| ())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn record_observation(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -271,8 +298,9 @@ async fn record_observation(
     at: &str,
     expected_source: (u64, u64),
     mode: impl Into<UsageObservation>,
+    prefetched_current: Option<Option<Document>>,
 ) -> Result<Option<UsageEvent>, TransactionEventError> {
-    let recorded = record_collections(
+    let recorded = record_collections_with_current(
         (&store.sandbox_usage, &store.sandbox_usage_events),
         session,
         sandbox,
@@ -280,6 +308,7 @@ async fn record_observation(
         at,
         expected_source,
         mode,
+        prefetched_current,
     )
     .await?;
     let Some((state, event)) = recorded else {
@@ -303,12 +332,42 @@ pub(super) async fn record_collections(
     expected_source: (u64, u64),
     mode: impl Into<UsageObservation>,
 ) -> Result<Option<(SandboxUsage, UsageEvent)>, TransactionEventError> {
-    let current = collections
-        .0
-        .find_one(doc! { "_id": sandbox.id.as_str() })
-        .session(&mut *session)
-        .await
-        .map_err(TransactionEventError::Driver)?;
+    record_collections_with_current(
+        collections,
+        session,
+        sandbox,
+        source_seq,
+        at,
+        expected_source,
+        mode,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn record_collections_with_current(
+    collections: (
+        &mongodb::Collection<Document>,
+        &mongodb::Collection<Document>,
+    ),
+    session: &mut ClientSession,
+    sandbox: &Sandbox,
+    source_seq: u64,
+    at: &str,
+    expected_source: (u64, u64),
+    mode: impl Into<UsageObservation>,
+    prefetched_current: Option<Option<Document>>,
+) -> Result<Option<(SandboxUsage, UsageEvent)>, TransactionEventError> {
+    let current = match prefetched_current {
+        Some(current) => current,
+        None => collections
+            .0
+            .find_one(doc! { "_id": sandbox.id.as_str() })
+            .session(&mut *session)
+            .await
+            .map_err(TransactionEventError::Driver)?,
+    };
     let previous = current
         .as_ref()
         .map(read_state)

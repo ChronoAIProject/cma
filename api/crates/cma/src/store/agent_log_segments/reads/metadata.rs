@@ -1,13 +1,46 @@
 use super::*;
 use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
 
+pub(in crate::store::agent_log_segments) struct PrefetchedHead {
+    pub head: Option<Document>,
+    pub corrupt_audit: Option<Document>,
+}
+
 pub(in crate::store) async fn read_head(
     store: &MongoSandboxStore,
     aggregate: &Document,
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Head> {
-    read_head_from(&database(store), aggregate, session, snapshot, None, None).await
+    read_head_from(
+        &database(store),
+        aggregate,
+        session,
+        snapshot,
+        None,
+        None,
+        None,
+    )
+    .await
+}
+
+pub(in crate::store::agent_log_segments) async fn read_head_with_prefetched(
+    store: &MongoSandboxStore,
+    aggregate: &Document,
+    session: &mut ClientSession,
+    snapshot: bool,
+    prefetched: Option<PrefetchedHead>,
+) -> Result<Head> {
+    read_head_from(
+        &database(store),
+        aggregate,
+        session,
+        snapshot,
+        None,
+        None,
+        prefetched,
+    )
+    .await
 }
 
 pub(in crate::store::agent_log_segments) async fn read_export_head(
@@ -24,6 +57,7 @@ pub(in crate::store::agent_log_segments) async fn read_export_head(
         true,
         Some((max_entries, max_bytes)),
         None,
+        None,
     )
     .await
 }
@@ -35,45 +69,59 @@ pub(in crate::store::agent_log_segments) async fn read_head_from(
     snapshot: bool,
     tail_budget: Option<(i64, i64)>,
     mut budget: Option<&mut PreviewBudget>,
+    prefetched: Option<PrefetchedHead>,
 ) -> Result<Head> {
     let agent = crate::store::agents::read_agent(aggregate)?;
     if aggregate.contains_key(QUARANTINE_FIELD) {
         return Err(corrupt().into());
     }
     let (incarnation, revision) = read_format(aggregate)?.ok_or_else(corrupt)?;
-    let audits = majority_collection::<Document>(db, AUDITS);
-    if one(
-        &audits,
-        doc! {"agent_id":agent.id.as_str(),"incarnation":incarnation,"status":"corrupt"},
-        Some(doc! {"_id":1}),
-        None,
-        session,
-        snapshot,
-        budget.as_deref_mut(),
-    )
-    .await?
-    .is_some()
-    {
+    let (prefetched_head, prefetched_audit) = match prefetched {
+        Some(prefetched) => (Some(prefetched.head), Some(prefetched.corrupt_audit)),
+        None => (None, None),
+    };
+    let has_corrupt_audit = match prefetched_audit {
+        Some(None) => false,
+        Some(Some(ref row)) if row.get_str("incarnation").ok() == Some(incarnation) => true,
+        None | Some(Some(_)) => {
+            let audits = majority_collection::<Document>(db, AUDITS);
+            one(
+                &audits,
+                doc! {"agent_id":agent.id.as_str(),"incarnation":incarnation,"status":"corrupt"},
+                Some(doc! {"_id":1}),
+                None,
+                session,
+                snapshot,
+                budget.as_deref_mut(),
+            )
+            .await?
+            .is_some()
+        }
+    };
+    if has_corrupt_audit {
         return Err(SandboxStoreError::Corrupt(
             "Agent log is quarantined by an integrity audit".into(),
         )
         .into());
     }
 
-    let heads = majority_collection(db, HEADS);
-    let head = Head::read(
-        one(
-            &heads,
-            doc! {"_id":agent.id.as_str()},
-            None,
-            None,
-            session,
-            snapshot,
-            budget.as_deref_mut(),
-        )
-        .await?
-        .ok_or_else(corrupt)?,
-    )?;
+    let head_doc = match prefetched_head {
+        Some(doc) => doc,
+        None => {
+            let heads = majority_collection(db, HEADS);
+            one(
+                &heads,
+                doc! {"_id":agent.id.as_str()},
+                None,
+                None,
+                session,
+                snapshot,
+                budget.as_deref_mut(),
+            )
+            .await?
+        }
+    };
+    let head = Head::read(head_doc.ok_or_else(corrupt)?)?;
     if head.agent_id != agent.id.as_str()
         || head.incarnation != incarnation
         || head.revision != revision
@@ -279,7 +327,16 @@ pub(in crate::store::agent_log_segments) async fn preview_head(
     session: &mut ClientSession,
     budget: &mut PreviewBudget,
 ) -> Result<Head> {
-    read_head_from(&database(store), row, session, true, None, Some(budget)).await
+    read_head_from(
+        &database(store),
+        row,
+        session,
+        true,
+        None,
+        Some(budget),
+        None,
+    )
+    .await
 }
 pub(in crate::store::agent_log_segments) async fn preview_seal_at(
     store: &MongoSandboxStore,

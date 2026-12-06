@@ -35,6 +35,51 @@ pub(in crate::store) async fn append_in_transaction_with_sandbox(
     Ok((event, sandbox))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(in crate::store) async fn append_after_sandbox_update(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    aggregate: &Document,
+    sandbox_id: &SandboxId,
+    seq: u64,
+    appended_at: String,
+    kind: SandboxEventKind,
+    prefetched_usage: Option<Option<Document>>,
+) -> Result<(SandboxEvent, Sandbox), TransactionEventError> {
+    crate::store::work_schema::require(aggregate)
+        .map_err(SandboxStoreError::Corrupt)
+        .map_err(TransactionEventError::Domain)?;
+    let event = SandboxEvent {
+        sandbox_id: sandbox_id.clone(),
+        seq,
+        appended_at,
+        kind,
+    };
+    let document = event_document(&event).map_err(TransactionEventError::Domain)?;
+    store
+        .sandbox_events
+        .insert_one(document)
+        .session(&mut *session)
+        .await
+        .map_err(|error| {
+            if is_duplicate_key(&error) {
+                TransactionEventError::Domain(SandboxStoreError::SequenceConflict)
+            } else {
+                TransactionEventError::Driver(error)
+            }
+        })?;
+    let sandbox = crate::store::sandbox_usage::lifecycle_event_for_document_with_usage(
+        store,
+        session,
+        aggregate,
+        &event,
+        None,
+        prefetched_usage,
+    )
+    .await?;
+    Ok((event, sandbox))
+}
+
 /// Append a validated grant revision using its scoped usage reader.
 pub(in crate::store) async fn append_access_grant_in_transaction(
     store: &MongoSandboxStore,

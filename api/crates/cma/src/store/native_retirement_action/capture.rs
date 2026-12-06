@@ -2,11 +2,10 @@
 use super::transaction::{child_error as invalid, prior_pool_claim, PriorPoolClaim};
 use super::{debt_writer_error, MongoSandboxStore};
 use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
-use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
-use layer2_core::sandbox::{
-    store::{retirement_debt_is_local, SandboxStoreError},
-    Sandbox,
+use crate::store::sandbox_transactions::{
+    atomic_retire::RetirePrefetch, ApplyError as RetirementApplyError,
 };
+use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
 use layer2_core::CompensationDebtKind;
 use mongodb::{
     bson::{self, doc, Bson, Document},
@@ -14,9 +13,12 @@ use mongodb::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod close_agents;
 mod credential_authority;
 mod detached_home;
 mod mint;
+
+pub(super) use close_agents::close_agents;
 
 use crate::store::outbox_debts::{
     CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef,
@@ -186,6 +188,7 @@ pub(in crate::store) async fn retirement_inventory(
     tx: &mut ClientSession,
     parent: &Document,
     retire: &Origin,
+    mut prefetch: Option<&mut RetirePrefetch>,
 ) -> Result<RetirementInventory, RetirementApplyError> {
     use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
     let mut sandbox: Sandbox = decode(parent, "record")?;
@@ -209,21 +212,11 @@ pub(in crate::store) async fn retirement_inventory(
     .then(|| sandbox.work.next_fence.checked_sub(1))
     .flatten();
 
-    let mut earlier = database
-        .collection::<Document>("outbox_debts")
-        .find(doc! {
-            "sandbox_id": retire.sandbox_id.as_str(),
-            "owner_id": retire.owner_id.as_str(),
-        })
-        .session(&mut *tx)
-        .await
-        .map_err(RetirementApplyError::Driver)?;
-    while let Some(row) = earlier
-        .next(&mut *tx)
-        .await
-        .transpose()
-        .map_err(RetirementApplyError::Driver)?
-    {
+    let earlier_rows = match prefetch.as_mut() {
+        Some(prefetch) => std::mem::take(&mut prefetch.outbox_debts),
+        None => load_earlier_debts(&database, tx, retire).await?,
+    };
+    for row in earlier_rows {
         let kind: CompensationDebtKind = decode(&row, "kind")?;
         let reference =
             super::transaction::inherited_reference(store, tx, &row, retire, kind).await?;
@@ -272,12 +265,15 @@ pub(in crate::store) async fn retirement_inventory(
         ));
     }
 
-    let issuance = database
-        .collection::<Document>("sandbox_credential_issuance")
-        .find_one(doc! { "_id": retire.sandbox_id.as_str() })
-        .session(&mut *tx)
-        .await
-        .map_err(RetirementApplyError::Driver)?;
+    let issuance = match prefetch.as_mut() {
+        Some(prefetch) => prefetch.issuance.take(),
+        None => database
+            .collection::<Document>("sandbox_credential_issuance")
+            .find_one(doc! { "_id": retire.sandbox_id.as_str() })
+            .session(&mut *tx)
+            .await
+            .map_err(RetirementApplyError::Driver)?,
+    };
     mint::require_accounted_marker(
         parent,
         issuance.is_some() || historical.original_mint || prepared_predecessor,
@@ -340,9 +336,15 @@ pub(in crate::store) async fn retirement_inventory(
         .filter(|_| sandbox.credential.source.is_managed())
         .collect();
     if sandbox.credential.source.is_managed() {
+        let prefetched = prefetch.as_mut().map(|prefetch| {
+            (
+                std::mem::take(&mut prefetch.credentials),
+                std::mem::take(&mut prefetch.revocations),
+            )
+        });
         inventory
             .credential_authority
-            .collect_keys(&database, tx, retire, &mut keys)
+            .collect_keys(&database, tx, retire, &mut keys, prefetched)
             .await?;
     }
     let mut generations_by_key = BTreeMap::new();
@@ -398,82 +400,30 @@ fn decode<T: serde::de::DeserializeOwned>(
     .map_err(invalid)
 }
 
-pub(super) async fn close_agents(
-    store: &MongoSandboxStore,
-    scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
-    origin: &Origin,
-    at: &str,
-    lease: &Document,
-) -> Result<(), RetirementApplyError> {
-    use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget};
-    use crate::store::agent_log_integrity::TransactionLogError;
-    use crate::store::agent_log_segments::{
-        conversation::{publish_retirement, RetirementPublication},
-        read_format,
-    };
-    use crate::store::agents::read_agent;
-
-    const PAGE_SIZE: u32 = 16;
-    let filter = doc! {
-        "sandbox_id": origin.sandbox_id.as_str(), "status": {"$ne": "deleted"},
-    };
-    loop {
-        let rows = scope
-            .find_page(&store.agents, filter.clone(), doc! {"_id": 1}, PAGE_SIZE)
-            .await
-            .map_err(RetirementApplyError::Driver)?;
-        let last_page = rows.len() < PAGE_SIZE as usize;
-        for row in rows {
-            let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
-            super::transaction::child_status_fields(&row, origin, "deleted")?;
-            if !retirement_debt_is_local(&current) {
-                return Err(RetirementApplyError::Domain(SandboxStoreError::Conflict));
-            }
-            let (mut next, mut logs) = crate::sandbox::native_retire::terminal_agent(&current, at)
-                .map_err(RetirementApplyError::Domain)?;
-            crate::store::agent_conversation_store::checkpoint::finish_published_text(
-                &row, &current, &mut next, &mut logs,
-            )
-            .map_err(RetirementApplyError::Domain)?;
-            let retirement = RetirementPublication {
-                current: &current,
-                next: &next,
-                logs: &logs,
-                lease: lease.clone(),
-            };
-            let (fence, event_cursor) = if read_format(&row)
-                .map_err(RetirementApplyError::Domain)?
-                .is_some()
-            {
-                publish_retirement(store, scope, retirement)
-                    .await
-                    .map_err(|error| match error {
-                        TransactionLogError::Driver(error) => RetirementApplyError::Driver(error),
-                        TransactionLogError::Domain(error) => RetirementApplyError::Domain(error),
-                    })?
-            } else {
-                scope
-                    .publish_legacy_retirement(store, &row, retirement)
-                    .await?
-            };
-            scope
-                .settle_retired_agent(
-                    store,
-                    CommandSettlementTarget {
-                        previous_agent: &current,
-                        op_id: &origin.op_id,
-                        op_fence: fence,
-                    },
-                    CommandCutoff { event_cursor, at },
-                    &next,
-                    lease,
-                )
-                .await?;
-        }
-        if last_page {
-            return Ok(());
-        }
+async fn load_earlier_debts(
+    database: &mongodb::Database,
+    tx: &mut ClientSession,
+    retire: &Origin,
+) -> Result<Vec<Document>, RetirementApplyError> {
+    let mut cursor = database
+        .collection::<Document>("outbox_debts")
+        .find(doc! {
+            "sandbox_id": retire.sandbox_id.as_str(),
+            "owner_id": retire.owner_id.as_str(),
+        })
+        .session(&mut *tx)
+        .await
+        .map_err(RetirementApplyError::Driver)?;
+    let mut rows = Vec::new();
+    while let Some(row) = cursor
+        .next(&mut *tx)
+        .await
+        .transpose()
+        .map_err(RetirementApplyError::Driver)?
+    {
+        rows.push(row);
     }
+    Ok(rows)
 }
 
 #[cfg(test)]

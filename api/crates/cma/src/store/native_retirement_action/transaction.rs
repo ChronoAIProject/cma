@@ -1,24 +1,24 @@
 use super::*;
-use crate::sandbox::native_retire::{
-    original_home_targets, original_native_runtime_id, retirement_home_payload_covers,
-};
 use crate::store::outbox_debts::{
-    decode_migrated_credential, verify_stored_identity, CredentialTarget, DebtPayload,
-    HomeReleaseTarget, Origin, PoolClaimCleanupPayload, POOL_CLAIM_ADOPTED_EVIDENCE,
+    verify_stored_identity, Origin, PoolClaimCleanupPayload, POOL_CLAIM_ADOPTED_EVIDENCE,
 };
+use crate::store::sandbox_transactions::atomic_retire::RetirePrefetch;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
+use cma_am_mongo_primitives::guarded::{
+    preempt_with_fence, preempt_with_known_fence, GuardedWriteError, PreemptionOutcome,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{SandboxEventKind, WorkspaceStatus};
 use layer2_core::WorkspaceId;
-use layer2_core::{CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
+use layer2_core::{DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::Bson;
 use mongodb::Collection;
-use std::collections::BTreeSet;
 
 mod attempts;
+mod historical;
 mod reconciliation;
 pub(super) use attempts::{RetirementAttemptError, RetirementTransactionStart};
+pub(super) use historical::HistoricalObligations;
 
 pub(super) fn positive_integer(row: &Document, field: &str) -> Result<u64, ApplyError> {
     let value = match row.get(field) {
@@ -258,9 +258,10 @@ fn close_agents_boxed<'a, 'session>(
     origin: &'a Origin,
     at: &'a str,
     lease: &'a Document,
-) -> futures_util::future::BoxFuture<'a, Result<(), ApplyError>> {
+    prefetched: Option<Vec<Document>>,
+) -> futures_util::future::BoxFuture<'a, Result<bool, ApplyError>> {
     Box::pin(super::capture::close_agents(
-        store, scope, origin, at, lease,
+        store, scope, origin, at, lease, prefetched,
     ))
 }
 
@@ -271,6 +272,7 @@ pub(super) async fn close_hierarchy(
     at: &str,
     now_ms: i64,
     member: &str,
+    mut prefetch: Option<&mut RetirePrefetch>,
 ) -> Result<(), ApplyError> {
     let lease = ActiveOpLease::successor(
         None,
@@ -281,10 +283,32 @@ pub(super) async fn close_hierarchy(
     )
     .ok_or_else(|| child_error("invalid retirement child lease"))?;
     let lease = mongodb::bson::serialize_to_document(&lease).map_err(child_error)?;
-    close_agents_boxed(store, scope, origin, at, &lease).await?;
-    scope
-        .close_retirement_workspaces(store, origin, at, &lease)
-        .await
+    let closed_agents = close_agents_boxed(
+        store,
+        scope,
+        origin,
+        at,
+        &lease,
+        prefetch
+            .as_mut()
+            .map(|prefetch| std::mem::take(&mut prefetch.agents)),
+    )
+    .await?;
+    let prefetched_children = prefetch.as_mut().map(|prefetch| {
+        (
+            std::mem::take(&mut prefetch.worktrees),
+            std::mem::take(&mut prefetch.workspaces),
+        )
+    });
+    let closed_workspaces = scope
+        .close_retirement_workspaces(store, origin, at, &lease, prefetched_children)
+        .await?;
+    if closed_agents || closed_workspaces {
+        if let Some(prefetch) = prefetch {
+            prefetch.sandbox_usage = None;
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::store) async fn close_workspaces_and_worktrees(
@@ -293,19 +317,38 @@ pub(in crate::store) async fn close_workspaces_and_worktrees(
     origin: &Origin,
     at: &str,
     lease: &Document,
-) -> Result<(), ApplyError> {
-    for (collection, is_workspace) in [(&store.worktrees, false), (&store.workspaces, true)] {
-        let mut rows = collection
-            .find(doc! { "sandbox_id": origin.sandbox_id.as_str(), "status": { "$ne": "removed" } })
-            .session(&mut *tx)
-            .await
-            .map_err(ApplyError::Driver)?;
-        while let Some(row) = rows
-            .next(&mut *tx)
-            .await
-            .transpose()
-            .map_err(ApplyError::Driver)?
-        {
+    prefetched: Option<(Vec<Document>, Vec<Document>)>,
+) -> Result<bool, ApplyError> {
+    let (prefetched_worktrees, prefetched_workspaces) = match prefetched {
+        Some((worktrees, workspaces)) => (Some(worktrees), Some(workspaces)),
+        None => (None, None),
+    };
+    let mut closed_workspaces = false;
+    for (collection, is_workspace, cached) in [
+        (&store.worktrees, false, prefetched_worktrees),
+        (&store.workspaces, true, prefetched_workspaces),
+    ] {
+        let rows = match cached {
+            Some(rows) => rows,
+            None => {
+                let mut cursor = collection
+                    .find(doc! { "sandbox_id": origin.sandbox_id.as_str(), "status": { "$ne": "removed" } })
+                    .session(&mut *tx)
+                    .await
+                    .map_err(ApplyError::Driver)?;
+                let mut rows = Vec::new();
+                while let Some(row) = cursor
+                    .next(&mut *tx)
+                    .await
+                    .transpose()
+                    .map_err(ApplyError::Driver)?
+                {
+                    rows.push(row);
+                }
+                rows
+            }
+        };
+        for row in rows {
             let id = row.get_str("_id").map_err(child_error)?;
             let update = child_status_fields(&row, origin, "removed")?;
             let fields = if is_workspace {
@@ -323,8 +366,9 @@ pub(in crate::store) async fn close_workspaces_and_worktrees(
             } else {
                 update
             };
-            preempt_resource(collection, tx, id, lease, doc! { "$set": fields }).await?;
+            preempt_row(collection, tx, &row, id, lease, doc! { "$set": fields }).await?;
             if is_workspace {
+                closed_workspaces = true;
                 crate::store::sandbox_events::append_in_transaction(
                     store,
                     tx,
@@ -338,7 +382,42 @@ pub(in crate::store) async fn close_workspaces_and_worktrees(
             }
         }
     }
-    Ok(())
+    Ok(closed_workspaces)
+}
+
+fn known_fence(row: &Document) -> Option<Option<u64>> {
+    match row.get("op_lease") {
+        None | Some(Bson::Null) => Some(None),
+        Some(Bson::Document(lease)) => match lease.get("op_fence") {
+            Some(Bson::Int32(value)) => u64::try_from(*value).ok().map(Some),
+            Some(Bson::Int64(value)) => u64::try_from(*value).ok().map(Some),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+async fn preempt_row(
+    collection: &Collection<Document>,
+    tx: &mut ClientSession,
+    row: &Document,
+    id: &str,
+    lease: &Document,
+    mutation: Document,
+) -> Result<u64, ApplyError> {
+    let outcome = match known_fence(row) {
+        Some(fence) => preempt_with_known_fence(collection, tx, id, fence, lease.clone(), mutation)
+            .await
+            .map_err(|error| match error {
+                GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+                GuardedWriteError::Invalid(error) => child_error(error),
+            })?,
+        None => return preempt_resource(collection, tx, id, lease, mutation).await,
+    };
+    match outcome {
+        PreemptionOutcome::Applied { fence } => Ok(fence),
+        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+    }
 }
 
 pub(super) fn child_status_fields(
@@ -389,162 +468,4 @@ pub(super) async fn preempt_resource(
 
 pub(super) fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
-}
-
-#[derive(Default)]
-pub(super) struct HistoricalObligations {
-    keys: BTreeSet<String>,
-    pub(super) credential: Vec<CredentialTarget>,
-    pub(super) unobserved_mint: bool,
-    pub(super) original_mint: bool,
-    homes: Vec<Document>,
-}
-
-impl HistoricalObligations {
-    pub(super) fn covers_credential_key(
-        &self,
-        key: &str,
-        generation: Option<u64>,
-        generation_count: usize,
-    ) -> bool {
-        let targets: BTreeSet<_> = self
-            .credential
-            .iter()
-            .filter(|target| {
-                matches!(target, CredentialTarget::Key { provider_key_id, .. } if provider_key_id == key)
-            })
-            .collect();
-        generation_count <= 1
-            && ((generation.is_none() && targets.len() == 1)
-                || (targets.is_empty() && self.keys.contains(key)))
-    }
-
-    pub(super) fn record(
-        &mut self,
-        row: &Document,
-        kind: CompensationDebtKind,
-        original_migrated_release: bool,
-    ) -> Result<(), ApplyError> {
-        let payload = row.get_document("payload").map_err(child_error)?;
-        match kind {
-            CompensationDebtKind::HomeStorageRelease => self.homes.push(payload.clone()),
-            CompensationDebtKind::ChannelUnbind | CompensationDebtKind::PoolClaimCleanup => {}
-            CompensationDebtKind::CredentialRevoke => {
-                if row.contains_key("resource_kind") {
-                    let targets: Vec<CredentialTarget> = mongodb::bson::deserialize_from_bson(
-                        payload
-                            .get("targets")
-                            .ok_or_else(|| child_error("missing credential targets"))?
-                            .clone(),
-                    )
-                    .map_err(child_error)?;
-                    self.credential.extend(targets);
-                    return Ok(());
-                }
-                let DebtPayload::MigratedCredential {
-                    mint,
-                    key_ids,
-                    unobserved,
-                } = decode_migrated_credential(row).map_err(child_error)?
-                else {
-                    return Err(child_error("expected migrated credential debt"));
-                };
-                if original_migrated_release {
-                    self.keys.extend(key_ids);
-                    self.unobserved_mint |= unobserved;
-                    self.original_mint |= unobserved || mint.is_some();
-                }
-                self.credential.extend(mint);
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn unpaid_homes(
-        &self,
-        sandbox: &Sandbox,
-        detached: Option<&SandboxHome>,
-    ) -> Result<Vec<HomeReleaseTarget>, ApplyError> {
-        let invalid = || child_error("original home obligations are not fully covered");
-        let lifecycle = &sandbox.lifecycle;
-        let provision = lifecycle.runtime_provision.as_ref();
-        let operation_id = sandbox.in_flight_operation().map(|lease| &lease.op_id);
-        let mut unpaid = Vec::new();
-        let mut native = Vec::new();
-        let mut covered_provision = false;
-        for home in lifecycle
-            .home
-            .iter()
-            .map(Box::as_ref)
-            .chain(
-                lifecycle
-                    .superseded_homes
-                    .iter()
-                    .map(|entry| entry.home.as_ref()),
-            )
-            .chain(detached)
-            .filter(|home| !home.released)
-        {
-            if detached.is_some_and(|fallback| {
-                home.receipt.is_none()
-                    && home.native_pool.is_none()
-                    && home.request == fallback.request
-            }) {
-                continue;
-            }
-            home.validate(&sandbox.id).map_err(child_error)?;
-            native.extend(original_native_runtime_id(home));
-            let prior_home = self.covers("legacy_home", home);
-            let targets = original_home_targets(home).map_err(child_error)?;
-            if targets.is_empty() && !prior_home {
-                return Err(invalid());
-            }
-            for target in targets {
-                if let HomeReleaseTarget::Reservation(cleanup) = &target {
-                    covered_provision |= provision.is_some_and(|reservation| {
-                        reservation.generation == cleanup.request.runtime_generation
-                            && operation_id == Some(&reservation.operation_id)
-                    });
-                }
-                if !prior_home
-                    && !self
-                        .homes
-                        .iter()
-                        .any(|payload| retirement_home_payload_covers(payload, &target))
-                    && !unpaid.contains(&target)
-                {
-                    unpaid.push(target);
-                }
-            }
-        }
-        for runtime in sandbox
-            .runtime
-            .iter()
-            .chain(lifecycle.suspended_runtime.as_deref())
-        {
-            if !native.contains(&runtime.runtime_id) && !self.covers("legacy_runtime", runtime) {
-                return Err(invalid());
-            }
-        }
-        if let Some(reservation) = provision {
-            if !covered_provision && !self.covers("legacy_runtime_provision", reservation) {
-                return Err(invalid());
-            }
-        }
-        Ok(unpaid)
-    }
-
-    fn covers<T: serde::de::DeserializeOwned + PartialEq>(
-        &self,
-        field: &str,
-        expected: &T,
-    ) -> bool {
-        self.homes
-            .iter()
-            .filter_map(|payload| payload.get(field))
-            .any(|value| {
-                mongodb::bson::deserialize_from_bson::<T>(value.clone())
-                    .is_ok_and(|observed| &observed == expected)
-            })
-    }
 }
