@@ -227,9 +227,24 @@ async fn tool_start_abort_bound_and_prepared_identity_refusal_preserve_enrollmen
     failures: i32,
 ) {
     let f = Fixture::new(false).await;
-    f.abort("update", Some("sandboxes"), failures);
+    let source = if failures == 1 {
+        f.source.clone()
+    } else {
+        MongoAgentAccessToolSource::new(
+            f.store.clone(),
+            "https://control.example.test",
+            &crate::store::agent_access_tools::tests::key(9),
+        )
+        .unwrap()
+        .with_operation_deadline(std::time::Duration::from_millis(600))
+    };
+    f.abort(
+        "update",
+        Some("sandboxes"),
+        if failures == 1 { 1 } else { 10_000 },
+    );
     let result = f
-        .with_work(f.source.resolve(&f.runtime, &f.open, f.open_fence()))
+        .with_work(source.resolve(&f.runtime, &f.open, f.open_fence()))
         .await;
     let (fired, commands) = f.clear().await;
     let count = f
@@ -240,11 +255,19 @@ async fn tool_start_abort_bound_and_prepared_identity_refusal_preserve_enrollmen
         .unwrap();
     f.cleanup().await;
     assert!(fired);
-    assert_starts(&commands, if failures == 1 { 2 } else { 5 });
     if failures == 1 {
+        assert_starts(&commands, 2);
         assert!(result.unwrap().is_some());
         assert_eq!(count, 1);
     } else {
+        let starts = commands
+            .iter()
+            .filter(|command| command.get_bool("startTransaction").ok() == Some(true))
+            .count();
+        assert!(
+            starts >= 2,
+            "persistent transient aborts must retry within the original absolute deadline"
+        );
         assert!(matches!(result, Err(AdapterError::Unavailable(_))));
         assert_eq!(count, 0);
     }
@@ -317,9 +340,11 @@ async fn tool_unknown_commit_returns_without_second_enrollment_transaction() {
         .unwrap();
     f.cleanup().await;
     assert!(fired);
-    assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+    let resolved = result
+        .expect("unknown commit with exact durable OpenRecord must resolve without replay")
+        .expect("managed enrollment must return its binding");
     assert_starts(&commands, 1);
-    assert!(replay.unwrap().is_some());
+    assert_eq!(replay.unwrap().unwrap(), resolved);
     assert_eq!(count, 1);
     assert_eq!(before, after);
 }

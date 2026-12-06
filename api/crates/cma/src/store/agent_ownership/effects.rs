@@ -186,6 +186,27 @@ impl MongoSandboxStore {
         store.fence_transaction_observed(&token, session).await
     }
 
+    /// Revalidate the task's captured owner epoch inside a snapshot transaction
+    /// without contending on the shared manager member write fence.
+    pub(in crate::store) async fn verify_agent_owner_in_session(
+        &self,
+        id: &AgentId,
+        session: &mut ClientSession,
+    ) -> Result<(), FenceError> {
+        let Some(authority) = layer2_core::agent_ownership::execution_authority()
+            .filter(|authority| authority.token.agent_id == *id)
+        else {
+            return Ok(());
+        };
+        if !authority.is_current() {
+            return Err(FenceError::Domain(SandboxStoreError::Conflict));
+        }
+        let Some(ownership) = &self.agent_ownership else {
+            return Ok(());
+        };
+        ownership.check_in_session(&authority.token, session).await
+    }
+
     pub(in crate::store) fn agent_work_owner_fields(
         &self,
         id: &AgentId,
@@ -233,5 +254,41 @@ fn effect_error(error: OwnershipError) -> SandboxStoreError {
     match error {
         OwnershipError::Unavailable(detail) => SandboxStoreError::Unavailable(detail),
         _ => SandboxStoreError::Conflict,
+    }
+}
+
+impl MongoAgentOwnership {
+    pub(super) async fn check_in_session(
+        &self,
+        token: &OwnershipToken,
+        session: &mut ClientSession,
+    ) -> Result<(), FenceError> {
+        let member = self
+            .members
+            .find_one(doc! {
+                "_id": &token.instance_id, "draining": false,
+                "protocol": i64::from(PROTOCOL_VERSION),
+                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+            })
+            .projection(doc! {"_id": 1})
+            .session(&mut *session)
+            .await
+            .map_err(FenceError::Driver)?;
+        if member.is_none() {
+            return Err(FenceError::Domain(SandboxStoreError::Conflict));
+        }
+        let owner = self
+            .owners
+            .find_one(
+                token_filter(token).map_err(|_| FenceError::Domain(SandboxStoreError::Conflict))?,
+            )
+            .projection(doc! {"_id": 1})
+            .session(&mut *session)
+            .await
+            .map_err(FenceError::Driver)?;
+        if owner.is_none() {
+            return Err(FenceError::Domain(SandboxStoreError::Conflict));
+        }
+        Ok(())
     }
 }

@@ -140,6 +140,7 @@ impl MongoAgentAccessToolSource {
             standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
             store,
             records,
+            operation_deadline: execution::OPERATION_DEADLINE,
         }))
     }
 }
