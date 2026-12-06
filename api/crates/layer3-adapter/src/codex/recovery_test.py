@@ -628,6 +628,68 @@ class Proc(unittest.TestCase):
                 with patch.dict(m.__dict__, unix_peer=lambda inode: 456):
                     self.assertEqual(m.stdin_owner(40, 20, [20, 40])["writer"], "socket:[456]")
 
+    def test_direct_rust_bridge_two_process_topology_and_live_validation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            proc = root / "proc"
+            home = root / ".cma/agents" / AGENT["agentId"] / "home"
+            cwd = root / "ws/.worktrees/agent"
+            cwd.mkdir(parents=True)
+            bridge_bin = root / "codex-acp"
+            bridge_bin.write_bytes(b"ELF-rust-codex-acp")
+            bridge_hash = m.sha(b"ELF-rust-codex-acp")
+            native_hash = next(iter(m.FORK_NATIVES))
+            supervisor = {"pid": 1, "start": 10, "ppid": 0, "sid": 1, "commandSha256": m.sha(b"sup"), "exeSha256": m.sha(b"sup")}
+            bridge_proc = {"pid": 20, "start": 200, "ppid": 1, "sid": 20, "commandSha256": m.sha(b"/usr/local/bin/codex-acp\0"), "exeSha256": bridge_hash}
+            native_proc = {"pid": 30, "start": 300, "ppid": 20, "sid": 20, "commandSha256": m.sha(b"/usr/local/bin/codex-native\0app-server\0"), "exeSha256": native_hash}
+            processes = {1: supervisor, 20: bridge_proc, 30: native_proc}
+            env_bytes = f"CODEX_HOME={home}\0".encode()
+            for pid, exe, cmdline in (
+                (20, str(bridge_bin), b"/usr/local/bin/codex-acp\0"),
+                (30, "/usr/local/bin/codex-native", b"/usr/local/bin/codex-native\0app-server\0"),
+            ):
+                pdir = proc / str(pid)
+                (pdir / "fd").mkdir(parents=True)
+                (pdir / "fdinfo").mkdir()
+                (pdir / "exe").symlink_to(exe)
+                (pdir / "cwd").symlink_to(cwd)
+                (pdir / "cmdline").write_bytes(cmdline)
+                (pdir / "environ").write_bytes(env_bytes)
+            (proc / "20/fd/7").symlink_to("pipe:[777]")
+            (proc / "20/fdinfo/7").write_text("flags:\t01\n")
+            (proc / "30/fd/0").symlink_to("pipe:[777]")
+            (proc / "30/fdinfo/0").write_text("flags:\t00\n")
+            (proc / "stat").write_text(f"btime {int(time.time()) - 100}\n")
+            (proc / "uptime").write_text("100.0 100.0\n")
+
+            def fake_identity(pid):
+                return dict(processes[pid])
+
+            with patch.dict(m.__dict__, PROC=str(proc), HOME=str(root), DIRECT_BRIDGE_PATH=str(bridge_bin),
+                            DEADLINE=float("inf"), proc_identity=fake_identity, inventory=lambda: processes):
+                topo = m.topology(AGENT, processes, supervisor)
+                self.assertEqual(topo["bridgePid"], 20)
+                self.assertEqual(topo["nativePid"], 30)
+                self.assertIsNone(topo["launcherPid"])
+                self.assertIsNone(topo["launcherPath"])
+                self.assertEqual(topo["bridgePath"], str(bridge_bin))
+                self.assertEqual(topo["bridgeSha256"], bridge_hash)
+                self.assertEqual(topo["stdin"]["writer"], "pipe:[777]")
+
+                plan = {"supervisor": supervisor, "topology": [topo], "services": []}
+                m.validate_live(plan, False)
+
+                # Changing the Rust bridge binary on disk is refused before signaling.
+                bridge_bin.write_bytes(b"ELF-tampered")
+                with self.assertRaisesRegex(m.Refused, "^binary_changed$"):
+                    m.validate_live(plan, False)
+
+                # Unsupported native digest is refused on direct topology.
+                bridge_bin.write_bytes(b"ELF-rust-codex-acp")
+                native_proc["exeSha256"] = m.sha(b"unknown-native")
+                with self.assertRaisesRegex(m.Refused, "^native_unsupported$"):
+                    m.topology(AGENT, processes, supervisor)
+
     @unittest.skipUnless(os.uname().sysname == "Linux", "Linux UNIX_DIAG and pidfd evidence")
     def test_real_linux_socket_peer_and_pidfd_available(self):
         import socket

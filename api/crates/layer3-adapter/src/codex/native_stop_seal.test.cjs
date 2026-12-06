@@ -9,11 +9,10 @@ const { createInterface } = require("node:readline");
 const { test } = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
 const { nativeProcessIdentity } = require("./native_process_identity.cjs");
-const { createNativeStopCoordinator } = require("./native_bound_dispatch.cjs");
+const { bridgePath, bridgeCommand } = require("./native_tools_fixture.cjs");
 
 const partial = "One partial model response.";
-const bridge = process.env.CMA_ACP_TEST_BRIDGE ??
-  "/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js";
+const bridge = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
 const binary = process.env.CMA_CODEX_TEST_BINARY ?? "/usr/local/bin/codex";
 
 function dispatchKey(conversation, turn) {
@@ -116,7 +115,8 @@ async function exercise({ sealed, enabled = sealed, capture, nativeBinary = bina
       'name="Local fixture"', 'base_url="' + model.origin + '/v1"',
       'wire_api="responses"', 'requires_openai_auth=false',
     ].join("\n"));
-    child = spawn(process.execPath, [bridge], {
+    const [exec, args] = bridgeCommand(bridge);
+    child = spawn(exec, args, {
       cwd: directory, detached: true, stdio: ["pipe", "pipe", "inherit"],
       env: {
         PATH: process.env.PATH, CODEX_HOME: directory, CODEX_PATH: nativeBinary,
@@ -210,36 +210,6 @@ async function exercise({ sealed, enabled = sealed, capture, nativeBinary = bina
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
-
-test("the admitted stop key dispatches once and survives a lost native reply", async () => {
-  const requests = [];
-  const client = {
-    async sendRequest(request) {
-      requests.push(request);
-      throw new Error("reply lost");
-    },
-  };
-  const target = {
-    threadId: "fixture-thread", turnId: "fixture-turn", listenerIncarnation: "fixture-listener",
-    dispatchSequence: 1, dispatchKey: dispatchKey("fixture-thread", 1),
-  };
-  const receipt = "a".repeat(64);
-  const stops = createNativeStopCoordinator(true);
-  stops.bind(client, target);
-  const stop = (value) => stops.stop(client, target.threadId, target.turnId, target.dispatchKey, value);
-
-  for (const invalid of [receipt.slice(0, 32), "z".repeat(64), receipt + "\n", 64]) {
-    assert.deepEqual(await stop(invalid), { status: "hold" });
-  }
-  assert.deepEqual(requests, []);
-  assert.deepEqual(await stop(receipt), { status: "hold" });
-  assert.deepEqual(await stop(receipt), { status: "pending" });
-  assert.deepEqual(await stop("b".repeat(64)), { status: "hold" });
-  assert.deepEqual(requests, [{ method: "turn/stopAndSeal", params: target }]);
-  const fence = { ...target, status: "stoppedWithoutCanonical" };
-  assert.deepEqual(stops.acceptFence(client, fence), { ...target, receipt });
-  assert.equal(stops.acceptFence(client, fence), null);
-});
 
 test("packaged producer seals the exact dispatched turn and admits its successor",
   { timeout: 45000 }, () => exercise({ sealed: true, capture: process.env.CMA_NATIVE_STOP_TRACE }));

@@ -6,22 +6,12 @@ const { createInterface } = require("node:readline");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const { bridgePath } = require("./persist_conversations.cjs");
-const { runtimeObservations, usageAfter } = require("./runtime_observations.cjs");
-const { stop } = require("./native_tools_fixture.cjs");
+const { bridgePath, bridgeCommand, stop } = require("./native_tools_fixture.cjs");
 const { controlledBinary, control } = require("./native_control_fixture.cjs");
 
-test("observation patch refuses unknown bytes and forwards real cached input without inventing counts", () => {
-  assert.throws(() => runtimeObservations("unknown source"), /Unexpected ACP source/);
-  const project = new Function("params", "sessionState", usageAfter.replaceAll("this.sessionState", "sessionState"));
-  const params = {turnId:"t", tokenUsage:{total:{inputTokens:100,outputTokens:20,totalTokens:120},last:{inputTokens:40,outputTokens:5,totalTokens:45},modelContextWindow:1000}};
-  const value = project(params,{})._meta.cma.usageSnapshot;
-  assert.equal(value.inputTokens,100); assert.equal(value.lastInputTokens,40);
-  params.tokenUsage.last.inputTokens = null; assert.equal(project(params,{}),null);
-});
-
 function connect(program, directory, home, binary, frames) {
-  const child = spawn(process.execPath,[program],{cwd:directory,env:{PATH:process.env.PATH,CODEX_HOME:home,CODEX_PATH:binary},detached:true,stdio:["pipe","pipe","pipe"]});
+  const [exec, args] = bridgeCommand(program);
+  const child = spawn(exec, args, {cwd:directory,env:{PATH:process.env.PATH,CODEX_HOME:home,CODEX_PATH:binary},detached:true,stdio:["pipe","pipe","pipe"]});
   child.stderr.resume(); const pending=new Map(); let serial=0;
   const listeners=new Set();
   const lines=createInterface({input:child.stdout});

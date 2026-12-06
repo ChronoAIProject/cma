@@ -6,8 +6,7 @@ const { join } = require("node:path");
 const { performance } = require("node:perf_hooks");
 const { test } = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
-const { processRpc } = require("./native_tools_fixture.cjs");
-const { bridgePath } = require("./persist_conversations.cjs");
+const { bridgePath, processRpc } = require("./native_tools_fixture.cjs");
 
 const tool = `
 import os

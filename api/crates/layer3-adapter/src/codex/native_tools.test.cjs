@@ -6,10 +6,7 @@ const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { test } = require("node:test");
-const { bridgePath, persistConversations } = require("./persist_conversations.cjs");
-const { subscriptionAuth } = require("./subscription_auth.cjs");
-const { managedModelCatalog } = require("./managed_model_catalog.cjs");
-const { names, processRpc, stop, fixture } = require("./native_tools_fixture.cjs");
+const { bridgePath, names, processRpc, stop, fixture } = require("./native_tools_fixture.cjs");
 
 test("pinned Codex keeps exact native tool names through live key rotation and conversation reload", { timeout: 120000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "cma-native-tools-"));
@@ -30,11 +27,7 @@ test("pinned Codex keeps exact native tool names through live key rotation and c
     assert.equal(response.status, 200);
     return response.json();
   };
-  let program = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
-  if (process.env.CMA_ACP_UPSTREAM_SOURCE) {
-    program = join(directory, "bridge.mjs");
-    writeFileSync(program, managedModelCatalog(subscriptionAuth(persistConversations(readFileSync(process.env.CMA_ACP_UPSTREAM_SOURCE, "utf8")))));
-  }
+  const program = process.env.CMA_ACP_TEST_BRIDGE ?? bridgePath;
   const connect = async () => {
     bridge = processRpc(process.execPath, [program], {
       cwd: directory, env: { PATH: process.env.PATH, CODEX_HOME: agentHome,

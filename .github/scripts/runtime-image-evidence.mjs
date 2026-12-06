@@ -20,7 +20,8 @@ const fields = (value, keys) => assert.deepEqual(Object.keys(value).sort(), [...
 
 export function pins(dockerfile) {
   const result = {};
-  const names = ['CODEX_VERSION', 'CODEX_ACP_VERSION', 'CODEX_NATIVE_SHA256_AMD64', 'CODEX_LAUNCHER_SHA256', 'CODEX_ACP_SHA256', 'GH_VERSION'];
+  const names = ['CODEX_VERSION', 'CODEX_ACP_VERSION', 'CODEX_NATIVE_SHA256_AMD64', 'CODEX_LAUNCHER_SHA256', 'GH_VERSION'];
+  if (/^ARG CODEX_ACP_SHA256=/m.test(dockerfile)) names.push('CODEX_ACP_SHA256');
   if (/^ARG CODEX_FORK_RELEASE=/m.test(dockerfile)) names.push(...Object.values(companionPins));
   for (const name of names) {
     const matches = [...dockerfile.matchAll(new RegExp(`^ARG ${name}=([^\\s]+)$`, 'gm'))];
@@ -97,7 +98,8 @@ function validateProbeChecks(proof, expected, requiredChecks, requireToolVersion
       assert.equal(proof.artifacts[name], expected[pin]);
     }
   }
-  assert.equal(proof.artifacts.acp, expected.CODEX_ACP_SHA256);
+  if (Object.hasOwn(expected, 'CODEX_ACP_SHA256')) assert.equal(proof.artifacts.acp, expected.CODEX_ACP_SHA256);
+  else assert.match(proof.artifacts.acp, /^[0-9a-f]{64}$/);
   assert.equal(proof.artifacts.codexVersion, `codex-cli ${expected.CODEX_VERSION}`);
   assert.equal(proof.artifacts.acpVersion, expected.CODEX_ACP_VERSION);
   assert.match(proof.artifacts.gh, /^[0-9a-f]{64}$/);
