@@ -249,7 +249,86 @@ pub(crate) fn sync_files_and_dirs(files: &[File], dirs: &[PathBuf]) -> io::Resul
     sync_batch(dirs, |dir| sync_directory(dir))
 }
 
-fn sync_batch<T: Sync>(items: &[T], sync: impl Fn(&T) -> io::Result<()> + Sync) -> io::Result<()> {
+pub(crate) fn sync_dir_set(dirty: std::collections::BTreeSet<PathBuf>) -> io::Result<()> {
+    if dirty.is_empty() {
+        return Ok(());
+    }
+    let dirs: Vec<PathBuf> = dirty.into_iter().collect();
+    sync_batch(&dirs, |dir| sync_directory(dir))
+}
+
+pub(crate) fn sync_file_and_dirs(file: &File, dirs: &[&Path]) -> io::Result<()> {
+    if dirs.is_empty() {
+        return file.sync_all();
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = dirs
+            .iter()
+            .copied()
+            .map(|dir| scope.spawn(move || sync_directory(dir)))
+            .collect();
+        let mut first_err = file.sync_all().err();
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) if first_err.is_none() => first_err = Some(error),
+                Ok(Err(_)) => {}
+                Err(_) if first_err.is_none() => {
+                    first_err = Some(io::Error::other("durability sync worker panicked"));
+                }
+                Err(_) => {}
+            }
+        }
+        match first_err {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    })
+}
+
+pub(crate) fn collect_tree(
+    root: &Path,
+    files: &mut Vec<PathBuf>,
+    dirs: &mut std::collections::BTreeSet<PathBuf>,
+) -> io::Result<()> {
+    let metadata = std::fs::symlink_metadata(root)?;
+    if metadata.is_file() && !metadata.file_type().is_symlink() {
+        files.push(root.to_path_buf());
+        dirs.insert(parent(root)?.to_path_buf());
+        return Ok(());
+    }
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "tree sync root is not a real directory",
+        ));
+    }
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() && !kind.is_symlink() {
+                pending.push(entry.path());
+            } else if kind.is_file() && !kind.is_symlink() {
+                files.push(entry.path());
+            } else if !kind.is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "tree contains an unsupported filesystem entry",
+                ));
+            }
+        }
+        dirs.insert(directory);
+    }
+    dirs.insert(parent(root)?.to_path_buf());
+    Ok(())
+}
+
+pub(crate) fn sync_batch<T: Sync>(
+    items: &[T],
+    sync: impl Fn(&T) -> io::Result<()> + Sync,
+) -> io::Result<()> {
     if items.len() <= 1 {
         for item in items {
             sync(item)?;
@@ -392,13 +471,17 @@ pub(crate) fn sync_directory_chain(
 fn sync_distinct_parents(left: &Path, right: &Path) -> io::Result<()> {
     let left_parent = parent(left)?;
     let right_parent = parent(right)?;
-    let left_result = sync_directory(left_parent);
-    let right_result = if left_parent == right_parent {
-        Ok(())
-    } else {
-        sync_directory(right_parent)
-    };
-    left_result.and(right_result)
+    if left_parent == right_parent {
+        return sync_directory(left_parent);
+    }
+    std::thread::scope(|scope| {
+        let right_task = scope.spawn(|| sync_directory(right_parent));
+        let left_result = sync_directory(left_parent);
+        let right_result = right_task
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("parent directory sync panicked")));
+        left_result.and(right_result)
+    })
 }
 
 fn parent(path: &Path) -> io::Result<&Path> {

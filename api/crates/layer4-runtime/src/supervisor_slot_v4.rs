@@ -3,10 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use layer3_adapter::wire::v4::{
-    AgentProcessPlan, PreparedAgentResources, ReopenAgent, Reopened, RestartAgentPayload,
-    RestartAgentReceipt, StopAgentPayload, StopAgentReceipt,
-};
+use layer3_adapter::wire::v4::{AgentProcessPlan, PreparedAgentResources, ReopenAgent, Reopened};
 use layer3_adapter::{AgentLaunch, AgentSlot, ConversationId};
 use tokio::time::Instant;
 
@@ -188,54 +185,6 @@ impl SlotProcess {
 }
 
 impl Supervisor {
-    pub(crate) async fn stop_agent_effect(
-        &self,
-        permit: &MutationPermit,
-        _started: bool,
-        request: StopAgentPayload,
-    ) -> Fenced<StopAgentReceipt> {
-        if matches!(
-            permit.scope(),
-            MutationScope::Sandbox | MutationScope::Credential
-        ) {
-            return Err(invalid_slot_record());
-        }
-        if let Err(refusal) = self.stop_owned_slot(permit, &request.slot).await? {
-            return Ok(Err(refusal));
-        }
-        tracing::info!(
-            event = "agent_slot_operation",
-            action = "stop",
-            boot = self.boot_id,
-            slot = request.slot.as_str(),
-            rt_op_id = request.rt_op_id,
-            live_processes = 0,
-        );
-        Ok(Ok(StopAgentReceipt {
-            rt_op_id: request.rt_op_id,
-            slot: request.slot,
-            live_processes: 0,
-        }))
-    }
-
-    pub(crate) async fn restart_agent_effect(
-        &self,
-        permit: &MutationPermit,
-        _started: bool,
-        request: RestartAgentPayload,
-    ) -> Fenced<RestartAgentReceipt> {
-        match self
-            .reopen_slot(permit, &request.rt_op_id, request.agent)
-            .await?
-        {
-            Ok(reopened) => Ok(Ok(RestartAgentReceipt {
-                rt_op_id: request.rt_op_id,
-                reopened,
-            })),
-            Err(refusal) => Ok(Err(refusal)),
-        }
-    }
-
     pub(crate) async fn reopen_slot(
         &self,
         permit: &MutationPermit,
@@ -276,6 +225,7 @@ impl Supervisor {
                 resources,
                 plan.launch,
                 Some(&plan.conversation_id),
+                None,
             )
             .await?
         {
@@ -419,6 +369,7 @@ impl Supervisor {
         resources: &PreparedAgentResources,
         plan: AgentProcessPlan,
         conversation: Option<&ConversationId>,
+        pending_initial_home: Option<layer3_adapter::AgentHomePlan>,
     ) -> Fenced<(ConversationId, u64, u64)> {
         let prior = self
             .agents
@@ -428,10 +379,20 @@ impl Supervisor {
             .and_then(|process| process.slot.clone());
         let spawn_started = Instant::now();
         let (process, spawn_ms) = match prior {
-            Some(prior) if prior.launch.operation_id == operation => (prior, 0),
+            Some(prior)
+                if prior.launch.operation_id == operation && pending_initial_home.is_none() =>
+            {
+                (prior, 0)
+            }
             Some(_) => return Err(invalid_slot_record()),
             None => match self
-                .spawn_and_register_slot_process(permit, operation, resources, plan)
+                .spawn_and_register_slot_process(
+                    permit,
+                    operation,
+                    resources,
+                    plan,
+                    pending_initial_home,
+                )
                 .await?
             {
                 Ok(process) => (process, elapsed_ms(spawn_started)),

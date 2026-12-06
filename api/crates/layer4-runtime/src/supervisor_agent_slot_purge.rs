@@ -1,7 +1,178 @@
 use super::*;
-use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotReceipt};
+use layer3_adapter::wire::v4::{
+    InstallSkillPayload, InstallSkillReceipt, PurgeAgentSlotPayload, PurgeAgentSlotReceipt,
+};
+use layer3_adapter::AgentSlot;
 
 impl Supervisor {
+    pub(in crate::supervisor) fn pending_conflicting_worktree_bindings(
+        &self,
+        workspace_id: Option<&str>,
+    ) -> Result<Vec<SlotBinding>> {
+        let root = self.config.home.join(".cma/agents");
+        if !crate::agent_home::existing_parents_are_directories(&self.config.home, &root)? {
+            return Ok(Vec::new());
+        }
+        let mut pending = Vec::new();
+        for entry in
+            std::fs::read_dir(&root).map_err(super::super::agent::receipts::slot_record_io)?
+        {
+            let entry = entry.map_err(super::super::agent::receipts::slot_record_io)?;
+            if !entry
+                .file_type()
+                .map_err(super::super::agent::receipts::slot_record_io)?
+                .is_dir()
+            {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Ok(Some(binding)) = SlotBinding::read(&self.config, &AgentSlot::new(name)) else {
+                continue;
+            };
+            if binding.worktree_conflict_cleanup
+                && workspace_id.is_none_or(|workspace| binding.workspace == workspace)
+            {
+                pending.push(binding);
+            }
+        }
+        pending.sort_by(|left, right| left.slot.cmp(&right.slot));
+        Ok(pending)
+    }
+
+    pub(in crate::supervisor) async fn retry_workspace_conflicting_worktree_cleanups(
+        &self,
+        permit: &MutationPermit,
+        workspace_id: &str,
+    ) -> Fenced<()> {
+        let pending = self.pending_conflicting_worktree_bindings(Some(workspace_id))?;
+        if pending.is_empty() {
+            return Ok(Ok(()));
+        }
+        let worktree_guard = self.worktree_gate.lock().await;
+        for binding in &pending {
+            if let Err(refusal) = self
+                .resume_conflicting_worktree_cleanup(permit, binding, &worktree_guard)
+                .await?
+            {
+                return Ok(Err(refusal));
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    pub(crate) async fn install_skill_effect(
+        &self,
+        permit: &MutationPermit,
+        _started: bool,
+        request: InstallSkillPayload,
+    ) -> Fenced<InstallSkillReceipt> {
+        if let Err(refusal) = self.check_slot_publication(permit).await? {
+            return Ok(Err(refusal));
+        }
+        self.require_credentialed().await?;
+        let slot = &request.install.agent_id;
+        let workspace = slot_workspace(permit, slot)?;
+        let binding = SlotBinding::read(&self.config, slot)?.ok_or_else(invalid_slot_record)?;
+        binding.require_workspace(workspace)?;
+        let expected_home = binding.home_identity.ok_or_else(invalid_slot_record)?;
+        let check = || {
+            let current = SlotBinding::read(&self.config, slot)?.ok_or_else(invalid_slot_record)?;
+            if !current.same_writer_lineage(&binding)
+                || current.home_adoption.is_some()
+                || workspace_removal_paths::inspect_live(
+                    &self.config.home,
+                    workspace,
+                    &binding.worktree.workspace,
+                )? != Presence::Original
+            {
+                return Err(invalid_slot_record());
+            }
+            expected_home.require(&self.config.agent_home(slot.as_str()))
+        };
+        let installed = crate::agent_skill_install::install_guarded(
+            &self.config,
+            &self.http,
+            &request.install,
+            &check,
+        )
+        .await?;
+        if let Err(refusal) = self.check_slot_publication(permit).await? {
+            return Ok(Err(refusal));
+        }
+        Ok(Ok(InstallSkillReceipt {
+            rt_op_id: request.rt_op_id,
+            installed,
+        }))
+    }
+
+    pub(super) async fn record_checkout_refusal<T>(
+        &self,
+        permit: &MutationPermit,
+        binding: SlotBinding,
+        detail: String,
+    ) -> Fenced<T> {
+        let config = self.config.clone();
+        let refusal = CheckoutRefusal {
+            authority_fence: permit.accepted_fence(),
+            detail: detail.clone(),
+        };
+        let retained = self
+            .mutations
+            .mutation_ledger()?
+            .publish_mutation(permit, move || {
+                let mut current =
+                    SlotBinding::read(&config, &binding.slot)?.ok_or_else(invalid_slot_record)?;
+                let unexpected_adoption = current.home_adoption.as_ref().is_some_and(|adoption| {
+                    adoption.operation != current.operation || adoption.populated
+                });
+                if current.operation != binding.operation
+                    || current.workspace != binding.workspace
+                    || current.worktree != binding.worktree
+                    || current.registration.is_some()
+                    || current.home_identity.is_some()
+                    || unexpected_adoption
+                    || current.conversation.is_some()
+                    || current.writer.is_some()
+                    || DirectoryIdentity::inspect(&config.agent_home(current.slot.as_str()))?
+                        .is_some()
+                {
+                    return Err(invalid_slot_record());
+                }
+                if let Some(adoption) = current.home_adoption.take() {
+                    let home_stage = crate::agent_home::adoption_stage_path(
+                        &config,
+                        current.slot.as_str(),
+                        &adoption.operation,
+                        adoption.stage_attempt,
+                    );
+                    if let Some(owned) = super::super::agent::receipts::owned_if_present(
+                        &config.home,
+                        &home_stage,
+                        Some(adoption.replacement),
+                    )? {
+                        crate::workspace_source::trash::atomic_move_to_trash(
+                            &config.home,
+                            &owned,
+                            &adoption.operation,
+                        )?;
+                    }
+                }
+                // Keep this evidence across a lost response or runtime restart.
+                current.checkout_refusal = Some(refusal);
+                current.write(&config)
+            })
+            .await?;
+        match retained {
+            Ok(()) => Err(RuntimeError::rejected(
+                "agent_worktree_checkout_retained",
+                detail,
+            )),
+            Err(refusal) => Ok(Err(refusal)),
+        }
+    }
+
     pub(crate) async fn purge_agent_slot_effect(
         &self,
         permit: &MutationPermit,
