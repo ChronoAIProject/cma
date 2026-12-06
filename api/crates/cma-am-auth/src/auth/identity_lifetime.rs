@@ -148,6 +148,7 @@ pub(super) async fn scope_with_receipts<T, E>(
 pub(super) struct RequestEvidence {
     auth: std::sync::Weak<AuthState>,
     bearer: Option<(TokenHash, Arc<VerifiedSubject>)>,
+    api_bearer_custody: Option<super::persistence::ApiBearerCustody>,
     opening_standing: Option<layer2_core::account_deletion::OpeningAccountStanding>,
 }
 
@@ -157,6 +158,7 @@ impl RequestEvidence {
         resolved: &super::RequestAuth,
         receipts: &[Arc<VerifiedSubject>],
         opening_standing: Option<layer2_core::account_deletion::OpeningAccountStanding>,
+        api_bearer_custody: Option<super::persistence::ApiBearerCustody>,
     ) -> Option<Self> {
         let bearer = match (
             resolved.credential_source,
@@ -179,12 +181,14 @@ impl RequestEvidence {
             }
             _ => None,
         };
+        let api_bearer_custody = api_bearer_custody.filter(|_| bearer.is_some());
         if bearer.is_none() && opening_standing.is_none() {
             return None;
         }
         Some(Self {
             auth: Arc::downgrade(auth),
             bearer,
+            api_bearer_custody,
             opening_standing,
         })
     }
@@ -215,6 +219,30 @@ pub(super) fn request_bearer_evidence(
             }
             let (stored_key, evidence) = entry.bearer.as_ref()?;
             (*stored_key == key && current(auth, evidence)).then(|| evidence.clone())
+        })
+        .ok()
+        .flatten()
+}
+
+pub(super) fn request_api_bearer_custody(
+    auth: &AuthState,
+    id: &super::persistence::SecretDigest,
+) -> Option<super::persistence::ApiBearerCustody> {
+    REQUEST_EVIDENCE
+        .try_with(|entry| {
+            let owner = entry.auth.upgrade()?;
+            if !std::ptr::eq(Arc::as_ptr(&owner), auth) {
+                return None;
+            }
+            let (_, evidence) = entry.bearer.as_ref()?;
+            if !current(auth, evidence) {
+                return None;
+            }
+            entry
+                .api_bearer_custody
+                .as_ref()
+                .filter(|custody| custody.id == *id)
+                .cloned()
         })
         .ok()
         .flatten()
