@@ -153,7 +153,7 @@ impl MongoSandboxStore {
                         self.confirm_lifecycle_command(&session, receipt, error)
                             .await?;
                     }
-                    self.sandbox_admitted.notify_one();
+                    self.notify_sandbox_admitted(&current.id);
                     return Ok(result);
                 }
             }
