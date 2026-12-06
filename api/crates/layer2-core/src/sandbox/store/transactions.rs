@@ -4,6 +4,7 @@ use async_trait::async_trait;
 
 use super::{SandboxLifecycleCommand, SandboxLifecycleCommandResult, SandboxStoreError};
 use crate::sandbox::{Agent, Sandbox, SandboxEventKind, Workspace, Worktree};
+use crate::{SandboxId, SubjectId};
 
 #[derive(Debug, Clone)]
 pub struct RepositoryPreparationRuntime {
@@ -115,6 +116,18 @@ pub trait SandboxTransactionStore: Send + Sync {
         Err(SandboxStoreError::Unavailable(
             "owner retirement is unavailable".into(),
         ))
+    }
+
+    /// Seal retirement directly by owner and Sandbox ID without a caller pre-read.
+    /// Stores without transactional pre-validation return `Ok(None)` so the
+    /// service falls back to `retire_owned_sandbox`.
+    async fn try_retire_owned_sandbox_direct(
+        &self,
+        _owner: &SubjectId,
+        _id: &SandboxId,
+        _requested_at: &str,
+    ) -> Result<Option<Sandbox>, SandboxStoreError> {
+        Ok(None)
     }
 
     async fn commit_with_outcome(

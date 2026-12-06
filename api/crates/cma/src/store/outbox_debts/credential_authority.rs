@@ -139,6 +139,67 @@ pub(crate) fn decode_sealed_credential_authority(
 }
 
 impl OutboxDebtStore {
+    /// Insert pending debts and attach the sealed credential authority to a newly
+    /// inserted Retire credential row in the same insert, avoiding a post-insert
+    /// readback and update round-trip.
+    pub(in crate::store) async fn upsert_pending_with_credential_authority(
+        &self,
+        tx: &mut ClientSession,
+        origin: &Origin,
+        intents: &[PendingIntent],
+        now_ms: i64,
+        mut seal_credential: Option<
+            impl FnOnce(Vec<CredentialTarget>) -> SealedCredentialAuthority,
+        >,
+    ) -> Result<Vec<InsertOutcome>, WriterError> {
+        let row = self.aggregate(tx, origin).await?;
+        let mut outcomes = Vec::with_capacity(intents.len());
+        for intent in intents {
+            Self::authorize_pending_intent(&row, &origin.resource, intent)?;
+            let build = if matches!(intent, PendingIntent::CredentialRevoke(_)) {
+                seal_credential.take()
+            } else {
+                None
+            };
+            if let Some(build) = build {
+                let PendingIntent::CredentialRevoke(targets) = intent.clone().validated(origin)?
+                else {
+                    return Err(invalid());
+                };
+                let authority = build(targets.clone());
+                authority.validate(&origin.owner_id, &origin.sandbox_id, &targets)?;
+                let encoded_targets = mongodb::bson::serialize_to_bson(&targets)
+                    .map_err(|_| WriterError::Invalid("target BSON"))?;
+                let mut envelope = origin.envelope(CREDENTIAL)?;
+                envelope.insert("payload", doc! {"targets": encoded_targets});
+                envelope.insert("source_guard", Bson::Null);
+                let outcome = self
+                    .insert_with_extra(
+                        tx,
+                        envelope,
+                        Some((CREDENTIAL_ISSUANCE_AUTHORITY, encode(&authority)?)),
+                        PENDING,
+                        now_ms,
+                    )
+                    .await?;
+                if outcome == InsertOutcome::Existing(GUARD) {
+                    return Err(WriterError::DuplicateConflict);
+                }
+                if outcome != InsertOutcome::Inserted {
+                    self.seal_credential_authority(tx, origin, |_| authority)
+                        .await?;
+                }
+                outcomes.push(outcome);
+            } else {
+                outcomes.push(self.put_pending(tx, origin, intent, None, now_ms).await?);
+            }
+        }
+        if let Some(build) = seal_credential {
+            self.seal_credential_authority(tx, origin, build).await?;
+        }
+        Ok(outcomes)
+    }
+
     /// Seal the newly written Retire credential row in the same transaction.
     /// A transferred predecessor keeps its own immutable identity.
     pub(in crate::store) async fn seal_credential_authority(

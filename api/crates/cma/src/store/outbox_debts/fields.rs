@@ -2,6 +2,26 @@
 
 use super::*;
 
+pub(super) fn fenced_lease(row: &Document, expected_fence: i64) -> Result<&Document, WriterError> {
+    let lease = match row.get("op_lease") {
+        None | Some(Bson::Null) => return Err(WriterError::Superseded),
+        Some(Bson::Document(lease)) => lease,
+        _ => return Err(WriterError::Invalid("lifecycle fence")),
+    };
+    let current_fence = match lease.get("op_fence") {
+        Some(Bson::Int32(value)) => i64::from(*value),
+        Some(Bson::Int64(value)) => *value,
+        _ => return Err(WriterError::Invalid("lifecycle fence")),
+    };
+    if current_fence < 0 {
+        return Err(WriterError::Invalid("lifecycle fence"));
+    }
+    if current_fence != expected_fence {
+        return Err(WriterError::StaleFence);
+    }
+    Ok(lease)
+}
+
 pub(super) fn integer(row: &Document, field: &str) -> Result<i64, WriterError> {
     match row.get(field) {
         Some(Bson::Int32(value)) => Ok(i64::from(*value)),

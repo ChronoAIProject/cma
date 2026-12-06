@@ -185,7 +185,9 @@ impl Seal {
 }
 
 mod admission;
-pub(in crate::store) use admission::{finish_seal, prepare_seal, seal_in_transaction, PendingSeal};
+pub(in crate::store) use admission::{
+    finish_seal, prepare_seal, seal_in_transaction, seal_in_transaction_with_sandbox, PendingSeal,
+};
 
 /// W46. An outbox wake is a hint to recheck MongoDB. Only the worker's durable
 /// exact home release settlement qualifies as physical finality.

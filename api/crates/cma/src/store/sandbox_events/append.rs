@@ -3,7 +3,7 @@ use crate::store::sandbox_mongo::{
 };
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{SandboxEvent, SandboxEventKind};
+use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
@@ -19,6 +19,22 @@ pub(in crate::store) async fn append_in_transaction(
     append_with_receipt(store, session, sandbox_id, appended_at, kind, None).await
 }
 
+pub(in crate::store) async fn append_in_transaction_with_sandbox(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+) -> Result<(SandboxEvent, Sandbox), TransactionEventError> {
+    let (event, document) =
+        append_event(store, session, sandbox_id, appended_at, kind, None).await?;
+    let sandbox = crate::store::sandbox_usage::lifecycle_event_for_document(
+        store, session, &document, &event, None,
+    )
+    .await?;
+    Ok((event, sandbox))
+}
+
 /// Append a validated grant revision using its scoped usage reader.
 pub(in crate::store) async fn append_access_grant_in_transaction(
     store: &MongoSandboxStore,
@@ -30,9 +46,12 @@ pub(in crate::store) async fn append_access_grant_in_transaction(
     if !matches!(&kind, SandboxEventKind::ServiceAccessRevised { .. }) {
         return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
     }
-    let event = append_event(store, session, sandbox_id, appended_at, kind, None).await?;
-    crate::store::sandbox_usage::lifecycle_event_for_access_grant(store, session, &event, None)
-        .await?;
+    let (event, document) =
+        append_event(store, session, sandbox_id, appended_at, kind, None).await?;
+    crate::store::sandbox_usage::lifecycle_event_for_access_grant_document(
+        store, session, &document, &event, None,
+    )
+    .await?;
     Ok(event)
 }
 
@@ -44,8 +63,12 @@ pub(in crate::store) async fn append_with_receipt(
     kind: SandboxEventKind,
     receipt: Option<Document>,
 ) -> Result<SandboxEvent, TransactionEventError> {
-    let event = append_event(store, session, sandbox_id, appended_at, kind, receipt).await?;
-    crate::store::sandbox_usage::lifecycle_event(store, session, &event, None).await?;
+    let (event, document) =
+        append_event(store, session, sandbox_id, appended_at, kind, receipt).await?;
+    crate::store::sandbox_usage::lifecycle_event_for_document(
+        store, session, &document, &event, None,
+    )
+    .await?;
     Ok(event)
 }
 
@@ -56,14 +79,13 @@ async fn append_event(
     appended_at: String,
     kind: SandboxEventKind,
     receipt: Option<Document>,
-) -> Result<SandboxEvent, TransactionEventError> {
+) -> Result<(SandboxEvent, Document), TransactionEventError> {
     let aggregate = store
         .sandboxes
         .find_one(crate::store::work_schema::query(doc! {
             "_id": sandbox_id.as_str(),
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         }))
-        .projection(doc! { "document_schema_version": 1, "last_seq": 1 })
         .session(&mut *session)
         .await
         .map_err(TransactionEventError::Driver)?
@@ -125,5 +147,5 @@ async fn append_event(
                 TransactionEventError::Driver(error)
             }
         })?;
-    Ok(event)
+    Ok((event, aggregate))
 }

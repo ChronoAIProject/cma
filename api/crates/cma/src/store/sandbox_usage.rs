@@ -133,23 +133,44 @@ pub(super) async fn lifecycle_event(
     .await
 }
 
-pub(super) async fn lifecycle_event_for_access_grant(
+pub(super) async fn lifecycle_event_for_document(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
+    document: &Document,
+    event: &SandboxEvent,
+    expected_revision: Option<u64>,
+) -> Result<Sandbox, TransactionEventError> {
+    lifecycle_event_from_document_with(
+        store,
+        session,
+        document,
+        event,
+        expected_revision,
+        super::sandboxes::read_sandbox,
+    )
+    .await
+}
+
+pub(super) async fn lifecycle_event_for_access_grant_document(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    document: &Document,
     event: &SandboxEvent,
     expected_revision: Option<u64>,
 ) -> Result<(), TransactionEventError> {
     if !matches!(&event.kind, SandboxEventKind::ServiceAccessRevised { .. }) {
         return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
     }
-    lifecycle_event_with(
+    lifecycle_event_from_document_with(
         store,
         session,
+        document,
         event,
         expected_revision,
         super::agent_access_requests::grant::read_sandbox_for_access_grant,
     )
     .await
+    .map(|_| ())
 }
 
 async fn lifecycle_event_with(
@@ -166,7 +187,27 @@ async fn lifecycle_event_with(
         .await
         .map_err(TransactionEventError::Driver)?
         .ok_or(TransactionEventError::Domain(SandboxStoreError::NotFound))?;
-    let sandbox = read_sandbox(&document).map_err(TransactionEventError::Domain)?;
+    lifecycle_event_from_document_with(
+        store,
+        session,
+        &document,
+        event,
+        expected_revision,
+        read_sandbox,
+    )
+    .await
+    .map(|_| ())
+}
+
+async fn lifecycle_event_from_document_with(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    document: &Document,
+    event: &SandboxEvent,
+    expected_revision: Option<u64>,
+    read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+) -> Result<Sandbox, TransactionEventError> {
+    let sandbox = read_sandbox(document).map_err(TransactionEventError::Domain)?;
     record(
         store,
         session,
@@ -179,7 +220,8 @@ async fn lifecycle_event_with(
         ),
         UsageObservation::Lifecycle,
     )
-    .await
+    .await?;
+    Ok(sandbox)
 }
 
 pub(super) enum UsageObservation {

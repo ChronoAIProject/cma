@@ -30,7 +30,21 @@ pub(in crate::store) async fn seal_in_transaction(
     scope: &mut TransactionScope<'_>,
     request: &RetireRequest<'_>,
 ) -> Result<RetirementOutcome, ApplyError> {
-    let prepared = match scope.prepare_retirement_seal(store, request).await? {
+    seal_in_transaction_with_sandbox(store, scope, request, false)
+        .await
+        .map(|(outcome, _)| outcome)
+}
+
+pub(in crate::store) async fn seal_in_transaction_with_sandbox(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    request: &RetireRequest<'_>,
+    reject_retained_transition: bool,
+) -> Result<(RetirementOutcome, Sandbox), ApplyError> {
+    let prepared = match scope
+        .prepare_retirement_seal(store, request, reject_retained_transition)
+        .await?
+    {
         ControlFlow::Break(outcome) => return Ok(outcome),
         ControlFlow::Continue(prepared) => prepared,
     };
@@ -53,7 +67,8 @@ pub(in crate::store) async fn prepare_seal(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     request: &RetireRequest<'_>,
-) -> Result<ControlFlow<RetirementOutcome, PendingSeal>, ApplyError> {
+    reject_retained_transition: bool,
+) -> Result<ControlFlow<(RetirementOutcome, Sandbox), PendingSeal>, ApplyError> {
     let parent = Parent::load(store, tx, request.sandbox_id, request.owner)
         .await?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
@@ -61,7 +76,20 @@ pub(in crate::store) async fn prepare_seal(
         .admit(parent.status, parent.lease.as_ref())
         .map_err(ApplyError::Domain)?
     {
-        RetireAdmission::Seal(lease) => lease,
+        RetireAdmission::Seal(lease) => {
+            if reject_retained_transition
+                && (parent.aggregate.revision.checked_add(1).is_none()
+                    || parent
+                        .aggregate
+                        .admitted_retained_runtime_transition()
+                        .is_some())
+            {
+                return Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
+                    "sandbox cannot transition to retirement",
+                )));
+            }
+            lease
+        }
         RetireAdmission::Replay => {
             let lease = parent
                 .lease
@@ -83,15 +111,23 @@ pub(in crate::store) async fn prepare_seal(
             let receipt =
                 Seal::read(&parent.row, request.sandbox_id, request.owner, lease)?.receipt;
             if parent.status == SandboxStatus::Retired {
-                return Ok(ControlFlow::Break(RetirementOutcome::Retired {
-                    receipt,
-                    purge_after: parent
-                        .aggregate
-                        .purge_after
-                        .ok_or_else(|| corrupt("retirement deadline is missing"))?,
-                }));
+                let purge_after = parent
+                    .aggregate
+                    .purge_after
+                    .clone()
+                    .ok_or_else(|| corrupt("retirement deadline is missing"))?;
+                return Ok(ControlFlow::Break((
+                    RetirementOutcome::Retired {
+                        receipt,
+                        purge_after,
+                    },
+                    parent.aggregate,
+                )));
             }
-            return Ok(ControlFlow::Break(RetirementOutcome::Replayed(receipt)));
+            return Ok(ControlFlow::Break((
+                RetirementOutcome::Replayed(receipt),
+                parent.aggregate,
+            )));
         }
     };
 
@@ -198,7 +234,7 @@ pub(in crate::store) async fn finish_seal(
     tx: &mut ClientSession,
     prepared: PendingSeal,
     inventory: RetirementInventory,
-) -> Result<RetirementOutcome, ApplyError> {
+) -> Result<(RetirementOutcome, Sandbox), ApplyError> {
     let PendingSeal {
         previous: _,
         previous_status,
@@ -239,7 +275,7 @@ pub(in crate::store) async fn finish_seal(
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    append_in_transaction(
+    let (_, sandbox) = crate::store::sandbox_events::append_in_transaction_with_sandbox(
         store,
         tx,
         &receipt.sandbox_id,
@@ -250,5 +286,5 @@ pub(in crate::store) async fn finish_seal(
         },
     )
     .await?;
-    Ok(RetirementOutcome::Sealed(receipt))
+    Ok((RetirementOutcome::Sealed(receipt), sandbox))
 }

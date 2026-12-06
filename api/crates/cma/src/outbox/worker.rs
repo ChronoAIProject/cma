@@ -33,6 +33,9 @@ const EXTERNAL_LIMIT: usize = 16;
 const CLAIM_DURATION: Duration = Duration::from_secs(30);
 const EFFECT_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_PERIOD: Duration = Duration::from_secs(1);
+/// Keep 1s polling while Kubernetes Foreground GC deletes Claim -> Sandbox -> Pod -> PVC
+/// instead of escalating into 15s/30s exponential backoff on normal retirement teardown.
+const HOME_GC_FAST_POLL_ATTEMPTS: u64 = 30;
 
 pub(crate) struct OutboxDependencies {
     pub store: OutboxDebtStore,
@@ -387,16 +390,21 @@ async fn dispatch(
         DebtPayload::Home(_)
         | DebtPayload::HomeReservation(_)
         | DebtPayload::HomeGroup(_)
-        | DebtPayload::MigratedHome(_) => deps
-            .home_release
-            .settle(row, claim, current)
-            .await
-            .map(DispatchOutcome::Finish)
-            .map_err(|error| match error {
-                HomeReleaseFailure::Retry(error) => Failure::Retry(error),
-                HomeReleaseFailure::Permanent(error) => Failure::Permanent(error),
-                HomeReleaseFailure::CustodyLost => Failure::CustodyLost,
-            }),
+        | DebtPayload::MigratedHome(_) => match deps.home_release.settle(row, claim, current).await
+        {
+            Ok(result) => Ok(DispatchOutcome::Finish(result)),
+            Err(HomeReleaseFailure::Retry(AttemptError::Unavailable))
+                if row.attempts < HOME_GC_FAST_POLL_ATTEMPTS =>
+            {
+                Ok(DispatchOutcome::Finish(AttemptResult::Retry {
+                    next_attempt_at_ms: add_duration(now_ms(), POLL_PERIOD),
+                    error: AttemptError::Unavailable,
+                }))
+            }
+            Err(HomeReleaseFailure::Retry(error)) => Err(Failure::Retry(error)),
+            Err(HomeReleaseFailure::Permanent(error)) => Err(Failure::Permanent(error)),
+            Err(HomeReleaseFailure::CustodyLost) => Err(Failure::CustodyLost),
+        },
         DebtPayload::PoolClaimCleanup(payload) => {
             let cleanup = deps
                 .pool_claim_cleanup
