@@ -147,7 +147,7 @@ impl Client {
                 ),
             )
             .await?;
-        protocol::token(&value)
+        parse_token(&value)
     }
     pub async fn verify_custody(
         &self,
@@ -171,7 +171,7 @@ impl Client {
                 None,
             )
             .await?;
-        protocol::verify_bot(&value, identity)?;
+        verify_bot(&value, identity)?;
         Ok(token)
     }
     pub(crate) async fn send_text(
@@ -206,5 +206,58 @@ impl Client {
             )
             .await?;
         protocol::sent_message(&value, reply)
+    }
+}
+
+fn parse_token(value: &Value) -> Result<Secret, Error> {
+    let token = value["tenant_access_token"]
+        .as_str()
+        .filter(|s| s.len() >= 16 && s.len() <= 4096 && s.bytes().all(|b| (33..=126).contains(&b)))
+        .ok_or(Error::Unconfirmed)?;
+    if !value["expire"].as_u64().is_some_and(|v| v > 0 && v <= 7200) {
+        return Err(Error::Unconfirmed);
+    }
+    Ok(Secret::new(token))
+}
+
+fn verify_bot(value: &Value, identity: &NativeLarkIdentity) -> Result<(), Error> {
+    if value["bot"]["open_id"].as_str() != Some(&identity.bot_open_id) {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+    use crate::native_lark::test_support::identity;
+
+    #[test]
+    fn tokens_and_bot_identity_preserve_exact_bounds() {
+        for length in [16, 4096] {
+            assert!(
+                parse_token(&json!({"tenant_access_token":"x".repeat(length),"expire":7200}))
+                    .is_ok()
+            );
+        }
+        for value in [
+            json!({"tenant_access_token":"x".repeat(15),"expire":1}),
+            json!({"tenant_access_token":"x".repeat(4097),"expire":1}),
+            json!({"tenant_access_token":"x".repeat(16),"expire":0}),
+            json!({"tenant_access_token":"x".repeat(16),"expire":7201}),
+            json!({"tenant_access_token":"x".repeat(16),"expire":"1"}),
+            json!({"tenant_access_token":" ".repeat(16),"expire":1}),
+        ] {
+            assert!(matches!(parse_token(&value), Err(Error::Unconfirmed)));
+        }
+        assert!(verify_bot(
+            &json!({"bot":{"open_id":identity().bot_open_id}}),
+            &identity()
+        )
+        .is_ok());
+        assert_eq!(
+            verify_bot(&json!({"bot":{"open_id":"ou_other"}}), &identity()),
+            Err(Error::Rejected)
+        );
     }
 }

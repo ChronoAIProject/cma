@@ -1,5 +1,5 @@
 //! Pure native API envelopes. Transport and authority checks belong to callers.
-use cmaeg_core::channel::{native_lark::safe_id, NativeLarkIdentity, NativeLarkReply, Secret};
+use cmaeg_core::channel::{native_lark::safe_id, NativeLarkReply};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,24 +32,6 @@ pub fn decode_body(bytes: &[u8]) -> Result<Value, Error> {
         Some(_) => Err(Error::Rejected),
         None => Err(Error::Unconfirmed),
     }
-}
-
-pub fn token(value: &Value) -> Result<Secret, Error> {
-    let token = value["tenant_access_token"]
-        .as_str()
-        .filter(|s| s.len() >= 16 && s.len() <= 4096 && s.bytes().all(|b| (33..=126).contains(&b)))
-        .ok_or(Error::Unconfirmed)?;
-    if !value["expire"].as_u64().is_some_and(|v| v > 0 && v <= 7200) {
-        return Err(Error::Unconfirmed);
-    }
-    Ok(Secret::new(token))
-}
-
-pub fn verify_bot(value: &Value, identity: &NativeLarkIdentity) -> Result<(), Error> {
-    if value["bot"]["open_id"].as_str() != Some(&identity.bot_open_id) {
-        return Err(Error::Rejected);
-    }
-    Ok(())
 }
 
 pub fn check_text(text: &str) -> Result<(), Error> {

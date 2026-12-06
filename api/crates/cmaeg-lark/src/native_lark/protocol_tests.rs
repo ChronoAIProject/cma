@@ -41,32 +41,6 @@ fn response_errors_preserve_rejection_and_uncertainty() {
 }
 
 #[test]
-fn tokens_and_bot_identity_preserve_exact_bounds() {
-    for length in [16, 4096] {
-        assert!(token(&json!({"tenant_access_token":"x".repeat(length),"expire":7200})).is_ok());
-    }
-    for value in [
-        json!({"tenant_access_token":"x".repeat(15),"expire":1}),
-        json!({"tenant_access_token":"x".repeat(4097),"expire":1}),
-        json!({"tenant_access_token":"x".repeat(16),"expire":0}),
-        json!({"tenant_access_token":"x".repeat(16),"expire":7201}),
-        json!({"tenant_access_token":"x".repeat(16),"expire":"1"}),
-        json!({"tenant_access_token":" ".repeat(16),"expire":1}),
-    ] {
-        assert!(matches!(token(&value), Err(Error::Unconfirmed)));
-    }
-    assert!(verify_bot(
-        &json!({"bot":{"open_id":identity().bot_open_id}}),
-        &identity()
-    )
-    .is_ok());
-    assert_eq!(
-        verify_bot(&json!({"bot":{"open_id":"ou_other"}}), &identity()),
-        Err(Error::Rejected)
-    );
-}
-
-#[test]
 fn send_envelopes_and_confirmation_preserve_destination_and_thread() {
     let mut reply = reply();
     let content = json!({"text":"hello"});
