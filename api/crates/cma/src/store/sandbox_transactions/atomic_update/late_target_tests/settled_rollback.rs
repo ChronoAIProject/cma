@@ -202,6 +202,9 @@ async fn settled_rollback_commits_once_releases_for_pause_revive_update_and_reco
     // 3. Simulate lost reply + worker restart (fresh store handle) + replay: single terminal outcome.
     let mut restarted = MongoSandboxStore::open(&client, &name).await.unwrap();
     restarted.agent_manager_instance = Some("fixture-manager".into());
+    restarted
+        .install_sandbox_admission_routing_fixture()
+        .unwrap();
     let committed_row = restarted
         .sandboxes
         .find_one(id_filter.clone())
