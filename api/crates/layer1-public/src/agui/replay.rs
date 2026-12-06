@@ -123,6 +123,8 @@ pub(super) async fn replay(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<axum::Extension<layer2_core::account_deletion::OpeningAccountStanding>>,
+    preauthorized: Option<axum::Extension<AgentEventStreamAuthorization>>,
     headers: HeaderMap,
     query: Result<Query<ReplayQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
@@ -138,6 +140,10 @@ pub(super) async fn replay(
     };
     let id = AgentId(query.thread_id);
     let follow = query.follow.unwrap_or(true);
+    let auth = authorized::OpeningAuth {
+        standing: opening.map(|axum::Extension(v)| v),
+        authorized: preauthorized.map(|axum::Extension(v)| v),
+    };
     // Bound the future passed through the request's durable read scope.
     let replay = Box::pin(async move {
         let watching = if follow {
@@ -154,22 +160,15 @@ pub(super) async fn replay(
                 resume: true,
             };
             return match resource {
-                Some(resource) => {
-                    authorized::open_bounded(
-                        state,
-                        resource,
-                        id,
-                        after,
-                        follow,
-                        Some(run),
-                        watching,
-                    )
-                    .await
+                Some(r) => {
+                    authorized::open_bounded(state, r, auth, id, after, follow, Some(run), watching)
+                        .await
                 }
                 None => {
                     begin(
                         state,
                         (caller, None),
+                        auth.standing.as_ref(),
                         id,
                         after,
                         follow,
@@ -180,8 +179,9 @@ pub(super) async fn replay(
                 }
             };
         }
-        if let Some(resource) = resource {
-            return authorized::open(state, resource, id, after, follow, None, watching).await;
+        if let Some(r) = resource {
+            return authorized::open_with_auth(state, r, auth, id, after, follow, None, watching)
+                .await;
         }
         open(state, caller, id, after, follow, None, watching).await
     });
@@ -216,7 +216,17 @@ pub(super) async fn open(
         return legacy::open(state, caller, id, after, follow, run, watching).await;
     }
     let run = run.map(ReplayRun::submitted);
-    begin(state, (caller, None), id, after, follow, run, watching).await
+    begin(
+        state,
+        (caller, None),
+        None,
+        id,
+        after,
+        follow,
+        run,
+        watching,
+    )
+    .await
 }
 
 #[derive(Clone, Copy)]
@@ -234,9 +244,11 @@ impl ReplayRun {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn begin(
     state: AgentConversationState,
     authority: (Caller, Option<AgentEventStreamAuthorization>),
+    opening: Option<&layer2_core::account_deletion::OpeningAccountStanding>,
     id: AgentId,
     after: u64,
     follow: bool,
@@ -289,7 +301,10 @@ async fn begin(
         observed_at: tokio::time::Instant::now(),
         observed_header: None,
     };
-    if let Err(error) = open.initialize(run.is_some_and(|run| run.resume)).await {
+    if let Err(error) = open
+        .initialize(run.is_some_and(|run| run.resume), opening)
+        .await
+    {
         let error = match error {
             following::OpenError::UnknownRun if run.is_some_and(|run| run.resume) => {
                 return failure(
@@ -388,74 +403,13 @@ impl Following {
         }
     }
 
-    #[cfg(test)]
-    fn interrupt_pending(&mut self, agent: &Agent, history: &[AgentLogEntry]) {
-        if self.ended
-            || self.run.is_none()
-            || self.run != agent.conversation.active_turn
-            || agent.status != AgentStatus::WaitingApproval
-        {
-            return;
-        }
-        self.interrupt_current(agent.conversation.active_turn, history);
-    }
-
-    fn interrupt_current(&mut self, active_turn: Option<u64>, history: &[AgentLogEntry]) {
-        if self.ended || self.run.is_none() || self.run != active_turn {
-            return;
-        }
-        let mut approvals = PendingAgentApprovals::default();
-        for entry in history {
-            approvals.observe(entry);
-        }
-        let mut interrupts = Vec::new();
-        for entry in approvals.into_entries() {
-            for mut event in project(&entry, self.turn) {
-                // These are current pending state, not a replay of older cursor positions.
-                event.seq = None;
-                if event.kind == "RUN_FINISHED" {
-                    if let Some(values) = event.body["outcome"]["interrupts"].as_array() {
-                        interrupts.extend(values.iter().cloned());
-                    }
-                } else {
-                    self.pending.push_back(event);
-                }
-            }
-        }
-        if !interrupts.is_empty() {
-            // Complete this committed-state projection at the current head, never an old request.
-            if let Some(event) = self
-                .pending
-                .iter_mut()
-                .rev()
-                .find(|event| event.seq == Some(self.after))
-            {
-                event.seq = None;
-            }
-            self.pending.push_back(AguiEvent {
-                kind: "RUN_FINISHED",
-                thread_id: self.id.to_string(),
-                run_id: self.turn.to_string(),
-                body: serde_json::json!({"outcome": {"type": "interrupt", "interrupts": interrupts}}),
-                timestamp: None,
-                seq: Some(self.after),
-                live: false,
-            });
-            self.ended = true;
-        }
-    }
-
-    #[cfg(test)]
-    fn queue_live(&mut self, agent: &Agent) {
-        self.queue_fragments(
-            &agent.id,
-            agent.conversation.runtime_generation,
-            agent.conversation.active_turn,
-            agent.conversation.last_seq,
-        );
-    }
-
-    fn queue_fragments(&mut self, id: &AgentId, generation: Option<u64>, turn: Option<u64>, head: u64) {
+    fn queue_fragments(
+        &mut self,
+        id: &AgentId,
+        generation: Option<u64>,
+        turn: Option<u64>,
+        head: u64,
+    ) {
         if self.ended || !self.follow {
             return;
         }

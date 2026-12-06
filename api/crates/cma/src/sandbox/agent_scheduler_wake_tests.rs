@@ -356,3 +356,27 @@ async fn full_shared_background_budget_does_not_delay_admitted_agent_work() {
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn foreign_owner_defer_deadline_wakes_event_driven_reconciliation_before_fallback() {
+    let probe = Arc::new(Probe::default());
+    let wake_at = Instant::now() + Duration::from_millis(750);
+    *probe.foreign_reconcile_wake.lock().unwrap() = Some(wake_at);
+    let mut scheduler = probe.scheduler(2).with_resumable_reconciliation(true);
+    scheduler.event_driven_reconciliation = true;
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = scheduler.spawn(signal);
+    settle().await;
+    assert_eq!(probe.reconciliation_slices.load(Ordering::SeqCst), 1);
+
+    // Must wake at the foreign-owner deadline (750 ms), not wait 30 s fallback.
+    tokio::time::advance(Duration::from_millis(800)).await;
+    settle().await;
+    assert_eq!(probe.reconciliation_slices.load(Ordering::SeqCst), 2);
+    // Consumed once: does not busy-loop after waking.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle().await;
+    assert_eq!(probe.reconciliation_slices.load(Ordering::SeqCst), 2);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}

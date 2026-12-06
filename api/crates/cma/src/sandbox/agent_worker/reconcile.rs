@@ -76,7 +76,7 @@ impl ConnectionSweep {
         }
     }
 
-    fn finish(&mut self) -> usize {
+    fn finish(&mut self) -> (usize, Option<Instant>) {
         let sweep = std::mem::take(self);
         let counts = sweep.counts;
         tracing::info!(
@@ -98,7 +98,7 @@ impl ConnectionSweep {
             elapsed_ms = sweep.started.expect("admitted sweep").elapsed().as_millis() as u64,
             "Agent connection reconciliation completed"
         );
-        counts.scheduled
+        (counts.scheduled, counts.earliest_foreign_deadline)
     }
 }
 
@@ -110,6 +110,7 @@ impl AgentWorker {
         _now: SystemTime,
     ) -> Result<usize, SandboxStoreError> {
         if scope.buckets.is_empty() {
+            self.set_foreign_reconcile_wake(None);
             return Ok(0);
         }
         let mut sweep = ConnectionSweep::default();
@@ -118,7 +119,9 @@ impl AgentWorker {
             .reconcile_page(&mut sweep, MAX_PAGE_SIZE, None, (store, scope))
             .await?
         {}
-        Ok(sweep.finish())
+        let (scheduled, earliest) = sweep.finish();
+        self.set_foreign_reconcile_wake(earliest);
+        Ok(scheduled)
     }
 
     pub(super) async fn reconcile_scoped_connection_slice(
@@ -130,6 +133,7 @@ impl AgentWorker {
     ) -> Result<bool, SandboxStoreError> {
         if scope.buckets.is_empty() {
             *sweep = ConnectionSweep::default();
+            self.set_foreign_reconcile_wake(None);
             return Ok(true);
         }
         sweep.enter_scope(scope);
@@ -138,7 +142,8 @@ impl AgentWorker {
             .reconcile_page(sweep, SLICE_PAGE_SIZE, Some(SLICE_BUDGET), (store, scope))
             .await?
         {
-            sweep.finish();
+            let (_, earliest) = sweep.finish();
+            self.set_foreign_reconcile_wake(earliest);
             return Ok(true);
         }
         Ok(false)
@@ -275,8 +280,15 @@ impl AgentWorker {
             counts.recovery_deferred += 1;
             return Ok(());
         }
-        if coordinator.defer_reconciliation_for_foreign_owner(owners, &candidate.agent_id) {
+        if let Some(deadline) =
+            coordinator.foreign_reconciliation_defer_until(owners, &candidate.agent_id)
+        {
             counts.foreign_ownership_deferred += 1;
+            counts.earliest_foreign_deadline = Some(
+                counts
+                    .earliest_foreign_deadline
+                    .map_or(deadline, |earliest| earliest.min(deadline)),
+            );
             return Ok(());
         }
         if self
@@ -426,40 +438,26 @@ impl AgentWorker {
             match recovery.route(&candidate.agent_id).await {
                 Ok(ReconnectAction::Ordinary { expected_revision })
                     if expected_revision == candidate.revision => {}
-                Ok(ReconnectAction::Ordinary { .. }) => {
-                    counts.recovery_deferred += 1;
-                    return Ok(());
-                }
                 Ok(ReconnectAction::Recovered) => {
                     counts.scheduled += 1;
                     return Ok(());
                 }
-                Ok(ReconnectAction::Deferred) => {
-                    counts.recovery_deferred += 1;
-                    return Ok(());
-                }
-                Err(RecoveryError::InvalidEvidence) => {
-                    tracing::error!(
-                        agent_id = %candidate.agent_id,
-                        "Agent connection reconciliation refused invalid capacity recovery evidence"
-                    );
-                    counts.recovery_deferred += 1;
-                    return Ok(());
-                }
-                Err(RecoveryError::Unavailable) => {
-                    tracing::warn!(
-                        agent_id = %candidate.agent_id,
-                        "Agent connection reconciliation capacity check unavailable"
-                    );
+                Ok(ReconnectAction::Ordinary { .. } | ReconnectAction::Deferred) => {
                     counts.recovery_deferred += 1;
                     return Ok(());
                 }
                 Err(error) => {
-                    tracing::warn!(
-                        agent_id = %candidate.agent_id,
-                        %error,
-                        "Agent connection reconciliation deferred by capacity recovery"
-                    );
+                    match error {
+                        RecoveryError::InvalidEvidence => {
+                            tracing::error!(agent_id = %candidate.agent_id, "Agent connection reconciliation refused invalid capacity recovery evidence")
+                        }
+                        RecoveryError::Unavailable => {
+                            tracing::warn!(agent_id = %candidate.agent_id, "Agent connection reconciliation capacity check unavailable")
+                        }
+                        error => {
+                            tracing::warn!(agent_id = %candidate.agent_id, %error, "Agent connection reconciliation deferred by capacity recovery")
+                        }
+                    }
                     counts.recovery_deferred += 1;
                     return Ok(());
                 }
@@ -484,6 +482,7 @@ struct ReconcileCounts {
     ownership_attempted: u64,
     ownership_skipped: u64,
     foreign_ownership_deferred: u64,
+    earliest_foreign_deadline: Option<Instant>,
     scheduled: usize,
     context_runtime_deferred: u64,
     recovery_deferred: u64,
