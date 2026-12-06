@@ -58,6 +58,9 @@ impl MongoSandboxStore {
             writer_policy: Default::default(),
             bindings,
             client: client.clone(),
+            transaction_quarantine: Arc::new(
+                store::transaction_terminal::QuarantineCapacity::default(),
+            ),
             checkpoint_objects,
             sandboxes: majority_collection(&database, SANDBOXES),
             lifecycle_operations: majority_collection(
@@ -155,6 +158,21 @@ impl MongoSandboxStore {
             store::bindings::BindingCollections::handles(&database, Default::default()),
             Default::default(),
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_machine_runtime_version(mut self, version: Option<String>) -> Self {
+        self.managed_machine_runtime_version = version;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_transaction_quarantine(
+        mut self,
+        quarantine: Arc<store::transaction_terminal::QuarantineCapacity>,
+    ) -> Self {
+        self.transaction_quarantine = quarantine;
+        self
     }
 }
 

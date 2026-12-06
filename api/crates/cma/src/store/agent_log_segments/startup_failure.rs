@@ -224,20 +224,13 @@ impl MongoAgentStartupCustody {
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            let (session, admission) = match timeout_at(
+            let (mut session, quarantine) = reconcile::open_quarantined_admitted_session(
+                &self.store,
+                &claim.lease.owner_member,
                 deadline,
-                self.store.open_admitted_session(
-                    Some(&claim.lease.owner_member),
-                    deadline,
-                    "startup_purge_reserve",
-                ),
+                "startup_purge_reserve",
             )
-            .await
-            {
-                Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
-                Err(_) => return Err(SandboxStoreError::Conflict),
-            };
-            let (mut session, quarantine) = QuarantinedSession::with_admission(session, admission);
+            .await?;
             let outcome = quarantine
                 .run(async {
                     if Instant::now() >= deadline {
@@ -361,20 +354,13 @@ impl MongoAgentStartupCustody {
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            let (session, admission) = match timeout_at(
+            let (mut session, quarantine) = reconcile::open_quarantined_admitted_session(
+                &self.store,
+                &claim.lease.owner_member,
                 deadline,
-                self.store.open_admitted_session(
-                    Some(&claim.lease.owner_member),
-                    deadline,
-                    "startup_publish_failed",
-                ),
+                "startup_publish_failed",
             )
-            .await
-            {
-                Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
-                Err(_) => return Err(SandboxStoreError::Conflict),
-            };
-            let (mut session, quarantine) = QuarantinedSession::with_admission(session, admission);
+            .await?;
             let outcome = quarantine
                 .run(async {
                     if Instant::now() >= deadline {

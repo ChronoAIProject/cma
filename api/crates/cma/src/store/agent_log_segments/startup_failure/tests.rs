@@ -680,3 +680,118 @@ async fn member_permit_released_immediately_when_in_flight_purge_attempt_hits_de
     assert!(next.is_ok());
     assert_eq!(started.elapsed(), budget);
 }
+
+#[tokio::test]
+async fn saturated_quarantine_capacity_fails_purge_reservation_within_deadline_and_recovers() {
+    use crate::store::transaction_terminal::{KillHook, QuarantineCapacity, QuarantinedSession};
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+    use tokio::sync::{watch, Notify};
+    use tokio::time::Instant;
+
+    const MEMBER: &str = "purge-quarantine-cap-member";
+    const CAPACITY: usize = 2;
+    let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+    let started_kills = Arc::new(AtomicUsize::new(0));
+    let both_stalled = Arc::new(Notify::new());
+    let (release_tx, release_rx) = watch::channel(false);
+    let hook_started = Arc::clone(&started_kills);
+    let hook_both = Arc::clone(&both_stalled);
+    let hook: KillHook = Arc::new(move |_client, _lsid| {
+        let started = Arc::clone(&hook_started);
+        let both = Arc::clone(&hook_both);
+        let mut release = release_rx.clone();
+        Box::pin(async move {
+            if started.fetch_add(1, Ordering::SeqCst) + 1 == CAPACITY {
+                both.notify_one();
+            }
+            let _ = release.wait_for(|&released| released).await;
+            Ok(())
+        })
+    });
+    let quarantine = Arc::new(
+        QuarantineCapacity::for_test(CAPACITY, Duration::from_secs(10))
+            .with_kill_hook_for_test(hook),
+    );
+    let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_quarantine_cap")
+        .enable_agent_ownership_with_admission(MEMBER.into(), true)
+        .await
+        .unwrap()
+        .with_transaction_quarantine(Arc::clone(&quarantine));
+    let ownership = store.agent_ownership.as_ref().unwrap().clone();
+    let custody = Arc::new(
+        super::MongoAgentStartupCustody::new(Arc::new(store))
+            .with_deadline_for_test(Duration::from_millis(80)),
+    );
+    let (claim, context) = synthetic_purge_claim_and_context(MEMBER);
+    let current: &(dyn Fn() -> bool + Sync) = &|| true;
+
+    crate::store::transaction_terminal::join_cleanup(async {
+        // Fill both cleanup slots with stalled killSessions tasks.
+        for _ in 0..CAPACITY {
+            let slot = quarantine
+                .reserve(Instant::now() + Duration::from_secs(5))
+                .await
+                .unwrap();
+            let raw = client.start_session().await.unwrap();
+            let (mut session, scope) = QuarantinedSession::new(raw, slot);
+            scope
+                .run(async {
+                    session.arm();
+                    session.quarantine();
+                })
+                .await;
+        }
+        if started_kills.load(Ordering::SeqCst) < CAPACITY {
+            both_stalled.notified().await;
+        }
+        assert_eq!(quarantine.retained_sessions(), CAPACITY);
+        assert_eq!(quarantine.active_cleanup_tasks(), CAPACITY);
+        assert_eq!(quarantine.available_slots(), 0);
+
+        // 4 concurrent callers exceed capacity; all fail within deadline and
+        // never hoard MemberPermit.
+        let started = Instant::now();
+        let results = futures_util::future::join_all((0..4).map(|_| {
+            let custody = Arc::clone(&custody);
+            let claim = &claim;
+            let context = &context;
+            async move { custody.reserve_startup_purge(claim, context, current).await }
+        }))
+        .await;
+        let elapsed = started.elapsed();
+        assert!(
+            results
+                .iter()
+                .all(|result| matches!(result, Err(SandboxStoreError::Conflict))),
+            "saturated quarantine capacity must reject excess callers with Conflict"
+        );
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "excess callers must fail within their original deadline: elapsed={elapsed:?}"
+        );
+        assert_eq!(quarantine.peak_retained_sessions(), CAPACITY);
+        assert_eq!(quarantine.peak_cleanup_tasks(), CAPACITY);
+        let permit = ownership
+            .admit_member_write(MEMBER, Instant::now() + Duration::from_millis(50), "renew")
+            .await
+            .expect("MemberPermit must remain promptly acquirable while cleanup is saturated");
+        assert!(permit.is_some());
+        drop(permit);
+
+        let _ = release_tx.send(true);
+    })
+    .await;
+
+    assert_eq!(quarantine.retained_sessions(), 0);
+    assert_eq!(quarantine.active_cleanup_tasks(), 0);
+    assert_eq!(quarantine.available_slots(), CAPACITY);
+    assert!(quarantine
+        .reserve(Instant::now() + Duration::from_millis(50))
+        .await
+        .is_some());
+}

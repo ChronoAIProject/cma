@@ -244,6 +244,14 @@ impl MongoAgentAccessToolSource {
                     return Err(refused());
                 }
             }
+            // Reserve bounded cleanup capacity before acquiring the parent
+            // Sandbox lock or starting a transaction so saturated cleanup fails
+            // within the original deadline without hoarding parent locks.
+            let Some(cleanup_slot) = self.store.transaction_quarantine.reserve(deadline).await
+            else {
+                operation.diagnostic("quarantine_capacity", "deadline_exceeded", attempt);
+                return Err(unavailable(()));
+            };
             // Coordinate sibling writers sharing the same parent Sandbox before
             // opening a MongoDB snapshot; release before any backoff sleep or
             // read-only unknown-commit reconciliation so one Agent cannot hold
@@ -280,7 +288,7 @@ impl MongoAgentAccessToolSource {
                     return Err(unavailable(()));
                 }
             };
-            let (mut session, quarantine) = QuarantinedSession::new(session);
+            let (mut session, quarantine) = QuarantinedSession::new(session, cleanup_slot);
             let step = quarantine
                 .run(async {
                     session.arm();

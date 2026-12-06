@@ -32,6 +32,7 @@ pub(super) struct Fixture {
     pub open: AgentOpenRequest,
     pub runtime: RuntimeHandle,
     database: String,
+    app: String,
     fault: Arc<Mutex<Option<Fault>>>,
     fired: Arc<AtomicBool>,
     commands: Arc<Mutex<Vec<Document>>>,
@@ -101,6 +102,7 @@ impl Fixture {
         let changed_after_abort = Arc::new(AtomicBool::new(false));
         let changed = changed_after_abort.clone();
         let change_database = database.clone();
+        let fixture_app = app.clone();
         let mut options = ClientOptions::parse(&uri).await.unwrap();
         options.app_name = Some(app.clone());
         options.command_event_handler = Some(EventHandler::callback(move |event| {
@@ -195,6 +197,7 @@ impl Fixture {
             open,
             runtime,
             database,
+            app: fixture_app,
             fault,
             fired,
             commands,
@@ -236,6 +239,25 @@ impl Fixture {
             times,
             doc! {"errorCode":112_i32,"errorLabels":["TransientTransactionError"]},
         );
+    }
+
+    pub async fn configure_fail_commands(&self, commands: &[&str], times: i32, mut data: Document) {
+        self.commands.lock().unwrap().clear();
+        self.commit_replies.lock().unwrap().clear();
+        *self.fault.lock().unwrap() = None;
+        self.fired.store(true, Ordering::SeqCst);
+        let names: Vec<String> = commands.iter().map(|name| (*name).to_owned()).collect();
+        data.insert("failCommands", names);
+        data.insert("appName", self.app.clone());
+        self.admin
+            .database("admin")
+            .run_command(doc! {
+                "configureFailPoint": "failCommand",
+                "mode": {"times": times},
+                "data": data,
+            })
+            .await
+            .unwrap();
     }
 
     pub async fn clear(&self) -> (bool, Vec<Document>) {

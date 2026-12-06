@@ -22,9 +22,11 @@
 //! interrupts that one operation once (11601), which its caller sees as an
 //! ordinary store failure. Closing that window for unowned drops needs the
 //! driver to send the terminal command from its own drop path (#3288).
-//! Deadline-bounded transactions instead use [`QuarantinedSession`] so one
-//! owner schedules at most one `killSessions` and holds the `ClientSession`
-//! until cleanup settles, preventing `lsid` reuse underneath the kill.
+//! Deadline-bounded transactions instead reserve a bounded slot from
+//! [`QuarantineCapacity`] and use [`QuarantinedSession`] so one owner schedules
+//! at most one `killSessions`, returns the `ClientSession` to the pool only on
+//! a definitive safe acknowledgment, and retires the `lsid` on ambiguous or
+//! timed-out cleanup.
 
 use std::{
     future::Future,
@@ -35,12 +37,17 @@ use std::{
 use super::agent_ownership::admission::MemberPermit;
 use super::member_write_diagnostics::CommandTiming;
 use mongodb::{
-    bson::{doc, Document, Timestamp},
-    error::Result,
+    bson::{doc, Bson, Document},
+    error::{Error, Result},
     Client, ClientSession,
 };
 use tokio::task::JoinHandle;
 use tracing::Instrument as _;
+
+mod quarantine;
+#[cfg(test)]
+pub(crate) use quarantine::KillHook;
+pub(crate) use quarantine::{QuarantineCapacity, QuarantineScope, QuarantinedSession};
 
 /// Bounds the detached `killSessions` so a lost primary cannot pin the task.
 const KILL_DEADLINE: Duration = Duration::from_secs(10);
@@ -48,7 +55,6 @@ const KILL_DEADLINE: Duration = Duration::from_secs(10);
 tokio::task_local! {
     static TERMINAL_CLEANUP: Arc<Mutex<Vec<JoinHandle<()>>>>;
     static ADMITTED_SESSION: (Document, Option<u64>);
-    static QUARANTINED_SESSION: Document;
 }
 
 pub(super) fn admitted_permit_id(session: &Document) -> Option<u64> {
@@ -239,146 +245,23 @@ impl GuardedTerminal for ClientSession {
 
 /// Ends `lsid`'s server session, aborting any transaction it still holds.
 /// Users may end their own sessions without an additional privilege.
+/// Returns `Ok(())` only on a definitively acknowledged server reply.
 pub(crate) async fn kill_session(client: &Client, lsid: &Document) -> Result<()> {
-    client
+    let reply = client
         .database("admin")
         .run_command(doc! { "killSessions": [lsid.clone()] })
-        .await
-        .map(|_| ())
+        .await?;
+    if acknowledged_kill_reply(&reply) {
+        return Ok(());
+    }
+    Err(Error::custom("killSessions acknowledgment is uncertain"))
 }
 
-fn session_is_quarantined(session: &Document) -> bool {
-    QUARANTINED_SESSION
-        .try_with(|id| id == session)
-        .unwrap_or(false)
-}
-
-/// Task-local scope marking a session's cleanup as owned by its paired
-/// [`QuarantinedSession`], suppressing duplicate per-command `KillOnDrop`
-/// guards in `commit_guarded`, `abort_guarded`, and `abort_with_acknowledgment`.
-pub(crate) struct QuarantineScope {
-    session_id: Document,
-    admitted: Option<(Document, Option<u64>)>,
-}
-
-impl QuarantineScope {
-    #[inline(never)]
-    pub(crate) fn run<T>(self, attempt: impl Future<Output = T>) -> impl Future<Output = T> {
-        run_quarantined_boxed(self, Box::pin(attempt))
-    }
-}
-
-async fn run_quarantined_boxed<T>(
-    scope: QuarantineScope,
-    attempt: std::pin::Pin<Box<impl Future<Output = T>>>,
-) -> T {
-    let QuarantineScope {
-        session_id,
-        admitted,
-    } = scope;
-    match admitted {
-        Some(admitted) => {
-            ADMITTED_SESSION
-                .scope(admitted, QUARANTINED_SESSION.scope(session_id, attempt))
-                .await
-        }
-        None => QUARANTINED_SESSION.scope(session_id, attempt).await,
-    }
-}
-
-/// Single cleanup owner for a deadline-bounded MongoDB transaction session.
-///
-/// Owns both the `ClientSession` and any admitted `MemberPermit`s so at most
-/// one `killSessions` command is ever scheduled for the session. Calling
-/// [`Self::quarantine`] on timeout immediately releases caller permits while
-/// moving the owned `ClientSession` into the single background `killSessions`
-/// task so the driver cannot return its `lsid` to the pool until cleanup
-/// settles.
-pub(crate) struct QuarantinedSession {
-    session: Option<ClientSession>,
-    permits: Vec<MemberPermit>,
-    armed: bool,
-}
-
-impl QuarantinedSession {
-    pub(crate) fn new(session: ClientSession) -> (Self, QuarantineScope) {
-        Self::with_admission(session, None)
-    }
-
-    pub(crate) fn with_admission(
-        session: ClientSession,
-        admission: Option<AdmittedTransaction>,
-    ) -> (Self, QuarantineScope) {
-        let session_id = session.id().clone();
-        let (admitted, permits) = match admission {
-            Some(admission) => {
-                let (scope, permits) = admission.into_scope_and_permits();
-                (Some(scope), permits)
-            }
-            None => (None, Vec::new()),
-        };
-        (
-            Self {
-                session: Some(session),
-                permits,
-                armed: false,
-            },
-            QuarantineScope {
-                session_id,
-                admitted,
-            },
-        )
-    }
-
-    /// Arm drop-time cleanup before starting a server transaction.
-    pub(crate) fn arm(&mut self) {
-        self.armed = true;
-    }
-
-    /// Disarm cleanup after the transaction settles cleanly without timing out.
-    pub(crate) fn disarm(&mut self) {
-        self.armed = false;
-    }
-
-    pub(crate) fn as_mut(&mut self) -> &mut ClientSession {
-        self.session
-            .as_mut()
-            .expect("quarantined session still owned by caller")
-    }
-
-    pub(crate) fn operation_time(&self) -> Option<Timestamp> {
-        self.session
-            .as_ref()
-            .and_then(ClientSession::operation_time)
-    }
-
-    /// Release caller permits immediately and quarantine `ClientSession` in one
-    /// background `killSessions` task until cleanup settles.
-    pub(crate) fn quarantine(&mut self) {
-        self.armed = false;
-        let permit_id = self.permits.first().and_then(MemberPermit::diagnostic_id);
-        self.permits.clear();
-        self.spawn_kill(Vec::new(), permit_id);
-    }
-
-    fn spawn_kill(&mut self, permits: Vec<MemberPermit>, permit_id: Option<u64>) {
-        if let Some(session) = self.session.take() {
-            let client = session.client();
-            let lsid = session.id().clone();
-            spawn_session_kill(client, lsid, Some(session), permits, permit_id);
-        }
-    }
-}
-
-impl Drop for QuarantinedSession {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let permits = std::mem::take(&mut self.permits);
-        let permit_id = permits.first().and_then(MemberPermit::diagnostic_id);
-        self.spawn_kill(permits, permit_id);
-    }
+fn acknowledged_kill_reply(reply: &Document) -> bool {
+    !reply.contains_key("writeConcernError")
+        && !reply.contains_key("errorLabels")
+        && (matches!(reply.get("ok"), Some(Bson::Int32(1) | Bson::Int64(1)))
+            || matches!(reply.get("ok"), Some(Bson::Double(value)) if *value == 1.0))
 }
 
 pub(super) struct KillOnDrop {
@@ -390,7 +273,8 @@ impl KillOnDrop {
     pub(super) fn arm(session: &ClientSession) -> Self {
         // The whole-attempt guard or an owning quarantine scope already owns
         // cancellation for this session.
-        let covered = session_is_admitted(session.id()) || session_is_quarantined(session.id());
+        let covered =
+            session_is_admitted(session.id()) || quarantine::session_is_quarantined(session.id());
         Self {
             armed: (!covered).then(|| (session.client(), session.id().clone())),
             permits: Vec::new(),
@@ -409,14 +293,13 @@ impl Drop for KillOnDrop {
         };
         let permits = std::mem::take(&mut self.permits);
         let permit_id = permits.first().and_then(MemberPermit::diagnostic_id);
-        spawn_session_kill(client, lsid, None, permits, permit_id);
+        spawn_unowned_session_kill(client, lsid, permits, permit_id);
     }
 }
 
-fn spawn_session_kill(
+fn spawn_unowned_session_kill(
     client: Client,
     lsid: Document,
-    quarantined: Option<ClientSession>,
     permits: Vec<MemberPermit>,
     permit_id: Option<u64>,
 ) {
@@ -449,7 +332,6 @@ fn spawn_session_kill(
                     "ending the session of a cancelled terminal command exceeded its deadline"
                 ),
             }
-            drop(quarantined);
             drop(permits);
         }
         .in_current_span(),

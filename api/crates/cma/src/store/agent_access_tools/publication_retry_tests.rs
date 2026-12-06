@@ -800,6 +800,270 @@ async fn tool_delayed_abort_quarantines_session_with_single_kill_for_sibling() {
     assert_eq!(sibling_count, 1);
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn tool_delayed_kill_beyond_cleanup_timeout_retires_lsid_so_sibling_succeeds() {
+    use crate::store::transaction_terminal::{join_cleanup, QuarantineCapacity};
+    use std::time::Duration;
+
+    let f = Fixture::new(false).await;
+    let quarantine = Arc::new(QuarantineCapacity::for_test(4, Duration::from_millis(150)));
+    let store = Arc::new(
+        (*f.store)
+            .clone()
+            .with_transaction_quarantine(Arc::clone(&quarantine)),
+    );
+    let sibling_source = MongoAgentAccessToolSource::new(
+        store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap();
+    let short_source = MongoAgentAccessToolSource::new(
+        store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap()
+    .with_operation_deadline(Duration::from_millis(150));
+
+    let (sibling_id, sibling_open) = admit_sibling_agent(&f, "delayed_kill_retire_sib").await;
+    let primary_id = f.state.creation.as_ref().unwrap().agent_id.clone();
+    let binding = sibling_source
+        .resolve(&f.runtime, &f.open, f.open_fence())
+        .await
+        .unwrap()
+        .unwrap();
+    let before = f
+        .independent
+        .agent_access_tools
+        .find_one(doc! {"agent_id": primary_id.as_str()})
+        .await
+        .unwrap();
+
+    // Delay both abortTransaction (forcing timeout -> quarantine) and the
+    // single killSessions command (800ms > 150ms cleanup timeout) without an
+    // error code so MongoDB executes the delayed kill after cleanup times out.
+    f.configure_fail_commands(
+        &["abortTransaction", "killSessions"],
+        2,
+        doc! {"blockConnection": true, "blockTimeMS": 800_i32},
+    )
+    .await;
+
+    let timed_out = join_cleanup(async {
+        short_source
+            .confirm_open(&binding, "different-session")
+            .await
+    })
+    .await;
+
+    // Cleanup timed out at 150ms while the 800ms killSessions is still delayed
+    // on MongoDB; the timed-out session must be retired rather than returned.
+    assert!(matches!(timed_out, Err(AdapterError::Rejected(_))));
+    assert_eq!(quarantine.active_cleanup_tasks(), 0);
+    assert_eq!(quarantine.retired_sessions(), 1);
+    assert_eq!(quarantine.retained_sessions(), 1);
+
+    // Start a sibling operation on the SAME client before the delayed kill
+    // finishes, then allow the delayed kill to finish and confirm the sibling.
+    let sibling_binding = sibling_source
+        .resolve(&f.runtime, &sibling_open, 1)
+        .await
+        .expect("sibling resolve must succeed on a different lsid")
+        .expect("sibling enrollment returns binding");
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    sibling_source
+        .confirm_open(&sibling_binding, "sibling-session")
+        .await
+        .expect("sibling confirmation must succeed after delayed kill finishes");
+
+    let (fired, commands) = f.clear().await;
+    let after = f
+        .independent
+        .agent_access_tools
+        .find_one(doc! {"agent_id": primary_id.as_str()})
+        .await
+        .unwrap();
+    let sibling_count = f
+        .independent
+        .agent_access_tools
+        .count_documents(doc! {"agent_id": sibling_id.as_str()})
+        .await
+        .unwrap();
+    f.cleanup().await;
+
+    assert!(fired);
+    assert_single_quarantined_kill(&commands, "abortTransaction");
+    let (terminal_idx, terminal) = commands
+        .iter()
+        .enumerate()
+        .find(|(_, command)| command.contains_key("abortTransaction"))
+        .expect("timed-out abortTransaction command");
+    let timed_out_lsid = terminal.get_document("lsid").unwrap();
+    assert!(
+        commands[terminal_idx + 1..]
+            .iter()
+            .all(|command| command.get_document("lsid").ok() != Some(timed_out_lsid)),
+        "timed-out killSessions must retire lsid from all subsequent sibling reuse"
+    );
+    assert!(
+        commands[terminal_idx + 1..].iter().any(|command| {
+            command.get_str("update").ok() == Some("agent_access_tools")
+                && command.get_document("lsid").ok() != Some(timed_out_lsid)
+        }),
+        "sibling operation must execute on a different lsid"
+    );
+    assert_eq!(quarantine.retired_sessions(), 1);
+    assert_eq!(before, after);
+    assert_eq!(sibling_count, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn tool_quarantine_capacity_bounds_sessions_releases_parent_lock_and_recovers() {
+    use crate::store::transaction_terminal::{join_cleanup, QuarantineCapacity};
+    use std::time::Duration;
+
+    const CAPACITY: usize = 2;
+    let f = Fixture::new(false).await;
+    let quarantine = Arc::new(QuarantineCapacity::for_test(
+        CAPACITY,
+        Duration::from_secs(10),
+    ));
+    let store = Arc::new(
+        (*f.store)
+            .clone()
+            .with_transaction_quarantine(Arc::clone(&quarantine)),
+    );
+    let healthy_source = MongoAgentAccessToolSource::new(
+        store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap();
+    let short_source = MongoAgentAccessToolSource::new(
+        store.clone(),
+        "https://control.example.test",
+        &crate::store::agent_access_tools::tests::key(9),
+    )
+    .unwrap()
+    .with_operation_deadline(Duration::from_millis(150));
+    let parent_id = f.state.resource.lineage.sandbox.id.clone();
+
+    let mut siblings = Vec::with_capacity(6);
+    for index in 0..6 {
+        siblings.push(admit_sibling_agent(&f, &format!("qcap_{index}")).await);
+    }
+    let binding_0 = healthy_source
+        .resolve(&f.runtime, &siblings[0].1, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    healthy_source
+        .confirm_open(&binding_0, "confirmed-0")
+        .await
+        .unwrap();
+    let binding_1 = healthy_source
+        .resolve(&f.runtime, &siblings[1].1, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    healthy_source
+        .confirm_open(&binding_1, "confirmed-1")
+        .await
+        .unwrap();
+
+    // Stall 2 abortTransaction + 2 killSessions commands for 1.2s so both
+    // quarantine cleanup slots remain occupied while excess callers arrive.
+    f.configure_fail_commands(
+        &["abortTransaction", "killSessions"],
+        4,
+        doc! {"blockConnection": true, "blockTimeMS": 1_200_i32},
+    )
+    .await;
+
+    let (burst_results, burst_elapsed, parent_released) = join_cleanup(async {
+        let first = short_source.confirm_open(&binding_0, "wrong-0").await;
+        assert!(matches!(first, Err(AdapterError::Rejected(_))));
+        let second = short_source.confirm_open(&binding_1, "wrong-1").await;
+        assert!(matches!(second, Err(AdapterError::Rejected(_))));
+        assert_eq!(quarantine.retained_sessions(), CAPACITY);
+        assert_eq!(quarantine.active_cleanup_tasks(), CAPACITY);
+        assert_eq!(quarantine.available_slots(), 0);
+
+        let started = tokio::time::Instant::now();
+        let results = futures_util::future::join_all(
+            siblings[2..6]
+                .iter()
+                .map(|(_, open)| short_source.resolve(&f.runtime, open, 1)),
+        )
+        .await;
+        let elapsed = started.elapsed();
+        assert_eq!(quarantine.peak_retained_sessions(), CAPACITY);
+        assert_eq!(quarantine.peak_cleanup_tasks(), CAPACITY);
+        let parent_released = store
+            .agent_writes
+            .lock_sandbox_until(
+                &parent_id,
+                tokio::time::Instant::now() + Duration::from_millis(50),
+            )
+            .await
+            .is_some();
+        (results, elapsed, parent_released)
+    })
+    .await;
+
+    let (fired, _commands) = f.clear().await;
+    assert!(fired);
+    assert!(
+        burst_results
+            .iter()
+            .all(|result| matches!(result, Err(AdapterError::Unavailable(_)))),
+        "excess callers must fail with Unavailable while cleanup capacity is saturated"
+    );
+    assert!(
+        burst_elapsed < Duration::from_millis(1_000),
+        "excess callers must fail within their original deadline: elapsed={burst_elapsed:?}"
+    );
+    assert!(
+        parent_released,
+        "parent Sandbox lock must be released promptly while cleanup capacity is saturated"
+    );
+    assert_eq!(quarantine.retained_sessions(), 0);
+    assert_eq!(quarantine.active_cleanup_tasks(), 0);
+    assert_eq!(quarantine.available_slots(), CAPACITY);
+    assert_eq!(quarantine.peak_retained_sessions(), CAPACITY);
+    assert_eq!(quarantine.peak_cleanup_tasks(), CAPACITY);
+
+    // Once the stalled kills complete, cleanup capacity recovers and a
+    // subsequent enrollment succeeds cleanly.
+    let recovered = healthy_source
+        .resolve(&f.runtime, &siblings[2].1, 1)
+        .await
+        .expect("cleanup capacity must recover after stalled kills complete");
+    assert!(recovered.is_some());
+    let enrolled_count = f
+        .independent
+        .agent_access_tools
+        .count_documents(doc! {"agent_id": siblings[2].0.as_str()})
+        .await
+        .unwrap();
+    let skipped_count = f
+        .independent
+        .agent_access_tools
+        .count_documents(doc! {"agent_id": {"$in": [
+            siblings[3].0.as_str(),
+            siblings[4].0.as_str(),
+            siblings[5].0.as_str(),
+        ]}})
+        .await
+        .unwrap();
+    f.cleanup().await;
+    assert_eq!(enrolled_count, 1);
+    assert_eq!(skipped_count, 0);
+}
+
 async fn uncertain_duplicate_error_never_authorizes_consent_or_prepared_tool_retry_case(
     consent: bool,
 ) {

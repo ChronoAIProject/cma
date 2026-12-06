@@ -1,5 +1,47 @@
 //! Unknown-commit witness reconciliation for startup rollback operations.
 use super::*;
+use crate::store::transaction_terminal::QuarantineScope;
+
+/// Reserve bounded cleanup capacity before admitting a member write or opening
+/// a session so saturated cleanup fails within `deadline` without hoarding
+/// `MemberPermit`s.
+pub(super) async fn open_quarantined_admitted_session(
+    store: &MongoSandboxStore,
+    member: &str,
+    deadline: Instant,
+    operation: &'static str,
+) -> Result<(QuarantinedSession, QuarantineScope), SandboxStoreError> {
+    let slot = store
+        .transaction_quarantine
+        .reserve(deadline)
+        .await
+        .ok_or(SandboxStoreError::Conflict)?;
+    let (session, admission) = match timeout_at(
+        deadline,
+        store.open_admitted_session(Some(member), deadline, operation),
+    )
+    .await
+    {
+        Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
+        Err(_) => return Err(SandboxStoreError::Conflict),
+    };
+    Ok(QuarantinedSession::with_admission(session, slot, admission))
+}
+
+async fn open_quarantined_session(
+    store: &MongoSandboxStore,
+    deadline: Instant,
+) -> Result<Option<(QuarantinedSession, QuarantineScope)>, SandboxStoreError> {
+    let Some(slot) = store.transaction_quarantine.reserve(deadline).await else {
+        return Ok(None);
+    };
+    let session = match timeout_at(deadline, store.client.start_session()).await {
+        Ok(Ok(session)) => session,
+        Ok(Err(error)) => return Err(unavailable(error)),
+        Err(_) => return Ok(None),
+    };
+    Ok(Some(QuarantinedSession::new(session, slot)))
+}
 
 pub(super) async fn abort_before_deadline(
     session: &mut QuarantinedSession,
@@ -60,12 +102,10 @@ impl Failure<'_> {
         if Instant::now() >= deadline {
             return Err(on_timeout());
         }
-        let session = match timeout_at(deadline, store.client.start_session()).await {
-            Ok(Ok(session)) => session,
-            Ok(Err(error)) => return Err(unavailable(error)),
-            Err(_) => return Err(on_timeout()),
+        let Some((mut session, quarantine)) = open_quarantined_session(store, deadline).await?
+        else {
+            return Err(on_timeout());
         };
-        let (mut session, quarantine) = QuarantinedSession::new(session);
         quarantine
             .run(async {
                 session.arm();
@@ -147,12 +187,10 @@ impl Rollback<'_> {
         if Instant::now() >= deadline {
             return Err(unconfirmed());
         }
-        let session = match timeout_at(deadline, store.client.start_session()).await {
-            Ok(Ok(session)) => session,
-            Ok(Err(error)) => return Err(unavailable(error)),
-            Err(_) => return Err(unconfirmed()),
+        let Some((mut session, quarantine)) = open_quarantined_session(store, deadline).await?
+        else {
+            return Err(unconfirmed());
         };
-        let (mut session, quarantine) = QuarantinedSession::new(session);
         quarantine
             .run(async {
                 session.arm();
@@ -305,12 +343,10 @@ impl MongoAgentStartupCustody {
             return Ok(None);
         }
         let store = &self.store;
-        let session = match timeout_at(deadline, store.client.start_session()).await {
-            Ok(Ok(session)) => session,
-            Ok(Err(error)) => return Err(unavailable(error)),
-            Err(_) => return Ok(None),
+        let Some((mut session, quarantine)) = open_quarantined_session(store, deadline).await?
+        else {
+            return Ok(None);
         };
-        let (mut session, quarantine) = QuarantinedSession::new(session);
         quarantine
             .run(async {
                 session.arm();

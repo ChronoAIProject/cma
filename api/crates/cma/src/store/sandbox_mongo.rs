@@ -132,6 +132,7 @@ pub struct MongoSandboxStore {
         std::sync::Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
     pub(super) bindings: super::bindings::BindingCollections,
     pub(super) client: Client,
+    pub(super) transaction_quarantine: Arc<super::transaction_terminal::QuarantineCapacity>,
     pub(super) checkpoint_objects: MongoCheckpointObjectStore,
     pub(super) sandboxes: Collection<Document>,
     pub(super) lifecycle_operations: Collection<Document>,
@@ -263,12 +264,6 @@ impl MongoSandboxStore {
 
     pub(crate) fn with_managed_runtime_version(mut self, version: String) -> Self {
         self.managed_runtime_version = Some(version);
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_machine_runtime_version(mut self, version: Option<String>) -> Self {
-        self.managed_machine_runtime_version = version;
         self
     }
 
