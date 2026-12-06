@@ -10,8 +10,10 @@ test('LOCAL staging smoke allows only passive Agent connection readiness POSTs',
 }) => {
   const received: string[] = [];
   const check = '/auth/connections/check';
+  const detail = '/agents/fixture-agent';
   const server = createServer((request, response) => {
     if (request.method === 'GET') {
+      response.setHeader('Content-Security-Policy', "object-src 'none'");
       response.end('<!doctype html><title>Local connection guard</title>');
       return;
     }
@@ -31,8 +33,11 @@ test('LOCAL staging smoke allows only passive Agent connection readiness POSTs',
     const origin = `http://127.0.0.1:${address.port}`;
     const blocked: string[] = [];
     await readOnlyGuard(context, blocked);
-    await allowStagingAgentReadiness(page, origin, blocked);
-    await page.goto(origin);
+    await allowStagingAgentReadiness(page, origin, detail, blocked);
+    const document = await page.goto(origin + detail);
+    expect(await document?.headerValue('content-security-policy')).toBe(
+      "object-src 'none', worker-src 'none'",
+    );
 
     const passive = { target: { type: 'agent', id: 'fixture-agent' } };
     const send = (path: string, body: unknown = passive, redirect = false) =>
@@ -64,9 +69,39 @@ test('LOCAL staging smoke allows only passive Agent connection readiness POSTs',
       await send(check, { ...passive, active: { service_id: 'example', intent_id: 'example' } }),
     ).toBe('blocked');
     expect(await send(check, { target: { type: 'sandbox', id: 'fixture' } })).toBe('blocked');
+    expect(await send(check, { target: { type: 'agent', id: 'another-agent' } })).toBe('blocked');
     expect(await send(check, passive, true)).toBe('blocked');
+
+    const workerResult = await page.evaluate(
+      ({ check, passive }) =>
+        new Promise((resolve) => {
+          const source = `onmessage = async ({ data }) => {
+            const response = await fetch(data.url, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' }, body: data.body,
+            });
+            postMessage(response.status);
+          };`;
+          const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+          const worker = new Worker(url);
+          const finish = (result: unknown) => {
+            worker.terminate();
+            URL.revokeObjectURL(url);
+            resolve(result);
+          };
+          worker.onmessage = (event) => finish(event.data);
+          worker.onerror = () => finish('blocked');
+          worker.postMessage({ url: location.origin + check, body: JSON.stringify(passive) });
+        }),
+      { check, passive },
+    );
+    expect(workerResult).toBe('blocked');
+
+    await page.goto(`${origin}/usage`);
+    expect(await send(check)).toBe('blocked');
+    await page.evaluate((path) => history.pushState(null, '', path), detail);
+    expect(await send(check)).toBe('blocked');
     expect(received).toEqual([`POST ${check}`, `POST ${check}`]);
-    expect(blocked).toHaveLength(8);
+    expect(blocked).toHaveLength(11);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) =>
