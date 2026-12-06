@@ -177,7 +177,9 @@ impl AgentAccessToolAuthenticator for MongoAgentAccessToolSource {
 fn map(error: AdapterError) -> AgentAccessError {
     match error {
         AdapterError::AccessRevoked => AgentAccessError::AccountDeletionInProgress,
-        AdapterError::Unavailable(_) => AgentAccessError::Unavailable,
+        AdapterError::Unavailable(_) | AdapterError::TransactionCleanupCapacityExhausted => {
+            AgentAccessError::Unavailable
+        }
         _ => AgentAccessError::Forbidden,
     }
 }

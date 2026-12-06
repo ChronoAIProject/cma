@@ -309,6 +309,17 @@ pub(super) async fn scope<T>(
     STORE.scope(store.clone(), work).await
 }
 
+pub(super) async fn scope_if_active<T>(
+    store: &MongoSandboxStore,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    if is_scoped() {
+        STORE.scope(store.clone(), work).await
+    } else {
+        work.await
+    }
+}
+
 pub(super) fn is_scoped() -> bool {
     STORE.try_with(|_| ()).is_ok()
 }

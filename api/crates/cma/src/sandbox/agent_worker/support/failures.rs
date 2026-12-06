@@ -42,6 +42,10 @@ pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> 
             // or discard its receipt merely because a process is full.
             WorkerFailure::retryable("agent_runtime_unavailable", capacity.to_string())
         }
+        AdapterError::TransactionCleanupCapacityExhausted => WorkerFailure::retryable(
+            "agent_runtime_unavailable",
+            "transaction cleanup capacity is exhausted",
+        ),
         AdapterError::AtCapacity(detail) => WorkerFailure::terminal("agent_resource_quota", detail),
         AdapterError::Rejected(detail) | AdapterError::OperationIdentityConflict(detail) => {
             WorkerFailure::terminal("agent_runtime_rejected", detail)
@@ -111,6 +115,9 @@ pub(super) fn parent_store_failure(error: SandboxStoreError) -> WorkerFailure {
     match error {
         SandboxStoreError::Unavailable(detail) => {
             WorkerFailure::retryable("agent_store_unavailable", detail)
+        }
+        SandboxStoreError::TransactionCleanupCapacityExhausted => {
+            WorkerFailure::retryable("agent_store_unavailable", error.to_string())
         }
         error => WorkerFailure::terminal("agent_parent_corrupt", error.to_string()),
     }
