@@ -137,6 +137,12 @@ impl Supervisor {
         if presence == Presence::Successor && !started {
             return Err(lineage_error());
         }
+        if let Err(refusal) = self
+            .retry_workspace_conflicting_worktree_cleanups(permit, &request.workspace_id)
+            .await?
+        {
+            return Ok(Err(refusal));
+        }
         let (requested, absent) = match self
             .workspace_child_inventory(permit, &request, presence)
             .await?
