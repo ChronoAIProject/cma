@@ -4,54 +4,17 @@
 //! page and no channel for a console composed without memory, such as the
 //! sign-in tests'. Every read takes an [`Authorized`], so no implementation
 //! can read channels for a bare owner string.
-use std::sync::Arc;
-
 use cmaeg_core::ids::{ChannelId, RecordId};
 use futures_util::future::BoxFuture;
 
 use super::{
-    activity::{ActivityEntry, ActivityFilter, RecentActivity},
+    activity::{ActivityEntry, ActivityFilter},
     authority::Authorized,
     channel_ids::LinkError,
     producers::ProducerView,
-    summary::ChannelSummary,
 };
 
-/// One page of the owner's channels, as the layout shows them.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ChannelPage {
-    pub rows: Vec<ChannelRow>,
-    /// Channels the owner has in all, across pages.
-    pub total: usize,
-    /// While the index is still loading: how many records it has seen.
-    pub loading: Option<u64>,
-    /// True when the index stopped at its bound and the list may be short.
-    pub partial: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChannelRow {
-    pub record_id: String,
-    /// Empty until the channel's summary has been read.
-    pub name: String,
-    /// The version the owner index holds.
-    pub version: u64,
-    /// The summary memory holds for that version, if any.
-    pub summary: Option<Arc<ChannelSummary>>,
-    /// The last hour of the channel's activity ring.
-    pub activity: RecentActivity,
-}
-
-/// One channel `auth` owns, as its detail pages show it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChannelView {
-    pub record: RecordId,
-    /// The version the owner index holds.
-    pub version: u64,
-    pub summary: Arc<ChannelSummary>,
-    /// The channel id to display, when one was seen.
-    pub channel_id: Option<ChannelId>,
-}
+pub use cmaeg_console::console::views::{ChannelPage, ChannelRow, ChannelView};
 
 pub trait ChannelDirectory: Send + Sync {
     /// The `page`-th page of `auth.owner()`'s channels, filtered by name.
