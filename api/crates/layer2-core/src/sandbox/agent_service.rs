@@ -237,16 +237,20 @@ impl AgentService {
         {
             return Err(AgentServiceError::WorkspaceNotReady);
         }
-        self.connections.check_sandbox(&sandbox).await?;
+        let (connections, revision) =
+            tokio::join!(self.connections.check_sandbox(&sandbox), async {
+                if frozen_profile {
+                    self.exact_revision(&request.profile).await
+                } else {
+                    self.read_visible_revision(&caller.subject, &request.profile)
+                        .await
+                }
+            });
+        connections?;
         if !bootstrap && !sandbox.accepts_creation_admission() {
             return Err(AgentServiceError::SandboxNotReady);
         }
-        let revision = if frozen_profile {
-            self.exact_revision(&request.profile).await?
-        } else {
-            self.read_visible_revision(&caller.subject, &request.profile)
-                .await?
-        };
+        let revision = revision?;
         let now = now_rfc3339();
         let agent_id = AgentId::generate();
         let creation_key = creation_key(&request.origin, &agent_id)?;

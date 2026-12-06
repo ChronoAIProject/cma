@@ -28,50 +28,58 @@ impl MongoAgentAccessToolSource {
             &snapshot,
             &RuntimeHandle(record.scope.runtime.runtime_id.clone()),
         )?;
-        self.require_owner_available(&snapshot.resource.lineage.sandbox.owner)
-            .await?;
         if scope != record.scope {
+            self.require_owner_available(&snapshot.resource.lineage.sandbox.owner)
+                .await?;
             return Err(Error::Refused);
         }
-        if let Some(numbered) = record.numbered.as_ref() {
-            let publication = self
-                .numbered_publication(
-                    &snapshot.resource.lineage,
-                    &record.request,
-                    (record.fence, numbered, record.conversation.as_deref()),
-                    session,
-                )
-                .await?;
-            if publication.is_none() {
-                return Err(Error::Refused);
-            }
-        } else if record.conversation.is_none() {
-            self.verify_open_in(&snapshot, &record.request, record.fence, session)
-                .await?;
-        } else {
-            require_conversation(&snapshot, record.conversation.as_deref(), false)?;
-            if Self::is_restart_attachment(&record.request)
-                && Self::restart_attachment_in(
-                    &self.store,
-                    session,
-                    &snapshot.resource.lineage,
-                    &record.request,
-                    record.fence,
-                )
-                .await?
-                .is_none()
-                && !self
-                    .reopened_attachment_in(
-                        &snapshot.resource.lineage,
-                        &record.request,
-                        record.fence,
-                        session,
-                    )
-                    .await?
-            {
-                return Err(Error::Refused);
-            }
-        }
+        let (owner_available, publication) = tokio::join!(
+            self.require_owner_available(&snapshot.resource.lineage.sandbox.owner),
+            async {
+                if let Some(numbered) = record.numbered.as_ref() {
+                    let publication = self
+                        .numbered_publication(
+                            &snapshot.resource.lineage,
+                            &record.request,
+                            (record.fence, numbered, record.conversation.as_deref()),
+                            session,
+                        )
+                        .await?;
+                    if publication.is_none() {
+                        return Err(Error::Refused);
+                    }
+                } else if record.conversation.is_none() {
+                    self.verify_open_in(&snapshot, &record.request, record.fence, session)
+                        .await?;
+                } else {
+                    require_conversation(&snapshot, record.conversation.as_deref(), false)?;
+                    if Self::is_restart_attachment(&record.request)
+                        && Self::restart_attachment_in(
+                            &self.store,
+                            session,
+                            &snapshot.resource.lineage,
+                            &record.request,
+                            record.fence,
+                        )
+                        .await?
+                        .is_none()
+                        && !self
+                            .reopened_attachment_in(
+                                &snapshot.resource.lineage,
+                                &record.request,
+                                record.fence,
+                                session,
+                            )
+                            .await?
+                    {
+                        return Err(Error::Refused);
+                    }
+                }
+                Ok(())
+            },
+        );
+        owner_available?;
+        publication?;
         // Discovery returns no Agent identity and cannot admit a grant or a
         // command. The transaction's snapshot proves the current receipt,
         // lineage and runtime without writing to the concurrently publishing

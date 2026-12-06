@@ -87,40 +87,41 @@ async fn add_at(
     let mut args = vec![OsString::from("worktree"), OsString::from("add")];
     if let Some((_, operation)) = &stage {
         let reference = format!("refs/heads/{branch}");
-        if !branch_exists(&git, &repository, &branch).await? {
-            let empty = "0".repeat(base_commit.len());
-            let marker = crate::supervisor::Supervisor::slot_branch_marker(operation);
-            git.checked(
+        let empty = "0".repeat(base_commit.len());
+        let marker = crate::supervisor::Supervisor::slot_branch_marker(operation);
+        let update = [
+            "update-ref",
+            "--create-reflog",
+            "--no-deref",
+            "-m",
+            &marker,
+            &reference,
+            &base_commit,
+            &empty,
+        ];
+        if let Err(error) = git
+            .checked(&repository, update, "reserve the slot branch")
+            .await
+        {
+            if !branch_exists(&git, &repository, &branch).await? {
+                return Err(error);
+            }
+            let matched = crate::supervisor::Supervisor::matches_slot_branch(
+                &git,
                 &repository,
-                [
-                    "update-ref",
-                    "--create-reflog",
-                    "--no-deref",
-                    "-m",
-                    &marker,
-                    &reference,
-                    &base_commit,
-                    &empty,
-                ],
-                "reserve the slot branch",
+                &reference,
+                operation,
+                &base_commit,
             )
             .await?;
+            if !matched {
+                return Err(add_indeterminate(
+                    "the staged branch has foreign or changed authority",
+                ));
+            }
         }
-        if !crate::supervisor::Supervisor::matches_slot_branch(
-            &git,
-            &repository,
-            &reference,
-            operation,
-            &base_commit,
-        )
-        .await?
-        {
-            return Err(add_indeterminate(
-                "the staged branch has foreign or changed authority",
-            ));
-        }
-        args.extend(["--detach", "--lock", "--reason", operation].map(OsString::from));
-        args.extend([path.as_os_str().to_owned(), OsString::from(&base_commit)]);
+        args.extend(["--lock", "--reason", operation].map(OsString::from));
+        args.extend([path.as_os_str().to_owned(), OsString::from(&branch)]);
     } else {
         args.extend([
             OsString::from("-b"),

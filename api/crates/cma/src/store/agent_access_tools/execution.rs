@@ -323,6 +323,19 @@ impl MongoAgentAccessToolSource {
                         operation.diagnostic("commit", "deadline_exceeded", attempt);
                         return AttemptOutcome::Done(Err(unavailable(())));
                     }
+                    // Setup discovery is strictly read-only; release the snapshot
+                    // without a majority write-concern commit round-trip.
+                    if matches!(operation, Operation::Setup(_)) {
+                        if matches!(
+                            timeout_at(deadline, session.as_mut().abort_guarded()).await,
+                            Ok(Ok(()))
+                        ) {
+                            session.disarm();
+                        } else {
+                            session.quarantine();
+                        }
+                        return AttemptOutcome::Done(Ok(result));
+                    }
                     match timeout_at(deadline, commit_transaction(session.as_mut())).await {
                         Ok(CommitOutcome::Committed) => {
                             session.disarm();
