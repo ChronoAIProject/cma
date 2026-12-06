@@ -1,32 +1,87 @@
 //! Unknown-commit witness reconciliation for startup rollback operations.
 use super::*;
 
+pub(super) async fn abort_before_deadline(
+    session: &mut mongodb::ClientSession,
+    deadline: Instant,
+) -> Result<(), SandboxStoreError> {
+    match timeout_at(deadline, session.abort_guarded()).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(unavailable(error)),
+        Err(_) => {
+            end_timed_out_session(session);
+            Err(SandboxStoreError::Conflict)
+        }
+    }
+}
+
 impl Failure<'_> {
     pub(super) async fn reconcile(
         &self,
         store: &MongoSandboxStore,
         reservation: &Document,
         commit_unknown: bool,
+        deadline: Instant,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         if !(self.rollback.scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let mut scope = TransactionScope::start(&mut session)
-            .await
-            .map_err(unavailable)?;
-        let result = self.read_witness(store, &mut scope, reservation).await;
+        let on_timeout = || {
+            if commit_unknown {
+                SandboxStoreError::Unavailable(
+                    "Agent startup failure commit remains unconfirmed".into(),
+                )
+            } else {
+                SandboxStoreError::Conflict
+            }
+        };
+        if Instant::now() >= deadline {
+            return Err(on_timeout());
+        }
+        let mut session = match timeout_at(deadline, store.client.start_session()).await {
+            Ok(Ok(session)) => session,
+            Ok(Err(error)) => return Err(unavailable(error)),
+            Err(_) => return Err(on_timeout()),
+        };
+        let mut scope = match timeout_at(deadline, TransactionScope::start(&mut session)).await {
+            Ok(Ok(scope)) => scope,
+            Ok(Err(error)) => return Err(unavailable(error)),
+            Err(_) => {
+                end_timed_out_session(&session);
+                return Err(on_timeout());
+            }
+        };
+        let result =
+            match timeout_at(deadline, self.read_witness(store, &mut scope, reservation)).await {
+                Ok(result) => result,
+                Err(_) => {
+                    let session = scope.release();
+                    end_timed_out_session(session);
+                    return Err(on_timeout());
+                }
+            };
         let session = scope.release();
         if matches!(result, Ok(Some(Confirmed::Replayed(())))) {
-            if matches!(commit_transaction(session).await, CommitOutcome::Committed) {
-                return Ok(if (self.rollback.scope_is_current)() {
-                    Confirmed::Replayed(())
-                } else {
-                    Confirmed::Superseded
-                });
+            match timeout_at(deadline, commit_transaction(session)).await {
+                Ok(CommitOutcome::Committed) => {
+                    return Ok(if (self.rollback.scope_is_current)() {
+                        Confirmed::Replayed(())
+                    } else {
+                        Confirmed::Superseded
+                    });
+                }
+                Err(_) => end_timed_out_session(session),
+                Ok(_) => {}
             }
         } else {
-            session.abort_guarded().await.map_err(unavailable)?;
+            match timeout_at(deadline, session.abort_guarded()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => return Err(unavailable(error)),
+                Err(_) => {
+                    end_timed_out_session(session);
+                    return Err(on_timeout());
+                }
+            }
             if let Some(outcome) = result.map_err(ApplyError::into_store)? {
                 return Ok(outcome);
             }
@@ -45,38 +100,69 @@ impl Rollback<'_> {
         &self,
         store: &MongoSandboxStore,
         bound_reservation: &Document,
+        deadline: Instant,
     ) -> Result<Option<ReservedPurge>, SandboxStoreError> {
         if !(self.scope_is_current)() {
             return Ok(None);
         }
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let mut scope = TransactionScope::start(&mut session)
-            .await
-            .map_err(unavailable)?;
-        let result = self
-            .read_reservation_witness(store, &mut scope, bound_reservation)
-            .await;
+        let unconfirmed = || {
+            SandboxStoreError::Unavailable("Agent Purge reservation outcome is unconfirmed".into())
+        };
+        if Instant::now() >= deadline {
+            return Err(unconfirmed());
+        }
+        let mut session = match timeout_at(deadline, store.client.start_session()).await {
+            Ok(Ok(session)) => session,
+            Ok(Err(error)) => return Err(unavailable(error)),
+            Err(_) => return Err(unconfirmed()),
+        };
+        let mut scope = match timeout_at(deadline, TransactionScope::start(&mut session)).await {
+            Ok(Ok(scope)) => scope,
+            Ok(Err(error)) => return Err(unavailable(error)),
+            Err(_) => {
+                end_timed_out_session(&session);
+                return Err(unconfirmed());
+            }
+        };
+        let result = match timeout_at(
+            deadline,
+            self.read_reservation_witness(store, &mut scope, bound_reservation),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                let session = scope.release();
+                end_timed_out_session(session);
+                return Err(unconfirmed());
+            }
+        };
         let session = scope.release();
         match result {
-            Ok(Some(Some(plan))) => {
-                if matches!(commit_transaction(session).await, CommitOutcome::Committed) {
-                    return Ok(if (self.scope_is_current)() {
-                        Some(plan)
-                    } else {
-                        None
-                    });
+            Ok(Some(Some(plan))) => match timeout_at(deadline, commit_transaction(session)).await {
+                Ok(CommitOutcome::Committed) => Ok(if (self.scope_is_current)() {
+                    Some(plan)
+                } else {
+                    None
+                }),
+                Err(_) => {
+                    end_timed_out_session(session);
+                    Err(unconfirmed())
                 }
-                Err(SandboxStoreError::Unavailable(
-                    "Agent Purge reservation outcome is unconfirmed".into(),
-                ))
-            }
+                Ok(_) => Err(unconfirmed()),
+            },
             other => {
-                session.abort_guarded().await.map_err(unavailable)?;
+                match timeout_at(deadline, session.abort_guarded()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => return Err(unavailable(error)),
+                    Err(_) => {
+                        end_timed_out_session(session);
+                        return Err(unconfirmed());
+                    }
+                }
                 match other.map_err(ApplyError::into_store)? {
                     Some(plan) => Ok(plan),
-                    None => Err(SandboxStoreError::Unavailable(
-                        "Agent Purge reservation outcome is unconfirmed".into(),
-                    )),
+                    None => Err(unconfirmed()),
                 }
             }
         }
@@ -157,12 +243,35 @@ impl MongoAgentStartupCustody {
         expected: &Document,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Confirmed<()>>, SandboxStoreError> {
-        let store = &self.store;
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let mut scope = TransactionScope::start(&mut session)
+        self.reconcile_startup_hold_until(claim, expected, scope_is_current, self.deadline())
             .await
-            .map_err(unavailable)?;
-        let outcome = async {
+    }
+
+    pub(super) async fn reconcile_startup_hold_until(
+        &self,
+        claim: &AgentStartupClaim,
+        expected: &Document,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+        deadline: Instant,
+    ) -> Result<Option<Confirmed<()>>, SandboxStoreError> {
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        let store = &self.store;
+        let mut session = match timeout_at(deadline, store.client.start_session()).await {
+            Ok(Ok(session)) => session,
+            Ok(Err(error)) => return Err(unavailable(error)),
+            Err(_) => return Ok(None),
+        };
+        let mut scope = match timeout_at(deadline, TransactionScope::start(&mut session)).await {
+            Ok(Ok(scope)) => scope,
+            Ok(Err(error)) => return Err(unavailable(error)),
+            Err(_) => {
+                end_timed_out_session(&session);
+                return Ok(None);
+            }
+        };
+        let outcome = match timeout_at(deadline, async {
             match scope
                 .check_lifecycle_fence(&store.agents, claim.agent.id.as_str(), claim.lease.op_fence)
                 .await?
@@ -181,19 +290,42 @@ impl MongoAgentStartupCustody {
                 })
                 .map(|_| Confirmed::Replayed(())),
             )
-        }
-        .await;
+        })
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(_) => {
+                let session = scope.release();
+                end_timed_out_session(session);
+                return Ok(None);
+            }
+        };
         let session = scope.release();
         if matches!(outcome, Ok(Some(Confirmed::Replayed(())))) {
-            return match commit_transaction(session).await {
-                CommitOutcome::Committed if scope_is_current() => Ok(Some(Confirmed::Replayed(()))),
-                CommitOutcome::Committed => Ok(Some(Confirmed::Superseded)),
-                CommitOutcome::Retry(error)
-                | CommitOutcome::Unknown(error)
-                | CommitOutcome::Failed(error) => Err(unavailable(error)),
+            return match timeout_at(deadline, commit_transaction(session)).await {
+                Ok(CommitOutcome::Committed) if scope_is_current() => {
+                    Ok(Some(Confirmed::Replayed(())))
+                }
+                Ok(CommitOutcome::Committed) => Ok(Some(Confirmed::Superseded)),
+                Ok(
+                    CommitOutcome::Retry(error)
+                    | CommitOutcome::Unknown(error)
+                    | CommitOutcome::Failed(error),
+                ) => Err(unavailable(error)),
+                Err(_) => {
+                    end_timed_out_session(session);
+                    Ok(None)
+                }
             };
         }
-        session.abort_guarded().await.map_err(unavailable)?;
+        match timeout_at(deadline, session.abort_guarded()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return Err(unavailable(error)),
+            Err(_) => {
+                end_timed_out_session(session);
+                return Ok(None);
+            }
+        }
         outcome.map_err(ApplyError::into_store)
     }
 }

@@ -8,7 +8,10 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::AgentStopReason;
 use tokio::time::Instant;
 
-use super::commit_receipt::{classify_receipt_match, ReceiptMatch, ReceiptResolution};
+use super::commit_receipt::{
+    classify_receipt_match, reconcile_until_deadline, ProbeOutcome, ReceiptMatch,
+    ReceiptResolution, UnknownCommitProbe,
+};
 use super::execution::{bounded_retry_sleep, retry_delay};
 use super::records::WrittenReceipt;
 use super::tests::{key, persisted, publish, request, startup_lease, write_open_fence};
@@ -101,7 +104,7 @@ fn unknown_commit_receipt_classification_requires_exact_open_record_fields() {
 
     assert_eq!(
         classify_receipt_match(&transitioned, None),
-        ReceiptMatch::Absent
+        ReceiptMatch::Missing
     );
     assert_eq!(
         classify_receipt_match(&transitioned, Some(&expected)),
@@ -135,9 +138,178 @@ fn unknown_commit_receipt_classification_requires_exact_open_record_fields() {
     ] {
         assert_eq!(
             classify_receipt_match(&transitioned, Some(&mismatched)),
-            ReceiptMatch::Absent
+            ReceiptMatch::Mismatched
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn unknown_commit_missing_and_mismatched_receipts_reconcile_read_only_until_deadline() {
+    struct ScriptedProbe {
+        expected: WrittenReceipt,
+        responses: Vec<Option<OpenRecord>>,
+        delay: Option<Duration>,
+        reads: usize,
+        enrollment_txns: usize,
+    }
+
+    impl UnknownCommitProbe for ScriptedProbe {
+        async fn probe(&mut self, _remaining: Duration) -> ProbeOutcome {
+            self.reads += 1;
+            if let Some(delay) = self.delay {
+                tokio::time::sleep(delay).await;
+            }
+            let actual = self
+                .responses
+                .get(self.reads.saturating_sub(1))
+                .or_else(|| self.responses.last())
+                .and_then(Option::as_ref);
+            match classify_receipt_match(&self.expected, actual) {
+                ReceiptMatch::MatchedTransitioned | ReceiptMatch::MatchedUnchanged => {
+                    ProbeOutcome::Resolved(ReceiptResolution::Committed)
+                }
+                ReceiptMatch::Missing => ProbeOutcome::Missing,
+                ReceiptMatch::Mismatched => ProbeOutcome::Mismatched,
+            }
+        }
+    }
+
+    let expected = sample_open_record();
+    let agent_id = expected.scope.creation.agent_id.clone();
+    let receipt = WrittenReceipt {
+        record_id: "receipt-id".into(),
+        expected: expected.clone(),
+        transitioned: true,
+    };
+
+    // Missing durable receipt after an unknown commit: read-only reconciliation only,
+    // returns Indeterminate at deadline expiry, never starts a second enrollment txn.
+    let budget = Duration::from_millis(250);
+    let started = Instant::now();
+    let mut missing_probe = ScriptedProbe {
+        expected: receipt.clone(),
+        responses: vec![None],
+        delay: None,
+        reads: 0,
+        enrollment_txns: 1,
+    };
+    let resolution =
+        reconcile_until_deadline(&agent_id, started + budget, &mut missing_probe).await;
+    assert_eq!(resolution, ReceiptResolution::Indeterminate);
+    assert!(missing_probe.reads >= 2);
+    assert_eq!(missing_probe.enrollment_txns, 1);
+    assert!(started.elapsed() <= budget);
+
+    // Mismatched durable receipt after an unknown commit: also indeterminate,
+    // never classified as confirmed-aborted and never starts a second enrollment txn.
+    let mut mismatched = expected.clone();
+    mismatched.conversation = Some("other-conversation".into());
+    let started = Instant::now();
+    let mut mismatched_probe = ScriptedProbe {
+        expected: receipt.clone(),
+        responses: vec![Some(mismatched)],
+        delay: None,
+        reads: 0,
+        enrollment_txns: 1,
+    };
+    let resolution =
+        reconcile_until_deadline(&agent_id, started + budget, &mut mismatched_probe).await;
+    assert_eq!(resolution, ReceiptResolution::Indeterminate);
+    assert!(mismatched_probe.reads >= 2);
+    assert_eq!(mismatched_probe.enrollment_txns, 1);
+    assert!(started.elapsed() <= budget);
+
+    // Delayed DB read probe is cut off strictly at the original deadline.
+    let started = Instant::now();
+    let mut delayed_probe = ScriptedProbe {
+        expected: receipt.clone(),
+        responses: vec![Some(expected.clone())],
+        delay: Some(Duration::from_secs(10)),
+        reads: 0,
+        enrollment_txns: 1,
+    };
+    let resolution =
+        reconcile_until_deadline(&agent_id, started + budget, &mut delayed_probe).await;
+    assert_eq!(resolution, ReceiptResolution::Indeterminate);
+    assert_eq!(delayed_probe.reads, 1);
+    assert_eq!(started.elapsed(), budget);
+
+    // Commit propagating before deadline settles on a later read-only probe.
+    let started = Instant::now();
+    let mut settling_probe = ScriptedProbe {
+        expected: receipt,
+        responses: vec![None, None, Some(expected)],
+        delay: None,
+        reads: 0,
+        enrollment_txns: 1,
+    };
+    let resolution =
+        reconcile_until_deadline(&agent_id, started + budget, &mut settling_probe).await;
+    assert_eq!(resolution, ReceiptResolution::Committed);
+    assert_eq!(settling_probe.reads, 3);
+    assert_eq!(settling_probe.enrollment_txns, 1);
+    assert!(started.elapsed() < budget);
+}
+
+#[tokio::test]
+async fn delayed_db_releases_parent_sandbox_lock_within_original_deadline() {
+    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1")
+        .await
+        .unwrap();
+    let store = Arc::new(MongoSandboxStore::audit_handles(
+        &client,
+        "cma_access_delayed_db_unit",
+    ));
+    let source =
+        MongoAgentAccessToolSource::new(store.clone(), "https://control.example.test", &key(9))
+            .unwrap()
+            .with_operation_deadline(Duration::from_millis(80));
+    let record = sample_open_record();
+    let agent_id = record.scope.creation.agent_id.clone();
+    let parent_id = record.scope.creation.sandbox_id.clone();
+    let runtime = RuntimeHandle(record.scope.runtime.runtime_id.clone());
+    let provenance = layer3_adapter::wire::v4::MutationProvenance {
+        originating_fence: 1,
+        runtime: layer3_adapter::wire::v4::RuntimeIdentity {
+            sandbox_id: parent_id.0.clone(),
+            generation: 1,
+            home_identity: "a".repeat(64),
+            boot_id: "b".repeat(32),
+        },
+        workspace_id: Some(record.scope.creation.workspace_id.0.clone()),
+    };
+    let payload_sha256 = "c".repeat(64);
+    let open = NumberedAccessToolOpen {
+        attachment: &record.request,
+        payload_sha256: &payload_sha256,
+        provenance: &provenance,
+        authority_fence: 1,
+    };
+
+    let started = Instant::now();
+    let result = source.resolve_numbered(&runtime, &open).await;
+    let elapsed = started.elapsed();
+    assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "delayed DB must return within original deadline budget: elapsed={elapsed:?}"
+    );
+    assert!(
+        store
+            .agent_writes
+            .lock_sandbox_until(&parent_id, Instant::now() + Duration::from_millis(50))
+            .await
+            .is_some(),
+        "parent Sandbox lock must be released within original deadline"
+    );
+    assert!(
+        store
+            .agent_writes
+            .lock_until(&agent_id, Instant::now() + Duration::from_millis(50))
+            .await
+            .is_some(),
+        "Agent lock must be released within original deadline"
+    );
 }
 
 #[tokio::test]
@@ -325,16 +497,17 @@ async fn mongo_unknown_commit_resolves_from_exact_durable_receipt_within_deadlin
         transitioned: true,
     };
 
-    // Absent before commit -> Absent.
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // Missing before commit -> Indeterminate (never triggers a second enrollment write).
+    let short_deadline = Instant::now() + Duration::from_millis(120);
     assert_eq!(
         source
-            .resolve_unknown_commit(&receipt_initial, None, deadline)
+            .resolve_unknown_commit(&receipt_initial, None, short_deadline)
             .await,
-        ReceiptResolution::Absent
+        ReceiptResolution::Indeterminate
     );
 
     // After Resolve commits durably -> exact receipt resolves Committed without replay.
+    let deadline = Instant::now() + Duration::from_secs(2);
     let binding = source.resolve(&runtime, &open, 1).await.unwrap().unwrap();
     assert_eq!(
         source
@@ -343,7 +516,7 @@ async fn mongo_unknown_commit_resolves_from_exact_durable_receipt_within_deadlin
         ReceiptResolution::Committed
     );
 
-    // Confirm receipt is Absent before confirm_open runs, Committed once persisted.
+    // Confirm receipt is mismatched before confirm_open runs -> Indeterminate, Committed once persisted.
     let mut expected_confirmed = expected_initial.clone();
     expected_confirmed.conversation = Some("original-native".into());
     let receipt_confirmed = WrittenReceipt {
@@ -351,11 +524,12 @@ async fn mongo_unknown_commit_resolves_from_exact_durable_receipt_within_deadlin
         expected: expected_confirmed.clone(),
         transitioned: true,
     };
+    let short_deadline = Instant::now() + Duration::from_millis(120);
     assert_eq!(
         source
-            .resolve_unknown_commit(&receipt_confirmed, None, deadline)
+            .resolve_unknown_commit(&receipt_confirmed, None, short_deadline)
             .await,
-        ReceiptResolution::Absent
+        ReceiptResolution::Indeterminate
     );
     source
         .confirm_open(&binding, "original-native")
@@ -368,12 +542,12 @@ async fn mongo_unknown_commit_resolves_from_exact_durable_receipt_within_deadlin
         ReceiptResolution::Committed
     );
 
-    // Exhausted original deadline returns Unresolved without exceeding budget.
+    // Exhausted original deadline returns Indeterminate without exceeding budget.
     assert_eq!(
         source
             .resolve_unknown_commit(&receipt_confirmed, None, Instant::now())
             .await,
-        ReceiptResolution::Unresolved
+        ReceiptResolution::Indeterminate
     );
 
     // Holding the parent Sandbox lock past the operation deadline bounds admission.

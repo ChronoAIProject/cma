@@ -474,3 +474,209 @@ pub(crate) async fn check_replay_funding(
         .await
         .unwrap();
 }
+
+fn synthetic_purge_claim_and_context(
+    member: &str,
+) -> (
+    AgentStartupClaim,
+    crate::sandbox::worker::fenced_timeout::OperationContext,
+) {
+    use crate::sandbox::worker::fenced_timeout::{
+        OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::{RuntimeBinding, SandboxHome};
+
+    let mut sandbox = crate::store::agent_access_tools::fixtures::sandbox("purge-deadline");
+    sandbox.runtime = Some(RuntimeBinding {
+        runtime_id: "purge-runtime".into(),
+        runtime_version: "retained-image".into(),
+        provision_generation: Some(1),
+        boot_id: Some("b".repeat(32)),
+        bound_at: crate::store::agent_access_tools::fixtures::NOW.into(),
+    });
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    let mut home = SandboxHome::reserve(
+        &sandbox.id,
+        layer3_adapter::HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "purge-home".into(),
+            capacity_gib: 8,
+            template_name: "seed".into(),
+            template_generation: "seed-uid".into(),
+        },
+    )
+    .unwrap();
+    home.bind(layer3_adapter::HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "purge-home-pvc".into(),
+        storage_generation: "purge-home-uid".into(),
+    })
+    .unwrap();
+    sandbox.lifecycle.home = Some(Box::new(home));
+    let workspace =
+        crate::store::agent_access_tools::fixtures::workspace(&sandbox, "purge-deadline");
+    let creation =
+        crate::store::agent_access_tools::fixtures::admission(&workspace, "purge-deadline")
+            .materialize(&workspace)
+            .unwrap();
+    let mut agent = creation.agent;
+    let mut lease = ActiveOpLease::successor(
+        None,
+        crate::store::agents::startup_operation_id(
+            &agent.origin,
+            &agent.owner,
+            &agent.creation_key,
+        ),
+        MajorOpKind::StartAgent,
+        member.to_owned(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    agent.hydrate_operation_lease(Some(lease.clone()));
+    let context = OperationContext {
+        sandbox_id: sandbox.id.clone(),
+        resource: OperationResource::Agent(agent.id.to_string()),
+        lease: lease.clone(),
+        owner_epoch: 1,
+        runtime_generation: 1,
+        attempt: 1,
+        quiescence_target: QuiescenceTarget::AgentSlot {
+            runtime_id: "purge-runtime".into(),
+            boot_id: "b".repeat(32),
+            slot: agent.id.to_string(),
+            authority_fence: lease.op_fence,
+        },
+    };
+    let claim = AgentStartupClaim {
+        lease,
+        receiver_epoch: Some(1),
+        agent,
+        sandbox,
+        sandbox_fence: Some(1),
+        workspace,
+        workspace_fence: Some(1),
+        worktree: creation.worktree,
+        first_command: None,
+        first_command_hold: None,
+    };
+    (claim, context)
+}
+
+#[tokio::test]
+async fn delayed_db_purge_reservation_returns_and_releases_member_permit_within_deadline() {
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    const MEMBER: &str = "purge-deadline-member";
+    let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+    let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_deadline_unit")
+        .enable_agent_ownership_with_admission(MEMBER.into(), true)
+        .await
+        .unwrap();
+    let ownership = store.agent_ownership.as_ref().unwrap().clone();
+    let custody = super::MongoAgentStartupCustody::new(Arc::new(store))
+        .with_deadline_for_test(Duration::from_millis(80));
+    let (claim, context) = synthetic_purge_claim_and_context(MEMBER);
+    let current = || true;
+
+    let started = Instant::now();
+    let result = custody
+        .reserve_startup_purge(&claim, &context, &current)
+        .await;
+    let elapsed = started.elapsed();
+    assert!(matches!(result, Err(SandboxStoreError::Conflict)));
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "delayed DB must not hold reserve_startup_purge past original deadline: elapsed={elapsed:?}"
+    );
+    let permit = ownership
+        .admit_member_write(MEMBER, Instant::now() + Duration::from_millis(50), "renew")
+        .await
+        .expect("member permit must be released within the original deadline");
+    assert!(permit.is_some());
+}
+
+#[tokio::test]
+async fn reconcile_reservation_rejects_expired_or_delayed_db_without_authorizing_purge() {
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    const MEMBER: &str = "purge-witness-member";
+    let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+    let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_witness_unit");
+    let (claim, context) = synthetic_purge_claim_and_context(MEMBER);
+    let current = || true;
+    let rollback = super::Rollback {
+        claim: &claim,
+        context: &context,
+        scope_is_current: &current,
+    };
+    let bound = rollback.reservation().unwrap();
+
+    // Exhausted original deadline must immediately refuse Purge authorization.
+    let expired = rollback
+        .reconcile_reservation(&store, &bound, Instant::now())
+        .await;
+    assert!(matches!(expired, Err(SandboxStoreError::Unavailable(_))));
+
+    // Delayed DB witness lookup must return within the original deadline and never authorize Purge.
+    let started = Instant::now();
+    let delayed = rollback
+        .reconcile_reservation(&store, &bound, Instant::now() + Duration::from_millis(80))
+        .await;
+    let elapsed = started.elapsed();
+    assert!(matches!(delayed, Err(SandboxStoreError::Unavailable(_))));
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "witness lookup must enforce original deadline: elapsed={elapsed:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn member_permit_released_immediately_when_in_flight_purge_attempt_hits_deadline() {
+    use crate::store::agent_ownership::admission::MemberAdmission;
+    use crate::store::transaction_terminal::{with_member_permit, AdmittedTransaction};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::time::{timeout_at, Instant};
+
+    let admission = Arc::new(MemberAdmission::new("member-purge".into()));
+    let budget = Duration::from_millis(120);
+    let started = Instant::now();
+    let deadline = started + budget;
+
+    let permit = admission
+        .admit_member("member-purge", deadline, "startup_purge_reserve")
+        .await
+        .unwrap();
+    let queued = admission.admit_member(
+        "member-purge",
+        started + Duration::from_secs(5),
+        "start_agent",
+    );
+    tokio::pin!(queued);
+    assert!(futures_util::poll!(&mut queued).is_pending());
+
+    let fake_session = mongodb::bson::doc! {"id": "delayed-purge-session"};
+    let guard = AdmittedTransaction::with_permits_for_test(vec![permit], fake_session);
+    let timed_out = with_member_permit(Some(guard), async {
+        timeout_at(deadline, tokio::time::sleep(Duration::from_secs(10)))
+            .await
+            .is_err()
+    })
+    .await;
+    assert!(timed_out);
+    assert_eq!(started.elapsed(), budget);
+
+    // Sibling waiter acquires the member permit immediately at the deadline cutoff.
+    let next = queued.await;
+    assert!(next.is_ok());
+    assert_eq!(started.elapsed(), budget);
+}
