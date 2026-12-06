@@ -9,7 +9,7 @@ use super::*;
 
 /// How long a writer must have been ready before it can hold a resolver lease,
 /// so rollout and bounded pre-selection work can settle.
-const RELEASE_SETTLE: std::time::Duration = std::time::Duration::from_secs(120);
+pub(super) const RELEASE_SETTLE: std::time::Duration = std::time::Duration::from_secs(120);
 
 const WRITER_LEASE_MS: i64 = 45_000;
 const RESOLVER_LEASE_MS: i64 = 60_000;
@@ -35,20 +35,20 @@ pub(crate) struct ResolverLease {
 }
 
 #[derive(Deserialize)]
-struct Writer {
-    pod_uid: String,
-    build_digest: String,
-    ready_since: Option<DateTime>,
-    expires_at: DateTime,
-    boot_effect_until: Option<DateTime>,
+pub(super) struct Writer {
+    pub(super) pod_uid: String,
+    pub(super) build_digest: String,
+    pub(super) ready_since: Option<DateTime>,
+    pub(super) expires_at: DateTime,
+    pub(super) boot_effect_until: Option<DateTime>,
 }
 
 impl MongoReleasedRuntimes {
-    fn coordination(&self) -> Collection<Document> {
+    pub(super) fn coordination(&self) -> Collection<Document> {
         majority_collection(&self.database, COLLECTION)
     }
 
-    fn coordination_id(&self) -> String {
+    pub(super) fn coordination_id(&self) -> String {
         format!("{}:writers", self.deployment)
     }
 
@@ -414,7 +414,7 @@ pub(super) fn members_collection(database: &Database) -> Collection<Document> {
     majority_collection(database, super::super::agent_ownership::MEMBERS)
 }
 
-fn fence_write_error(error: mongodb::error::Error) -> SandboxStoreError {
+pub(super) fn fence_write_error(error: mongodb::error::Error) -> SandboxStoreError {
     if crate::store::driver_code(&error) == Some(112) {
         SandboxStoreError::Unavailable(
             crate::store::agent_worker_transaction::startup_transaction::WRITE_CONFLICT.into(),
@@ -432,7 +432,7 @@ fn matched(count: u64) -> Result<(), SandboxStoreError> {
     }
 }
 
-fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
+pub(super) fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
 }
 

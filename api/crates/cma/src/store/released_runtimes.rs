@@ -296,10 +296,12 @@ impl MongoReleasedRuntimes {
         };
         let operation = self.lanes.update_one(filter, update);
         let result = match session {
-            Some(session) => operation.session(session).await,
-            None => operation.await,
-        }
-        .map_err(unavailable)?;
+            Some(session) => operation
+                .session(session)
+                .await
+                .map_err(writers::fence_write_error)?,
+            None => operation.await.map_err(unavailable)?,
+        };
         if result.matched_count == 1 {
             Ok(())
         } else {
@@ -345,7 +347,7 @@ impl MongoReleasedRuntimes {
             })
             .session(session)
             .await
-            .map_err(unavailable)?;
+            .map_err(writers::fence_write_error)?;
         Ok(())
     }
 
