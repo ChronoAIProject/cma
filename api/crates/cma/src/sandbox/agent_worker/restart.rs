@@ -5,6 +5,7 @@ use super::{
     AgentWorker,
 };
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+use crate::sandbox::worker::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
 use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource, TrackedLifecycleLease};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
@@ -181,8 +182,14 @@ fn current_time_ms() -> Result<i64, SandboxStoreError> {
         .ok_or(SandboxStoreError::Conflict)
 }
 
+fn restart_execution_cutoff_ms(lease: &ActiveOpLease) -> i64 {
+    lease
+        .deadline_at_ms
+        .saturating_sub(RESTART_AGENT_ROLLBACK_HEADROOM_MS)
+}
+
 fn restart_deadline_remaining(lease: &ActiveOpLease, now_ms: i64) -> Duration {
-    let remaining = lease.deadline_at_ms.saturating_sub(now_ms);
+    let remaining = restart_execution_cutoff_ms(lease).saturating_sub(now_ms);
     Duration::from_millis(u64::try_from(remaining).unwrap_or_default())
 }
 
@@ -256,26 +263,28 @@ impl AgentWorker {
                 Some((&context, &source)),
             )
         };
+        let cutoff_ms = restart_execution_cutoff_ms(lease);
         let Some(dispatch) = store
             .pin_scoped_restart_dispatch(agent, lease, request, open)
             .await?
         else {
-            if current_time_ms()? >= lease.deadline_at_ms {
+            if current_time_ms()? >= cutoff_ms {
                 return rollback_inline(RollbackCause::Deadline).await;
             }
             return Ok(Outcome::Superseded);
         };
         let request = dispatch.request();
         let now_ms = current_time_ms()?;
-        if now_ms >= lease.deadline_at_ms {
+        if now_ms >= cutoff_ms {
             return rollback_inline(RollbackCause::Deadline).await;
         }
         let tracked_lease = match self.track_restart_lease(agent, lease) {
             Ok(tracked) => tracked,
             Err(()) => return Ok(Outcome::StaleFence),
         };
-        let deadline_timeout =
-            restart_deadline_remaining(lease, now_ms).min(self.config.open_timeout);
+        let remaining_to_cutoff = restart_deadline_remaining(lease, now_ms);
+        let bounded_by_cutoff = remaining_to_cutoff <= self.config.open_timeout;
+        let deadline_timeout = remaining_to_cutoff.min(self.config.open_timeout);
         let (updates, receiver) = tokio::sync::mpsc::channel(256);
         let effect = async {
             if !self.runtime_is_pinned(&context, source.runtime()).await {
@@ -297,7 +306,7 @@ impl AgentWorker {
         let (acknowledgement, channel) = tokio::select! {
             biased;
             () = tokio::time::sleep(deadline_timeout) => {
-                let reached_deadline = current_time_ms()? >= lease.deadline_at_ms;
+                let reached_deadline = bounded_by_cutoff || current_time_ms()? >= cutoff_ms;
                 tracing::warn!(
                     agent_id = %agent.id,
                     operation_id = %lease.op_id,
@@ -312,7 +321,7 @@ impl AgentWorker {
                 return Ok(Outcome::RetryScheduled);
             }
             custody = wait_for_restart_custody_loss(tracked_lease.as_deref(), lease, &wall_clock) => {
-                if current_time_ms()? >= lease.deadline_at_ms {
+                if current_time_ms()? >= cutoff_ms {
                     tracing::warn!(
                         agent_id = %agent.id,
                         operation_id = %lease.op_id,
@@ -339,7 +348,7 @@ impl AgentWorker {
                 Err(AdapterError::StaleFence { .. }) => return Ok(Outcome::StaleFence),
                 Err(AdapterError::AccessRevoked) => return Ok(Outcome::Superseded),
                 Err(error) => {
-                    let reached_deadline = current_time_ms()? >= lease.deadline_at_ms;
+                    let reached_deadline = current_time_ms()? >= cutoff_ms;
                     tracing::warn!(
                         agent_id = %agent.id,
                         operation_id = %lease.op_id,
@@ -410,8 +419,7 @@ impl AgentWorker {
             Err(error) => Err(error),
         };
         self.dependencies.registry.rollback(&attachment);
-        if matches!(outcome, Ok(Outcome::Superseded)) && current_time_ms()? >= lease.deadline_at_ms
-        {
+        if matches!(outcome, Ok(Outcome::Superseded)) && current_time_ms()? >= cutoff_ms {
             drop(tracked_lease);
             return rollback_inline(RollbackCause::Deadline).await;
         }
@@ -434,11 +442,13 @@ mod tests {
         )
         .unwrap();
         lease.lease_until_ms = 90_000;
+        let cutoff = restart_execution_cutoff_ms(&lease);
+        assert_eq!(cutoff, 45_000 - RESTART_AGENT_ROLLBACK_HEADROOM_MS);
         assert_eq!(
-            restart_deadline_remaining(&lease, 44_750),
+            restart_deadline_remaining(&lease, cutoff - 250),
             Duration::from_millis(250)
         );
-        assert!(restart_deadline_remaining(&lease, 45_000).is_zero());
+        assert!(restart_deadline_remaining(&lease, cutoff).is_zero());
     }
 
     #[tokio::test]
