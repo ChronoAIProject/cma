@@ -24,6 +24,7 @@ pub(super) struct ReceiverLease {
     owner: TransportOwner,
     endpoint: RuntimeEndpoint,
     state: std::sync::Weak<Mutex<TransportState>>,
+    just_confirmed: std::sync::atomic::AtomicBool,
 }
 
 /// A control exchange cannot borrow a lease for a different receiver.
@@ -62,7 +63,16 @@ impl ReceiverLease {
                 .await;
             return Err(failure.error);
         }
-        check_owner(authority, &self.owner, Phase::Confirm).await?;
+        if self
+            .just_confirmed
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            if !authority.is_current() || authority.owner() != self.owner {
+                return Err(rejected());
+            }
+        } else {
+            check_owner(authority, &self.owner, Phase::Confirm).await?;
+        }
         if !self.matches(transport, endpoint, authority, agent)? {
             return Err(rejected());
         }
@@ -190,6 +200,7 @@ impl ProviderHostedControlTransport {
             owner: lease_owner,
             endpoint: lease_endpoint,
             state: Arc::downgrade(&self.state),
+            just_confirmed: std::sync::atomic::AtomicBool::new(true),
         }))
     }
 

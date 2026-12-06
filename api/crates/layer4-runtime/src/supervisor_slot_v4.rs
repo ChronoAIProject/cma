@@ -156,14 +156,15 @@ impl SlotProcess {
     #[cfg(target_os = "linux")]
     pub async fn quiesce(&self, siblings: &[(i32, u64)]) -> Result<()> {
         self.sealed.store(true, Ordering::Release);
+        let (home, id) = (&self.launch.home, self.confirmed.get());
+        crate::conversation::wait_before_quiesce(&self.bridge, home, id).await;
         self.bridge.seal_slot_ingress().await;
         match &self.custody {
             SlotCustody::Verified(group) => group.quiesce(siblings).await.map_err(finality)?,
             SlotCustody::Unconfirmed(Some(cgroup)) => {
                 cgroup.kill_and_wait_empty().await.map_err(finality)?
             }
-            // The numeric PID has no spawn-time identity. Only the original
-            // child reaper and an independent namespace scan can clear it.
+            // Numeric PID lacks spawn-time identity; reaper and namespace scan clear it.
             SlotCustody::Unconfirmed(None) => {}
         }
         tokio::time::timeout(REAP_TIMEOUT, self.bridge.wait_reaped())

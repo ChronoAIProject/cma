@@ -77,6 +77,16 @@ impl Supervisor {
         self.validate_launch(&launch).await?;
         let mut environment = self.launch_environment(&launch)?;
         environment.insert("CMA_SLOT_OPERATION".into(), operation.to_owned());
+        // Skip duplicate config/read deduplication in ACP's createSessionConfig;
+        // open_completion_runtime still verifies !configured.has(server.name).
+        environment
+            .entry("DISABLE_MCP_CONFIG_FILTERING".into())
+            .or_insert_with(|| "true".into());
+        // Defer empty initial conversation flush off the open_agent critical path;
+        // SlotProcess::quiesce waits for the conversation header before stopping.
+        environment
+            .entry("CMA_DEFER_EMPTY_PERSIST".into())
+            .or_insert_with(|| "true".into());
         if self.credential.has_github_repository_scope().await {
             environment.insert(
                 crate::github_proxy::ACCESS_PATH_ENV.into(),

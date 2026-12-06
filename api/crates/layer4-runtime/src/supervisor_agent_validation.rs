@@ -192,6 +192,7 @@ impl Supervisor {
         let stage = binding.worktree_stage(&self.config.home)?;
         let identity = binding.worktree_identity.ok_or_else(invalid_slot_record)?;
         identity.require(&stage)?;
+        let mut freshly_staged = false;
         if std::fs::read_dir(&stage)
             .map_err(slot_record_io)?
             .next()
@@ -215,44 +216,47 @@ impl Supervisor {
             {
                 return Err(invalid_slot_record());
             }
+            freshly_staged = true;
         }
-        if let Err(error) =
-            inspect_staged_worktree(&self.config, &binding.worktree, &stage, &operation, &base)
-                .await
-                .and_then(|tree| tree.ok_or_else(invalid_slot_record))
-        {
-            if error.code != "agent_slot_identity_changed" {
-                return Err(error);
+        if !freshly_staged {
+            if let Err(error) =
+                inspect_staged_worktree(&self.config, &binding.worktree, &stage, &operation, &base)
+                    .await
+                    .and_then(|tree| tree.ok_or_else(invalid_slot_record))
+            {
+                if error.code != "agent_slot_identity_changed" {
+                    return Err(error);
+                }
+                let config = self.config.clone();
+                let isolated = ledger
+                    .publish_mutation(permit, move || {
+                        identity.require(&stage)?;
+                        let owned = OwnedPath::capture(&config.home, &stage)?;
+                        if let Some(registration) = interrupted_git_registration(
+                            &config,
+                            &binding.worktree,
+                            &stage,
+                            &operation,
+                        )? {
+                            atomic_move_to_trash(&config.home, &registration, &operation)?;
+                        }
+                        atomic_move_to_trash(&config.home, &owned, &operation)?;
+                        binding.worktree_identity = None;
+                        binding.worktree_stage_attempt = binding
+                            .worktree_stage_attempt
+                            .checked_add(1)
+                            .ok_or_else(invalid_slot_record)?;
+                        binding.write(&config)
+                    })
+                    .await?;
+                return match isolated {
+                    Ok(()) => Err(RuntimeError::unavailable(
+                        "agent_worktree_stage_isolated",
+                        "retry the admitted operation after isolating its incomplete Worktree",
+                    )),
+                    Err(refusal) => Ok(Err(refusal)),
+                };
             }
-            let config = self.config.clone();
-            let isolated = ledger
-                .publish_mutation(permit, move || {
-                    identity.require(&stage)?;
-                    let owned = OwnedPath::capture(&config.home, &stage)?;
-                    if let Some(registration) = interrupted_git_registration(
-                        &config,
-                        &binding.worktree,
-                        &stage,
-                        &operation,
-                    )? {
-                        atomic_move_to_trash(&config.home, &registration, &operation)?;
-                    }
-                    atomic_move_to_trash(&config.home, &owned, &operation)?;
-                    binding.worktree_identity = None;
-                    binding.worktree_stage_attempt = binding
-                        .worktree_stage_attempt
-                        .checked_add(1)
-                        .ok_or_else(invalid_slot_record)?;
-                    binding.write(&config)
-                })
-                .await?;
-            return match isolated {
-                Ok(()) => Err(RuntimeError::unavailable(
-                    "agent_worktree_stage_isolated",
-                    "retry the admitted operation after isolating its incomplete Worktree",
-                )),
-                Err(refusal) => Ok(Err(refusal)),
-            };
         }
         identity.require(&stage)?;
         let registration =

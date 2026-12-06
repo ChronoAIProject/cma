@@ -186,11 +186,16 @@ impl ProviderHostedControlTransport {
             self.check_selected_receiver(endpoint)
                 .await
                 .map_err(|failure| failure.exchange_failure(Phase::Renew))?;
-            check_owner(authority, owner, Phase::Renew)
-                .await
-                .map_err(|error| {
-                    OwnershipFailure::new(Phase::Renew, Reason::AuthorityLost).with_error(error)
-                })?;
+            if matches!(self.native_transport, NativeRuntimeTransport::Direct) {
+                check_owner(authority, owner, Phase::Renew)
+                    .await
+                    .map_err(|error| {
+                        OwnershipFailure::new(Phase::Renew, Reason::AuthorityLost).with_error(error)
+                    })?;
+            } else if !authority.is_current() || authority.owner() != *owner {
+                return Err(OwnershipFailure::new(Phase::Renew, Reason::AuthorityLost)
+                    .with_error(rejected()));
+            }
             let request = OwnerConfirmation {
                 owner: owner.clone(),
                 nonce: challenge.nonce,

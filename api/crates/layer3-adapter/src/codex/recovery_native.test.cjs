@@ -136,6 +136,8 @@ test('bridge-only SIGTERM gives pinned native stdio EOF, flushes interrupted tur
     'ac50122023f18cec80c4ef543dfbcffe8029de4206cb2692c2f5df51341c2c66',
     'fc9f74358c6ce5aeda4ac164c1daf83c513fb0f18df4b75f3d20bd0816fc6fa7',
     '8f0c023269496f9ad21aa2958491772fefe65011b9aebaf674c67d2aaa9fbcf4',
+    '0b8b9ae3d74119d0780346c0b98c91a88c989eb72cd3275df6b9e1e1a89d7281',
+    'b2ea88eceac98988738f4fe53a8a7f602131c82bd27000609fdb6eaf26e68417',
     '11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4',
     'ddb625f66a5a14d94df3512a525c4a674a359e564602c09085769c8b61e2bca1',
     'e26bce27dbdcf4d665e081b4a81762542795e2af6453da2a2f050fab5110f484'].includes(sha(fs.readFileSync(bridgeProgram))), 'bridge must match reviewed source');
@@ -270,6 +272,8 @@ test('cold load preserves a crashed previous process turn without restarting it 
     'ac50122023f18cec80c4ef543dfbcffe8029de4206cb2692c2f5df51341c2c66',
     'fc9f74358c6ce5aeda4ac164c1daf83c513fb0f18df4b75f3d20bd0816fc6fa7',
     '8f0c023269496f9ad21aa2958491772fefe65011b9aebaf674c67d2aaa9fbcf4',
+    '0b8b9ae3d74119d0780346c0b98c91a88c989eb72cd3275df6b9e1e1a89d7281',
+    'b2ea88eceac98988738f4fe53a8a7f602131c82bd27000609fdb6eaf26e68417',
     '11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4',
     'ddb625f66a5a14d94df3512a525c4a674a359e564602c09085769c8b61e2bca1',
     'e26bce27dbdcf4d665e081b4a81762542795e2af6453da2a2f050fab5110f484'].includes(sha(fs.readFileSync(bridgeProgram))));
