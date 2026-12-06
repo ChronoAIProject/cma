@@ -1,18 +1,52 @@
 //! Unified 16-session pooled and ephemeral admission built on `PhysicalSessionGate`.
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-pub(super) use super::gate::CheckedOutGuard;
-use super::gate::EphemeralAttempt;
 pub(in crate::hosted::provider_transport) use super::gate::{
-    effective_session_reserve, NotifyOnDrop, PhysicalSessionGate, PhysicalSlot,
-    OWNERSHIP_SESSION_RESERVE_FLOOR,
+    effective_session_reserve, PhysicalSessionGate, PhysicalSlot, OWNERSHIP_SESSION_RESERVE_FLOOR,
 };
+use super::gate::{EphemeralAttempt, PooledAllocation, PooledReuseAttempt, RetryState};
 use super::telemetry::{Gauge, Refusal};
 use super::{
     busy_slot, cancel_incarnation, identity, retired, state_matches_endpoint, AdapterError,
     NativeHttpLane, NativeHttpSlot, ProviderHostedControlTransport, RuntimeDiscovery,
     RuntimeEndpoint, RuntimeWorkloadClass, TransportState, MAX_HTTP_SESSIONS,
 };
+
+pub(in crate::hosted::provider_transport) struct NotifyOnDrop(
+    pub(in crate::hosted::provider_transport) Arc<tokio::sync::Notify>,
+);
+
+impl Drop for NotifyOnDrop {
+    fn drop(&mut self) {
+        self.0.notify_waiters();
+    }
+}
+
+pub(super) struct CheckedOutGuard(Arc<AtomicBool>);
+
+impl CheckedOutGuard {
+    pub(super) fn acquire(flag: Arc<AtomicBool>) -> Self {
+        flag.store(true, Ordering::Release);
+        Self(flag)
+    }
+}
+
+impl Drop for CheckedOutGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+pub(in crate::hosted::provider_transport) struct MarkExitingOnDrop(
+    pub(in crate::hosted::provider_transport) Arc<AtomicBool>,
+);
+
+impl Drop for MarkExitingOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
 
 /// RAII occupancy for one live unpooled ephemeral native HTTP stream inside
 /// the unified `MAX_HTTP_SESSIONS` (16) ceiling.
@@ -21,7 +55,14 @@ use super::{
 pub(in crate::hosted::provider_transport) struct EphemeralSessionGuard {
     _busy: super::telemetry::Guard,
     _slot: super::telemetry::Guard,
+    exiting: Arc<AtomicBool>,
     _physical: PhysicalSlot,
+}
+
+impl EphemeralSessionGuard {
+    pub(in crate::hosted::provider_transport) fn exiting_handle(&self) -> Arc<AtomicBool> {
+        self.exiting.clone()
+    }
 }
 
 /// Evict the least recently used idle pooled slot, preferring non-Ownership
@@ -113,35 +154,71 @@ impl ProviderHostedControlTransport {
                     ));
                 }
             }
-            let reuse_id = state
+            let reuse_attempt = state
                 .native_http
                 .get(&key)
                 .filter(|slot| slot.identity == *expected && slot.binding == *binding)
-                .map(|slot| slot.physical_id());
-            self.native_sessions
-                .admit_native_slot(reuse_id, class, configured_reserve)
-                .inspect_err(|_| telemetry.refused(lane, class, Refusal::Reserve))?;
-            if let Some(slot) = reuse_id.and_then(|_| state.native_http.get(&key)) {
-                return Ok(slot.clone());
+                .map(|existing| {
+                    self.native_sessions.try_admit_reused_pooled(
+                        existing,
+                        class,
+                        configured_reserve,
+                    )
+                });
+            if let Some(attempt) = reuse_attempt {
+                match attempt {
+                    PooledReuseAttempt::Claimed(slot) => return Ok(slot),
+                    PooledReuseAttempt::ReserveRefused => {
+                        telemetry.refused(lane, class, Refusal::Reserve);
+                        return Err(
+                            crate::agent_sandbox::RuntimeCapacityFailure::native_http_sessions(
+                                class,
+                            )
+                            .into(),
+                        );
+                    }
+                    PooledReuseAttempt::WaitExiting => {
+                        drop(state);
+                        notified.await;
+                        continue;
+                    }
+                }
             }
             if let Some(slot) = state.native_http.remove(&key) {
                 slot.mark_removed();
                 slot.cancel();
             }
-            if let Some(slot) =
-                self.native_sessions
-                    .try_allocate_pooled(|physical, in_pool, checked_out| {
-                        NativeHttpSlot::new(
-                            lane,
-                            expected.clone(),
-                            binding.clone(),
-                            telemetry.clone(),
-                            (physical, in_pool, checked_out),
-                        )
-                    })
-            {
-                state.native_http.insert(key, slot.clone());
-                return Ok(slot);
+            let allocation = self.native_sessions.try_admit_and_allocate_pooled(
+                class,
+                configured_reserve,
+                |physical, in_pool, checked_out| {
+                    NativeHttpSlot::new(
+                        lane,
+                        expected.clone(),
+                        binding.clone(),
+                        telemetry.clone(),
+                        (physical, in_pool, checked_out),
+                    )
+                },
+                |slot| {
+                    state.native_http.insert(key.clone(), slot.clone());
+                },
+            );
+            match allocation {
+                PooledAllocation::Allocated(slot) => return Ok(slot),
+                PooledAllocation::ReserveRefused => {
+                    telemetry.refused(lane, class, Refusal::Reserve);
+                    return Err(
+                        crate::agent_sandbox::RuntimeCapacityFailure::native_http_sessions(class)
+                            .into(),
+                    );
+                }
+                PooledAllocation::WaitExiting => {
+                    drop(state);
+                    notified.await;
+                    continue;
+                }
+                PooledAllocation::NeedEvict => {}
             }
             let evicted = evict_idle_pooled(&mut state);
             drop(state);
@@ -159,14 +236,20 @@ impl ProviderHostedControlTransport {
                 }
                 continue;
             }
-            if self.native_sessions.has_exiting_slot() {
-                notified.await;
-                continue;
+            match self.native_sessions.retry_state() {
+                RetryState::SlotAvailable => continue,
+                RetryState::WaitExiting => {
+                    notified.await;
+                    continue;
+                }
+                RetryState::Exhausted => {
+                    telemetry.refused(lane, class, Refusal::Exhausted);
+                    return Err(
+                        crate::agent_sandbox::RuntimeCapacityFailure::native_http_sessions(class)
+                            .into(),
+                    );
+                }
             }
-            telemetry.refused(lane, class, Refusal::Exhausted);
-            return Err(
-                crate::agent_sandbox::RuntimeCapacityFailure::native_http_sessions(class).into(),
-            );
         }
     }
 
@@ -179,13 +262,7 @@ impl ProviderHostedControlTransport {
         class: RuntimeWorkloadClass,
     ) -> crate::Result<EphemeralSessionGuard> {
         let class = class.effective();
-        let reserve =
-            effective_session_reserve(self.runtime_capacity.config().native_http_session_reserve);
-        let limit = if class == RuntimeWorkloadClass::Ordinary {
-            MAX_HTTP_SESSIONS - reserve
-        } else {
-            MAX_HTTP_SESSIONS
-        };
+        let configured_reserve = self.runtime_capacity.config().native_http_session_reserve;
         self.native_sessions.register_pool(&self.state);
         let wake = self.native_sessions.wake_handle();
         loop {
@@ -198,14 +275,18 @@ impl ProviderHostedControlTransport {
                 if !state_matches_endpoint(&state, endpoint) {
                     return Err(retired());
                 }
-                match self.native_sessions.try_acquire_ephemeral(limit) {
-                    EphemeralAttempt::Acquired(physical) => {
+                match self
+                    .native_sessions
+                    .try_acquire_ephemeral(class, configured_reserve)
+                {
+                    EphemeralAttempt::Acquired(physical, exiting) => {
                         let telemetry = self.pool_telemetry(&mut state);
                         let slot_guard = telemetry.guard(Gauge::Slots);
                         let busy_guard = telemetry.guard(Gauge::Busy);
                         return Ok(EphemeralSessionGuard {
                             _busy: busy_guard,
                             _slot: slot_guard,
+                            exiting,
                             _physical: physical,
                         });
                     }

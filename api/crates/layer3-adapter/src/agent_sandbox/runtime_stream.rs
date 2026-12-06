@@ -20,6 +20,11 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 #[path = "runtime_exec.rs"]
 mod exec;
+#[cfg(test)]
+#[path = "runtime_stream_test_support.rs"]
+mod test_support;
+#[cfg(test)]
+pub(super) use test_support::TeardownBarrierSlot;
 
 const RUNTIME_PORT: u16 = 9090;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -38,13 +43,16 @@ pub(crate) enum RuntimeStreamKind {
 /// Owns the forwarding task for precisely as long as its stream is usable.
 /// Kubernetes error-channel contents are deliberately excluded from errors/logs.
 pub struct RuntimeStream {
-    stream: Box<dyn RuntimeIo>,
-    owner: StreamOwner,
+    stream: Option<Box<dyn RuntimeIo>>,
+    owner: Option<StreamOwner>,
     // true denotes a successful exec exit; its buffered stdout must still drain.
     terminal: Option<Pin<Box<dyn Future<Output = bool> + Send>>>,
     closed: bool,
     failed: bool,
     _permit: Option<RuntimePermit>,
+    completion_guard: Option<Box<dyn Send + 'static>>,
+    #[cfg(test)]
+    teardown_slot: TeardownBarrierSlot,
 }
 
 enum StreamOwner {
@@ -56,6 +64,17 @@ impl StreamOwner {
         match self {
             Self::Portforward(owner) => owner.abort(),
             Self::Exec(owner) => owner.abort(),
+        }
+    }
+
+    async fn join(self) {
+        match self {
+            Self::Portforward(owner) => {
+                let _ = owner.join().await;
+            }
+            Self::Exec(owner) => {
+                let _ = owner.join().await;
+            }
         }
     }
 }
@@ -168,19 +187,29 @@ impl AgentSandboxClient {
     }
 
     /// Connection setup is authorized by an already-held operation permit. The
-    /// cached socket owns no request permit after the operation finishes.
+    /// cached socket owns no request permit after the operation finishes, while
+    /// `completion_guard` stays held until the underlying Kubernetes exec or
+    /// port-forward driver task finishes tearing down.
     pub(crate) async fn runtime_request_stream(
         &self,
         runtime: &RuntimeHandle,
         expected: &PodBinding,
         transport: NativeRuntimeTransport,
         permit: &RuntimePermit,
+        completion_guard: Box<dyn Send + 'static>,
     ) -> Result<RuntimeStream> {
         if !permit.proves_request(&self.runtime_capacity) {
             return Err(rejected("runtime request permit has a different authority"));
         }
-        self.open_runtime_stream(runtime, expected, transport, None, async { Ok(()) })
-            .await
+        self.open_runtime_stream(
+            runtime,
+            expected,
+            transport,
+            None,
+            Some(completion_guard),
+            async { Ok(()) },
+        )
+        .await
     }
 
     /// Prepare only the unauthenticated connection before the actual Open receipt.
@@ -205,7 +234,7 @@ impl AgentSandboxClient {
             }
         };
         let permit = self.runtime_capacity.try_acquire(kind, class)?;
-        self.open_runtime_stream(runtime, expected, transport, Some(permit), authorized)
+        self.open_runtime_stream(runtime, expected, transport, Some(permit), None, authorized)
             .await
     }
 
@@ -215,6 +244,7 @@ impl AgentSandboxClient {
         expected: &PodBinding,
         transport: NativeRuntimeTransport,
         permit: Option<RuntimePermit>,
+        completion_guard: Option<Box<dyn Send + 'static>>,
         authorized: impl Future<Output = Result<()>> + Send,
     ) -> Result<RuntimeStream> {
         let started = tokio::time::Instant::now();
@@ -225,10 +255,18 @@ impl AgentSandboxClient {
             }
             let stream = match transport {
                 NativeRuntimeTransport::KubernetesPortforward => {
-                    self.portforward_stream(expected, permit).await?
+                    self.portforward_stream(expected, permit, completion_guard)
+                        .await?
                 }
                 NativeRuntimeTransport::KubernetesExec => {
-                    exec::open(self, expected, permit, started + OPEN_TIMEOUT).await?
+                    exec::open(
+                        self,
+                        expected,
+                        permit,
+                        completion_guard,
+                        started + OPEN_TIMEOUT,
+                    )
+                    .await?
                 }
                 NativeRuntimeTransport::Direct => {
                     return Err(rejected("direct transport cannot open a Kubernetes stream"));
@@ -258,6 +296,7 @@ impl AgentSandboxClient {
         &self,
         expected: &PodBinding,
         permit: Option<RuntimePermit>,
+        completion_guard: Option<Box<dyn Send + 'static>>,
     ) -> Result<RuntimeStream> {
         let mut forwarder = self
             .pods
@@ -266,16 +305,18 @@ impl AgentSandboxClient {
             .map_err(stream_error)?;
         let Some(stream) = forwarder.take_stream(RUNTIME_PORT) else {
             forwarder.abort();
+            let _ = forwarder.join().await;
             return Err(unavailable("Kubernetes runtime stream is absent"));
         };
         let Some(error) = forwarder.take_error(RUNTIME_PORT) else {
             forwarder.abort();
+            let _ = forwarder.join().await;
             return Err(unavailable("Kubernetes runtime error channel is absent"));
         };
         // Construct the drop guard before the next await, including timeout cancellation.
         Ok(RuntimeStream {
-            stream: Box::new(stream),
-            owner: StreamOwner::Portforward(forwarder),
+            stream: Some(Box::new(stream)),
+            owner: Some(StreamOwner::Portforward(forwarder)),
             terminal: Some(Box::pin(async move {
                 let _ = error.await;
                 false
@@ -283,6 +324,9 @@ impl AgentSandboxClient {
             closed: false,
             failed: false,
             _permit: permit,
+            completion_guard,
+            #[cfg(test)]
+            teardown_slot: self.stream_teardown_barrier.clone(),
         })
     }
 }
@@ -320,7 +364,9 @@ impl RuntimeStream {
             }
         }
         if self.failed || (writing && self.closed) {
-            self.owner.abort();
+            if let Some(owner) = &self.owner {
+                owner.abort();
+            }
             Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "Kubernetes runtime stream closed",
@@ -329,10 +375,57 @@ impl RuntimeStream {
             Ok(())
         }
     }
+
+    fn io_mut(&mut self) -> io::Result<&mut Box<dyn RuntimeIo>> {
+        self.stream.as_mut().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "Kubernetes runtime stream closed",
+            )
+        })
+    }
 }
 impl Drop for RuntimeStream {
     fn drop(&mut self) {
-        self.owner.abort();
+        let owner = self.owner.take();
+        let guard = self.completion_guard.take();
+        #[cfg(test)]
+        let barrier = self
+            .teardown_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let Some(owner) = owner else {
+            return;
+        };
+        #[cfg(test)]
+        if let Some(barrier) = barrier {
+            let stream = self.stream.take();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    barrier.hold().await;
+                    drop(stream);
+                    owner.abort();
+                    owner.join().await;
+                    drop(guard);
+                });
+                return;
+            }
+            drop(stream);
+            owner.abort();
+            drop(guard);
+            return;
+        }
+        drop(self.stream.take());
+        owner.abort();
+        if let Some(guard) = guard {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    owner.join().await;
+                    drop(guard);
+                });
+            }
+        }
     }
 }
 impl AsyncRead for RuntimeStream {
@@ -343,13 +436,15 @@ impl AsyncRead for RuntimeStream {
     ) -> Poll<io::Result<()>> {
         self.check(cx, false)?;
         let before = buf.filled().len();
-        let result = Pin::new(&mut self.stream).poll_read(cx, buf);
+        let result = Pin::new(self.io_mut()?).poll_read(cx, buf);
         if matches!(&result, Poll::Ready(Ok(())))
             && buf.filled().len() == before
             && buf.remaining() > 0
         {
             self.closed = true;
-            self.owner.abort();
+            if let Some(owner) = &self.owner {
+                owner.abort();
+            }
         }
         result
     }
@@ -361,16 +456,16 @@ impl AsyncWrite for RuntimeStream {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         self.check(cx, true)?;
-        Pin::new(&mut self.stream).poll_write(cx, buf)
+        Pin::new(self.io_mut()?).poll_write(cx, buf)
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         // HTTP keeps polling flush while it drains response bytes. A successful
         // exec exit must allow that no-op; new writes still fail in poll_write.
         // A failed or missing exec status continues to reject both operations.
         self.check(cx, false)?;
-        Pin::new(&mut self.stream).poll_flush(cx)
+        Pin::new(self.io_mut()?).poll_flush(cx)
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_shutdown(cx)
+        Pin::new(self.io_mut()?).poll_shutdown(cx)
     }
 }
