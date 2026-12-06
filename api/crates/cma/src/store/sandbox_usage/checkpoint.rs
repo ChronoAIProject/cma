@@ -283,6 +283,7 @@ async fn checkpoint_in(
         } else {
             UsageObservation::Checkpoint
         },
+        None,
     )
     .await?;
     Ok(event.map_or(UsageCheckpointOutcome::Unchanged, |event| {
