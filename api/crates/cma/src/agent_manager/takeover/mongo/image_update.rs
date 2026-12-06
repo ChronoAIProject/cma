@@ -1,0 +1,98 @@
+use super::*;
+use crate::store::ImageUpdateEffect;
+
+impl MongoOperationGrant {
+    pub(super) async fn observe_image_update(
+        &self,
+        scope: &WorkScope<'_>,
+        ctx: &OperationContext,
+        until: Instant,
+    ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
+        let Some((parent, admitted)) = self.store.read_image_update_target(ctx).await? else {
+            return Ok(None);
+        };
+        let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
+        let dispatch = self.store.read_image_update_receiver_dispatch(ctx).await?;
+        let (target, until) = if let Some(dispatch) = dispatch {
+            let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
+            if !self
+                .store
+                .bound_receiver_matches(ctx, &handle, &dispatch.receiver)
+                .await?
+            {
+                return Ok(None);
+            }
+            let Some(target) = ReceiverTarget::image_update_replacement(
+                ctx,
+                &parent,
+                &admitted.original,
+                admitted.generation,
+                dispatch.runtime_id,
+                dispatch.receiver,
+            ) else {
+                return Ok(None);
+            };
+            let until = match ctx.lease.phase {
+                OpExecPhase::Executing => until,
+                OpExecPhase::FencingRollback => {
+                    let started = Instant::now();
+                    let now = self
+                        .store
+                        .sandbox_phases("rotating")
+                        .server_time_ms()
+                        .await?;
+                    let Some(anchor) = self.store.read_anchored_image_rollback(ctx).await? else {
+                        return Ok(None);
+                    };
+                    if target.runtime.generation != anchor.generation {
+                        return Ok(None);
+                    }
+                    let Some(anchor_until) =
+                        self.active_deadline(scope, shard, started, now, anchor.deadline_at_ms)
+                    else {
+                        return Ok(None);
+                    };
+                    until.min(anchor_until)
+                }
+            };
+            (target, until)
+        } else {
+            let Some(original) = ReceiverTarget::image_update_original(
+                ctx,
+                &parent,
+                &admitted.original,
+                admitted.generation,
+            ) else {
+                return Ok(None);
+            };
+            let prior_launch = match ctx.lease.phase {
+                OpExecPhase::Executing => {
+                    self.store
+                        .image_update_permit(ctx, ImageUpdateEffect::StartTarget, None)
+                        .await?
+                }
+                OpExecPhase::FencingRollback => {
+                    if self
+                        .store
+                        .read_anchored_image_rollback(ctx)
+                        .await?
+                        .is_some()
+                    {
+                        return Ok(None);
+                    }
+                    self.store
+                        .image_update_launch_permit_for_rollback(
+                            ctx,
+                            ImageUpdateEffect::StartTarget,
+                        )
+                        .await?
+                }
+            };
+            if !matches!(prior_launch, Confirmed::Replayed(None)) {
+                return Ok(None);
+            }
+            (original, until)
+        };
+        Ok(self.clamped_grant(scope, shard, target, ctx.lease.op_fence, until))
+    }
+}

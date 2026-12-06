@@ -11,6 +11,8 @@ struct Pages {
     scanned: AtomicUsize,
     refused: AtomicUsize,
     executed: AtomicUsize,
+    released: AtomicUsize,
+    superseded: bool,
     claim_error: bool,
     execution_error: bool,
     first_row_error: bool,
@@ -121,7 +123,19 @@ impl ScopedSandboxOperations for Pages {
         if self.execution_error {
             return Err(SandboxStoreError::Conflict);
         }
+        if self.superseded {
+            return Ok(Outcome::Superseded);
+        }
         Ok(Outcome::Published)
+    }
+
+    async fn release_displaced_claim(
+        &self,
+        _: &DispatchRouting,
+        _: &ScopedSandboxClaim,
+        _: &ScopedCandidate<SandboxId>,
+    ) {
+        self.released.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -224,4 +238,23 @@ async fn unavailable_first_page_does_not_hide_claimable_sandbox() {
         pages.refused.load(Ordering::Relaxed),
         usize::from(super::super::WORK_BATCH_SIZE)
     );
+}
+
+#[tokio::test]
+async fn superseded_execution_releases_displaced_claim() {
+    let worker = Harness::new(Vec::new(), 0, Duration::ZERO).await.worker;
+    let pages = Arc::new(Pages {
+        superseded: true,
+        ..Pages::default()
+    });
+    assert!(worker.scoped_operations.set(pages.clone()).is_ok());
+    assert_eq!(
+        worker
+            .run_due_in(SystemTime::now(), &DispatchRouting::fixture())
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(pages.executed.load(Ordering::Relaxed), 1);
+    assert_eq!(pages.released.load(Ordering::Relaxed), 1);
 }
