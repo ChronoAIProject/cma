@@ -63,20 +63,17 @@ impl AgentWorker {
                 .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
                 .ok_or(ExecError::InvalidDeadline)?;
             if now_ms >= lease.deadline_at_ms {
-                return Ok(
-                    match store
-                        .reserve_scoped_restart_rollback(
-                            &agent,
-                            lease,
-                            Some(RollbackCause::Deadline),
-                        )
-                        .await?
-                    {
-                        TransitionOutcome::Applied => Outcome::AwaitingQuiescence,
-                        TransitionOutcome::StaleFence => Outcome::StaleFence,
-                        TransitionOutcome::Superseded => Outcome::Superseded,
-                    },
-                );
+                return constructed(|| {
+                    self.reserve_and_run_restart_rollback(
+                        store,
+                        &agent,
+                        lease,
+                        RollbackCause::Deadline,
+                        None,
+                    )
+                })
+                .await
+                .map_err(Into::into);
             }
             return constructed(|| self.run_scoped_restart(store, &agent, lease))
                 .await

@@ -98,10 +98,7 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
     let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
     let remaining = u64::try_from(lease.deadline_at_ms.saturating_sub(now_ms)).unwrap_or_default();
     tokio::time::sleep(Duration::from_millis(remaining)).await;
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    let rollback_lease = fixture.lease(&agent.id).await;
-    assert_eq!(rollback_lease.phase, OpExecPhase::FencingRollback);
-    let rolling_back = harness.stored(&agent.id).await;
+    let rolling_back_base = harness.stored(&agent.id).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let stopped = harness.stored(&agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
@@ -116,6 +113,16 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
         reservation.get_i64("authority_fence").unwrap()
             > i64::try_from(reply.authority_fence).unwrap()
     );
+    let mut rollback_lease = pending
+        .reacquire_expired(pending.lease_until_ms)
+        .expect("reacquired rollback lease");
+    rollback_lease.phase = OpExecPhase::FencingRollback;
+    assert_eq!(
+        i64::try_from(rollback_lease.op_fence).unwrap(),
+        reservation.get_i64("write_fence").unwrap()
+    );
+    let mut rolling_back = rolling_back_base;
+    rolling_back.hydrate_operation_lease(Some(rollback_lease.clone()));
     rollback_fence::assert_settled_fence(&fixture.database, &rolling_back, &rollback_lease, &row)
         .await;
     assert!(!row.contains_key("agent_restart_open_qualification"));

@@ -174,107 +174,7 @@ pub(in crate::store) async fn record_legacy(
 pub(in crate::store) const RESTART_ROLLBACK_STOP: &str = "restart_rollback_stop";
 pub(in crate::store) const RESTART_ROLLBACK_RESERVATION: &str = "restart_rollback_reservation";
 
-impl MongoSandboxStore {
-    pub(crate) async fn reserve_scoped_restart_rollback(
-        &self,
-        agent: &Agent,
-        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
-        cause: Option<crate::sandbox::worker::fenced_timeout::RollbackCause>,
-    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::RollbackCause;
-        use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
-        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-
-        if lease.op_kind != MajorOpKind::RestartAgent {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let deadline = match (lease.phase, cause) {
-            (OpExecPhase::Executing, Some(RollbackCause::Deadline)) => {
-                doc! {"$lte": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]}
-            }
-            (OpExecPhase::Executing, Some(RollbackCause::EffectRefused))
-            | (OpExecPhase::FencingRollback, None) => doc! {"$literal": true},
-            _ => return Err(SandboxStoreError::Conflict),
-        };
-        let higher = lease
-            .op_fence
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        let fence = signed(lease.op_fence, "Restart fence").map_err(SandboxStoreError::Corrupt)?;
-        let reservation = doc! {
-            "operation_id": &lease.op_id,
-            "originating_fence": signed(lease.originating_fence(), "original Restart fence")
-                .map_err(SandboxStoreError::Corrupt)?,
-            "write_fence": fence,
-            "authority_fence": signed(higher, "Restart rollback authority")
-                .map_err(SandboxStoreError::Corrupt)?,
-            "action_key": lease.effect_keys(agent.id.as_str()).supervisor_operation_key(RESTART_ROLLBACK_STOP).as_str(),
-        };
-        let completion = self
-            .run_agent_control_transaction(
-                &agent.id,
-                lease,
-                Stage::RestartRollbackReserve,
-                (self, agent, lease, &reservation, &deadline),
-                |inputs, scope| {
-                    let &(store, agent, lease, reservation, deadline) = inputs;
-                    Box::pin(async move {
-                        let tx = scope.release();
-                        store.fence_agent_effect_transaction(&agent.id, tx)
-                            .await?;
-                        let result = transition_with_fence_where(
-                            &store.agents, tx, agent.id.as_str(), lease.op_fence, "restarting",
-                            doc! {
-                                "owner": agent.owner.as_str(),
-                                "sandbox_id": agent.sandbox_id.as_str(),
-                                "workspace_id": agent.workspace_id.as_str(),
-                                "worktree_id": agent.worktree_id.as_str(),
-                                "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
-                                "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-                                "$expr": {"$and": [
-                                    {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                                    deadline.clone(),
-                                ]},
-                            },
-                            doc! {"$set": {"op_lease.phase": "fencing_rollback", RESTART_ROLLBACK_RESERVATION: reservation}},
-                        ).await?;
-                        if result != TransitionOutcome::Applied {
-                            return Ok(Body::Unchanged(result));
-                        }
-                        Ok(Body::Write(()))
-                    })
-                },
-            )
-            .await?;
-        match completion {
-            Completion::Unchanged(result) => Ok(result),
-            Completion::Committed(_) => Ok(TransitionOutcome::Applied),
-            Completion::Unknown { write: (), .. } => {
-                let stored = self
-                    .agents
-                    .find_one(doc! {
-                        "_id": agent.id.as_str(),
-                        "op_lease.op_fence": fence,
-                        "op_lease.op_id": &lease.op_id,
-                        "op_lease.phase": "fencing_rollback",
-                        RESTART_ROLLBACK_RESERVATION: reservation,
-                    })
-                    .read_concern(mongodb::options::ReadConcern::majority())
-                    .await
-                    .map_err(rollback_db_error)?;
-                if stored.is_some() {
-                    Ok(TransitionOutcome::Applied)
-                } else {
-                    Err(SandboxStoreError::Unavailable(
-                        "Restart rollback reservation is unconfirmed".into(),
-                    ))
-                }
-            }
-        }
-    }
-}
-
-fn rollback_db_error(error: mongodb::error::Error) -> SandboxStoreError {
+pub(super) fn rollback_db_error(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
@@ -335,7 +235,7 @@ impl MongoSandboxStore {
                         let current = load_control_snapshot(store, &AgentControlTarget::from(agent), tx, false)
                             .await
                             .map_err(rollback_lineage_error)?;
-                        if current.agent != *agent {
+                        if !super::same_agent_with_renewed_lease(&current.agent, agent, lease) {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
                         let reservation = current
@@ -417,16 +317,23 @@ impl MongoSandboxStore {
                             "op_lease.admitted_fence",
                             signed(original, "original Restart fence").map_err(SandboxStoreError::Corrupt)?,
                         );
+                        let mut predicate = doc! {
+                            "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
+                            RESTART_ROLLBACK_RESERVATION: reservation.clone(),
+                        };
+                        let lease_min = super::insert_renewed_lease_filter(&mut predicate, lease)?;
+                        predicate.insert(
+                            "$expr",
+                            doc! {"$and": [
+                                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                                lease_min,
+                            ]},
+                        );
                         let filter = lifecycle_admission_filter(
                             agent.id.as_str(),
                             Some(lease.op_fence),
                             "restarting",
-                            doc! {
-                                "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-                                "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
-                                RESTART_ROLLBACK_RESERVATION: reservation.clone(),
-                                "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                            },
+                            predicate,
                         )?;
                         let result = store.agents.update_one(filter, doc! {"$set": fields, "$unset": {
                                 (super::restart::ACTIVE_RESTART_FIELD): "",
