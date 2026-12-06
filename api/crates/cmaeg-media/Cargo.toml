@@ -6,7 +6,9 @@ license.workspace = true
 publish = false
 
 [features]
+default = []
 test-support = []
 
 [dependencies]
 infer = { workspace = true }
+cmaeg-core = { path = "../cmaeg-core", default-features = false }

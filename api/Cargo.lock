@@ -839,6 +839,7 @@ dependencies = [
 name = "cmaeg-media"
 version = "0.1.0"
 dependencies = [
+ "cmaeg-core",
  "infer",
 ]
 

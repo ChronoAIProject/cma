@@ -1,5 +1,5 @@
 //! Track structure and non-reordered media timing for the admitted BMFF subset.
-use super::super::bmff::{atoms, child, one, u32_at, Atom};
+use crate::media::outbound_profiles::bmff::{atoms, child, one, u32_at, Atom};
 
 pub(super) struct Track<'a> {
     pub kind: [u8; 4],
