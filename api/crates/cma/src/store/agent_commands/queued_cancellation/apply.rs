@@ -1,6 +1,7 @@
 use layer2_core::sandbox::agent_io::{
-    AgentResponseStatus, CommandAuthorizationAudit, CommandAuthorizationEffect, CommandLedgerError,
-    QueuedCancellationBinding, QueuedCancellationOutcome, QueuedCancellationReservation,
+    AdmittedAgentCommand, AgentResponseStatus, CommandAuthorizationAudit,
+    CommandAuthorizationEffect, CommandLedgerError, QueuedCancellationBinding,
+    QueuedCancellationOutcome, QueuedCancellationReservation,
 };
 use mongodb::{
     bson::{doc, Document},
