@@ -347,6 +347,8 @@ pub(crate) mod stop_fixture {
                     "resourceVersion":"7","generation":1,"labels":{"cma/control-plane":"fixture"}},
                 "status":{"conditions":[{"type":"Ready","status":"True","observedGeneration":1}]}
             })
+        } else if path == "/api/v1/namespaces/fixture/pods/claimed-pod" {
+            pod_list()["items"][0].clone()
         } else {
             assert!(path.starts_with("/api/v1/namespaces/fixture/pods?"), "{path}");
             pod_list()

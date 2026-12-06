@@ -111,14 +111,11 @@ impl RuntimeCapacityAuthority {
     /// operations (such as concurrent `open_agent_complete` calls) within the
     /// existing physical request cap, even when explicit `request_reserve` is 0.
     fn unpooled_request_reserve(&self) -> usize {
-        let floor = if self.config.request_limit >= 2 {
-            (self.config.request_limit / 4).clamp(1, 8)
-        } else {
-            0
-        };
         self.config
             .request_reserve
-            .max(floor)
+            .max(RuntimeCapacityConfig::default_request_reserve_for(
+                self.config.request_limit,
+            ))
             .min(self.config.request_limit.saturating_sub(1))
     }
 

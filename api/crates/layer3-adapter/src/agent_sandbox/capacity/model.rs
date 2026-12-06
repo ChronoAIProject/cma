@@ -60,7 +60,7 @@ impl Default for RuntimeCapacityConfig {
             stream_limit: 64,
             request_limit: 32,
             stream_reserve: 0,
-            request_reserve: 8,
+            request_reserve: Self::DEFAULT_REQUEST_RESERVE,
             native_http_session_reserve: 0,
             request_queue_limit: 0,
             request_queue_max_wait: Duration::from_secs(1),
@@ -69,6 +69,19 @@ impl Default for RuntimeCapacityConfig {
 }
 impl RuntimeCapacityConfig {
     pub const NATIVE_HTTP_SESSION_LIMIT: usize = 16;
+    pub const DEFAULT_REQUEST_RESERVE: usize = 8;
+
+    /// Default Continuity/Control request headroom for a configured limit when
+    /// no explicit reserve was provided, keeping small limits (1..=8) valid.
+    pub fn default_request_reserve_for(request_limit: usize) -> usize {
+        if request_limit >= 2 {
+            (request_limit / 4)
+                .clamp(1, Self::DEFAULT_REQUEST_RESERVE)
+                .min(request_limit.saturating_sub(1))
+        } else {
+            0
+        }
+    }
 
     pub fn validate(self) -> Result<Self, String> {
         for (name, limit, reserve) in [
