@@ -52,6 +52,8 @@ use crate::{
     warm_pools_v2::metrics::PreparedPassCause,
 };
 
+type Hook = Mutex<Option<Box<dyn FnMut() + Send>>>;
+
 struct MockStore {
     lanes: Mutex<Vec<LaneReleaseDoc>>,
     refill_calls: Mutex<usize>,
@@ -59,6 +61,7 @@ struct MockStore {
     abort_calls: Mutex<usize>,
     stale_adoption: bool,
     fail_cleanup_activation: bool,
+    on_refill_guard: Hook,
 }
 
 impl MockStore {
@@ -70,6 +73,7 @@ impl MockStore {
             abort_calls: Mutex::new(0),
             stale_adoption: false,
             fail_cleanup_activation: false,
+            on_refill_guard: Mutex::new(None),
         }
     }
 }
@@ -94,13 +98,19 @@ impl WarmPoolV2Store for MockStore {
         &self,
         input: &PreparedRefillGuardInput,
     ) -> Result<ClaimGuardReceipt, WarmPoolV2StoreError> {
-        let mut count = self.refill_calls.lock().unwrap();
-        *count += 1;
+        let count = {
+            let mut count = self.refill_calls.lock().unwrap();
+            *count += 1;
+            *count
+        };
+        if let Some(hook) = self.on_refill_guard.lock().unwrap().as_mut() {
+            hook();
+        }
         Ok(ClaimGuardReceipt {
-            claim_key: format!("{:064x}", *count),
-            claim_name: format!("{:048x}", *count),
+            claim_key: format!("{count:064x}"),
+            claim_name: format!("{count:048x}"),
             pool_id: input.pool_id.clone(),
-            debt_key: format!("debt-{}", *count),
+            debt_key: format!("debt-{count}"),
             op_id: input.op_id.clone(),
             op_fence: input.op_fence,
             replayed: false,
@@ -258,7 +268,7 @@ struct MockAdapter {
     pool: Mutex<Option<CachedPoolView>>,
     fail_claim: Mutex<bool>,
     claim_calls: Mutex<usize>,
-    watch_tx: watch::Sender<u64>,
+    watch_tx: Mutex<Option<watch::Sender<u64>>>,
 }
 
 impl MockAdapter {
@@ -268,7 +278,7 @@ impl MockAdapter {
             pool: Mutex::new(pool),
             fail_claim: Mutex::new(false),
             claim_calls: Mutex::new(0),
-            watch_tx,
+            watch_tx: Mutex::new(Some(watch_tx)),
         }
     }
 }
@@ -290,7 +300,11 @@ impl NativePoolControlV2Port for MockAdapter {
             .filter(|v| v.pool_id == pool_id)
     }
     fn watch_changed(&self) -> watch::Receiver<u64> {
-        self.watch_tx.subscribe()
+        self.watch_tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or_else(|| watch::channel(0).1, watch::Sender::subscribe)
     }
     async fn claim_and_adopt_once(
         &self,
@@ -345,6 +359,9 @@ struct MockBuffer {
     reservation_queries: Mutex<usize>,
     synced_targets: Mutex<Vec<usize>>,
     advance_calls: Mutex<usize>,
+    on_list_slots: Hook,
+    on_advance: Hook,
+    on_reserve: Hook,
 }
 
 impl MockBuffer {
@@ -355,6 +372,9 @@ impl MockBuffer {
             reservation_queries: Mutex::new(0),
             synced_targets: Mutex::new(Vec::new()),
             advance_calls: Mutex::new(0),
+            on_list_slots: Mutex::new(None),
+            on_advance: Mutex::new(None),
+            on_reserve: Mutex::new(None),
         }
     }
 }
@@ -363,6 +383,9 @@ impl MockBuffer {
 impl PreparedBufferPort for MockBuffer {
     async fn list_lane_slots(&self, _: WarmPoolLane) -> Result<Vec<PreparedSlotSummary>, String> {
         *self.reservation_queries.lock().unwrap() += 1;
+        if let Some(hook) = self.on_list_slots.lock().unwrap().as_mut() {
+            hook();
+        }
         Ok(self.slots.lock().unwrap().clone())
     }
     async fn resolve_pool_identity(
@@ -453,10 +476,10 @@ impl PreparedBufferPort for MockBuffer {
                     .is_some_and(|tuid| slot.template_uid.as_deref() != Some(tuid));
             if mismatch {
                 slot.state = WarmSandboxState::Retiring;
-                self.retired.lock().unwrap().push((
-                    slot.sandbox_id.clone(),
-                    "lane_generation_changed".into(),
-                ));
+                self.retired
+                    .lock()
+                    .unwrap()
+                    .push((slot.sandbox_id.clone(), "lane_generation_changed".into()));
                 retired += 1;
             }
         }
@@ -527,6 +550,9 @@ impl PreparedBufferPort for MockBuffer {
         _: &str,
         sandbox: &SandboxId,
     ) -> Result<HomeVolumeRequest, String> {
+        if let Some(hook) = self.on_reserve.lock().unwrap().as_mut() {
+            hook();
+        }
         Ok(HomeVolumeRequest {
             volume_id: format!("home-{sandbox}"),
             sandbox_id: sandbox.to_string(),
@@ -558,6 +584,9 @@ impl PreparedBufferPort for MockBuffer {
 
     async fn advance_lane(&self, _: WarmPoolLane, _: &str, _: usize) -> Result<bool, String> {
         *self.advance_calls.lock().unwrap() += 1;
+        if let Some(hook) = self.on_advance.lock().unwrap().as_mut() {
+            hook();
+        }
         Ok(false)
     }
 }
@@ -1060,10 +1089,7 @@ async fn partial_scale_down_retains_lowest_id_and_excludes_inflight_preparing() 
     // Lowest ID `prep-a` retained, in-flight `prep-b` untouched, highest Ready `prep-c` retired.
     assert_eq!(
         *buffer.retired.lock().unwrap(),
-        vec![(
-            SandboxId("prep-c".into()),
-            "prepared_target_surplus".into()
-        )]
+        vec![(SandboxId("prep-c".into()), "prepared_target_surplus".into())]
     );
 }
 
@@ -1210,4 +1236,234 @@ async fn selected_pool_cache_miss_defers_refill_without_picking_other_same_image
     assert_eq!(summary.refilled, 0);
     assert_eq!(summary.skipped_no_pool, 1);
     assert_eq!(*store.refill_calls.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn drain_during_list_slots_skips_target_sync_retirement_and_refill() {
+    let (router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-agent-v1",
+    )]));
+    let adapter = Arc::new(MockAdapter::new(Some(cached_pool(
+        "pool-agent-v1",
+        "example.invalid/agent:v1",
+    ))));
+    let buffer = Arc::new(MockBuffer::new(Vec::new()));
+    *buffer.on_list_slots.lock().unwrap() = Some(Box::new(move || router.drain()));
+    let worker = NativePreparedWorkerV2::new(
+        store.clone(),
+        adapter.clone(),
+        buffer.clone(),
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 2,
+            machine: 0,
+        },
+    );
+
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::Reflector,
+            &[WarmPoolLane::Agent.shard_id()],
+            10_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.refilled, 0);
+    assert_eq!(summary.aborted, 0);
+    assert!(buffer.synced_targets.lock().unwrap().is_empty());
+    assert_eq!(*buffer.advance_calls.lock().unwrap(), 0);
+    assert_eq!(*store.refill_calls.lock().unwrap(), 0);
+    assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn drain_during_advance_lane_stops_before_starting_prepared_refill() {
+    let (router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-agent-v1",
+    )]));
+    let adapter = Arc::new(MockAdapter::new(Some(cached_pool(
+        "pool-agent-v1",
+        "example.invalid/agent:v1",
+    ))));
+    let buffer = Arc::new(MockBuffer::new(Vec::new()));
+    *buffer.on_advance.lock().unwrap() = Some(Box::new(move || router.drain()));
+    let worker = NativePreparedWorkerV2::new(
+        store.clone(),
+        adapter.clone(),
+        buffer.clone(),
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 2,
+            machine: 0,
+        },
+    );
+
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::Reflector,
+            &[WarmPoolLane::Agent.shard_id()],
+            11_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.refilled, 0);
+    assert_eq!(summary.aborted, 0);
+    assert_eq!(*buffer.advance_calls.lock().unwrap(), 1);
+    assert_eq!(*store.refill_calls.lock().unwrap(), 0);
+    assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn drain_during_reserve_home_stops_before_incrementing_active_claims() {
+    let (router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-agent-v1",
+    )]));
+    let adapter = Arc::new(MockAdapter::new(Some(cached_pool(
+        "pool-agent-v1",
+        "example.invalid/agent:v1",
+    ))));
+    let buffer = Arc::new(MockBuffer::new(Vec::new()));
+    *buffer.on_reserve.lock().unwrap() = Some(Box::new(move || router.drain()));
+    let worker = NativePreparedWorkerV2::new(
+        store.clone(),
+        adapter.clone(),
+        buffer,
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 2,
+            machine: 0,
+        },
+    );
+
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::Consumption,
+            &[WarmPoolLane::Agent.shard_id()],
+            12_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.refilled, 0);
+    assert_eq!(summary.aborted, 0);
+    assert_eq!(*store.refill_calls.lock().unwrap(), 0);
+    assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);
+    assert_eq!(*store.abort_calls.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn drain_after_refill_guard_skips_k8s_claim_activates_cleanup_and_breaks_loop() {
+    let (router, routing, wake) = test_routing("member-a");
+    let outbox = wake.lane_notify(WorkKind::Outbox);
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-agent-v1",
+    )]));
+    *store.on_refill_guard.lock().unwrap() = Some(Box::new(move || router.drain()));
+    let adapter = Arc::new(MockAdapter::new(Some(cached_pool(
+        "pool-agent-v1",
+        "example.invalid/agent:v1",
+    ))));
+    let buffer = Arc::new(MockBuffer::new(Vec::new()));
+    let worker = NativePreparedWorkerV2::new(
+        store.clone(),
+        adapter.clone(),
+        buffer,
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 2,
+            machine: 0,
+        },
+    );
+
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::Consumption,
+            &[WarmPoolLane::Agent.shard_id()],
+            13_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.refilled, 0);
+    assert_eq!(summary.aborted, 1);
+    assert_eq!(*store.refill_calls.lock().unwrap(), 1);
+    assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);
+    assert_eq!(*store.abort_calls.lock().unwrap(), 1);
+    assert!(outbox.notified().now_or_never().is_some());
+}
+
+#[tokio::test]
+async fn shutdown_stops_reconcile_once_and_spawn_exits_promptly_after_watch_close() {
+    let (_router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v1",
+        "pool-agent-v1",
+    )]));
+    let adapter = Arc::new(MockAdapter::new(Some(cached_pool(
+        "pool-agent-v1",
+        "example.invalid/agent:v1",
+    ))));
+    let buffer = Arc::new(MockBuffer::new(Vec::new()));
+    let (stop_tx, stop_rx) = watch::channel(true);
+    let worker = NativePreparedWorkerV2::new(
+        store.clone(),
+        adapter.clone(),
+        buffer.clone(),
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 1,
+            machine: 0,
+        },
+    )
+    .with_shutdown(stop_rx);
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::Startup,
+            &[WarmPoolLane::Agent.shard_id()],
+            14_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.refilled, 0);
+    assert_eq!(*buffer.reservation_queries.lock().unwrap(), 0);
+    assert_eq!(*store.refill_calls.lock().unwrap(), 0);
+    assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);
+    drop(stop_tx);
+
+    let (_router, routing, wake) = test_routing("member-a");
+    let store = Arc::new(MockStore::new(Vec::new()));
+    let adapter = Arc::new(MockAdapter::new(None));
+    let buffer = Arc::new(MockBuffer::new(Vec::new()));
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let task = NativePreparedWorkerV2::new(
+        store,
+        adapter.clone(),
+        buffer,
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 0,
+            machine: 0,
+        },
+    )
+    .spawn(stop_rx);
+    tokio::task::yield_now().await;
+    // Closing the reflector watch channel must not block shutdown on the 30s safety tick.
+    adapter.watch_tx.lock().unwrap().take();
+    tokio::task::yield_now().await;
+    stop_tx.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("worker must exit promptly on shutdown after reflector watch closes")
+        .unwrap();
 }
