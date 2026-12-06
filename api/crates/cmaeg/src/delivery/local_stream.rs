@@ -13,6 +13,7 @@ use cmaeg_core::{
     problem::{Problem, ProblemCode},
     seal::{EventRefPayload, ReplyAddress},
 };
+use cmaeg_delivery::custom::{self as pure, Effect, EffectKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -44,56 +45,51 @@ impl CustomStreamEffect {
             _ => None,
         }
     }
+    fn effect_kind(&self) -> EffectKind {
+        match self {
+            Self::Delta { .. } => EffectKind::Delta,
+            Self::Message { .. } => EffectKind::Message,
+            Self::Completed { .. } => EffectKind::Completed,
+            Self::Failed => EffectKind::Failed,
+        }
+    }
     pub(crate) fn terminal(&self) -> bool {
-        matches!(self, Self::Completed { .. } | Self::Failed)
+        self.effect_kind().terminal()
     }
     pub(crate) fn webhook(&self) -> bool {
-        !matches!(self, Self::Delta { .. })
+        self.effect_kind().webhook_name().is_some()
     }
     pub(crate) fn frame(&self, event: &EventRefPayload) -> (&'static str, Value) {
-        match self {
-            Self::Delta { text } => (
-                "cmaeg.text.delta",
-                json!({"event_id":event.event_id,"conversation_id":event.conversation_id,"text":text}),
-            ),
-            Self::Message { text } => (
-                "cmaeg.message",
-                custom::data(
-                    event,
-                    Some(text),
-                    Some(&OutboundMessage {
-                        text: Some(text.clone()),
-                        blocks: vec![],
-                        reply_to: None,
-                        structured_content: None,
-                        reply_with_received_sticker: false,
-                        clear_native_attachments: false,
-                        native_media_update: None,
-                        native_attachments: vec![],
-                        whatsapp_template: None,
-                        thread_reply: false,
-                    }),
-                    None,
-                ),
-            ),
-            Self::Completed { final_text } => (
-                "cmaeg.completed",
-                custom::data(event, final_text.as_deref(), None, None),
-            ),
-            Self::Failed => (
-                "cmaeg.failed",
-                custom::data(
-                    event,
-                    None,
-                    None,
-                    Some(Problem::new(
-                        ProblemCode::ProviderUnavailable,
-                        502,
-                        "provider turn did not complete",
-                    )),
-                ),
-            ),
-        }
+        let effect = match self {
+            Self::Delta { text } => Effect::Delta(text),
+            Self::Message { text } => Effect::Message {
+                text,
+                message: serde_json::to_value(OutboundMessage {
+                    text: Some(text.clone()),
+                    blocks: vec![],
+                    reply_to: None,
+                    structured_content: None,
+                    reply_with_received_sticker: false,
+                    clear_native_attachments: false,
+                    native_media_update: None,
+                    native_attachments: vec![],
+                    whatsapp_template: None,
+                    thread_reply: false,
+                })
+                .expect("message serializes"),
+            },
+            Self::Completed { final_text } => Effect::Completed(final_text.as_deref()),
+            Self::Failed => Effect::Failed {
+                problem: serde_json::to_value(Problem::new(
+                    ProblemCode::ProviderUnavailable,
+                    502,
+                    "provider turn did not complete",
+                ))
+                .expect("problem serializes"),
+            },
+        };
+        let frame = pure::frame(custom::identity(event), effect);
+        (frame.name, frame.data)
     }
 }
 impl CustomDelivery {
@@ -129,23 +125,27 @@ impl CustomDelivery {
         if !self.waiters.media_responses(waiter) {
             return self.local(event, effect);
         }
-        let (legacy, mut data) = effect.frame(event);
+        let (legacy, data) = effect.frame(event);
         if effect.terminal() && !self.waiters.retain_terminal(waiter, legacy, &data) {
             return LocalStreamOutcome::Unavailable;
         }
-        data["response_id"] = response_id.into();
-        data["media_pending"] = true.into();
-        data["media_responses_url"] = media_responses_url(event).into();
-        let name = match effect {
-            CustomStreamEffect::Completed { .. } => "cmaeg.response.completed",
-            CustomStreamEffect::Failed => "cmaeg.response.failed",
-            _ => legacy,
-        };
+        let frame = pure::response_frame(
+            pure::Frame {
+                name: legacy,
+                data,
+                terminal: effect.terminal(),
+            },
+            response_id,
+            &media_responses_url(event),
+        );
         if effect.terminal() {
             self.waiters
                 .bound(waiter, std::time::Duration::from_secs(120));
         }
-        if self.waiters.emit(waiter, name, &data, false) {
+        if self
+            .waiters
+            .emit(waiter, frame.name, &frame.data, frame.terminal)
+        {
             LocalStreamOutcome::Buffered
         } else {
             LocalStreamOutcome::Unavailable
@@ -207,18 +207,9 @@ impl CustomDelivery {
         if !self.waiters.media_responses(waiter) {
             return LocalStreamOutcome::Unavailable;
         }
-        data["media_complete"] = (!failed).into();
-        data["status"] = if failed { "incomplete" } else { "completed" }.into();
-        if self.waiters.emit(
-            waiter,
-            if failed {
-                "cmaeg.failed"
-            } else {
-                "cmaeg.completed"
-            },
-            data,
-            true,
-        ) {
+        let frame = pure::media_completion(data.clone(), failed);
+        *data = frame.data;
+        if self.waiters.emit(waiter, frame.name, data, frame.terminal) {
             LocalStreamOutcome::Buffered
         } else {
             LocalStreamOutcome::Unavailable
@@ -316,12 +307,10 @@ impl CustomDelivery {
             Ok(ticket) => ticket,
             Err(refusal) => return refusal.outcome(),
         };
-        let kind = match effect {
-            CustomStreamEffect::Message { .. } => "cmaeg.response.message",
-            CustomStreamEffect::Completed { .. } => "cmaeg.response.completed",
-            CustomStreamEffect::Failed => "cmaeg.response.failed",
-            CustomStreamEffect::Delta { .. } => unreachable!("delta refused before send"),
-        };
+        let kind = effect
+            .effect_kind()
+            .webhook_name()
+            .expect("delta refused before send");
         let (_, data) = effect.frame(event);
         let envelope = custom::result(&self.public_origin, event, kind, data);
         self.webhooks
@@ -330,19 +319,9 @@ impl CustomDelivery {
     }
 }
 fn media_responses_url(event: &EventRefPayload) -> String {
-    let mut url = url::Url::parse("https://gateway.invalid/").expect("static origin");
-    url.path_segments_mut()
-        .expect("static URL supports path")
-        .extend([
-            "v1",
-            "channels",
-            event.channel_id.as_str(),
-            "events",
-            event.event_id.as_str(),
-            "media-responses",
-        ]);
-    url.path().into()
+    pure::media_responses_path(event.channel_id.as_str(), event.event_id.as_str())
 }
+
 pub(crate) fn webhook_authorized(
     channel: &ResolvedChannel,
     destination: &WebhookDestination,

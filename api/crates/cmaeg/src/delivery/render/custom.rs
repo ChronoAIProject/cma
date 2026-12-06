@@ -5,6 +5,7 @@ use cmaeg_core::{
     },
     seal::EventRefPayload,
 };
+use cmaeg_delivery::custom as pure;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 pub fn report(message: &OutboundMessage) -> RenderingReport {
@@ -34,5 +35,17 @@ pub fn data(
     message: Option<&OutboundMessage>,
     error: Option<cmaeg_core::problem::Problem>,
 ) -> Value {
-    json!({"conversation_id":event.conversation_id,"event_id":event.event_id,"text":text,"message":message,"error":error})
+    pure::data(
+        identity(event),
+        text,
+        message.map(|value| serde_json::to_value(value).expect("message serializes")),
+        error.map(|value| serde_json::to_value(value).expect("problem serializes")),
+    )
+}
+
+pub(in crate::delivery) fn identity(event: &EventRefPayload) -> pure::EventIdentity<'_> {
+    pure::EventIdentity {
+        event_id: event.event_id.as_str(),
+        conversation_id: event.conversation_id.as_str(),
+    }
 }

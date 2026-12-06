@@ -12,7 +12,10 @@ use cmaeg_core::{
     problem::{Problem, ProblemCode},
     seal::{EventRefPayload, ReplyAddress},
 };
-use serde_json::{json, Value};
+use cmaeg_delivery::custom::{self as pure, Effect, EffectKind};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 use std::sync::Arc;
 #[derive(Clone)]
 pub struct CustomDelivery {
@@ -92,47 +95,11 @@ impl CustomDelivery {
         }
     }
     pub fn stream(&self, event: &EventRefPayload, outcome: &TurnOutcome) -> bool {
-        let frame = match outcome {
-            TurnOutcome::TextDelta { text } => Some((
-                "cmaeg.text.delta",
-                json!({"event_id":event.event_id,"conversation_id":event.conversation_id,"text":text}),
-            )),
-            TurnOutcome::MessageCommitted { text } => Some((
-                "cmaeg.message",
-                custom::data(
-                    event,
-                    Some(text),
-                    Some(&OutboundMessage {
-                        whatsapp_template: None,
-                        structured_content: None,
-                        reply_with_received_sticker: false,
-                        clear_native_attachments: false,
-                        native_media_update: None,
-                        native_attachments: Vec::new(),
-                        thread_reply: false,
-                        text: Some(text.clone()),
-                        blocks: vec![],
-                        reply_to: None,
-                    }),
-                    None,
-                ),
-            )),
-            _ => terminal(event, outcome).map(|(_, data)| {
-                (
-                    if matches!(outcome, TurnOutcome::Completed { .. }) {
-                        "cmaeg.completed"
-                    } else {
-                        "cmaeg.failed"
-                    },
-                    data,
-                )
-            }),
+        let Some(effect) = outcome_effect(outcome) else {
+            return false;
         };
-        if let Some((name, data)) = frame {
-            self.emit(event, name, &data, outcome.terminal())
-        } else {
-            false
-        }
+        let frame = pure::frame(custom::identity(event), effect);
+        self.emit(event, frame.name, &frame.data, frame.terminal)
     }
     /// Deliver a terminal outcome to the result webhooks; `None` when the
     /// outcome is not terminal and nothing was sent.
@@ -280,27 +247,45 @@ impl CustomDelivery {
             .await;
     }
 }
-fn terminal(event: &EventRefPayload, outcome: &TurnOutcome) -> Option<(&'static str, Value)> {
+fn outcome_effect(outcome: &TurnOutcome) -> Option<Effect<'_>> {
     match outcome {
-        TurnOutcome::Completed { final_text } => Some((
-            "cmaeg.response.completed",
-            custom::data(event, final_text.as_deref(), None, None),
-        )),
-        TurnOutcome::Failed { .. } | TurnOutcome::Incomplete { .. } => Some((
-            "cmaeg.response.failed",
-            custom::data(
-                event,
-                None,
-                None,
-                Some(Problem::new(
-                    ProblemCode::ProviderUnavailable,
-                    502,
-                    "provider turn did not complete",
-                )),
-            ),
-        )),
+        TurnOutcome::TextDelta { text } => Some(Effect::Delta(text)),
+        TurnOutcome::MessageCommitted { text } => Some(Effect::Message {
+            text,
+            message: serde_json::to_value(OutboundMessage {
+                whatsapp_template: None,
+                structured_content: None,
+                reply_with_received_sticker: false,
+                clear_native_attachments: false,
+                native_media_update: None,
+                native_attachments: Vec::new(),
+                thread_reply: false,
+                text: Some(text.clone()),
+                blocks: vec![],
+                reply_to: None,
+            })
+            .expect("message serializes"),
+        }),
+        TurnOutcome::Completed { final_text } => Some(Effect::Completed(final_text.as_deref())),
+        TurnOutcome::Failed { .. } | TurnOutcome::Incomplete { .. } => Some(Effect::Failed {
+            problem: serde_json::to_value(Problem::new(
+                ProblemCode::ProviderUnavailable,
+                502,
+                "provider turn did not complete",
+            ))
+            .expect("problem serializes"),
+        }),
         _ => None,
     }
+}
+fn terminal(event: &EventRefPayload, outcome: &TurnOutcome) -> Option<(&'static str, Value)> {
+    let kind = match outcome {
+        TurnOutcome::Completed { .. } => EffectKind::Completed,
+        TurnOutcome::Failed { .. } | TurnOutcome::Incomplete { .. } => EffectKind::Failed,
+        _ => return None,
+    };
+    let frame = pure::frame(custom::identity(event), outcome_effect(outcome)?);
+    Some((kind.webhook_name()?, frame.data))
 }
 
 #[cfg(test)]
@@ -361,6 +346,65 @@ mod tests {
             text: Some("hello".into()),
             blocks: vec![],
             reply_to: None,
+        }
+    }
+
+    #[test]
+    fn turn_adapters_keep_typed_messages_errors_and_terminal_scope() {
+        let event = event(&channel(|_| {}), ReplyAddress::None);
+        let delivery = CustomDelivery::new("https://gateway.example".into(), Arc::default());
+        for outcome in [
+            TurnOutcome::Accepted {
+                response_id: "fixture".into(),
+                thread_reply: false,
+            },
+            TurnOutcome::ToolStarted {
+                name: "fixture".into(),
+            },
+            TurnOutcome::ToolFinished {
+                name: "fixture".into(),
+                ok: true,
+            },
+        ] {
+            assert!(outcome_effect(&outcome).is_none());
+            assert!(terminal(&event, &outcome).is_none());
+            assert!(!delivery.stream(&event, &outcome));
+        }
+        for outcome in [
+            TurnOutcome::TextDelta {
+                text: "hello".into(),
+            },
+            TurnOutcome::MessageCommitted {
+                text: "hello".into(),
+            },
+        ] {
+            assert!(terminal(&event, &outcome).is_none());
+            let frame = pure::frame(custom::identity(&event), outcome_effect(&outcome).unwrap());
+            if matches!(outcome, TurnOutcome::MessageCommitted { .. }) {
+                assert_eq!(
+                    frame.data["message"],
+                    serde_json::to_value(message()).unwrap()
+                );
+            }
+        }
+        let problem = serde_json::to_value(Problem::new(
+            ProblemCode::ProviderUnavailable,
+            502,
+            "provider turn did not complete",
+        ))
+        .unwrap();
+        for outcome in [
+            TurnOutcome::Failed {
+                code: "ignored".into(),
+                message: "ignored".into(),
+            },
+            TurnOutcome::Incomplete {
+                reason: "ignored".into(),
+            },
+        ] {
+            let (name, data) = terminal(&event, &outcome).unwrap();
+            assert_eq!(name, "cmaeg.response.failed");
+            assert_eq!(data["error"], problem);
         }
     }
 
