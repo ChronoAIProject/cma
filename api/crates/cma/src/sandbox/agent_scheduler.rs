@@ -140,6 +140,8 @@ impl AgentScheduler {
                     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
                     let mut reconciliation_ticker = tokio::time::interval(reconciliation_interval);
                     reconciliation_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                    let mut parent_ready_wait = Box::pin(parent_ready.notified());
+                    parent_ready_wait.as_mut().enable();
                     let mut discovery_requested = false;
                     loop {
                         activity.waiting(
@@ -180,15 +182,13 @@ impl AgentScheduler {
                                 work.discover();
                                 work.reap_claim_retries();
                             }
-                            _ = reconciliation_ticker.tick(), if separate_reconciliation => {
-                                work.reconcile();
-                            }
-                            _ = parent_ready.notified(), if separate_reconciliation => {
+                            _ = reconciliation_ticker.tick(), if separate_reconciliation => work.reconcile(),
+                            _ = &mut parent_ready_wait, if separate_reconciliation => {
+                                parent_ready_wait = Box::pin(parent_ready.notified());
+                                parent_ready_wait.as_mut().enable();
                                 work.wake_reconciliation();
                             }
-                            _ = ownership_acquired.notified(), if !work.reconciling => {
-                                work.wake_reconciliation();
-                            }
+                            _ = ownership_acquired.notified(), if !work.reconciling => work.wake_reconciliation(),
                             // Resume at the shared budget's next admission time,
                             // even when event-driven discovery has no new wake.
                             _ = tokio::time::sleep_until(work.reconciliation.next_run_at()),

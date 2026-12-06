@@ -400,7 +400,8 @@ impl SandboxLifecycleComposition {
                     managed_credentials: dependencies.managed_credentials,
                     credential_store: dependencies.credential_store,
                     image_update,
-                },
+                }
+                .with_agent_worker(Arc::clone(&agent_worker)),
             )
             .map_err(|error| error.to_string())?;
 

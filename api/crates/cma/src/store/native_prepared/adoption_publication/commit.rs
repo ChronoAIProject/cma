@@ -166,7 +166,10 @@ impl MongoSandboxStore {
             self.clear_publication_session(ctx, &recorded).await;
             if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
                 self.notify_sandbox_admitted(&parent.id);
-                if matches!(lineage, CreateSuccessLineage::Prepared(_)) || !pinned.is_empty() {
+                if matches!(lineage, CreateSuccessLineage::Prepared(_)) {
+                    self.agent_parent_ready.notify_waiters();
+                    self.notify_agent_admitted(&parent.id);
+                } else if !pinned.is_empty() {
                     self.agent_parent_ready.notify_waiters();
                     self.notify_agent_admitted(&parent.id);
                     self.notify_agent_command_admitted_for_sandbox(&parent.id);
@@ -175,6 +178,13 @@ impl MongoSandboxStore {
             return Ok(result);
         }
         unreachable!("the last publication attempt returns its result")
+    }
+
+    pub(crate) fn notify_prepared_agent_command_ready(
+        &self,
+        sandbox_id: &layer2_core::SandboxId,
+    ) {
+        self.notify_agent_command_admitted_for_sandbox(sandbox_id);
     }
 }
 
