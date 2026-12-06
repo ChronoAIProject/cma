@@ -2,14 +2,26 @@
 # Frozen shallow installs retain the native paths covered by provider checks.
 set -eu
 # Codex 0.165 disables the existing checklist tool unless explicitly configured.
+# Disable unused startup background probes (featured plugin fetch, login-shell
+# snapshot fork, update checks) that add ~250-400 ms per Agent cold start.
 mkdir -p /etc/codex
-printf '[tools.update_plan]\nenabled = true\n' > /etc/codex/config.toml
+cat > /etc/codex/config.toml <<'EOF'
+check_for_update_on_startup = false
+
+[tools.update_plan]
+enabled = true
+
+[features]
+plugins = false
+shell_snapshot = false
+in_app_updates = false
+EOF
 if [ "${RUNTIME_DESKTOP}" = "1" ]; then
   CODEX_VERSION="${DESKTOP_CODEX_VERSION}"
   CODEX_NATIVE_SHA256_AMD64="${DESKTOP_CODEX_NATIVE_SHA256_AMD64}"
   CODEX_NATIVE_SHA256_ARM64="${DESKTOP_CODEX_NATIVE_SHA256_ARM64}"
   CODEX_LAUNCHER_SHA256="${DESKTOP_CODEX_LAUNCHER_SHA256}"
-  printf '\n[features]\ncomputer_use = true\n' >> /etc/codex/config.toml
+  printf 'computer_use = true\n' >> /etc/codex/config.toml
 fi
 inputs=/tmp/cma-image-inputs/provider
 if [ "${RUNTIME_DESKTOP}" = "1" ]; then inputs=/tmp/cma-image-inputs/desktop-provider; fi

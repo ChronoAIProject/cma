@@ -420,20 +420,18 @@ impl OwnershipStore for MongoAgentOwnership {
     }
 
     async fn check(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
-        self.members
-            .find_one(doc! {
-                "_id": &token.instance_id, "draining": false,
-                "protocol": i64::from(PROTOCOL_VERSION),
-                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-            })
-            .await
-            .map_err(unavailable)?
-            .ok_or(OwnershipError::Stale)?;
-        self.owners
-            .find_one(token_filter(token)?)
-            .await
-            .map_err(unavailable)?
-            .ok_or(OwnershipError::Stale)?;
+        let owner_filter = token_filter(token)?;
+        let member_filter = doc! {
+            "_id": &token.instance_id, "draining": false,
+            "protocol": i64::from(PROTOCOL_VERSION),
+            "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+        };
+        let (member, owner) = tokio::try_join!(
+            async { self.members.find_one(member_filter).await },
+            async { self.owners.find_one(owner_filter).await },
+        )
+        .map_err(unavailable)?;
+        member.and(owner).ok_or(OwnershipError::Stale)?;
         Ok(())
     }
 

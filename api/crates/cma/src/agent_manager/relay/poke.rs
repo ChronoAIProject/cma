@@ -38,7 +38,7 @@ pub(crate) use runtime_update_wake::{RuntimeUpdateAdmissionHint, RuntimeUpdateHa
 
 pub(super) const PATH: &str = "/internal/relay/v1/poke";
 const PURPOSE: &str = "relay-poke-v1";
-const NETWORK_BUDGET: Duration = Duration::from_millis(50);
+const NETWORK_BUDGET: Duration = Duration::from_millis(90);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_RECENT: usize = 512;
 const MAX_BODY: usize = 32;
