@@ -252,36 +252,50 @@ impl AuthState {
         request: &mut Request,
         subject: &SubjectId,
         owner_session: bool,
-    ) -> Option<Response> {
-        if request.method() == Method::GET
-            && request
-                .extensions()
-                .get::<MatchedPath>()
-                .is_some_and(|path| {
-                    matches!(
-                        path.as_str(),
-                        "/api/v1/sandboxes/{id}"
-                            | "/api/v1/workspaces/{id}"
-                            | "/api/v1/agui/events"
-                    )
-                })
-        {
+    ) -> Result<Option<OpeningAccountStanding>, Response> {
+        let reuse_opening = matches!(
+            (
+                request.method(),
+                request
+                    .extensions()
+                    .get::<MatchedPath>()
+                    .map(MatchedPath::as_str),
+            ),
+            (
+                &Method::GET,
+                Some("/api/v1/sandboxes/{id}" | "/api/v1/workspaces/{id}" | "/api/v1/agui/events"),
+            ) | (
+                &Method::POST,
+                Some(
+                    "/api/v1/agents/{id}/input"
+                        | "/api/v1/agents/{id}/steer"
+                        | "/api/v1/agents/{id}/interrupt"
+                        | "/api/v1/agents/{id}/approvals/{request_id}",
+                ),
+            )
+        );
+        if reuse_opening {
             return match OpeningAccountStanding::check(&self.standing, subject).await {
                 Ok(Some(opening)) => {
-                    request.extensions_mut().insert(opening);
-                    None
+                    request.extensions_mut().insert(opening.clone());
+                    Ok(Some(opening))
                 }
-                Ok(None) => Some(deletion_problem()),
-                Err(_) => Some(unavailable()),
+                Ok(None) => Err(deletion_problem()),
+                Err(_) => Err(unavailable()),
             };
         }
-        self.account_gate(
-            request.method().as_str(),
-            request.uri().path(),
-            subject,
-            owner_session,
-        )
-        .await
+        match self
+            .account_gate(
+                request.method().as_str(),
+                request.uri().path(),
+                subject,
+                owner_session,
+            )
+            .await
+        {
+            Some(response) => Err(response),
+            None => Ok(None),
+        }
     }
 
     pub(super) async fn account_gate(
@@ -332,6 +346,26 @@ impl AuthState {
         }
         if let ResourceOwner::Person { subject } = owner {
             if actor.ordinary_subject() != Some(subject) {
+                self.require_command_account(subject).await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn require_admission_actor_owner_accounts(
+        &self,
+        actor: &ResourceActor,
+        owner: &ResourceOwner,
+    ) -> Result<(), CommandAuthorizationError> {
+        if let Some(subject) = actor.ordinary_subject() {
+            if !super::identity_lifetime::request_opening_standing_covers(self, subject) {
+                self.require_command_account(subject).await?;
+            }
+        }
+        if let ResourceOwner::Person { subject } = owner {
+            if actor.ordinary_subject() != Some(subject)
+                && !super::identity_lifetime::request_opening_standing_covers(self, subject)
+            {
                 self.require_command_account(subject).await?;
             }
         }

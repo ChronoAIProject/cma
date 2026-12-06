@@ -180,6 +180,44 @@ impl AgentCommandService {
         .await
     }
 
+    /// Admit using an authorization snapshot already obtained in the same
+    /// request. The reservation transaction still fences Agent, Sandbox, and
+    /// policy revisions, and a final fence still precedes returning acceptance.
+    pub async fn admit_authorized(
+        &self,
+        authorized: AuthorizedResource,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: CommandSubmission,
+        lookup_first: bool,
+    ) -> Result<CommandStatusView, CommandAdmissionError> {
+        let (authorized, request) = self
+            .prepare_authorized(
+                authorized,
+                context,
+                credential,
+                source,
+                submission.clone(),
+                false,
+            )
+            .await?;
+        self.admit_prepared(
+            authorized,
+            request,
+            context,
+            credential,
+            submission,
+            AdmitOptions {
+                source,
+                binding_policy: None,
+                sandbox_fence: None,
+                lookup_first,
+            },
+        )
+        .await
+    }
+
     async fn admit_inner(
         &self,
         context: &CallerContext,
@@ -189,9 +227,40 @@ impl AgentCommandService {
         binding_policy: Option<Option<u64>>,
         sandbox_fence: Option<u64>,
     ) -> Result<CommandStatusView, CommandAdmissionError> {
-        let (mut authorized, mut request) = self
+        let (authorized, request) = self
             .prepare(context, credential, source, submission.clone())
             .await?;
+        self.admit_prepared(
+            authorized,
+            request,
+            context,
+            credential,
+            submission,
+            AdmitOptions {
+                source,
+                binding_policy,
+                sandbox_fence,
+                lookup_first: false,
+            },
+        )
+        .await
+    }
+
+    async fn admit_prepared(
+        &self,
+        mut authorized: AuthorizedResource,
+        mut request: CommandReservation,
+        context: &CallerContext,
+        credential: &str,
+        submission: CommandSubmission,
+        options: AdmitOptions,
+    ) -> Result<CommandStatusView, CommandAdmissionError> {
+        let AdmitOptions {
+            source,
+            binding_policy,
+            sandbox_fence,
+            lookup_first,
+        } = options;
         if binding_policy.is_some_and(|revision| match revision {
             Some(revision) => request
                 .binding
@@ -217,7 +286,7 @@ impl AgentCommandService {
             && !self.task_experience.allows(&context.caller.subject,
                 crate::sandbox::task_experience::TaskExperienceCapability::SuggestedFollowupAdmission))
             || !permits_admission(&self.task_experience, context, &request.envelope);
-        if requires_funding || policy_refused {
+        if requires_funding || policy_refused || lookup_first {
             let existing = self
                 .with_authority_bound(
                     &authorized,
@@ -227,7 +296,15 @@ impl AgentCommandService {
                 )
                 .await;
             self.fence(&authorized, &target, capability).await?;
-            if let Some(record) = existing?? {
+            let existing = existing??;
+            let matched = if lookup_first && !(requires_funding || policy_refused) {
+                existing.filter(|record| {
+                    record.receipt.envelope.source.kind == request.envelope.source.kind
+                })
+            } else {
+                existing
+            };
+            if let Some(record) = matched {
                 let CommandReservationResult::Existing(record) = request.replay(record)? else {
                     return Err(CommandLedgerError::Corrupt.into());
                 };
@@ -344,12 +421,36 @@ impl AgentCommandService {
         let (authorized, request) = self
             .prepare(context, credential, source, submission)
             .await?;
+        self.lookup_prepared(&authorized, &request).await
+    }
+
+    /// Recover an already admitted exact request reusing the live authorization
+    /// snapshot captured earlier in the same request.
+    pub async fn lookup_admitted_authorized(
+        &self,
+        authorized: AuthorizedResource,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: CommandSubmission,
+    ) -> Result<Option<CommandStatusView>, CommandAdmissionError> {
+        let (authorized, request) = self
+            .prepare_authorized(authorized, context, credential, source, submission, false)
+            .await?;
+        self.lookup_prepared(&authorized, &request).await
+    }
+
+    async fn lookup_prepared(
+        &self,
+        authorized: &AuthorizedResource,
+        request: &CommandReservation,
+    ) -> Result<Option<CommandStatusView>, CommandAdmissionError> {
         let target = ResourceTarget::Agent {
             agent_id: request.envelope.agent_id.clone(),
         };
         let capability = command_capability(&request.envelope.command);
         let Some(record) = self
-            .read_admitted(&authorized, &target, capability, &request)
+            .read_admitted(authorized, &target, capability, request)
             .await?
         else {
             return Ok(None);
@@ -359,6 +460,13 @@ impl AgentCommandService {
         };
         Ok(Some(CommandStatusView::from_record(&record)))
     }
+}
+
+struct AdmitOptions {
+    source: CommandSubmissionSource,
+    binding_policy: Option<Option<u64>>,
+    sandbox_fence: Option<u64>,
+    lookup_first: bool,
 }
 
 pub(super) async fn bounded<T>(

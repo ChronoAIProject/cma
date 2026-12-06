@@ -27,25 +27,22 @@ pub(super) struct PolicySnapshot {
 }
 
 /// Liability-bearing reservations only: the foundation's fence write plus the
-/// settings read, inside the admitting transaction.
+/// settings read in one round trip, inside the admitting transaction.
 pub(super) async fn fenced_snapshot(
     store: &MongoSandboxStore,
     owner: &SubjectId,
     session: &mut ClientSession,
 ) -> Result<PolicySnapshot, ApplyError> {
-    fence_settings(
+    let document = crate::store::settings_barrier::increment_and_read(
         &store.budget_settings,
         "model_budget_admission_fence",
         session,
     )
-    .await?;
-    let document = store
-        .budget_settings
-        .find_one(doc! {"_id": "platform"})
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or_else(|| domain(BudgetError::Unavailable))?;
+    .await
+    .map_err(|error| match error {
+        crate::store::settings_barrier::Error::Driver(error) => ApplyError::Driver(error),
+        crate::store::settings_barrier::Error::Unreadable => domain(BudgetError::Unavailable),
+    })?;
     let snapshot = snapshot(&document, Some(owner)).map_err(domain)?;
     store.note_platform_enabled(snapshot.platform.is_some());
     Ok(snapshot)
