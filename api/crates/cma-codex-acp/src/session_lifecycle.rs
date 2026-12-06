@@ -1,14 +1,65 @@
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 use tokio::sync::watch;
 
-use crate::codex_proc::CodexProc;
+use crate::codex_proc::{CodexProc, ExitHandler, NotificationHandler, ServerRequestHandler};
 use crate::jsonrpc::RpcError;
 use crate::session::BridgeState;
 
 impl BridgeState {
+    fn codex_handlers(
+        self: &Arc<Self>,
+    ) -> (NotificationHandler, ServerRequestHandler, ExitHandler) {
+        let st_notif = Arc::clone(self);
+        let st_req = Arc::clone(self);
+        let st_exit = Arc::clone(self);
+        (
+            Arc::new(move |n| st_notif.on_codex_notification(n)),
+            Arc::new(move |r| st_req.on_codex_server_request(r)),
+            Arc::new(move || st_exit.on_codex_exit()),
+        )
+    }
+
+    pub(crate) fn start_eager_codex(self: &Arc<Self>) {
+        let (on_notif, on_req, on_exit) = self.codex_handlers();
+        let spawned = CodexProc::spawn(on_notif, on_req, on_exit);
+        let state = Arc::clone(self);
+        let handle = tokio::spawn(async move {
+            let codex = spawned?;
+            state.codex_alive.store(codex.is_alive(), Ordering::SeqCst);
+            *state.codex.lock().await = Some(Arc::clone(&codex));
+            codex.initialize().await?;
+            Ok(())
+        });
+        *self.eager_codex.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+    }
+
+    pub(super) async fn ensure_codex_initialized(self: &Arc<Self>) -> Result<(), RpcError> {
+        let eager = self
+            .eager_codex
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(handle) = eager {
+            return handle.await.map_err(|e| {
+                RpcError::internal_error(format!("codex startup task failed: {e}"))
+            })?;
+        }
+        let (on_notif, on_req, on_exit) = self.codex_handlers();
+        let factory = self.codex_factory.lock().await.take();
+        let codex = match factory {
+            Some(build) => build(on_notif, on_req, on_exit),
+            None => CodexProc::spawn(on_notif, on_req, on_exit)?,
+        };
+        self.codex_alive.store(codex.is_alive(), Ordering::SeqCst);
+        *self.codex.lock().await = Some(Arc::clone(&codex));
+        codex.initialize().await?;
+        Ok(())
+    }
+
     pub(super) fn spawn_deferred_empty_persist(
         self: &Arc<Self>,
         codex: Arc<CodexProc>,

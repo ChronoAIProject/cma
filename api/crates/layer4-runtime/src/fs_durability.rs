@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Create every missing directory and persist each new parent entry.
 pub(crate) fn create_dir_all(path: &Path) -> io::Result<()> {
@@ -170,17 +170,6 @@ pub(crate) fn hard_link(source: &Path, destination: &Path) -> io::Result<()> {
     sync_parent(destination)
 }
 
-#[cfg(unix)]
-pub(crate) fn symlink(target: &Path, destination: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(target, destination)?;
-    sync_parent(destination)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn symlink(_target: &Path, _destination: &Path) -> io::Result<()> {
-    Err(io::Error::other("durable symlinks require Unix"))
-}
-
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let existed = std::fs::symlink_metadata(path).is_ok();
     let mut file = OpenOptions::new()
@@ -255,6 +244,51 @@ pub(crate) fn sync_file_with(
     sync(&file)
 }
 
+pub(crate) fn sync_files_and_dirs(files: &[File], dirs: &[PathBuf]) -> io::Result<()> {
+    sync_batch(files, File::sync_all)?;
+    sync_batch(dirs, |dir| sync_directory(dir))
+}
+
+fn sync_batch<T: Sync>(items: &[T], sync: impl Fn(&T) -> io::Result<()> + Sync) -> io::Result<()> {
+    if items.len() <= 1 {
+        for item in items {
+            sync(item)?;
+        }
+        return Ok(());
+    }
+    let workers = items.len().min(4);
+    let chunk_size = items.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(|| {
+                    for item in chunk {
+                        sync(item)?;
+                    }
+                    Ok::<(), io::Error>(())
+                })
+            })
+            .collect();
+        let mut first_err = None;
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) if first_err.is_none() => first_err = Some(error),
+                Ok(Err(_)) => {}
+                Err(_) if first_err.is_none() => {
+                    first_err = Some(io::Error::other("durability sync worker panicked"));
+                }
+                Err(_) => {}
+            }
+        }
+        match first_err {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    })
+}
+
 /// Persist a complete regular-file/directory tree and its entry in its parent.
 pub(crate) fn sync_tree(root: &Path) -> io::Result<()> {
     let metadata = std::fs::symlink_metadata(root)?;
@@ -269,6 +303,7 @@ pub(crate) fn sync_tree(root: &Path) -> io::Result<()> {
         ));
     }
     let mut pending = vec![root.to_path_buf()];
+    let mut files = Vec::new();
     let mut directories = Vec::new();
     while let Some(directory) = pending.pop() {
         for entry in std::fs::read_dir(&directory)? {
@@ -277,7 +312,7 @@ pub(crate) fn sync_tree(root: &Path) -> io::Result<()> {
             if kind.is_dir() && !kind.is_symlink() {
                 pending.push(entry.path());
             } else if kind.is_file() && !kind.is_symlink() {
-                sync_file(&entry.path())?;
+                files.push(entry.path());
             } else if !kind.is_symlink() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -287,9 +322,10 @@ pub(crate) fn sync_tree(root: &Path) -> io::Result<()> {
         }
         directories.push(directory);
     }
+    sync_batch(&files, |file| sync_file(file))?;
     directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
-    for directory in directories {
-        sync_directory(&directory)?;
+    for group in directories.chunk_by(|a, b| a.components().count() == b.components().count()) {
+        sync_batch(group, |dir| sync_directory(dir))?;
     }
     sync_parent(root)
 }

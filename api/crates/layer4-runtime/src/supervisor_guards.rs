@@ -241,14 +241,14 @@ impl Supervisor {
         if let Some(checks) = &checks {
             (checks.before_admission)(self, &payload)?;
         }
-        let permit = match ledger.admit_mutation(fence, mutation).await? {
-            Ok(permit) => permit,
+        let (permit, entry) = match ledger.admit_and_begin_mutation(fence, mutation).await? {
+            Ok(admitted) => admitted,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let started = match ledger.begin_mutation(&permit).await? {
-            Ok(MutationEntry::New) => false,
-            Ok(MutationEntry::Started) => true,
-            Ok(MutationEntry::Settled(outcome)) => {
+        let started = match entry {
+            MutationEntry::New => false,
+            MutationEntry::Started => true,
+            MutationEntry::Settled(outcome) => {
                 crate::supervisor::mark_mutation_replayed();
                 let receipt = mutation_receipt(outcome)?;
                 if let Some(checks) = &checks {
@@ -256,7 +256,6 @@ impl Supervisor {
                 }
                 return Ok(Ok(receipt));
             }
-            Err(refusal) => return Ok(Err(refusal)),
         };
         let result = effect(self, &permit, started, payload).await;
         let outcome = match &result {
