@@ -305,8 +305,35 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         timeout: Duration,
     ) -> Result<PodBinding> {
-        match self.client.wait_ready_outcome(handle, timeout).await? {
+        self.wait_ready_with_breaker_for_target(handle, timeout, None)
+            .await
+    }
+
+    pub(super) async fn wait_ready_with_breaker_for_target(
+        &self,
+        handle: &RuntimeHandle,
+        timeout: Duration,
+        target: Option<&crate::agent_sandbox::TargetStartupExpectation>,
+    ) -> Result<PodBinding> {
+        match self
+            .client
+            .wait_ready_outcome_for_target(handle, timeout, target)
+            .await?
+        {
             crate::agent_sandbox::WaitReadyOutcome::Ready(pod) => Ok(pod),
+            crate::agent_sandbox::WaitReadyOutcome::TargetStartupExited(exit) => {
+                tracing::warn!(
+                    sandbox_uid = %exit.sandbox_uid,
+                    pod_uid = %exit.pod_uid,
+                    generation = exit.generation,
+                    target_image = %exit.target_image,
+                    container_id = %exit.container_id,
+                    exit_code = exit.exit_code,
+                    reason = exit.reason.as_deref(),
+                    "admitted target runtime container exited nonzero before becoming ready"
+                );
+                Err(AdapterError::RuntimeTargetStartupExited(exit))
+            }
             crate::agent_sandbox::WaitReadyOutcome::WaitingBlocked {
                 reason,
                 boot,

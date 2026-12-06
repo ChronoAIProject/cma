@@ -194,6 +194,9 @@ impl AgentSandboxClient {
     ) -> Result<super::PodBinding> {
         match self.wait_ready_outcome(runtime, timeout).await? {
             super::WaitReadyOutcome::Ready(binding) => Ok(binding),
+            super::WaitReadyOutcome::TargetStartupExited(exit) => {
+                Err(crate::AdapterError::RuntimeTargetStartupExited(exit))
+            }
             super::WaitReadyOutcome::WaitingBlocked { reason, .. } => Err(unavailable(&format!(
                 "Sandbox runtime container is stuck in {reason}"
             ))),
@@ -205,10 +208,20 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
         timeout: Duration,
     ) -> Result<super::WaitReadyOutcome> {
+        self.wait_ready_outcome_for_target(runtime, timeout, None)
+            .await
+    }
+
+    pub(crate) async fn wait_ready_outcome_for_target(
+        &self,
+        runtime: &RuntimeHandle,
+        timeout: Duration,
+        target: Option<&super::TargetStartupExpectation>,
+    ) -> Result<super::WaitReadyOutcome> {
         tokio::time::timeout(timeout, async {
             let started = tokio::time::Instant::now();
             loop {
-                match self.poll_ready_binding(runtime).await {
+                match self.poll_ready_binding_for_target(runtime, target).await {
                     Ok(Some(outcome)) => return Ok(outcome),
                     Ok(None) | Err(crate::AdapterError::Unavailable(_)) => {
                         tokio::time::sleep(super::observation::refresh_delay(started.elapsed()))

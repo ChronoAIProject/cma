@@ -238,6 +238,7 @@ pub(super) fn failure(error: AdapterError) -> WorkerFailure {
         | AdapterError::DesktopFailed
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::OperationIdentityConflict(_)
+        | AdapterError::RuntimeTargetStartupExited(_)
         | AdapterError::Unsupported(_) => WorkerFailure::terminal(
             "workspace_runtime_rejected",
             "workspace runtime rejected the operation",

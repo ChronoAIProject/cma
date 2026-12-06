@@ -234,22 +234,47 @@ impl MongoSandboxStore {
         session: &mut ClientSession,
         current: &Sandbox,
         next: &Sandbox,
+        rollback: bool,
     ) -> Result<(), ApplyError> {
         crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
             .await?;
-        crate::store::sandbox_events::append_in_transaction(
-            self,
-            session,
-            &next.id,
-            next.updated_at.clone(),
-            SandboxEventKind::StatusChanged {
-                from: current.status,
-                to: next.status,
-            },
-        )
-        .await?;
+        for kind in image_update_terminal_events(
+            current.status,
+            next.status,
+            next.runtime
+                .as_ref()
+                .map(|runtime| runtime.runtime_version.as_str()),
+            rollback,
+        )? {
+            crate::store::sandbox_events::append_in_transaction(
+                self,
+                session,
+                &next.id,
+                next.updated_at.clone(),
+                kind,
+            )
+            .await?;
+        }
         Ok(())
     }
+}
+
+fn image_update_terminal_events(
+    from: SandboxStatus,
+    to: SandboxStatus,
+    next_runtime_version: Option<&str>,
+    rollback: bool,
+) -> Result<Vec<SandboxEventKind>, ApplyError> {
+    let mut events = vec![SandboxEventKind::StatusChanged { from, to }];
+    if !rollback && from == SandboxStatus::Rotating && to == SandboxStatus::Active {
+        let runtime_version = next_runtime_version
+            .filter(|version| !version.is_empty())
+            .ok_or_else(conflict)?;
+        events.push(SandboxEventKind::Rotated {
+            runtime_version: runtime_version.to_owned(),
+        });
+    }
+    Ok(events)
 }
 
 pub(super) fn require_dispatch(
@@ -326,4 +351,81 @@ fn require_active_runtime(
         })
         .map(|_| ())
         .ok_or_else(conflict)
+}
+
+#[cfg(test)]
+mod terminal_event_tests {
+    use super::image_update_terminal_events;
+    use layer2_core::sandbox::{SandboxEventKind, SandboxStatus};
+
+    #[test]
+    fn emits_target_bound_rotated_event_only_on_non_rollback_activation() {
+        let target = format!("localhost:5000/cma-runtime@sha256:{}", "b".repeat(64));
+        let original = format!("localhost:5000/cma-runtime@sha256:{}", "a".repeat(64));
+
+        let success = image_update_terminal_events(
+            SandboxStatus::Rotating,
+            SandboxStatus::Active,
+            Some(&target),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            success,
+            vec![
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Rotating,
+                    to: SandboxStatus::Active,
+                },
+                SandboxEventKind::Rotated {
+                    runtime_version: target,
+                },
+            ]
+        );
+
+        let rolled_active = image_update_terminal_events(
+            SandboxStatus::Rotating,
+            SandboxStatus::Active,
+            Some(&original),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            rolled_active,
+            vec![SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Rotating,
+                to: SandboxStatus::Active,
+            }]
+        );
+
+        let rolled_paused = image_update_terminal_events(
+            SandboxStatus::Rotating,
+            SandboxStatus::Paused,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            rolled_paused,
+            vec![SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Rotating,
+                to: SandboxStatus::Paused,
+            }]
+        );
+
+        assert!(image_update_terminal_events(
+            SandboxStatus::Rotating,
+            SandboxStatus::Active,
+            None,
+            false,
+        )
+        .is_err());
+        assert!(image_update_terminal_events(
+            SandboxStatus::Rotating,
+            SandboxStatus::Active,
+            Some(""),
+            false,
+        )
+        .is_err());
+    }
 }

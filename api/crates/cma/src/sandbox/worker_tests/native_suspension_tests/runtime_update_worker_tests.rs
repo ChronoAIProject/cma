@@ -578,14 +578,20 @@ async fn lost_ack_publication(lost: LostAck<'_>) {
     assert_eq!(settled.generation, target_generation);
     assert_eq!(settled.write_fence, successor.lease.op_fence);
     assert!(!settled.rollback);
-    assert_eq!(
-        store
-            .sandbox_events(&original.id, 0, 200)
-            .await
-            .unwrap()
-            .len(),
-        events + 1
-    );
+    let after = store.sandbox_events(&original.id, 0, 200).await.unwrap();
+    assert_eq!(after.len(), events + 2);
+    assert!(matches!(
+        &after[events].kind,
+        layer2_core::sandbox::SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Rotating,
+            to: SandboxStatus::Active
+        }
+    ));
+    assert!(matches!(
+        &after[events + 1].kind,
+        layer2_core::sandbox::SandboxEventKind::Rotated { runtime_version }
+            if runtime_version == TARGET
+    ));
 }
 
 fn assert_cursor_only(before: &Agent, after: &Agent) {

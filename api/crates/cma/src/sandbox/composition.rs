@@ -124,8 +124,14 @@ impl SandboxLifecycleComposition {
         self.reconciliation.binding_diagnostics()
     }
 
-    pub(crate) fn attach_reconciliation_wake(&mut self, wake: Arc<tokio::sync::Notify>) {
+    pub(crate) fn attach_reconciliation_wake(
+        &mut self,
+        wake: Arc<tokio::sync::Notify>,
+        runtime_updates: Arc<crate::agent_manager::relay::RuntimeUpdateHandoff>,
+    ) {
         self.reconciliation.attach_wake(wake);
+        self.reconciliation
+            .attach_runtime_update_handoff(runtime_updates);
     }
 
     pub(crate) fn install_warm_pool_v2(

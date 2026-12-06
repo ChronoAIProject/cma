@@ -254,6 +254,12 @@ impl SandboxStore for MongoSandboxStore {
         }
     }
 
+    fn notify_runtime_update_request(&self, sandbox: &Sandbox) {
+        if let Some(wake) = self.sandbox_post_commit_wake.get() {
+            wake.runtime_update_committed(sandbox);
+        }
+    }
+
     async fn list_sandboxes(
         &self,
         owner: &SubjectId,

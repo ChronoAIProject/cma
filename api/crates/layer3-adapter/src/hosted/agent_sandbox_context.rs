@@ -168,11 +168,20 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
     ) -> Result<()> {
+        self.bind_resumed_target(handle, request, None).await
+    }
+
+    pub(super) async fn bind_resumed_target(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        target: Option<&crate::agent_sandbox::TargetStartupExpectation>,
+    ) -> Result<()> {
         self.check_startup_hold_before_wait(handle, request, None)
             .await?;
         let mut timing = crate::agent_sandbox::resume_timing::ResumeTiming::new();
         let pod = self
-            .wait_ready_with_breaker(handle, Duration::from_secs(180))
+            .wait_ready_with_breaker_for_target(handle, Duration::from_secs(180), target)
             .await?;
         timing.completed("wait_ready");
         if let Some(until) = request.funded_until {

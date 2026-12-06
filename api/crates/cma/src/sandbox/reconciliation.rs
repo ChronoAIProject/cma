@@ -40,6 +40,8 @@ mod authority;
 mod binding_holds;
 #[path = "reconciliation_diagnostics.rs"]
 mod diagnostics;
+#[path = "reconciliation_direct_update.rs"]
+mod direct_update;
 #[path = "reconciliation_loss_observation.rs"]
 mod loss_observation;
 #[path = "reconciliation_pending_homes.rs"]
@@ -81,6 +83,7 @@ pub(crate) struct SandboxReconciler {
     background_work: crate::background::BackgroundWork,
     startup_work: Option<crate::background::BackgroundWork>,
     wake: Arc<tokio::sync::Notify>,
+    runtime_update_handoff: Arc<crate::agent_manager::relay::RuntimeUpdateHandoff>,
     resume_background: bool,
     runtime_loss_bounded_proof_enabled: bool,
     pending_homes: Option<Arc<dyn pending_homes::PendingHomesSweep>>,
@@ -126,6 +129,7 @@ impl SandboxReconciler {
             ),
             startup_work: None,
             wake: Arc::new(tokio::sync::Notify::new()),
+            runtime_update_handoff: Arc::default(),
             resume_background: false,
             runtime_loss_bounded_proof_enabled: false,
             pending_homes: None,
@@ -140,6 +144,13 @@ impl SandboxReconciler {
 
     pub(crate) fn attach_wake(&mut self, wake: Arc<tokio::sync::Notify>) {
         self.wake = wake;
+    }
+
+    pub(crate) fn attach_runtime_update_handoff(
+        &mut self,
+        handoff: Arc<crate::agent_manager::relay::RuntimeUpdateHandoff>,
+    ) {
+        self.runtime_update_handoff = handoff;
     }
 
     #[cfg(test)]

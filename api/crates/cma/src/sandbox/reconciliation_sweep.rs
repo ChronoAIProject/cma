@@ -120,7 +120,7 @@ impl Default for Sweep {
 #[path = "reconciliation_schedule.rs"]
 mod schedule;
 #[path = "reconciliation_updates.rs"]
-mod updates;
+pub(super) mod updates;
 
 impl Sweep {
     fn reset_orphan_inventory(&mut self, authorized: bool) {

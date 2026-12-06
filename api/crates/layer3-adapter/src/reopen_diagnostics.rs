@@ -149,6 +149,7 @@ pub fn error_kind(error: &AdapterError) -> &'static str {
         RuntimeCapacity(_) => "runtime_capacity",
         Unsupported(_) => "unsupported",
         RuntimeContractMismatch(_) => "runtime_contract_mismatch",
+        RuntimeTargetStartupExited(_) => "runtime_target_startup_exited",
     }
 }
 

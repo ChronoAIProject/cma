@@ -61,6 +61,7 @@ pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> Worker
         | AdapterError::DesktopFailed
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::OperationIdentityConflict(_)
+        | AdapterError::RuntimeTargetStartupExited(_)
         | AdapterError::Unsupported(_) => {
             WorkerFailure::terminal_validation("runtime rejected the lifecycle operation")
         }

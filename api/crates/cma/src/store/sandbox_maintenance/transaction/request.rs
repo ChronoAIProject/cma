@@ -240,6 +240,7 @@ impl Admission {
         let epoch = match row.get("owner_epoch") {
             Some(Bson::Int32(epoch)) if *epoch > 0 => *epoch as u64,
             Some(Bson::Int64(epoch)) if *epoch > 0 => *epoch as u64,
+            None | Some(Bson::Null) if sandbox.status == SandboxStatus::Paused => 0,
             None => 1,
             _ => return Err(SandboxStoreError::Conflict),
         };

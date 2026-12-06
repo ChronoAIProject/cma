@@ -137,5 +137,6 @@ fn category(error: &AdapterError) -> &'static str {
         AdapterError::RuntimeCapacity(_) => "runtime_capacity",
         AdapterError::Unsupported(_) => "unsupported",
         AdapterError::RuntimeContractMismatch(_) => "runtime_contract_mismatch",
+        AdapterError::RuntimeTargetStartupExited(_) => "runtime_target_startup_exited",
     }
 }

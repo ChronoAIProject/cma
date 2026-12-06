@@ -27,11 +27,14 @@ mod inbound;
 mod prepared_relay;
 mod prepared_wake;
 mod reconcile;
+mod runtime_update_wake;
 #[cfg(test)]
 pub(super) use prepared_relay::MAX_RELAY_ATTEMPTS;
 pub(super) use prepared_relay::{serve_prepared, PREPARED_PATH};
 pub(crate) use prepared_wake::PreparedPickup;
 pub(super) use reconcile::{serve_reconcile, RECONCILE_PATH};
+pub(super) use runtime_update_wake::{serve_runtime_update, RUNTIME_UPDATE_PATH};
+pub(crate) use runtime_update_wake::{RuntimeUpdateAdmissionHint, RuntimeUpdateHandoff};
 
 pub(super) const PATH: &str = "/internal/relay/v1/poke";
 const PURPOSE: &str = "relay-poke-v1";
@@ -63,6 +66,7 @@ pub(crate) struct WakeAfterCommit {
     reconciliation: Arc<Notify>,
     peer: Option<Arc<Peer>>,
     prepared: Arc<prepared_wake::PreparedHandoff>,
+    runtime_updates: Arc<RuntimeUpdateHandoff>,
 }
 
 #[cfg(test)]
@@ -159,6 +163,7 @@ impl WakeAfterCommit {
             reconciliation: Arc::new(Notify::new()),
             peer: None,
             prepared: Arc::default(),
+            runtime_updates: Arc::default(),
         }
     }
 

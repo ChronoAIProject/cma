@@ -44,8 +44,10 @@ mod runtime_recovery;
 mod runtime_stream;
 mod startup_termination;
 mod suspension;
+mod target_startup;
 mod termination;
 pub(crate) use startup_termination::{startup_boot_identity, startup_incarnation};
+pub(crate) use target_startup::TargetStartupExpectation;
 mod upgrade;
 pub use crate::{RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade};
 
@@ -94,6 +96,7 @@ const SPEC_ANNOTATION: &str = "cma/agent-sandbox-spec";
 
 pub(crate) enum WaitReadyOutcome {
     Ready(PodBinding),
+    TargetStartupExited(crate::RuntimeTargetStartupExit),
     WaitingBlocked {
         reason: &'static str,
         boot: Option<String>,
@@ -285,9 +288,10 @@ impl AgentSandboxClient {
         model::pod_binding(&object, &pod)
     }
 
-    pub(super) async fn poll_ready_binding(
+    pub(super) async fn poll_ready_binding_for_target(
         &self,
         runtime: &RuntimeHandle,
+        target: Option<&TargetStartupExpectation>,
     ) -> Result<Option<WaitReadyOutcome>> {
         let (name, _) = parse_handle(runtime)?;
         let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
@@ -313,6 +317,11 @@ impl AgentSandboxClient {
             .map_err(api_error)
             .and_then(|page| self.owned_pod_from_page(&object, page));
         if let Ok(pod) = &owned_pod {
+            if let Some(expected) = target {
+                if let Some(exit) = target_startup::nonzero_startup_exit(&object, pod, expected) {
+                    return Ok(Some(WaitReadyOutcome::TargetStartupExited(exit)));
+                }
+            }
             if let Some(reason) = claim_guard::terminal_waiting_reason(pod) {
                 return Ok(Some(WaitReadyOutcome::WaitingBlocked {
                     reason,

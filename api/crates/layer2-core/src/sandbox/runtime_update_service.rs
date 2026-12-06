@@ -344,6 +344,16 @@ impl SandboxRuntimeUpdateService {
                 .request_runtime_update(target_version.into(), false, crate::now_rfc3339())
                 .map_err(|_| SandboxRuntimeUpdateError::NotAvailable)?
             {
+                if sandbox
+                    .open_runtime_update_request()
+                    .is_some_and(|request| {
+                        !request.automatic
+                            && request.started_at.is_none()
+                            && request.failure.is_none()
+                    })
+                {
+                    self.store.notify_runtime_update_request(&sandbox);
+                }
                 return Ok(sandbox);
             }
             if self.released.require_current(&released).is_err() {
@@ -359,7 +369,7 @@ impl SandboxRuntimeUpdateService {
             };
             match saved {
                 Ok(()) => {
-                    self.store.notify_runtime_update_queued(&sandbox.id);
+                    self.store.notify_runtime_update_request(&sandbox);
                     return Ok(sandbox);
                 }
                 Err(SandboxStoreError::Conflict) => {

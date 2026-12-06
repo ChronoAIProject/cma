@@ -415,3 +415,31 @@ pub(super) fn classify_adapter_error(error: &AdapterError) -> PhaseBError {
 fn adapter_error(error: AdapterError) -> PhaseBError {
     classify_adapter_error(&error)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_adapter_error, AdapterError, Duration, PhaseBError};
+    use layer3_adapter::RuntimeTargetStartupExit;
+
+    #[test]
+    fn target_startup_exit_refuses_immediately_while_unavailable_retries() {
+        let exit = AdapterError::RuntimeTargetStartupExited(RuntimeTargetStartupExit {
+            sandbox_uid: "sbx-uid-1".into(),
+            pod_uid: "pod-uid-6".into(),
+            generation: 6,
+            target_image: format!("localhost:5000/cma-runtime@sha256:{}", "b".repeat(64)),
+            container_id: format!("containerd://{}", "a".repeat(64)),
+            exit_code: 2,
+            reason: Some("Error".into()),
+        });
+        assert!(matches!(classify_adapter_error(&exit), PhaseBError::Fatal));
+        assert!(matches!(
+            classify_adapter_error(&AdapterError::Unavailable("pending".into())),
+            PhaseBError::RetryAfter(delay) if delay == Duration::from_secs(1)
+        ));
+        assert!(matches!(
+            classify_adapter_error(&AdapterError::StaleFence { current_fence: 9 }),
+            PhaseBError::CustodyLost
+        ));
+    }
+}

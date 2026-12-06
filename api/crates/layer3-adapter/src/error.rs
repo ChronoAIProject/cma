@@ -18,6 +18,21 @@ pub struct RuntimeContractMismatch {
     pub found: Option<String>,
 }
 
+/// Proven nonzero startup exit of the admitted target runtime container.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "target runtime container exited with code {exit_code} before ready (sandbox_uid={sandbox_uid}, pod_uid={pod_uid}, generation={generation})"
+)]
+pub struct RuntimeTargetStartupExit {
+    pub sandbox_uid: String,
+    pub pod_uid: String,
+    pub generation: u64,
+    pub target_image: String,
+    pub container_id: String,
+    pub exit_code: i32,
+    pub reason: Option<String>,
+}
+
 /// A provider-neutral adapter failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AdapterError {
@@ -82,6 +97,9 @@ pub enum AdapterError {
     Unsupported(String),
     #[error(transparent)]
     RuntimeContractMismatch(#[from] RuntimeContractMismatch),
+    /// Admitted target runtime container exited nonzero before becoming ready.
+    #[error(transparent)]
+    RuntimeTargetStartupExited(#[from] RuntimeTargetStartupExit),
 }
 
 impl AdapterError {
@@ -149,6 +167,7 @@ impl AdapterError {
             Self::AtCapacity(message) => context(Self::AtCapacity, message, detail),
             Self::Unsupported(message) => context(Self::Unsupported, message, detail),
             mismatch @ Self::RuntimeContractMismatch(_) => mismatch,
+            exited @ Self::RuntimeTargetStartupExited(_) => exited,
         }
     }
 
@@ -197,6 +216,25 @@ mod tests {
         assert_eq!(
             crate::reopen_diagnostics::error_kind(&error),
             "workspace_initialize_discarded"
+        );
+        assert!(!error.is_runtime_loss());
+    }
+
+    #[test]
+    fn target_startup_exit_keeps_its_type_after_diagnostic_context() {
+        let error = AdapterError::RuntimeTargetStartupExited(super::RuntimeTargetStartupExit {
+            sandbox_uid: "sbx-uid-1".into(),
+            pod_uid: "pod-uid-1".into(),
+            generation: 6,
+            target_image: format!("registry.example/runtime@sha256:{}", "b".repeat(64)),
+            container_id: format!("containerd://{}", "a".repeat(64)),
+            exit_code: 2,
+            reason: Some("Error".into()),
+        });
+        assert_eq!(error.clone().context("target boot"), error);
+        assert_eq!(
+            crate::reopen_diagnostics::error_kind(&error),
+            "runtime_target_startup_exited"
         );
         assert!(!error.is_runtime_loss());
     }
