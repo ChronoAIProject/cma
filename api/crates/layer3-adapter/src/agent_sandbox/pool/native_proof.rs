@@ -1,9 +1,10 @@
 //! A single read of each known, durable native-home authority resource.
 use super::{
-    api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolHomeOrigin,
-    NATIVE_HOME_ANNOTATION,
+    api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
+    NativePoolHomeOrigin, NATIVE_HOME_ANNOTATION,
 };
 use crate::{AdapterError, HomeVolumeAttachment, Result};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use kube::{api::DynamicObject, Resource, ResourceExt};
 
 /// A previously validated set of Kubernetes object incarnations and versions.
@@ -25,6 +26,17 @@ fn revision(object: &impl Resource) -> Option<(String, String)> {
 }
 
 impl AgentSandboxPools {
+    pub(in crate::agent_sandbox) async fn claim_creation_timestamp(
+        &self,
+        expected: &NativePoolClaim,
+    ) -> Option<Time> {
+        let (_, claim) = self.observe_claim_resource(expected).await.ok()?;
+        if claim.metadata.deletion_timestamp.is_some() {
+            return None;
+        }
+        claim.metadata.creation_timestamp
+    }
+
     pub(crate) async fn prove_native_home(
         &self,
         home: &HomeVolumeAttachment,

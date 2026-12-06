@@ -1,6 +1,6 @@
 //! Exact owned Pod evidence for startup failure detection. Identities retain the
 //! same unmodified containerID format used by model::pod_binding.
-use super::{model, pods, AgentSandboxClient, PodBinding};
+use super::{model, pods, AgentSandboxClient, NativePoolClaim, PodBinding};
 use crate::runtime_startup::{StartupHistory, StartupIncarnation, StartupTermination};
 use crate::{RuntimeStartupFailure, RuntimeStartupFailureClass};
 use k8s_openapi::api::core::v1::{ContainerStateTerminated, Pod};
@@ -68,10 +68,21 @@ impl AgentSandboxClient {
 
     pub(super) async fn pre_bind_startup_failure(
         &self,
+        claim: &NativePoolClaim,
         member: &DynamicObject,
     ) -> Option<RuntimeStartupFailure> {
+        // Cold members use the Claim name. Adopted warm members retain their
+        // pool-generated name, so their lifetime restart count has no baseline.
+        let sandbox_name = member.metadata.name.as_deref()?;
+        if sandbox_name != claim.name || self.pools.member_owned(member, claim).is_err() {
+            return None;
+        }
+        let member_created = member.metadata.creation_timestamp.as_ref()?;
         let result = tokio::time::timeout(super::claim_guard::BUDGET, async {
-            let sandbox_name = member.metadata.name.as_deref()?;
+            let claim_created = self.pools.claim_creation_timestamp(claim).await?;
+            if member_created < &claim_created {
+                return None;
+            }
             let sandbox_uid = member
                 .metadata
                 .uid
@@ -102,6 +113,11 @@ impl AgentSandboxClient {
             let pod = self
                 .read_owned_startup_pod(pod_name, pod_uid, sandbox_name, sandbox_uid)
                 .await?;
+            // The cold name and owner chain establish provenance when creation
+            // timestamps are equal at Kubernetes API precision.
+            if pod.metadata.creation_timestamp.as_ref()? < member_created {
+                return None;
+            }
             let failure = exhausted_startup_budget(&pod)?;
             tracing::warn!(
                 sandbox_uid,
