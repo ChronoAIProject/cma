@@ -1,54 +1,28 @@
-//! Shared strict Discord facts for native and authenticated legacy relay ingress.
+//! Compatibility boundary for native and authenticated relay Discord facts.
 use crate::ingress::relay::VerificationError;
+use cmaeg_discord::discord::facts::{self, FactError};
 use serde_json::Value;
-const INVALID: VerificationError = VerificationError("discord_event_invalid");
-const IDENTITY: VerificationError = VerificationError("discord_identity_mismatch");
-fn numeric_id(value: &Value) -> Option<&str> {
-    value
-        .as_str()
-        .filter(|id| !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_digit()))
+
+fn verification_error(error: FactError) -> VerificationError {
+    VerificationError(match error {
+        FactError::Invalid => "discord_event_invalid",
+        FactError::Identity => "discord_identity_mismatch",
+    })
 }
 pub(crate) fn bool_fact(object: &Value, field: &str) -> Result<bool, VerificationError> {
-    match object.get(field) {
-        None => Ok(false),
-        Some(Value::Bool(value)) => Ok(*value),
-        _ => Err(INVALID),
-    }
+    facts::bool_fact(object, field).map_err(verification_error)
 }
-
 pub(crate) fn mentions(
     message: &Value,
     bot: Option<&str>,
 ) -> Result<Option<bool>, VerificationError> {
-    let mentions = match message.get("mentions") {
-        None => &[][..],
-        Some(Value::Array(values)) => values.as_slice(),
-        _ => return Err(INVALID),
-    };
-    Ok(bot.map(|bot| {
-        mentions
-            .iter()
-            .any(|user| numeric_id(&user["id"]) == Some(bot))
-    }))
+    facts::mentions(message, bot).map_err(verification_error)
 }
-
 pub(crate) fn reply_author(
     message: &Value,
     parent: &str,
     chat: &str,
     bot: Option<&str>,
 ) -> Result<Option<bool>, VerificationError> {
-    let Some(reply) = message.get("referenced_message").filter(|v| !v.is_null()) else {
-        return Ok(None);
-    };
-    if numeric_id(&reply["id"]) != Some(parent)
-        || reply["channel_id"].as_str().is_some_and(|id| id != chat)
-        || message["message_reference"]["channel_id"]
-            .as_str()
-            .is_some_and(|id| id != chat)
-    {
-        return Err(IDENTITY);
-    }
-    let author = numeric_id(&reply["author"]["id"]).ok_or(INVALID)?;
-    Ok(bot.map(|id| id == author))
+    facts::reply_author(message, parent, chat, bot).map_err(verification_error)
 }

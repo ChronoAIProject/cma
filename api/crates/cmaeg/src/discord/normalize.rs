@@ -6,7 +6,7 @@ use cmaeg_core::{
         Activity, ActivityConversation, ActivityKind, Actor, ActorKind, Attachment, AttachmentKind,
         AttachmentSource, ConversationKind, SourceKind, MAX_ATTACHMENTS,
     },
-    channel::{valid_discord_id as valid_id, AdmissionPolicy, GroupAdmission},
+    channel::{AdmissionPolicy, GroupAdmission},
     ids::EventId,
 };
 use serde_json::Value;
@@ -213,9 +213,4 @@ pub(super) fn normalize_with_projections(
     activity.validate().map_err(|_| GatewayError::Protocol)?;
     Ok(Normalized::Activity(Box::new(activity)))
 }
-pub(super) fn snowflake(value: &Value) -> Result<&str, GatewayError> {
-    value
-        .as_str()
-        .filter(|id| valid_id(id))
-        .ok_or(GatewayError::Protocol)
-}
+pub(super) use cmaeg_discord::discord::facts::snowflake;
