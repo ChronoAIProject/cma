@@ -46,7 +46,6 @@ impl HostedAdapter {
             if expected.home_identity != home.identity()? {
                 return Err(AdapterError::AccessRevoked);
             }
-            self.verify_home(home).await?;
         }
         Ok(state)
     }

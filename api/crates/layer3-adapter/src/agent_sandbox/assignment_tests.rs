@@ -454,7 +454,7 @@ async fn exec_uses_only_stdin_and_accepts_exact_successful_receipt_after_identit
             .unwrap();
     }
     assert_eq!(fixture.executions.load(Ordering::SeqCst), 2);
-    assert_eq!(fixture.calls.load(Ordering::SeqCst), 14);
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 10);
 }
 
 #[tokio::test]

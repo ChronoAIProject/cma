@@ -118,13 +118,6 @@ impl HostedAdapter {
                     generation: expected.generation,
                     home_identity: home.identity()?,
                 })?;
-                // The post-status observation boundary is deliberately fresh.
-                inspection_timing::measure(
-                    &adoption.spec.sandbox_id,
-                    "post_status_home",
-                    self.verify_home(home),
-                )
-                .await?;
                 admission.wait().await?;
                 self.attach_adopted_state(adoption.handle.clone(), &adoption.spec, expected)
                     .await?;

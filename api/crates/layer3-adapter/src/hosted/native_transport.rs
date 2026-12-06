@@ -262,30 +262,33 @@ impl ProviderHostedControlTransport {
                 lease.connection.take();
             }
             if lease.connection.is_some() {
-                let (RuntimeDiscovery::AgentSandbox(client), Some((handle, binding))) =
-                    (&self.client, endpoint.native_binding())
-                else {
-                    return Err(native_pool::retired());
-                };
-                // A queued request must obtain its fresh complete-inventory
-                // Pod proof after checkout, including ambiguous-owner checks.
-                let current = match client.pod_binding(handle).await {
-                    Ok(current) => current,
-                    Err(error) => {
-                        if matches!(&error, AdapterError::Rejected(_)) {
-                            self.discard_native_incarnation(endpoint, &slot).await;
-                        } else {
-                            self.discard_native_slot(endpoint, &slot).await;
+                // Live keepalive exec/portforward streams are pinned to the container netns/PID
+                // and break immediately on Pod restart/delete; skip per-reuse K8s Pod reads on
+                // Control/Status/CloseAgent lanes and retain the Ownership lane proof.
+                if lane == native_pool::NativeHttpLane::Ownership {
+                    let (RuntimeDiscovery::AgentSandbox(client), Some((handle, binding))) =
+                        (&self.client, endpoint.native_binding())
+                    else {
+                        return Err(native_pool::retired());
+                    };
+                    let current = match client.pod_binding(handle).await {
+                        Ok(current) => current,
+                        Err(error) => {
+                            if matches!(&error, AdapterError::Rejected(_)) {
+                                self.discard_native_incarnation(endpoint, &slot).await;
+                            } else {
+                                self.discard_native_slot(endpoint, &slot).await;
+                            }
+                            return Err(error);
                         }
-                        return Err(error);
+                    };
+                    if current != *binding {
+                        NativeHttpObservation::record_origin(SettlementFailure::AuthorityLost);
+                        self.discard_native_incarnation(endpoint, &slot).await;
+                        return Err(AdapterError::Rejected(
+                            "Sandbox Pod changed before HTTP reuse".into(),
+                        ));
                     }
-                };
-                if current != *binding {
-                    NativeHttpObservation::record_origin(SettlementFailure::AuthorityLost);
-                    self.discard_native_incarnation(endpoint, &slot).await;
-                    return Err(AdapterError::Rejected(
-                        "Sandbox Pod changed before HTTP reuse".into(),
-                    ));
                 }
             } else {
                 // Ensure any previous connection driver on this slot has exited
