@@ -110,7 +110,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             .await
             .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)?;
         let ownership = self
-            .receiver_lease(&endpoint)
+            .acquire_receiver_lease(&endpoint, None)
             .await
             .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)?;
         let proof = self.capacity_recovery_proof(&endpoint, request).await?;
@@ -190,10 +190,16 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             opened.relay.abort();
             return Err(crate::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict);
         }
-        self.register_link_with_fence(key, epochs, opened, ownership, Some(request.writer_fence))
-            .await
-            .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)
-            .map(|channel| (channel, proof.confirmation))
+        self.register_link_with_fence(
+            key,
+            epochs,
+            opened,
+            ownership.map(ownership::AcquiredLease::into_arc),
+            Some(request.writer_fence),
+        )
+        .await
+        .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)
+        .map(|channel| (channel, proof.confirmation))
     }
 
     async fn open_desktop(
@@ -313,7 +319,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             self.endpoint_for(handle, lane),
         )
         .await?;
-        let response = self.control(&endpoint, &request).await;
+        let response = self.control_for(Some(handle), &endpoint, &request).await;
         #[cfg(test)]
         if status_request && response.is_ok() {
             Self::test_status_boundary(true);
@@ -386,7 +392,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             .attachment_identity(&key, authority_fence, conversation_id)
             .await?;
         let endpoint = self.endpoint(handle).await?;
-        let ownership = self.receiver_lease(&endpoint).await?;
+        let ownership = self.acquire_receiver_lease(&endpoint, None).await?;
         let url = match &identity {
             Some(identity) => endpoint.conversation_for_receipt(identity)?,
             None => endpoint.conversation(slot.as_str())?,
@@ -394,7 +400,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         let socket = self
             .exchange_on_receiver(
                 &endpoint,
-                ownership.as_ref(),
+                ownership.as_ref().map(ownership::AcquiredLease::as_lease),
                 ownership.as_ref().map(|_| slot),
                 || async {
                     self.check_direct_mutation_receiver(&endpoint).await?;
@@ -436,7 +442,12 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             opening.await?
         };
         let selected_receiver = match &ownership {
-            Some(lease) => lease.check_control(self, &endpoint, Some(slot)).await,
+            Some(lease) => {
+                lease
+                    .as_lease()
+                    .check_control(self, &endpoint, Some(slot))
+                    .await
+            }
             None => self.check_direct_mutation_receiver(&endpoint).await,
         };
         let exact_attachment = selected_receiver.and_then(|()| {
@@ -454,39 +465,17 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             opened.relay.abort();
             return Err(error);
         }
-        self.register_link_with_fence(key, epochs, opened, ownership, Some(authority_fence))
-            .await
+        self.register_link_with_fence(
+            key,
+            epochs,
+            opened,
+            ownership.map(ownership::AcquiredLease::into_arc),
+            Some(authority_fence),
+        )
+        .await
     }
 
     async fn retire(&self, handle: &RuntimeHandle) -> crate::Result<()> {
-        let links = {
-            let mut state = self.state.lock().await;
-            let epoch = state.runtime_epochs.entry(handle.clone()).or_default();
-            *epoch = epoch.wrapping_add(1);
-            state.bindings.remove(handle);
-            state
-                .attachment_receipts
-                .retain(|(runtime, _), _| runtime != handle);
-            state
-                .attachment_order
-                .retain(|(runtime, _), _| runtime != handle);
-            native_transport::ephemeral::cancel_runtime(&mut state, &self.native_sessions, handle);
-            state
-                .slot_epochs
-                .retain(|(runtime, _), _| runtime != handle);
-            let keys: Vec<_> = state
-                .links
-                .keys()
-                .filter(|(runtime, _)| runtime == handle)
-                .cloned()
-                .collect();
-            keys.into_iter()
-                .filter_map(|key| state.links.remove(&key))
-                .collect::<Vec<_>>()
-        };
-        for link in links {
-            link.stop().await;
-        }
-        Ok(())
+        self.retire_runtime(handle).await
     }
 }

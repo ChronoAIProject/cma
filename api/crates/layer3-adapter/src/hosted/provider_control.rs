@@ -108,9 +108,12 @@ impl ProviderHostedControlTransport {
             ));
         }
         let exchange = async {
-            let receiver = self.receiver_lease(&endpoint).await?;
+            let receiver = self.acquire_receiver_lease(&endpoint, None).await?;
             if let Some(receiver) = &receiver {
-                receiver.check_control(self, &endpoint, None).await?;
+                receiver
+                    .as_lease()
+                    .check_control(self, &endpoint, None)
+                    .await?;
             }
             let frame = RequestFrame::RuntimeStatus(request.clone());
             let body = serde_json::to_vec(&frame).map_err(|_| {
@@ -158,6 +161,8 @@ impl ProviderHostedControlTransport {
                 authority.check().await?;
             }
             response.recycle().await?;
+            self.park_receiver_lease(Some(handle), &endpoint, receiver)
+                .await;
             Ok(policy)
         };
         tokio::time::timeout(native_status::NATIVE_STATUS_DEADLINE, exchange)
@@ -222,6 +227,15 @@ impl ProviderHostedControlTransport {
         endpoint: &RuntimeEndpoint,
         request: &RequestFrame,
     ) -> crate::Result<ResponseFrame> {
+        self.control_for(None, endpoint, request).await
+    }
+
+    pub(super) async fn control_for(
+        &self,
+        runtime: Option<&RuntimeHandle>,
+        endpoint: &RuntimeEndpoint,
+        request: &RequestFrame,
+    ) -> crate::Result<ResponseFrame> {
         let agent = match request {
             RequestFrame::Browser(request) => Some(&request.agent_id),
             RequestFrame::BrowserControl(request) => Some(&request.agent_id),
@@ -252,22 +266,31 @@ impl ProviderHostedControlTransport {
         if matches!(request, RequestFrame::RuntimeStatus(_)) {
             let ownership = crate::reopen_diagnostics::measure(
                 "status_receiver",
-                self.receiver_lease_for_control(endpoint, request),
+                self.acquire_receiver_lease_for_control(endpoint, request),
             )
             .await?;
-            return crate::reopen_diagnostics::measure(
+            let lease = ownership.as_ref().map(ownership::AcquiredLease::as_lease);
+            let response = crate::reopen_diagnostics::measure(
                 "status_wire",
-                self.exchange_on_receiver(endpoint, ownership.as_ref(), None, || {
+                self.exchange_on_receiver(endpoint, lease, None, || {
                     self.control_exchange(endpoint, request)
                 }),
             )
-            .await;
+            .await?;
+            self.park_receiver_lease(runtime, endpoint, ownership).await;
+            return Ok(response);
         }
-        let ownership = self.receiver_lease_for_control(endpoint, request).await?;
-        self.exchange_on_receiver(endpoint, ownership.as_ref(), agent, || {
-            self.control_exchange(endpoint, request)
-        })
-        .await
+        let ownership = self
+            .acquire_receiver_lease_for_control(endpoint, request)
+            .await?;
+        let lease = ownership.as_ref().map(ownership::AcquiredLease::as_lease);
+        let response = self
+            .exchange_on_receiver(endpoint, lease, agent, || {
+                self.control_exchange(endpoint, request)
+            })
+            .await?;
+        self.park_receiver_lease(runtime, endpoint, ownership).await;
+        Ok(response)
     }
 
     pub(super) async fn control_bound_file_read(

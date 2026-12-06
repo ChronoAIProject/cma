@@ -72,6 +72,7 @@ pub struct AgentStartupClaim {
     pub worktree: Worktree,
     pub first_command: Option<AdmissionReceipt>,
     pub first_command_hold: Option<String>,
+    pub startup_open_payload: Option<layer3_adapter::wire::v4::OpenAgentCompletePayload>,
 }
 
 /// Verified outcome of opening the original Agent and its Worktree.

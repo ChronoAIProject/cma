@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 #[derive(PartialEq, Eq)]
 pub(in crate::sandbox::store) struct StartupOpen {
-    payload: OpenAgentCompletePayload,
+    pub(in crate::sandbox::store::memory) payload: OpenAgentCompletePayload,
     digest: String,
     operation_id: String,
     runtime_id: String,
