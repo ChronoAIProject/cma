@@ -31,6 +31,22 @@ impl AgentCommandService {
         agent_id: &AgentId,
         command: &AgentCommand,
     ) -> Result<(), CommandAdmissionError> {
+        let authorized = self
+            .authorize_intent_opening(context, credential, agent_id, command, None)
+            .await?;
+        self.fence_intent(&authorized, agent_id, command).await
+    }
+
+    /// Authorize an operation intent and return the live resource snapshot for
+    /// reuse across the same request's admission or replay fence.
+    pub async fn authorize_intent_opening(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        agent_id: &AgentId,
+        command: &AgentCommand,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AuthorizedResource, CommandAdmissionError> {
         if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
             return Err(ResourceAccessError::Access(AccessError::NotFound).into());
         }
@@ -38,7 +54,7 @@ impl AgentCommandService {
             agent_id: agent_id.clone(),
         };
         let capability = command_capability(command);
-        let authorized = bounded(self.access.authorize(
+        bounded(self.access.authorize_for_purpose_with_opening_standing(
             context,
             Some(credential),
             &target,
@@ -46,9 +62,25 @@ impl AgentCommandService {
             AccessPurpose::Mutation {
                 started_at: SystemTime::now(),
             },
+            opening,
         ))
-        .await??;
-        self.fence(&authorized, &target, capability).await
+        .await?
+        .map_err(Into::into)
+    }
+
+    /// Final revalidation fence for an intent whose outer idempotency receipt
+    /// is about to be replayed or refused.
+    pub async fn fence_intent(
+        &self,
+        authorized: &AuthorizedResource,
+        agent_id: &AgentId,
+        command: &AgentCommand,
+    ) -> Result<(), CommandAdmissionError> {
+        let target = ResourceTarget::Agent {
+            agent_id: agent_id.clone(),
+        };
+        let capability = command_capability(command);
+        self.fence(authorized, &target, capability).await
     }
 
     pub(in crate::sandbox::agent_io) async fn fence(

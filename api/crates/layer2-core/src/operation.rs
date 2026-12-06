@@ -109,6 +109,16 @@ pub enum OperationReservation {
 #[async_trait::async_trait]
 pub trait OperationStore: Send + Sync {
     async fn reserve(&self, claim: &OperationClaim) -> Result<OperationReservation, StoreError>;
+    /// Reserve a claim and report whether an expired completed outcome was
+    /// removed to acquire it.
+    async fn reserve_detailed(
+        &self,
+        claim: &OperationClaim,
+    ) -> Result<(OperationReservation, bool), StoreError> {
+        self.reserve(claim)
+            .await
+            .map(|reservation| (reservation, false))
+    }
     async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError>;
 }
 

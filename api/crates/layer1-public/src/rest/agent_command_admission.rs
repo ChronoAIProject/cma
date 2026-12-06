@@ -5,6 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use layer2_core::account_deletion::OpeningAccountStanding;
 use layer2_core::sandbox::agent_io::{
     AgentActor, AgentCommand, CommandAdmissionError, CommandAuthorizationError, CommandLedgerError,
     CommandSubmission, CommandSubmissionSource,
@@ -26,9 +27,14 @@ use crate::AuthenticatedResourceCaller;
 #[path = "agent_command_admission_tests.rs"]
 mod tests;
 
+pub(super) struct AdmissionCaller<'a> {
+    pub resource: Option<AuthenticatedResourceCaller>,
+    pub opening: Option<&'a OpeningAccountStanding>,
+}
+
 pub(super) async fn with_body<T>(
     state: &AgentRoutesState,
-    resource: Option<AuthenticatedResourceCaller>,
+    caller: AdmissionCaller<'_>,
     key: IdempotencyKey,
     operation: String,
     agent_id: AgentId,
@@ -41,7 +47,7 @@ pub(super) async fn with_body<T>(
     };
     execute(
         state,
-        resource,
+        caller,
         key,
         operation,
         agent_id,
@@ -53,7 +59,7 @@ pub(super) async fn with_body<T>(
 
 pub(super) async fn without_body(
     state: &AgentRoutesState,
-    resource: Option<AuthenticatedResourceCaller>,
+    caller: AdmissionCaller<'_>,
     key: IdempotencyKey,
     operation: String,
     agent_id: AgentId,
@@ -61,7 +67,7 @@ pub(super) async fn without_body(
 ) -> Response {
     execute(
         state,
-        resource,
+        caller,
         key,
         operation,
         agent_id,
@@ -73,13 +79,14 @@ pub(super) async fn without_body(
 
 async fn execute(
     state: &AgentRoutesState,
-    resource: Option<AuthenticatedResourceCaller>,
+    caller: AdmissionCaller<'_>,
     key: IdempotencyKey,
     operation: String,
     agent_id: AgentId,
     command: Result<AgentCommand, BodyProblem>,
     fingerprint: [u8; 32],
 ) -> Response {
+    let AdmissionCaller { resource, opening } = caller;
     let Some(resource) = resource else {
         return crate::auth::NotAuthenticated.into_response();
     };
@@ -111,19 +118,22 @@ async fn execute(
         } => CommandSubmissionSource::Api,
         _ => return InstanceProblem::Forbidden.into_response(),
     };
-    if let Some(submission) = &submission {
-        if let Err(error) = service
-            .authorize_intent(
+    let authorized = match &submission {
+        Some(submission) => match service
+            .authorize_intent_opening(
                 &resource.context,
                 credential.value(),
                 &submission.agent_id,
                 &submission.command,
+                opening,
             )
             .await
         {
-            return admission_problem(error);
-        }
-    }
+            Ok(authorized) => Some(authorized),
+            Err(error) => return admission_problem(error),
+        },
+        None => None,
+    };
     let guard = match Idempotency::begin_recoverable(
         key,
         state.operation_records.clone(),
@@ -133,9 +143,19 @@ async fn execute(
     )
     .await
     {
-        Ok(Idempotency::Replay(response)) => return response,
+        Ok(Idempotency::Replay(response)) | Err(response) => {
+            if let (Some(authorized), Some(submission)) = (authorized.as_ref(), submission.as_ref())
+            {
+                if let Err(error) = service
+                    .fence_intent(authorized, &submission.agent_id, &submission.command)
+                    .await
+                {
+                    return admission_problem(error);
+                }
+            }
+            return response;
+        }
         Ok(guard) => guard,
-        Err(response) => return response,
     };
     let command = match command {
         Ok(command) => command,
@@ -147,35 +167,38 @@ async fn execute(
         }
     };
     let submission = submission.expect("valid command");
-    let admitted = match service
-        .lookup_admitted(
+    let authorized = authorized.expect("valid command was authorized");
+    if let Idempotency::Fenced(problem) = guard {
+        return match Box::pin(service.lookup_admitted_authorized(
+            authorized,
             &resource.context,
             credential.value(),
             source,
-            submission.clone(),
-        )
+            submission,
+        ))
         .await
-    {
-        Ok(value) => value,
-        Err(error) => {
-            // A failed lookup cannot rule out an older accepted command. Keep
-            // this outer intent unfinished so fenced retries can recover it.
-            return admission_problem(error);
-        }
-    };
-    if let Idempotency::Fenced(problem) = guard {
-        return if admitted.is_some() {
-            accepted(&command)
-        } else {
-            problem.into_response()
+        {
+            Ok(Some(_)) => accepted(&command),
+            Ok(None) => problem.into_response(),
+            Err(error) => admission_problem(error),
         };
     }
-    if admitted.is_some() {
-        return guard.finish(Ok::<_, Response>(accepted(&command))).await;
-    }
-    match service
-        .admit(&resource.context, credential.value(), source, submission)
-        .await
+    let lookup_first = matches!(
+        guard,
+        Idempotency::Acquired {
+            replaced_expired: true,
+            ..
+        }
+    );
+    match Box::pin(service.admit_authorized(
+        authorized,
+        &resource.context,
+        credential.value(),
+        source,
+        submission,
+        lookup_first,
+    ))
+    .await
     {
         Ok(_) => guard.finish(Ok::<_, Response>(accepted(&command))).await,
         // An authority fence can fail after durable reservation. Keep the outer

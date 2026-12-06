@@ -58,7 +58,7 @@ impl AgentCommandAdmissionAuthority for AuthState {
         credential: &str,
         owner: &AgentOwner,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
-        self.require_actor_owner_accounts(&context.actor, owner)
+        self.require_admission_actor_owner_accounts(&context.actor, owner)
             .await?;
         if matches!(
             context.credential_source,

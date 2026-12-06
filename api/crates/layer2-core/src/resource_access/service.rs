@@ -149,14 +149,34 @@ impl ResourceAccessService {
         capability: ResourceCapability,
         opening: &crate::account_deletion::OpeningAccountStanding,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
-        let caller_standing_checked =
-            self.accepts_opening_standing(opening, &context.caller.subject);
-        self.authorize_initial(
+        self.authorize_for_purpose_with_opening_standing(
             context,
             credential,
             target,
             capability,
             AccessPurpose::Read,
+            Some(opening),
+        )
+        .await
+    }
+
+    pub(crate) async fn authorize_for_purpose_with_opening_standing(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        let caller_standing_checked = opening
+            .is_some_and(|proof| self.accepts_opening_standing(proof, &context.caller.subject));
+        self.authorize_initial(
+            context,
+            credential,
+            target,
+            capability,
+            purpose,
             OpeningAuthorization {
                 runtime: None,
                 caller_standing_checked,
@@ -264,8 +284,9 @@ impl ResourceAccessService {
                     .authorization
                     .allows(crate::Capability::UseOwnSandboxes))
         {
-            if !opening.caller_standing_checked
-                || !matches!(&scope.owner, ResourceOwner::Person { subject } if subject == &context.caller.subject)
+            // Caller standing was already verified either by the opening proof
+            // or at the top of authorize_initial; skip re-checking the same owner.
+            if !matches!(&scope.owner, ResourceOwner::Person { subject } if subject == &context.caller.subject)
             {
                 self.require_owner_available(&scope.owner, false).await?;
             }

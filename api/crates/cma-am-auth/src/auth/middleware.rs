@@ -120,11 +120,13 @@ async fn attach_subject_inner(
     let ((resolved, failure), retry_after) = super::identity_throttle::capture(
         layer2_core::diagnostic_context::DiagnosticContext::current()
             .with_phase("identity")
-            .scope(diagnostics::capture(super::identity_lifetime::scope(
-                &auth,
-                resolution,
-                super::identity_retry::unavailable,
-            ))),
+            .scope(diagnostics::capture(
+                super::identity_lifetime::scope_with_receipts(
+                    &auth,
+                    resolution,
+                    super::identity_retry::unavailable,
+                ),
+            )),
     )
     .await;
     let outcome = match &resolved {
@@ -138,7 +140,7 @@ async fn attach_subject_inner(
         auth.identity_proxy.is_some() && request.headers().contains_key(super::nyxid_proxy::HEADER);
     let consumer = resolved.as_ref().ok().and_then(Option::as_ref).map_or(
         crate::request_observation::Consumer::Unknown,
-        |request| match request.credential_source {
+        |(request, _)| match request.credential_source {
             _ if verified_proxy => crate::request_observation::Consumer::Nyxid,
             layer2_core::resource_access::CredentialSource::IdentityProxy { .. } => {
                 crate::request_observation::Consumer::Nyxid
@@ -185,14 +187,22 @@ async fn attach_subject_inner(
             return response;
         }
     };
-    if let Some(resolved) = resolved {
+    let mut request_evidence = None;
+    if let Some((resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
-        if let Some(response) = auth
+        let opening_standing = match auth
             .attach_account_standing(&mut request, &resolved.subject, owner_session.is_some())
             .await
         {
-            return response;
-        }
+            Ok(opening) => opening,
+            Err(response) => return response,
+        };
+        request_evidence = super::identity_lifetime::RequestEvidence::capture(
+            &auth,
+            &resolved,
+            &receipts,
+            opening_standing,
+        );
         if crate::request_audit::active() {
             use crate::request_audit::{self, Credential, VerifiedActor};
             use layer2_core::resource_access::CredentialSource;
@@ -300,7 +310,11 @@ async fn attach_subject_inner(
             .extensions()
             .get::<layer2_core::resource_access::CallerContext>()
             .cloned();
-        let response = next.run(request).await;
+        let response = super::identity_lifetime::run_with_request_evidence(
+            request_evidence,
+            next.run(request),
+        )
+        .await;
         let Some(context) = context else {
             return layer1_public::responses::v2::authentication_required();
         };
@@ -312,7 +326,7 @@ async fn attach_subject_inner(
             Err(_) => layer1_public::responses::v2::authentication_required(),
         };
     }
-    next.run(request).await
+    super::identity_lifetime::run_with_request_evidence(request_evidence, next.run(request)).await
 }
 
 async fn attach_file_preview_peer(
@@ -441,43 +455,16 @@ fn bypasses_ambient_auth(path: &str) -> bool {
         return false;
     };
     let entry = path.split('/').collect::<Vec<_>>();
-    if matches!(entry.as_slice(),
-        ["api", "v1", "triggers", "public", public_id, "entry-intent"]
-            if !public_id.is_empty())
-        || matches!(entry.as_slice(),
-            ["api", "v1", "triggers", "public", public_id, "open", placement_id]
-                if !public_id.is_empty() && !placement_id.is_empty())
-    {
-        return true;
-    }
-    let mut segments = path.split('/');
     matches!(
-        (
-            segments.next(),
-            segments.next(),
-            segments.next(),
-            segments.next(),
-            segments.next(),
-            segments.next(),
-            segments.next(),
-        ),
-        (
-            Some("api"),
-            Some("v1"),
-            Some("triggers"),
-            Some("public"),
-            Some(public_id),
-            None,
-            None,
-        ) | (
-            Some("api"),
-            Some("v1"),
-            Some("triggers"),
-            Some("public"),
-            Some(public_id),
-            Some("badge.svg"),
-            None,
-        ) if !public_id.is_empty()
+        entry.as_slice(),
+        ["api", "v1", "triggers", "public", public_id]
+            | ["api", "v1", "triggers", "public", public_id, "badge.svg"]
+            | ["api", "v1", "triggers", "public", public_id, "entry-intent"]
+            if !public_id.is_empty()
+    ) || matches!(
+        entry.as_slice(),
+        ["api", "v1", "triggers", "public", public_id, "open", placement_id]
+            if !public_id.is_empty() && !placement_id.is_empty()
     )
 }
 

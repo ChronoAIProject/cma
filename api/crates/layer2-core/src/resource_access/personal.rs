@@ -98,13 +98,8 @@ impl ResourceAccessService {
         authorized: &AuthorizedResource,
         target: &ResourceTarget,
     ) -> Result<(), ResourceAccessError> {
-        let capability = ResourceCapability::ViewDetails;
-        authorized.decision.require(capability)?;
-        let current = self.read_snapshot(target).await?;
-        self.validate_current_read_snapshot_with_standing(
-            authorized, target, capability, &current, true,
-        )
-        .await
+        self.validate_read_result(authorized, target, ResourceCapability::ViewDetails)
+            .await
     }
 
     /// Obtain the next aggregate under the original policy and lifetime. This
@@ -116,9 +111,36 @@ impl ResourceAccessService {
         capability: ResourceCapability,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
         authorized.decision.require(capability)?;
-        let current = self.read_snapshot(target).await?;
-        self.validate_current_read_snapshot(authorized, target, capability, &current)
-            .await?;
+        let original_scope = authorized.snapshot.scope(target)?;
+        let distinct_owner = !matches!(
+            &original_scope.owner,
+            ResourceOwner::Person { subject } if subject == &authorized.caller.subject
+        );
+        // Snapshot reads and account standing queries use independent stores/sessions;
+        // overlap them while preserving exact snapshot-first error precedence.
+        let (current, caller_standing, owner_standing) = tokio::join!(
+            self.read_snapshot(target),
+            self.require_account_available(&authorized.caller.subject, false),
+            async {
+                if distinct_owner {
+                    self.require_owner_available(&original_scope.owner, false)
+                        .await
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        let current = current?;
+        caller_standing?;
+        owner_standing?;
+        self.validate_current_read_snapshot_after_standing(
+            authorized,
+            target,
+            capability,
+            &original_scope,
+            &current,
+        )
+        .await?;
         Ok(current)
     }
 
@@ -138,32 +160,37 @@ impl ResourceAccessService {
         capability: ResourceCapability,
         current: &ResourceAccessSnapshot,
     ) -> Result<(), ResourceAccessError> {
-        self.validate_current_read_snapshot_with_standing(
-            authorized, target, capability, current, false,
-        )
-        .await
-    }
-
-    async fn validate_current_read_snapshot_with_standing(
-        &self,
-        authorized: &AuthorizedResource,
-        target: &ResourceTarget,
-        capability: ResourceCapability,
-        current: &ResourceAccessSnapshot,
-        reuse_final_caller_check: bool,
-    ) -> Result<(), ResourceAccessError> {
         authorized.decision.require(capability)?;
         let original_scope = authorized.snapshot.scope(target)?;
         self.require_account_available(&authorized.caller.subject, false)
             .await?;
-        if !reuse_final_caller_check
-            || !matches!(&original_scope.owner, ResourceOwner::Person { subject } if subject == &authorized.caller.subject)
-        {
+        if !matches!(
+            &original_scope.owner,
+            ResourceOwner::Person { subject } if subject == &authorized.caller.subject
+        ) {
             self.require_owner_available(&original_scope.owner, false)
                 .await?;
         }
+        self.validate_current_read_snapshot_after_standing(
+            authorized,
+            target,
+            capability,
+            &original_scope,
+            current,
+        )
+        .await
+    }
+
+    async fn validate_current_read_snapshot_after_standing(
+        &self,
+        authorized: &AuthorizedResource,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        original_scope: &ResourceScope,
+        current: &ResourceAccessSnapshot,
+    ) -> Result<(), ResourceAccessError> {
         if current.fence() != authorized.snapshot.fence()
-            || current.scope(target)? != original_scope
+            || &current.scope(target)? != original_scope
         {
             return Err(ResourceAccessStoreError::Conflict.into());
         }
