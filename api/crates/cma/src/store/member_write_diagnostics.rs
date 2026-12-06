@@ -28,7 +28,7 @@ fn session_hash(session: &Document) -> Option<String> {
     }
 }
 
-pub(super) fn driver_code(error: &Error) -> Option<i32> {
+pub(crate) fn driver_code(error: &Error) -> Option<i32> {
     match error.kind.as_ref() {
         ErrorKind::Command(error) => Some(error.code),
         ErrorKind::Write(WriteFailure::WriteError(error)) => Some(error.code),

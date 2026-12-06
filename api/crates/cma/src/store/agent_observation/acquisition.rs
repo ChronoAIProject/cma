@@ -1,10 +1,11 @@
 //! Lease insertion and its source Agent fence commit together.
 use super::*;
+use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::sandbox_mongo::{
     commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome,
     TRANSACTION_ATTEMPTS,
 };
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
 use layer2_core::agent_ownership::PROTOCOL_VERSION;
 use mongodb::ClientSession;
 
@@ -61,46 +62,58 @@ impl MongoAgentObservation {
                     }
                 }
             }
-            let mut session = self
+            let (mut session, admission) = self
                 .source
-                .client
-                .start_session()
+                .open_admitted_session(
+                    replace.is_some().then_some(instance),
+                    store_deadline(),
+                    "observation_acquire",
+                )
                 .await
-                .map_err(unavailable)?;
-            start_transaction(&mut session).await.map_err(unavailable)?;
-            let row = match self
-                .acquire_in_session(id, created_at, instance, replace, &mut session)
-                .await
-            {
-                Ok(row) => row,
-                Err(error) => {
-                    let confirmed_abort = matches!(
-                        &error,
-                        Error::Driver(driver) if is_confirmed_body_retry(driver)
-                    );
-                    if session.abort_guarded().await.is_err() {
-                        tracing::warn!("observation acquisition abort was not acknowledged");
-                    }
-                    // A server-confirmed body abort can make abortTransaction
-                    // return NoSuchTransaction. The body reply permits retry.
-                    if confirmed_abort {
-                        continue;
-                    }
-                    match error {
-                        Error::Driver(error) => return Err(unavailable(error).into()),
-                        Error::Read(error) => return Err(error.into()),
-                        Error::MemberUnavailable => {
-                            return Err(ObservationDestinationError::MemberUnavailable)
+                .map_err(|error| match error {
+                    AdmittedOpenError::Timeout => unavailable("observation acquisition contention"),
+                    AdmittedOpenError::Driver(error) => unavailable(error),
+                })?;
+            let outcome = with_member_permit(admission, async {
+                start_transaction(&mut session).await.map_err(unavailable)?;
+                let row = match self
+                    .acquire_in_session(id, created_at, instance, replace, &mut session)
+                    .await
+                {
+                    Ok(row) => row,
+                    Err(error) => {
+                        let confirmed_abort = matches!(
+                            &error,
+                            Error::Driver(driver) if is_confirmed_body_retry(driver)
+                        );
+                        if session.abort_guarded().await.is_err() {
+                            tracing::warn!("observation acquisition abort was not acknowledged");
                         }
+                        // A server-confirmed body abort can make abortTransaction
+                        // return NoSuchTransaction. The body reply permits retry.
+                        if confirmed_abort {
+                            return Ok(None);
+                        }
+                        return match error {
+                            Error::Driver(error) => Err(unavailable(error).into()),
+                            Error::Read(error) => Err(error.into()),
+                            Error::MemberUnavailable => {
+                                Err(ObservationDestinationError::MemberUnavailable)
+                            }
+                        };
+                    }
+                };
+                match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => Ok(Some(row)),
+                    CommitOutcome::Retry(_) => Ok(None),
+                    CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                        Err(unavailable(error).into())
                     }
                 }
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(row),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                    return Err(unavailable(error).into());
-                }
+            })
+            .await?;
+            if let Some(row) = outcome {
+                return Ok(row);
             }
         }
         Err(unavailable("observation acquisition contention").into())

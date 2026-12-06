@@ -124,7 +124,9 @@ impl MongoSandboxStore {
         SandboxStoreError,
     > {
         use super::agent_log_segments::transaction_scope::TransactionScope;
-        use crate::store::transaction_terminal::GuardedTerminal as _;
+        use super::agent_ownership::admission::{store_deadline, AdmittedOpenError};
+        use super::sandbox_mongo::{is_transient, TRANSACTION_ATTEMPTS};
+        use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
         use layer2_core::agent_ownership::{execution_owner, PROTOCOL_VERSION};
 
         if !scope.accepts(candidate) || scope.protocol != PROTOCOL_VERSION {
@@ -138,35 +140,73 @@ impl MongoSandboxStore {
         }) else {
             return Ok(None);
         };
-        let mut tx = self
-            .client
-            .start_session()
-            .await
-            .map_err(scoped_unavailable)?;
-        let mut transaction = TransactionScope::start(&mut tx)
-            .await
-            .map_err(scoped_unavailable)?;
-        let Some(StagedAgentControl {
-            snapshot,
-            lease,
-            status,
-        }) = transaction
-            .stage_agent_control_claim(self, candidate, scope.member_instance_id, now)
-            .await?
-        else {
-            tx.abort_guarded().await.map_err(scoped_unavailable)?;
-            return Ok(None);
-        };
-        super::agent_control_transaction::undispatched::finish_claim(
-            self,
-            transaction,
-            snapshot,
-            lease,
-            status,
-            owner.epoch,
-            now,
-        )
-        .await
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            super::contention::backoff(attempt).await;
+            let (mut tx, admission) = match self
+                .open_admitted_session(
+                    Some(owner.instance_id.as_str()),
+                    store_deadline(),
+                    "agent_control_claim",
+                )
+                .await
+            {
+                Ok(opened) => opened,
+                Err(AdmittedOpenError::Timeout) => {
+                    return Err(SandboxStoreError::Unavailable(
+                        "member write admission deadline exceeded".into(),
+                    ))
+                }
+                Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => continue,
+                Err(AdmittedOpenError::Driver(error)) => return Err(scoped_unavailable(error)),
+            };
+            let claimed = with_member_permit(admission, async {
+                let mut transaction = match TransactionScope::start(&mut tx).await {
+                    Ok(scope) => scope,
+                    Err(error) if is_transient(&error) => return Ok(None),
+                    Err(error) => return Err(scoped_unavailable(error)),
+                };
+                let staged = match Box::pin(transaction.stage_agent_control_claim(
+                    self,
+                    candidate,
+                    scope.member_instance_id,
+                    now,
+                ))
+                .await
+                {
+                    Ok(Some(staged)) => staged,
+                    Ok(None) => {
+                        tx.abort_guarded().await.map_err(scoped_unavailable)?;
+                        return Ok(Some(None));
+                    }
+                    Err(StageControlError::Transient) => {
+                        let _ = tx.abort_guarded().await;
+                        return Ok(None);
+                    }
+                    Err(StageControlError::Store(error)) => {
+                        let _ = tx.abort_guarded().await;
+                        return Err(error);
+                    }
+                };
+                Box::pin(
+                    super::agent_control_transaction::undispatched::finish_claim(
+                        self,
+                        transaction,
+                        staged.snapshot,
+                        staged.lease,
+                        staged.status,
+                        owner.epoch,
+                        now,
+                    ),
+                )
+                .await
+                .map(Some)
+            })
+            .await?;
+            if let Some(result) = claimed {
+                return Ok(result);
+            }
+        }
+        Ok(None)
     }
 
     pub(in crate::store) async fn stage_scoped_agent_control(
@@ -175,7 +215,7 @@ impl MongoSandboxStore {
         candidate: &layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>,
         member_instance_id: &str,
         now: std::time::SystemTime,
-    ) -> Result<Option<StagedAgentControl>, SandboxStoreError> {
+    ) -> Result<Option<StagedAgentControl>, StageControlError> {
         use super::agent_control_lineage::{
             fence_control_claim_lineage, load_control_snapshot, LineageError,
         };
@@ -198,17 +238,21 @@ impl MongoSandboxStore {
             ])
             .session(&mut *tx)
             .await
-            .map_err(scoped_unavailable)?;
+            .map_err(stage_driver)?;
         let Some(row): Option<Document> = cursor
             .stream(&mut *tx)
             .try_next()
             .await
-            .map_err(scoped_unavailable)?
+            .map_err(stage_driver)?
         else {
             return Ok(None);
         };
-        let current = super::agents::read_agent(&row)?;
-        let bad = || SandboxStoreError::Corrupt("invalid Agent control lease".into());
+        let current = super::agents::read_agent(&row).map_err(StageControlError::Store)?;
+        let bad = || {
+            StageControlError::Store(SandboxStoreError::Corrupt(
+                "invalid Agent control lease".into(),
+            ))
+        };
         let stored = row.get("op_lease").ok_or_else(bad)?.clone();
         let incumbent: ActiveOpLease =
             mongodb::bson::deserialize_from_bson(stored.clone()).map_err(|_| bad())?;
@@ -250,9 +294,13 @@ impl MongoSandboxStore {
             load_control_snapshot(self, &AgentControlTarget::from(&current), tx, false)
                 .await
                 .map_err(|error| match error {
-                    LineageError::Driver(error) => scoped_unavailable(error),
-                    LineageError::Domain(_) => SandboxStoreError::Conflict,
-                    LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
+                    LineageError::Driver(error) => stage_driver(error),
+                    LineageError::Domain(_) => {
+                        StageControlError::Store(SandboxStoreError::Conflict)
+                    }
+                    LineageError::ReceiptCorrupt(detail) => {
+                        StageControlError::Store(SandboxStoreError::Corrupt(detail))
+                    }
                 })?;
         if lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
             && (snapshot.sandbox.status == layer2_core::sandbox::SandboxStatus::Reviving
@@ -265,8 +313,11 @@ impl MongoSandboxStore {
         // A confirmed inspection retry and its successor custody are published together.
         let mut fields = doc! {"op_lease": serialize_to_bson(&lease).map_err(|_| bad())?};
         if self.agent_inspection_parking {
-            let invalid =
-                || SandboxStoreError::Corrupt("invalid Agent control inspection claim".into());
+            let invalid = || {
+                StageControlError::Store(SandboxStoreError::Corrupt(
+                    "invalid Agent control inspection claim".into(),
+                ))
+            };
             let proof = match agent_inspection_park::for_claim(
                 self,
                 &row,
@@ -275,7 +326,8 @@ impl MongoSandboxStore {
                 &lease,
                 tx,
             )
-            .await?
+            .await
+            .map_err(StageControlError::Store)?
             {
                 ClaimPark::Hold => return Ok(None),
                 ClaimPark::Proceed if lease.op_fence == incumbent.op_fence => {
@@ -291,20 +343,25 @@ impl MongoSandboxStore {
                 }
             };
             fields.insert(CLAIM_PROOF, proof);
-            self.agent_work_owner_fields(&snapshot.agent.id, &mut fields)?;
+            self.agent_work_owner_fields(&snapshot.agent.id, &mut fields)
+                .map_err(StageControlError::Store)?;
         }
         self.fence_agent_effect_transaction(&current.id, tx)
             .await
             .map_err(|error| match error {
-                super::agent_ownership::FenceError::Driver(error) => scoped_unavailable(error),
-                super::agent_ownership::FenceError::Domain(error) => error,
+                super::agent_ownership::FenceError::Driver(error) => stage_driver(error),
+                super::agent_ownership::FenceError::Domain(error) => {
+                    StageControlError::Store(error)
+                }
             })?;
         fence_control_claim_lineage(self, &snapshot, &lease.op_id, tx)
             .await
             .map_err(|error| match error {
-                LineageError::Driver(error) => scoped_unavailable(error),
-                LineageError::Domain(_) => SandboxStoreError::Conflict,
-                LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
+                LineageError::Driver(error) => stage_driver(error),
+                LineageError::Domain(_) => StageControlError::Store(SandboxStoreError::Conflict),
+                LineageError::ReceiptCorrupt(detail) => {
+                    StageControlError::Store(SandboxStoreError::Corrupt(detail))
+                }
             })?;
         let filter = lifecycle_admission_filter(
             current.id.as_str(),
@@ -317,13 +374,13 @@ impl MongoSandboxStore {
                 "shard_id": i32::from(candidate.shard_id),
             },
         )
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        .map_err(|error| StageControlError::Store(SandboxStoreError::Corrupt(error.to_string())))?;
         let matched = self
             .agents
             .update_one(filter, doc! {"$set": fields})
             .session(&mut *tx)
             .await
-            .map_err(scoped_unavailable)?
+            .map_err(stage_driver)?
             .matched_count;
         if matched != 1 {
             return Ok(None);
@@ -389,6 +446,20 @@ fn control_status_filter() -> Document {
 
 fn scoped_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
+}
+
+#[derive(Debug)]
+pub(in crate::store) enum StageControlError {
+    Transient,
+    Store(SandboxStoreError),
+}
+
+fn stage_driver(error: mongodb::error::Error) -> StageControlError {
+    if super::sandbox_mongo::is_transient(&error) {
+        StageControlError::Transient
+    } else {
+        StageControlError::Store(scoped_unavailable(error))
+    }
 }
 
 pub(in crate::store) struct StagedAgentControl {

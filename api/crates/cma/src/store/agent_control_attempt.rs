@@ -41,19 +41,6 @@ impl Stage {
     }
 }
 
-pub(super) fn is_effect_operation(operation: &str) -> bool {
-    [
-        Stage::RestartDispatch,
-        Stage::RestartReady,
-        Stage::RestartRollbackReserve,
-        Stage::RestartRollbackSettle,
-        Stage::Delete,
-        Stage::OwnerStop,
-    ]
-    .into_iter()
-    .any(|stage| stage.label() == operation)
-}
-
 pub(super) enum BodyError {
     Domain(SandboxStoreError),
     Driver(Error),

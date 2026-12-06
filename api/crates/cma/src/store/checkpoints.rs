@@ -1,6 +1,7 @@
 //! Atomic schema-v1 checkpoint metadata publication.
 
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
+use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::{SandboxCheckpointMutation, SandboxStoreError};
 use layer2_core::sandbox::{Sandbox, SandboxCheckpointHistory, SandboxCheckpointRef};
@@ -133,23 +134,79 @@ pub(super) async fn publish_checkpoint(
     store: &MongoSandboxStore,
     mutation: SandboxCheckpointMutation,
 ) -> Result<(), SandboxStoreError> {
+    enum Step {
+        Committed,
+        Retry,
+        Domain(SandboxStoreError),
+        Unknown(
+            PublicationReceipt,
+            Option<mongodb::bson::Timestamp>,
+            mongodb::error::Error,
+        ),
+    }
+
+    let member = (!mutation.nonblocking && !mutation.checkpoint.conversations.is_empty())
+        .then(|| store.admitted_local_member())
+        .flatten();
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
         if attempt > 0 {
             tokio::task::yield_now().await;
         }
-        let mut session = match store.client.start_session().await {
-            Ok(session) => session,
-            Err(error) if is_transient(&error) => {
+        let (mut session, admission) = match store
+            .open_admitted_session(member, store_deadline(), "sandbox_checkpoint")
+            .await
+        {
+            Ok(opened) => opened,
+            Err(AdmittedOpenError::Timeout) => {
+                return Err(SandboxStoreError::Unavailable(
+                    "member write admission deadline exceeded".into(),
+                ));
+            }
+            Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
                 last_transient = Some(error.to_string());
                 continue;
             }
-            Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
+            Err(AdmittedOpenError::Driver(error)) => {
+                return Err(SandboxStoreError::Unavailable(error.to_string()));
+            }
         };
-        let receipt = match transaction::attempt(store, &mutation, &mut session).await {
-            Ok(receipt) => receipt,
-            Err(PublishError::Domain(error)) => {
-                let _ = session.abort_guarded().await;
+        let step = with_member_permit(admission, async {
+            let receipt = match transaction::attempt(store, &mutation, &mut session).await {
+                Ok(receipt) => receipt,
+                Err(PublishError::Domain(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Ok(Step::Domain(error));
+                }
+                Err(PublishError::Driver(error)) if is_transient(&error) => {
+                    let _ = session.abort_guarded().await;
+                    last_transient = Some(error.to_string());
+                    return Ok(Step::Retry);
+                }
+                Err(PublishError::Driver(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
+            };
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Step::Committed),
+                CommitOutcome::Retry(error) => {
+                    last_transient = Some(error.to_string());
+                    Ok(Step::Retry)
+                }
+                CommitOutcome::Unknown(error) => {
+                    Ok(Step::Unknown(receipt, session.operation_time(), error))
+                }
+                CommitOutcome::Failed(error) => {
+                    Err(SandboxStoreError::Unavailable(error.to_string()))
+                }
+            }
+        })
+        .await?;
+        match step {
+            Step::Committed => return Ok(()),
+            Step::Retry => continue,
+            Step::Domain(error) => {
                 if (error == SandboxStoreError::Duplicate
                     || (mutation.nonblocking && error == SandboxStoreError::Conflict))
                     && reconcile_publication(store, &mutation).await?
@@ -158,21 +215,8 @@ pub(super) async fn publish_checkpoint(
                 }
                 return Err(error);
             }
-            Err(PublishError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            Err(PublishError::Driver(error)) => {
-                let _ = session.abort_guarded().await;
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
-            }
-        };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(()),
-            CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-            CommitOutcome::Unknown(error) => {
-                let snapshot_time = session.operation_time().ok_or_else(|| {
+            Step::Unknown(receipt, op_time, error) => {
+                let snapshot_time = op_time.ok_or_else(|| {
                     SandboxStoreError::Unavailable(format!(
                         "checkpoint publication commit remained unknown without an operation time: {error}"
                     ))
@@ -195,9 +239,6 @@ pub(super) async fn publish_checkpoint(
                         "{deadline}; ambiguous commit: {commit_error}"
                     ))
                 })?;
-            }
-            CommitOutcome::Failed(error) => {
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
         }
     }

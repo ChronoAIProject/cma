@@ -14,8 +14,10 @@ use crate::store::{
         transaction_scope::TransactionScope,
         writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
     },
+    agent_ownership::admission::{store_deadline, AdmittedOpenError},
     agents::read_agent,
     sandbox_mongo::record_bson,
+    transaction_terminal::with_member_permit,
 };
 use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
@@ -115,31 +117,72 @@ pub(in crate::store) async fn publish(
     store: &MongoSandboxStore,
     publication: &AgentRestartTeardownPublication,
 ) -> Result<(), SandboxStoreError> {
+    enum Step {
+        Committed,
+        Retry,
+        Unknown(
+            mongodb::bson::Document,
+            Agent,
+            Option<Recorded>,
+            Option<mongodb::bson::Timestamp>,
+            mongodb::error::Error,
+        ),
+    }
+
+    let member = store.admitted_owner_member(&publication.claimed.id);
     for attempt in 0..CONTROL_ATTEMPTS {
         crate::store::workspace_admission::retry::retry_delay(attempt).await;
-        let mut session = store.client.start_session().await.map_err(driver)?;
-        let scope = match TransactionScope::start(&mut session).await {
-            Ok(scope) => scope,
-            Err(error) if is_transient(&error) => continue,
-            Err(error) => return Err(driver(error)),
-        };
-        let (settled, next, segmented) = match Box::pin(apply(store, publication, scope)).await {
-            Ok(result) => result,
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                match error {
-                    TransactionLogError::Driver(error) if is_transient(&error) => continue,
-                    TransactionLogError::Driver(error) => return Err(driver(error)),
-                    TransactionLogError::Domain(error) => return Err(error),
-                }
+        let (mut session, admission) = match store
+            .open_admitted_session(member.as_deref(), store_deadline(), "restart_teardown")
+            .await
+        {
+            Ok(opened) => opened,
+            Err(AdmittedOpenError::Timeout) => {
+                return Err(SandboxStoreError::Unavailable(
+                    "member write admission deadline exceeded".into(),
+                ));
             }
+            Err(AdmittedOpenError::Driver(error)) => return Err(driver(error)),
         };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(()),
-            CommitOutcome::Retry(_) => continue,
-            CommitOutcome::Failed(error) => return Err(driver(error)),
-            CommitOutcome::Unknown(error) => {
-                let at = session.operation_time().ok_or_else(|| driver(error))?;
+        let step = with_member_permit(admission, async {
+            let scope = match TransactionScope::start(&mut session).await {
+                Ok(scope) => scope,
+                Err(error) if is_transient(&error) => return Ok(Step::Retry),
+                Err(error) => return Err(driver(error)),
+            };
+            let (settled, next, segmented) = match Box::pin(apply(store, publication, scope)).await
+            {
+                Ok(result) => result,
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    return match error {
+                        TransactionLogError::Driver(error) if is_transient(&error) => {
+                            Ok(Step::Retry)
+                        }
+                        TransactionLogError::Driver(error) => Err(driver(error)),
+                        TransactionLogError::Domain(error) => Err(error),
+                    };
+                }
+            };
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Step::Committed),
+                CommitOutcome::Retry(_) => Ok(Step::Retry),
+                CommitOutcome::Failed(error) => Err(driver(error)),
+                CommitOutcome::Unknown(error) => Ok(Step::Unknown(
+                    settled,
+                    next,
+                    segmented,
+                    session.operation_time(),
+                    error,
+                )),
+            }
+        })
+        .await?;
+        match step {
+            Step::Committed => return Ok(()),
+            Step::Retry => continue,
+            Step::Unknown(settled, next, segmented, op_time, error) => {
+                let at = op_time.ok_or_else(|| driver(error))?;
                 let store = store.clone();
                 return wait_for_reconciliation("Agent restart teardown", async move {
                     let mut read = store

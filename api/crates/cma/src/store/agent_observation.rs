@@ -2,6 +2,7 @@
 mod acquisition;
 mod lease;
 mod output_generation;
+mod refresh_round;
 mod startup;
 use super::sandbox_mongo::MongoSandboxStore;
 use futures_util::TryStreamExt;
@@ -187,16 +188,9 @@ impl MongoAgentObservation {
         let started = Instant::now();
         // Member incarnations are single-use. Allocate each refresh round under
         // the same live incarnation that its per-Agent observation tokens name.
-        let round = self.members.find_one_and_update(
-            doc! {"_id": &self.coordinator.instance_id, "draining": false, "protocol": i64::from(PROTOCOL_VERSION),
-                "$expr": {"$gt": ["$expires_at", "$$NOW"]}},
-            doc! {"$inc": {"observation_refresh_round": 1_i64}},
-        )
-        .return_document(mongodb::options::ReturnDocument::After)
-        .await
-        .map_err(unavailable)?
-        .ok_or_else(|| unavailable("observation member has expired"))?
-        .get_i64("observation_refresh_round").map_err(unavailable)?;
+        let round = self
+            .allocate_refresh_round(started + Duration::from_secs(2))
+            .await?;
         let prior_round =
             doc! {"$convert": {"input": "$round", "to": "long", "onError": 0, "onNull": 0}};
         let round_text = round.to_string();

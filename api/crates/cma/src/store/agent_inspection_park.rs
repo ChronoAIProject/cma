@@ -1,10 +1,11 @@
 //! Durable disposition of a bound-runtime read after receiver cancellation.
+use super::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use super::agent_ownership::FenceError;
 use super::sandbox_mongo::{
     commit_transaction, is_transient, signed, start_transaction, CommitOutcome, MongoSandboxStore,
     TRANSACTION_ATTEMPTS,
 };
-use super::transaction_terminal::GuardedTerminal as _;
+use super::transaction_terminal::{with_member_permit, GuardedTerminal as _};
 use layer2_core::agent_ownership::{
     bounded, OwnershipError, OwnershipFailure, OwnershipStore, OwnershipToken,
 };
@@ -146,67 +147,83 @@ pub(super) async fn park(
     };
     let result = bounded(async {
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = store
-                .client
-                .start_session()
-                .await
-                .map_err(ownership_unavailable)?;
-            start_transaction(&mut session)
-                .await
-                .map_err(ownership_unavailable)?;
-            let settlement = async {
-                ownership
-                    .fence_transaction_typed(owner, &mut session)
-                    .await?;
-                block_work(
-                    store,
-                    claimed,
-                    binding,
-                    &agent_filter,
-                    &marker,
-                    &mut session,
+            let (mut session, admission) = store
+                .open_admitted_session(
+                    Some(owner.instance_id.as_str()),
+                    store_deadline(),
+                    "inspection_park",
                 )
                 .await
-            }
-            .await;
-            match settlement {
-                Ok(Some(id)) => match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => return Ok(Some(id)),
-                    CommitOutcome::Retry(_) => continue,
-                    CommitOutcome::Unknown(error) => {
-                        let mut exact = agent_filter.clone();
-                        exact.insert(format!("{FIELD}.id"), &id);
-                        let matches = store
-                            .agents
-                            .find_one(exact)
-                            .projection(doc! {"_id": 1})
+                .map_err(|error| match error {
+                    AdmittedOpenError::Timeout => OwnershipError::Unavailable(
+                        "member write admission deadline exceeded".into(),
+                    ),
+                    AdmittedOpenError::Driver(error) => ownership_unavailable(error),
+                })?;
+            let step = with_member_permit(admission, async {
+                start_transaction(&mut session)
+                    .await
+                    .map_err(ownership_unavailable)?;
+                let settlement = async {
+                    ownership
+                        .fence_transaction_typed(owner, &mut session)
+                        .await?;
+                    block_work(
+                        store,
+                        claimed,
+                        binding,
+                        &agent_filter,
+                        &marker,
+                        &mut session,
+                    )
+                    .await
+                }
+                .await;
+                match settlement {
+                    Ok(Some(id)) => match commit_transaction(&mut session).await {
+                        CommitOutcome::Committed => Ok(Some(Ok(Some(id)))),
+                        CommitOutcome::Retry(_) => Ok(None),
+                        CommitOutcome::Unknown(error) => Ok(Some(Err((id, error)))),
+                        CommitOutcome::Failed(error) => Err(ownership_unavailable(error)),
+                    },
+                    outcome => {
+                        session
+                            .abort_guarded()
                             .await
-                            .map_err(ownership_unavailable)?
-                            .is_some();
-                        return match ownership.check(owner).await {
-                            Err(OwnershipError::Stale) => Ok(None),
-                            Err(error) => Err(error),
-                            Ok(()) if matches => Ok(Some(id)),
-                            Ok(()) => Err(OwnershipError::Unavailable(format!(
-                                "inspection park commit remained unknown: {error}"
-                            ))),
-                        };
-                    }
-                    CommitOutcome::Failed(error) => return Err(ownership_unavailable(error)),
-                },
-                outcome => {
-                    session
-                        .abort_guarded()
-                        .await
-                        .map_err(ownership_unavailable)?;
-                    match outcome {
-                        Ok(None) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
-                            return Ok(None)
+                            .map_err(ownership_unavailable)?;
+                        match outcome {
+                            Ok(None) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
+                                Ok(Some(Ok(None)))
+                            }
+                            Err(FenceError::Driver(ref error)) if is_transient(error) => Ok(None),
+                            Ok(Some(_)) => unreachable!(),
+                            Err(error) => Err(ownership_unavailable(error.into_store())),
                         }
-                        Err(FenceError::Driver(ref error)) if is_transient(error) => continue,
-                        Ok(Some(_)) => unreachable!(),
-                        Err(error) => return Err(ownership_unavailable(error.into_store())),
                     }
+                }
+            })
+            .await?;
+            match step {
+                None => continue,
+                Some(Ok(done)) => return Ok(done),
+                Some(Err((id, error))) => {
+                    let mut exact = agent_filter.clone();
+                    exact.insert(format!("{FIELD}.id"), &id);
+                    let matches = store
+                        .agents
+                        .find_one(exact)
+                        .projection(doc! {"_id": 1})
+                        .await
+                        .map_err(ownership_unavailable)?
+                        .is_some();
+                    return match ownership.check(owner).await {
+                        Err(OwnershipError::Stale) => Ok(None),
+                        Err(error) => Err(error),
+                        Ok(()) if matches => Ok(Some(id)),
+                        Ok(()) => Err(OwnershipError::Unavailable(format!(
+                            "inspection park commit remained unknown: {error}"
+                        ))),
+                    };
                 }
             }
         }

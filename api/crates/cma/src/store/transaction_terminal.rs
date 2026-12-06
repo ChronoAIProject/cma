@@ -54,15 +54,21 @@ pub(super) fn admitted_permit_id(session: &Document) -> Option<u64> {
         .flatten()
 }
 
+pub(super) fn session_is_admitted(session: &Document) -> bool {
+    ADMITTED_SESSION
+        .try_with(|(id, _)| id == session)
+        .unwrap_or(false)
+}
+
 /// An admitted attempt keeps its slot through session cleanup if its caller
 /// is cancelled during a transaction command, including commit and abort.
-pub(super) struct AdmittedTransaction {
+pub(crate) struct AdmittedTransaction {
     session_id: Document,
     guard: KillOnDrop,
 }
 
 impl AdmittedTransaction {
-    pub(super) fn new(permit: MemberPermit, session: &ClientSession) -> Self {
+    pub(crate) fn new(permit: MemberPermit, session: &ClientSession) -> Self {
         Self::with_permit(Some(permit), session)
     }
 
@@ -75,18 +81,65 @@ impl AdmittedTransaction {
             },
         }
     }
+
+    pub(crate) async fn scope<T>(&self, attempt: impl Future<Output = T>) -> T {
+        let permit_id = self
+            .guard
+            .permit
+            .as_ref()
+            .and_then(MemberPermit::diagnostic_id);
+        ADMITTED_SESSION
+            .scope((self.session_id.clone(), permit_id), attempt)
+            .await
+    }
+
+    pub(crate) fn disarm(self) {
+        self.guard.disarm();
+    }
 }
 
-pub(super) async fn with_member_permit<T>(
-    admission: Option<AdmittedTransaction>,
-    attempt: impl Future<Output = T>,
-) -> T {
-    with_member_permit_until_settled(admission, attempt, |_| true).await
+#[inline(never)]
+pub(crate) fn box_future<F: Future>(make: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(make())
 }
 
-pub(super) async fn with_member_permit_until_settled<T>(
+#[inline(never)]
+pub(crate) fn with_member_permit<T>(
     admission: Option<AdmittedTransaction>,
     attempt: impl Future<Output = T>,
+) -> impl Future<Output = T> {
+    run_admitted_boxed(admission, Box::pin(attempt), |_| true)
+}
+
+#[inline(never)]
+pub(crate) fn run_admitted<T, F: Future<Output = T>>(
+    admission: Option<AdmittedTransaction>,
+    make: impl FnOnce() -> F,
+) -> impl Future<Output = T> {
+    run_admitted_boxed(admission, Box::pin(make()), |_| true)
+}
+
+#[inline(never)]
+pub(super) fn with_member_permit_until_settled<T>(
+    admission: Option<AdmittedTransaction>,
+    attempt: impl Future<Output = T>,
+    settled: impl FnOnce(&T) -> bool,
+) -> impl Future<Output = T> {
+    run_admitted_boxed(admission, Box::pin(attempt), settled)
+}
+
+#[inline(never)]
+pub(super) fn run_admitted_until_settled<T, F: Future<Output = T>>(
+    admission: Option<AdmittedTransaction>,
+    make: impl FnOnce() -> F,
+    settled: impl FnOnce(&T) -> bool,
+) -> impl Future<Output = T> {
+    run_admitted_boxed(admission, Box::pin(make()), settled)
+}
+
+async fn run_admitted_boxed<T>(
+    admission: Option<AdmittedTransaction>,
+    attempt: std::pin::Pin<Box<impl Future<Output = T>>>,
     settled: impl FnOnce(&T) -> bool,
 ) -> T {
     let Some(AdmittedTransaction { session_id, guard }) = admission else {

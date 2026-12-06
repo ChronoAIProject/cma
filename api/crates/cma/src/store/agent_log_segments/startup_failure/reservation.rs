@@ -248,40 +248,65 @@ impl MongoAgentStartupCustody {
         }
         let custody = Rollback { context, ..custody };
         let store = &self.store;
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let mut scope = TransactionScope::start(&mut session)
-            .await
-            .map_err(unavailable)?;
-        let result = custody
-            .write_hold(store, &mut scope, retry_not_before_ms)
-            .await;
-        let session = scope.release();
-        let expected = match result {
-            Ok(Confirmed::Applied(expected)) => expected,
-            other => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return other
-                    .map(|outcome| match outcome {
-                        Confirmed::StaleFence => Confirmed::StaleFence,
-                        Confirmed::Superseded => Confirmed::Superseded,
-                        Confirmed::Applied(_) | Confirmed::Replayed(_) => unreachable!(),
-                    })
-                    .map_err(ApplyError::into_store);
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            crate::store::contention::backoff(attempt).await;
+            let (mut session, admission) = store
+                .open_admitted_session(
+                    Some(&claim.lease.owner_member),
+                    store_deadline(),
+                    "startup_hold",
+                )
+                .await
+                .map_err(AdmittedOpenError::into_conflict)?;
+            let outcome = with_member_permit(admission, async {
+                let mut scope = TransactionScope::start(&mut session)
+                    .await
+                    .map_err(unavailable)?;
+                let result = custody
+                    .write_hold(store, &mut scope, retry_not_before_ms)
+                    .await;
+                let session = scope.release();
+                let expected = match result {
+                    Ok(Confirmed::Applied(expected)) => expected,
+                    Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                        let _ = session.abort_guarded().await;
+                        return Ok(None);
+                    }
+                    other => {
+                        session.abort_guarded().await.map_err(unavailable)?;
+                        return other
+                            .map(|outcome| {
+                                Some(Ok(match outcome {
+                                    Confirmed::StaleFence => Confirmed::StaleFence,
+                                    Confirmed::Superseded => Confirmed::Superseded,
+                                    _ => unreachable!(),
+                                }))
+                            })
+                            .map_err(ApplyError::into_store);
+                    }
+                };
+                match commit_transaction(session).await {
+                    CommitOutcome::Committed => Ok(Some(Ok(Confirmed::Applied(())))),
+                    CommitOutcome::Retry(_) => Ok(None),
+                    CommitOutcome::Unknown(error) => Ok(Some(Err((expected, error)))),
+                    CommitOutcome::Failed(error) => Err(unavailable(error)),
+                }
+            })
+            .await?;
+            match outcome {
+                None => continue,
+                Some(Ok(confirmed)) => return Ok(confirmed),
+                Some(Err((expected, error))) => {
+                    return self
+                        .reconcile_startup_hold(claim, &expected, scope_is_current)
+                        .await?
+                        .ok_or_else(|| unavailable(error));
+                }
             }
-        };
-        match commit_transaction(session).await {
-            CommitOutcome::Committed => Ok(Confirmed::Applied(())),
-            CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
-            CommitOutcome::Unknown(error) => self
-                .reconcile_startup_hold(claim, &expected, scope_is_current)
-                .await?
-                .ok_or_else(|| unavailable(error)),
-            CommitOutcome::Failed(error) => Err(unavailable(error)),
         }
+        Err(SandboxStoreError::Conflict)
     }
-}
 
-impl MongoAgentStartupCustody {
     pub(crate) async fn reconcile_startup_hold(
         &self,
         claim: &AgentStartupClaim,

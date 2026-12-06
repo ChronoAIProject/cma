@@ -115,50 +115,95 @@ struct MongoConfirmDriver<'a> {
 }
 
 impl ConfirmTransactionDriver for MongoConfirmDriver<'_> {
-    type Session = ClientSession;
+    type Session = (
+        ClientSession,
+        Option<crate::store::transaction_terminal::AdmittedTransaction>,
+    );
 
     async fn start(&mut self) -> Result<Self::Session, mongodb::error::Error> {
-        let mut session = self.store.client.start_session().await?;
-        start_transaction(&mut session).await?;
-        Ok(session)
+        let member = self.store.admitted_owner_member(&self.claimed.id);
+        let (mut session, admission) = self
+            .store
+            .open_admitted_session(member.as_deref(), store_deadline(), "inspection_confirm")
+            .await
+            .map_err(|error| match error {
+                AdmittedOpenError::Timeout => {
+                    mongodb::error::Error::custom("member write admission deadline exceeded")
+                }
+                AdmittedOpenError::Driver(error) => error,
+            })?;
+        let started = match &admission {
+            Some(admitted) => admitted.scope(start_transaction(&mut session)).await,
+            None => start_transaction(&mut session).await,
+        };
+        if let Err(error) = started {
+            if let Some(admitted) = admission {
+                admitted.disarm();
+            }
+            return Err(error);
+        }
+        Ok((session, admission))
     }
 
     async fn apply(&mut self, session: &mut Self::Session) -> Result<bool, FenceError> {
-        self.store
-            .fence_agent_effect_transaction(&self.claimed.id, session)
-            .await?;
-        let locked = self
-            .store
-            .sandboxes
-            .update_one(
-                self.parent.clone(),
-                doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
-            )
-            .session(&mut *session)
-            .await
-            .map_err(FenceError::Driver)?;
-        if locked.matched_count != 1 {
-            return Ok(false);
+        let (session, admission) = session;
+        let run = async {
+            self.store
+                .fence_agent_effect_transaction(&self.claimed.id, session)
+                .await?;
+            let locked = self
+                .store
+                .sandboxes
+                .update_one(
+                    self.parent.clone(),
+                    doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
+                )
+                .session(&mut *session)
+                .await
+                .map_err(FenceError::Driver)?;
+            if locked.matched_count != 1 {
+                return Ok(false);
+            }
+            let updated = self
+                .store
+                .agents
+                .update_one(
+                    self.exact.clone(),
+                    doc! {"$set": {format!("{FIELD}.inspection_confirmed"): true}},
+                )
+                .session(&mut *session)
+                .await
+                .map_err(FenceError::Driver)?;
+            Ok(updated.matched_count == 1)
+        };
+        match admission {
+            Some(admitted) => admitted.scope(run).await,
+            None => run.await,
         }
-        let updated = self
-            .store
-            .agents
-            .update_one(
-                self.exact.clone(),
-                doc! {"$set": {format!("{FIELD}.inspection_confirmed"): true}},
-            )
-            .session(&mut *session)
-            .await
-            .map_err(FenceError::Driver)?;
-        Ok(updated.matched_count == 1)
     }
 
     async fn abort(&mut self, session: &mut Self::Session) -> Result<(), OwnershipError> {
-        session.abort_guarded().await.map_err(ownership_unavailable)
+        let (session, admission) = session;
+        let result = match admission.as_ref() {
+            Some(admitted) => admitted.scope(session.abort_guarded()).await,
+            None => session.abort_guarded().await,
+        };
+        if let Some(admitted) = admission.take() {
+            admitted.disarm();
+        }
+        result.map_err(ownership_unavailable)
     }
 
     async fn commit(&mut self, session: &mut Self::Session) -> CommitOutcome {
-        commit_transaction(session).await
+        let (session, admission) = session;
+        let outcome = match admission.as_ref() {
+            Some(admitted) => admitted.scope(commit_transaction(session)).await,
+            None => commit_transaction(session).await,
+        };
+        if let Some(admitted) = admission.take() {
+            admitted.disarm();
+        }
+        outcome
     }
 
     async fn reconcile_unknown(&mut self) -> Result<bool, OwnershipError> {
@@ -194,6 +239,7 @@ async fn run_confirm<D: ConfirmTransactionDriver>(driver: &mut D) -> Result<(), 
                 CommitOutcome::Committed => return Ok(()),
                 CommitOutcome::Retry(_) => continue,
                 CommitOutcome::Unknown(_) => {
+                    drop(session);
                     return if driver.reconcile_unknown().await? {
                         Ok(())
                     } else {

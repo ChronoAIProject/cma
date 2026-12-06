@@ -6,8 +6,15 @@ use layer2_core::released_runtime::{CandidateState, PromotionEvidence, ReleasedL
 use layer2_core::sandbox::SandboxStoreError;
 
 use super::*;
-use crate::store::released_runtimes::{BootWriter, ResolverLease, StoreReleasedRuntime};
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::{
+    agent_ownership::MongoAgentOwnership,
+    agent_worker_transaction::startup_transaction::WRITE_CONFLICT,
+    contention_backoff,
+    released_runtimes::{BootWriter, ResolverLease, StoreReleasedRuntime},
+    start_transaction,
+    transaction_terminal::{with_member_permit, GuardedTerminal as _},
+    TRANSACTION_ATTEMPTS,
+};
 
 mod boot;
 
@@ -18,6 +25,7 @@ pub(crate) struct RuntimePointerController {
     pointer: Option<Arc<dyn RuntimePointerSource>>,
     writer: BootWriter,
     cutover_epoch: Option<uuid::Uuid>,
+    ownership: Option<Arc<MongoAgentOwnership>>,
 }
 
 impl RuntimePointerController {
@@ -56,16 +64,19 @@ impl RuntimePointerController {
             .runtime_pointer
             .as_ref()
             .and_then(|config| config.cutover_epoch());
-        Ok(Some(Arc::new(Self::new(
-            release.clone(),
-            pointer,
-            BootWriter {
-                incarnation,
-                pod_uid,
-                build_digest,
-            },
-            cutover_epoch,
-        ))))
+        Ok(Some(Arc::new(
+            Self::new(
+                release.clone(),
+                pointer,
+                BootWriter {
+                    incarnation,
+                    pod_uid,
+                    build_digest,
+                },
+                cutover_epoch,
+            )
+            .with_ownership(stores.sandbox_model.agent_ownership.clone()),
+        )))
     }
 
     pub(crate) fn following_configured(&self) -> bool {
@@ -83,7 +94,13 @@ impl RuntimePointerController {
             pointer,
             writer,
             cutover_epoch,
+            ownership: None,
         }
+    }
+
+    pub(crate) fn with_ownership(mut self, ownership: Option<Arc<MongoAgentOwnership>>) -> Self {
+        self.ownership = ownership;
+        self
     }
 
     pub(crate) fn spawn(
@@ -166,45 +183,86 @@ impl RuntimePointerController {
             return Ok(());
         }
 
-        let mut session = self.release.lanes.session().await?;
-        self.release
-            .lanes
-            .fence_writers(&lease, &mut session)
-            .await?;
-        if lane == ReleasedLane::Agent
-            && self
-                .release
-                .lanes
-                .unresolved_legacy_dispatches(&mut session)
-                .await?
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let now = layer2_core::now_rfc3339();
-        let ready_lane = current
-            .settle(&observed.observation_id, CandidateState::Ready)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let (next, transition) = ready_lane
-            .promote(
-                &PromotionEvidence {
-                    image: observed.image.clone(),
-                    observation_id: observed.observation_id.clone(),
-                    lane_revision: ready_lane.revision,
-                },
-                &now,
-            )
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        self.release
-            .lanes
-            .record_promotion(&current, next, transition.clone(), &mut session)
-            .await?;
-        self.release
-            .lanes
-            .finish_promotion(&mut session, &transition)
+        let transition = self
+            .promote_with_retry(lane, &current, observed, &lease)
             .await?;
         tracing::info!(?lane, previous = %transition.from_image, active = %transition.to_image, "released runtime promoted");
         self.release.refresh().await?;
         Ok(())
+    }
+
+    async fn promote_with_retry(
+        &self,
+        lane: ReleasedLane,
+        current: &ReleasedLaneRecord,
+        observed: &layer2_core::released_runtime::CandidateRelease,
+        lease: &ResolverLease,
+    ) -> Result<layer2_core::released_runtime::ReleasedTransition, SandboxStoreError> {
+        let mut last = None;
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            contention_backoff(attempt).await;
+            let (mut session, admission) = self
+                .release
+                .lanes
+                .admitted_session(self.ownership.as_deref())
+                .await?;
+            let result = with_member_permit(admission, async {
+                start_transaction(&mut session).await.map_err(unavailable)?;
+                let outcome = async {
+                    self.release
+                        .lanes
+                        .fence_writers(lease, &mut session)
+                        .await?;
+                    if lane == ReleasedLane::Agent
+                        && self
+                            .release
+                            .lanes
+                            .unresolved_legacy_dispatches(&mut session)
+                            .await?
+                    {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    let now = layer2_core::now_rfc3339();
+                    let ready_lane = current
+                        .settle(&observed.observation_id, CandidateState::Ready)
+                        .map_err(|_| SandboxStoreError::Conflict)?;
+                    let (next, transition) = ready_lane
+                        .promote(
+                            &PromotionEvidence {
+                                image: observed.image.clone(),
+                                observation_id: observed.observation_id.clone(),
+                                lane_revision: ready_lane.revision,
+                            },
+                            &now,
+                        )
+                        .map_err(|_| SandboxStoreError::Conflict)?;
+                    self.release
+                        .lanes
+                        .record_promotion(current, next, transition.clone(), &mut session)
+                        .await?;
+                    self.release
+                        .lanes
+                        .finish_promotion(&mut session, &transition)
+                        .await?;
+                    Ok(transition)
+                }
+                .await;
+                if outcome.is_err() {
+                    let _ = session.abort_guarded().await;
+                }
+                outcome
+            })
+            .await;
+            match result {
+                Ok(value) => return Ok(value),
+                Err(error) if matches!(&error, SandboxStoreError::Unavailable(text) if text == WRITE_CONFLICT) =>
+                {
+                    last = Some(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(last.unwrap_or(SandboxStoreError::Conflict))
     }
 
     async fn record_observation(
@@ -230,22 +288,6 @@ impl RuntimePointerController {
         let mut next = current
             .observe(image, observation_id, &layer2_core::now_rfc3339())
             .map_err(|_| SandboxStoreError::Conflict)?;
-        let mut session = self.release.lanes.session().await?;
-        self.release
-            .lanes
-            .fence_writers(lease, &mut session)
-            .await?;
-        if lane == ReleasedLane::Agent
-            && next.candidate.is_some()
-            && refusal.is_none()
-            && self
-                .release
-                .lanes
-                .unresolved_legacy_dispatches(&mut session)
-                .await?
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
         if let (Some(candidate), Some(reason)) = (&next.candidate, refusal) {
             next = next
                 .settle(
@@ -260,18 +302,65 @@ impl RuntimePointerController {
             .candidate
             .as_ref()
             .map(|candidate| candidate.image.clone());
-        self.release
-            .lanes
-            .replace(current, next, Some(&mut session))
-            .await?;
-        session.commit_guarded().await.map_err(unavailable)?;
-        tracing::info!(
-            ?lane,
-            ?candidate,
-            ?refusal,
-            "released runtime pointer observed"
-        );
-        Ok(())
+        let has_candidate = next.candidate.is_some();
+        let mut last = None;
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            contention_backoff(attempt).await;
+            let (mut session, admission) = self
+                .release
+                .lanes
+                .admitted_session(self.ownership.as_deref())
+                .await?;
+            let result = with_member_permit(admission, async {
+                start_transaction(&mut session).await.map_err(unavailable)?;
+                let outcome = async {
+                    self.release
+                        .lanes
+                        .fence_writers(lease, &mut session)
+                        .await?;
+                    if lane == ReleasedLane::Agent
+                        && has_candidate
+                        && refusal.is_none()
+                        && self
+                            .release
+                            .lanes
+                            .unresolved_legacy_dispatches(&mut session)
+                            .await?
+                    {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                    self.release
+                        .lanes
+                        .replace(current, next.clone(), Some(&mut session))
+                        .await?;
+                    session.commit_guarded().await.map_err(unavailable)?;
+                    Ok(())
+                }
+                .await;
+                if outcome.is_err() {
+                    let _ = session.abort_guarded().await;
+                }
+                outcome
+            })
+            .await;
+            match result {
+                Ok(()) => {
+                    tracing::info!(
+                        ?lane,
+                        ?candidate,
+                        ?refusal,
+                        "released runtime pointer observed"
+                    );
+                    return Ok(());
+                }
+                Err(error) if matches!(&error, SandboxStoreError::Unavailable(text) if text == WRITE_CONFLICT) =>
+                {
+                    last = Some(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(last.unwrap_or(SandboxStoreError::Conflict))
     }
 }
 

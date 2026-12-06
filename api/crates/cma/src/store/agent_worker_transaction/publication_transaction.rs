@@ -160,25 +160,21 @@ async fn run_transaction(
     let (limit, parents, observed_connection) = match attempts {
         Attempts::KeepProposal => (TRANSACTION_ATTEMPTS, None, None),
         Attempts::Connection(parents) => (TRANSACTION_ATTEMPTS, None, Some(parents)),
-        Attempts::Rebuild(parents) => (1, Some(parents), None),
+        Attempts::Rebuild(parents) => (TRANSACTION_ATTEMPTS, Some(parents), None),
     };
     ensure_append_batch_size(mutation.agent_logs.len())?;
     let mut timing = contention::PublicationTiming::new(&mutation);
     let deadline = CLEANUP_RETRY_DEADLINE.try_with(|deadline| *deadline).ok();
-    let admission = PUBLISH_CONNECTION_DEADLINE
-        .try_with(|cutoff| *cutoff)
-        .ok()
-        .and_then(|cutoff| {
-            let ownership = store.agent_ownership.as_deref()?;
-            let owner = execution_owner()?;
-            (owner.agent_id == mutation.agent.id
-                && ownership.uses_member_admission(&owner.instance_id))
-            .then_some((ownership, owner.instance_id, cutoff))
-        });
-    let admission_deadline = admission.as_ref().map(|(_, _, cutoff)| {
+    let publish_cutoff = PUBLISH_CONNECTION_DEADLINE.try_with(|cutoff| *cutoff).ok();
+    let admission = store.agent_ownership.as_deref().and_then(|ownership| {
+        let owner = execution_owner()?;
+        (owner.agent_id == mutation.agent.id && ownership.uses_member_admission(&owner.instance_id))
+            .then_some((ownership, owner.instance_id))
+    });
+    let admission_deadline = admission.as_ref().map(|_| {
         let store_deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
         store_deadline
-            .min(*cutoff)
+            .min(publish_cutoff.unwrap_or(store_deadline))
             .min(deadline.unwrap_or(store_deadline))
     });
     let lock_writer = || async {
@@ -214,7 +210,7 @@ async fn run_transaction(
             return Err(SandboxStoreError::Conflict);
         }
         let permit = match (&admission, admission_deadline) {
-            (Some((ownership, member, _)), Some(until)) => ownership
+            (Some((ownership, member)), Some(until)) => ownership
                 .admit_member_write(member, until, "publish_connection")
                 .await
                 .map_err(|_| SandboxStoreError::Conflict)?,

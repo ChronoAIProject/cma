@@ -125,6 +125,46 @@ impl MongoSandboxStore {
             .map_err(db_unavailable)?
             .is_some())
     }
+
+    pub(super) async fn confirm_lifecycle_command(
+        &self,
+        session: &ClientSession,
+        receipt: super::LifecycleCommandReceipt,
+        error: mongodb::error::Error,
+    ) -> Result<(), SandboxStoreError> {
+        let at = session
+            .operation_time()
+            .ok_or_else(|| db_unavailable(error.clone()))?;
+        let client = self.client.clone();
+        let events = self.sandbox_events.clone();
+        let predicate = doc! {
+            "_id": crate::store::sandbox_events::event_id(&receipt.event.sandbox_id, receipt.event.seq),
+            "lifecycle_command_receipt": &receipt.digest,
+        };
+        let row = crate::store::sandbox_mongo::wait_for_reconciliation(
+            "Sandbox lifecycle command",
+            async move {
+                let mut session = client.start_session().await?;
+                session.advance_operation_time(at);
+                events
+                    .find_one(predicate)
+                    .session(&mut session)
+                    .read_concern(ReadConcern::majority())
+                    .await
+            },
+        )
+        .await
+        .map_err(SandboxStoreError::Unavailable)?
+        .map_err(db_unavailable)?
+        .filter(|row| receipt.matches_digest(row))
+        .ok_or_else(|| db_unavailable(error))?;
+        if crate::store::sandbox_events::read_event(&row)? != receipt.event {
+            return Err(SandboxStoreError::Corrupt(
+                "Sandbox lifecycle receipt disagrees with its event".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The terminal Op 7 write records the abandoned dispatch and advances the

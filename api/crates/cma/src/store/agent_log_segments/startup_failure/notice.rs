@@ -29,30 +29,58 @@ impl MongoAgentStartupCustody {
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let store = &self.store;
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let mut scope = TransactionScope::start(&mut session)
-            .await
-            .map_err(unavailable)?;
-        let custody = Rollback {
-            claim,
-            context,
-            scope_is_current,
-        };
-        let result = custody.write_open_notice(store, &mut scope, notice).await;
-        let session = scope.release();
-        let confirmed = match result {
-            Ok(confirmed @ (Confirmed::Applied(()) | Confirmed::Replayed(()))) => confirmed,
-            result => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return result.map_err(ApplyError::into_store);
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            crate::store::contention::backoff(attempt).await;
+            let (mut session, admission) = store
+                .open_admitted_session(
+                    Some(&claim.lease.owner_member),
+                    store_deadline(),
+                    "startup_open_notice",
+                )
+                .await
+                .map_err(|e| match e {
+                    AdmittedOpenError::Timeout => SandboxStoreError::Conflict,
+                    AdmittedOpenError::Driver(e) => unavailable(e),
+                })?;
+            let outcome = with_member_permit(admission, async {
+                let mut scope = TransactionScope::start(&mut session)
+                    .await
+                    .map_err(unavailable)?;
+                let custody = Rollback {
+                    claim,
+                    context,
+                    scope_is_current,
+                };
+                let result = custody
+                    .write_open_notice(store, &mut scope, notice.clone())
+                    .await;
+                let session = scope.release();
+                let confirmed = match result {
+                    Ok(confirmed @ (Confirmed::Applied(()) | Confirmed::Replayed(()))) => confirmed,
+                    Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                        let _ = session.abort_guarded().await;
+                        return Ok(None);
+                    }
+                    result => {
+                        session.abort_guarded().await.map_err(unavailable)?;
+                        return result.map(Some).map_err(ApplyError::into_store);
+                    }
+                };
+                match commit_transaction(session).await {
+                    CommitOutcome::Committed if scope_is_current() => Ok(Some(confirmed)),
+                    CommitOutcome::Committed => Ok(Some(Confirmed::Superseded)),
+                    CommitOutcome::Retry(_) => Ok(None),
+                    CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
+                        Err(unavailable(error))
+                    }
+                }
+            })
+            .await?;
+            if let Some(confirmed) = outcome {
+                return Ok(confirmed);
             }
-        };
-        match commit_transaction(session).await {
-            CommitOutcome::Committed if scope_is_current() => Ok(confirmed),
-            CommitOutcome::Committed => Ok(Confirmed::Superseded),
-            CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
-            CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => Err(unavailable(error)),
         }
+        Err(SandboxStoreError::Conflict)
     }
 }
 

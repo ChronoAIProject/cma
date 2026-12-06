@@ -60,7 +60,9 @@ pub(super) async fn recover_startup_attachment(
     )
     .await;
     authority
-        .run(worker.run_one(command_id))
+        .run(crate::store::transaction_terminal::box_future(|| {
+            worker.run_one(command_id)
+        }))
         .await
         .unwrap()
         .unwrap();
@@ -345,7 +347,9 @@ pub(super) async fn late_first_prompt_survives_held_open_and_dispatches_once_aft
     for holder in ["first-command-worker", "replacement-command-worker"] {
         let worker = super::sdk_conformance_tests::command_worker_for_startup(h, holder).await;
         authority
-            .run(worker.run_scheduled(&command_id))
+            .run(crate::store::transaction_terminal::box_future(|| {
+                worker.run_scheduled(&command_id)
+            }))
             .await
             .unwrap()
             .unwrap();

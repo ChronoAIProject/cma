@@ -1,5 +1,4 @@
-use super::renewal_diagnostics::RenewalDiagnostic;
-use super::*;
+use super::{renewal_diagnostics::RenewalDiagnostic, *};
 use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,
@@ -177,18 +176,18 @@ impl MongoAgentOwnership {
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let mut delay = Duration::from_millis(5);
         loop {
-            let permit = if let Some(diagnostic) = change.renewal() {
-                diagnostic.phase("member_admission");
-                self.admit_member_write(&diagnostic.token().instance_id, deadline, "renew")
-                    .await
-                    .map_err(unavailable)?
-            } else if let Change::Acquire(_, member, _) = change {
-                self.admit_member_write(member, deadline, "acquire")
-                    .await
-                    .map_err(unavailable)?
-            } else {
-                None
+            let (member, operation) = match change {
+                Change::Acquire(_, member, _) => (*member, "acquire"),
+                Change::Renew(diagnostic) => {
+                    diagnostic.phase("member_admission");
+                    (diagnostic.token().instance_id.as_str(), "renew")
+                }
+                Change::Release(token) => (token.instance_id.as_str(), "release"),
             };
+            let permit = self
+                .admit_member_write(member, deadline, operation)
+                .await
+                .map_err(unavailable)?;
             change.phase("start_session");
             let mut session = self
                 .client
@@ -228,10 +227,7 @@ impl MongoAgentOwnership {
         change.phase("start_transaction");
         let result = match start_transaction(session).await {
             Ok(()) => match change {
-                Change::Acquire(target, instance, placement) => {
-                    self.acquire_attempt(target, instance, *placement, session)
-                        .await
-                }
+                Change::Acquire(t, m, p) => self.acquire_attempt(t, m, *p, session).await,
                 Change::Renew(diagnostic) => self.renew_attempt(diagnostic, session).await,
                 Change::Release(token) => self.release_attempt(token, session).await,
             },
@@ -390,24 +386,19 @@ impl MongoAgentOwnership {
         session: &mut ClientSession,
     ) -> Result<Option<OwnershipLease>, AttemptError> {
         let token = diagnostic.token();
+        let id = &token.instance_id;
         diagnostic.phase("read_member");
-        self.open_with_read(&token.instance_id, session).await?;
+        self.open_with_read(id, session).await?;
         diagnostic.phase("fence_member");
         // Writing the member row conflicts with drain and prevents renewing an
         // owner from a stale snapshot of membership.
-        let trace = MemberWrite::start(
-            "renew",
-            &token.instance_id,
-            None,
-            Some(token),
-            Some(session.id()),
-        );
+        let trace = MemberWrite::start("renew", id, None, Some(token), Some(session.id()));
         let member = trace
             .observe(
                 self.members
                     .update_one(
                         doc! {
-                            "_id": &token.instance_id, "draining": false,
+                            "_id": id, "draining": false,
                             "protocol": i64::from(PROTOCOL_VERSION),
                             "$expr": {"$gt": ["$expires_at", "$$NOW"]},
                         },

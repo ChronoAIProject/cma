@@ -54,6 +54,49 @@ impl MongoSandboxStore {
         self.agent_manager_instance.as_deref()
     }
 
+    pub(in crate::store) fn admitted_owner_member(&self, agent_id: &AgentId) -> Option<String> {
+        let ownership = self.agent_ownership.as_deref()?;
+        let owner = execution_owner()?;
+        (owner.agent_id == *agent_id && ownership.uses_member_admission(&owner.instance_id))
+            .then_some(owner.instance_id)
+    }
+
+    pub(in crate::store) fn admitted_current_owner_member(&self) -> Option<String> {
+        let ownership = self.agent_ownership.as_deref()?;
+        let owner = execution_owner()?;
+        ownership
+            .uses_member_admission(&owner.instance_id)
+            .then_some(owner.instance_id)
+    }
+
+    pub(in crate::store) fn admitted_local_member(&self) -> Option<&str> {
+        let ownership = self.agent_ownership.as_deref()?;
+        let member = self.agent_manager_instance.as_deref()?;
+        ownership.uses_member_admission(member).then_some(member)
+    }
+
+    pub(in crate::store) async fn open_admitted_session(
+        &self,
+        member: Option<&str>,
+        deadline: tokio::time::Instant,
+        operation: &'static str,
+    ) -> Result<
+        (
+            ClientSession,
+            Option<crate::store::transaction_terminal::AdmittedTransaction>,
+        ),
+        super::admission::AdmittedOpenError,
+    > {
+        super::admission::admit_session(
+            &self.client,
+            self.agent_ownership.as_deref(),
+            member,
+            deadline,
+            operation,
+        )
+        .await
+    }
+
     #[cfg(test)]
     pub(crate) async fn enable_agent_ownership(
         self,

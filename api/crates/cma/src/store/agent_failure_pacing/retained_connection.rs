@@ -1,10 +1,11 @@
 use super::{command_generation, unavailable, MongoSandboxStore, MAX_DELAY};
 use crate::store::agent_capacity_recovery::source::envelope_filter;
+use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::agent_ownership::FenceError;
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_transient, CommitOutcome, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_transient, start_transaction, CommitOutcome, TRANSACTION_ATTEMPTS,
 };
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
 use crate::store::{
     agents::read_agent, sandboxes::read_sandbox, workspaces::read_workspace,
     worktrees::read_worktree,
@@ -15,7 +16,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::options::{ReadConcern, UpdateModifications, WriteConcern};
+use mongodb::options::UpdateModifications;
 use mongodb::{ClientSession, Collection};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime};
@@ -323,48 +324,62 @@ impl MongoSandboxStore {
         };
         for attempt in 0..TRANSACTION_ATTEMPTS {
             crate::store::contention::backoff(attempt).await;
-            let mut session = self.client.start_session().await.map_err(unavailable)?;
-            session
-                .start_transaction()
-                .read_concern(ReadConcern::snapshot())
-                .write_concern(WriteConcern::majority())
+            let (mut session, admission) = self
+                .open_admitted_session(
+                    Some(owner.instance_id.as_str()),
+                    store_deadline(),
+                    "connection_retry_marker",
+                )
                 .await
-                .map_err(unavailable)?;
-            let write = async {
-                ownership
-                    .fence_transaction_typed(owner, &mut session)
-                    .await?;
-                self.apply_connection_retry(fence, &mutation, &mut session)
-                    .await
-                    .map_err(FenceError::Driver)
-            }
-            .await;
-            match write {
-                Ok(true) => match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => return Ok(true),
-                    CommitOutcome::Retry(_) => continue,
-                    CommitOutcome::Unknown(error) => {
-                        let Some(committed) = &committed else {
-                            return Err(unavailable(error));
-                        };
-                        let found = self.agents.find_one(committed.clone()).await;
-                        return match found.map_err(unavailable)? {
-                            Some(_) => Ok(true),
-                            None => Err(unavailable(error)),
-                        };
-                    }
-                    CommitOutcome::Failed(error) => return Err(unavailable(error)),
-                },
-                outcome => {
-                    session.abort_guarded().await.map_err(unavailable)?;
-                    match outcome {
-                        Ok(false) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
-                            return Ok(false)
+                .map_err(AdmittedOpenError::into_store)?;
+            let step = with_member_permit(admission, async {
+                start_transaction(&mut session).await.map_err(unavailable)?;
+                let write = async {
+                    ownership
+                        .fence_transaction_typed(owner, &mut session)
+                        .await?;
+                    self.apply_connection_retry(fence, &mutation, &mut session)
+                        .await
+                        .map_err(FenceError::Driver)
+                }
+                .await;
+                match write {
+                    Ok(true) => match commit_transaction(&mut session).await {
+                        CommitOutcome::Committed => Ok(Some(Ok(true))),
+                        CommitOutcome::Retry(_) => Ok(None),
+                        CommitOutcome::Unknown(error) => Ok(Some(Err(error))),
+                        CommitOutcome::Failed(error) => Err(unavailable(error)),
+                    },
+                    outcome => {
+                        session.abort_guarded().await.map_err(unavailable)?;
+                        match outcome {
+                            Ok(false) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
+                                Ok(Some(Ok(false)))
+                            }
+                            Err(FenceError::Driver(ref error)) if is_transient(error) => Ok(None),
+                            Err(error) => Err(error.into_store()),
+                            Ok(true) => unreachable!(),
                         }
-                        Err(FenceError::Driver(ref error)) if is_transient(error) => continue,
-                        Err(error) => return Err(error.into_store()),
-                        Ok(true) => unreachable!(),
                     }
+                }
+            })
+            .await?;
+            match step {
+                None => continue,
+                Some(Ok(applied)) => return Ok(applied),
+                Some(Err(error)) => {
+                    let Some(committed) = &committed else {
+                        return Err(unavailable(error));
+                    };
+                    return match self
+                        .agents
+                        .find_one(committed.clone())
+                        .await
+                        .map_err(unavailable)?
+                    {
+                        Some(_) => Ok(true),
+                        None => Err(unavailable(error)),
+                    };
                 }
             }
         }

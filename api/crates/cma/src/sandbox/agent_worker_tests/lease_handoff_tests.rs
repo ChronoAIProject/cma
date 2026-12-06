@@ -26,7 +26,7 @@ async fn committed_open_hands_off_one_command_through_publication_failures() {
         PublicationFault::UnknownCommit,
         PublicationFault::OwnerMetadata,
     ] {
-        verify_publication_handoff(fault).await;
+        crate::store::transaction_terminal::box_future(|| verify_publication_handoff(fault)).await;
     }
 }
 
@@ -225,7 +225,9 @@ async fn verify_publication_handoff(fault: PublicationFault) {
     )
     .await;
     authority
-        .run(worker.run_scheduled(&command_id))
+        .run(crate::store::transaction_terminal::box_future(|| {
+            worker.run_scheduled(&command_id)
+        }))
         .await
         .unwrap()
         .unwrap();

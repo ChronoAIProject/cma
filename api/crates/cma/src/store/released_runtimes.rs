@@ -100,6 +100,33 @@ impl MongoReleasedRuntimes {
         Ok(session)
     }
 
+    pub(crate) async fn admitted_session(
+        &self,
+        ownership: Option<&super::agent_ownership::MongoAgentOwnership>,
+    ) -> Result<
+        (
+            ClientSession,
+            Option<super::transaction_terminal::AdmittedTransaction>,
+        ),
+        SandboxStoreError,
+    > {
+        use super::agent_ownership::admission::{admit_session, store_deadline, AdmittedOpenError};
+        let member =
+            ownership.and_then(super::agent_ownership::MongoAgentOwnership::admitted_member);
+        admit_session(
+            self.database.client(),
+            ownership,
+            member,
+            store_deadline(),
+            "runtime_release",
+        )
+        .await
+        .map_err(|error| match error {
+            AdmittedOpenError::Timeout => SandboxStoreError::Conflict,
+            AdmittedOpenError::Driver(error) => unavailable(error),
+        })
+    }
+
     fn id(&self, lane: ReleasedLane) -> String {
         format!("{}:{}", self.deployment, lane_key(lane))
     }

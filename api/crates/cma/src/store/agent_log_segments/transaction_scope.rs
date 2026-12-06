@@ -328,8 +328,10 @@ impl<'session> TransactionScope<'session> {
         candidate: &layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>,
         member_instance_id: &str,
         now: std::time::SystemTime,
-    ) -> Result<Option<crate::store::agent_control_store::StagedAgentControl>, SandboxStoreError>
-    {
+    ) -> Result<
+        Option<crate::store::agent_control_store::StagedAgentControl>,
+        crate::store::agent_control_store::StageControlError,
+    > {
         store
             .stage_scoped_agent_control(self.session, candidate, member_instance_id, now)
             .await

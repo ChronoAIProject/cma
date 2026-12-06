@@ -421,19 +421,26 @@ pub(in crate::sandbox) mod scoped_startup {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn c3_first_prompt_commits_with_ready() {
-    super::startup_cases::startup_is_isolated_receipted_published_and_records_runtime_updates()
-        .await;
-    super::create_completion_tests::ordinary_completion_is_after_ready_has_open_phases_and_does_not_repeat().await;
-    super::create_completion_tests::first_prompt_commits_with_ready().await;
+    use crate::store::transaction_terminal::box_future;
+    box_future(
+        super::startup_cases::startup_is_isolated_receipted_published_and_records_runtime_updates,
+    )
+    .await;
+    box_future(super::create_completion_tests::ordinary_completion_is_after_ready_has_open_phases_and_does_not_repeat).await;
+    box_future(super::create_completion_tests::first_prompt_commits_with_ready).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn c3f_ready_commit_loss_does_not_resend_first_command() {
-    super::first_message_publication_tests::ready_commit_reply_loss(false).await;
-    super::first_message_publication_tests::unconfirmed_ready_stays_in_recovery().await;
-    super::first_message_publication_tests::preempt_ready_replay().await;
-    super::first_message_cases::crash_before_first_prompt_write_keeps_the_original_binding().await;
+    use crate::store::transaction_terminal::box_future;
+    box_future(|| super::first_message_publication_tests::ready_commit_reply_loss(false)).await;
+    box_future(super::first_message_publication_tests::unconfirmed_ready_stays_in_recovery).await;
+    box_future(super::first_message_publication_tests::preempt_ready_replay).await;
+    box_future(
+        super::first_message_cases::crash_before_first_prompt_write_keeps_the_original_binding,
+    )
+    .await;
 }
 
 #[tokio::test]

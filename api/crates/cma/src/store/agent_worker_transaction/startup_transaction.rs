@@ -9,7 +9,7 @@ use crate::store::{
         abort_with_acknowledgment, commit_transaction, confirm_precommit_abort, is_transient,
         CommitOutcome,
     },
-    transaction_terminal::{with_member_permit_until_settled, AdmittedTransaction},
+    transaction_terminal::{run_admitted_until_settled, AdmittedTransaction},
 };
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use futures_util::future::BoxFuture;
@@ -59,7 +59,7 @@ pub(in crate::store) fn run<'a, C: Sync, T: Send + 'static>(
         + Sync
         + 'a,
 ) -> BoxFuture<'a, Result<Outcome<T>, SandboxStoreError>> {
-    Box::pin(run_attempts(
+    run_boxed(
         (&store.client, store.agent_ownership.as_deref()),
         member,
         operation,
@@ -69,6 +69,23 @@ pub(in crate::store) fn run<'a, C: Sync, T: Send + 'static>(
             let staged = stage(context, scope);
             Box::pin(async move { staged.await.map_err(WriteError::from) })
         },
+    )
+}
+
+#[inline(never)]
+pub(crate) fn run_boxed<'a, C: Sync, T: Send + 'a>(
+    target: (&'a mongodb::Client, Option<&'a MongoAgentOwnership>),
+    member: &'a str,
+    operation: &'static str,
+    deadline: Instant,
+    context: &'a C,
+    stage: impl for<'s> Fn(&'s C, TransactionScope<'s>) -> BoxFuture<'s, Result<(T, bool), WriteError>>
+        + Send
+        + Sync
+        + 'a,
+) -> BoxFuture<'a, Result<Outcome<T>, SandboxStoreError>> {
+    Box::pin(run_attempts(
+        target, member, operation, deadline, context, stage,
     ))
 }
 
@@ -98,7 +115,7 @@ impl From<GuardedWriteError> for WriteError {
     }
 }
 
-pub(crate) async fn run_attempts<C: Sync, T: Send>(
+async fn run_attempts<C: Sync, T: Send>(
     (client, ownership): (&mongodb::Client, Option<&MongoAgentOwnership>),
     member: &str,
     operation: &'static str,
@@ -132,9 +149,9 @@ pub(crate) async fn run_attempts<C: Sync, T: Send>(
             return Ok(deadline_outcome(last_abort));
         }
         let admission = Some(AdmittedTransaction::with_permit(permit, &session));
-        let result = with_member_permit_until_settled(
+        let result = run_admitted_until_settled(
             admission,
-            async {
+            || async {
                 let staged = timeout_at(deadline, async {
                     match TransactionScope::start_agent_control(&mut session).await {
                         Ok(scope) => Ok(stage(context, scope).await),

@@ -40,6 +40,7 @@ pub(super) use restart_dispatch::{
 };
 
 mod retry;
+mod retry_history;
 
 const RETRY_FIELD: &str = "agent_control_retry";
 

@@ -16,7 +16,7 @@ use super::sandbox_mongo::{
 };
 
 mod acquisition;
-pub(super) mod admission;
+pub(crate) mod admission;
 mod binding_diagnostics;
 mod effects;
 pub(in crate::store) use effects::WORK_EPOCH;
@@ -159,6 +159,12 @@ impl MongoAgentOwnership {
         } else {
             "agent_effect"
         };
+        if self.uses_member_admission(&token.instance_id)
+            && !super::transaction_terminal::session_is_admitted(session.id())
+        {
+            tracing::error!(target: "cma_member_write", agent_id = %token.agent_id,
+                owner_epoch = token.epoch, operation, "Unadmitted manager member fence write");
+        }
         let trace = super::member_write_diagnostics::MemberWrite::start(
             operation,
             &token.instance_id,

@@ -17,12 +17,13 @@ use crate::store::{
     agent_capacity_recovery::source::envelope_filter,
     agent_log_integrity::{carry_integrity_for_revision, TransactionLogError},
     agent_log_segments::{active_proof, ordinary},
+    agent_ownership::admission::{store_deadline, AdmittedOpenError},
     agents::{self, agent_replacement_fields},
     sandbox_mongo::{
         commit_transaction, is_transient, start_transaction, CommitOutcome, MongoSandboxStore,
         TRANSACTION_ATTEMPTS,
     },
-    transaction_terminal::GuardedTerminal as _,
+    transaction_terminal::{with_member_permit, GuardedTerminal as _},
     work_publication::{self, FenceError},
 };
 
@@ -192,44 +193,61 @@ pub(super) async fn claim(
         .as_ref()
         .and(authority.as_ref())
         .map(|authority| authority.token.epoch);
+    let member = authority
+        .as_ref()
+        .map(|authority| authority.token.instance_id.as_str());
     let now = rfc3339_at(now);
     for attempt in 0..TRANSACTION_ATTEMPTS {
         crate::store::contention::backoff(attempt).await;
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        match start_transaction(&mut session).await {
-            Ok(()) => {}
-            Err(error) if is_transient(&error) => continue,
-            Err(error) => return Err(unavailable(error)),
-        }
-        match claim_transaction(
-            store,
-            scope,
-            candidate,
-            &now,
-            lease_duration,
-            epoch,
-            &mut session,
-        )
-        .await
-        {
-            Ok(Some(agent)) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(Some(agent)),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
-                    return Err(unavailable(error))
-                }
-            },
-            outcome => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                match outcome {
-                    Ok(None) => return Ok(None),
-                    Err(FenceError::Driver(error)) if is_transient(&error) => continue,
-                    Err(FenceError::Driver(error)) => return Err(unavailable(error)),
-                    Err(FenceError::Domain(SandboxStoreError::Conflict)) => return Ok(None),
-                    Err(FenceError::Domain(error)) => return Err(error),
-                    Ok(Some(_)) => unreachable!("successful claims commit"),
+        let (mut session, admission) = store
+            .open_admitted_session(member, store_deadline(), "skill_claim")
+            .await
+            .map_err(|error| match error {
+                AdmittedOpenError::Timeout => SandboxStoreError::Unavailable(
+                    "member write admission deadline exceeded".into(),
+                ),
+                AdmittedOpenError::Driver(error) => unavailable(error),
+            })?;
+        let outcome = with_member_permit(admission, async {
+            match start_transaction(&mut session).await {
+                Ok(()) => {}
+                Err(error) if is_transient(&error) => return Ok(None),
+                Err(error) => return Err(unavailable(error)),
+            }
+            match claim_transaction(
+                store,
+                scope,
+                candidate,
+                &now,
+                lease_duration,
+                epoch,
+                &mut session,
+            )
+            .await
+            {
+                Ok(Some(agent)) => match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => Ok(Some(Some(agent))),
+                    CommitOutcome::Retry(_) => Ok(None),
+                    CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
+                        Err(unavailable(error))
+                    }
+                },
+                outcome => {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    match outcome {
+                        Ok(None) => Ok(Some(None)),
+                        Err(FenceError::Driver(error)) if is_transient(&error) => Ok(None),
+                        Err(FenceError::Driver(error)) => Err(unavailable(error)),
+                        Err(FenceError::Domain(SandboxStoreError::Conflict)) => Ok(Some(None)),
+                        Err(FenceError::Domain(error)) => Err(error),
+                        Ok(Some(_)) => unreachable!("successful claims commit"),
+                    }
                 }
             }
+        })
+        .await?;
+        if let Some(claimed) = outcome {
+            return Ok(claimed);
         }
     }
     Err(SandboxStoreError::Conflict)

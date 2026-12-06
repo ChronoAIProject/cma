@@ -137,7 +137,9 @@ pub(super) async fn preempt_ready_replay() {
             .await;
             let authority = fixture.authority(&agent).await;
             authority
-                .run(worker.run_scheduled(&id))
+                .run(crate::store::transaction_terminal::box_future(|| {
+                    worker.run_scheduled(&id)
+                }))
                 .await
                 .unwrap()
                 .unwrap();
@@ -157,7 +159,10 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
         agent,
         lease,
         original,
-    } = lose_ready_commit_reply(!recover_attachment, None).await;
+    } = crate::store::transaction_terminal::box_future(|| {
+        lose_ready_commit_reply(!recover_attachment, None)
+    })
+    .await;
     let ready = fixture.harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     assert_eq!(
@@ -214,7 +219,9 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
             super::sdk_conformance_tests::command_worker_for_startup(&fixture.harness, holder)
                 .await;
         authority
-            .run(worker.run_scheduled(&command_id))
+            .run(crate::store::transaction_terminal::box_future(|| {
+                worker.run_scheduled(&command_id)
+            }))
             .await
             .unwrap()
             .unwrap();
@@ -430,7 +437,9 @@ pub(super) async fn crash_before_first_prompt_write_keeps_the_original_binding()
     )
     .await;
     tokio::time::timeout(Duration::from_secs(10), async {
-        let run = authority.run(worker.run_scheduled(&id));
+        let run = authority.run(crate::store::transaction_terminal::box_future(|| {
+            worker.run_scheduled(&id)
+        }));
         tokio::pin!(run);
         tokio::select! {
             reached = before_write => reached.expect("dispatch reached its writer"),
@@ -477,7 +486,9 @@ pub(super) async fn crash_before_first_prompt_write_keeps_the_original_binding()
     )
     .await;
     authority
-        .run(successor.run_scheduled(&id))
+        .run(crate::store::transaction_terminal::box_future(|| {
+            successor.run_scheduled(&id)
+        }))
         .await
         .unwrap()
         .unwrap();

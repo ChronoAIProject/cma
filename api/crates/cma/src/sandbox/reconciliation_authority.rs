@@ -66,6 +66,7 @@ impl StartupCheckpoint {
     /// scan and ignores pages collected under the predecessor's authority.
     pub(super) async fn advance(
         members: &Collection<Document>,
+        ownership: Option<&crate::store::agent_ownership::MongoAgentOwnership>,
         scope: &WorkScope<'_>,
         previous: Option<&ScopedCursor<String>>,
         next: Option<&ScopedCursor<String>>,
@@ -96,16 +97,17 @@ impl StartupCheckpoint {
             );
         }
         let after = next.map_or(Bson::Null, |cursor| Bson::String(cursor.after.clone()));
-        let result = members
-            .update_one(
-                filter,
-                doc! { "$set": { STARTUP_CURSOR: {
-                    "placement_revision": revision,
-                    "after": after,
-                } } },
-            )
-            .await
-            .map_err(mongo_unavailable)?;
+        let update =
+            doc! { "$set": { STARTUP_CURSOR: { "placement_revision": revision, "after": after } } };
+        let result = crate::store::agent_ownership::admission::admit_member_update(
+            members,
+            ownership,
+            scope.member_instance_id,
+            filter,
+            update,
+            "reconcile_startup_checkpoint",
+        )
+        .await?;
         if result.matched_count != 1 {
             return Err(SandboxStoreError::Conflict);
         }
@@ -286,6 +288,7 @@ pub(super) mod binding_fixture {
             client: &publication_client,
             sandboxes: &publication_sandboxes,
             members: registered.then_some(&publication_members),
+            ownership: None,
             routing: &routing,
             shutdown: &signal,
             sandbox_admitted: &wake,

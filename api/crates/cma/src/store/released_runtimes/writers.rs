@@ -323,18 +323,30 @@ impl MongoReleasedRuntimes {
                 None,
                 Some(session.id()),
             );
-            let fenced = trace.observe(members_collection(&self.database)
-                .update_one(
-                    doc! {
-                        "_id": id, "draining": false,
-                        "protocol": i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION),
-                        "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-                    },
-                    doc! {"$inc": {"runtime_release_fence": 1_i64}},
+            let fenced = trace
+                .observe(
+                    members_collection(&self.database)
+                        .update_one(
+                            doc! {
+                                "_id": id, "draining": false,
+                                "protocol": i64::from(layer2_core::agent_ownership::PROTOCOL_VERSION),
+                                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+                            },
+                            doc! {"$inc": {"runtime_release_fence": 1_i64}},
+                        )
+                        .session(&mut *session),
                 )
-                .session(&mut *session))
                 .await
-                .map_err(unavailable)?;
+                .map_err(|error| {
+                    if crate::store::driver_code(&error) == Some(112) {
+                        SandboxStoreError::Unavailable(
+                            crate::store::agent_worker_transaction::startup_transaction::WRITE_CONFLICT
+                                .into(),
+                        )
+                    } else {
+                        unavailable(error)
+                    }
+                })?;
             matched(fenced.matched_count)?;
         }
         if !holder_ready || !live.is_empty() {

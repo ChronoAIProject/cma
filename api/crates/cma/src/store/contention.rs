@@ -16,7 +16,7 @@ pub(in crate::store) fn delay(attempt: usize, jitter: u64) -> Duration {
 }
 
 /// Draw fresh jitter for each retry; the first attempt neither draws nor sleeps.
-pub(in crate::store) async fn backoff(attempt: usize) {
+pub(crate) async fn backoff(attempt: usize) {
     if attempt > 0 {
         // Give the competing writer time to commit instead of exhausting all
         // five attempts in one burst. Each retry opens a new snapshot/session.

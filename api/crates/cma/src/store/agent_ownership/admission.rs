@@ -82,7 +82,7 @@ impl Drop for MaintenanceWaiter<'_> {
     }
 }
 
-pub(in crate::store) struct MemberPermit(Arc<MemberAdmission>, Option<AdmissionTiming>);
+pub(crate) struct MemberPermit(Arc<MemberAdmission>, Option<AdmissionTiming>);
 
 impl MemberPermit {
     pub(in crate::store) fn diagnostic_id(&self) -> Option<u64> {
@@ -96,14 +96,123 @@ impl Drop for MemberPermit {
     }
 }
 
+pub(crate) enum AdmittedOpenError {
+    Timeout,
+    Driver(mongodb::error::Error),
+}
+
+impl AdmittedOpenError {
+    pub(crate) fn into_store(self) -> layer2_core::sandbox::store::SandboxStoreError {
+        match self {
+            Self::Timeout => layer2_core::sandbox::store::SandboxStoreError::Unavailable(
+                "member write admission deadline exceeded".into(),
+            ),
+            Self::Driver(error) => {
+                layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string())
+            }
+        }
+    }
+
+    pub(crate) fn into_conflict(self) -> layer2_core::sandbox::store::SandboxStoreError {
+        match self {
+            Self::Timeout => layer2_core::sandbox::store::SandboxStoreError::Conflict,
+            Self::Driver(error) => {
+                layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string())
+            }
+        }
+    }
+}
+
+pub(crate) async fn admit_member_update(
+    members: &mongodb::Collection<mongodb::bson::Document>,
+    ownership: Option<&MongoAgentOwnership>,
+    member: &str,
+    filter: mongodb::bson::Document,
+    update: mongodb::bson::Document,
+    operation: &'static str,
+) -> Result<mongodb::results::UpdateResult, layer2_core::sandbox::store::SandboxStoreError> {
+    let mut last_conflict = None;
+    for attempt in 0..crate::store::TRANSACTION_ATTEMPTS {
+        crate::store::contention_backoff(attempt).await;
+        let _permit = match ownership {
+            Some(ownership) => ownership
+                .admit_member_write(member, store_deadline(), operation)
+                .await
+                .map_err(|_| layer2_core::sandbox::store::SandboxStoreError::Conflict)?,
+            None => None,
+        };
+        match members.update_one(filter.clone(), update.clone()).await {
+            Ok(result) => return Ok(result),
+            Err(error) if crate::store::driver_code(&error) == Some(112) => {
+                last_conflict = Some(error);
+            }
+            Err(error) => {
+                return Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(
+                    error.to_string(),
+                ));
+            }
+        }
+    }
+    Err(last_conflict.map_or(
+        layer2_core::sandbox::store::SandboxStoreError::Conflict,
+        |error| layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string()),
+    ))
+}
+
+pub(crate) fn store_deadline() -> Instant {
+    Instant::now()
+        + std::time::Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS)
+}
+
+pub(crate) async fn admit_session(
+    client: &mongodb::Client,
+    ownership: Option<&MongoAgentOwnership>,
+    member: Option<&str>,
+    deadline: Instant,
+    operation: &'static str,
+) -> Result<
+    (
+        mongodb::ClientSession,
+        Option<crate::store::transaction_terminal::AdmittedTransaction>,
+    ),
+    AdmittedOpenError,
+> {
+    let permit = match (ownership, member) {
+        (Some(ownership), Some(member)) => ownership
+            .admit_member_write(member, deadline, operation)
+            .await
+            .map_err(|_| AdmittedOpenError::Timeout)?,
+        _ => None,
+    };
+    let session = if permit.is_some() {
+        timeout_at(deadline, client.start_session())
+            .await
+            .map_err(|_| AdmittedOpenError::Timeout)?
+            .map_err(AdmittedOpenError::Driver)?
+    } else {
+        client
+            .start_session()
+            .await
+            .map_err(AdmittedOpenError::Driver)?
+    };
+    let admission = permit.map(|permit| {
+        crate::store::transaction_terminal::AdmittedTransaction::new(permit, &session)
+    });
+    Ok((session, admission))
+}
+
 impl MongoAgentOwnership {
-    pub(in crate::store) fn uses_member_admission(&self, member: &str) -> bool {
+    pub(crate) fn admitted_member(&self) -> Option<&str> {
+        self.admission.as_ref().map(|gate| gate.member.as_str())
+    }
+
+    pub(crate) fn uses_member_admission(&self, member: &str) -> bool {
         self.admission
             .as_ref()
             .is_some_and(|gate| gate.member == member)
     }
 
-    pub(in crate::store) async fn admit_member_write(
+    pub(crate) async fn admit_member_write(
         &self,
         member: &str,
         deadline: Instant,
@@ -114,15 +223,10 @@ impl MongoAgentOwnership {
         };
         let started = Instant::now();
         let mut timing = AdmissionTiming::start(member, operation, started, deadline);
-        let maintenance = !matches!(
+        let maintenance = matches!(
             operation,
-            "publish_connection"
-                | "acquire"
-                | "startup_claim"
-                | "startup_custody"
-                | "startup_open_pin"
-                | "startup_ready"
-        ) && !super::super::agent_control_attempt::is_effect_operation(operation);
+            "heartbeat" | "drain" | "renew" | "renew_batch" | "renew_lifecycle"
+        );
         let mut permit = gate.acquire(deadline, maintenance).await;
         if let Ok(permit) = &mut permit {
             if let Some(timing) = &mut timing {

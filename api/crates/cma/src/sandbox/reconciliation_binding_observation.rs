@@ -5,8 +5,14 @@ use crate::{
         bound_store_step, scope_is_current, ScopedBindingStore, STORE_STEP,
     },
     store::{
-        agent_ownership::active_member, commit_transaction, start_transaction,
-        transaction_terminal::GuardedTerminal, CommitOutcome,
+        agent_ownership::{
+            active_member,
+            admission::{admit_session, store_deadline, AdmittedOpenError},
+            MongoAgentOwnership,
+        },
+        commit_transaction, contention_backoff, is_transient, start_transaction,
+        transaction_terminal::{with_member_permit, GuardedTerminal},
+        CommitOutcome, TRANSACTION_ATTEMPTS,
     },
 };
 use cma_am_mongo_primitives::guarded::{
@@ -52,6 +58,7 @@ pub(in crate::sandbox::reconciliation) struct MongoBindingPublisher<'a> {
     pub client: &'a Client,
     pub sandboxes: &'a Collection<Document>,
     pub members: Option<&'a Collection<Document>>,
+    pub ownership: Option<&'a MongoAgentOwnership>,
     pub routing: &'a DispatchRouting,
     pub shutdown: &'a watch::Receiver<bool>,
     pub sandbox_admitted: &'a Notify,
@@ -88,61 +95,110 @@ impl ScopedBindingStore for MongoBindingPublisher<'_> {
         scope: &WorkScope<'_>,
         observation: BindingObservation<'_>,
     ) -> Result<Publication, SandboxStoreError> {
-        if !scope_is_current(self.routing, scope, self.shutdown) {
-            return Ok(Publication::Superseded);
+        enum StepError {
+            Retry(mongodb::error::Error),
+            Unknown(SandboxStoreError),
+            Store(SandboxStoreError),
         }
-        let mut session = bound_store_step(STORE_STEP, "binding transaction start", async {
-            let mut session = self.client.start_session().await.map_err(mongo_error)?;
-            start_transaction(&mut session).await.map_err(mongo_error)?;
-            Ok(session)
-        })
-        .await?;
-        let result = bound_store_step(STORE_STEP, "binding transaction write", async {
-            if let Some(members) = self.members {
-                let identity = doc! { "_id": scope.member_instance_id };
-                // Opening with a read avoids leaving a member write locked when
-                // the first command is cancelled by shutdown.
-                members
-                    .find_one(identity)
-                    .projection(doc! { "_id": 1 })
-                    .session(&mut session)
-                    .await
-                    .map_err(mongo_error)?;
-                let confirmed = members
-                    .update_one(
-                        active_member(scope),
-                        doc! { "$inc": { "effect_revision": 1_i64 } },
-                    )
-                    .session(&mut session)
-                    .await
-                    .map_err(mongo_error)?
-                    .matched_count
-                    == 1;
-                if !confirmed {
-                    return Ok(Publication::Superseded);
-                }
+        let step_err = |error: mongodb::error::Error| {
+            if is_transient(&error) {
+                StepError::Retry(error)
+            } else {
+                StepError::Store(mongo_error(error))
             }
+        };
+        let mut last_retry = None;
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            contention_backoff(attempt).await;
             if !scope_is_current(self.routing, scope, self.shutdown) {
                 return Ok(Publication::Superseded);
             }
-            let result = observation.publish_in(self.sandboxes, &mut session).await?;
-            Ok(if scope_is_current(self.routing, scope, self.shutdown) {
-                result
-            } else {
-                Publication::Superseded
-            })
-        })
-        .await;
-        if !matches!(result, Ok(Publication::Published)) {
-            bound_store_step(STORE_STEP, "binding transaction abort", async {
-                session.abort_guarded().await.map_err(mongo_error)
-            })
-            .await?;
-            return result;
-        }
-        observation
-            .resolve_commit(self.sandboxes, STORE_STEP, commit_transaction(&mut session))
+            let deadline = store_deadline().min(tokio::time::Instant::now() + STORE_STEP);
+            let member = self.members.map(|_| scope.member_instance_id);
+            let (mut session, admission) = admit_session(
+                self.client,
+                self.ownership,
+                member,
+                deadline,
+                "reconcile_binding",
+            )
             .await
+            .map_err(AdmittedOpenError::into_store)?;
+            let outcome = with_member_permit(admission, async {
+                let expired =
+                    |msg: &str| StepError::Store(SandboxStoreError::Unavailable(msg.into()));
+                tokio::time::timeout(STORE_STEP, start_transaction(&mut session))
+                    .await
+                    .map_err(|_| expired("binding transaction start deadline exceeded"))?
+                    .map_err(&step_err)?;
+                let result = tokio::time::timeout(STORE_STEP, async {
+                    if let Some(members) = self.members {
+                        // Opening with a read avoids leaving a member write locked when
+                        // the first command is cancelled by shutdown.
+                        members
+                            .find_one(doc! { "_id": scope.member_instance_id })
+                            .projection(doc! { "_id": 1 })
+                            .session(&mut session)
+                            .await
+                            .map_err(&step_err)?;
+                        if members
+                            .update_one(
+                                active_member(scope),
+                                doc! { "$inc": { "effect_revision": 1_i64 } },
+                            )
+                            .session(&mut session)
+                            .await
+                            .map_err(&step_err)?
+                            .matched_count
+                            != 1
+                        {
+                            return Ok(Publication::Superseded);
+                        }
+                    }
+                    if !scope_is_current(self.routing, scope, self.shutdown) {
+                        return Ok(Publication::Superseded);
+                    }
+                    let result = observation
+                        .publish_in(self.sandboxes, &mut session)
+                        .await
+                        .map_err(StepError::Store)?;
+                    Ok(if scope_is_current(self.routing, scope, self.shutdown) {
+                        result
+                    } else {
+                        Publication::Superseded
+                    })
+                })
+                .await
+                .unwrap_or_else(|_| Err(expired("binding transaction write deadline exceeded")));
+                if !matches!(result, Ok(Publication::Published)) {
+                    let _ = tokio::time::timeout(STORE_STEP, session.abort_guarded()).await;
+                    return result;
+                }
+                match tokio::time::timeout(STORE_STEP, commit_transaction(&mut session)).await {
+                    Ok(CommitOutcome::Committed) => Ok(Publication::Published),
+                    Ok(CommitOutcome::Retry(error)) => Err(StepError::Retry(error)),
+                    Ok(CommitOutcome::Failed(error)) => Err(StepError::Store(mongo_error(error))),
+                    Ok(CommitOutcome::Unknown(error)) => {
+                        Err(StepError::Unknown(mongo_error(error)))
+                    }
+                    Err(_) => Err(StepError::Unknown(SandboxStoreError::Unavailable(
+                        "binding commit deadline exceeded".into(),
+                    ))),
+                }
+            })
+            .await;
+            match outcome {
+                Ok(publication) => return Ok(publication),
+                Err(StepError::Retry(error)) => last_retry = Some(error),
+                Err(StepError::Unknown(uncertain)) => {
+                    return observation
+                        .confirm_unknown_commit(self.sandboxes, uncertain)
+                        .await;
+                }
+                Err(StepError::Store(error)) => return Err(error),
+            }
+        }
+        Err(last_retry.map_or(SandboxStoreError::Conflict, mongo_error))
     }
 
     fn wake_sandbox(&self, _: &SandboxId) {
@@ -175,6 +231,14 @@ impl BindingObservation<'_> {
             }
             Err(_) => SandboxStoreError::Unavailable("binding commit deadline exceeded".into()),
         };
+        self.confirm_unknown_commit(sandboxes, uncertain).await
+    }
+
+    async fn confirm_unknown_commit(
+        &self,
+        sandboxes: &Collection<Document>,
+        uncertain: SandboxStoreError,
+    ) -> Result<Publication, SandboxStoreError> {
         if bound_store_step(
             STORE_STEP,
             "binding publication readback",

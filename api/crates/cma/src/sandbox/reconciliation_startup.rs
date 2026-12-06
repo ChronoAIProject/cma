@@ -103,10 +103,14 @@ impl SandboxReconciler {
             if !scope_is_current(routing, &scope, shutdown) {
                 return Ok(StartupPage::AuthorityLost);
             }
+            let ownership = self
+                .binding_publisher
+                .as_ref()
+                .and_then(|publisher| publisher.store.agent_ownership.as_deref());
             bound_store_step(
                 STORE_STEP,
                 "startup checkpoint publication",
-                StartupCheckpoint::advance(members, &scope, after, next.as_ref()),
+                StartupCheckpoint::advance(members, ownership, &scope, after, next.as_ref()),
             )
             .await?;
             if !scope_is_current(routing, &scope, shutdown) {

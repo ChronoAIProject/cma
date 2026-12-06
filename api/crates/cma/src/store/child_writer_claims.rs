@@ -1,6 +1,7 @@
 //! Runtime-writer claims serialized with the owning Sandbox capture marker.
 use super::agent_capacity_recovery::source::envelope_filter;
 use super::agent_log_integrity::carry_integrity_for_revision;
+use super::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use super::agent_title_state::record_title_value;
 use super::sandbox_mongo::{
     commit_transaction, is_transient, signed, start_transaction, wait_for_reconciliation,
@@ -8,7 +9,7 @@ use super::sandbox_mongo::{
 };
 use super::sandboxes::read_sandbox;
 use super::{agents::read_agent, initial_worktree_claim};
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
 use layer2_core::sandbox::store::{
     AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError,
 };
@@ -62,58 +63,81 @@ pub(super) async fn persist_observed(
     }
     let mut last_transient = None;
     let mut diagnostics = diagnostics::ClaimDiagnostics::new();
+    let member = store.admitted_owner_member(&agent.id);
     for attempt in 0..TRANSACTION_ATTEMPTS {
         // The previous session has been aborted/dropped before this delay.
         // Keep exhaustion Unavailable: outer claim loops retry domain conflicts
         // and must not multiply this known-abort transaction budget.
         super::contention::backoff(attempt).await;
         diagnostics.attempt(attempt + 1);
-        let mut session = store
-            .client
-            .start_session()
+        let (mut session, admission) = match store
+            .open_admitted_session(member.as_deref(), store_deadline(), "child_writer_claim")
             .await
-            .map_err(|error| unavailable(error, ClaimDetail::Driver))?;
-        if let Err(error) = start_transaction(&mut session).await {
-            if is_transient(&error) {
-                last_transient = Some(diagnostics.transient(&error));
-                continue;
-            }
-            return Err(unavailable(error, ClaimDetail::Driver));
-        }
-        match apply(
-            store,
-            expected_revision,
-            &agent,
-            &mut session,
-            &mut diagnostics,
-        )
-        .await
         {
-            Ok(true) => {}
-            Ok(false) => {
-                let _ = session.abort_guarded().await;
-                return Ok(false);
+            Ok(opened) => opened,
+            Err(AdmittedOpenError::Timeout) => {
+                return Err(unavailable(
+                    "member write admission deadline exceeded",
+                    ClaimDetail::Driver,
+                ));
             }
-            Err(ClaimError::Domain(error)) => {
-                let _ = session.abort_guarded().await;
-                return Err(error);
+            Err(AdmittedOpenError::Driver(error)) => {
+                return Err(unavailable(error, ClaimDetail::Driver));
             }
-            Err(ClaimError::Driver(error, _)) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                last_transient = Some(diagnostics.transient(&error));
-                continue;
+        };
+        let outcome = with_member_permit(admission, async {
+            if let Err(error) = start_transaction(&mut session).await {
+                if is_transient(&error) {
+                    last_transient = Some(diagnostics.transient(&error));
+                    return Ok(None);
+                }
+                return Err(unavailable(error, ClaimDetail::Driver));
             }
-            Err(ClaimError::Driver(error, detail)) => {
-                let _ = session.abort_guarded().await;
-                return Err(unavailable(error, detail));
+            match apply(
+                store,
+                expected_revision,
+                &agent,
+                &mut session,
+                &mut diagnostics,
+            )
+            .await
+            {
+                Ok(true) => {}
+                Ok(false) => {
+                    let _ = session.abort_guarded().await;
+                    return Ok(Some(Ok(false)));
+                }
+                Err(ClaimError::Domain(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(error);
+                }
+                Err(ClaimError::Driver(error, _)) if is_transient(&error) => {
+                    let _ = session.abort_guarded().await;
+                    last_transient = Some(diagnostics.transient(&error));
+                    return Ok(None);
+                }
+                Err(ClaimError::Driver(error, detail)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(unavailable(error, detail));
+                }
             }
-        }
-        diagnostics.phase = "commit";
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(true),
-            CommitOutcome::Retry(error) => last_transient = Some(diagnostics.transient(&error)),
-            CommitOutcome::Unknown(error) => {
-                let snapshot_time = session.operation_time().ok_or_else(|| {
+            diagnostics.phase = "commit";
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Some(Ok(true))),
+                CommitOutcome::Retry(error) => {
+                    last_transient = Some(diagnostics.transient(&error));
+                    Ok(None)
+                }
+                CommitOutcome::Unknown(error) => Ok(Some(Err((error, session.operation_time())))),
+                CommitOutcome::Failed(error) => Err(unavailable(error, ClaimDetail::Driver)),
+            }
+        })
+        .await?;
+        match outcome {
+            None => continue,
+            Some(Ok(applied)) => return Ok(applied),
+            Some(Err((error, operation_time))) => {
+                let snapshot_time = operation_time.ok_or_else(|| {
                     unavailable(
                         format!("writer claim commit has no operation time: {error}"),
                         ClaimDetail::Driver,
@@ -132,9 +156,6 @@ pub(super) async fn persist_observed(
                 })
                 .await
                 .map_err(|error| unavailable(error, ClaimDetail::Driver))?;
-            }
-            CommitOutcome::Failed(error) => {
-                return Err(unavailable(error, ClaimDetail::Driver));
             }
         }
     }

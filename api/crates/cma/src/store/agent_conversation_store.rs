@@ -1,7 +1,8 @@
 //! Atomic Mongo persistence for runtime conversation updates.
 
 use crate::store::agent_log_telemetry::ScanCaller;
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
+use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::agent_live_skills::AgentSkillInstallStatus;
 use layer2_core::sandbox::store::{
@@ -13,7 +14,6 @@ use layer2_core::sandbox::{
 };
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::doc;
-use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::ReadConcern;
 use sha2::{Digest, Sha256};
 
@@ -140,87 +140,112 @@ async fn commit_conversation_inner(
     let _writer = store.agent_writes.lock(&mutation.agent.id).await;
     let _platform = store.conversation_platform_guard(&mutation).await;
     let adoption = scoped::adoption::prepare_boxed(store, &mutation, None).await?;
+    let member = store.admitted_owner_member(&mutation.agent.id);
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
         contention::backoff(attempt).await;
-        let mut session = match store.client.start_session().await {
-            Ok(session) => session,
-            Err(error) if is_transient(&error) => {
+        let (mut session, admission) = match store
+            .open_admitted_session(member.as_deref(), store_deadline(), "agent_conversation")
+            .await
+        {
+            Ok(opened) => opened,
+            Err(AdmittedOpenError::Timeout) => {
+                return Err(SandboxStoreError::Unavailable(
+                    "member write admission deadline exceeded".into(),
+                ))
+            }
+            Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
                 last_transient = Some(error.to_string());
                 continue;
             }
-            Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
-        };
-        let mut scope = match TransactionScope::start(&mut session).await {
-            Ok(scope) => scope,
-            Err(error) if is_transient(&error) => {
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
-        };
-        let applied = scoped::adoption::apply_boxed(
-            scoped::PublicationSource::Conversation,
-            store,
-            &mutation,
-            None,
-            None,
-            adoption.as_ref(),
-            &mut scope,
-        )
-        .await;
-        scope.release();
-        let receipt = match applied {
-            Ok(receipt) => receipt,
-            Err(ApplyError::Domain(error)) => {
-                let _ = session.abort_guarded().await;
-                return Err(error);
-            }
-            Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                let write_conflict = match error.kind.as_ref() {
-                    ErrorKind::Command(error) => error.code == 112,
-                    ErrorKind::Write(WriteFailure::WriteError(error)) => error.code == 112,
-                    _ => false,
-                };
-                if write_conflict {
-                    let operation = match mutation.agent_logs.as_slice() {
-                        [AgentLogKind::TitleSet { source, .. }] if source == "owner_override" => {
-                            Some("rename")
-                        }
-                        [AgentLogKind::SkillInstallationChanged {
-                            status: AgentSkillInstallStatus::Pending,
-                            ..
-                        }] => Some("skill_install"),
-                        [AgentLogKind::OperationDeliveryChanged {
-                            operation: AgentOperationKind::UpdateSettings,
-                            state: AgentOperationDelivery::DispatchFenced,
-                            ..
-                        }] => Some("settings"),
-                        _ => None,
-                    };
-                    if let Some(operation) = operation {
-                        tracing::debug!(
-                            target: "cma::agent_manager::writer_publication",
-                            parent: None,
-                            agent_sha256 = %format_args!("{:x}", Sha256::digest(mutation.agent.id.as_str().as_bytes())),
-                            operation,
-                            failure = "known_aborted_cas",
-                            "Agent writer publication transaction aborted before retry"
-                        );
-                    }
-                }
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            Err(ApplyError::Driver(error)) => {
-                let _ = session.abort_guarded().await;
+            Err(AdmittedOpenError::Driver(error)) => {
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
         };
-        admission::require_current(&mutation, &mut session).await?;
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => {
+        let step = run_admitted(admission, || async {
+            let mut scope = match TransactionScope::start(&mut session).await {
+                Ok(scope) => scope,
+                Err(error) if is_transient(&error) => {
+                    last_transient = Some(error.to_string());
+                    return Ok(None);
+                }
+                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
+            };
+            let applied = scoped::adoption::apply_boxed(
+                scoped::PublicationSource::Conversation,
+                store,
+                &mutation,
+                None,
+                None,
+                adoption.as_ref(),
+                &mut scope,
+            )
+            .await;
+            scope.release();
+            let receipt = match applied {
+                Ok(receipt) => receipt,
+                Err(ApplyError::Domain(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(error);
+                }
+                Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                    let _ = session.abort_guarded().await;
+                    if crate::store::driver_code(&error) == Some(112) {
+                        let operation = match mutation.agent_logs.as_slice() {
+                            [AgentLogKind::TitleSet { source, .. }]
+                                if source == "owner_override" =>
+                            {
+                                Some("rename")
+                            }
+                            [AgentLogKind::SkillInstallationChanged {
+                                status: AgentSkillInstallStatus::Pending,
+                                ..
+                            }] => Some("skill_install"),
+                            [AgentLogKind::OperationDeliveryChanged {
+                                operation: AgentOperationKind::UpdateSettings,
+                                state: AgentOperationDelivery::DispatchFenced,
+                                ..
+                            }] => Some("settings"),
+                            _ => None,
+                        };
+                        if let Some(operation) = operation {
+                            tracing::debug!(
+                                target: "cma::agent_manager::writer_publication",
+                                parent: None,
+                                agent_sha256 = %format_args!("{:x}", Sha256::digest(mutation.agent.id.as_str().as_bytes())),
+                                operation,
+                                failure = "known_aborted_cas",
+                                "Agent writer publication transaction aborted before retry"
+                            );
+                        }
+                    }
+                    last_transient = Some(error.to_string());
+                    return Ok(None);
+                }
+                Err(ApplyError::Driver(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
+            };
+            admission::require_current(&mutation, &mut session).await?;
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Some(Ok(receipt))),
+                CommitOutcome::Retry(error) => {
+                    last_transient = Some(error.to_string());
+                    Ok(None)
+                }
+                CommitOutcome::Unknown(error) => {
+                    Ok(Some(Err((receipt, session.operation_time(), error))))
+                }
+                CommitOutcome::Failed(error) => {
+                    Err(SandboxStoreError::Unavailable(error.to_string()))
+                }
+            }
+        })
+        .await?;
+        match step {
+            None => continue,
+            Some(Ok(receipt)) => {
                 crate::telemetry::work::admission_writer_committed(
                     &receipt.agent,
                     previous_revision,
@@ -231,9 +256,8 @@ async fn commit_conversation_inner(
                 publish_work(store, &receipt.logs, "committed");
                 return Ok(receipt.logs);
             }
-            CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-            CommitOutcome::Unknown(error) => {
-                let snapshot_time = session.operation_time().ok_or_else(|| {
+            Some(Err((receipt, op_time, error))) => {
+                let snapshot_time = op_time.ok_or_else(|| {
                     SandboxStoreError::Unavailable(format!(
                         "agent conversation commit remained unknown without an operation time: {error}"
                     ))
@@ -247,9 +271,6 @@ async fn commit_conversation_inner(
                     error,
                 )
                 .await;
-            }
-            CommitOutcome::Failed(error) => {
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
         }
     }

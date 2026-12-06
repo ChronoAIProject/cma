@@ -307,9 +307,11 @@ pub(crate) use checkpoint_storage::CheckpointBlobStore;
 #[cfg(test)]
 pub(crate) use checkpoint_storage::RetiredCheckpointStorage;
 pub(crate) use codex_subscriptions::MongoSubscriptionStore;
+pub(crate) use contention::backoff as contention_backoff;
 pub(crate) use default_profiles::DefaultProfileSpec;
 pub use directory::MongoUserDirectoryStore;
 pub(crate) use encryption::AuthEncryptionKey;
+pub(crate) use member_write_diagnostics::driver_code;
 pub use mongo::MongoStores;
 pub use operation::MongoOperationStore;
 pub use registration_capacity::MongoRegistrationCapacityStore;
@@ -317,7 +319,8 @@ pub(crate) use sandbox_credentials::{
     custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,
 };
 pub(crate) use sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
+    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
+    CommitOutcome, TRANSACTION_ATTEMPTS,
 };
 pub use sandbox_mongo::{MongoProfileStore, MongoSandboxStore};
 pub use settings::MongoPlatformSettingsStore;

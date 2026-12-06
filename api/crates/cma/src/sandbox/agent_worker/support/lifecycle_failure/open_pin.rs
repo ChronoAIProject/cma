@@ -24,7 +24,7 @@ impl ScopedTimeout<'_> {
         supplied: Option<&[ResolvedAgentSkill]>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let deadline = startup_transaction::cutoff(Some(context.lease.deadline_at_ms));
-        let attempt = startup_transaction::run_attempts(
+        let attempt = startup_transaction::run_boxed(
             (&self.writes.client, Some(self.writes.ownership.as_ref())),
             &self.claim.lease.owner_member,
             "startup_open_pin",

@@ -1,9 +1,30 @@
-use layer2_core::sandbox::store::{ReopenRefusalFence, SandboxStoreError};
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::store::{
+    ReopenRefusalFence, SandboxLifecycleMutation, SandboxStoreError,
+};
+use layer2_core::sandbox::{AgentLogKind, Sandbox};
 use mongodb::{bson::doc, ClientSession};
 
 use super::{ApplyError, MongoSandboxStore};
 use crate::store::{agent_conversation_store::checkpoint, agent_ownership::FenceError, agents};
+
+pub(super) fn admitted_member<'a>(
+    store: &'a MongoSandboxStore,
+    mutation: &SandboxLifecycleMutation,
+    refusal: Option<&ReopenRefusalFence>,
+) -> Option<&'a str> {
+    if refusal.is_some()
+        || mutation.agents.iter().any(|change| {
+            change
+                .logs
+                .iter()
+                .any(|log| matches!(log, AgentLogKind::ConversationOpened { .. }))
+        })
+    {
+        store.admitted_local_member()
+    } else {
+        None
+    }
+}
 
 pub(super) async fn fence(
     store: &MongoSandboxStore,

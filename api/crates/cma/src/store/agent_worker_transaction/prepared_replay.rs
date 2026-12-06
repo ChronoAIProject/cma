@@ -38,7 +38,10 @@ pub(in crate::store) async fn publish_startup_ready(
         &(store, claim, proof, appended_at),
         |&(store, claim, proof, appended_at), mut scope| {
             Box::pin(async move {
-                let outcome = apply_startup(store, claim, proof, appended_at, &mut scope).await?;
+                let outcome = crate::store::transaction_terminal::box_future(|| {
+                    apply_startup(store, claim, proof, appended_at, &mut scope)
+                })
+                .await?;
                 let commit = outcome == StartupOutcome::Committed;
                 Ok((outcome, commit))
             })
@@ -97,11 +100,14 @@ async fn apply_startup(
     at: &str,
     scope: &mut TransactionScope<'_>,
 ) -> Result<StartupOutcome, GuardedWriteError> {
-    let (row, current, hierarchy) =
-        match admission::startup_source(store, claim, proof, scope).await? {
-            StartupSource::Fresh(snapshot) => (snapshot.row, snapshot.current, snapshot.hierarchy),
-            StartupSource::Refused(outcome) => return Ok(outcome),
-        };
+    let (row, current, hierarchy) = match crate::store::transaction_terminal::box_future(|| {
+        admission::startup_source(store, claim, proof, scope)
+    })
+    .await?
+    {
+        StartupSource::Fresh(snapshot) => (snapshot.row, snapshot.current, snapshot.hierarchy),
+        StartupSource::Refused(outcome) => return Ok(outcome),
+    };
     let Some(provenance) = super::startup_open::startup_open_provenance(claim) else {
         return Ok(StartupOutcome::Superseded);
     };

@@ -45,37 +45,54 @@ pub(in crate::store) async fn reject_lineage(
         if !scope_is_current() {
             return Ok(false);
         }
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let mut scope = TransactionScope::start(&mut session)
+        let (mut session, admission) = store
+            .open_admitted_session(
+                Some(&claim.lease.owner_member),
+                store_deadline(),
+                "startup_reject_lineage",
+            )
             .await
-            .map_err(unavailable)?;
-        let result = apply(store, claim, &mut scope, &at, &mut rejection).await;
-        let session = scope.release();
-        match result {
-            Ok(true) if scope_is_current() => {}
-            Ok(_) => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return Ok(false);
-            }
-            Err(ApplyError::Driver(error))
-                if is_transaction_write_conflict(&error) && attempt + 1 < TRANSACTION_ATTEMPTS =>
-            {
-                if confirm_precommit_abort(session).await {
-                    continue;
+            .map_err(|e| match e {
+                AdmittedOpenError::Timeout => SandboxStoreError::Conflict,
+                AdmittedOpenError::Driver(e) => unavailable(e),
+            })?;
+        let outcome = with_member_permit(admission, async {
+            let mut scope = TransactionScope::start(&mut session)
+                .await
+                .map_err(unavailable)?;
+            let result = apply(store, claim, &mut scope, &at, &mut rejection).await;
+            let session = scope.release();
+            match result {
+                Ok(true) if scope_is_current() => {}
+                Ok(_) => {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    return Ok(Some(false));
                 }
-                return Err(unavailable(error));
+                Err(ApplyError::Driver(error))
+                    if is_transaction_write_conflict(&error)
+                        && attempt + 1 < TRANSACTION_ATTEMPTS =>
+                {
+                    if confirm_precommit_abort(session).await {
+                        return Ok(None);
+                    }
+                    return Err(unavailable(error));
+                }
+                Err(error) => {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    return Err(error.into_store());
+                }
             }
-            Err(error) => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return Err(error.into_store());
+            match commit_transaction(session).await {
+                CommitOutcome::Committed => Ok(Some(true)),
+                CommitOutcome::Retry(_) => Ok(None),
+                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                    Err(unavailable(error))
+                }
             }
-        }
-        match commit_transaction(session).await {
-            CommitOutcome::Committed => return Ok(true),
-            CommitOutcome::Retry(_) => continue,
-            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                return Err(unavailable(error));
-            }
+        })
+        .await?;
+        if let Some(rejected) = outcome {
+            return Ok(rejected);
         }
     }
     Err(SandboxStoreError::Conflict)

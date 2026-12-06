@@ -253,6 +253,7 @@ impl SandboxReconciler {
             client,
             sandboxes,
             members: source.registered_membership.then_some(&members),
+            ownership: source.store.agent_ownership.as_deref(),
             routing,
             shutdown,
             sandbox_admitted: &source.store.sandbox_admitted,

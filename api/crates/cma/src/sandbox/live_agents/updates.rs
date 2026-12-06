@@ -49,7 +49,7 @@ pub(super) fn spawn_observed(
     let (finished, stopped) = oneshot::channel();
     let task = tokio::spawn(async move {
         let _finished = finished;
-        let recording = async move {
+        let recording = crate::store::transaction_terminal::box_future(|| async move {
             let Ok(attachment) = activated.await else {
                 return;
             };
@@ -104,7 +104,7 @@ pub(super) fn spawn_observed(
             if let Some(registry) = registry.upgrade() {
                 registry.connection_ended(attachment).await;
             }
-        };
+        });
         match authority {
             Some(authority) => {
                 // Normal completion already retires the exact recorder nonce.

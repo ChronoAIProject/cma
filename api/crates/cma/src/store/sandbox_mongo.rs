@@ -26,11 +26,12 @@ mod transactions;
 pub(super) use transactions::commit_checkpoint;
 pub(super) use transactions::{
     abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
-    is_transaction_write_conflict, is_transient, start_transaction_with_phase,
-    transient_retry_delay, PrecommitRefusal, TransactionStartError, WorkFenceAbort,
+    is_transaction_write_conflict, start_transaction_with_phase, transient_retry_delay,
+    PrecommitRefusal, TransactionStartError, WorkFenceAbort,
 };
 pub(crate) use transactions::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
+    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
+    CommitOutcome,
 };
 
 pub use super::profile_mongo::MongoProfileStore;
@@ -38,7 +39,7 @@ pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;
 mod topology;
 pub(super) use topology::require_transaction_topology;
 
-pub(super) const TRANSACTION_ATTEMPTS: usize = 5;
+pub(crate) const TRANSACTION_ATTEMPTS: usize = 5;
 const RECONCILIATION_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PENDING_RECONCILIATIONS: usize = 16;
 static RECONCILIATION_SLOTS: Semaphore = Semaphore::const_new(MAX_PENDING_RECONCILIATIONS);

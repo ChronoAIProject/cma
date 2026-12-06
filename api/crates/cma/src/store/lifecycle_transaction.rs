@@ -2,8 +2,9 @@
 
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::sandbox_transactions::atomic_update::recovery_quiescence_filter;
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
 use std::collections::BTreeMap;
 
 mod checkpoint_receipt;
@@ -92,6 +93,7 @@ pub(super) async fn commit_lifecycle_with_recovery(
     refusal: Option<ReopenRefusalFence>,
     recovery: Option<&OperationContext>,
 ) -> Result<(), SandboxStoreError> {
+    let member = reopen_refusal::admitted_member(store, &mutation, refusal.as_ref());
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
         if attempt > 0 {
@@ -99,71 +101,72 @@ pub(super) async fn commit_lifecycle_with_recovery(
             // every attempt while that same transaction still owns the row.
             tokio::time::sleep(std::time::Duration::from_millis(10 << (attempt - 1).min(3))).await;
         }
-        let mut session = match store.client.start_session().await {
-            Ok(session) => session,
-            Err(error) if is_transient(&error) => {
+        let (mut session, admission) = match store
+            .open_admitted_session(member, store_deadline(), "sandbox_lifecycle")
+            .await
+        {
+            Ok(opened) => opened,
+            Err(AdmittedOpenError::Timeout) => {
+                return Err(SandboxStoreError::Unavailable(
+                    "member write admission deadline exceeded".into(),
+                ))
+            }
+            Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
                 last_transient = Some(error.to_string());
                 continue;
             }
-            Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
-        };
-        let scope = match TransactionScope::start(&mut session).await {
-            Ok(scope) => scope,
-            Err(error) if is_transient(&error) => {
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
-        };
-        let applied =
-            apply_fenced_lifecycle(store, &mutation, scope, refusal.as_ref(), recovery).await;
-        let receipt = match applied {
-            Ok(receipt) => receipt,
-            Err(ApplyError::Domain(error)) => {
-                let _ = session.abort_guarded().await;
-                return Err(error);
-            }
-            Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            Err(ApplyError::Driver(error)) => {
-                let _ = session.abort_guarded().await;
+            Err(AdmittedOpenError::Driver(error)) => {
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
         };
-
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(()),
-            CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-            CommitOutcome::Unknown(error) => {
-                let snapshot_time = session.operation_time().ok_or_else(|| {
-                    SandboxStoreError::Unavailable(format!(
-                        "sandbox lifecycle commit remained unknown without an operation time: {error}"
-                    ))
-                })?;
-                let commit_error = error.to_string();
-                let unresolved = commit_error.clone();
-                let store = store.clone();
-                return wait_for_reconciliation("sandbox lifecycle commit", async move {
-                    if reconciliation::after_unknown(&store, &receipt, snapshot_time).await? {
-                        Ok(())
-                    } else {
-                        Err(SandboxStoreError::Unavailable(format!(
-                            "sandbox lifecycle commit remained unknown: {unresolved}"
-                        )))
+        let step = run_admitted(admission, || async {
+            let scope = match TransactionScope::start(&mut session).await {
+                Ok(scope) => scope,
+                Err(error) if is_transient(&error) => {
+                    last_transient = Some(error.to_string());
+                    return Ok(None);
+                }
+                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
+            };
+            let receipt =
+                match apply_fenced_lifecycle(store, &mutation, scope, refusal.as_ref(), recovery)
+                    .await
+                {
+                    Ok(receipt) => receipt,
+                    Err(ApplyError::Domain(error)) => {
+                        let _ = session.abort_guarded().await;
+                        return Err(error);
                     }
-                })
-                .await
-                .map_err(|deadline| {
-                    SandboxStoreError::Unavailable(format!(
-                        "{deadline}; ambiguous commit: {commit_error}"
-                    ))
-                })?;
+                    Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                        let _ = session.abort_guarded().await;
+                        last_transient = Some(error.to_string());
+                        return Ok(None);
+                    }
+                    Err(ApplyError::Driver(error)) => {
+                        let _ = session.abort_guarded().await;
+                        return Err(SandboxStoreError::Unavailable(error.to_string()));
+                    }
+                };
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Some(Ok(()))),
+                CommitOutcome::Retry(error) => {
+                    last_transient = Some(error.to_string());
+                    Ok(None)
+                }
+                CommitOutcome::Unknown(error) => {
+                    Ok(Some(Err((receipt, session.operation_time(), error))))
+                }
+                CommitOutcome::Failed(error) => {
+                    Err(SandboxStoreError::Unavailable(error.to_string()))
+                }
             }
-            CommitOutcome::Failed(error) => {
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
+        })
+        .await?;
+        match step {
+            None => continue,
+            Some(Ok(())) => return Ok(()),
+            Some(Err((receipt, op_time, error))) => {
+                return reconciliation::reconcile_unknown(store, receipt, op_time, error).await;
             }
         }
     }

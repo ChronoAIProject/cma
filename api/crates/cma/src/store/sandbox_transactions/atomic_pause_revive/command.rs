@@ -1,13 +1,17 @@
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use crate::store::sandbox_events;
-use crate::store::sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, signed, unsigned, wait_for_reconciliation,
-    CommitOutcome, MongoSandboxStore,
+use crate::store::{
+    agent_log_segments::transaction_scope::TransactionScope,
+    agent_ownership::admission::{store_deadline, AdmittedOpenError},
+    contention::backoff,
+    sandbox_events,
+    sandbox_mongo::{
+        commit_transaction, is_confirmed_body_retry, signed, unsigned, CommitOutcome,
+        MongoSandboxStore, TRANSACTION_ATTEMPTS,
+    },
+    sandbox_transactions::ApplyError,
+    sandboxes::{read_sandbox, sandbox_replacement_fields},
+    transaction_terminal::{with_member_permit, GuardedTerminal as _},
 };
-use crate::store::sandbox_transactions::ApplyError;
-use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
@@ -22,7 +26,6 @@ use layer2_core::sandbox::{
 };
 use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
 use mongodb::bson::{self, doc, Bson, Document};
-use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
 use super::super::transaction::validate_retained_admission;
@@ -35,9 +38,14 @@ use super::{
 #[path = "command_tests.rs"]
 mod tests;
 
-struct LifecycleCommandReceipt {
-    event: SandboxEvent,
-    digest: String,
+type StagedCommand = (
+    SandboxLifecycleCommandResult,
+    Option<LifecycleCommandReceipt>,
+);
+
+pub(super) struct LifecycleCommandReceipt {
+    pub(super) event: SandboxEvent,
+    pub(super) digest: String,
 }
 
 #[derive(Clone, Copy)]
@@ -92,77 +100,65 @@ impl MongoSandboxStore {
         command: &SandboxLifecycleCommand,
         authority: LifecycleAdmission<'_, '_>,
     ) -> Result<SandboxLifecycleCommandResult, SandboxStoreError> {
-        let mut session = self.client.start_session().await.map_err(db_unavailable)?;
-        let scope = TransactionScope::start(&mut session)
-            .await
-            .map_err(db_unavailable)?;
-        let (result, receipt) = match self
-            .stage_lifecycle_command(scope, current, command, authority)
-            .await
-        {
-            Ok(staged) => staged,
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                return Err(match error {
-                    ApplyError::Driver(error) if is_confirmed_body_retry(&error) => {
-                        SandboxStoreError::Conflict
-                    }
-                    error => domain_error(error),
-                });
+        let (limit, member) = match authority {
+            LifecycleAdmission::LostRevive(scope) => {
+                (TRANSACTION_ATTEMPTS, Some(scope.member_instance_id))
             }
+            LifecycleAdmission::Command => (1, None),
         };
-        let Some(receipt) = receipt else {
-            session.abort_guarded().await.map_err(db_unavailable)?;
-            return Ok(result);
-        };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => {}
-            CommitOutcome::Retry(_) => return Err(SandboxStoreError::Conflict),
-            CommitOutcome::Failed(error) => return Err(db_unavailable(error)),
-            CommitOutcome::Unknown(error) => {
-                self.confirm_lifecycle_command(&session, receipt, error)
-                    .await?;
-            }
-        }
-        self.sandbox_admitted.notify_one();
-        Ok(result)
-    }
-
-    async fn confirm_lifecycle_command(
-        &self,
-        session: &ClientSession,
-        receipt: LifecycleCommandReceipt,
-        error: mongodb::error::Error,
-    ) -> Result<(), SandboxStoreError> {
-        let at = session
-            .operation_time()
-            .ok_or_else(|| db_unavailable(error.clone()))?;
-        let client = self.client.clone();
-        let events = self.sandbox_events.clone();
-        let predicate = doc! {
-            "_id": sandbox_events::event_id(&receipt.event.sandbox_id, receipt.event.seq),
-            "lifecycle_command_receipt": &receipt.digest,
-        };
-        let row = wait_for_reconciliation("Sandbox lifecycle command", async move {
-            let mut session = client.start_session().await?;
-            session.advance_operation_time(at);
-            events
-                .find_one(predicate)
-                .session(&mut session)
-                .read_concern(ReadConcern::majority())
+        for attempt in 0..limit {
+            backoff(attempt).await;
+            let (mut session, admission) = self
+                .open_admitted_session(member, store_deadline(), "lost_revive")
                 .await
-        })
-        .await
-        .map_err(SandboxStoreError::Unavailable)?
-        .map_err(db_unavailable)?
-        .filter(|row| receipt.matches_digest(row))
-        .ok_or_else(|| db_unavailable(error))?;
-        if sandbox_events::read_event(&row)? != receipt.event {
-            return Err(SandboxStoreError::Corrupt(
-                "Sandbox lifecycle receipt disagrees with its event".into(),
-            ));
+                .map_err(AdmittedOpenError::into_conflict)?;
+            let outcome = with_member_permit(admission, async {
+                let scope = TransactionScope::start(&mut session)
+                    .await
+                    .map_err(db_unavailable)?;
+                let (result, receipt) = match self
+                    .stage_lifecycle_command(scope, current, command, authority)
+                    .await
+                {
+                    Ok(staged) => staged,
+                    Err(error) => {
+                        let _ = session.abort_guarded().await;
+                        return if matches!(&error, ApplyError::Driver(e) if is_confirmed_body_retry(e))
+                        {
+                            Ok(None)
+                        } else {
+                            Err(domain_error(error))
+                        };
+                    }
+                };
+                let Some(receipt) = receipt else {
+                    session.abort_guarded().await.map_err(db_unavailable)?;
+                    return Ok(Some((result, None)));
+                };
+                match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => Ok(Some((result, Some(Ok(()))))),
+                    CommitOutcome::Retry(_) => Ok(None),
+                    CommitOutcome::Failed(error) => Err(db_unavailable(error)),
+                    CommitOutcome::Unknown(error) => {
+                        Ok(Some((result, Some(Err((receipt, error))))))
+                    }
+                }
+            })
+            .await?;
+            match outcome {
+                None => continue,
+                Some((result, None)) => return Ok(result),
+                Some((result, Some(status))) => {
+                    if let Err((receipt, error)) = status {
+                        self.confirm_lifecycle_command(&session, receipt, error)
+                            .await?;
+                    }
+                    self.sandbox_admitted.notify_one();
+                    return Ok(result);
+                }
+            }
         }
-        Ok(())
+        Err(SandboxStoreError::Conflict)
     }
 
     async fn stage_lifecycle_command(
@@ -171,13 +167,7 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         command: &SandboxLifecycleCommand,
         authority: LifecycleAdmission<'_, '_>,
-    ) -> Result<
-        (
-            SandboxLifecycleCommandResult,
-            Option<LifecycleCommandReceipt>,
-        ),
-        ApplyError,
-    > {
+    ) -> Result<StagedCommand, ApplyError> {
         if expected.id != command.sandbox_id || expected.owner != command.owner {
             return Err(ApplyError::Domain(SandboxStoreError::NotFound));
         }
