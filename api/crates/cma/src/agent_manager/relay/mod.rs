@@ -171,7 +171,7 @@ impl Relay {
         let confirmed_locally = {
             let now = tokio::time::Instant::now();
             let snapshot = self.coordinator.subscribe_membership();
-            match &*snapshot.borrow() {
+            let live = match &*snapshot.borrow() {
                 layer2_core::agent_ownership::MembershipUpdate::Confirmed(view)
                     if now < view.valid_until =>
                 {
@@ -186,7 +186,8 @@ impl Relay {
                     )
                 }
                 _ => false,
-            }
+            };
+            live
         };
         if confirmed_locally {
             return Ok(true);
