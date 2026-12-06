@@ -58,8 +58,9 @@ const original = () => ({
 });
 
 test("fixed CLI rejects execution bypasses, including inherited selectors", () => {
-  for (const suite of ["design", "palette", "shell", "auth"]) assert.equal(argumentsFor([suite], {}), suite);
-  assert.deepEqual(Object.keys(suites), ["design", "palette", "shell", "auth"]);
+  for (const suite of ["design", "task_home", "palette", "shell", "auth"])
+    assert.equal(argumentsFor([suite], {}), suite);
+  assert.deepEqual(Object.keys(suites), ["design", "task_home", "palette", "shell", "auth"]);
   for (const args of [
     [],
     ["unknown"],
@@ -80,17 +81,21 @@ test("wrapper preserves full design, future registrations, projects, timeouts an
   const input = original();
   input.projects = [{ name: "chromium", use: { browserName: "chromium" } }];
   const config = configure(input, options);
+  const taskHome = configure(original(), { ...options, suite: "task_home" });
   const palette = configure(original(), { ...options, suite: "palette" });
   // The design config is split, never narrowed: the remainder keeps future
   // registrations and together the suites run every configured entry once.
   assert.deepEqual(config.testMatch, [
     "design-correction.check.ts",
-    "task-home-states.check.ts",
     "sign-in-landing-focus.check.ts",
     "future.check.ts",
   ]);
+  assert.deepEqual(taskHome.testMatch, ["task-home-states.check.ts"]);
   assert.deepEqual(palette.testMatch, ["theme-palette.check.ts"]);
-  assert.deepEqual([...config.testMatch, ...palette.testMatch].sort(), [...input.testMatch].sort());
+  assert.deepEqual(
+    [...config.testMatch, ...taskHome.testMatch, ...palette.testMatch].sort(),
+    [...input.testMatch].sort(),
+  );
   assert.equal(palette.webServer.cwd, options.web);
   assert.equal(palette.globalSetup, options.setup);
   assert.deepEqual(config.projects, input.projects);
@@ -390,13 +395,13 @@ for (const suite of ["shell", "design"])
     await closed(receipt.port);
   });
 
-for (const suite of ["shell", "design", "palette"])
+for (const suite of ["shell", "design", "task_home", "palette"])
   test(`real successful ${suite} case binds discovery, execution, checkout and preview cleanup`, async (t) => {
     const f = await fixture(t, "await expect(page.locator('body')).toHaveText('synthetic preview');");
     const receipt = await runSuite(suite, f);
     assert.equal(receipt.status, "passed");
     assert.equal(receipt.revision, f.revision);
-    assert.equal(receipt.cases.length, { shell: 1, design: 3, palette: 1 }[suite]);
+    assert.equal(receipt.cases.length, { shell: 1, design: 2, task_home: 1, palette: 1 }[suite]);
     assert.equal(receipt.productionPreviewClosed, suite === "shell");
     await closed(receipt.port);
     await assert.rejects(runSuite(suite, f), /EEXIST/);

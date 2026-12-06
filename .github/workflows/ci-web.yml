@@ -322,6 +322,21 @@ jobs:
           retention-days: 1
           if-no-files-found: "error"
       -
+        name: "Complete Task Home browser contracts"
+        id: p1_task_home
+        if: "!cancelled() && (steps.p1_design.outcome == 'success' || steps.p1_design.outcome == 'failure')"
+        timeout-minutes: 10
+        run: "node ../.github/scripts/p1-browser-ci.mjs task_home"
+      -
+        name: "Task Home browser failure evidence"
+        if: "failure() && steps.p1_task_home.outcome == 'failure'"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "p1-task-home-failure"
+          path: "${{ runner.temp }}/cma-p1-browser/task_home"
+          retention-days: 1
+          if-no-files-found: "error"
+      -
         name: "Complete design palette browser contracts"
         id: p1_palette
         timeout-minutes: 10
