@@ -21,6 +21,7 @@ use crate::store::MongoSandboxStore;
 
 mod acquire;
 mod provider_replay;
+mod reuse;
 pub(in crate::sandbox) use provider_replay::{
     image_update_replay_permit, pause_suspend_replay_permit, revive_resume_replay_permit,
 };
@@ -77,6 +78,7 @@ struct ReceiverScope {
     custody: Arc<dyn SandboxReceiverCustody>,
     stopped: Option<RetainedStartupPolicyPredecessor>,
     provider_replay: Option<ProviderReplay>,
+    initial_receiver: Arc<std::sync::Mutex<Option<ConfirmedSandboxReceiver>>>,
 }
 
 tokio::task_local! {
@@ -189,6 +191,12 @@ impl ReceiverScope {
         let Some(committed) = self.read_matching_operation(claim).await? else {
             return Ok(None);
         };
+        if let Some(receiver) = self
+            .take_initial_receiver(&committed, handle, identity)
+            .await?
+        {
+            return Ok(Some((receiver, committed)));
+        }
         let Some(receiver) = self
             .confirm_committed_receiver(&committed, handle, identity)
             .await?
@@ -434,6 +442,7 @@ pub(in crate::sandbox) async fn with_fixture_receiver_scope<F: Future>(
             custody,
             stopped,
             provider_replay,
+            initial_receiver: Arc::default(),
         },
     };
     Ok(authority.run(effect).await)

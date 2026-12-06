@@ -122,8 +122,8 @@ impl NativeHttpSlot {
     }
 
     fn reusable(&self) -> bool {
-        self.identity.request_sha256.is_some()
-            && self.identity.sandbox_id.is_some()
+        (self.lane == NativeHttpLane::Ownership
+            || (self.identity.request_sha256.is_some() && self.identity.sandbox_id.is_some()))
             && self
                 .binding
                 .runtime_container_id

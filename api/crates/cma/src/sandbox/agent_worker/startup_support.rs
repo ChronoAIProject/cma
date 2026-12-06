@@ -216,10 +216,11 @@ impl super::AgentWorker {
         let runtime = if skip_inspection {
             layer3_adapter::RuntimeHandle(receipt.runtime_id.clone())
         } else {
-            let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
+            let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
                 self.dependencies.adapter.as_ref(),
                 &observed.sandbox,
                 &self.config.deployment_id,
+                &layer3_adapter::InspectionAdmission::claimed_agent_start(),
             )
             .await
             .map_err(|error| {

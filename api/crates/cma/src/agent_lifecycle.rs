@@ -337,17 +337,18 @@ impl InlineAgentLifecycle {
                 .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
             sandbox.id
         };
-        let has_prepared_hierarchy = match &self.native_prepared {
-            Some(store) => store
-                .consumed_native_prepared_for_sandbox(&sandbox_id)
-                .await
-                .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?
-                .is_some(),
-            None => false,
+        let early_admission = if behavior.uses_repository_profile() {
+            match &self.native_prepared {
+                Some(store) => store
+                    .consumed_native_prepared_for_sandbox(&sandbox_id)
+                    .await
+                    .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?
+                    .is_none(),
+                None => true,
+            }
+        } else {
+            false
         };
-        // Prepared sessions are adopted only after owner credentials and parent readiness.
-        // WaitForWorkspace remains effect-free for ordinary cold admission.
-        let early_admission = behavior.uses_repository_profile() && !has_prepared_hierarchy;
         let workspace_id = if early_admission {
             self.reserve_bootstrap_workspace(
                 caller,
@@ -362,14 +363,15 @@ impl InlineAgentLifecycle {
             self.wait_for_agent_workspace(caller, &sandbox_id, &lease, None)
                 .await?
         };
-        let agent_id = if let Some(id) = existing_agent_id {
+        let (agent_id, agent_already_ready) = if let Some(id) = existing_agent_id {
             let agent = self
                 .agents
                 .read(caller, &AgentId(id))
                 .await
                 .map_err(agent_error)?;
             bootstrap::validate_recorded_agent(&agent, &sandbox_id, &workspace_id, &lease.id)?;
-            agent.id
+            let ready = desktop::agent_status_ready(agent.status);
+            (agent.id, ready)
         } else {
             let agent = self
                 .agents
@@ -408,7 +410,8 @@ impl InlineAgentLifecycle {
                 .mark_agent(&lease, agent.id.as_str())
                 .await
                 .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
-            agent.id
+            let ready = desktop::agent_status_ready(agent.status);
+            (agent.id, ready)
         };
         // The exact Starting Agent is durable before waiting for runtime I/O.
         // Its worker confirms the current receiver epoch before startup effects.
@@ -430,8 +433,14 @@ impl InlineAgentLifecycle {
             ("agent_startup", "running", "Starting your Agent"),
         )
         .await?;
-        self.wait_for_prepared_agent(caller, &agent_id, &lease, request.desktop)
-            .await?;
+        self.wait_for_prepared_agent_status(
+            caller,
+            &agent_id,
+            &lease,
+            request.desktop,
+            !early_admission && agent_already_ready,
+        )
+        .await?;
         self.progress(&lease, "agent_startup", "ready", "Your Agent is ready")
             .await?;
         Ok(agent_id.to_string())

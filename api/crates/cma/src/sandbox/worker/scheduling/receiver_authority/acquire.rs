@@ -294,22 +294,22 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         } else {
             None
         };
-        let (enter_before, stopped, entry_witness) = match stopped {
+        let (enter_before, stopped, entry_witness, initial_receiver) = match stopped {
             Some((valid_until, predecessor)) if Instant::now() < valid_until => {
-                (valid_until, Some(predecessor), None)
+                (valid_until, Some(predecessor), None, None)
             }
             Some(_) => return Ok(None),
             None if unpublished => {
                 let Some(until) = provider_until.filter(|until| Instant::now() < *until) else {
                     return Ok(None);
                 };
-                (until, None, None)
+                (until, None, None, None)
             }
             None if provider_replay.is_some() => {
                 let Some(view) = routing.snapshot(Instant::now()) else {
                     return Ok(None);
                 };
-                (view.valid_until(), None, None)
+                (view.valid_until(), None, None, None)
             }
             None => {
                 // Immediately before receiver challenge, verify the minimum of
@@ -331,11 +331,14 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 }) {
                     return Ok(None);
                 }
-                let server_sampled_at = Instant::now();
-                let server_now_ms = phases.server_time_ms().await?;
-                let op_remaining_ms = claim.lease.lease_until_ms.saturating_sub(server_now_ms);
+                let (server_now_ms, server_sampled_at) = match initial_clock {
+                    Some((sampled_ms, sampled_at)) => (sampled_ms, sampled_at),
+                    None => (phases.server_time_ms().await?, Instant::now()),
+                };
+                let effective_now_ms = advance_server_time_ms(server_now_ms, server_sampled_at);
+                let op_remaining_ms = claim.lease.lease_until_ms.saturating_sub(effective_now_ms);
                 let hard_remaining_ms = if claim.lease.phase == OpExecPhase::Executing {
-                    claim.lease.deadline_at_ms.saturating_sub(server_now_ms)
+                    claim.lease.deadline_at_ms.saturating_sub(effective_now_ms)
                 } else {
                     i64::MAX
                 };
@@ -441,12 +444,12 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         let witness = (claim.lease.op_kind == MajorOpKind::PauseSandbox
                             && claim.lease.phase == OpExecPhase::Executing)
                             .then_some("custody_confirmed");
-                        (receiver.valid_until, None, witness)
+                        (receiver.valid_until, None, witness, Some(receiver))
                     }
                     SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
                         let witness = (claim.lease.phase == OpExecPhase::Executing)
                             .then_some("undispatched_create_confirmed");
-                        (valid_until, None, witness)
+                        (valid_until, None, witness, None)
                     }
                 }
             }
@@ -471,6 +474,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     custody: self.custody.clone(),
                     stopped,
                     provider_replay,
+                    initial_receiver: Arc::new(std::sync::Mutex::new(initial_receiver)),
                 },
             }),
         }))

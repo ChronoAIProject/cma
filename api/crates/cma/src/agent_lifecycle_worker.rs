@@ -10,10 +10,10 @@ pub(super) const PREPARATION_FAILED: &str = "Agent runtime preparation failed";
 // Warm creation should observe committed readiness promptly. Bound the faster
 // polling window; sequential reads and the worker-slot limit cap its load.
 pub(super) fn readiness_delay(started: tokio::time::Instant) -> Duration {
-    if started.elapsed() < Duration::from_secs(10) {
-        Duration::from_millis(100)
-    } else {
-        Duration::from_millis(500)
+    match started.elapsed().as_secs() {
+        0..=2 => Duration::from_millis(25),
+        3..=9 => Duration::from_millis(100),
+        _ => Duration::from_millis(500),
     }
 }
 
