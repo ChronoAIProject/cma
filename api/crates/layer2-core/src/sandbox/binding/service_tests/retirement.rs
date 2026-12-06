@@ -237,3 +237,53 @@ async fn retired_binding_preparation_reuses_child_identities_for_the_same_admiss
     intent.binding_revision -= 1;
     assert!(reserve(&intent).is_err());
 }
+
+#[tokio::test]
+async fn ensure_conversation_distinguishes_provisioning_conflict_from_retired_or_failed_bindings() {
+    let f = fixture();
+    let provisioning = f.put("binding-one", "Provisioning instruction").await;
+    assert_eq!(provisioning.state, BindingState::Provisioning);
+    assert!(matches!(
+        f.service
+            .ensure_conversation(&f.caller, &provisioning.binding_id, "conversation_one")
+            .await,
+        Err(BindingError::Conflict)
+    ));
+    let mut failed = provisioning.clone();
+    failed.state = BindingState::Failed {
+        reason: "provision failed".into(),
+    };
+    failed.work = BindingWork::Idle;
+    failed.advance_revision(crate::now_rfc3339()).unwrap();
+    f.store
+        .save_binding(Some(provisioning.revision), failed.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service
+            .ensure_conversation(&f.caller, &failed.binding_id, "conversation_one")
+            .await,
+        Err(BindingError::ResourcesUnavailable)
+    ));
+    f.service
+        .retire(&f.caller, &failed.binding_id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service
+            .ensure_conversation(&f.caller, &failed.binding_id, "conversation_one")
+            .await,
+        Err(BindingError::ResourcesUnavailable)
+    ));
+    assert!(matches!(
+        f.service
+            .ensure_conversation_at_generation(
+                &f.caller,
+                &failed.binding_id,
+                "conversation_one",
+                Some(failed.generation + 1),
+            )
+            .await,
+        Err(BindingError::Conflict)
+    ));
+}
