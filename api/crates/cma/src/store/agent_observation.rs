@@ -70,7 +70,7 @@ impl MongoAgentObservation {
         if !self.coordinator.is_ready() {
             return Err(ObservationDestinationError::MemberUnavailable);
         }
-        let membership = self.observation_membership().await?;
+        let mut membership = self.observation_membership().await?;
         let mut replace = None;
         if let Some(row) = self
             .leases
@@ -84,11 +84,28 @@ impl MongoAgentObservation {
             }
             if retained.expires > membership.now_ms {
                 let token = retained.token.clone();
-                match lease::destination(retained, created_at, &membership, started) {
-                    Err(ObservationDestinationError::MemberUnavailable) if allow_acquisition => {
-                        replace = Some(token);
+                let active = if allow_acquisition && lease::needs_renewal(&retained, &membership) {
+                    if let Some(extended) = self.extend_retained(&token).await? {
+                        membership = self.observation_membership().await?;
+                        if !self.coordinator.is_ready() {
+                            return Err(ObservationDestinationError::MemberUnavailable);
+                        }
+                        Some(lease::read(&extended)?)
+                    } else {
+                        None
                     }
-                    result => return result,
+                } else {
+                    Some(retained)
+                };
+                if let Some(retained) = active {
+                    match lease::destination(retained, created_at, &membership, started) {
+                        Err(ObservationDestinationError::MemberUnavailable)
+                            if allow_acquisition =>
+                        {
+                            replace = Some(token);
+                        }
+                        result => return result,
+                    }
                 }
             }
         }

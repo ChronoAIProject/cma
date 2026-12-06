@@ -117,6 +117,47 @@ async fn observation_followup_reuses_healthy_idle_custody_without_renewal() {
     db.drop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn observation_destination_renews_near_expiry_idle_lease_preserving_epoch() {
+    let (db, observer, agent) = setup().await;
+    let previous = observer
+        .destination(&agent.id, &agent.created_at)
+        .await
+        .unwrap();
+    let membership = observer.observation_membership().await.unwrap();
+    let soon = mongodb::bson::DateTime::from_millis(membership.now_ms + 500);
+    let past = mongodb::bson::DateTime::from_millis(0);
+    assert_eq!(
+        observer
+            .leases
+            .update_one(
+                lease::filter(&previous.authority.token).unwrap(),
+                doc! {"$set": {"expires_at": soon, "next_refresh_at": past}},
+            )
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    let peer = register_observer(&db, "observer-peer").await;
+    let successor = MongoAgentObservation::open(observer.source.clone(), peer)
+        .await
+        .unwrap();
+    let next = successor
+        .destination(&agent.id, &agent.created_at)
+        .await
+        .unwrap();
+    assert_eq!(next.authority.token, previous.authority.token);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let verified = observer
+        .peer_destination(&agent.id, &agent.created_at)
+        .await
+        .unwrap();
+    assert_eq!(verified.authority.token, previous.authority.token);
+    db.drop().await.unwrap();
+}
+
 async fn observation_followup_reselects(disposition: &str) {
     let (db, observer, agent) = setup().await;
     let previous = observer
