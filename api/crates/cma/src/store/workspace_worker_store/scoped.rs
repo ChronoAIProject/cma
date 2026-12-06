@@ -217,7 +217,11 @@ impl MongoSandboxStore {
             || parent.lifecycle.checkpoint_capture.is_some()
             || (parent.defers_lifecycle_workspace(workspace)
                 && !workspace.profile_bootstrap_is_ready(&parent))
-            || parent.status == layer2_core::sandbox::SandboxStatus::Rotating
+            || matches!(
+                parent.status,
+                layer2_core::sandbox::SandboxStatus::Rotating
+                    | layer2_core::sandbox::SandboxStatus::Reviving
+            )
         {
             return Ok(ScopedClaim::Declined);
         }

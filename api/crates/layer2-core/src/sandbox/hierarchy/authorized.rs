@@ -54,14 +54,32 @@ impl HierarchyReadService {
         credential: Option<&str>,
         id: &WorkspaceId,
     ) -> Result<WorkspaceHierarchyReading, HierarchyReadError> {
+        self.workspace_authorized_with_opening_standing(context, credential, id, None)
+            .await
+    }
+
+    pub async fn workspace_authorized_with_opening_standing(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        id: &WorkspaceId,
+        opening: Option<&OpeningAccountStanding>,
+    ) -> Result<WorkspaceHierarchyReading, HierarchyReadError> {
+        let opening = opening.filter(|proof| {
+            self.access.as_ref().is_some_and(|access| {
+                access.accepts_opening_standing(proof, &context.caller.subject)
+            })
+        });
         let target = ResourceTarget::Workspace {
             workspace_id: id.clone(),
         };
         let held = self
             .detail_phase(SandboxDetailPhase::Auth)
-            .result(self.authorize(context, credential, &target, None))
+            .result(self.authorize(context, credential, &target, opening))
             .await?;
-        let result = self.workspace_held(&held, id).await?;
+        let result = self
+            .workspace_held_with_standing(&held, id, opening.is_some())
+            .await?;
         Ok(if personal(&held, &context.caller) {
             WorkspaceHierarchyReading::Personal(Box::new(result))
         } else {
@@ -282,6 +300,15 @@ impl HierarchyReadService {
         held: &AuthorizedResource,
         id: &WorkspaceId,
     ) -> Result<WorkspaceHierarchyView, HierarchyReadError> {
+        self.workspace_held_with_standing(held, id, false).await
+    }
+
+    async fn workspace_held_with_standing(
+        &self,
+        held: &AuthorizedResource,
+        id: &WorkspaceId,
+        reuse_final_caller_check: bool,
+    ) -> Result<WorkspaceHierarchyView, HierarchyReadError> {
         let timer = self.detail_phase(SandboxDetailPhase::Hierarchy);
         let result = timer
             .scope(tokio::time::timeout(
@@ -322,7 +349,7 @@ impl HierarchyReadService {
                 &ResourceTarget::Workspace {
                     workspace_id: id.clone(),
                 },
-                false,
+                reuse_final_caller_check,
             ))
             .await?;
         projected

@@ -44,14 +44,16 @@ impl WorkspaceService {
         match result {
             WorkspaceAdmissionResult::Existing(workspace) => Ok(workspace),
             WorkspaceAdmissionResult::Created(workspace) => {
-                let locator = MarketplaceLocator::Workspace(workspace.profile.id.clone());
-                if let Err(error) = self.profile_uses.record_profile_use(&locator).await {
-                    tracing::warn!(
-                        workspace_id = %workspace.id,
-                        profile_id = locator.as_str(),
-                        %error,
-                        "workspace profile use was not recorded"
-                    );
+                if catalogue {
+                    let locator = MarketplaceLocator::Workspace(workspace.profile.id.clone());
+                    if let Err(error) = self.profile_uses.record_profile_use(&locator).await {
+                        tracing::warn!(
+                            workspace_id = %workspace.id,
+                            profile_id = locator.as_str(),
+                            %error,
+                            "workspace profile use was not recorded"
+                        );
+                    }
                 }
                 Ok(workspace)
             }
