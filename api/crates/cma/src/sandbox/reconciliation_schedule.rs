@@ -3,6 +3,50 @@ use super::*;
 use std::sync::Arc;
 
 impl Sweep {
+    pub(super) fn apply_scoped_binding_page(
+        &mut self,
+        page: StartupPage,
+        orphan_fence: Option<u64>,
+    ) -> Result<(), SandboxStoreError> {
+        match page {
+            StartupPage::Settled { next } => {
+                self.authority_page_retries = 0;
+                let complete = next.is_none();
+                self.scoped_binding_cursor = next;
+                if complete {
+                    self.phase = if orphan_fence.is_some() {
+                        Phase::OrphanInventory
+                    } else {
+                        Phase::PlatformSpend
+                    };
+                }
+                Ok(())
+            }
+            StartupPage::Retry => {
+                self.authority_page_retries = self.authority_page_retries.saturating_add(1);
+                if self.authority_page_retries < MAX_AUTHORITY_PAGE_RETRIES {
+                    // Preserve this page for the next opportunity. A new
+                    // placement discards the enclosing progress.
+                    return Err(SandboxStoreError::Conflict);
+                }
+                tracing::warn!(
+                    parent: None,
+                    retries = self.authority_page_retries,
+                    "scoped binding page retry budget exhausted; advancing to maintenance without orphan cleanup"
+                );
+                self.authority_page_retries = 0;
+                self.scoped_binding_cursor = None;
+                self.phase = Phase::PlatformSpend;
+                Ok(())
+            }
+            StartupPage::AuthorityLost => {
+                // Preserve this page for the next opportunity. A new placement
+                // discards the enclosing progress.
+                Err(SandboxStoreError::Conflict)
+            }
+        }
+    }
+
     pub(super) async fn read_orphan_custody(
         &mut self,
         reconciler: &SandboxReconciler,

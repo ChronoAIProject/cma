@@ -4,6 +4,7 @@ mod cluster_fixture;
 mod environment;
 mod live_reattach_tests;
 mod prepared_receipt_tests;
+mod reconcile_wake_tests;
 mod transport_auth;
 use axum::{
     http::{HeaderMap, Method, StatusCode, Uri},

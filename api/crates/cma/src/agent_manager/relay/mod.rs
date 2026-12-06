@@ -316,6 +316,10 @@ impl Relay {
                 axum::Router::new()
                     .route(poke::PATH, axum::routing::post(poke::serve))
                     .route(
+                        poke::RECONCILE_PATH,
+                        axum::routing::post(poke::serve_reconcile),
+                    )
+                    .route(
                         poke::PREPARED_PATH,
                         axum::routing::post(poke::serve_prepared),
                     )

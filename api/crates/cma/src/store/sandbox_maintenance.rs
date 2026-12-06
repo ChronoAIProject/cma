@@ -358,6 +358,9 @@ async fn schedule_owned(
                 if let Some(custody) = &mut custody {
                     custody.confirmed();
                 }
+                if receipt.outcome == SandboxMaintenanceOutcome::Scheduled {
+                    store.notify_sandbox_admitted(&receipt.sandbox.id);
+                }
                 return Ok(receipt);
             }
             CommitOutcome::Retry(error) => {
@@ -376,6 +379,9 @@ async fn schedule_owned(
                             reconcile(store, &receipt, snapshot_time)
                         })
                         .await?;
+                    if receipt.outcome == SandboxMaintenanceOutcome::Scheduled {
+                        store.notify_sandbox_admitted(&receipt.sandbox.id);
+                    }
                     return Ok(receipt);
                 }
                 let snapshot_time = session.operation_time().ok_or_else(|| {
@@ -388,6 +394,9 @@ async fn schedule_owned(
                 let store = store.clone();
                 return wait_for_reconciliation("sandbox maintenance commit", async move {
                     if reconcile(&store, &receipt, snapshot_time).await? {
+                        if receipt.outcome == SandboxMaintenanceOutcome::Scheduled {
+                            store.notify_sandbox_admitted(&receipt.sandbox.id);
+                        }
                         Ok(receipt)
                     } else {
                         Err(SandboxStoreError::Unavailable(format!(

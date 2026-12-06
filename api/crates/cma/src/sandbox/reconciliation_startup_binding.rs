@@ -1,4 +1,5 @@
 //! Retryable startup failures defer one binding while its authority stays fenced.
+use super::super::binding_holds::BindingAttempt;
 #[cfg(test)]
 use super::super::corrupt;
 use super::super::{diagnostics, provider_error, transient, SandboxReconciler};
@@ -20,26 +21,57 @@ use std::time::{Duration, SystemTime};
 const ATTEMPTS: usize = 3;
 const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(5);
 
+pub(super) enum BindingStep {
+    Settled,
+    AuthorityLost,
+    RevisionConflict { from_publication: bool },
+}
+
+fn settle_hold(hold: &mut Option<BindingAttempt<'_>>) -> BindingStep {
+    if let Some(hold) = hold.take() {
+        hold.complete();
+    }
+    BindingStep::Settled
+}
+
+fn settle_if(ok: bool, hold: &mut Option<BindingAttempt<'_>>) -> BindingStep {
+    if ok {
+        settle_hold(hold)
+    } else {
+        BindingStep::AuthorityLost
+    }
+}
+
+fn conflict_step(current: &(impl Fn() -> bool + Sync), from_publication: bool) -> BindingStep {
+    if current() {
+        BindingStep::RevisionConflict { from_publication }
+    } else {
+        BindingStep::AuthorityLost
+    }
+}
+
 impl SandboxReconciler {
     pub(crate) fn with_startup_native_home_hold(mut self, enabled: bool) -> Self {
         self.startup_native_home_hold_enabled = enabled;
         self
     }
 
-    pub(super) async fn recover_binding_candidate(
-        &self,
+    pub(super) async fn recover_binding_attempt<'a>(
+        &'a self,
         scope: &WorkScope<'_>,
         publisher: &dyn ScopedBindingStore,
         sandbox: &Sandbox,
         current: &(impl Fn() -> bool + Sync),
-    ) -> Result<bool, SandboxStoreError> {
+        hold: &mut Option<BindingAttempt<'a>>,
+    ) -> Result<BindingStep, SandboxStoreError> {
         if !current() {
-            return Ok(false);
+            return Ok(BindingStep::AuthorityLost);
         }
         if sandbox.status == SandboxStatus::Reviving && sandbox.runtime.is_none() {
-            return self
+            let ok = self
                 .reconcile_dispatched_revive(scope, sandbox, current)
-                .await;
+                .await?;
+            return Ok(settle_if(ok, hold));
         }
         if sandbox.status == SandboxStatus::Paused {
             bound_store_step(
@@ -48,18 +80,21 @@ impl SandboxReconciler {
                 self.store.recover_lost_revive(sandbox, scope),
             )
             .await?;
-            return Ok(current());
+            return Ok(settle_if(current(), hold));
         }
         if matches!(
             sandbox.status,
             SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
         ) || sandbox.runtime.is_none()
         {
-            return Ok(true);
+            return Ok(settle_hold(hold));
         }
-        let Some(hold) = self.binding_holds.begin(sandbox, &[]) else {
-            return Ok(false);
-        };
+        if hold.is_none() {
+            let Some(started) = self.binding_holds.begin(sandbox, &[]) else {
+                return Ok(BindingStep::Settled);
+            };
+            *hold = Some(started);
+        }
         let Some(generation) = sandbox
             .runtime
             .as_ref()
@@ -67,17 +102,22 @@ impl SandboxReconciler {
         else {
             // Older or incomplete rows remain protected until the provider can
             // establish exact lineage independently of this page.
-            hold.refused();
-            return Ok(true);
+            hold.take().unwrap().refused();
+            return Ok(BindingStep::Settled);
         };
-        let lease = bound_store_step(
+        let lease = match bound_store_step(
             STORE_STEP,
             "startup binding lease read",
             publisher.observed_lease(scope, sandbox),
         )
-        .await?;
+        .await
+        {
+            Ok(lease) => lease,
+            Err(SandboxStoreError::Conflict) => return Ok(conflict_step(current, false)),
+            Err(error) => return Err(error),
+        };
         if !current() {
-            return Ok(false);
+            return Ok(BindingStep::AuthorityLost);
         }
         let observed_at = SystemTime::now();
         let observed = tokio::time::timeout(
@@ -88,7 +128,7 @@ impl SandboxReconciler {
         let (inspection, failure) = match observed {
             Ok(observed) => observed,
             Err(_) => {
-                hold.unavailable();
+                hold.take().unwrap().unavailable();
                 return Err(SandboxStoreError::Unavailable(
                     "startup binding observation deadline exceeded".into(),
                 ));
@@ -99,29 +139,29 @@ impl SandboxReconciler {
             Err(SandboxStoreError::Unavailable(_))
                 if failure == Some(transient::StartupFailure::Unavailable) =>
             {
-                hold.unavailable();
+                hold.take().unwrap().unavailable();
                 return Err(SandboxStoreError::Unavailable(
                     "startup binding observation is unavailable".into(),
                 ));
             }
             Err(SandboxStoreError::Conflict) | Ok(None) => {
-                hold.raced();
-                return Ok(true);
+                hold.take().unwrap().raced();
+                return Ok(BindingStep::Settled);
             }
             Err(SandboxStoreError::Unavailable(_)) if failure.is_some() => {
-                hold.refused();
-                return Ok(true);
+                hold.take().unwrap().refused();
+                return Ok(BindingStep::Settled);
             }
             Err(error) => return Err(error),
         };
         let Some(status) = inspection.status.as_ref() else {
-            hold.refused();
-            return Ok(true);
+            hold.take().unwrap().refused();
+            return Ok(BindingStep::Settled);
         };
         if !current() {
-            return Ok(false);
+            return Ok(BindingStep::AuthorityLost);
         }
-        let publication = publisher
+        let publication = match publisher
             .publish_binding(
                 scope,
                 BindingObservation {
@@ -132,24 +172,22 @@ impl SandboxReconciler {
                     observed_at,
                 },
             )
-            .await?;
+            .await
+        {
+            Ok(publication) => publication,
+            Err(SandboxStoreError::Conflict) => return Ok(conflict_step(current, true)),
+            Err(error) => return Err(error),
+        };
         if !current() {
-            return Ok(false);
+            return Ok(BindingStep::AuthorityLost);
         }
         match publication {
             Publication::Published => {
                 publisher.wake_sandbox(&sandbox.id);
-                hold.complete();
-                Ok(true)
+                Ok(settle_hold(hold))
             }
-            Publication::AlreadyObserved => {
-                hold.complete();
-                Ok(true)
-            }
-            Publication::StaleFence | Publication::Superseded => {
-                hold.raced();
-                Ok(false)
-            }
+            Publication::AlreadyObserved => Ok(settle_hold(hold)),
+            Publication::StaleFence | Publication::Superseded => Ok(conflict_step(current, true)),
         }
     }
 

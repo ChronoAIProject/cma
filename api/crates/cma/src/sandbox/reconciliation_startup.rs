@@ -8,13 +8,13 @@ use layer2_core::{
     agent_ownership::{ScopedCursor, WorkScope},
     sandbox::{
         lifecycle::ActiveOpLease,
-        store::{Page, PageRequest},
+        store::{Page, PageRequest, ReconciliationSandbox},
         Sandbox, SandboxStoreError,
     },
     sandbox_shard_id, SandboxId,
 };
 use mongodb::{bson::Document, Collection};
-use std::{future::Future, time::Duration};
+use std::{borrow::Cow, future::Future, time::Duration};
 use tokio::{sync::watch, time::Instant};
 
 #[path = "reconciliation_startup_batch.rs"]
@@ -26,6 +26,7 @@ pub(super) mod targets;
 
 const BINDING_CONCURRENCY: usize = 8;
 const PAGE_SIZE: u16 = 32;
+const REVISION_CONFLICT_ATTEMPTS: usize = 3;
 const PAGE_ADMISSION: Duration = Duration::from_secs(8);
 const PAGE_DISCOVERY: Duration = Duration::from_secs(12);
 pub(super) const STORE_STEP: Duration = Duration::from_secs(5);
@@ -209,6 +210,77 @@ impl SandboxReconciler {
                 after,
             }),
         })
+    }
+
+    pub(super) async fn recover_binding_candidate(
+        &self,
+        scope: &WorkScope<'_>,
+        publisher: &dyn ScopedBindingStore,
+        sandbox: &Sandbox,
+        current: &(impl Fn() -> bool + Sync),
+    ) -> Result<bool, SandboxStoreError> {
+        let mut hold = None;
+        let mut candidate = Cow::Borrowed(sandbox);
+        for attempt in 1..=REVISION_CONFLICT_ATTEMPTS {
+            match self
+                .recover_binding_attempt(scope, publisher, &candidate, current, &mut hold)
+                .await?
+            {
+                binding::BindingStep::Settled => return Ok(true),
+                binding::BindingStep::AuthorityLost => return Ok(false),
+                binding::BindingStep::RevisionConflict { from_publication } => {
+                    if attempt == REVISION_CONFLICT_ATTEMPTS {
+                        break;
+                    }
+                    if !current() {
+                        return Ok(false);
+                    }
+                    let previous_revision = candidate.revision;
+                    let ReconciliationSandbox::Present(row) = bound_store_step(
+                        STORE_STEP,
+                        "startup binding refresh read",
+                        self.store.reconciliation_sandbox(&sandbox.id),
+                    )
+                    .await?
+                    else {
+                        if let Some(hold) = hold.take() {
+                            hold.complete();
+                        }
+                        return Ok(true);
+                    };
+                    if !current() {
+                        return Ok(false);
+                    }
+                    if row.id != sandbox.id
+                        || scope
+                            .buckets
+                            .binary_search(&sandbox_shard_id(row.id.as_str()))
+                            .is_err()
+                    {
+                        return Err(corrupt(
+                            "startup binding refresh disagrees with its current shard scope",
+                        ));
+                    }
+                    row.validate()
+                        .map_err(|error| corrupt(&error.to_string()))?;
+                    if let Some(hold) = &hold {
+                        hold.observe(&row, &[]);
+                    }
+                    if (from_publication && row.revision == previous_revision)
+                        || row.runtime != sandbox.runtime
+                        || row.lifecycle.suspended_runtime != sandbox.lifecycle.suspended_runtime
+                        || row.lifecycle.home != sandbox.lifecycle.home
+                    {
+                        break;
+                    }
+                    candidate = Cow::Owned(*row);
+                }
+            }
+        }
+        if let Some(hold) = hold.take() {
+            hold.raced();
+        }
+        Ok(true)
     }
 }
 

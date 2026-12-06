@@ -358,7 +358,10 @@ impl SandboxRuntimeUpdateService {
                     .await
             };
             match saved {
-                Ok(()) => return Ok(sandbox),
+                Ok(()) => {
+                    self.store.notify_runtime_update_queued(&sandbox.id);
+                    return Ok(sandbox);
+                }
                 Err(SandboxStoreError::Conflict) => {
                     self.released.refresh_after_stale().await;
                     tokio::task::yield_now().await;

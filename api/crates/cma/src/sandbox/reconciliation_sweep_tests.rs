@@ -395,3 +395,6 @@ mod supervision_tests;
 
 #[path = "reconciliation_cadence_tests.rs"]
 pub(super) mod cadence_tests;
+
+#[path = "reconciliation_runtime_update_wake_tests.rs"]
+mod runtime_update_wake_tests;
