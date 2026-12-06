@@ -176,11 +176,21 @@ pub(super) fn startup_pipeline(
     after: Option<&ScopedCursor<(String, AgentId)>>,
     limit: u16,
     filter: AgentWorkDiscovery<'_>,
+    terminated_owners: &[String],
 ) -> Vec<Document> {
     // Keep the coarse string bound for the index and compare parsed dates before paging.
     let retry_ready_at = doc! {"$dateFromString": {
         "dateString": "$work_ready_at", "onError": null, "onNull": null,
     }};
+    let lease_available = if terminated_owners.is_empty() {
+        doc! {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}
+    } else {
+        let dead: Vec<&str> = terminated_owners.iter().map(String::as_str).collect();
+        doc! {"$or": [
+            {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+            {"$in": ["$op_lease.owner_member", dead]},
+        ]}
+    };
     let mut first = doc! {
         "shard_id": {"$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
         "status": "starting",
@@ -196,7 +206,7 @@ pub(super) fn startup_pipeline(
             {"$lte": [retry_ready_at, {"$min": [
                 mongodb::bson::DateTime::from_system_time(now), "$$NOW",
             ]}]},
-            {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+            lease_available,
         ]},
     };
     if let Some(cursor) = after {
@@ -241,11 +251,19 @@ pub(super) fn startup_pipeline(
     }
     let mut stages = vec![doc! {"$match": first}];
     if store.agent_ownership.is_some() {
+        let foreign_instance = if terminated_owners.is_empty() {
+            doc! {"$type": "string", "$ne": scope.member_instance_id}
+        } else {
+            let mut excluded = Vec::with_capacity(terminated_owners.len() + 1);
+            excluded.push(scope.member_instance_id);
+            excluded.extend(terminated_owners.iter().map(String::as_str));
+            doc! {"$type": "string", "$nin": excluded}
+        };
         stages.extend([
             doc! {"$lookup": {
                 "from": "cma_agent_manager_owners", "localField": "_id", "foreignField": "_id",
                 "pipeline": [{"$match": {
-                    "instance_id": {"$type": "string", "$ne": scope.member_instance_id},
+                    "instance_id": foreign_instance,
                     "$expr": {"$gt": ["$expires_at", "$$NOW"]},
                 }}],
                 "as": "foreign_custody",

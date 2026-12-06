@@ -66,6 +66,34 @@ impl MongoAgentOwnership {
         Ok(membership)
     }
 
+    pub(crate) async fn watch_membership_transitions(
+        &self,
+    ) -> Result<
+        mongodb::change_stream::ChangeStream<
+            mongodb::change_stream::event::ChangeStreamEvent<Document>,
+        >,
+        OwnershipError,
+    > {
+        self.members
+            .watch()
+            .pipeline([doc! {
+                "$match": {
+                    "$or": [
+                        { "operationType": "insert" },
+                        { "operationType": "delete" },
+                        { "updateDescription.updatedFields.draining": true },
+                        {
+                            "updateDescription.updatedFields.terminated_by_incarnation": {
+                                "$exists": true
+                            }
+                        },
+                    ]
+                }
+            }])
+            .await
+            .map_err(unavailable)
+    }
+
     pub(super) async fn inspect_member_expiry(
         &self,
         instance_id: &str,

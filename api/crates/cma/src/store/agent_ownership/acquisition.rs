@@ -354,8 +354,9 @@ impl MongoAgentOwnership {
         }
         let epoch = row.get_i64("epoch").map_err(invalid)?;
         let previous = row.get_str("instance_id").ok();
-        // A live owner is authoritative even if this process has no local link.
-        if self
+        // A live owner is authoritative even if this process has no local link,
+        // unless its exact container incarnation is durably proved terminated.
+        let incumbent_live = self
             .owners
             .find_one(doc! {
                 "_id": id.as_str(), "instance_id": {"$type": "string"},
@@ -363,13 +364,27 @@ impl MongoAgentOwnership {
             })
             .session(&mut *session)
             .await?
-            .is_some()
-        {
-            return if previous == Some(instance) {
-                Ok(Some(owner_from(&row)?))
-            } else {
-                Ok(None)
-            };
+            .is_some();
+        let previous_terminated = if incumbent_live {
+            match previous {
+                Some(prev) if prev == instance => return Ok(Some(owner_from(&row)?)),
+                Some(prev) if !prev.is_empty() => {
+                    let mut termination = terminated_incarnation_filter();
+                    termination.insert("_id", prev);
+                    self.members
+                        .find_one(termination)
+                        .projection(doc! {"_id": 1})
+                        .session(&mut *session)
+                        .await?
+                        .is_some()
+                }
+                _ => false,
+            }
+        } else {
+            false
+        };
+        if incumbent_live && !previous_terminated {
+            return Ok(None);
         }
         // Each retry selects from a fresh store sample after checking the incumbent.
         let membership = self.current_membership().await?;
@@ -411,13 +426,21 @@ impl MongoAgentOwnership {
             .checked_add(1)
             .filter(|next| *next > 0)
             .ok_or_else(|| invalid("ownership epoch exhausted"))?;
+        let owner_filter = if let Some(prev) = previous.filter(|_| previous_terminated) {
+            doc! {
+                "_id": id.as_str(), "epoch": epoch,
+                "instance_id": prev,
+            }
+        } else {
+            doc! {
+                "_id": id.as_str(), "epoch": epoch,
+                "$expr": {"$lte": ["$expires_at", "$$NOW"]},
+            }
+        };
         let acquired = self
             .owners
             .find_one_and_update(
-                doc! {
-                    "_id": id.as_str(), "epoch": epoch,
-                    "$expr": {"$lte": ["$expires_at", "$$NOW"]},
-                },
+                owner_filter,
                 vec![doc! {"$set": {
                     "instance_id": {"$literal": instance}, "epoch": next_epoch,
                     "expires_at": {"$add": ["$$NOW", DEFAULT_LEASE_MS as i64]},
