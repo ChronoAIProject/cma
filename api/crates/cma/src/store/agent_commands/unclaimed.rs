@@ -121,10 +121,11 @@ pub(in crate::store) async fn apply(
             doc! {"_id":current.receipt.envelope.command_id.as_str(),"revision":revision},
             doc! {"$set":fields},
         )
-        .session(session)
+        .session(&mut *session)
         .await?;
     if changed.matched_count != 1 {
         return Err(CommandLedgerError::StaleClaim.into());
     }
+    super::super::budget::release_unexecuted(store, &current, session).await?;
     Ok(current)
 }
