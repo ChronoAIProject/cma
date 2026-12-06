@@ -252,15 +252,43 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         Ok(value) => value,
         Err(_) => return public_access::refusal(StatusCode::NOT_FOUND.into()),
     };
-    let Some(created) = authorized.incarnation() else {
+    let Some(created) = authorized.incarnation().map(str::to_owned) else {
         return trace::refuse(trace.as_ref(), Decision::IncarnationMissing, None, None);
     };
-    let peer = request.headers().get(PROOF).cloned();
+    let peer = if let Some(raw) = request.headers().get(PROOF) {
+        if request.headers().get_all(PROOF).iter().count() != 1 {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let Some(verified) = raw.to_str().ok().and_then(|raw| {
+            relay
+                .authentication
+                .verify(
+                    raw,
+                    request.method(),
+                    request.uri(),
+                    ingress::headers(&request),
+                    &bytes,
+                )
+                .ok()
+        }) else {
+            return StatusCode::FORBIDDEN.into_response();
+        };
+        if let Some(trace) = &mut trace {
+            trace.peer_verified = true;
+        }
+        Some(verified)
+    } else {
+        None
+    };
+    if peer.is_none() && control::finite_agui_replay(&request) {
+        request.extensions_mut().insert(authorized);
+        return http::retain(control::durable(next, request).await, permit);
+    }
     let resolve = async {
         if peer.is_some() {
-            observation.store.peer_destination(&id, created).await
+            observation.store.peer_destination(&id, &created).await
         } else {
-            observation.store.destination(&id, created).await
+            observation.store.destination(&id, &created).await
         }
     };
     let destination = match tokio::time::timeout(Duration::from_secs(5), resolve).await {
@@ -288,28 +316,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             trace.reselected(&token);
         }
     }
-    if let Some(raw) = &peer {
-        if request.headers().get_all(PROOF).iter().count() != 1 {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-        let verified = raw.to_str().ok().and_then(|raw| {
-            relay
-                .authentication
-                .verify(
-                    raw,
-                    request.method(),
-                    request.uri(),
-                    ingress::headers(&request),
-                    &bytes,
-                )
-                .ok()
-        });
-        let Some(verified) = verified else {
-            return StatusCode::FORBIDDEN.into_response();
-        };
-        if let Some(trace) = &mut trace {
-            trace.peer_verified = true;
-        }
+    if let Some(verified) = &peer {
         if verified.owner != token || token.instance_id != relay.coordinator.instance_id {
             return trace::refuse(
                 trace.as_ref(),
