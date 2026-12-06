@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { assertPageSafe, readOnlyGuard } from './security';
+import { allowStagingAgentReadiness } from './staging-smoke-connections';
 import { allowStagingUsageReads } from './staging-smoke-usage';
 
 async function open(page: Page, path: string) {
@@ -102,6 +103,7 @@ test('Read-only staging smoke', async ({ context, baseURL }, info) => {
   if (agentPath && /^\/agents\/[^/?#]+$/.test(agentPath)) {
     const path: string = agentPath;
     await check('Agent detail', 'agent-detail.png', async (page) => {
+      await allowStagingAgentReadiness(page, baseURL, blocked);
       await open(page, path);
       await expect(page.getByRole('button', { name: /^(Show|Hide) Agent details$/ })).toBeVisible();
     });
