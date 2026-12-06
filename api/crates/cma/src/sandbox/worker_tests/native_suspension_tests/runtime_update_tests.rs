@@ -325,6 +325,12 @@ mod b4_mongo_contracts {
     async fn expired_rollback_anchor_with_unapplied_permit_parks_the_stopped_target() {
         worker_fixture::run_expired_anchor(true).await;
     }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn runtime_update_assignment_refusal_fences_immediately_while_unavailable_retries() {
+        worker_fixture::run_assignment_refusal_and_transient_retry().await;
+    }
 }
 
 /// Paused -> Op 7 -> automatic Op 8 through the production publication path.
