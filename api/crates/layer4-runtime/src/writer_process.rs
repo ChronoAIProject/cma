@@ -20,6 +20,12 @@ pub(super) struct ProcessRecord {
     pub started: u64,
 }
 
+#[cfg(any(target_os = "linux", test))]
+#[path = "slot_process_members.rs"]
+mod slot_process_members;
+#[cfg(any(target_os = "linux", test))]
+use slot_process_members::slot_live_members;
+
 #[cfg(target_os = "linux")]
 #[path = "slot_process_group.rs"]
 pub(crate) mod slot_process_group;
@@ -198,12 +204,25 @@ fn session_processes(
         .collect::<BTreeSet<_>>();
     loop {
         let before = processes.len();
+        let detached_sessions = processes
+            .iter()
+            .filter_map(|&pid| {
+                let record = table.get(&pid)?;
+                (pid > 1 && record.session == pid).then_some((pid, record.started))
+            })
+            .collect::<BTreeMap<_, _>>();
         for (&pid, record) in table {
-            if processes.contains(&record.parent)
+            if pid <= 1 {
+                continue;
+            }
+            let by_parent = processes.contains(&record.parent)
                 && table
                     .get(&record.parent)
-                    .is_some_and(|parent| parent.started <= record.started)
-            {
+                    .is_some_and(|parent| parent.started <= record.started);
+            let by_session = detached_sessions
+                .get(&record.session)
+                .is_some_and(|&started| record.started >= started);
+            if by_parent || by_session {
                 processes.insert(pid);
             }
         }
@@ -398,49 +417,3 @@ fn resume_best_effort_set(members: &BTreeSet<i32>) {
 #[cfg(test)]
 #[path = "writer_process_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[test]
-fn workspace_recovery_refuses_descendants_siblings_and_stopped_writers() {
-    let mut table = BTreeMap::from([
-        (
-            1,
-            ProcessRecord {
-                parent: 0,
-                group: 1,
-                session: 1,
-                state: 'S',
-                started: 1,
-            },
-        ),
-        (
-            10,
-            ProcessRecord {
-                parent: 1,
-                group: 10,
-                session: 10,
-                state: 'S',
-                started: 10,
-            },
-        ),
-    ]);
-    assert_eq!(unexpected_live_processes(&table, 10), [1]);
-    table.remove(&1);
-    for (pid, parent, state) in [(20, 10, 'S'), (21, 1, 'S'), (22, 10, 'T')] {
-        table.insert(
-            pid,
-            ProcessRecord {
-                parent,
-                group: pid,
-                session: pid,
-                state,
-                started: pid as u64,
-            },
-        );
-    }
-    assert_eq!(unexpected_live_processes(&table, 10), [20, 21, 22]);
-    for record in table.values_mut() {
-        record.state = 'Z';
-    }
-    assert!(unexpected_live_processes(&table, 10).is_empty());
-}

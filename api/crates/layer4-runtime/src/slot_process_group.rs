@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use super::{parse_stat, process_table, verify_fallback_absence, ProcessRecord};
+use super::{parse_stat, process_table, slot_live_members, verify_fallback_absence, ProcessRecord};
 
 const GRACE: Duration = Duration::from_millis(500);
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -244,7 +244,7 @@ impl SlotProcessGroup {
         let mut quiet = false;
         let mut verified = BTreeSet::from([(self.root, self.start)]);
         loop {
-            let (leader_present, members) = self.live_members()?;
+            let (leader_present, members) = self.live_members_with(&verified)?;
             if !leader_present
                 && !members.is_empty()
                 && !members
@@ -294,33 +294,23 @@ impl SlotProcessGroup {
         }
     }
 
+    #[cfg(test)]
     fn live_members(&self) -> Result<(bool, Vec<(i32, ProcessRecord)>), String> {
+        self.live_members_with(&BTreeSet::new())
+    }
+
+    fn live_members_with(
+        &self,
+        verified: &BTreeSet<(i32, u64)>,
+    ) -> Result<(bool, Vec<(i32, ProcessRecord)>), String> {
         let table = process_table()?;
-        if table.get(&self.root).is_some_and(|record| {
-            record.started != self.start || record.group != self.root || record.session != self.root
-        }) {
-            return Err("slot leader identity changed".into());
-        }
-        let mut members = Vec::new();
-        for (&pid, &record) in &table {
-            if !is_live(record) {
-                continue;
-            }
-            if record.session == self.root {
-                if record.started < self.start {
-                    return Err("slot session contains a contradictory process identity".into());
-                }
-                members.push((pid, record));
-            } else if record.group == self.root
-                || (self.cgroup.is_none()
-                    && table
-                        .get(&record.parent)
-                        .is_some_and(|parent| parent.session == self.root))
-            {
-                return Err("slot process escaped its verified session".into());
-            }
-        }
-        Ok((table.contains_key(&self.root), members))
+        slot_live_members(
+            &table,
+            self.root,
+            self.start,
+            self.cgroup.is_some(),
+            verified,
+        )
     }
 }
 
@@ -356,7 +346,9 @@ fn signal_member(pid: i32, expected: ProcessRecord, signal: i32) -> Result<(), S
     let Some(record) = read_process(pid)? else {
         return Ok(());
     };
-    if record.started != expected.started || record.session != expected.session {
+    if record.started != expected.started
+        || (record.session != expected.session && record.session != pid)
+    {
         return Err(format!("slot process {pid} changed identity"));
     }
     // SAFETY: the open fd identifies the observed process. No siginfo payload

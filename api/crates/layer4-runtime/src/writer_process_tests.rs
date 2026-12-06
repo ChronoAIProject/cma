@@ -261,3 +261,128 @@ fn inspection_failures_still_prevent_a_writer_fence() {
     let error = process_table_from(&fixture.0, |_| Ok("malformed stat".into())).unwrap_err();
     assert_eq!(error, "process 43 has malformed stat");
 }
+
+#[test]
+fn workspace_recovery_refuses_descendants_siblings_and_stopped_writers() {
+    let mut table = BTreeMap::from([
+        (
+            1,
+            ProcessRecord {
+                parent: 0,
+                group: 1,
+                session: 1,
+                state: 'S',
+                started: 1,
+            },
+        ),
+        (
+            10,
+            ProcessRecord {
+                parent: 1,
+                group: 10,
+                session: 10,
+                state: 'S',
+                started: 10,
+            },
+        ),
+    ]);
+    assert_eq!(unexpected_live_processes(&table, 10), [1]);
+    table.remove(&1);
+    for (pid, parent, state) in [(20, 10, 'S'), (21, 1, 'S'), (22, 10, 'T')] {
+        table.insert(
+            pid,
+            ProcessRecord {
+                parent,
+                group: pid,
+                session: pid,
+                state,
+                started: pid as u64,
+            },
+        );
+    }
+    assert_eq!(unexpected_live_processes(&table, 10), [20, 21, 22]);
+    for record in table.values_mut() {
+        record.state = 'Z';
+    }
+    assert!(unexpected_live_processes(&table, 10).is_empty());
+}
+
+#[test]
+fn slot_live_members_includes_detached_descendants_and_excludes_siblings() {
+    let table = BTreeMap::from([
+        (1, live_record(1, 0, 1, 1)),
+        (10, live_record(10, 1, 10, 10)),
+        // Target slot leader + same-session helper + detached PTY shell + nested child +
+        // reparented member sharing the detached session.
+        (100, live_record(100, 10, 100, 1000)),
+        (101, live_record(101, 100, 100, 1001)),
+        (102, live_record(102, 101, 102, 1002)),
+        (103, live_record(103, 102, 102, 1003)),
+        (104, live_record(104, 1, 102, 1004)),
+        (105, live_record(105, 104, 105, 1005)),
+        // Sibling slot started after target slot, plus its own detached child and a relay.
+        (200, live_record(200, 10, 200, 1010)),
+        (201, live_record(201, 200, 201, 1011)),
+        (RELAY, live_record(RELAY, 0, RELAY, 1020)),
+    ]);
+    let verified = BTreeSet::from([(100, 1000)]);
+    let (leader_present, members) = slot_live_members(&table, 100, 1000, false, &verified).unwrap();
+    assert!(leader_present);
+    let pids: Vec<i32> = members.iter().map(|(pid, _)| *pid).collect();
+    assert_eq!(pids, vec![100, 101, 102, 103, 104, 105]);
+}
+
+#[test]
+fn slot_live_members_tracks_reparented_verified_detached_child_after_root_exits() {
+    // Iteration 2: root 100 exited after SIGTERM; previously verified detached shell 102
+    // was reparented to PID 1 and spawned a new child 106 before SIGKILL.
+    let table = BTreeMap::from([
+        (1, live_record(1, 0, 1, 1)),
+        (10, live_record(10, 1, 10, 10)),
+        (102, live_record(102, 1, 102, 1002)),
+        (106, live_record(106, 102, 102, 1006)),
+        (200, live_record(200, 10, 200, 1010)),
+    ]);
+    let verified = BTreeSet::from([(100, 1000), (102, 1002)]);
+    let (leader_present, members) = slot_live_members(&table, 100, 1000, false, &verified).unwrap();
+    assert!(!leader_present);
+    let pids: Vec<i32> = members.iter().map(|(pid, _)| *pid).collect();
+    assert_eq!(pids, vec![102, 106]);
+}
+
+#[test]
+fn slot_live_members_ignores_recycled_parent_and_rejects_invalid_identities() {
+    // Recycled parent (started=1050 > child started=1002) cannot claim an older process.
+    let mut table = BTreeMap::from([
+        (1, live_record(1, 0, 1, 1)),
+        (100, live_record(100, 1, 100, 1000)),
+        (101, live_record(101, 100, 100, 1050)),
+        (102, live_record(102, 101, 102, 1002)),
+    ]);
+    let verified = BTreeSet::from([(100, 1000)]);
+    let (_, members) = slot_live_members(&table, 100, 1000, false, &verified).unwrap();
+    let pids: Vec<i32> = members.iter().map(|(pid, _)| *pid).collect();
+    assert_eq!(pids, vec![100, 101]);
+
+    // Contradictory process group (pgid == root outside root's session) still fails closed.
+    table.insert(
+        103,
+        parse_stat(103, &stat(103, "escaped", 'S', 1, 100, 103, 1060)).unwrap(),
+    );
+    assert_eq!(
+        slot_live_members(&table, 100, 1000, false, &verified).unwrap_err(),
+        "slot process escaped its verified session"
+    );
+
+    // Sibling detached session with reparented child remains attributable during fallback scan.
+    let fallback_table = BTreeMap::from([
+        (1, live_record(1, 0, 1, 1)),
+        (5, live_record(5, 1, 5, 100)),
+        (7, live_record(7, 5, 7, 102)),
+        (9, live_record(9, 1, 7, 104)),
+    ]);
+    assert_eq!(
+        verify_fallback_absence(&fallback_table, 1, &[(5, 100)], never_relay),
+        Ok(())
+    );
+}
