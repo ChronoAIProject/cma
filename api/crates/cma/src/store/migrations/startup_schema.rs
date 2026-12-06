@@ -395,6 +395,11 @@ pub(crate) async fn fixture_checksum(db: &Database) -> Result<String> {
 }
 #[cfg(test)]
 pub(crate) async fn provision_fixture(db: &Database, native: bool) -> Result<()> {
+    apply_fixture(db, native, false).await.map(|_| ())
+}
+
+#[cfg(test)]
+pub(crate) async fn apply_fixture(db: &Database, native: bool, predecessor: bool) -> Result<Value> {
     let plan = Plan::load(db).await?;
     let manifest = plan.manifest()?;
     let runner = runner(db, manifest).await?;
@@ -407,7 +412,10 @@ pub(crate) async fn provision_fixture(db: &Database, native: bool) -> Result<()>
         })
     })
     .map_err(|_| "fixture startup migration configuration")?;
-    let extra = serving_schema::load(db).await?;
+    let mut extra = serving_schema::load(db).await?;
+    if predecessor {
+        serving_schema::omit_member_claim_for_predecessor(&mut extra);
+    }
     apply_plan(
         db,
         &runner,
@@ -420,6 +428,5 @@ pub(crate) async fn provision_fixture(db: &Database, native: bool) -> Result<()>
         },
         &manifest.checksum(),
     )
-    .await?;
-    Ok(())
+    .await
 }

@@ -1,11 +1,14 @@
 //! Complete serving namespaces under the migration lease without changing the original schema receipt.
 use super::*;
 use crate::store::{
-    agent_observation, allocation_buckets,
+    agent_lifecycle_operations, agent_observation, allocation_buckets,
     legacy_schema::NATIVE_COLD_POOL_RETIREMENTS,
     released_runtimes, schema,
     usage_reports::{ReportingStore, CONTROL},
 };
+use mongodb::options::IndexOptions;
+
+const MEMBER_CLAIM_INDEX: &str = "agent_lifecycle_member_claim";
 
 pub(super) async fn load(db: &Database) -> Result<Plan> {
     DECLARATION
@@ -28,9 +31,44 @@ pub(super) async fn load(db: &Database) -> Result<Plan> {
             )
             .await
             .map_err(|_| "declare serving namespaces")?;
+            // The v1 manifest hashes its catalog. Build this index through
+            // serving preparation so existing v1 receipts remain valid.
+            schema::startup_indexes(
+                &db.collection::<Document>(agent_lifecycle_operations::COLLECTION),
+                [IndexModel::builder()
+                    .keys(
+                        doc! { "op_lease.holder": 1, "status": 1, "shard_id": 1, "created_at": 1 },
+                    )
+                    .options(
+                        IndexOptions::builder()
+                            .name(MEMBER_CLAIM_INDEX.to_owned())
+                            .partial_filter_expression(doc! { "op_lease.member_bound": true })
+                            .build(),
+                    )
+                    .build()],
+            )
+            .await
+            .map_err(|_| "declare Agent lifecycle member claim index")?;
             Ok(DECLARATION.with(|plan| std::mem::take(&mut *plan.lock().unwrap())))
         })
         .await
+}
+
+#[cfg(test)]
+pub(super) fn omit_member_claim_for_predecessor(plan: &mut Plan) {
+    let models = plan
+        .indexes
+        .get_mut(agent_lifecycle_operations::COLLECTION)
+        .unwrap();
+    let before = models.len();
+    models.retain(|model| {
+        model
+            .options
+            .as_ref()
+            .and_then(|options| options.name.as_deref())
+            != Some(MEMBER_CLAIM_INDEX)
+    });
+    assert_eq!(before - models.len(), 1);
 }
 
 #[derive(Clone, Copy, Default)]
