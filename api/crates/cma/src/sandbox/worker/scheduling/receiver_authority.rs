@@ -6,7 +6,6 @@ use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
-use layer3_adapter::hosted::with_acknowledged_sandbox_owner;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeHandle};
 use tokio::time::{sleep_until, Instant};
@@ -104,22 +103,38 @@ impl ReceiverScope {
         expected == *claim && self.accepts_placement()
     }
 
-    async fn confirm_receiver(
+    async fn read_matching_operation(
         &self,
         claim: &OperationContext,
-        handle: &RuntimeHandle,
-        identity: &RuntimeIdentity,
-    ) -> Result<Option<(ConfirmedSandboxReceiver, OperationContext)>, SandboxStoreError> {
-        let mut expected = self.claim.clone();
-        expected.lease.lease_until_ms = claim.lease.lease_until_ms;
-        expected.owner_epoch = claim.owner_epoch;
-        if expected != *claim || claim.owner_epoch < self.claim.owner_epoch {
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        if !self.accepts_placement()
+            || claim.sandbox_id != self.candidate.id
+            || claim.lease.owner_member != self.claim.lease.owner_member
+        {
             return Ok(None);
         }
-        if claim.owner_epoch != self.claim.owner_epoch
+        let Some(committed) = self
+            .store
+            .read_admitted_sandbox_operation(&claim.sandbox_id, self.candidate.shard_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let mut expected = claim.clone();
+        expected.lease.lease_until_ms = committed.lease.lease_until_ms;
+        Ok((committed == expected && self.accepts_placement()).then_some(committed))
+    }
+
+    async fn confirm_committed_receiver(
+        &self,
+        committed: &OperationContext,
+        handle: &RuntimeHandle,
+        identity: &RuntimeIdentity,
+    ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
+        if committed.owner_epoch != self.claim.owner_epoch
             && !self
                 .store
-                .bound_receiver_matches(claim, handle, identity)
+                .bound_receiver_matches(committed, handle, identity)
                 .await?
         {
             return Ok(None);
@@ -133,27 +148,15 @@ impl ReceiverScope {
         else {
             return Ok(None);
         };
-        if claim.sandbox_id != self.candidate.id
-            || claim.lease.owner_member != scope.member_instance_id
+        if committed.sandbox_id != self.candidate.id
+            || committed.lease.owner_member != scope.member_instance_id
         {
             return Ok(None);
         }
-        let Some(committed) = self
-            .store
-            .read_admitted_sandbox_operation(&claim.sandbox_id, self.candidate.shard_id)
-            .await?
-        else {
+        let Some(authority) = self.custody.confirm_operation(&scope, committed).await? else {
             return Ok(None);
         };
-        let mut expected = claim.clone();
-        expected.lease.lease_until_ms = committed.lease.lease_until_ms;
-        if committed != expected || !self.accepts_placement() {
-            return Ok(None);
-        }
-        let Some(authority) = self.custody.confirm_operation(&scope, &committed).await? else {
-            return Ok(None);
-        };
-        if !authorizes_operation(&committed, &authority) {
+        if !authorizes_operation(committed, &authority) {
             return Ok(None);
         }
         let SandboxOperationAuthority::Receiver(receiver) = authority else {
@@ -165,10 +168,112 @@ impl ReceiverScope {
         let status = persisted_sandbox_status(committed.lease.op_kind)?;
         let phases = self.store.sandbox_phases(status.as_str());
         let valid = matches!(
-            phases.confirm_claim(&committed).await?,
+            phases.confirm_claim(committed).await?,
             Confirmed::Applied(()) | Confirmed::Replayed(())
         ) && self.accepts_placement();
-        Ok(valid.then_some((receiver, committed)))
+        Ok(valid.then_some(receiver))
+    }
+
+    async fn confirm_receiver(
+        &self,
+        claim: &OperationContext,
+        handle: &RuntimeHandle,
+        identity: &RuntimeIdentity,
+    ) -> Result<Option<(ConfirmedSandboxReceiver, OperationContext)>, SandboxStoreError> {
+        let mut expected = self.claim.clone();
+        expected.lease.lease_until_ms = claim.lease.lease_until_ms;
+        expected.owner_epoch = claim.owner_epoch;
+        if expected != *claim || claim.owner_epoch < self.claim.owner_epoch {
+            return Ok(None);
+        }
+        let Some(committed) = self.read_matching_operation(claim).await? else {
+            return Ok(None);
+        };
+        let Some(receiver) = self
+            .confirm_committed_receiver(&committed, handle, identity)
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((receiver, committed)))
+    }
+
+    async fn renew_receiver(
+        &self,
+        committed: &OperationContext,
+        receiver: &ConfirmedSandboxReceiver,
+        previous: Instant,
+    ) -> Option<Instant> {
+        let mut observed_lease_until_ms: Option<i64> = None;
+        for attempt in 0..2 {
+            if Instant::now() >= previous || !self.accepts_placement() {
+                return self.renewal_ended(receiver, "placement or lease expired", None);
+            }
+            let current = match self.read_matching_operation(committed).await {
+                Ok(Some(current)) => current,
+                Ok(None) => {
+                    return self.renewal_ended(receiver, "admitted operation changed", None);
+                }
+                Err(error) => {
+                    return self.renewal_ended(receiver, "operation read failed", Some(error));
+                }
+            };
+            if observed_lease_until_ms.is_some_and(|prev| current.lease.lease_until_ms <= prev) {
+                return self.renewal_ended(receiver, "grant was not proved again", None);
+            }
+            observed_lease_until_ms = Some(current.lease.lease_until_ms);
+            match self
+                .confirm_committed_receiver(
+                    &current,
+                    &receiver.handle,
+                    &receiver.acknowledgement.owner.runtime,
+                )
+                .await
+            {
+                Ok(Some(renewed)) => {
+                    if let Some(until) = validate_renewed_receiver(
+                        receiver,
+                        &renewed,
+                        previous,
+                        self.accepts_placement(),
+                    ) {
+                        return Some(until);
+                    }
+                    return self.renewal_ended(
+                        receiver,
+                        "renewed receiver did not match pinned authority",
+                        None,
+                    );
+                }
+                Ok(None) if attempt == 0 => continue,
+                Ok(None) => {
+                    return self.renewal_ended(receiver, "grant was not proved again", None);
+                }
+                Err(error) => {
+                    return self.renewal_ended(receiver, "custody was unavailable", Some(error));
+                }
+            }
+        }
+        None
+    }
+
+    fn renewal_ended(
+        &self,
+        receiver: &ConfirmedSandboxReceiver,
+        reason: &'static str,
+        error: Option<SandboxStoreError>,
+    ) -> Option<Instant> {
+        let owner = &receiver.acknowledgement.owner;
+        tracing::warn!(
+            sandbox_id = %owner.runtime.sandbox_id,
+            operation = ?self.claim.lease.op_kind,
+            op_fence = self.claim.lease.op_fence,
+            owner_epoch = owner.epoch,
+            reason,
+            error = error.as_ref().map(tracing::field::display),
+            "Sandbox operation receiver renewal ended the attempt"
+        );
+        None
     }
 }
 
@@ -193,8 +298,10 @@ pub(in crate::sandbox) fn stopped_sandbox_provider(
         .map_err(|_| PhaseBError::CustodyLost)
 }
 
-/// Obtain current authority for a known boot immediately before a slotless send.
-/// Provisioning can replace the boot during the enclosing operation.
+/// Obtain current authority for a known boot immediately before a slotless send,
+/// and keep renewing the confirmed receiver lease at the same pinned owner and
+/// epoch while `effect` executes. Provisioning can replace the boot during the
+/// enclosing operation.
 pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     claim: &OperationContext,
     handle: &RuntimeHandle,
@@ -207,30 +314,55 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     let Some((receiver, committed)) = scope.confirm_receiver(claim, handle, identity).await? else {
         return Ok(None);
     };
+    let (scope_ref, committed_ref, receiver_ref) = (&scope, &committed, &receiver);
     Ok(send_while_authorized(
-        receiver.valid_until,
-        || scope.accepts_placement(),
-        || scope.custody.dispatch_confirmed(&committed),
-        with_acknowledged_sandbox_owner(handle, &receiver.acknowledgement, effect),
+        receiver_ref,
+        handle,
+        || scope_ref.accepts_placement(),
+        || scope_ref.custody.dispatch_confirmed(committed_ref),
+        effect,
+        move |previous| async move {
+            scope_ref
+                .renew_receiver(committed_ref, receiver_ref, previous)
+                .await
+        },
     )
     .await)
 }
 
-async fn send_while_authorized<F: Future>(
-    valid_until: Instant,
+fn validate_renewed_receiver(
+    pinned: &ConfirmedSandboxReceiver,
+    renewed: &ConfirmedSandboxReceiver,
+    previous: Instant,
+    placed: bool,
+) -> Option<Instant> {
+    (placed
+        && renewed.handle == pinned.handle
+        && renewed.acknowledgement == pinned.acknowledgement
+        && Instant::now() < previous
+        && Instant::now() < renewed.valid_until)
+        .then_some(renewed.valid_until)
+}
+
+async fn send_while_authorized<F, R, Fut>(
+    receiver: &ConfirmedSandboxReceiver,
+    handle: &RuntimeHandle,
     accepts_placement: impl FnOnce() -> bool,
     accepted: impl FnOnce(),
     effect: F,
-) -> Option<F::Output> {
-    run_until(valid_until, async {
-        if !accepts_placement() || Instant::now() >= valid_until {
-            return None;
-        }
-        accepted();
-        Some(effect.await)
-    })
-    .await
-    .flatten()
+    renew: R,
+) -> Option<F::Output>
+where
+    F: Future,
+    R: FnMut(Instant) -> Fut,
+    Fut: Future<Output = Option<Instant>>,
+{
+    if receiver.handle != *handle || !accepts_placement() || Instant::now() >= receiver.valid_until
+    {
+        return None;
+    }
+    accepted();
+    receiver.send_renewing(handle, effect, renew).await
 }
 
 impl SandboxDispatchAuthority {
@@ -316,6 +448,7 @@ async fn while_placed<F: Future>(
     .await
 }
 
+#[cfg(test)]
 async fn run_until<F: Future>(valid_until: Instant, effect: F) -> Option<F::Output> {
     if Instant::now() >= valid_until {
         return None;
