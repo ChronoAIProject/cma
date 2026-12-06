@@ -168,6 +168,8 @@ struct RaceStore {
     rotation_attempts: Mutex<Vec<SandboxId>>,
     rotation_scheduled: Mutex<Vec<SandboxId>>,
     conflict_rotation_on: Mutex<Option<SandboxId>>,
+    churn_rotation_conflicts: Mutex<BTreeMap<SandboxId, usize>>,
+    admit_then_conflict_once: Mutex<Option<SandboxId>>,
     drain_on_rotation: Mutex<Option<Arc<ShardRouter>>>,
 }
 
@@ -269,6 +271,40 @@ impl SandboxMaintenanceStore for RaceStore {
             router.drain();
             return Err(SandboxStoreError::Conflict);
         }
+        let admit_then_conflict = {
+            let mut guard = self.admit_then_conflict_once.lock().unwrap();
+            if guard.as_ref() == Some(&request.sandbox_id) {
+                guard.take();
+                true
+            } else {
+                false
+            }
+        };
+        if admit_then_conflict {
+            let id = request.sandbox_id.clone();
+            let outcome = self.inner.schedule_image_rotation(request).await?;
+            if outcome == SandboxMaintenanceOutcome::Scheduled {
+                self.rotation_scheduled.lock().unwrap().push(id);
+            }
+            return Err(SandboxStoreError::Conflict);
+        }
+        let churn_conflict = {
+            let mut remaining = self.churn_rotation_conflicts.lock().unwrap();
+            match remaining.get_mut(&request.sandbox_id) {
+                Some(count) if *count > 0 => {
+                    *count -= 1;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if churn_conflict {
+            let mut raced = self.inner.get_sandbox(&request.sandbox_id).await?.unwrap();
+            let prev = raced.revision;
+            raced.revision += 1;
+            self.inner.save_sandbox(prev, raced).await?;
+            return Err(SandboxStoreError::Conflict);
+        }
         if self
             .conflict_rotation_on
             .lock()
@@ -313,6 +349,7 @@ enum LeaseHook {
         target: String,
     },
     AlwaysConflict(SandboxId),
+    ChurnRevision(SandboxId),
     DrainRouter(Arc<ShardRouter>),
 }
 
@@ -370,6 +407,9 @@ impl ScopedBindingStore for MockPublisher {
                 LeaseHook::AlwaysConflict(id) if *id == sandbox.id => {
                     return Err(SandboxStoreError::Conflict);
                 }
+                LeaseHook::ChurnRevision(id) if *id == sandbox.id => {
+                    LeaseHook::ChurnRevision(id.clone())
+                }
                 LeaseHook::QueueUpdateOnce { .. } | LeaseHook::DrainRouter(_) => {
                     std::mem::replace(&mut *hook, LeaseHook::None)
                 }
@@ -386,6 +426,13 @@ impl ScopedBindingStore for MockPublisher {
                     .request(&caller, &sandbox.id, &target)
                     .await
                     .unwrap();
+            }
+            LeaseHook::ChurnRevision(id) => {
+                let mut raced = self.store.get_sandbox(&id).await?.unwrap();
+                let prev = raced.revision;
+                raced.revision += 1;
+                self.store.save_sandbox(prev, raced).await?;
+                return Err(SandboxStoreError::Conflict);
             }
             LeaseHook::DrainRouter(router) => {
                 router.drain();
@@ -902,4 +949,246 @@ async fn authority_page_retry_budget_is_bounded_and_never_runs_orphan_cleanup_on
         .unwrap();
     assert_eq!(healthy.authority_page_retries, 0);
     assert_eq!(healthy.phase, Phase::OrphanInventory);
+}
+
+#[tokio::test(start_paused = true)]
+async fn repeated_revision_churn_and_lost_wake_still_admit_same_sandbox_once_on_fresh_authority() {
+    let store = Arc::new(RaceStore::default());
+    let target = pinned_target();
+    let update_service = SandboxRuntimeUpdateService::new(store.clone(), target.clone());
+
+    let churned = retained_active(0);
+    let unrelated = retained_active(1);
+    let refused = retained_active(2);
+    let raced_by_peer = retained_active(3);
+    for row in [&churned, &unrelated, &refused, &raced_by_peer] {
+        let caller = Caller::new(
+            row.owner.clone(),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        );
+        store.create_sandbox(row.clone()).await.unwrap();
+        update_service
+            .request(&caller, &row.id, &target)
+            .await
+            .unwrap();
+    }
+    // Simulate a lost post-commit wake: discard the queued wake notifications.
+    store.queued_wakes.lock().unwrap().clear();
+
+    let adapter = Arc::new(InspectAdapter::new());
+    let reconciler = SandboxReconciler::new(
+        store.clone(),
+        adapter,
+        Arc::new(SandboxPolicy::default()),
+        "test".into(),
+    );
+    let sampler = reconciler.binding_diagnostics();
+    let routing = DispatchRouting::fixture();
+    let view = routing.snapshot(Instant::now()).unwrap();
+    let scope = view.work_scope().unwrap();
+    let (_stop, shutdown) = watch::channel(false);
+
+    // Put `refused` on a non-churn refused hold to verify unverified/refused holds stay blocked.
+    reconciler
+        .binding_holds
+        .begin(&refused, &[])
+        .unwrap()
+        .refused();
+
+    // Repeated revision churn during Phase::Authority exhausts binding retries on `churned`,
+    // placing it on a 30s `raced` hold while preserving orphan protection.
+    let publisher = MockPublisher::new(store.clone());
+    *publisher.lease_hook.lock().unwrap() = LeaseHook::ChurnRevision(churned.id.clone());
+    let page = reconciler
+        .recover_binding_page(&routing, &scope, None, &publisher, &shutdown)
+        .await
+        .unwrap();
+    assert!(matches!(page, StartupPage::Settled { next: None }));
+    assert_eq!(publisher.lease_count(&churned.id), 3);
+    assert!(reconciler.binding_is_held(&churned.id));
+    assert!(reconciler.binding_holds.allows_manual_update(&churned.id));
+    assert!(reconciler.binding_is_held(&refused.id));
+    assert!(!reconciler.binding_holds.allows_manual_update(&refused.id));
+    assert!(reconciler
+        .binding_holds
+        .protects_runtime(&RuntimeObservation {
+            sandbox_id: churned.id.to_string(),
+            generation: 1,
+            handle: RuntimeHandle::new(churned.runtime.as_ref().unwrap().runtime_id.clone()),
+            image_sha256: "fixture".into(),
+            spec_fingerprint: "fixture-spec".into(),
+            runtime_contract: layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
+            lifecycle: RuntimeLifecycle {
+                state: "Running".into(),
+                reason: None,
+            },
+        }));
+    assert!(sampler
+        .sample()
+        .holds
+        .iter()
+        .any(|hold| hold.sandbox_id == churned.id && hold.reason == HoldReason::Raced));
+
+    // Inject 5 consecutive revision-churn conflicts during Phase::ManualUpdate on `churned`:
+    // Sweep 1 burns 3 bounded fresh-read retries and defers `churned` while `unrelated` rotates.
+    // On `raced_by_peer`, another writer commits admission while returning Conflict; retry sees
+    // the fresh Rotating state and never calls schedule_image_rotation a second time.
+    store
+        .churn_rotation_conflicts
+        .lock()
+        .unwrap()
+        .insert(churned.id.clone(), 5);
+    *store.admit_then_conflict_once.lock().unwrap() = Some(raced_by_peer.id.clone());
+
+    let at = SystemTime::now();
+    *reconciler.progress.lock().await = Some(Progress {
+        sweep: Sweep {
+            phase: Phase::PlatformSpend,
+            ..Sweep::default()
+        },
+        ..Progress::default()
+    });
+    assert!(reconciler.run_due(at).await.unwrap());
+
+    assert_eq!(
+        store
+            .get_sandbox(&churned.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Active
+    );
+    assert_eq!(
+        store
+            .get_sandbox(&unrelated.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Rotating
+    );
+    assert_eq!(
+        store
+            .get_sandbox(&refused.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Active
+    );
+    assert_eq!(
+        store
+            .get_sandbox(&raced_by_peer.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Rotating
+    );
+    assert_eq!(
+        store
+            .rotation_attempts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|id| **id == churned.id)
+            .count(),
+        3
+    );
+    assert_eq!(
+        store
+            .rotation_attempts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|id| **id == raced_by_peer.id)
+            .count(),
+        1
+    );
+
+    // Periodic sweep 15s later (despite the lost wake and still inside the 30s binding hold):
+    // binding page stays in backoff without stalling, then Phase::ManualUpdate gives `churned`
+    // another bounded opportunity (2 more conflicts + 3rd fresh-authority read succeeds once).
+    tokio::time::advance(Duration::from_secs(15)).await;
+    let second_page = reconciler
+        .recover_binding_page(&routing, &scope, None, &publisher, &shutdown)
+        .await
+        .unwrap();
+    assert!(matches!(second_page, StartupPage::Settled { next: None }));
+    assert_eq!(publisher.lease_count(&churned.id), 3);
+    assert!(reconciler.binding_is_held(&churned.id));
+
+    *reconciler.progress.lock().await = Some(Progress {
+        sweep: Sweep {
+            phase: Phase::PlatformSpend,
+            ..Sweep::default()
+        },
+        ..Progress::default()
+    });
+    assert!(reconciler
+        .run_due(at + Duration::from_secs(15))
+        .await
+        .unwrap());
+
+    let admitted = store.get_sandbox(&churned.id).await.unwrap().unwrap();
+    assert_eq!(admitted.status, SandboxStatus::Rotating);
+    assert_eq!(
+        admitted.admitted_runtime_update_target(),
+        Some(target.as_str())
+    );
+    assert!(reconciler.binding_is_held(&churned.id));
+    assert_eq!(
+        store
+            .rotation_attempts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|id| **id == churned.id)
+            .count(),
+        6
+    );
+    assert_eq!(
+        store
+            .rotation_scheduled
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|id| **id == churned.id)
+            .count(),
+        1
+    );
+
+    // A follow-up sweep never re-admits `churned`.
+    *reconciler.progress.lock().await = Some(Progress {
+        sweep: Sweep {
+            phase: Phase::PlatformSpend,
+            ..Sweep::default()
+        },
+        ..Progress::default()
+    });
+    assert!(reconciler
+        .run_due(at + Duration::from_secs(30))
+        .await
+        .unwrap());
+    assert_eq!(
+        store
+            .rotation_attempts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|id| **id == churned.id)
+            .count(),
+        6
+    );
+    assert_eq!(
+        store
+            .rotation_scheduled
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|id| **id == churned.id)
+            .count(),
+        1
+    );
 }
