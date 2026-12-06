@@ -4,7 +4,8 @@ use layer2_core::{sandbox::WarmSandboxState, warm_pool::WarmPoolLane, SandboxId}
 use layer3_adapter::HomeVolumeRequest;
 
 use crate::store::warm_pools_v2::{
-    adapter_contract::DetachedHomeAuthority, ClaimGuardReceipt, WarmPoolV2Store,
+    adapter_contract::{CachedPoolView, DetachedHomeAuthority},
+    ClaimGuardReceipt, WarmPoolV2Store,
 };
 
 /// Authoritative lane release and default-pool binding identity observed for a pass.
@@ -15,6 +16,58 @@ pub(crate) struct PreparedPoolIdentity {
     pub template_name: Option<String>,
     pub pool_uid: Option<String>,
     pub template_uid: Option<String>,
+}
+
+impl PreparedPoolIdentity {
+    pub(super) fn from_cached(release_seq: u64, pool: &CachedPoolView) -> Self {
+        Self {
+            release_seq,
+            pool_id: Some(pool.pool_id.clone()),
+            template_name: Some(pool.template_name.clone()),
+            pool_uid: pool.pool_uid.clone(),
+            template_uid: pool.template_uid.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct LaneSlotCounts {
+    pub(super) old_image_slots: Vec<SandboxId>,
+    pub(super) gen_mismatched_live: usize,
+    pub(super) matching_live: usize,
+    pub(super) due_work: bool,
+}
+
+impl LaneSlotCounts {
+    pub(super) fn classify(
+        slots: &[PreparedSlotSummary],
+        active_image: &str,
+        identity: &PreparedPoolIdentity,
+    ) -> Self {
+        let mut out = Self::default();
+        for slot in slots {
+            match slot.state {
+                WarmSandboxState::Retiring => out.due_work = true,
+                WarmSandboxState::Preparing
+                | WarmSandboxState::Bootstrapping
+                | WarmSandboxState::Ready => {
+                    if slot.image != active_image {
+                        out.old_image_slots.push(slot.sandbox_id.clone());
+                        out.due_work = true;
+                    } else {
+                        if slot.matches_target(active_image, identity) {
+                            out.matching_live += 1;
+                        } else {
+                            out.gen_mismatched_live += 1;
+                        }
+                        out.due_work |= slot.state != WarmSandboxState::Ready;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
 }
 
 /// Summary of a single non-terminal prepared sandbox slot in a lane buffer.
@@ -169,4 +222,14 @@ pub(crate) struct PreparedReconcileSummary {
     pub refilled: usize,
     pub aborted: usize,
     pub skipped_no_pool: usize,
+}
+
+impl PreparedReconcileSummary {
+    pub(super) const fn has_activity(self) -> bool {
+        self.drained_for_cutover > 0
+            || self.drained_for_surplus > 0
+            || self.refilled > 0
+            || self.aborted > 0
+            || self.skipped_no_pool > 0
+    }
 }

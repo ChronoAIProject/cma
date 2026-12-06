@@ -11,13 +11,14 @@
 
 use std::{sync::Arc, time::Duration};
 
-use layer2_core::{sandbox::WarmSandboxState, warm_pool::WarmPoolLane, OutboxStatus, SandboxId};
+use layer2_core::{warm_pool::WarmPoolLane, OutboxStatus, SandboxId};
 use tokio::{
     sync::watch,
     task::JoinHandle,
     time::{Instant, MissedTickBehavior},
 };
 
+use super::worker_v2_port::LaneSlotCounts;
 pub(crate) use super::worker_v2_port::{
     PreparedBufferPort, PreparedBufferTargets, PreparedPoolIdentity, PreparedReconcileSummary,
     PreparedSlotAdoption, PreparedSlotSummary,
@@ -30,7 +31,7 @@ use crate::{
     store::outbox_debts::GuardOutcome,
     store::warm_pools_v2::{
         adapter_contract::{ClaimAuthority, NativePoolControlV2Port, V2ClaimRequest},
-        ClaimGuardReceipt, PreparedRefillGuardInput, WarmPoolV2Store,
+        ClaimGuardReceipt, LaneReleaseDoc, PreparedRefillGuardInput, WarmPoolV2Store,
     },
     telemetry::evidence::Stamp,
     warm_pools_v2::metrics::{prepared_pass, prepared_read, PreparedPassCause},
@@ -49,6 +50,13 @@ enum Trigger {
     Pass(PreparedPassCause),
 }
 
+#[derive(Debug)]
+enum RefillOutcome {
+    Refilled,
+    Aborted,
+    Stopped,
+}
+
 /// Event-driven `PoolOp 6` prepared-buffer worker.
 pub(crate) struct NativePreparedWorkerV2 {
     store: Arc<dyn WarmPoolV2Store>,
@@ -58,6 +66,7 @@ pub(crate) struct NativePreparedWorkerV2 {
     wake: WakeAfterCommit,
     targets: PreparedBufferTargets,
     max_refills_per_pass: usize,
+    shutdown: Option<watch::Receiver<bool>>,
 }
 
 impl NativePreparedWorkerV2 {
@@ -77,20 +86,41 @@ impl NativePreparedWorkerV2 {
             wake,
             targets,
             max_refills_per_pass: DEFAULT_MAX_REFILLS_PER_PASS,
+            shutdown: None,
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_shutdown(mut self, shutdown: watch::Receiver<bool>) -> Self {
+        self.shutdown = Some(shutdown);
+        self
+    }
+
+    fn is_stopping(&self) -> bool {
+        self.shutdown.as_ref().is_some_and(|stop| *stop.borrow())
+    }
+
+    fn can_mutate_lane(&self, lane: WarmPoolLane) -> bool {
+        !self.is_stopping()
+            && self.routing.snapshot(Instant::now()).is_some_and(|view| {
+                view.work_scope()
+                    .is_some_and(|scope| scope.buckets.contains(&lane.shard_id()))
+            })
+    }
+
     /// Spawn the event-driven prepared-buffer loop on the current Tokio runtime.
-    pub(crate) fn spawn(self, mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+    pub(crate) fn spawn(mut self, mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+        self.shutdown = Some(shutdown.clone());
         tokio::spawn(async move {
             let worker = Arc::new(self);
             let prepared_wake = worker.wake.lane_notify(WorkKind::PreparedBuffer);
             let mut watch_rx = worker.adapter.watch_changed();
+            let mut watch_open = true;
             let mut safety_tick = tokio::time::interval(SAFETY_TICK_INTERVAL);
             safety_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
             let mut trigger = Trigger::Pass(PreparedPassCause::Startup);
 
-            loop {
+            'outer: loop {
                 if *shutdown.borrow() {
                     break;
                 }
@@ -99,19 +129,13 @@ impl NativePreparedWorkerV2 {
                         // Receipts are credited only against the lanes this pass owns.
                         let cause = worker.pick_up(trigger, scope.buckets);
                         match worker.reconcile_once(cause, scope.buckets, now_ms()).await {
-                            Ok(summary)
-                                if summary.drained_for_cutover > 0
-                                    || summary.drained_for_surplus > 0
-                                    || summary.refilled > 0
-                                    || summary.aborted > 0
-                                    || summary.skipped_no_pool > 0 =>
-                            {
+                            Ok(s) if s.has_activity() => {
                                 tracing::debug!(
-                                    drained = summary.drained_for_cutover,
-                                    drained_surplus = summary.drained_for_surplus,
-                                    refilled = summary.refilled,
-                                    aborted = summary.aborted,
-                                    skipped_no_pool = summary.skipped_no_pool,
+                                    drained = s.drained_for_cutover,
+                                    drained_surplus = s.drained_for_surplus,
+                                    refilled = s.refilled,
+                                    aborted = s.aborted,
+                                    skipped_no_pool = s.skipped_no_pool,
                                     "prepared buffer v2 reconcile pass completed"
                                 );
                             }
@@ -122,20 +146,23 @@ impl NativePreparedWorkerV2 {
                         }
                     }
                 }
-                trigger = tokio::select! {
-                    biased;
-                    _ = shutdown.changed() => break,
-                    _ = prepared_wake.notified() => Trigger::Handoff,
-                    changed = watch_rx.changed() => {
-                        if changed.is_err() {
-                            // Reflector closed; fall back to safety tick until shutdown.
-                            safety_tick.tick().await;
-                            Trigger::Pass(PreparedPassCause::SafetyTick)
-                        } else {
-                            Trigger::Pass(PreparedPassCause::Reflector)
-                        }
+                trigger = loop {
+                    if *shutdown.borrow() {
+                        break 'outer;
                     }
-                    _ = safety_tick.tick() => Trigger::Pass(PreparedPassCause::SafetyTick),
+                    tokio::select! {
+                        biased;
+                        _ = shutdown.changed() => break 'outer,
+                        _ = prepared_wake.notified() => break Trigger::Handoff,
+                        changed = watch_rx.changed(), if watch_open => {
+                            if changed.is_err() {
+                                watch_open = false;
+                            } else {
+                                break Trigger::Pass(PreparedPassCause::Reflector);
+                            }
+                        }
+                        _ = safety_tick.tick() => break Trigger::Pass(PreparedPassCause::SafetyTick),
+                    }
                 };
             }
         })
@@ -166,6 +193,9 @@ impl NativePreparedWorkerV2 {
         owned_shards: &[u16],
         now_ms: i64,
     ) -> Result<PreparedReconcileSummary, String> {
+        if self.is_stopping() {
+            return Ok(PreparedReconcileSummary::default());
+        }
         prepared_pass(cause);
         let lanes = self
             .store
@@ -173,194 +203,161 @@ impl NativePreparedWorkerV2 {
             .await
             .map_err(|error| error.to_string())?;
         let mut summary = PreparedReconcileSummary::default();
-
         for lane_doc in lanes {
-            let lane = lane_doc.release.lane;
-            let desired = self.targets.for_lane(lane);
-            let Some(active_image) = lane_doc.release.active_image.as_deref() else {
-                continue;
-            };
-            let release_seq = lane_doc.release.release_seq;
-            let active_pool_id = lane_doc.release.active_default_pool_id.as_deref();
-            let cached_selected = active_pool_id
-                .and_then(|pool_id| self.adapter.get_cached(pool_id))
-                .filter(|pool| pool.image == active_image);
-            // Only the reservation query counts; the lane-release read does not.
-            prepared_read(cause);
-            let slots = self.buffer.list_lane_slots(lane).await?;
+            self.reconcile_lane(cause, lane_doc, now_ms, &mut summary)
+                .await?;
+        }
+        Ok(summary)
+    }
 
-            let identity = if let Some(pool) = cached_selected.as_ref() {
-                PreparedPoolIdentity {
-                    release_seq,
-                    pool_id: Some(pool.pool_id.clone()),
-                    template_name: Some(pool.template_name.clone()),
-                    pool_uid: pool.pool_uid.clone(),
-                    template_uid: pool.template_uid.clone(),
-                }
-            } else if let Some(pid) = active_pool_id {
-                if slots.is_empty() {
-                    PreparedPoolIdentity {
-                        release_seq,
-                        pool_id: Some(pid.to_owned()),
-                        ..Default::default()
-                    }
-                } else {
-                    let Some(resolved) = self
-                        .buffer
-                        .resolve_pool_identity(lane, active_image, release_seq, pid)
-                        .await?
-                    else {
-                        continue;
-                    };
-                    resolved
-                }
-            } else {
-                PreparedPoolIdentity {
-                    release_seq,
-                    ..Default::default()
-                }
-            };
+    async fn reconcile_lane(
+        &self,
+        cause: PreparedPassCause,
+        lane_doc: LaneReleaseDoc,
+        now_ms: i64,
+        summary: &mut PreparedReconcileSummary,
+    ) -> Result<(), String> {
+        let lane = lane_doc.release.lane;
+        if !self.can_mutate_lane(lane) {
+            return Ok(());
+        }
+        let desired = self.targets.for_lane(lane);
+        let Some(active_image) = lane_doc.release.active_image.as_deref() else {
+            return Ok(());
+        };
+        let release_seq = lane_doc.release.release_seq;
+        let active_pool_id = lane_doc.release.active_default_pool_id.as_deref();
+        let cached_selected = active_pool_id
+            .and_then(|pool_id| self.adapter.get_cached(pool_id))
+            .filter(|pool| pool.image == active_image);
+        // Only the reservation query counts; the lane-release read does not.
+        prepared_read(cause);
+        let slots = self.buffer.list_lane_slots(lane).await?;
 
-            let mut old_image_slots = Vec::new();
-            let mut gen_mismatched_live = 0_usize;
-            let mut matching_live = 0_usize;
-            let mut due_work = false;
-            for slot in &slots {
-                if slot.state == WarmSandboxState::Retiring {
-                    due_work = true;
-                    continue;
-                }
-                if !matches!(
-                    slot.state,
-                    WarmSandboxState::Preparing
-                        | WarmSandboxState::Bootstrapping
-                        | WarmSandboxState::Ready
-                ) {
-                    continue;
-                }
-                if slot.image != active_image {
-                    old_image_slots.push(slot.sandbox_id.clone());
-                    due_work = true;
-                } else if !slot.matches_target(active_image, &identity) {
-                    gen_mismatched_live += 1;
-                    due_work |= slot.state != WarmSandboxState::Ready;
-                } else {
-                    matching_live += 1;
-                    due_work |= slot.state != WarmSandboxState::Ready;
-                }
-            }
-
-            let has_old_image = !old_image_slots.is_empty();
-            let has_gen_mismatch = gen_mismatched_live > 0;
-            let has_surplus = matching_live > desired;
-            let needs_refill = matching_live < desired;
-            // Sync the durable target before any retirement or refill mutation.
-            if has_old_image
-                || has_gen_mismatch
-                || has_surplus
-                || due_work
-                || needs_refill
-                || matches!(
-                    cause,
-                    PreparedPassCause::Startup | PreparedPassCause::Cutover
-                )
-            {
-                self.buffer
-                    .sync_target(lane, active_image, desired)
-                    .await?;
-            }
-            for sandbox_id in &old_image_slots {
-                if self
+        let identity = match (cached_selected.as_ref(), active_pool_id) {
+            (Some(pool), _) => PreparedPoolIdentity::from_cached(release_seq, pool),
+            (None, Some(pid)) if !slots.is_empty() => {
+                let Some(resolved) = self
                     .buffer
-                    .mark_old_image_slot_retiring(lane, active_image, &identity, sandbox_id)
+                    .resolve_pool_identity(lane, active_image, release_seq, pid)
                     .await?
-                {
-                    summary.drained_for_cutover += 1;
-                    due_work = true;
-                }
+                else {
+                    return Ok(());
+                };
+                resolved
             }
-            if has_gen_mismatch {
-                let retired = self
-                    .buffer
-                    .mark_generation_mismatched_slots_retiring(
-                        lane,
-                        active_image,
-                        &identity,
-                        desired,
-                    )
-                    .await?;
-                summary.drained_for_cutover += retired;
-                gen_mismatched_live = gen_mismatched_live.saturating_sub(retired);
-                due_work |= retired > 0;
-            }
-            if has_surplus {
-                let retired = self
-                    .buffer
-                    .mark_excess_slots_retiring(lane, active_image, &identity, desired)
-                    .await?;
-                summary.drained_for_surplus += retired;
-                due_work |= retired > 0 || desired == 0;
-                matching_live = matching_live.saturating_sub(retired);
-            }
-            if due_work
-                || needs_refill
-                || matches!(
-                    cause,
-                    PreparedPassCause::Startup | PreparedPassCause::Cutover
-                )
-            {
-                let progressed = self
-                    .buffer
-                    .advance_lane(lane, active_image, desired)
-                    .await?;
-                if progressed && (matching_live > desired || gen_mismatched_live > 0) {
-                    self.wake.lane_notify(WorkKind::PreparedBuffer).notify_one();
-                }
-            }
-            if !needs_refill {
-                continue;
-            }
-            let deficit = (desired - matching_live).min(self.max_refills_per_pass);
-            // When the lane pins an active_default_pool_id, defer refill on cache miss
-            // rather than falling back to another same-image pool.
-            let refill_pool = if active_pool_id.is_some() {
-                cached_selected
-            } else {
-                self.adapter.select_cached(active_image, Some(lane))
-            };
-            let Some(pool) = refill_pool else {
-                summary.skipped_no_pool += deficit;
-                continue;
-            };
+            (None, pid) => PreparedPoolIdentity {
+                release_seq,
+                pool_id: pid.map(str::to_owned),
+                ..Default::default()
+            },
+        };
+        if !self.can_mutate_lane(lane) {
+            return Ok(());
+        }
 
-            for _ in 0..deficit {
-                match self
-                    .refill_one_slot(
-                        lane,
-                        active_image,
-                        &pool.pool_id,
-                        &pool.template_name,
-                        now_ms,
-                    )
-                    .await
-                {
-                    Ok(true) => summary.refilled += 1,
-                    Ok(false) => summary.aborted += 1,
-                    Err(error) => {
-                        tracing::warn!(
-                            lane = lane.as_str(),
-                            pool_id = %pool.pool_id,
-                            %error,
-                            "prepared buffer v2 slot refill deferred"
-                        );
-                        summary.aborted += 1;
-                        break;
-                    }
+        let mut counts = LaneSlotCounts::classify(&slots, active_image, &identity);
+        let force_sync = matches!(
+            cause,
+            PreparedPassCause::Startup | PreparedPassCause::Cutover
+        );
+        let needs_refill = counts.matching_live < desired;
+        // Sync the durable target before any retirement or refill mutation.
+        if !counts.old_image_slots.is_empty()
+            || counts.gen_mismatched_live > 0
+            || counts.matching_live > desired
+            || counts.due_work
+            || needs_refill
+            || force_sync
+        {
+            self.buffer.sync_target(lane, active_image, desired).await?;
+        }
+        for sandbox_id in &counts.old_image_slots {
+            if !self.can_mutate_lane(lane) {
+                return Ok(());
+            }
+            if self
+                .buffer
+                .mark_old_image_slot_retiring(lane, active_image, &identity, sandbox_id)
+                .await?
+            {
+                summary.drained_for_cutover += 1;
+                counts.due_work = true;
+            }
+        }
+        if counts.gen_mismatched_live > 0 && self.can_mutate_lane(lane) {
+            let retired = self
+                .buffer
+                .mark_generation_mismatched_slots_retiring(lane, active_image, &identity, desired)
+                .await?;
+            summary.drained_for_cutover += retired;
+            counts.gen_mismatched_live = counts.gen_mismatched_live.saturating_sub(retired);
+            counts.due_work |= retired > 0;
+        }
+        if counts.matching_live > desired && self.can_mutate_lane(lane) {
+            let retired = self
+                .buffer
+                .mark_excess_slots_retiring(lane, active_image, &identity, desired)
+                .await?;
+            summary.drained_for_surplus += retired;
+            counts.due_work |= retired > 0 || desired == 0;
+            counts.matching_live = counts.matching_live.saturating_sub(retired);
+        }
+        if (counts.due_work || needs_refill || force_sync) && self.can_mutate_lane(lane) {
+            let progressed = self
+                .buffer
+                .advance_lane(lane, active_image, desired)
+                .await?;
+            if progressed && (counts.matching_live > desired || counts.gen_mismatched_live > 0) {
+                self.wake.lane_notify(WorkKind::PreparedBuffer).notify_one();
+            }
+        }
+        if !needs_refill || !self.can_mutate_lane(lane) {
+            return Ok(());
+        }
+        let deficit = (desired - counts.matching_live).min(self.max_refills_per_pass);
+        // When the lane pins an active_default_pool_id, defer refill on cache miss
+        // rather than falling back to another same-image pool.
+        let refill_pool = if active_pool_id.is_some() {
+            cached_selected
+        } else {
+            self.adapter.select_cached(active_image, Some(lane))
+        };
+        let Some(pool) = refill_pool else {
+            summary.skipped_no_pool += deficit;
+            return Ok(());
+        };
+
+        for _ in 0..deficit {
+            if !self.can_mutate_lane(lane) {
+                break;
+            }
+            match self
+                .refill_one_slot(
+                    lane,
+                    active_image,
+                    &pool.pool_id,
+                    &pool.template_name,
+                    now_ms,
+                )
+                .await
+            {
+                Ok(RefillOutcome::Refilled) => summary.refilled += 1,
+                Ok(RefillOutcome::Aborted) => summary.aborted += 1,
+                Ok(RefillOutcome::Stopped) => break,
+                Err(error) => {
+                    tracing::warn!(
+                        lane = lane.as_str(),
+                        pool_id = %pool.pool_id,
+                        %error,
+                        "prepared buffer v2 slot refill deferred"
+                    );
+                    summary.aborted += 1;
+                    break;
                 }
             }
         }
-
-        Ok(summary)
+        Ok(())
     }
 
     async fn refill_one_slot(
@@ -370,13 +367,19 @@ impl NativePreparedWorkerV2 {
         pool_id: &str,
         template_name: &str,
         now_ms: i64,
-    ) -> Result<bool, String> {
+    ) -> Result<RefillOutcome, String> {
+        if !self.can_mutate_lane(lane) {
+            return Ok(RefillOutcome::Stopped);
+        }
         let sandbox_id = SandboxId::generate();
         let home_request = self
             .buffer
             .reserve_home_request(lane, active_image, &sandbox_id)
             .await?;
         home_request.validate().map_err(|error| error.to_string())?;
+        if !self.can_mutate_lane(lane) {
+            return Ok(RefillOutcome::Stopped);
+        }
         let op_id = format!("prepared-refill:{}", sandbox_id.as_str());
         let receipt = self
             .store
@@ -390,6 +393,11 @@ impl NativePreparedWorkerV2 {
             })
             .await
             .map_err(|error| error.to_string())?;
+        if !self.can_mutate_lane(lane) {
+            self.activate_cleanup(&receipt, &sandbox_id, None, now_ms)
+                .await?;
+            return Ok(RefillOutcome::Aborted);
+        }
 
         let claim_req = V2ClaimRequest {
             sandbox_id: sandbox_id.as_str().to_owned(),
@@ -421,7 +429,7 @@ impl NativePreparedWorkerV2 {
                 );
                 self.activate_cleanup(&receipt, &sandbox_id, None, now_ms)
                     .await?;
-                return Ok(false);
+                return Ok(RefillOutcome::Aborted);
             }
         };
 
@@ -443,7 +451,7 @@ impl NativePreparedWorkerV2 {
                     self.wake.warm_pool_committed(&pool_id);
                 }
                 self.wake.lane_notify(WorkKind::PreparedBuffer).notify_one();
-                Ok(true)
+                Ok(RefillOutcome::Refilled)
             }
             Err(error) => {
                 self.activate_cleanup(&receipt, &sandbox_id, Some(&authority.sandbox_name), now_ms)
