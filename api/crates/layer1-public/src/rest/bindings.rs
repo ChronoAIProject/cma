@@ -318,18 +318,12 @@ async fn put_conversation(
             if binding.existing_agent.is_none()
                 && binding.profile.session_affinity == SessionAffinity::SourceUser =>
         {
-            if binding.state != BindingState::Ready
-                || binding.require_generation(generation).is_err()
-            {
-                return error(
-                    if binding.require_generation(generation).is_err()
-                        || binding.state == BindingState::Provisioning
-                    {
-                        BindingError::Conflict
-                    } else {
-                        BindingError::ResourcesUnavailable
-                    },
-                );
+            match (&binding.state, binding.require_generation(generation)) {
+                (BindingState::Ready, Ok(())) => {}
+                (BindingState::Provisioning, _) | (_, Err(_)) => {
+                    return error(BindingError::Conflict)
+                }
+                _ => return error(BindingError::ResourcesUnavailable),
             }
             if !valid_conversation(&conversation) {
                 return error(BindingError::InvalidRequest(

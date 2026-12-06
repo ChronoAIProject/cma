@@ -191,15 +191,14 @@ async fn attach_subject_inner(
     let mut request_evidence = None;
     if let Some((resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
-        let post_auth = match Box::pin(post_auth::verify(
+        let post_auth_input = post_auth::PostAuthInput::from_request(
             &auth,
             &request,
             &resolved,
             owner_session.is_some(),
             verified_proxy,
-        ))
-        .await
-        {
+        );
+        let post_auth = match Box::pin(post_auth::verify(&auth, post_auth_input, &resolved)).await {
             Ok(evidence) => evidence,
             Err(response) => return response,
         };
