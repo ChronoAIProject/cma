@@ -156,7 +156,7 @@ impl ProviderHostedControlTransport {
         let exchange = async {
             // Acquire unified 16-session slot first, then request permit without
             // holding either resource while waiting for the other.
-            let (_session, permit) = loop {
+            let (session, permit) = loop {
                 let session = self.acquire_ephemeral_session(endpoint, class).await?;
                 if let Some(permit) = self.runtime_capacity.try_acquire_open_request(class) {
                     break (session, permit);
@@ -173,49 +173,67 @@ impl ProviderHostedControlTransport {
             if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
                 return Err(native_pool::retired());
             }
-            let stream = match self.native_request_stream(endpoint, &permit).await {
-                Ok(stream) => stream,
-                Err(error) => {
-                    if matches!(&error, AdapterError::Rejected(_)) {
-                        let mut state = self.state.lock().await;
-                        cancel_incarnation_excluding(
-                            &mut state,
-                            &self.native_sessions,
-                            handle,
-                            expected,
-                            binding,
-                            Some(&cancel_tx),
-                        );
-                    }
-                    return Err(error);
-                }
-            };
-            let (mut sender, connection) =
-                hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            // Transfer EphemeralSessionGuard (holding PhysicalSlot) onto the
+            // Kubernetes RuntimeStream teardown so the physical slot is never
+            // released before the underlying exec/port-forward task exits.
+            let exiting = session.exiting_handle();
+            let (teardown_tx, teardown_rx) = tokio::sync::oneshot::channel::<()>();
+            let result = async {
+                let _mark_exiting = native_pool::session::MarkExitingOnDrop(exiting);
+                let stream = match self
+                    .native_request_stream(endpoint, &permit, (session, teardown_tx))
                     .await
-                    .map_err(|error| {
-                        NativeHttpObservation::record_http_failure(&error);
-                        crate::workspace_prepare_observation::native_transport();
-                        unavailable("runtime HTTP handshake over Kubernetes failed")
-                    })?;
-            if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
-                return Err(native_pool::retired());
+                {
+                    Ok(stream) => stream,
+                    Err(error) => {
+                        if matches!(&error, AdapterError::Rejected(_)) {
+                            let mut state = self.state.lock().await;
+                            cancel_incarnation_excluding(
+                                &mut state,
+                                &self.native_sessions,
+                                handle,
+                                expected,
+                                binding,
+                                Some(&cancel_tx),
+                            );
+                        }
+                        return Err(error);
+                    }
+                };
+                let (mut sender, connection) =
+                    hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                        .await
+                        .map_err(|error| {
+                            NativeHttpObservation::record_http_failure(&error);
+                            crate::workspace_prepare_observation::native_transport();
+                            unavailable("runtime HTTP handshake over Kubernetes failed")
+                        })?;
+                if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
+                    return Err(native_pool::retired());
+                }
+                let sent = drive_connection(
+                    connection,
+                    self.send_native_http(
+                        endpoint,
+                        method,
+                        url,
+                        body,
+                        limit,
+                        &binding.pod_uid,
+                        &mut sender,
+                        true,
+                    ),
+                )
+                .await?;
+                drop(sender);
+                Ok(sent)
             }
-            let sent = drive_connection(
-                connection,
-                self.send_native_http(
-                    endpoint,
-                    method,
-                    url,
-                    body,
-                    limit,
-                    &binding.pod_uid,
-                    &mut sender,
-                    true,
-                ),
-            )
-            .await?;
-            drop(sender);
+            .await;
+            // Wait for RuntimeStream teardown and slot release before returning.
+            // If this exchange is cancelled externally, the spawned teardown
+            // task still holds `session` until K8s stream teardown completes.
+            let _ = teardown_rx.await;
+            let sent = result?;
             if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
                 return Err(native_pool::retired());
             }
