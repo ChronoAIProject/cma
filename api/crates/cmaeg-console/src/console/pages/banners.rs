@@ -1,11 +1,11 @@
 //! The notices above the channel pages: how complete the owner index is, and
 //! which operator flags limit what a channel does or what the console
 //! offers. All text is fixed console text.
-use crate::console::source_changes::SourceAvailability;
+use crate::console::source_contract::SourceAvailability;
 
 /// "Loading channels… n" while the first listing pages through CMA, and the
 /// partial-index explanation once the index reached its bound.
-pub(crate) fn index(loading: Option<u64>, partial: bool) -> String {
+pub fn index(loading: Option<u64>, partial: bool) -> String {
     let mut html = String::new();
     if let Some(seen) = loading {
         html.push_str(&format!(
@@ -19,7 +19,7 @@ pub(crate) fn index(loading: Option<u64>, partial: bool) -> String {
 }
 
 /// Why source controls are absent, if they are.
-pub(crate) fn sources(availability: SourceAvailability) -> String {
+pub fn sources(availability: SourceAvailability) -> String {
     let text = match availability {
         SourceAvailability::Available => return String::new(),
         SourceAvailability::Disabled => "Source changes are disabled by the operator.",
@@ -32,7 +32,7 @@ pub(crate) fn sources(availability: SourceAvailability) -> String {
 
 /// What a routed channel does while the operator has multi-consumer routing
 /// off; nothing for a legacy channel, or while routing is on.
-pub(crate) fn routing(routed: bool, default_receives_all: bool, multi_consumer: bool) -> String {
+pub fn routing(routed: bool, default_receives_all: bool, multi_consumer: bool) -> String {
     if !routed || multi_consumer {
         return String::new();
     }

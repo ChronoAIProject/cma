@@ -4,11 +4,18 @@ pub mod activity;
 pub mod clock;
 #[path = "detail.rs"]
 pub mod detail;
+pub mod form_fields;
+pub mod form_policy;
 #[path = "mask.rs"]
 pub mod mask;
 #[path = "routing_view.rs"]
 pub mod routing_view;
+pub mod source_contract;
 #[path = "summary.rs"]
 pub mod summary;
 #[path = "summary_weight.rs"]
 pub mod summary_weight;
+pub mod views;
+
+pub mod account;
+pub mod pages;

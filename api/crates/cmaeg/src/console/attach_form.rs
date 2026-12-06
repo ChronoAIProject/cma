@@ -4,25 +4,21 @@
 //! Parsing is structural only; management applies the same validation as
 //! REST. What an owner typed is kept for a re-render, except every secret
 //! field, so an error page never carries a submitted token, key or secret.
-use std::collections::HashMap;
-
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use cmaeg_core::channel::{
-    AdmissionPolicy, CustomAttachments, CustomAuth, GroupAdmission, IdentityAdmission,
-    PartitionKey, Platform, Secret,
-};
+#[cfg(test)]
+use cmaeg_core::channel::{AdmissionPolicy, GroupAdmission, IdentityAdmission, PartitionKey};
+use cmaeg_core::channel::{CustomAttachments, CustomAuth, Platform, Secret};
 use ring::rand::{SecureRandom, SystemRandom};
+
+pub(crate) use cmaeg_console::console::form_fields::Submitted;
+use cmaeg_console::console::{
+    form_fields::Fields,
+    form_policy::{admission, partition_key},
+};
 
 use super::source_changes::{AttachCredentials, AttachRequest};
 use crate::channels::{HmacSecretRequest, SourceRequest};
 
-/// Fields that carry a secret: never kept, never re-rendered.
-pub(crate) const SECRET_FIELDS: &[&str] = &[
-    "telegram_bot_token",
-    "telegram_webhook_secret",
-    "channel_key",
-    "hmac_secret",
-];
 /// Bytes of a generated HMAC secret.
 const GENERATED_BYTES: usize = 32;
 const PLATFORMS: [Platform; 6] = [
@@ -34,31 +30,6 @@ const PLATFORMS: [Platform; 6] = [
     Platform::Whatsapp,
 ];
 
-/// The non-secret fields of a submitted form, to re-render it.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Submitted {
-    values: HashMap<String, String>,
-}
-
-impl Submitted {
-    pub(crate) fn of(form: &[u8]) -> Self {
-        let values = url::form_urlencoded::parse(form)
-            .filter(|(name, _)| name != "csrf" && !SECRET_FIELDS.contains(&name.as_ref()))
-            .map(|(name, value)| (name.into_owned(), value.into_owned()))
-            .collect();
-        Self { values }
-    }
-
-    /// The form's source type: `telegram`, `nyxid_relay` or `custom`.
-    pub(crate) fn kind(&self) -> &str {
-        self.value("type")
-    }
-
-    pub(crate) fn value(&self, name: &str) -> &str {
-        self.values.get(name).map_or("", String::as_str)
-    }
-}
-
 /// A secret the gateway generated for this attach, shown once.
 pub(crate) struct Generated {
     pub key_id: String,
@@ -68,6 +39,10 @@ pub(crate) struct Generated {
 pub(crate) struct Parsed {
     pub request: AttachRequest,
     pub generated: Option<Generated>,
+}
+
+fn secret_field(fields: &Fields, name: &str) -> Option<Secret> {
+    fields.raw_non_empty(name).map(Secret::new)
 }
 
 /// Parse a submitted attach form. The error is fixed console text.
@@ -82,8 +57,8 @@ pub(crate) fn parse(form: &[u8]) -> Result<Parsed, &'static str> {
     let mut partition_custom_key = None;
     let source = match fields.text("type") {
         "telegram" => {
-            credentials.telegram_bot_token = fields.secret("telegram_bot_token");
-            credentials.telegram_webhook_secret = fields.secret("telegram_webhook_secret");
+            credentials.telegram_bot_token = secret_field(&fields, "telegram_bot_token");
+            credentials.telegram_webhook_secret = secret_field(&fields, "telegram_webhook_secret");
             SourceRequest::Telegram {
                 topic_lifecycle: false,
                 topic_creation: false,
@@ -96,7 +71,7 @@ pub(crate) fn parse(form: &[u8]) -> Result<Parsed, &'static str> {
             }
         }
         "nyxid_relay" => {
-            credentials.channel_key = fields.secret("channel_key");
+            credentials.channel_key = secret_field(&fields, "channel_key");
             let platform = fields.text("platform");
             SourceRequest::NyxidRelay {
                 issuer: fields.required("issuer", "Enter the relay issuer.")?,
@@ -128,7 +103,7 @@ pub(crate) fn parse(form: &[u8]) -> Result<Parsed, &'static str> {
                         });
                         Some(secret)
                     } else {
-                        fields.secret("hmac_secret")
+                        secret_field(&fields, "hmac_secret")
                     };
                     if let Some(secret) = secret {
                         credentials.hmac_secrets.push(HmacSecretRequest {
@@ -178,51 +153,6 @@ pub(crate) fn parse(form: &[u8]) -> Result<Parsed, &'static str> {
     })
 }
 
-/// The admission fields shared by Telegram and relay forms.
-fn admission(fields: &Fields) -> Result<AdmissionPolicy, &'static str> {
-    match fields.text("admission") {
-        "" | "all" => Ok(AdmissionPolicy::All {}),
-        "allowlist" => Ok(AdmissionPolicy::Allowlist {
-            sender_ids: fields.list("sender_ids"),
-        }),
-        "scoped" => Ok(AdmissionPolicy::Scoped {
-            bot_messages: Default::default(),
-            senders: identity(fields.text("senders"), fields.list("sender_ids"))?,
-            chats: identity(fields.text("chats"), fields.list("chat_ids"))?,
-            groups: match fields.text("groups") {
-                "deny" => GroupAdmission::Deny,
-                "all" => GroupAdmission::All,
-                "mention" => GroupAdmission::Mention,
-                "reply_to_bot" => GroupAdmission::ReplyToBot,
-                "mention_or_reply_to_bot" => GroupAdmission::MentionOrReplyToBot,
-                _ => return Err("Choose how groups are admitted."),
-            },
-        }),
-        _ => Err("Choose an admission policy."),
-    }
-}
-
-fn identity(mode: &str, ids: Vec<String>) -> Result<IdentityAdmission, &'static str> {
-    match mode {
-        "open" => Ok(IdentityAdmission::Open),
-        "deny" => Ok(IdentityAdmission::Deny),
-        "allowlist" => Ok(IdentityAdmission::Allowlist(ids)),
-        _ => Err("Choose how senders and chats are admitted."),
-    }
-}
-
-fn partition_key(value: &str) -> Option<PartitionKey> {
-    Some(match value {
-        "conversation_and_sender" => PartitionKey::ConversationAndSender,
-        "conversation" => PartitionKey::Conversation,
-        "thread" => PartitionKey::Thread,
-        "fixed" => PartitionKey::Fixed,
-        "event_subject" => PartitionKey::EventSubject,
-        "per_event" => PartitionKey::PerEvent,
-        _ => return None,
-    })
-}
-
 /// 32 random bytes, base64.
 fn generate() -> Result<Secret, &'static str> {
     let mut bytes = [0u8; GENERATED_BYTES];
@@ -231,58 +161,6 @@ fn generate() -> Result<Secret, &'static str> {
         "A secret could not be generated. Try again."
     })?;
     Ok(Secret::new(STANDARD.encode(bytes)))
-}
-
-/// A form's fields, each given at most once.
-struct Fields(HashMap<String, String>);
-
-impl Fields {
-    fn of(form: &[u8]) -> Result<Self, &'static str> {
-        let mut fields = HashMap::new();
-        for (name, value) in url::form_urlencoded::parse(form) {
-            if fields
-                .insert(name.into_owned(), value.into_owned())
-                .is_some()
-            {
-                return Err("This form could not be read. Reload the page and try again.");
-            }
-        }
-        Ok(Self(fields))
-    }
-
-    fn text(&self, name: &str) -> &str {
-        self.0.get(name).map_or("", |value| value.trim())
-    }
-
-    fn optional(&self, name: &str) -> Option<String> {
-        Some(self.text(name).to_owned()).filter(|value| !value.is_empty())
-    }
-
-    fn required(&self, name: &str, missing: &'static str) -> Result<String, &'static str> {
-        self.optional(name).ok_or(missing)
-    }
-
-    /// A secret exactly as typed; empty is absent.
-    fn secret(&self, name: &str) -> Option<Secret> {
-        self.0
-            .get(name)
-            .filter(|value| !value.is_empty())
-            .map(|value| Secret::new(value.as_str()))
-    }
-
-    fn checked(&self, name: &str) -> bool {
-        self.0.contains_key(name)
-    }
-
-    /// Items separated by commas or line breaks.
-    fn list(&self, name: &str) -> Vec<String> {
-        self.text(name)
-            .split([',', '\n'])
-            .map(str::trim)
-            .filter(|item| !item.is_empty())
-            .map(str::to_owned)
-            .collect()
-    }
 }
 
 #[cfg(test)]
