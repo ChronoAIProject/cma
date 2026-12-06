@@ -1,7 +1,10 @@
 use std::ops::ControlFlow;
 
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+use cma_am_mongo_primitives::guarded::{
+    lifecycle_admission_filter, preempt_with_known_fence, PreemptionOutcome,
+};
 use layer2_core::sandbox_shard_id;
+use mongodb::options::ReturnDocument;
 
 use super::*;
 use crate::sandbox::native_retire::{RetireAdmission, RetireRequest, RetirementOutcome};
@@ -21,6 +24,7 @@ pub(in crate::store) struct PendingSeal {
     receipt: RetirementReceipt,
     origin: Origin,
     now: String,
+    prefetch: RetirePrefetch,
 }
 
 /// W44/W45. Keep authorization evidence, the numbered seal and all child
@@ -41,7 +45,7 @@ pub(in crate::store) async fn seal_in_transaction_with_sandbox(
     request: &RetireRequest<'_>,
     reject_retained_transition: bool,
 ) -> Result<(RetirementOutcome, Sandbox), ApplyError> {
-    let prepared = match scope
+    let mut prepared = match scope
         .prepare_retirement_seal(store, request, reject_retained_transition)
         .await?
     {
@@ -56,6 +60,7 @@ pub(in crate::store) async fn seal_in_transaction_with_sandbox(
         &prepared.now,
         request.now_ms,
         request.member,
+        &mut prepared.prefetch,
     )
     .await?;
     scope
@@ -69,7 +74,7 @@ pub(in crate::store) async fn prepare_seal(
     request: &RetireRequest<'_>,
     reject_retained_transition: bool,
 ) -> Result<ControlFlow<(RetirementOutcome, Sandbox), PendingSeal>, ApplyError> {
-    let parent = Parent::load(store, tx, request.sandbox_id, request.owner)
+    let (parent, prefetch) = Parent::load_for_seal(store, tx, request.sandbox_id, request.owner)
         .await?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let lease = match request
@@ -132,8 +137,15 @@ pub(in crate::store) async fn prepare_seal(
     };
 
     let first_fence = lease.op_fence;
-    let lease =
-        advance_past_migrated_debt(store, tx, request, lease, parent.lease.is_some()).await?;
+    let lease = advance_past_migrated_debt(
+        store,
+        tx,
+        request,
+        lease,
+        parent.lease.is_some(),
+        Some(&prefetch.outbox_debts),
+    )
+    .await?;
     let preceding_pause = RetirementPause::capture(&parent.row, &parent.aggregate, &lease);
     let preceding_replacement =
         RetirementReplacement::capture(&parent.row, &parent.aggregate, &lease);
@@ -204,10 +216,16 @@ pub(in crate::store) async fn prepare_seal(
             "record.failure": "",
         },
     };
-    match preempt_with_fence(
+    let current_fence = if lease.op_fence == first_fence {
+        parent.lease.as_ref().map(|lease| lease.op_fence)
+    } else {
+        lease.op_fence.checked_sub(1)
+    };
+    match preempt_with_known_fence(
         &store.sandboxes,
         tx,
         request.sandbox_id.as_str(),
+        current_fence,
         encode(&lease)?,
         mutation,
     )
@@ -226,6 +244,7 @@ pub(in crate::store) async fn prepare_seal(
         receipt,
         origin,
         now,
+        prefetch,
     }))
 }
 
@@ -243,6 +262,7 @@ pub(in crate::store) async fn finish_seal(
         receipt,
         origin,
         now,
+        prefetch,
     } = prepared;
     let (debts, no_effect) = inventory
         .write_debts(store, tx, &origin, receipt.accepted_at_ms)
@@ -255,35 +275,55 @@ pub(in crate::store) async fn finish_seal(
     if let Some(replacement) = preceding_replacement {
         seal.insert("preceding_replacement", encode(&replacement)?);
     }
-    let mutation = doc! { "$set": {
-        SEAL: seal,
-        EXPECTED_DEBTS: encode(&debts)?,
-        "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&no_effect)
-            .map_err(corrupt)?,
-    }};
-    if guarded_update!(
-        &store.sandboxes,
-        tx,
+    let filter = lifecycle_admission_filter(
         receipt.sandbox_id.as_str(),
-        receipt.op_fence,
+        Some(receipt.op_fence),
         SandboxStatus::Retiring.as_str(),
-        mutation,
+        crate::store::work_schema::query(doc! {
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "last_seq": { "$type": ["int", "long"], "$gte": 0_i64, "$lt": i64::MAX },
+        }),
     )
-    .await
-    .map_err(guard_error)?
-        != TransitionOutcome::Applied
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    .map_err(guard_error)?;
+    let mutation = doc! {
+        "$set": {
+            SEAL: seal,
+            EXPECTED_DEBTS: encode(&debts)?,
+            "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&no_effect)
+                .map_err(corrupt)?,
+        },
+        "$inc": { "last_seq": 1_i64 },
+    };
+    let updated = store
+        .sandboxes
+        .find_one_and_update(filter, mutation)
+        .return_document(ReturnDocument::After)
+        .comment(Bson::from("lifecycle.transition"))
+        .session(&mut *tx)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let seq = updated
+        .get_i64("last_seq")
+        .map_err(corrupt)
+        .and_then(|seq| {
+            crate::store::sandbox_mongo::unsigned(seq, "sandbox event sequence").map_err(corrupt)
+        })?;
+    if seq == 0 {
+        return Err(ApplyError::Domain(SandboxStoreError::SequenceConflict));
     }
-    let (_, sandbox) = crate::store::sandbox_events::append_in_transaction_with_sandbox(
+    let (_, sandbox) = crate::store::sandbox_events::append_after_sandbox_update(
         store,
         tx,
+        &updated,
         &receipt.sandbox_id,
+        seq,
         now,
         SandboxEventKind::StatusChanged {
             from: previous_status,
             to: layer2_core::sandbox::SandboxStatus::Retiring,
         },
+        prefetch.sandbox_usage,
     )
     .await?;
     Ok((RetirementOutcome::Sealed(receipt), sandbox))

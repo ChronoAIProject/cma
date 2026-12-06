@@ -152,6 +152,9 @@ impl OutboxDebtStore {
             impl FnOnce(Vec<CredentialTarget>) -> SealedCredentialAuthority,
         >,
     ) -> Result<Vec<InsertOutcome>, WriterError> {
+        if intents.is_empty() && seal_credential.is_none() {
+            return Ok(Vec::new());
+        }
         let row = self.aggregate(tx, origin).await?;
         let mut outcomes = Vec::with_capacity(intents.len());
         for intent in intents {

@@ -205,8 +205,9 @@ impl MongoSandboxStore {
         tx: &mut ClientSession,
         sandbox_id: &layer2_core::SandboxId,
         owner: &SubjectId,
+        prefetched: Option<Vec<Document>>,
     ) -> Result<Vec<String>, mongodb::error::Error> {
-        self.retire_route_bindings(tx, sandbox_id, owner, None)
+        self.retire_route_bindings(tx, sandbox_id, owner, None, prefetched)
             .await
     }
 
@@ -274,7 +275,7 @@ impl MongoSandboxStore {
             }
         }
         // Shared bindings keep their other conversations and gateway connection.
-        self.retire_route_bindings(tx, &agent.sandbox_id, &agent.owner, Some(agent))
+        self.retire_route_bindings(tx, &agent.sandbox_id, &agent.owner, Some(agent), None)
             .await
     }
 
@@ -284,36 +285,44 @@ impl MongoSandboxStore {
         sandbox_id: &layer2_core::SandboxId,
         owner: &SubjectId,
         agent: Option<&layer2_core::sandbox::Agent>,
+        prefetched: Option<Vec<Document>>,
     ) -> Result<Vec<String>, mongodb::error::Error> {
         use layer2_core::sandbox::binding::{BindingState, BindingWork};
 
-        let mut filter = doc! {
-            "record.sandbox_id": sandbox_id.as_str(),
-            "record.owner": owner.as_str(),
-            "record.state.status": {"$ne": "retired"},
+        let rows = match prefetched {
+            Some(rows) => rows,
+            None => {
+                let mut filter = doc! {
+                    "record.sandbox_id": sandbox_id.as_str(),
+                    "record.owner": owner.as_str(),
+                    "record.state.status": {"$ne": "retired"},
+                };
+                if let Some(agent) = agent {
+                    filter.insert("record.workspace_id", agent.workspace_id.as_str());
+                    filter.insert("record.existing_agent.agent_id", agent.id.as_str());
+                    filter.insert(
+                        "record.existing_agent.worktree_id",
+                        agent.worktree_id.as_str(),
+                    );
+                }
+                let mut cursor = self
+                    .bindings
+                    .records
+                    .find(filter)
+                    .sort(doc! {"_id": 1})
+                    .session(&mut *tx)
+                    .await?;
+                let mut rows = Vec::new();
+                while cursor.advance(&mut *tx).await? {
+                    rows.push(cursor.deserialize_current()?);
+                }
+                rows
+            }
         };
-        if let Some(agent) = agent {
-            filter.insert("record.workspace_id", agent.workspace_id.as_str());
-            filter.insert("record.existing_agent.agent_id", agent.id.as_str());
-            filter.insert(
-                "record.existing_agent.worktree_id",
-                agent.worktree_id.as_str(),
-            );
-        }
-        let mut cursor = self
-            .bindings
-            .records
-            .find(filter)
-            .sort(doc! {"_id": 1})
-            .session(&mut *tx)
-            .await?;
-        let mut bindings = Vec::new();
-        while cursor.advance(&mut *tx).await? {
-            bindings.push(
-                read_binding(cursor.deserialize_current()?)
-                    .map_err(mongodb::error::Error::custom)?,
-            );
-        }
+        let bindings = rows
+            .into_iter()
+            .map(|row| read_binding(row).map_err(mongodb::error::Error::custom))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut disabled = Vec::with_capacity(bindings.len());
         let now = layer2_core::now_rfc3339();
         for current in bindings {
@@ -471,29 +480,5 @@ fn route_target(
 }
 
 #[cfg(test)]
-mod route_tests {
-    use super::*;
-
-    #[test]
-    fn capture_channel_uses_the_sealed_binding_owner_and_version() {
-        let owner = SubjectId::new("test-owner");
-        let bindings = ["binding-a".to_string()];
-        let mut row = doc! {
-            "_id": "bot-a", "owner": owner.as_str(), "revision": 2i64, "deleted": false,
-            "bot": {
-                "bot_id": "bot-a", "owner": owner.as_str(), "revision": 2i64, "state": "active",
-                "request": {"connection_ref": "shared-test-connection"},
-                "resources": {"channel": {"channel_id": "channel-a", "binding_id": "binding-a", "version": 8i64}},
-            },
-        };
-        let target = route_target(&row, &bindings, &owner).unwrap();
-        assert_eq!(target.channel_id, "channel-a");
-        assert_eq!(target.connection_ref, "shared-test-connection");
-        assert_eq!(target.binding_id, "binding-a");
-        assert_eq!(target.version, 8);
-        assert!(route_target(&row, &["sibling-binding".into()], &owner).is_err());
-        assert!(route_target(&row, &bindings, &SubjectId::new("other-owner")).is_err());
-        row.insert("revision", 3i64);
-        assert!(route_target(&row, &bindings, &owner).is_err());
-    }
-}
+#[path = "association_route_tests.rs"]
+mod route_tests;

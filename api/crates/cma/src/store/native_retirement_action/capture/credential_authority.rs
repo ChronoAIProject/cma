@@ -50,7 +50,21 @@ impl OriginalIssuance {
         session: &mut ClientSession,
         retire: &Origin,
         keys: &mut BTreeSet<(String, Option<u64>)>,
+        prefetched: Option<(Vec<Document>, Vec<Document>)>,
     ) -> Result<(), RetirementApplyError> {
+        if let Some((materials, revocations)) = prefetched {
+            for row in materials {
+                let row: RetirementMaterial =
+                    mongodb::bson::deserialize_from_document(row).map_err(invalid)?;
+                self.record_material(row, retire, keys)?;
+            }
+            for row in revocations {
+                let key = qualify_retirement_revocation(row, &retire.sandbox_id, &retire.owner_id)
+                    .map_err(super::debt_writer_error)?;
+                keys.insert((key, None));
+            }
+            return Ok(());
+        }
         let filter = doc! {"sandbox_id": retire.sandbox_id.as_str()};
         let mut materials = database
             .collection::<RetirementMaterial>(SANDBOX_CREDENTIALS)
@@ -65,25 +79,7 @@ impl OriginalIssuance {
             .transpose()
             .map_err(RetirementApplyError::Driver)?
         {
-            let generation = row
-                .qualify(&retire.sandbox_id, &retire.owner_id)
-                .map_err(super::debt_writer_error)?;
-            if self
-                .issuance
-                .as_ref()
-                .is_some_and(|issued| issued.generation == generation)
-            {
-                if !row.matches_connection(self.issuance_connection.as_deref()) {
-                    return Err(invalid(
-                        "retirement credential connection disagrees with original issuance",
-                    ));
-                }
-                if let Some(route) = row.github_route {
-                    self.connections
-                        .insert(row.provider_key_id.clone(), route.service_id);
-                }
-            }
-            keys.insert((row.provider_key_id, Some(generation)));
+            self.record_material(row, retire, keys)?;
         }
         let mut revocations = database
             .collection::<Document>(SANDBOX_CREDENTIAL_REVOCATIONS)
@@ -101,6 +97,34 @@ impl OriginalIssuance {
                 .map_err(super::debt_writer_error)?;
             keys.insert((key, None));
         }
+        Ok(())
+    }
+
+    fn record_material(
+        &mut self,
+        row: RetirementMaterial,
+        retire: &Origin,
+        keys: &mut BTreeSet<(String, Option<u64>)>,
+    ) -> Result<(), RetirementApplyError> {
+        let generation = row
+            .qualify(&retire.sandbox_id, &retire.owner_id)
+            .map_err(super::debt_writer_error)?;
+        if self
+            .issuance
+            .as_ref()
+            .is_some_and(|issued| issued.generation == generation)
+        {
+            if !row.matches_connection(self.issuance_connection.as_deref()) {
+                return Err(invalid(
+                    "retirement credential connection disagrees with original issuance",
+                ));
+            }
+            if let Some(route) = row.github_route {
+                self.connections
+                    .insert(row.provider_key_id.clone(), route.service_id);
+            }
+        }
+        keys.insert((row.provider_key_id, Some(generation)));
         Ok(())
     }
 

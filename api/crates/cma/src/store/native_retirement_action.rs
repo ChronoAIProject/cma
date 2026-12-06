@@ -2,6 +2,9 @@
 use crate::sandbox::native_retire::{mark_home_released, RetireRequest, RetirementOutcome};
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::outbox_debts::{Origin, WriterError};
+use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
+    matches_migrated_debt, RetirePrefetch,
+};
 pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::retirement_origin_fence;
 #[cfg(test)]
 use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
@@ -46,6 +49,7 @@ pub(in crate::store) async fn advance_past_migrated_debt(
     request: &RetireRequest<'_>,
     mut lease: ActiveOpLease,
     has_predecessor: bool,
+    prefetched_debts: Option<&[Document]>,
 ) -> Result<ActiveOpLease, ApplyError> {
     use layer2_core::CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
     let database = store.client.database(&store.sandboxes.namespace().db);
@@ -58,15 +62,27 @@ pub(in crate::store) async fn advance_past_migrated_debt(
         );
         let candidate_keys = [CredentialRevoke, ChannelUnbind, HomeStorageRelease]
             .map(|kind| keys.compensation_debt_key(kind));
-        let occupied = debts.find_one(doc! {
-            "_id": { "$in": candidate_keys.to_vec() },
-            "sandbox_id": request.sandbox_id.as_str(), "owner_id": request.owner.as_str(),
-            "op_fence": signed(lease.op_fence, "retirement fence").map_err(transaction::child_error)?,
-            "op_id": { "$exists": false },
-            "resource_id": { "$exists": false },
-            "resource_kind": { "$exists": false },
-        }).projection(doc! { "_id": 0, "key": "$_id", "kind": 1, "origin_fence": "$op_fence" })
-            .session(&mut *tx).await.map_err(ApplyError::Driver)?;
+        let fence = signed(lease.op_fence, "retirement fence").map_err(transaction::child_error)?;
+        if prefetched_debts.is_some_and(|rows| {
+            !rows
+                .iter()
+                .any(|row| matches_migrated_debt(row, &candidate_keys, fence))
+        }) {
+            return Ok(lease);
+        }
+        let occupied = debts
+            .find_one(doc! {
+                "_id": { "$in": candidate_keys.to_vec() },
+                "sandbox_id": request.sandbox_id.as_str(), "owner_id": request.owner.as_str(),
+                "op_fence": fence,
+                "op_id": { "$exists": false },
+                "resource_id": { "$exists": false },
+                "resource_kind": { "$exists": false },
+            })
+            .projection(doc! { "_id": 0, "key": "$_id", "kind": 1, "origin_fence": "$op_fence" })
+            .session(&mut *tx)
+            .await
+            .map_err(ApplyError::Driver)?;
         let Some(occupied) = occupied else {
             return Ok(lease);
         };
@@ -95,6 +111,7 @@ pub(in crate::store) async fn advance_past_migrated_debt(
 }
 
 /// Capture inventory under the winning parent write before disabling local references.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::store) async fn seal_children_and_inventory(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,
@@ -103,12 +120,15 @@ pub(in crate::store) async fn seal_children_and_inventory(
     at: &str,
     now_ms: i64,
     member: &str,
+    prefetch: &mut RetirePrefetch,
 ) -> Result<RetirementInventory, ApplyError> {
     let mut inventory = scope
-        .capture_retirement_inventory(store, previous, origin)
+        .capture_retirement_inventory(store, previous, origin, Some(prefetch))
         .await?;
-    transaction::close_hierarchy(store, scope, origin, at, now_ms, member).await?;
-    inventory.channels = scope.disable_retirement_triggers(store, origin).await?;
+    transaction::close_hierarchy(store, scope, origin, at, now_ms, member, Some(prefetch)).await?;
+    inventory.channels = scope
+        .disable_retirement_triggers(store, origin, Some(std::mem::take(&mut prefetch.bindings)))
+        .await?;
     Ok(inventory)
 }
 

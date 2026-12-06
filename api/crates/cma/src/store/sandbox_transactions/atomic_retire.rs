@@ -58,9 +58,22 @@ impl Parent {
         else {
             return Ok(None);
         };
+        Self::from_row(row).map(Some)
+    }
+
+    pub(super) async fn load_for_seal(
+        store: &MongoSandboxStore,
+        tx: &mut ClientSession,
+        sandbox_id: &SandboxId,
+        owner: &SubjectId,
+    ) -> Result<Option<(Self, RetirePrefetch)>, ApplyError> {
+        retire_prefetch::load_for_seal(store, tx, sandbox_id, owner).await
+    }
+
+    pub(super) fn from_row(row: Document) -> Result<Self, ApplyError> {
         let aggregate = crate::store::sandboxes::read_sandbox(&row).map_err(ApplyError::Domain)?;
         let status = row.get("status").ok_or_else(|| corrupt("missing status"))?;
-        Ok(Some(Self {
+        Ok(Self {
             status: mongodb::bson::deserialize_from_bson(status.clone()).map_err(corrupt)?,
             revision: row.get_i64("revision").map_err(corrupt)?,
             lease: row
@@ -71,7 +84,7 @@ impl Parent {
                 .map_err(corrupt)?,
             row,
             aggregate,
-        }))
+        })
     }
 
     pub(in crate::store) fn archive_pending(&self) -> Result<bool, ApplyError> {
@@ -185,9 +198,11 @@ impl Seal {
 }
 
 mod admission;
+pub(in crate::store) mod retire_prefetch;
 pub(in crate::store) use admission::{
     finish_seal, prepare_seal, seal_in_transaction, seal_in_transaction_with_sandbox, PendingSeal,
 };
+pub(in crate::store) use retire_prefetch::RetirePrefetch;
 
 /// W46. An outbox wake is a hint to recheck MongoDB. Only the worker's durable
 /// exact home release settlement qualifies as physical finality.
