@@ -346,12 +346,14 @@ async fn delayed_kill_beyond_cleanup_timeout_rotates_isolated_client_for_sibling
     );
     drop(reused);
 
-    // Blocker 1: exercise BOTH a terminal-command timeout and a transaction-body
-    // timeout (with `start_transaction()` active) when a sent killSessions
-    // outlives the cleanup timeout. Both must retire the whole isolated client
-    // epoch, reclaim capacity immediately, and route the next sibling to a
-    // brand-new client epoch whose lsid cannot be hit by the delayed kill.
-    for body_timeout in [false, true] {
+    // Exercise BOTH explicit quarantine (e.g. terminal/body timeout) and armed
+    // drop-time quarantine when a sent killSessions outlives the cleanup
+    // timeout. Both must retire the whole isolated client epoch, reclaim
+    // capacity immediately, and route the next sibling to a brand-new client
+    // epoch whose lsid cannot be hit by the delayed kill. (In-progress server
+    // `start_transaction()` body timeouts are also verified live against a
+    // replica set in `publication_retry_tests`.)
+    for drop_armed in [false, true] {
         let kill_calls = Arc::new(AtomicUsize::new(0));
         let kill_started = Arc::new(Notify::new());
         let allow_kill_finish = Arc::new(Notify::new());
@@ -396,10 +398,11 @@ async fn delayed_kill_beyond_cleanup_timeout_rotates_isolated_client_for_sibling
                 scope
                     .run(async {
                         session.arm();
-                        if body_timeout {
-                            session.as_mut().start_transaction().await.unwrap();
+                        if drop_armed {
+                            drop(session);
+                        } else {
+                            session.quarantine();
                         }
-                        session.quarantine();
                     })
                     .await;
             })
@@ -430,7 +433,7 @@ async fn delayed_kill_beyond_cleanup_timeout_rotates_isolated_client_for_sibling
         let sibling_lsid = sibling_raw.id().clone();
         assert_ne!(
             sibling_lsid, timed_out_lsid,
-            "sibling must receive a fresh lsid from the rotated client (body_timeout={body_timeout})"
+            "sibling must receive a fresh lsid from the rotated client (drop_armed={drop_armed})"
         );
         let (mut sibling, sibling_scope) =
             super::QuarantinedSession::new(sibling_raw, sibling_epoch, sibling_slot);
@@ -523,9 +526,10 @@ async fn sixty_four_ambiguous_kills_reclaim_all_slots_immediately_without_ttl() 
                 .run(async {
                     session.arm();
                     if index % 2 == 1 {
-                        session.as_mut().start_transaction().await.unwrap();
+                        drop(session);
+                    } else {
+                        session.quarantine();
                     }
-                    session.quarantine();
                 })
                 .await;
         })

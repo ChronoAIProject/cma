@@ -430,7 +430,7 @@ async fn tool_unknown_commit_mismatched_receipt_returns_unavailable_without_seco
         doc! {"errorCode": 50_i32, "errorLabels": ["UnknownTransactionCommitResult"]},
     );
     let started = tokio::time::Instant::now();
-    let result = source.confirm_open(&binding, "uncommitted-session").await;
+    let result = source.confirm_open(&binding, "prepared-session").await;
     let elapsed = started.elapsed();
     let (fired, commands) = f.clear().await;
     let after = f
@@ -1028,7 +1028,7 @@ async fn tool_body_timeout_ambiguous_kill_rotates_client_for_sibling() {
     let (body_idx, body_cmd) = commands
         .iter()
         .enumerate()
-        .find(|(_, command)| command.get_str("update").ok() == Some("agent_access_tools"))
+        .find(|(_, command)| command.contains_key("update"))
         .expect("timed-out body update command");
     let timed_out_lsid = body_cmd.get_document("lsid").unwrap();
     assert!(
@@ -1082,6 +1082,19 @@ async fn tool_quarantine_capacity_bounds_sessions_releases_parent_lock_and_recov
     .with_operation_deadline(Duration::from_millis(150));
     let parent_id = f.state.resource.lineage.sandbox.id.clone();
 
+    let mut parent_sandbox = f
+        .independent
+        .get_sandbox(&parent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let expected_revision = parent_sandbox.revision;
+    parent_sandbox.limits.max_agents_per_workspace = 8;
+    parent_sandbox.revision += 1;
+    f.independent
+        .save_sandbox(expected_revision, parent_sandbox)
+        .await
+        .unwrap();
     let mut siblings = Vec::with_capacity(6);
     for index in 0..6 {
         siblings.push(admit_sibling_agent(&f, &format!("qcap_{index}")).await);

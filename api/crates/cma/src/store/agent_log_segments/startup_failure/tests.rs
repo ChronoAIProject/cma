@@ -901,9 +901,10 @@ async fn sixty_four_ambiguous_kills_reclaim_capacity_for_startup_rollback_immedi
                 .run(async {
                     session.arm();
                     if idx % 2 == 0 {
-                        session.as_mut().start_transaction().await.unwrap();
+                        drop(session);
+                    } else {
+                        session.quarantine();
                     }
-                    session.quarantine();
                 })
                 .await;
         })
@@ -923,9 +924,10 @@ async fn sixty_four_ambiguous_kills_reclaim_capacity_for_startup_rollback_immedi
     // Immediately after 64 ambiguous kills (no TTL wait), startup rollback
     // admission succeeds and reaches the driver instead of returning
     // TransactionCleanupCapacityExhausted.
-    let result = custody
-        .reserve_startup_purge(&claim, &context, &current)
-        .await;
+    let result = crate::store::transaction_terminal::join_cleanup(
+        custody.reserve_startup_purge(&claim, &context, &current),
+    )
+    .await;
     let error = result.err();
     assert!(
         !matches!(
