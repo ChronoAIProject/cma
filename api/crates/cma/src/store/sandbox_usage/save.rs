@@ -199,6 +199,39 @@ pub(in crate::store) async fn record_saved(
     sandbox: &Sandbox,
     expected_revision: u64,
 ) -> Result<(), TransactionEventError> {
+    record_saved_with(
+        store,
+        session,
+        sandbox,
+        expected_revision,
+        crate::store::sandboxes::read_sandbox,
+    )
+    .await
+}
+
+pub(in crate::store) async fn record_saved_for_access_grant(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox: &Sandbox,
+    expected_revision: u64,
+) -> Result<(), TransactionEventError> {
+    record_saved_with(
+        store,
+        session,
+        sandbox,
+        expected_revision,
+        crate::store::agent_access_requests::grant::read_sandbox_for_access_grant,
+    )
+    .await
+}
+
+async fn record_saved_with(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox: &Sandbox,
+    expected_revision: u64,
+    read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+) -> Result<(), TransactionEventError> {
     use TransactionEventError::{Domain, Driver};
     // A fence-only write has no new observation time. In particular it must not
     // initialize an untracked legacy Sandbox at its historical updated_at.
@@ -212,7 +245,7 @@ pub(in crate::store) async fn record_saved(
         .await
         .map_err(Driver)?
         .ok_or(Domain(SandboxStoreError::NotFound))?;
-    let persisted = crate::store::sandboxes::read_sandbox(&document).map_err(Domain)?;
+    let persisted = read_sandbox(&document).map_err(Domain)?;
     if persisted.revision != sandbox.revision
         || persisted.owner != sandbox.owner
         || persisted.created_at != sandbox.created_at
