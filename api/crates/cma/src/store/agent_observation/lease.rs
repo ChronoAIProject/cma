@@ -63,6 +63,40 @@ pub(super) fn serving_member<'a>(
     })
 }
 
+// Renew an idle retained lease before it can expire during peer admission (3s)
+// or before a newly opened observer's first 1s refresh tick.
+const RENEW_MARGIN_MS: i64 = 5_000;
+
+pub(super) fn needs_renewal(
+    lease: &Lease,
+    membership: &layer2_core::agent_ownership::Membership,
+) -> bool {
+    lease.expires.saturating_sub(membership.now_ms) < RENEW_MARGIN_MS
+        && serving_member(&lease.token.instance_id, membership).is_some_and(|member| {
+            member.expires_at_ms.saturating_sub(membership.now_ms) >= RENEW_MARGIN_MS
+        })
+}
+
+impl MongoAgentObservation {
+    pub(super) async fn extend_retained(
+        &self,
+        token: &AgentObservationToken,
+    ) -> Result<Option<Document>, AgentReadError> {
+        let mut query = filter(token)?;
+        query.insert("$expr", doc! {"$gt": ["$expires_at", "$$NOW"]});
+        self.leases
+            .find_one_and_update(
+                query,
+                vec![doc! {"$set": {
+                    "expires_at": {"$max": ["$expires_at", {"$add": ["$$NOW", LEASE_MS]}]},
+                }}],
+            )
+            .return_document(mongodb::options::ReturnDocument::After)
+            .await
+            .map_err(unavailable)
+    }
+}
+
 pub(super) fn destination(
     lease: Lease,
     created_at: &str,
