@@ -223,7 +223,11 @@ impl MongoSandboxStore {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         };
                         let reopened_conversation: &str = response.receipt.reopened.conversation_id.0.as_ref();
-                        if snapshot.agent != *agent
+                        if !crate::store::agent_control_transaction::same_agent_with_renewed_lease(
+                            &snapshot.agent,
+                            agent,
+                            lease,
+                        )
                             || snapshot.agent.requested_stop_reason.is_some()
                             || snapshot.agent.conversation.active_turn.is_some()
                             || snapshot.worktree.revision != source.worktree_revision
@@ -251,7 +255,7 @@ impl MongoSandboxStore {
                                     .ok_or(SandboxStoreError::Conflict)?,
                             )
                             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                        if persisted != *lease
+                        if !persisted.renews(lease)
                             || snapshot.agent.operation_fence() > lease.op_fence
                             || layer2_core::seconds_from_rfc3339(at)
                                 .zip(layer2_core::seconds_from_rfc3339(
@@ -335,21 +339,28 @@ impl MongoSandboxStore {
                         fields.insert("agent_settled_operation", &settled);
                         let sequence = signed(agent.conversation.last_seq, "Agent log sequence")
                             .map_err(SandboxStoreError::Corrupt)?;
-                        let filter = lifecycle_admission_filter(
-                            agent.id.as_str(),
-                            Some(lease.op_fence),
-                            AgentStatus::Restarting.as_str(),
-                            doc! {
-                            "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
+                        let mut predicate = doc! {
                             "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
                             "last_seq": sequence,
                             "record.conversation.last_seq": sequence,
                             ACTIVE_RESTART_FIELD: raw,
                             PINNED_RESTART_DISPATCH: &pinned,
-                            "$expr": restart_live_lease_expression(),
-                            },
-                        )
-                        ?;
+                        };
+                        let lease_min =
+                            crate::store::agent_control_transaction::insert_renewed_lease_filter(
+                                &mut predicate,
+                                lease,
+                            )?;
+                        predicate.insert(
+                            "$expr",
+                            doc! {"$and": [restart_live_lease_expression(), lease_min]},
+                        );
+                        let filter = lifecycle_admission_filter(
+                            agent.id.as_str(),
+                            Some(lease.op_fence),
+                            AgentStatus::Restarting.as_str(),
+                            predicate,
+                        )?;
                         if scope
                             .find_projected(&store.agents, filter.clone(), doc! {"_id": 1})
                             .await

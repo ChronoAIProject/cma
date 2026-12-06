@@ -372,6 +372,7 @@ async fn fixture(
             workspace,
             worktree,
             runtime,
+            runtime_status: None,
         },
     }
 }

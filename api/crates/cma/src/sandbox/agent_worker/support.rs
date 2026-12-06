@@ -44,6 +44,7 @@ pub(super) struct AgentContext {
     pub(super) workspace: Workspace,
     pub(super) worktree: Worktree,
     pub(super) runtime: RuntimeHandle,
+    pub(super) runtime_status: Option<layer3_adapter::RuntimeStatus>,
 }
 
 impl AgentContext {
