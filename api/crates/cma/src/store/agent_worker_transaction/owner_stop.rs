@@ -147,7 +147,7 @@ impl MongoSandboxStore {
                     completed_at,
                     reason,
                     provenance,
-                    response,
+                    _response,
                 ),
                  mut scope| {
                     Box::pin(async move {

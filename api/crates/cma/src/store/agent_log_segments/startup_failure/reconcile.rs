@@ -349,6 +349,7 @@ impl Rollback<'_> {
 }
 
 impl MongoAgentStartupCustody {
+    #[cfg(test)]
     pub(crate) async fn reconcile_startup_hold(
         &self,
         claim: &AgentStartupClaim,

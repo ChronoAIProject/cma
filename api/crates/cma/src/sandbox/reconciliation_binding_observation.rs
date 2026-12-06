@@ -216,6 +216,7 @@ fn sandbox_identity(sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
 }
 
 impl BindingObservation<'_> {
+    #[cfg(test)]
     pub(in crate::sandbox::reconciliation) async fn resolve_commit(
         &self,
         sandboxes: &Collection<Document>,
