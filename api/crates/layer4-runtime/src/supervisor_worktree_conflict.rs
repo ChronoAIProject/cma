@@ -7,7 +7,7 @@ use layer3_adapter::wire::v4::WorktreeTarget;
 use super::conflict_evidence::{
     has_locked_worktree_registration, slot_branch_absent, WorktreeConflictCleanupEvidence,
 };
-use super::{interrupted_git_registration, publish_worktree, registration_record};
+use super::{interrupted_git_registration, publish_worktree_with_binding, registration_record};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{ConflictCleanupFence, Fenced, MutationPermit};
@@ -35,12 +35,30 @@ fn matches_publish_lineage(current: &SlotBinding, expected: &SlotBinding) -> boo
     if matches_conflict_lineage(current, expected) {
         return true;
     }
-    if current.registration.is_none() && expected.registration.is_some() {
-        let mut candidate = current.clone();
+    let mut candidate = current.clone();
+    if candidate.registration.is_none() && expected.registration.is_some() {
         candidate.registration = expected.registration.clone();
-        return matches_conflict_lineage(&candidate, expected);
     }
-    false
+    if expected.home_identity.is_none()
+        && expected.writer.is_none()
+        && candidate.home_adoption.is_none()
+    {
+        if let Some(adoption) = &expected.home_adoption {
+            if candidate.home_identity == Some(adoption.replacement)
+                && candidate.home_plan_digest.as_deref() == Some(adoption.plan_digest.as_str())
+                && candidate
+                    .writer
+                    .as_ref()
+                    .is_none_or(|writer| writer.operation == expected.operation)
+            {
+                candidate.home_identity = None;
+                candidate.home_plan_digest = None;
+                candidate.home_adoption = Some(adoption.clone());
+                candidate.writer = None;
+            }
+        }
+    }
+    matches_conflict_lineage(&candidate, expected)
 }
 
 fn unpopulated_home_stage(
@@ -338,11 +356,14 @@ impl Supervisor {
                         None => Err(invalid_slot_record()),
                     };
                 }
-                if current.registration.is_none() && expected.registration.is_some() {
-                    current.registration = expected.registration.clone();
-                    current.write(&config)?;
-                }
-                match publish_worktree(&config, &current, &worktree) {
+                let staged_binding =
+                    if current.registration.is_none() && expected.registration.is_some() {
+                        current.registration = expected.registration.clone();
+                        Some(current.stage_write(&config)?)
+                    } else {
+                        None
+                    };
+                match publish_worktree_with_binding(&config, &current, &worktree, staged_binding) {
                     Ok(()) => Ok(None),
                     Err(error) => {
                         if let Some(cleaned) =

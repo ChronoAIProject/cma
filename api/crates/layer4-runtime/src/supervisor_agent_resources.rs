@@ -16,8 +16,12 @@ pub(in crate::supervisor) struct CheckoutRefusal {
     pub detail: String,
 }
 
+#[path = "supervisor_agent_open_fast.rs"]
+mod open_fast;
 #[path = "supervisor_agent_slot_purge.rs"]
 mod slot_purge;
+
+use open_fast::PreparedSlot;
 
 impl Supervisor {
     pub(crate) async fn open_agent_complete_effect(
@@ -29,46 +33,65 @@ impl Supervisor {
         let started = std::time::Instant::now();
         self.require_preparation().await?;
         self.validate_slot_launch_plan(&request.launch)?;
-        let (binding, pending_initial_home) = match self
-            .prepare_slot_artifacts_inner(permit, &request.rt_op_id, request.resources, true)
+        let prepared = match self
+            .prepare_slot_artifacts_inner(
+                permit,
+                &request.rt_op_id,
+                request.resources,
+                true,
+                Some(&request.launch),
+            )
             .await?
         {
             Ok(prepared) => prepared,
             Err(refusal) => return Ok(Err(refusal)),
         };
         let prepare_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
-        let (conversation, spawn_ms, verify_startup_ms) = match self
-            .confirm_slot_process(
-                permit,
-                &request.rt_op_id,
-                &resources,
-                request.launch,
-                None,
+        let (resources, confirmed) = match prepared {
+            PreparedSlot::Ready {
+                binding,
                 pending_initial_home,
-            )
-            .await
-        {
+            } => {
+                let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
+                let confirmed = self
+                    .confirm_slot_process(
+                        permit,
+                        &request.rt_op_id,
+                        &resources,
+                        request.launch,
+                        None,
+                        pending_initial_home,
+                    )
+                    .await;
+                (resources, confirmed)
+            }
+            PreparedSlot::EarlyInitialized(early) => {
+                let resources = early
+                    .binding
+                    .resources
+                    .clone()
+                    .ok_or_else(invalid_slot_record)?;
+                let confirmed = self
+                    .finish_early_slot_process(
+                        permit,
+                        &resources,
+                        early.process,
+                        &early.initialized,
+                        early.spawn_ms,
+                        early.verify_started,
+                        early.deadline,
+                    )
+                    .await;
+                (resources, confirmed)
+            }
+        };
+        let (conversation, spawn_ms, verify_startup_ms) = match confirmed {
             Ok(Ok(confirmed)) => confirmed,
             Ok(Err(refusal)) => return Ok(Err(refusal)),
             Err(error) if !error.retryable => {
-                let workspace = slot_workspace(permit, &resources.agent_id)?;
-                let binding = SlotBinding::read(&self.config, &resources.agent_id)?
-                    .ok_or_else(invalid_slot_record)?;
-                binding.require_workspace(workspace)?;
-                if binding.operation != request.rt_op_id
-                    || binding.resources.as_ref() != Some(&resources)
-                    || binding.writer.is_some()
-                {
-                    return Err(invalid_slot_record());
-                }
-                match self
-                    .trash_slot_artifacts(permit, &request.rt_op_id, binding)
-                    .await?
-                {
-                    Ok(()) => return Err(error),
-                    Err(refusal) => return Ok(Err(refusal)),
-                }
+                return self
+                    .trash_failed_open_slot(permit, &request.rt_op_id, &resources, error)
+                    .await;
             }
             Err(error) => return Err(error),
         };
@@ -102,10 +125,11 @@ impl Supervisor {
         request: AgentResourcePlan,
     ) -> Fenced<SlotBinding> {
         match self
-            .prepare_slot_artifacts_inner(permit, operation, request, false)
+            .prepare_slot_artifacts_inner(permit, operation, request, false, None)
             .await?
         {
-            Ok((binding, _)) => Ok(Ok(binding)),
+            Ok(PreparedSlot::Ready { binding, .. }) => Ok(Ok(binding)),
+            Ok(PreparedSlot::EarlyInitialized(early)) => Ok(Ok(early.binding)),
             Err(refusal) => Ok(Err(refusal)),
         }
     }
@@ -116,7 +140,8 @@ impl Supervisor {
         operation: &str,
         request: AgentResourcePlan,
         defer_home_publish: bool,
-    ) -> Fenced<(SlotBinding, Option<layer3_adapter::AgentHomePlan>)> {
+        early_launch: Option<&layer3_adapter::wire::v4::AgentProcessPlan>,
+    ) -> Fenced<PreparedSlot> {
         let MutationScope::AgentSlot { workspace, slot } = permit.scope() else {
             return Err(invalid_slot_record());
         };
@@ -246,8 +271,6 @@ impl Supervisor {
                                 &mut created,
                                 &mut dirty,
                             )?;
-                            crate::fs_durability::sync_dir_set(dirty)
-                                .map_err(super::agent::receipts::slot_record_io)?;
                             created.home_adoption = Some(super::agent::receipts::HomeAdoption {
                                 operation: home_plan.operation_id,
                                 replacement: DirectoryIdentity::inspect(&home_stage.staging)?
@@ -256,7 +279,7 @@ impl Supervisor {
                                 populated: false,
                                 stage_attempt,
                             });
-                            created.write(&config)?;
+                            created.write_with_dirty_dirs(&config, dirty)?;
                             WorktreeConflictCleanupEvidence::remove_if_present(
                                 &config,
                                 &created.slot,
@@ -284,6 +307,30 @@ impl Supervisor {
                     return Ok(Err(refusal));
                 }
                 return Err(invalid_slot_record());
+            }
+            if binding.registration.is_none()
+                && binding.home_identity.is_none()
+                && binding.writer.is_none()
+                && fresh_home_stage.is_some()
+            {
+                if let Some(launch) = early_launch {
+                    let home_stage = fresh_home_stage.expect("checked some");
+                    return match self
+                        .prepare_fresh_overlapped(
+                            permit,
+                            operation,
+                            binding,
+                            &plan,
+                            home_stage,
+                            launch,
+                            worktree_guard,
+                        )
+                        .await?
+                    {
+                        Ok(early) => Ok(Ok(PreparedSlot::EarlyInitialized(early))),
+                        Err(refusal) => Ok(Err(refusal)),
+                    };
+                }
             }
             let mut home_populated = false;
             if binding.registration.is_none() {
@@ -361,7 +408,10 @@ impl Supervisor {
                 binding = claimed;
             }
             if defer_home_publish {
-                return Ok(Ok((binding, Some(plan))));
+                return Ok(Ok(PreparedSlot::Ready {
+                    binding,
+                    pending_initial_home: Some(plan),
+                }));
             }
             let config = self.config.clone();
             let checkpoint = binding;
@@ -401,7 +451,10 @@ impl Supervisor {
                 expected.require(&home)?;
             }
         }
-        Ok(Ok((binding, None)))
+        Ok(Ok(PreparedSlot::Ready {
+            binding,
+            pending_initial_home: None,
+        }))
     }
 
     pub(in crate::supervisor) async fn write_slot_binding(

@@ -2,9 +2,9 @@ use layer3_adapter::wire::v4::WorktreeTarget;
 use layer3_adapter::AgentSlot;
 use std::ffi::CString;
 use std::fs::OpenOptions;
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::os::fd::AsRawFd as _;
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
 use super::agent::receipts::{
@@ -122,8 +122,7 @@ impl Supervisor {
                 .publish_mutation(permit, move || {
                     let mut dirty = std::collections::BTreeSet::new();
                     super::agent::reserve_worktree_stage_dir(&config, &mut binding, &mut dirty)?;
-                    crate::fs_durability::sync_dir_set(dirty).map_err(slot_record_io)?;
-                    binding.write(&config)?;
+                    binding.write_with_dirty_dirs(&config, dirty)?;
                     Ok(binding)
                 })
                 .await?
@@ -249,12 +248,13 @@ impl Supervisor {
         } else {
             let repository = self.config.home.join(&worktree_target.workspace);
             let resolved = match crate::paths::validate_selector(base, "worktree base") {
-                Ok(()) if crate::git::loose_commit_object_exists(&repository, base) => {
-                    Ok(base.to_owned())
-                }
                 Ok(()) => {
-                    let git = crate::git::GitRunner::new(self.config.allow_local_git);
-                    crate::workspace_source::resolve_commit(&repository, &git, base).await
+                    if let Some(commit) = crate::git::resolve_loose_commit(&repository, base) {
+                        Ok(commit)
+                    } else {
+                        let git = crate::git::GitRunner::new(self.config.allow_local_git);
+                        crate::workspace_source::resolve_commit(&repository, &git, base).await
+                    }
                 }
                 Err(error) => Err(error),
             };
@@ -368,76 +368,101 @@ pub(super) fn registration_record(directory: &std::fs::File, name: &str) -> Resu
     super::agent::read_git_record(directory, name)
 }
 
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn publish_worktree(
     config: &RuntimeConfig,
     binding: &SlotBinding,
     target: &Path,
 ) -> Result<()> {
+    publish_worktree_with_binding(config, binding, target, None)
+}
+
+pub(super) fn publish_worktree_with_binding(
+    config: &RuntimeConfig,
+    binding: &SlotBinding,
+    target: &Path,
+    staged_binding: Option<super::agent::receipts::StagedSlotRecord>,
+) -> Result<()> {
     let stage = binding.worktree_stage(&config.home)?;
     let identity = binding.worktree_identity.ok_or_else(invalid_slot_record)?;
-    let (metadata, registered) = binding
-        .registration
-        .as_ref()
-        .ok_or_else(invalid_slot_record)?;
-    registered.require(metadata)?;
-    let canonical = target.join(".git");
-    let directory = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(metadata)
-        .map_err(slot_record_io)?;
-    registered.require_directory(&directory)?;
-    let reverse = crate::agent_attachment::open_at(
-        &directory,
-        "gitdir",
-        libc::O_RDONLY | libc::O_NONBLOCK,
-        0,
-    )
-    .map_err(slot_record_io)?;
-    let stat = reverse.metadata().map_err(slot_record_io)?;
-    if !stat.is_file() || stat.nlink() != 1 || stat.len() > 4096 {
-        return Err(invalid_slot_record());
-    }
-    let mut recorded = String::new();
-    reverse
-        .take(4097)
-        .read_to_string(&mut recorded)
-        .map_err(slot_record_io)?;
-    let linked = Path::new(recorded.trim_end()) == canonical;
-    if !linked && Path::new(recorded.trim_end()) != stage.join(".git") {
-        return Err(invalid_slot_record());
-    }
-    let already_moved = DirectoryIdentity::inspect(target)?.is_some();
-    let checkout = if already_moved { target } else { &stage };
-    identity.require(checkout)?;
-    super::agent::verify_worktree_publication(config, binding, checkout, &directory, metadata)?;
-    if linked {
-        return identity.require(target);
-    }
-    let path = canonical.to_str().ok_or_else(invalid_slot_record)?;
-    let (name, mut file) = crate::agent_attachment::staging_names("gitdir.cma-stage".into())
-        .find_map(|name| {
-            match crate::agent_attachment::open_at(
-                &directory,
-                &name,
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-                0o600,
-            ) {
-                Ok(file) => Some(Ok((name, file))),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
-                Err(error) => Some(Err(slot_record_io(error))),
+    let prepared = (|| -> Result<Option<(std::fs::File, CString, std::fs::File, bool)>> {
+        let (metadata, registered) = binding
+            .registration
+            .as_ref()
+            .ok_or_else(invalid_slot_record)?;
+        registered.require(metadata)?;
+        let canonical = target.join(".git");
+        let directory = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(metadata)
+            .map_err(slot_record_io)?;
+        registered.require_directory(&directory)?;
+        let recorded =
+            registration_record(&directory, "gitdir")?.ok_or_else(invalid_slot_record)?;
+        let linked = Path::new(recorded.trim_end()) == canonical;
+        if !linked && Path::new(recorded.trim_end()) != stage.join(".git") {
+            return Err(invalid_slot_record());
+        }
+        let already_moved = DirectoryIdentity::inspect(target)?.is_some();
+        let checkout = if already_moved { target } else { &stage };
+        identity.require(checkout)?;
+        super::agent::verify_worktree_publication(config, binding, checkout, &directory, metadata)?;
+        if linked {
+            identity.require(target)?;
+            return Ok(None);
+        }
+        let path = canonical.to_str().ok_or_else(invalid_slot_record)?;
+        let (name, mut file) = crate::agent_attachment::staging_names("gitdir.cma-stage".into())
+            .find_map(|name| {
+                match crate::agent_attachment::open_at(
+                    &directory,
+                    &name,
+                    libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+                    0o600,
+                ) {
+                    Ok(file) => Some(Ok((name, file))),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                    Err(error) => Some(Err(slot_record_io(error))),
+                }
+            })
+            .ok_or_else(crate::agent_attachment::staging_exhausted)??;
+        writeln!(file, "{path}").map_err(slot_record_io)?;
+        let source = CString::new(name).map_err(|_| invalid_slot_record())?;
+        Ok(Some((directory, source, file, already_moved)))
+    })();
+    let (directory, source, file, already_moved) = match prepared {
+        Ok(Some(prepared)) => prepared,
+        Ok(None) => {
+            if let Some(staged) = staged_binding {
+                staged.commit()?;
             }
-        })
-        .ok_or_else(crate::agent_attachment::staging_exhausted)??;
-    writeln!(file, "{path}").map_err(slot_record_io)?;
-    file.sync_all().map_err(slot_record_io)?;
-    let source = CString::new(name).map_err(|_| invalid_slot_record())?;
+            return Ok(());
+        }
+        Err(error) => {
+            if let Some(staged) = staged_binding {
+                let _ = staged.commit();
+            }
+            return Err(error);
+        }
+    };
+    let slot_record = if let Some(staged) = staged_binding {
+        crate::fs_durability::sync_batch(&[&file, &staged.file], |f| f.sync_all())
+            .map_err(slot_record_io)?;
+        std::fs::rename(&staged.staged, &staged.record).map_err(slot_record_io)?;
+        Some(staged.record)
+    } else {
+        file.sync_all().map_err(slot_record_io)?;
+        None
+    };
+    let slot_parent = slot_record.as_deref().and_then(Path::parent);
     let fd = directory.as_raw_fd();
     if !already_moved {
         if let Err(error) = crate::fs_durability::rename_noreplace_entry(&stage, target) {
             // SAFETY: `source` was just created exclusively inside `directory`.
-            unsafe {
-                libc::unlinkat(fd, source.as_ptr(), 0);
+            unsafe { libc::unlinkat(fd, source.as_ptr(), 0) };
+            if let Some(parent) = slot_parent {
+                let _ = crate::fs_durability::sync_directory(parent);
             }
             return Err(slot_record_io(error));
         }
@@ -447,17 +472,19 @@ pub(super) fn publish_worktree(
     if unsafe { libc::renameat(fd, source.as_ptr(), fd, c"gitdir".as_ptr()) } != 0 {
         return Err(slot_record_io(std::io::Error::last_os_error()));
     }
-    if already_moved {
-        return directory.sync_all().map_err(slot_record_io);
+    let mut extra = Vec::new();
+    if !already_moved {
+        let stage_parent = stage.parent().ok_or_else(invalid_slot_record)?;
+        let target_parent = target.parent().ok_or_else(invalid_slot_record)?;
+        extra.push(target_parent);
+        if stage_parent != target_parent {
+            extra.push(stage_parent);
+        }
     }
-    let stage_parent = stage.parent().ok_or_else(invalid_slot_record)?;
-    let target_parent = target.parent().ok_or_else(invalid_slot_record)?;
-    let extra: &[&Path] = if stage_parent == target_parent {
-        &[target_parent]
-    } else {
-        &[target_parent, stage_parent]
-    };
-    crate::fs_durability::sync_file_and_dirs(&directory, extra).map_err(slot_record_io)
+    if let Some(parent) = slot_parent.filter(|p| !extra.contains(p)) {
+        extra.push(parent);
+    }
+    crate::fs_durability::sync_file_and_dirs(&directory, &extra).map_err(slot_record_io)
 }
 
 #[path = "supervisor_worktree_conflict.rs"]

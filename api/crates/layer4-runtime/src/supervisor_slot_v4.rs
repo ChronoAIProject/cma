@@ -20,7 +20,7 @@ use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 #[path = "supervisor_slot_open_notice.rs"]
 mod open_notice;
 
-const OPEN_TIMEOUT: Duration = Duration::from_secs(55);
+pub(in crate::supervisor) const OPEN_TIMEOUT: Duration = Duration::from_secs(55);
 const REOPEN_TIMEOUT: Duration = Duration::from_secs(40);
 #[cfg(target_os = "linux")]
 const REAP_TIMEOUT: Duration = Duration::from_millis(800);
@@ -119,6 +119,43 @@ impl SlotProcess {
         false
     }
 
+    pub(in crate::supervisor) fn set_opening(&self, permit: &MutationPermit) {
+        let _ = self.opening.set(permit.clone());
+    }
+
+    pub(in crate::supervisor) async fn verify_initialize(
+        &self,
+        deadline: Instant,
+    ) -> Result<serde_json::Value> {
+        #[cfg(target_os = "linux")]
+        if matches!(&self.custody, SlotCustody::Unconfirmed(_)) {
+            return Err(finality(
+                "slot leader custody could not be established at spawn",
+            ));
+        }
+        self.bridge
+            .verify_initialize(deadline)
+            .await
+            .map_err(|error| RuntimeError::rejected("agent_startup_failed", error.to_string()))
+    }
+
+    pub(in crate::supervisor) async fn confirm_session(
+        &self,
+        conversation: StartupConversation<'_>,
+        initialized: &serde_json::Value,
+        deadline: Instant,
+    ) -> Result<ConversationId> {
+        let confirmed = self
+            .bridge
+            .verify_session(&self.launch.cwd, conversation, initialized, deadline)
+            .await
+            .map_err(|error| RuntimeError::rejected("agent_startup_failed", error.to_string()))?;
+        self.confirmed
+            .set(confirmed.clone())
+            .map_err(|_| invalid_slot_record())?;
+        Ok(confirmed)
+    }
+
     pub async fn confirm(&self, expected: Option<&ConversationId>) -> Result<ConversationId> {
         if let Some(confirmed) = self.confirmed.get() {
             if expected.is_some_and(|expected| expected != confirmed)
@@ -129,25 +166,14 @@ impl SlotProcess {
             }
             return Ok(confirmed.clone());
         }
-        #[cfg(target_os = "linux")]
-        if matches!(&self.custody, SlotCustody::Unconfirmed(_)) {
-            return Err(finality(
-                "slot leader custody could not be established at spawn",
-            ));
-        }
         let (conversation, budget) = match expected {
             Some(id) => (StartupConversation::Load(id), REOPEN_TIMEOUT),
             None => (StartupConversation::New, OPEN_TIMEOUT),
         };
-        let confirmed = self
-            .bridge
-            .verify_startup(&self.launch.cwd, conversation, Instant::now() + budget)
+        let deadline = Instant::now() + budget;
+        let initialized = self.verify_initialize(deadline).await?;
+        self.confirm_session(conversation, &initialized, deadline)
             .await
-            .map_err(|error| RuntimeError::rejected("agent_startup_failed", error.to_string()))?;
-        self.confirmed
-            .set(confirmed.clone())
-            .map_err(|_| invalid_slot_record())?;
-        Ok(confirmed)
     }
 
     #[cfg(target_os = "linux")]
@@ -413,6 +439,18 @@ impl Supervisor {
             }
         };
         let verify_ms = elapsed_ms(verify_started);
+        self.publish_confirmed_conversation(permit, process, confirmed, spawn_ms, verify_ms)
+            .await
+    }
+
+    pub(in crate::supervisor) async fn publish_confirmed_conversation(
+        &self,
+        permit: &MutationPermit,
+        process: Arc<SlotProcess>,
+        confirmed: ConversationId,
+        spawn_ms: u64,
+        verify_ms: u64,
+    ) -> Fenced<(ConversationId, u64, u64)> {
         let config = self.config.clone();
         self.mutations
             .mutation_ledger()?

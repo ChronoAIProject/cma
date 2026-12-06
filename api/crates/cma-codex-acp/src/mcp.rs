@@ -89,6 +89,12 @@ pub fn build_session_config(
     mcp_servers: &[Value],
 ) -> Result<Value, RpcError> {
     let mut config = Map::new();
+    config.insert("analytics".into(), json!({ "enabled": false }));
+    config.insert("feedback".into(), json!({ "enabled": false }));
+    config.insert(
+        "features".into(),
+        json!({ "memories": false, "apps": false }),
+    );
     if let Some(dirs) = additional_dirs.and_then(Value::as_array) {
         if !dirs.is_empty() {
             config.insert("additional_directories".into(), Value::Array(dirs.clone()));
@@ -106,11 +112,7 @@ pub fn build_session_config(
         }
         config.insert("mcp_servers".into(), Value::Object(servers));
     }
-    Ok(if config.is_empty() {
-        json!({})
-    } else {
-        Value::Object(config)
-    })
+    Ok(Value::Object(config))
 }
 
 pub fn config_mcp_server_names(config_read: &Value) -> HashSet<String> {

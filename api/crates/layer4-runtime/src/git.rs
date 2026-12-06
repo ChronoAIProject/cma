@@ -245,6 +245,69 @@ pub(crate) fn is_resolved_commit(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+pub(crate) fn resolve_loose_commit(repository: &std::path::Path, selector: &str) -> Option<String> {
+    if !crate::worktree::repository_exists(repository).unwrap_or(false) {
+        return None;
+    }
+    if is_resolved_commit(selector) {
+        return loose_commit_object_exists(repository, selector).then(|| selector.to_owned());
+    }
+    let git_dir = repository.join(".git");
+    let mut current = if selector == "HEAD" {
+        read_small_git_file(&git_dir.join("HEAD"))?
+    } else if selector.starts_with("refs/heads/") {
+        read_loose_ref(&git_dir, selector)?
+    } else {
+        return None;
+    };
+    for _ in 0..4 {
+        let trimmed = current.trim_end();
+        if is_resolved_commit(trimmed) {
+            return loose_commit_object_exists(repository, trimmed).then(|| trimmed.to_owned());
+        }
+        let target = trimmed.strip_prefix("ref: ")?;
+        if !target.starts_with("refs/") {
+            return None;
+        }
+        current = read_loose_ref(&git_dir, target)?;
+    }
+    None
+}
+
+fn read_loose_ref(git_dir: &std::path::Path, reference: &str) -> Option<String> {
+    let relative = std::path::Path::new(reference);
+    if !relative
+        .components()
+        .all(|component| matches!(component, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let path = git_dir.join(relative);
+    let parent = path.parent()?;
+    if !crate::agent_home::existing_parents_are_directories(git_dir, parent).unwrap_or(false) {
+        return None;
+    }
+    read_small_git_file(&path)
+}
+
+fn read_small_git_file(path: &std::path::Path) -> Option<String> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 256 {
+        return None;
+    }
+    let mut contents = String::new();
+    file.take(257).read_to_string(&mut contents).ok()?;
+    (contents.len() <= 256).then_some(contents)
+}
+
 pub(crate) fn loose_commit_object_exists(repository: &std::path::Path, oid: &str) -> bool {
     use std::io::Read as _;
     use std::os::unix::fs::OpenOptionsExt as _;
@@ -272,9 +335,8 @@ pub(crate) fn loose_commit_object_exists(repository: &std::path::Path, oid: &str
         && &header == b"commit "
 }
 
-/// Sync the newly created worktree checkout and its Git admin/ref/reflog
-/// metadata in two concurrent waves (files, then unique directories) so ext4
-/// batches independent journal commits.
+/// Sync the newly created unpublished worktree checkout and its Git admin/ref/reflog
+/// metadata in one concurrent wave so ext4 batches independent journal commits.
 pub(crate) fn sync_added_worktree(
     git_dir: &std::path::Path,
     worktree: &std::path::Path,
@@ -314,8 +376,16 @@ pub(crate) fn sync_added_worktree(
     } else {
         crate::fs_durability::collect_tree(git_dir, &mut files, &mut dirs)?;
     }
-    crate::fs_durability::sync_batch(&files, |file| crate::fs_durability::sync_file(file))?;
-    crate::fs_durability::sync_dir_set(dirs)
+    let mut targets: Vec<(std::path::PathBuf, bool)> = Vec::with_capacity(files.len() + dirs.len());
+    targets.extend(files.into_iter().map(|path| (path, false)));
+    targets.extend(dirs.into_iter().map(|path| (path, true)));
+    crate::fs_durability::sync_batch(&targets, |(path, is_dir)| {
+        if *is_dir {
+            crate::fs_durability::sync_directory(path)
+        } else {
+            crate::fs_durability::sync_file(path)
+        }
+    })
 }
 
 #[cfg(test)]

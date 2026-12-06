@@ -127,18 +127,32 @@ impl Supervisor {
                 let unexpected_adoption = current.home_adoption.as_ref().is_some_and(|adoption| {
                     adoption.operation != current.operation || adoption.populated
                 });
+                let home = config.agent_home(current.slot.as_str());
                 if current.operation != binding.operation
                     || current.workspace != binding.workspace
                     || current.worktree != binding.worktree
                     || current.registration.is_some()
-                    || current.home_identity.is_some()
                     || unexpected_adoption
                     || current.conversation.is_some()
                     || current.writer.is_some()
-                    || DirectoryIdentity::inspect(&config.agent_home(current.slot.as_str()))?
-                        .is_some()
+                    || (current.home_identity.is_none()
+                        && DirectoryIdentity::inspect(&home)?.is_some())
                 {
                     return Err(invalid_slot_record());
+                }
+                if let Some(home_identity) = current.home_identity.take() {
+                    current.home_plan_digest = None;
+                    if let Some(owned) = super::super::agent::receipts::owned_if_present(
+                        &config.home,
+                        &home,
+                        Some(home_identity),
+                    )? {
+                        crate::workspace_source::trash::atomic_move_to_trash(
+                            &config.home,
+                            &owned,
+                            &current.operation,
+                        )?;
+                    }
                 }
                 if let Some(adoption) = current.home_adoption.take() {
                     let home_stage = crate::agent_home::adoption_stage_path(

@@ -14,20 +14,23 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt as _, BufReader};
 use tokio::sync::Mutex;
 
+#[path = "bridge_startup.rs"]
+mod startup;
 #[path = "bridge_native_state.rs"]
 mod state;
+pub(super) use startup::Startup;
 pub(super) use state::NativeObservation;
-pub(super) use state::Startup;
 
 pub(super) fn spawn_process(
     launch: &AgentLaunch,
+    spawn_dir: &std::path::Path,
     environment: &BTreeMap<String, String>,
     cgroup_procs: Option<&File>,
 ) -> io::Result<tokio::process::Child> {
     let mut process = tokio::process::Command::new(&launch.program);
     process
         .args(&launch.args)
-        .current_dir(&launch.cwd)
+        .current_dir(spawn_dir)
         .env_clear()
         .envs(environment)
         .env("HOME", &launch.home)

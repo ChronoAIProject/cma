@@ -182,6 +182,7 @@ impl Supervisor {
         &self,
         launch: &AgentLaunch,
         home_published: bool,
+        worktree_published: bool,
     ) -> Result<()> {
         safe_component(launch.agent_id.as_str(), "agent id")?;
         let agents = self.agents.read().await;
@@ -209,8 +210,7 @@ impl Supervisor {
         }
         let cwd = Path::new(&launch.cwd);
         if crate::worktree::parse_path(&self.config.home, cwd).is_none()
-            || !path_is_directory(cwd)
-            || !cwd.join(".git").is_file()
+            || (worktree_published && (!path_is_directory(cwd) || !cwd.join(".git").is_file()))
         {
             return Err(RuntimeError::rejected(
                 "agent_worktree_invalid",

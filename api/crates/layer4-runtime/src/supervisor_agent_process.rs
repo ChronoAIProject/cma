@@ -238,32 +238,77 @@ impl Supervisor {
             self.require_prior_writer_absence(&writer.boot)?;
         }
         let process = match self
-            .start_slot_process(
+            .start_slot_process_inner(
                 permit,
                 binding,
                 operation,
                 resources,
                 plan,
                 pending_initial_home,
+                true,
             )
             .await?
         {
             Ok(process) => Arc::new(process),
             Err(refusal) => return Ok(Err(refusal)),
         };
-        self.agents.write().await.insert(
-            resources.agent_id.clone(),
-            AgentProcess {
-                launch: process.launch.clone(),
-                bridge: process.bridge.clone(),
-                slot: Some(process.clone()),
-                prepared_probe_fence: std::sync::atomic::AtomicU64::new(0),
-            },
-        );
+        self.register_slot_process(&resources.agent_id, process.clone())
+            .await;
         Ok(Ok(process))
     }
 
-    pub(in crate::supervisor) async fn start_slot_process(
+    /// Early-spawn path for a fresh open while the caller already holds `worktree_gate`
+    /// (preserving `worktree_gate -> spawn_slot_gate` lock ordering) and spawns the
+    /// bridge with `current_dir = home` before the worktree finishes staging.
+    pub(in crate::supervisor) async fn spawn_and_register_early_slot_process(
+        &self,
+        permit: &MutationPermit,
+        operation: &str,
+        resources: &PreparedAgentResources,
+        plan: AgentProcessPlan,
+        home_plan: AgentHomePlan,
+        _worktree: &tokio::sync::MutexGuard<'_, ()>,
+    ) -> Fenced<Arc<SlotProcess>> {
+        let _spawn = self.spawn_slot_gate.lock().await;
+        let binding = SlotBinding::read(&self.config, &resources.agent_id)?
+            .ok_or_else(invalid_slot_record)?;
+        if binding.writer.is_some() {
+            return Err(invalid_slot_record());
+        }
+        let process = match self
+            .start_slot_process_inner(
+                permit,
+                binding,
+                operation,
+                resources,
+                plan,
+                Some(home_plan),
+                false,
+            )
+            .await?
+        {
+            Ok(process) => Arc::new(process),
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        self.register_slot_process(&resources.agent_id, process.clone())
+            .await;
+        Ok(Ok(process))
+    }
+
+    async fn register_slot_process(&self, agent_id: &AgentSlot, process: Arc<SlotProcess>) {
+        self.agents.write().await.insert(
+            agent_id.clone(),
+            AgentProcess {
+                launch: process.launch.clone(),
+                bridge: process.bridge.clone(),
+                slot: Some(process),
+                prepared_probe_fence: std::sync::atomic::AtomicU64::new(0),
+            },
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn start_slot_process_inner(
         &self,
         permit: &MutationPermit,
         mut binding: SlotBinding,
@@ -271,6 +316,7 @@ impl Supervisor {
         resources: &PreparedAgentResources,
         plan: AgentProcessPlan,
         pending_initial_home: Option<AgentHomePlan>,
+        worktree_published: bool,
     ) -> Fenced<SlotProcess> {
         let mut launch = AgentLaunch {
             operation_id: operation.to_owned(),
@@ -283,7 +329,7 @@ impl Supervisor {
             env: plan.env,
         };
         launch.request_sha256 = launch.payload_sha256();
-        self.validate_launch(&launch, pending_initial_home.is_none())
+        self.validate_launch(&launch, pending_initial_home.is_none(), worktree_published)
             .await?;
         let mut environment = self.launch_environment(&launch)?;
         environment.insert("CMA_SLOT_OPERATION".into(), operation.to_owned());
@@ -325,7 +371,11 @@ impl Supervisor {
                 .publish_mutation(permit, move || {
                     let mut current = SlotBinding::read(&config, &binding.slot)?
                         .ok_or_else(invalid_slot_record)?;
-                    if !current.same_writer_lineage(&binding) {
+                    let mut expected = binding.clone();
+                    if expected.registration.is_none() {
+                        expected.registration = current.registration.clone();
+                    }
+                    if !current.same_writer_lineage(&expected) {
                         return Err(invalid_slot_record());
                     }
                     if let Some(adoption) = current.home_adoption.as_mut() {
@@ -345,7 +395,13 @@ impl Supervisor {
             }
             binding
         };
-        let bridge = match Bridge::start_contained(&launch, &environment, true, entry) {
+        let spawn_dir = if worktree_published {
+            Path::new(&launch.cwd)
+        } else {
+            Path::new(&launch.home)
+        };
+        let bridge = match Bridge::start_contained_in(&launch, spawn_dir, &environment, true, entry)
+        {
             Ok(bridge) => Arc::new(bridge),
             Err(error) => {
                 // Command::spawn supplies the OS error. Bridge post-spawn
@@ -358,7 +414,11 @@ impl Supervisor {
                         .publish_mutation(permit, move || {
                             let mut current = SlotBinding::read(&config, &binding.slot)?
                                 .ok_or_else(super::agent::receipts::invalid_slot_record)?;
-                            if !current.same_writer_lineage(&binding) {
+                            let mut expected = binding.clone();
+                            if expected.registration.is_none() {
+                                expected.registration = current.registration.clone();
+                            }
+                            if !current.same_writer_lineage(&expected) {
                                 return Err(super::agent::receipts::invalid_slot_record());
                             }
                             current.writer = None;

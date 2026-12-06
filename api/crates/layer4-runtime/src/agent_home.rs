@@ -131,7 +131,7 @@ pub(crate) async fn populate_home_stage(
         plan.skills.is_empty(),
     );
     let planned = tokio::task::spawn_blocking(move || -> Result<BTreeMap<PathBuf, PlannedKind>> {
-        crate::agent_home_template::seed(&staging, &planned)?;
+        crate::agent_home_template::seed(&sandbox, &staging, &planned)?;
         let mut dirty_dirs = std::collections::BTreeSet::new();
         let mut files = Vec::with_capacity(plan_files.len());
         for file in &plan_files {
