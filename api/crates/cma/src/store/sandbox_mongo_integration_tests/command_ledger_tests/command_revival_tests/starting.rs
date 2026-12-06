@@ -56,6 +56,13 @@ fn starting_agent_revive_rollback_after_queued_cancellation_preserves_trigger() 
 async fn exercise(succeeds: bool, action: Option<SupersedingAction>) {
     let (client, name) = database("command_revival_starting").await;
     let mut fixture = Fixture::with_budget(&client, &name, true).await;
+    crate::dependency_test_support::owner_epoch_contract::seed_owner_epoch(
+        &client,
+        &name,
+        &fixture.parent,
+        1,
+    )
+    .await;
     let unrelated_id = fixture.command.receipt.envelope.command_id.clone();
     let store = &fixture.store;
     let unrelated_filter = doc! {"_id": unrelated_id.as_str()};
