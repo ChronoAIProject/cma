@@ -32,6 +32,7 @@ mod numbered;
 mod operations;
 mod origins;
 mod records;
+mod setup_fast;
 #[cfg(test)]
 pub(in crate::store) mod tests;
 mod transport;
