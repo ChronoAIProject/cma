@@ -350,7 +350,7 @@ async fn block_work(
         )
     {
         // A repeated failure after this probe stays parked for operator recovery.
-        update = doc! {"$mergeObjects": [update, {"probe_at": {"$add": ["$$NOW", 60_000_i64]}}]};
+        update = doc! {"$mergeObjects": [update, {"probe_at": {"$add": ["$$NOW", 5_000_i64]}}]};
     }
     let changed = store
         .agents
