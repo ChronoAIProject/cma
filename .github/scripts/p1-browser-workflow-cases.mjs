@@ -32,10 +32,11 @@ function verifyWorkflow(workflow) {
     assert.equal(everywhere.filter((s) => s.id === `p1_${suite}`).length, 1);
     const step = selected[0];
     assert.equal(step.run, `node ../.github/scripts/p1-browser-ci.mjs ${suite}`);
-    assert.equal(
-      step.if,
-      suite === "auth" ? "!cancelled() && steps.p1_mechanics.outcome == 'success'" : undefined,
-    );
+    const condition = {
+      auth: "!cancelled() && steps.p1_mechanics.outcome == 'success'",
+      task_home: "!cancelled() && (steps.p1_design.outcome == 'success' || steps.p1_design.outcome == 'failure')",
+    };
+    assert.equal(step.if, condition[suite]);
     assert.ok(steps.indexOf(mechanics[0]) < steps.indexOf(step));
     // Parallel jobs have no order between them; within one job the lanes keep their place.
     const agent = steps.findIndex((s) => s.id === "agent_v2");
@@ -65,6 +66,8 @@ test("workflow executes the guard and all suites, fails closed and uploads match
     (j) => (j.steps = j.steps.filter((s) => s.name !== "Production build")),
     (j) => (j.steps = j.steps.filter((s) => s.name !== "Install pinned local browser")),
     (j) => (j.steps = j.steps.filter((s) => s.id !== "p1_palette")),
+    (j) => (j.steps = j.steps.filter((s) => s.id !== "p1_task_home")),
+    (j) => delete j.steps.find((s) => s.id === "p1_task_home").if,
     (j) => (j.steps.find((s) => s.id === "p1_palette").run = "node ../.github/scripts/p1-browser-ci.mjs design"),
     (j) => (j.steps.find((s) => s.name === "Design, shell and auth gate mechanics").run = "true"),
     (j) => (j.steps.find((s) => s.id === "p1_design").run += " --list"),

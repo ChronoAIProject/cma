@@ -3,6 +3,26 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { insideViewport, routePolicy, settleShell } from './shell-layout.fixture';
 
 export function registerNavigationFocusCases() {
+  test('LOCAL mobile shell settles while identity is still loading', async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    const boundary = new LocalStartup();
+    await boundary.route(page, baseURL!);
+    await routePolicy(page);
+    await page.route('**/auth/session', async (route) => {
+      // Exercise the interval between document load and authenticated shell mount.
+      await page.waitForLoadState('load');
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await route.fallback();
+    });
+    await page.goto('/');
+    await settleShell(page, 390, 0);
+    await expect(page.getByRole('button', { name: 'Show navigation', exact: true })).toBeVisible();
+    expect(boundary.unexpected).toEqual([]);
+    expect(boundary.errors).toEqual([]);
+    expect(boundary.writes).toEqual([]);
+  });
+
   test('LOCAL desktop navigation separator reports the current width after collapsing', async ({
     page,
     baseURL,

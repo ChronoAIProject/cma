@@ -151,13 +151,13 @@ jobs:
       - *web_locate_npm_cache
       - *web_restore_npm_cache
       - *web_install
-      -
+      - &web_production_build
         name: "Production build"
         env:
           CHRONO_BUILD_SHA: "${{ github.sha }}"
           CHRONO_BUILD_ARTIFACT: "promotable"
         run: "CHRONO_BUILD=\"git-${GITHUB_SHA:0:12}\" npm run build"
-      -
+      - &web_install_browser
         name: "Install pinned local browser"
         id: browser_install
         timeout-minutes: 10
@@ -269,24 +269,8 @@ jobs:
       - *web_locate_npm_cache
       - *web_restore_npm_cache
       - *web_install
-      -
-        name: "Production build"
-        env:
-          CHRONO_BUILD_SHA: "${{ github.sha }}"
-          CHRONO_BUILD_ARTIFACT: "promotable"
-        run: "CHRONO_BUILD=\"git-${GITHUB_SHA:0:12}\" npm run build"
-      - &web_install_browser
-        name: "Install pinned local browser"
-        id: browser_install
-        timeout-minutes: 10
-        working-directory: "web"
-        env:
-          DEBUG: "pw:install"
-        run: |
-          node --test ../.github/scripts/install-contract-browser.test.mjs
-          node ../.github/scripts/install-contract-browser.mjs
-          node --test ../.github/scripts/install-contract-video.test.mjs
-          node ../.github/scripts/install-contract-video.mjs
+      - *web_production_build
+      - *web_install_browser
       -
         name: "Local identity refresh recovery contracts"
         id: auth_refresh
@@ -319,6 +303,21 @@ jobs:
         with:
           name: "p1-design-failure"
           path: "${{ runner.temp }}/cma-p1-browser/design"
+          retention-days: 1
+          if-no-files-found: "error"
+      -
+        name: "Complete Task Home browser contracts"
+        id: p1_task_home
+        if: "!cancelled() && (steps.p1_design.outcome == 'success' || steps.p1_design.outcome == 'failure')"
+        timeout-minutes: 10
+        run: "node ../.github/scripts/p1-browser-ci.mjs task_home"
+      -
+        name: "Task Home browser failure evidence"
+        if: "failure() && steps.p1_task_home.outcome == 'failure'"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "p1-task-home-failure"
+          path: "${{ runner.temp }}/cma-p1-browser/task_home"
           retention-days: 1
           if-no-files-found: "error"
       -

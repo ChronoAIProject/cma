@@ -16,9 +16,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   design: {
     config: "design-correction",
-    files: ["design-correction", "task-home-states", "sign-in-landing-focus"],
+    files: ["design-correction", "sign-in-landing-focus"],
     remainder: true,
   },
+  task_home: { config: "design-correction", files: ["task-home-states"] },
   palette: { config: "design-correction", files: ["theme-palette"] },
   shell: { config: "agent-settings", files: ["shell-layout"] },
   auth: { config: "auth-return-target", files: ["auth-return-target"] },
