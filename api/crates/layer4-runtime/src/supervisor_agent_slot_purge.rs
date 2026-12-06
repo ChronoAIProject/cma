@@ -55,6 +55,20 @@ impl Supervisor {
         if let Err(refusal) = self.stop_owned_slot(permit, &request.slot).await? {
             return Ok(Err(refusal));
         }
+        if let Some(conflict) = binding
+            .as_ref()
+            .filter(|current| current.worktree_conflict_cleanup)
+            .cloned()
+        {
+            let worktree_guard = self.worktree_gate.lock().await;
+            if let Err(refusal) = self
+                .resume_conflicting_worktree_cleanup(permit, &conflict, &worktree_guard)
+                .await?
+            {
+                return Ok(Err(refusal));
+            }
+            binding = SlotBinding::read(&self.config, &request.slot)?;
+        }
         if let Some(mut binding) = binding {
             binding.writer = None;
             if let Err(refusal) = self
