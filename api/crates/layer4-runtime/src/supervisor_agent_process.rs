@@ -16,9 +16,12 @@ use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 use super::{AgentProcess, Supervisor};
 
 impl Supervisor {
-    /// Serialize the short launch validation, spawn, and `agents` registration
-    /// window so concurrent opens enforce `MAX_AGENT_SLOTS` and unique worktrees
-    /// atomically without holding any lock across ACP/MCP startup confirmation.
+    /// Serialize the short prior-boot absence check, launch validation, spawn,
+    /// and `agents` registration window under `worktree_gate -> spawn_slot_gate`
+    /// so concurrent opens and restarts enforce `MAX_AGENT_SLOTS` and unique
+    /// worktrees atomically and prior-boot writer absence scans cannot race
+    /// with a sibling slot's transient Git child, without holding any lock
+    /// across ACP/MCP startup confirmation.
     pub(in crate::supervisor) async fn spawn_and_register_slot_process(
         &self,
         permit: &MutationPermit,
@@ -26,6 +29,7 @@ impl Supervisor {
         resources: &PreparedAgentResources,
         plan: AgentProcessPlan,
     ) -> Fenced<Arc<SlotProcess>> {
+        let _worktree = self.worktree_gate.lock().await;
         let _spawn = self.spawn_slot_gate.lock().await;
         let binding = SlotBinding::read(&self.config, &resources.agent_id)?
             .ok_or_else(invalid_slot_record)?;
