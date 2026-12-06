@@ -47,9 +47,24 @@ impl MemberWrite {
         owner: Option<&OwnershipToken>,
         session: Option<&Document>,
     ) -> Self {
-        let Some(timer) = CommandTiming::start(operation, session) else {
+        if session.is_some_and(|session_id| {
+            super::transaction_terminal::session_has_mismatched_member_permit(session_id, member)
+        }) {
+            tracing::error!(
+                target: TARGET,
+                operation,
+                target_member = %member,
+                "Unadmitted manager member fence write"
+            );
+        }
+        let Some(mut timer) = CommandTiming::start(operation, session) else {
             return Self(None);
         };
+        if let Some(permit_id) = session
+            .and_then(|id| super::transaction_terminal::admitted_permit_id_for_member(id, member))
+        {
+            timer.set_permit(Some(permit_id));
+        }
         let member_sha256 = hash(member);
         let prior_member_sha256 = prior_member.map(hash);
         let agent_sha256 = owner.map(|token| hash(token.agent_id.as_str()));
@@ -314,5 +329,71 @@ mod tests {
         assert!(!log.contains("fixture-member"));
         assert!(!log.contains("fixture-prior-member"));
         assert!(!log.contains("fixture-error-details"));
+    }
+
+    #[test]
+    fn member_write_permit_tripwire_validates_exact_target_member() {
+        use crate::store::agent_ownership::admission::MemberAdmission;
+        use crate::store::transaction_terminal::{scope_permits_for_test, session_is_admitted_for};
+
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let output = Arc::clone(&bytes);
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::ERROR)
+            .with_ansi(false)
+            .with_writer(move || Output(Arc::clone(&output)))
+            .finish();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        let session = doc! { "id": Binary {
+            subtype: BinarySubtype::Uuid, bytes: vec![42; 16]
+        }};
+        tracing::subscriber::with_default(subscriber, || {
+            runtime.block_on(async {
+                let admission = MemberAdmission::new("member-a".into());
+                let deadline = Instant::now() + Duration::from_secs(2);
+
+                let single = admission
+                    .admit_member("member-a", deadline, "sandbox_checkpoint")
+                    .await
+                    .unwrap();
+                scope_permits_for_test(session.clone(), &[single], async {
+                    assert!(session_is_admitted_for(&session, "member-a"));
+                    assert!(!session_is_admitted_for(&session, "member-b"));
+                    let _ok =
+                        MemberWrite::start("agent_effect", "member-a", None, None, Some(&session));
+                    assert!(bytes.lock().unwrap().is_empty());
+                    let _mismatch =
+                        MemberWrite::start("agent_effect", "member-b", None, None, Some(&session));
+                })
+                .await;
+
+                let mismatch_log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+                assert!(mismatch_log.contains("Unadmitted manager member fence write"));
+                assert!(mismatch_log.contains("target_member=member-b"));
+                bytes.lock().unwrap().clear();
+
+                let sorted = admission
+                    .admit_members(&["member-b", "member-a"], deadline, "sandbox_checkpoint")
+                    .await
+                    .unwrap();
+                assert_eq!(sorted.len(), 2);
+                assert_eq!(sorted[0].member(), "member-a");
+                assert_eq!(sorted[1].member(), "member-b");
+                scope_permits_for_test(session.clone(), &sorted, async {
+                    assert!(session_is_admitted_for(&session, "member-a"));
+                    assert!(session_is_admitted_for(&session, "member-b"));
+                    let _a =
+                        MemberWrite::start("agent_effect", "member-a", None, None, Some(&session));
+                    let _b =
+                        MemberWrite::start("agent_effect", "member-b", None, None, Some(&session));
+                })
+                .await;
+                assert!(bytes.lock().unwrap().is_empty());
+            });
+        });
     }
 }

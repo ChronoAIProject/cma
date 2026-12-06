@@ -19,7 +19,7 @@ mod acquisition;
 pub(crate) mod admission;
 mod binding_diagnostics;
 mod effects;
-pub(in crate::store) use effects::WORK_EPOCH;
+pub(in crate::store) use effects::{CapturedFenceError, WORK_EPOCH};
 mod failure;
 mod incarnation;
 pub(super) use incarnation::terminated_incarnation_filter;
@@ -151,19 +151,16 @@ impl MongoAgentOwnership {
             }
             FenceError::Driver(error)
         };
-        let operation = if admission::PUBLISH_CONNECTION_DEADLINE
-            .try_with(|_| ())
-            .is_ok()
-        {
-            "publish_connection"
-        } else {
-            "agent_effect"
-        };
-        if self.uses_member_admission(&token.instance_id)
-            && !super::transaction_terminal::session_is_admitted(session.id())
+        let operation = admission::PUBLISH_CONNECTION_DEADLINE
+            .try_with(|_| "publish_connection")
+            .unwrap_or("agent_effect");
+        let target = token.instance_id.as_str();
+        if self.uses_member_admission(target)
+            && !super::transaction_terminal::session_is_admitted_for(session.id(), target)
         {
             tracing::error!(target: "cma_member_write", agent_id = %token.agent_id,
-                owner_epoch = token.epoch, operation, "Unadmitted manager member fence write");
+                target_member = %target, owner_epoch = token.epoch, operation,
+                "Unadmitted manager member fence write");
         }
         let trace = super::member_write_diagnostics::MemberWrite::start(
             operation,

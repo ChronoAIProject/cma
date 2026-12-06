@@ -12,11 +12,12 @@ mod integrity_write;
 pub(super) mod reconciliation;
 mod reopen_refusal;
 mod segmented;
-use integrity_write::{advance_agent, classify_aggregate_write, classify_log_write};
+use integrity_write::{
+    advance_agent, classify_aggregate_write, classify_log_write, materialize_logs,
+};
 
 use layer2_core::sandbox::store::{
-    validate_lifecycle_mutation, ReopenRefusalFence, SandboxLifecycleAgentMutation,
-    SandboxLifecycleMutation, SandboxStoreError,
+    validate_lifecycle_mutation, ReopenRefusalFence, SandboxLifecycleMutation, SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox, SandboxEvent, SandboxEventKind};
 use mongodb::bson::{doc, Bson, Timestamp};
@@ -50,6 +51,7 @@ pub(super) struct LifecycleReceipt {
 pub(super) enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+    NeedMembers(Vec<String>),
 }
 
 impl From<LifecycleLoadError> for ApplyError {
@@ -93,30 +95,43 @@ pub(super) async fn commit_lifecycle_with_recovery(
     refusal: Option<ReopenRefusalFence>,
     recovery: Option<&OperationContext>,
 ) -> Result<(), SandboxStoreError> {
-    let member = reopen_refusal::admitted_member(store, &mutation, refusal.as_ref());
+    enum Step {
+        Committed,
+        Retry,
+        NeedMembers(Vec<String>),
+        Unknown(LifecycleReceipt, Option<Timestamp>, mongodb::error::Error),
+    }
+    let mut target_members = reopen_refusal::admitted_members(store, &mutation, refusal.as_ref());
+    let deadline = store_deadline();
     let mut last_transient = None;
-    for attempt in 0..TRANSACTION_ATTEMPTS {
-        if attempt > 0 {
-            // A competing writer needs time to settle. A yield alone can burn
-            // every attempt while that same transaction still owns the row.
+    let mut attempt = 0usize;
+    let mut member_refreshes = 0usize;
+    let mut backoff = false;
+    while attempt < TRANSACTION_ATTEMPTS {
+        if backoff {
+            // A competing writer needs time to settle; a yield alone can burn attempts.
             tokio::time::sleep(std::time::Duration::from_millis(10 << (attempt - 1).min(3))).await;
+            backoff = false;
         }
-        let (mut session, admission) = match store
-            .open_admitted_session(member, store_deadline(), "sandbox_lifecycle")
-            .await
-        {
-            Ok(opened) => opened,
-            Err(AdmittedOpenError::Timeout) => {
-                return Err(SandboxStoreError::Unavailable(
-                    "member write admission deadline exceeded".into(),
-                ))
-            }
-            Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
-                last_transient = Some(error.to_string());
-                continue;
-            }
-            Err(AdmittedOpenError::Driver(error)) => {
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
+        let (mut session, admission) = {
+            let members: Vec<&str> = target_members.iter().map(String::as_str).collect();
+            match store
+                .open_admitted_session_for_members(&members, deadline, "sandbox_lifecycle")
+                .await
+            {
+                Ok(opened) => opened,
+                Err(AdmittedOpenError::Timeout) => {
+                    return Err(AdmittedOpenError::Timeout.into_store())
+                }
+                Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
+                    last_transient = Some(error.to_string());
+                    attempt += 1;
+                    backoff = true;
+                    continue;
+                }
+                Err(AdmittedOpenError::Driver(error)) => {
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
             }
         };
         let step = run_admitted(admission, || async {
@@ -124,7 +139,7 @@ pub(super) async fn commit_lifecycle_with_recovery(
                 Ok(scope) => scope,
                 Err(error) if is_transient(&error) => {
                     last_transient = Some(error.to_string());
-                    return Ok(None);
+                    return Ok(Step::Retry);
                 }
                 Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
             };
@@ -133,6 +148,10 @@ pub(super) async fn commit_lifecycle_with_recovery(
                     .await
                 {
                     Ok(receipt) => receipt,
+                    Err(ApplyError::NeedMembers(missing)) => {
+                        let _ = session.abort_guarded().await;
+                        return Ok(Step::NeedMembers(missing));
+                    }
                     Err(ApplyError::Domain(error)) => {
                         let _ = session.abort_guarded().await;
                         return Err(error);
@@ -140,7 +159,7 @@ pub(super) async fn commit_lifecycle_with_recovery(
                     Err(ApplyError::Driver(error)) if is_transient(&error) => {
                         let _ = session.abort_guarded().await;
                         last_transient = Some(error.to_string());
-                        return Ok(None);
+                        return Ok(Step::Retry);
                     }
                     Err(ApplyError::Driver(error)) => {
                         let _ = session.abort_guarded().await;
@@ -148,13 +167,13 @@ pub(super) async fn commit_lifecycle_with_recovery(
                     }
                 };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Some(Ok(()))),
+                CommitOutcome::Committed => Ok(Step::Committed),
                 CommitOutcome::Retry(error) => {
                     last_transient = Some(error.to_string());
-                    Ok(None)
+                    Ok(Step::Retry)
                 }
                 CommitOutcome::Unknown(error) => {
-                    Ok(Some(Err((receipt, session.operation_time(), error))))
+                    Ok(Step::Unknown(receipt, session.operation_time(), error))
                 }
                 CommitOutcome::Failed(error) => {
                     Err(SandboxStoreError::Unavailable(error.to_string()))
@@ -163,9 +182,19 @@ pub(super) async fn commit_lifecycle_with_recovery(
         })
         .await?;
         match step {
-            None => continue,
-            Some(Ok(())) => return Ok(()),
-            Some(Err((receipt, op_time, error))) => {
+            Step::Committed => return Ok(()),
+            Step::Retry => {
+                attempt += 1;
+                backoff = true;
+            }
+            Step::NeedMembers(missing) => {
+                member_refreshes += 1;
+                if member_refreshes > TRANSACTION_ATTEMPTS {
+                    return Err(SandboxStoreError::Conflict);
+                }
+                target_members.extend(missing);
+            }
+            Step::Unknown(receipt, op_time, error) => {
                 return reconciliation::reconcile_unknown(store, receipt, op_time, error).await;
             }
         }
@@ -339,13 +368,7 @@ async fn apply_fenced_lifecycle(
         logs.extend(batch);
     }
     validate_lifecycle_mutation(&current, &rows, mutation).map_err(ApplyError::Domain)?;
-    store
-        .fence_reopened_owners(mutation, session)
-        .await
-        .map_err(|error| match error {
-            crate::store::agent_ownership::FenceError::Domain(error) => ApplyError::Domain(error),
-            crate::store::agent_ownership::FenceError::Driver(error) => ApplyError::Driver(error),
-        })?;
+    store.fence_reopened_owners(mutation, session).await?;
 
     advance_sandbox(store, &current, mutation, recovery, session).await?;
     for change in &mutation.agents {
@@ -414,34 +437,6 @@ async fn load_sandbox(
         .transpose()
         .map_err(ApplyError::Domain)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))
-}
-
-fn materialize_logs(
-    current: &Agent,
-    change: &SandboxLifecycleAgentMutation,
-    appended_at: &str,
-) -> Result<Vec<AgentLogEntry>, ApplyError> {
-    change
-        .logs
-        .iter()
-        .enumerate()
-        .map(|(offset, kind)| {
-            let offset = u64::try_from(offset)
-                .map_err(|_| ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-            let seq = current
-                .conversation
-                .last_seq
-                .checked_add(offset)
-                .and_then(|seq| seq.checked_add(1))
-                .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-            Ok(AgentLogEntry {
-                agent_id: current.id.clone(),
-                seq,
-                appended_at: appended_at.to_owned(),
-                kind: kind.clone(),
-            })
-        })
-        .collect()
 }
 
 async fn advance_sandbox(
