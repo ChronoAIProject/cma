@@ -265,6 +265,12 @@ impl MongoSandboxStore {
                 return Ok(None);
             }
         }
+        let startup_open_payload = row
+            .get("startup_open_payload")
+            .cloned()
+            .map(mongodb::bson::deserialize_from_bson)
+            .transpose()
+            .map_err(invalid)?;
         let mut agent = agent;
         agent.hydrate_operation_lease(Some(lease.clone()));
         Ok(Some(AgentStartupClaim {
@@ -278,6 +284,7 @@ impl MongoSandboxStore {
             worktree: hierarchy.worktree,
             first_command: first.receipt,
             first_command_hold: first.hold,
+            startup_open_payload,
         }))
     }
 

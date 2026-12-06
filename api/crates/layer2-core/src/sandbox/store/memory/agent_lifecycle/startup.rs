@@ -150,14 +150,9 @@ pub(super) fn claim(
         previous.take_over(scope.member_instance_id.to_owned(), now_ms)
     }
     .ok_or(SandboxStoreError::Conflict)?;
-    let first_command = startup
-        .first_command
-        .as_ref()
-        .map(|first| first.record.receipt.clone());
-    let first_command_hold = startup
-        .first_command
-        .as_ref()
-        .and_then(|first| first.hold.clone());
+    let first = startup.first_command.as_ref();
+    let first_command = first.map(|first| first.record.receipt.clone());
+    let first_command_hold = first.and_then(|first| first.hold.clone());
     if worktree.base_commit.is_empty() {
         worktree.base_commit.clone_from(
             workspace
@@ -188,6 +183,7 @@ pub(super) fn claim(
         worktree,
         first_command,
         first_command_hold,
+        startup_open_payload: startup.open.as_ref().map(|pin| pin.payload.clone()),
     }))
 }
 

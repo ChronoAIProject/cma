@@ -81,8 +81,10 @@ async fn native_fallback_reuses_only_the_adjacent_home_proof() {
         (false, InspectionAdmission::owner_reopen(), true),
         (false, InspectionAdmission::publisher_reopen(), true),
         (false, InspectionAdmission::initial_install(), true),
+        (false, InspectionAdmission::claimed_agent_start(), true),
         (true, InspectionAdmission::owner_reopen(), true),
         (true, InspectionAdmission::publisher_reopen(), true),
+        (true, InspectionAdmission::claimed_agent_start(), true),
     ] {
         let fixture = inspection_fixture(true).await;
         let (adapter, homes) = owner_adapter(&fixture, warm);
@@ -110,6 +112,7 @@ async fn native_fallback_refuses_a_replacement_before_status() {
         InspectionAdmission::owner_reopen(),
         InspectionAdmission::publisher_reopen(),
         InspectionAdmission::initial_install(),
+        InspectionAdmission::claimed_agent_start(),
     ] {
         let fixture = inspection_fixture(true).await;
         let (adapter, _) = owner_adapter(&fixture, false);

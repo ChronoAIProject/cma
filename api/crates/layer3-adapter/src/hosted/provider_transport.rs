@@ -82,6 +82,7 @@ struct TransportState {
     native_http:
         BTreeMap<(RuntimeHandle, native_pool::NativeHttpLane), Arc<native_pool::NativeHttpSlot>>,
     native_ephemeral: BTreeMap<RuntimeHandle, Vec<native_transport::ephemeral::EphemeralFence>>,
+    receiver_leases: BTreeMap<(String, String), ownership::ParkedReceiverLease>,
 }
 
 #[derive(Clone)]
@@ -249,7 +250,7 @@ impl ProviderHostedControlTransport {
         opened: OpenedBridge,
         ownership: Option<ownership::ReceiverLease>,
     ) -> crate::Result<ConversationChannel> {
-        self.register_link_with_fence(key, epochs, opened, ownership, None)
+        self.register_link_with_fence(key, epochs, opened, ownership.map(Arc::new), None)
             .await
     }
 
@@ -258,7 +259,7 @@ impl ProviderHostedControlTransport {
         key: (RuntimeHandle, AgentSlot),
         epochs: (u64, u64),
         opened: OpenedBridge,
-        ownership: Option<ownership::ReceiverLease>,
+        ownership: Option<Arc<ownership::ReceiverLease>>,
         authority_fence: Option<u64>,
     ) -> crate::Result<ConversationChannel> {
         let OpenedBridge {
@@ -297,7 +298,7 @@ impl ProviderHostedControlTransport {
                     bridge: Arc::clone(&bridge),
                     reader: reader_abort,
                     relay: relay_abort,
-                    _ownership: ownership.map(Arc::new),
+                    _ownership: ownership,
                 },
             );
             (id, replaced)

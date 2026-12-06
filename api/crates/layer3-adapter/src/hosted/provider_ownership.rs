@@ -9,17 +9,20 @@ use crate::owner_protocol::{
 };
 use serde::{de::DeserializeOwned, Serialize};
 
+#[path = "provider_ownership/cache.rs"]
+mod cache;
 #[path = "provider_ownership/sandbox.rs"]
 mod sandbox;
+pub(super) use cache::{AcquiredLease, ParkedReceiverLease};
 
-// Two bounded renewals plus the intervening sleep fit within the receiver lifetime.
-// Initial acquisition allows cold stream setup plus draining a prior effect.
 const INITIAL_NEGOTIATION_DEADLINE: Duration = Duration::from_secs(6);
 const NEGOTIATION_DEADLINE: Duration = Duration::from_secs(3);
 const RENEW_INTERVAL: Duration = Duration::from_secs(3);
 const RESPONSE_LIMIT: usize = 4_096;
 
 pub(super) struct ReceiverLease {
+    id: u64,
+    cache_key: (String, String),
     renewal: tokio::task::JoinHandle<()>,
     authority: Arc<dyn TransportAuthority>,
     owner: TransportOwner,
@@ -108,21 +111,12 @@ impl Drop for ReceiverLease {
 }
 
 impl ProviderHostedControlTransport {
+    #[cfg(test)]
     pub(super) async fn receiver_lease(
         &self,
         endpoint: &RuntimeEndpoint,
     ) -> crate::Result<Option<ReceiverLease>> {
         self.receiver_lease_with_budget(endpoint, None).await
-    }
-
-    pub(super) async fn receiver_lease_for_control(
-        &self,
-        endpoint: &RuntimeEndpoint,
-        request: &crate::wire::RequestFrame,
-    ) -> crate::Result<Option<ReceiverLease>> {
-        let deadline = crate::file_receiver_retry::deadline(request)
-            .filter(|_| endpoint.retirement_receiver().is_some());
-        self.receiver_lease_with_budget(endpoint, deadline).await
     }
 
     async fn receiver_lease_with_budget(
@@ -137,12 +131,7 @@ impl ProviderHostedControlTransport {
         owner.validate()?;
         let mut template = self.clone();
         template.state = Arc::new(Mutex::new(TransportState::default()));
-        let identity = format!(
-            "{}:{:?}:{:?}",
-            endpoint.control()?,
-            endpoint.retirement_receiver(),
-            endpoint.native_binding()
-        );
+        let identity = cache::receiver_identity(endpoint)?;
         let first_deadline = attempt_deadline(deadline)?;
         authority.register_receiver(Arc::new(ReceiverFence {
             identity: identity.clone(),
@@ -162,10 +151,12 @@ impl ProviderHostedControlTransport {
         )
         .await?;
         authority.receiver_confirmed(&identity);
+        let lease_id = cache::next_lease_id();
+        let cache_key = (owner.agent_id.clone(), identity.clone());
+        let renewal_key = cache_key.clone();
         let lease_authority = authority.clone();
         let lease_endpoint = endpoint.clone();
         let lease_owner = owner.clone();
-        // A live link owns this task; the task must not own the link's state.
         let state = Arc::downgrade(&self.state);
         let mut transport = self.clone();
         transport.state = Arc::new(Mutex::new(TransportState::default()));
@@ -173,12 +164,20 @@ impl ProviderHostedControlTransport {
         let renewal = tokio::spawn(async move {
             loop {
                 tokio::select! { biased;
-                    _ = authority.revoked() => return,
+                    _ = authority.revoked() => {
+                        cache::evict_parked_lease(&state, &renewal_key, lease_id).await;
+                        return;
+                    }
                     _ = tokio::time::sleep(RENEW_INTERVAL) => (),
                 }
-                let Some(state) = state.upgrade() else { return };
+                let Some(live_state) = state.upgrade() else {
+                    return;
+                };
+                if cache::evict_if_idle(&live_state, &renewal_key, lease_id).await {
+                    return;
+                }
                 let mut current = transport.clone();
-                current.state = state;
+                current.state = live_state;
                 if current
                     .negotiate_and_revoke_on_failure(
                         &endpoint,
@@ -196,6 +195,8 @@ impl ProviderHostedControlTransport {
             }
         });
         Ok(Some(ReceiverLease {
+            id: lease_id,
+            cache_key,
             renewal,
             authority: lease_authority,
             owner: lease_owner,
