@@ -7,8 +7,7 @@ use cma_am_mongo_primitives::guarded::FenceCheck;
 use layer2_core::sandbox::lifecycle::{
     ActiveOpLease, AdmissionRequest, MajorOpKind, OpExecPhase, SandboxStatus,
 };
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
@@ -35,7 +34,6 @@ impl MongoSandboxStore {
         owner_epoch: u64,
     ) -> Result<(), ApplyError> {
         use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
-
         let row = self
             .read_retained_admission(session, current, AdmissionRequest::Revive)
             .await?;
@@ -358,6 +356,7 @@ impl MongoSandboxStore {
         }
         self.agent_parent_ready.notify_waiters();
         self.sandbox_admitted.notify_one();
+        self.notify_workspace_admitted(&ctx.sandbox_id);
         tracing::info!(
             sandbox_id = %ctx.sandbox_id,
             operation_id = %ctx.lease.op_id,
@@ -471,9 +470,11 @@ fn revive_attachment_fields(
         {
             return Err(conflict());
         }
-        let conversation_generation_bson =
-            signed(conversation_generation, "attachment conversation generation")
-                .map_err(corrupt)?;
+        let conversation_generation_bson = signed(
+            conversation_generation,
+            "attachment conversation generation",
+        )
+        .map_err(corrupt)?;
         let stream_id = crate::store::agent_conversation_store::checkpoint::reopened_stream(
             row,
             previous,
@@ -482,15 +483,12 @@ fn revive_attachment_fields(
         )
         .map_err(ApplyError::Domain)?;
         let attachment = doc! {
-            "version": 1_i64,
-            "runtime_id": proof.runtime.0,
-            "provision_generation": generation_bson,
-            "boot_id": proof.boot_id,
+            "version": 1_i64, "runtime_id": proof.runtime.0,
+            "provision_generation": generation_bson, "boot_id": proof.boot_id,
             "rt_op_id": proof.rt_op_id,
             "authority_fence": signed(proof.authority_fence, "attachment fence").map_err(corrupt)?,
             "conversation_id": proof.conversation_id.0.as_ref(),
-            "conversation_generation": conversation_generation_bson,
-            "stream_id": stream_id,
+            "conversation_generation": conversation_generation_bson, "stream_id": stream_id,
         };
         if fields.insert(id, attachment).is_some() {
             return Err(conflict());
