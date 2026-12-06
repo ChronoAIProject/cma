@@ -117,7 +117,9 @@ test('Read-only staging smoke', async ({ context, baseURL }, info) => {
   await check('Event Gateway channels', 'event-gateway.png', async (page) => {
     await open(page, '/event-gateway');
     const channels = page.getByRole('tree', { name: 'Channels', exact: true });
-    const empty = page.getByText('No channels yet.', { exact: true });
+    const empty = page
+      .getByRole('region', { name: 'Channels', exact: true })
+      .getByText('No channels yet.', { exact: true });
     await expect(channels.getByRole('treeitem').first().or(empty)).toBeVisible();
   });
   await check('Artifacts list', 'artifacts.png', async (page) => {
