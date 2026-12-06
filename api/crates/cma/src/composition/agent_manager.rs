@@ -51,6 +51,7 @@ pub(super) fn shard_routing(
         source,
         router,
         lifecycle_wake: None,
+        command_admitted: store.agent_command_admitted.clone(),
         wakes: [
             store.sandbox_admitted.clone(),
             workspace_admitted.clone(),
@@ -119,6 +120,7 @@ pub(super) struct ShardMembership {
     router: Arc<ShardRouter>,
     wakes: [Arc<Notify>; 6],
     lifecycle_wake: Option<Arc<Notify>>,
+    command_admitted: Option<Arc<Notify>>,
 }
 
 impl ShardMembership {
@@ -143,10 +145,14 @@ impl ShardMembership {
         local: String,
     ) -> Result<WakeAfterCommit, String> {
         let lanes = self.wakes.clone();
-        match relay {
-            Some(relay) => relay.install_wake_after_commit_with_lanes(routing, lanes),
-            None => Ok(WakeAfterCommit::with_lanes(routing, local, lanes)),
+        let wake = match relay {
+            Some(relay) => relay.install_wake_after_commit_with_lanes(routing, lanes)?,
+            None => WakeAfterCommit::with_lanes(routing, local, lanes),
+        };
+        if let Some(command_admitted) = &self.command_admitted {
+            wake.attach_command_admitted(command_admitted.clone());
         }
+        Ok(wake)
     }
 
     pub(super) fn register(self, shutdown: &mut ShutdownCoordinator) {
@@ -329,6 +335,7 @@ mod tests {
             source: ShardSource::Standalone(member),
             router,
             lifecycle_wake: None,
+            command_admitted: None,
             wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
         }
         .register(&mut shutdown);
@@ -412,6 +419,7 @@ mod outbox_mongo_tests {
             source: ShardSource::Standalone(member),
             router,
             lifecycle_wake: None,
+            command_admitted: None,
             wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
         };
         let wake = membership

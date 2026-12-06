@@ -62,7 +62,7 @@ impl MongoSandboxStore {
         // No work or authority travels in this hint; the scheduler discovers and claims.
         self.notify_agent_admitted(&result.creation().agent.sandbox_id);
         if trigger_initiation {
-            self.notify_agent_command_admitted();
+            self.notify_agent_command_admitted_for_sandbox(&result.creation().agent.sandbox_id);
         }
         Ok(result)
     }

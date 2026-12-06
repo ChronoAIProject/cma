@@ -44,10 +44,14 @@ impl SandboxWorker {
         }
         let status = persisted_sandbox_status(claimed.lease.op_kind)?;
         let phases = store.sandbox_phases(status.as_str());
-        match phases.confirm_claim(claimed).await? {
-            Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
-            Confirmed::StaleFence => return Ok(Outcome::StaleFence),
-            Confirmed::Superseded => return Ok(Outcome::Superseded),
+        // Scoped acquisition already confirmed the exact claim immediately
+        // before handing off `authority`; unguarded test callers still check it.
+        if authority.is_none() {
+            match phases.confirm_claim(claimed).await? {
+                Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
+                Confirmed::StaleFence => return Ok(Outcome::StaleFence),
+                Confirmed::Superseded => return Ok(Outcome::Superseded),
+            }
         }
         let server_now = phases.server_time_ms().await?;
         let started = tokio::time::Instant::now();

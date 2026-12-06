@@ -327,13 +327,16 @@ impl MongoSandboxStore {
                 )
                 .await?;
             }
-            let ready_count = mutation.agents.iter().filter(|change| {
-                change.agent.status == layer2_core::sandbox::AgentStatus::Ready
-            }).count();
-            terminal = Some((write, ready_count, mutation.agents.len(), tombstones.len()));
+            let ready_agents: Vec<_> = mutation
+                .agents
+                .iter()
+                .filter(|change| change.agent.status == layer2_core::sandbox::AgentStatus::Ready)
+                .map(|change| change.agent.id.clone())
+                .collect();
+            terminal = Some((write, ready_agents, mutation.agents.len(), tombstones.len()));
             Ok(Confirmed::Applied(()))
         }.await;
-        let (write, ready_count, requested_count, tombstone_count) = match (staged, terminal) {
+        let (write, ready_agents, requested_count, tombstone_count) = match (staged, terminal) {
             (Ok(Confirmed::Applied(())), Some(result)) => result,
             (outcome, _) => {
                 session.abort_guarded().await.map_err(db_unavailable)?;
@@ -351,9 +354,8 @@ impl MongoSandboxStore {
                 return Err(db_unavailable(error));
             }
         };
-        if let Some(wake) = &self.agent_command_admitted {
-            wake.notify_one();
-        }
+        let ready_count = ready_agents.len();
+        self.notify_revived_agents(&ctx.sandbox_id, ready_agents);
         self.agent_parent_ready.notify_waiters();
         self.sandbox_admitted.notify_one();
         self.notify_workspace_admitted(&ctx.sandbox_id);

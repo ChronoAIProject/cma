@@ -57,19 +57,25 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
             }
         } else if !current_member {
-            if !phases
-                .is_member_terminated(&incumbent.lease.owner_member)
-                .await?
-            {
-                return Ok(None);
-            }
             let epoch = incumbent.owner_epoch.checked_add(1).ok_or(
                 SandboxStoreError::InvalidTransaction("receiver owner epoch is exhausted"),
             )?;
-            match phases
-                .claim_terminated_owner_operation(&incumbent, scope.member_instance_id, epoch)
-                .await?
-            {
+            let claimed = if incumbent.lease.owner_member == "unclaimed" {
+                phases
+                    .claim_unclaimed_operation(&incumbent, scope.member_instance_id, epoch)
+                    .await?
+            } else {
+                if !phases
+                    .is_member_terminated(&incumbent.lease.owner_member)
+                    .await?
+                {
+                    return Ok(None);
+                }
+                phases
+                    .claim_terminated_owner_operation(&incumbent, scope.member_instance_id, epoch)
+                    .await?
+            };
+            match claimed {
                 Confirmed::Applied(claim) | Confirmed::Replayed(claim) => claim,
                 Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
             }
