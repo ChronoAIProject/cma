@@ -37,6 +37,7 @@ use tokio::time::Instant;
 
 pub(crate) struct AgentManager {
     pub coordinator: Arc<OwnershipCoordinator>,
+    ownership: Option<Arc<crate::store::agent_ownership::MongoAgentOwnership>>,
     store: Arc<dyn AgentStore>,
     pause_lookup: Option<Arc<dyn ReceiverPauseLookup>>,
     registry: Arc<LiveAgentRegistry>,
@@ -106,11 +107,12 @@ impl AgentManager {
         policy: MaintenancePolicy,
         batch_renewal: bool,
     ) -> Result<Arc<Self>, String> {
+        let ownership = store
+            .agent_ownership
+            .clone()
+            .ok_or("ownership store is missing")?;
         let coordinator = OwnershipCoordinator::prepare_with_policy_options(
-            store
-                .agent_ownership
-                .clone()
-                .ok_or("ownership store is missing")?,
+            ownership.clone(),
             Member {
                 instance_id: store
                     .agent_manager_instance()
@@ -130,6 +132,7 @@ impl AgentManager {
         registry.install_ownership(coordinator.clone());
         let manager = Arc::new(Self {
             coordinator,
+            ownership: Some(ownership),
             pause_lookup: Some(store.clone()),
             store,
             registry,
@@ -161,6 +164,7 @@ impl AgentManager {
             confirmed_ownership: Mutex::new(Instant::now()),
             failed_by_expiry: AtomicBool::new(false),
             coordinator,
+            ownership: None,
             store,
             pause_lookup: None,
             registry,
