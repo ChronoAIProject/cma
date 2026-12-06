@@ -135,12 +135,13 @@ it.each(['keyboard', 'pointer'])(
       'fetch',
       vi.fn().mockImplementation(async () => json({ items: [channel('Existing')] })),
     );
-    render(<EventGateway session={session} denied={vi.fn()} />);
+    await act(async () => render(<EventGateway session={session} denied={vi.fn()} />));
     const sidebar = within(screen.getByRole('region', { name: 'Channels' }));
-    await actor.click(await sidebar.findByRole('button', { name: /^Existing/ }));
-    await actor.click(screen.getByRole('button', { name: 'New channel' }));
-    const draft = screen.getByRole('textbox', { name: 'Channel name' });
-    await actor.type(draft, 'Retained draft');
+    fireEvent.click(sidebar.getByRole('button', { name: /^Existing/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'New channel' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Channel name' }), {
+      target: { value: 'Retained draft' },
+    });
     const crumb = within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', {
       name: 'Event Gateway',
     });
@@ -154,7 +155,7 @@ it.each(['keyboard', 'pointer'])(
     }
     expect(screen.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Existing' })).not.toBeInTheDocument();
-    await actor.click(
+    fireEvent.click(
       within(screen.getByRole('region', { name: 'Channel workspace' })).getByRole('button', {
         name: 'New channel',
       }),

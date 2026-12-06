@@ -1,28 +1,32 @@
 import { fixtureProfile } from './model.fixtures';
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
 import { CredentialsFields } from './CredentialsFields';
 import { type Fields } from './model';
 
 const secret = btoa('synthetic signing material');
-const enter = (label: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const choose = (label: string, option: string) => {
-  fireEvent.click(screen.getByRole('button', { name: label }));
-  fireEvent.click(screen.getByRole('option', { name: option }));
+const group = (name: string) => within(screen.getByRole('group', { name }));
+const enter = (label: string, value: string, scope: ReturnType<typeof within> = screen) =>
+  fireEvent.change(scope.getByLabelText(label), { target: { value } });
+const choose = (label: string, option: string, scope: ReturnType<typeof within> = screen) => {
+  fireEvent.click(scope.getByRole('button', { name: label }));
+  const listbox = within(screen.getByRole('listbox', { name: label }));
+  fireEvent.click(listbox.getByRole('option', { name: option }));
 };
 const addCredential = (key = 'events', value = secret, row = 1) => {
   fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));
-  enter(`HMAC ${row} key ID`, key);
-  enter(`HMAC ${row} secret`, value);
+  const credential = group(`HMAC credential ${row}`);
+  enter(`HMAC ${row} key ID`, key, credential);
+  enter(`HMAC ${row} secret`, value, credential);
 };
 const addWebhookDestination = (index: number, url: string, keyId: string) => {
-  fireEvent.click(screen.getByRole('button', { name: 'Add reply destination' }));
-  choose(`Destination ${index} type`, 'Result webhook');
-  enter(`Destination ${index} URL`, url);
-  enter(`Destination ${index} HMAC key ID`, keyId);
+  fireEvent.click(group('Replies').getByRole('button', { name: 'Add reply destination' }));
+  const destination = group(`Reply destination ${index}`);
+  choose(`Destination ${index} type`, 'Result webhook', destination);
+  enter(`Destination ${index} URL`, url, destination);
+  enter(`Destination ${index} HMAC key ID`, keyId, destination);
 };
 
 function fixture(): Channel {
@@ -47,11 +51,12 @@ function fixture(): Channel {
 function startCreate(fetcher = vi.fn()) {
   vi.stubGlobal('fetch', fetcher);
   render(<ChannelEditor ownerSubject="synthetic-owner" onDone={vi.fn()} denied={vi.fn()} />);
-  enter('Channel name', 'Synthetic events');
-  enter('Model', 'gpt-fixture');
-  enter('Provider agent key', 'synthetic-provider');
-  choose('Producer 1 connection type', 'Custom event');
-  enter('HMAC key ID', 'events');
+  enter('Channel name', 'Synthetic events', group('Channel settings'));
+  enter('Model', 'gpt-fixture', group('Model and behavior'));
+  enter('Provider agent key', 'synthetic-provider', group('Agent provider credentials'));
+  const producer = group('Producer 1');
+  choose('Producer 1 connection type', 'Custom event', producer);
+  enter('HMAC key ID', 'events', producer);
   return fetcher;
 }
 
