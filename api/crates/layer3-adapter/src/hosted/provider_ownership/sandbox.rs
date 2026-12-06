@@ -61,7 +61,9 @@ impl ProviderHostedControlTransport {
         request: &T,
     ) -> crate::Result<R> {
         let exchange = async {
-            let endpoint = self.endpoint(handle).await?;
+            let endpoint = self
+                .endpoint_for(handle, native_pool::NativeHttpLane::Ownership)
+                .await?;
             self.check_selected_receiver(&endpoint)
                 .await
                 .map_err(|failure| failure.exchange_failure(Phase::Confirm).error)?;

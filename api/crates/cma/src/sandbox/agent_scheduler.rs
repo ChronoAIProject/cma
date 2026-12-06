@@ -184,10 +184,10 @@ impl AgentScheduler {
                                 work.reconcile();
                             }
                             _ = parent_ready.notified(), if separate_reconciliation => {
-                                work.reconcile();
+                                work.wake_reconciliation();
                             }
                             _ = ownership_acquired.notified(), if !work.reconciling => {
-                                work.reconcile();
+                                work.wake_reconciliation();
                             }
                             // Resume at the shared budget's next admission time,
                             // even when event-driven discovery has no new wake.
@@ -297,6 +297,7 @@ struct ScheduledWork {
     reconciliation: crate::background::BackgroundWork,
     reconciliation_sweep: Option<Arc<AsyncMutex<ConnectionSweep>>>,
     reconciliation_pending: bool,
+    reconcile_wake_while_busy: bool,
     foreign_reconcile_wake: Option<Instant>,
     worker: Arc<dyn AgentScheduleWork>,
     concurrency: usize,
@@ -334,6 +335,7 @@ impl ScheduledWork {
             ),
             reconciliation_sweep: None,
             reconciliation_pending: false,
+            reconcile_wake_while_busy: false,
             foreign_reconcile_wake: None,
             worker,
             concurrency,
@@ -350,7 +352,7 @@ impl ScheduledWork {
         }
     }
 
-    fn reconcile(&mut self) {
+    pub(super) fn reconcile(&mut self) {
         let Some(current) = self.refresh_placement() else {
             return;
         };

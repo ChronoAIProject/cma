@@ -121,11 +121,21 @@ impl ScheduledWork {
                 *sweep = Arc::new(AsyncMutex::default());
             }
             self.reconciliation_pending = revision.is_some();
+            self.reconcile_wake_while_busy = false;
             if self.reconciliation_pending {
                 self.reconciliation.wake_idle();
             }
         }
         view
+    }
+
+    pub(super) fn wake_reconciliation(&mut self) {
+        self.reconciliation.wake_idle();
+        if self.reconciling {
+            self.reconcile_wake_while_busy = true;
+        } else {
+            self.reconcile();
+        }
     }
 
     pub(super) fn completed(
@@ -206,6 +216,10 @@ impl ScheduledWork {
                     matches!(task.kind, TaskKind::Reconcile(revision) if Some(revision) == self.placement_revision)
                 }) {
                     self.reconciliation_pending = !complete;
+                    if std::mem::take(&mut self.reconcile_wake_while_busy) {
+                        self.reconciliation.wake_idle();
+                        self.reconciliation_pending = true;
+                    }
                     self.foreign_reconcile_wake = complete
                         .then(|| self.worker.take_foreign_reconcile_wake())
                         .flatten();
@@ -231,6 +245,10 @@ impl ScheduledWork {
                 if metadata.as_ref().is_some_and(|task| {
                     matches!(task.kind, TaskKind::Reconcile(revision) if Some(revision) == self.placement_revision)
                 }) {
+                    if std::mem::take(&mut self.reconcile_wake_while_busy) {
+                        self.reconciliation.wake_idle();
+                        self.reconciliation_pending = true;
+                    }
                     self.foreign_reconcile_wake = self.worker.take_foreign_reconcile_wake();
                 } else {
                     let _ = self.worker.take_foreign_reconcile_wake();

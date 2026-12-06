@@ -5,7 +5,10 @@ use std::{
 };
 
 use layer2_core::sandbox::store::SandboxStoreError;
-use tokio::{sync::OwnedSemaphorePermit, time::Instant};
+use tokio::{
+    sync::{Notify, OwnedSemaphorePermit},
+    time::Instant,
+};
 
 use super::BackgroundBudget;
 
@@ -27,6 +30,7 @@ pub(crate) struct BackgroundWork {
     deadline: Duration,
     interval: Duration,
     progress: Arc<Mutex<Progress>>,
+    wake: Arc<Notify>,
 }
 
 impl BackgroundWork {
@@ -48,6 +52,7 @@ impl BackgroundWork {
                 pending_since: None,
                 completed: 0,
             })),
+            wake: Arc::new(Notify::new()),
         }
     }
 
@@ -100,8 +105,20 @@ impl BackgroundWork {
     where
         F: Future<Output = Result<T, SandboxStoreError>>,
     {
-        let next = self.progress.lock().unwrap().next;
-        tokio::time::sleep_until(next).await;
+        loop {
+            let woken = self.wake.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            let next = self.progress.lock().unwrap().next;
+            if Instant::now() >= next {
+                break;
+            }
+            tokio::select! {
+                biased;
+                _ = &mut woken => {},
+                _ = tokio::time::sleep_until(next) => break,
+            }
+        }
         let Some(mut attempt) = self.try_start(permit) else {
             return Ok(None);
         };
@@ -153,6 +170,8 @@ impl BackgroundWork {
         if progress.next > now {
             progress.next = now;
         }
+        drop(progress);
+        self.wake.notify_waiters();
         true
     }
 
