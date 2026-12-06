@@ -1,16 +1,21 @@
 //! Reconcile the exact Open on the runtime named by the admitted restart.
 use std::time::{Duration, SystemTime};
 
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::{
-    store::{AgentRuntimeLineage, SandboxStoreError},
+    lifecycle::ActiveOpLease,
+    store::{AgentRestartSource, AgentRuntimeLineage, SandboxStoreError},
     Agent,
 };
 use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentPayload};
 use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{AdapterError, AgentSlot};
 
-use super::AgentWorker;
+use super::{support::AgentContext, AgentWorker};
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+use crate::sandbox::worker::fenced_timeout::{Outcome, RollbackCause};
+
+const DEADLINE_SKEW_TOLERANCE_MS: i64 = 2_000;
 
 pub(super) fn runtime_identity(value: &AgentRuntimeLineage) -> RuntimeIdentity {
     RuntimeIdentity {
@@ -22,20 +27,73 @@ pub(super) fn runtime_identity(value: &AgentRuntimeLineage) -> RuntimeIdentity {
 }
 
 impl AgentWorker {
+    pub(super) async fn reserve_and_run_restart_rollback(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+        cause: RollbackCause,
+        existing: Option<(&AgentContext, &AgentRestartSource)>,
+    ) -> Result<Outcome, SandboxStoreError> {
+        let (mut outcome, mut rollback_lease) = store
+            .reserve_scoped_restart_rollback_lease(agent, lease, Some(cause))
+            .await?;
+        if outcome == TransitionOutcome::Superseded && cause == RollbackCause::Deadline {
+            let server_now = store.sandbox_phases("restarting").server_time_ms().await?;
+            let wait_ms = lease.deadline_at_ms.saturating_sub(server_now);
+            if wait_ms > 0 && wait_ms <= DEADLINE_SKEW_TOLERANCE_MS {
+                tokio::time::sleep(Duration::from_millis(wait_ms as u64 + 1)).await;
+                (outcome, rollback_lease) = store
+                    .reserve_scoped_restart_rollback_lease(agent, lease, Some(cause))
+                    .await?;
+            }
+        }
+        let rollback_lease = match outcome {
+            TransitionOutcome::Applied => rollback_lease.ok_or(SandboxStoreError::Conflict)?,
+            TransitionOutcome::StaleFence => return Ok(Outcome::StaleFence),
+            TransitionOutcome::Superseded => return Ok(Outcome::Superseded),
+        };
+        let mut rolling_back = agent.clone();
+        rolling_back.hydrate_operation_lease(Some(rollback_lease.clone()));
+        self.execute_scoped_restart_rollback(store, &rolling_back, &rollback_lease, existing, false)
+            .await
+    }
+
     pub(super) async fn run_scoped_restart_rollback(
         &self,
         store: &crate::store::MongoSandboxStore,
         agent: &Agent,
-        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
-    ) -> Result<crate::sandbox::worker::fenced_timeout::Outcome, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::Outcome;
-        use cma_am_mongo_primitives::guarded::TransitionOutcome;
-
-        let source = store.scoped_restart_source(agent, lease).await?;
-        let context = self
-            .context(agent)
+        lease: &ActiveOpLease,
+    ) -> Result<Outcome, SandboxStoreError> {
+        self.execute_scoped_restart_rollback(store, agent, lease, None, true)
             .await
-            .map_err(|failure| SandboxStoreError::Unavailable(failure.to_string()))?;
+    }
+
+    async fn execute_scoped_restart_rollback(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+        existing: Option<(&AgentContext, &AgentRestartSource)>,
+        needs_reservation: bool,
+    ) -> Result<Outcome, SandboxStoreError> {
+        let _tracked = match self.track_restart_lease(agent, lease) {
+            Ok(tracked) => tracked,
+            Err(()) => return Ok(Outcome::StaleFence),
+        };
+        let loaded_source;
+        let loaded_context;
+        let (context, source) = match existing {
+            Some(pair) => pair,
+            None => {
+                loaded_source = store.scoped_restart_source(agent, lease).await?;
+                loaded_context = self
+                    .context(agent)
+                    .await
+                    .map_err(|failure| SandboxStoreError::Unavailable(failure.to_string()))?;
+                (&loaded_context, &loaded_source)
+            }
+        };
         let pin = runtime_identity(source.runtime());
         if context.sandbox.runtime.as_ref().is_none_or(|binding| {
             binding.boot_id.as_deref() != Some(pin.boot_id.as_str())
@@ -53,13 +111,15 @@ impl AgentWorker {
         {
             return Ok(Outcome::Superseded);
         }
-        match store
-            .reserve_scoped_restart_rollback(agent, lease, None)
-            .await?
-        {
-            TransitionOutcome::Applied => {}
-            TransitionOutcome::StaleFence => return Ok(Outcome::StaleFence),
-            TransitionOutcome::Superseded => return Ok(Outcome::Superseded),
+        if needs_reservation {
+            match store
+                .reserve_scoped_restart_rollback(agent, lease, None)
+                .await?
+            {
+                TransitionOutcome::Applied => {}
+                TransitionOutcome::StaleFence => return Ok(Outcome::StaleFence),
+                TransitionOutcome::Superseded => return Ok(Outcome::Superseded),
+            }
         }
         let authority_fence = lease
             .op_fence
@@ -102,15 +162,25 @@ impl AgentWorker {
             Ok(Err(AdapterError::StaleFence { .. })) => return Ok(Outcome::StaleFence),
             Ok(Err(error)) => {
                 let failure = super::support::adapter_failure(error);
-                tracing::debug!(
+                tracing::warn!(
                     agent_id = %agent.id,
                     operation_id = %lease.op_id,
+                    op_fence = lease.op_fence,
                     retryable = failure.is_retryable(),
+                    error = %failure,
                     "Restart rollback Stop remains pending"
                 );
                 return Ok(Outcome::AwaitingQuiescence);
             }
-            Err(_) => return Ok(Outcome::AwaitingQuiescence),
+            Err(_) => {
+                tracing::warn!(
+                    agent_id = %agent.id,
+                    operation_id = %lease.op_id,
+                    op_fence = lease.op_fence,
+                    "Restart rollback Stop timed out"
+                );
+                return Ok(Outcome::AwaitingQuiescence);
+            }
         };
         let acknowledgement = DurableAgentControlReceipt::stop(&request, reply)
             .map_err(|_| SandboxStoreError::Unavailable("agent_runtime_rejected".into()))?;
