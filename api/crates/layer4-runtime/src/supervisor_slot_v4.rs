@@ -213,17 +213,16 @@ impl Supervisor {
         _started: bool,
         request: RestartAgentPayload,
     ) -> Fenced<RestartAgentReceipt> {
-        let reopened = match self
+        match self
             .reopen_slot(permit, &request.rt_op_id, request.agent)
             .await?
         {
-            Ok(reopened) => reopened,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        Ok(Ok(RestartAgentReceipt {
-            rt_op_id: request.rt_op_id,
-            reopened,
-        }))
+            Ok(reopened) => Ok(Ok(RestartAgentReceipt {
+                rt_op_id: request.rt_op_id,
+                reopened,
+            })),
+            Err(refusal) => Ok(Err(refusal)),
+        }
     }
 
     pub(crate) async fn reopen_slot(
@@ -232,6 +231,7 @@ impl Supervisor {
         operation: &str,
         plan: ReopenAgent,
     ) -> Fenced<Reopened> {
+        let started = Instant::now();
         if let Err(refusal) = self.check_slot_publication(permit).await? {
             return Ok(Err(refusal));
         }
@@ -253,16 +253,15 @@ impl Supervisor {
         {
             return Err(invalid_slot_record());
         }
-        binding
-            .home_identity
-            .ok_or_else(invalid_slot_record)?
-            .require(Path::new(&plan.home))?;
-        binding
-            .worktree_identity
-            .ok_or_else(invalid_slot_record)?
-            .require(Path::new(&plan.cwd))?;
+        let (home_id, worktree_id) = (
+            binding.home_identity.ok_or_else(invalid_slot_record)?,
+            binding.worktree_identity.ok_or_else(invalid_slot_record)?,
+        );
+        home_id.require(Path::new(&plan.home))?;
+        worktree_id.require(Path::new(&plan.cwd))?;
         crate::conversation::verify_named(Path::new(&plan.home), &plan.conversation_id.0)?;
-        let conversation = match self
+        let prepare_ms = elapsed_ms(started);
+        let (conversation_id, spawn_ms, verify_startup_ms) = match self
             .confirm_slot_process(
                 permit,
                 operation,
@@ -272,12 +271,23 @@ impl Supervisor {
             )
             .await?
         {
-            Ok(conversation) => conversation,
+            Ok(confirmed) => confirmed,
             Err(refusal) => return Ok(Err(refusal)),
         };
+        tracing::info!(
+            event = "agent_slot_operation",
+            action = "reopen",
+            boot = self.boot_id,
+            slot = agent.as_str(),
+            rt_op_id = operation,
+            prepare_ms,
+            spawn_ms,
+            verify_startup_ms,
+            total_ms = elapsed_ms(started),
+        );
         Ok(Ok(Reopened {
             agent_id: agent,
-            conversation_id: conversation,
+            conversation_id,
         }))
     }
 
@@ -410,30 +420,29 @@ impl Supervisor {
         resources: &PreparedAgentResources,
         plan: AgentProcessPlan,
         conversation: Option<&ConversationId>,
-    ) -> Fenced<ConversationId> {
+    ) -> Fenced<(ConversationId, u64, u64)> {
         let prior = self
             .agents
             .read()
             .await
             .get(&resources.agent_id)
             .and_then(|process| process.slot.clone());
-        let process = if let Some(prior) = prior {
-            if prior.launch.operation_id != operation {
-                return Err(invalid_slot_record());
-            }
-            prior
-        } else {
-            match self
+        let spawn_started = Instant::now();
+        let (process, spawn_ms) = match prior {
+            Some(prior) if prior.launch.operation_id == operation => (prior, 0),
+            Some(_) => return Err(invalid_slot_record()),
+            None => match self
                 .spawn_and_register_slot_process(permit, operation, resources, plan)
                 .await?
             {
-                Ok(process) => process,
+                Ok(process) => (process, elapsed_ms(spawn_started)),
                 Err(refusal) => return Ok(Err(refusal)),
-            }
+            },
         };
         if conversation.is_none() {
             let _ = process.opening.set(permit.clone());
         }
+        let verify_started = Instant::now();
         let confirmed = match process.confirm(conversation).await {
             Ok(confirmed) => confirmed,
             Err(error) => {
@@ -443,6 +452,7 @@ impl Supervisor {
                 return Err(error);
             }
         };
+        let verify_ms = elapsed_ms(verify_started);
         let config = self.config.clone();
         self.mutations
             .mutation_ledger()?
@@ -460,7 +470,7 @@ impl Supervisor {
                 binding.conversation = Some(confirmed.clone());
                 binding.write(&config)?;
                 process.publish_operation(process.launch.operation_id.clone());
-                Ok(confirmed)
+                Ok((confirmed, spawn_ms, verify_ms))
             })
             .await
     }
@@ -478,6 +488,10 @@ impl Supervisor {
             .as_ref()?
             .attachment_launch_key(operation)
     }
+}
+
+fn elapsed_ms(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 pub(in crate::supervisor) fn finality(error: impl ToString) -> RuntimeError {

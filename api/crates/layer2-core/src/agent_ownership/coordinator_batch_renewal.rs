@@ -384,14 +384,15 @@ impl OwnershipCoordinator {
             })?;
             let mut expected = claim.lease.clone();
             expected.lease_until_ms = renewed.lease.lease_until_ms;
+            let max_step = ActiveOpLease::LEASE_DURATION.as_millis() as i64 - 1;
             let latest_expiry = match claim.lease.phase {
-                OpExecPhase::Executing => {
-                    claim.lease.deadline_at_ms.max(claim.lease.lease_until_ms)
-                }
-                OpExecPhase::FencingRollback => claim
+                OpExecPhase::Executing => claim
                     .lease
-                    .lease_until_ms
-                    .saturating_add(ActiveOpLease::LEASE_DURATION.as_millis() as i64 - 1),
+                    .deadline_at_ms
+                    .saturating_add(max_step)
+                    .min(claim.lease.lease_until_ms.saturating_add(max_step))
+                    .max(claim.lease.lease_until_ms),
+                OpExecPhase::FencingRollback => claim.lease.lease_until_ms.saturating_add(max_step),
             };
             if renewed.status != claim.status
                 || expected != renewed.lease

@@ -4,6 +4,7 @@ use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    START_AGENT_ROLLBACK_HEADROOM_MS,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;
 use crate::store::startup_open::{
@@ -262,7 +263,12 @@ impl StartupTiming {
         let mut clock = vec![doc! {"$gt": ["$op_lease.lease_until_ms", &now]}];
         match self {
             Self::Executing => clock.push(doc! {"$lt": [&now, "$op_lease.deadline_at_ms"]}),
-            Self::ExecutionExpired => clock.push(doc! {"$gte": [&now, "$op_lease.deadline_at_ms"]}),
+            Self::ExecutionExpired => clock.push(doc! {
+                "$gte": [
+                    &now,
+                    {"$subtract": ["$op_lease.deadline_at_ms", START_AGENT_ROLLBACK_HEADROOM_MS]}
+                ]
+            }),
             Self::RollingBack => {}
         }
         doc! {"$expr": {"$and": clock}}
