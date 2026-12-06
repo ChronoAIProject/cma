@@ -39,6 +39,13 @@ enum Mode {
         status: Option<(&'static str, Option<&'static str>, Option<i32>)>,
         stderr: &'static str,
     },
+    OversizedStderrOnceThenSuccess {
+        typed_refusal_json: bool,
+        success_status: bool,
+    },
+    SuccessBadStdoutOnceThenSuccess {
+        stdout: &'static [u8],
+    },
 }
 
 struct Fixture {
@@ -259,6 +266,73 @@ impl Fixture {
                             let _ = ws.close(None).await;
                             continue;
                         }
+                        Mode::OversizedStderrOnceThenSuccess {
+                            typed_refusal_json,
+                            success_status,
+                        } if attempt == 0 => {
+                            if success_status {
+                                let receipt =
+                                    RuntimeBootstrapReceipt::for_request(&request).unwrap();
+                                let mut stdout = vec![1];
+                                stdout.extend(serde_json::to_vec(&receipt).unwrap());
+                                let _ = ws.send(Message::Binary(stdout)).await;
+                            }
+                            let mut stderr = vec![2];
+                            if typed_refusal_json {
+                                stderr.extend(
+                                    format!(
+                                        "{{\"error\":\"{}\",\"contract\":\"invalid\"}}\n",
+                                        "a".repeat(STDERR_LIMIT)
+                                    )
+                                    .into_bytes(),
+                                );
+                            } else {
+                                stderr.resize(STDERR_LIMIT + 2, b'e');
+                            }
+                            let _ = ws.send(Message::Binary(stderr)).await;
+                            let mut status = vec![3];
+                            let payload = if success_status {
+                                kube_status(
+                                    "Success",
+                                    None,
+                                    None,
+                                    Some(&request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"]),
+                                )
+                            } else {
+                                kube_status(
+                                    "Failure",
+                                    Some("NonZeroExitCode"),
+                                    Some(1),
+                                    Some(&request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"]),
+                                )
+                            };
+                            status.extend(serde_json::to_vec(&payload).unwrap());
+                            let _ = ws.send(Message::Binary(status)).await;
+                            let _ = ws.close(None).await;
+                            continue;
+                        }
+                        Mode::SuccessBadStdoutOnceThenSuccess { stdout: bad_stdout }
+                            if attempt == 0 =>
+                        {
+                            if !bad_stdout.is_empty() {
+                                let mut stdout = vec![1];
+                                stdout.extend_from_slice(bad_stdout);
+                                let _ = ws.send(Message::Binary(stdout)).await;
+                            }
+                            let mut status = vec![3];
+                            status.extend(
+                                serde_json::to_vec(&kube_status(
+                                    "Success",
+                                    None,
+                                    None,
+                                    Some(&request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"]),
+                                ))
+                                .unwrap(),
+                            );
+                            let _ = ws.send(Message::Binary(status)).await;
+                            let _ = ws.close(None).await;
+                            continue;
+                        }
                         _ => {}
                     }
                     let mut receipt = RuntimeBootstrapReceipt::for_request(&request).unwrap();
@@ -397,6 +471,21 @@ async fn exec_refuses_failed_missing_oversized_or_mismatched_receipts_and_identi
         let fixture = Fixture::start(mode).await;
         let request = fixture.request();
         let error = fixture.assign(&request).await.unwrap_err();
+        match mode {
+            Mode::Failure | Mode::MissingStatus | Mode::LargeStdout | Mode::LargeStderr => {
+                assert!(
+                    matches!(error, crate::AdapterError::Unavailable(_)),
+                    "expected Unavailable, got {error:?}"
+                );
+            }
+            Mode::WrongReceipt | Mode::ReplacedPod | Mode::ChangedSpec => {
+                assert!(
+                    matches!(error, crate::AdapterError::Rejected(_)),
+                    "expected Rejected, got {error:?}"
+                );
+            }
+            _ => unreachable!(),
+        }
         assert!(!error
             .to_string()
             .contains(&request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"]));
@@ -779,4 +868,121 @@ fn parse_typed_assignment_refusal_accepts_only_positive_bounded_refusals() {
         "a".repeat(STDERR_LIMIT)
     );
     assert_eq!(parse_typed_assignment_refusal(oversized.as_bytes()), None);
+}
+
+#[tokio::test]
+async fn exec_maps_oversized_stderr_to_unavailable_with_warn_and_succeeds_on_retry() {
+    for (label, typed_refusal_json, success_status) in [
+        ("oversized_typed_refusal_json_on_failure", true, false),
+        ("oversized_plain_stderr_on_failure", false, false),
+        ("oversized_plain_stderr_on_success", false, true),
+    ] {
+        let fixture = Fixture::start(Mode::OversizedStderrOnceThenSuccess {
+            typed_refusal_json,
+            success_status,
+        })
+        .await;
+        let request = fixture.request();
+        let token = request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"].clone();
+        let output = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let sink = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || LogCapture(sink.clone()))
+            .finish();
+        let error = fixture
+            .assign(&request)
+            .with_subscriber(subscriber)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, crate::AdapterError::Unavailable(_)),
+            "case {label} must return Unavailable, got {error:?}"
+        );
+        assert!(!error.to_string().contains(&token), "{label}: {error}");
+        let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            log.matches("runtime assignment output exceeded bound")
+                .count(),
+            1,
+            "{label}: {log}"
+        );
+        assert!(log.contains("pod_name=claimed-pod"), "{label}: {log}");
+        assert!(log.contains("pod_uid=original-pod"), "{label}: {log}");
+        assert!(log.contains("sandbox_id=logical-sandbox"), "{label}: {log}");
+        assert!(log.contains("stream=stderr"), "{label}: {log}");
+        assert!(
+            log.contains(&format!("limit={STDERR_LIMIT}")),
+            "{label}: {log}"
+        );
+        assert!(!log.contains(&token), "{label}: {log}");
+        fixture
+            .assign(&request)
+            .await
+            .unwrap_or_else(|err| panic!("case {label} must succeed on retry, got {err:?}"))
+            .validate_for(&request)
+            .unwrap();
+        assert_eq!(fixture.executions.load(Ordering::SeqCst), 2, "{label}");
+    }
+}
+
+#[tokio::test]
+async fn exec_maps_success_with_empty_or_undecodable_stdout_to_unavailable_and_succeeds_on_retry() {
+    let cases: [(&str, &'static [u8]); 4] = [
+        ("empty_stdout", b""),
+        (
+            "truncated_json_stdout",
+            b"{\"version\":1,\"pod_uid\":\"original-pod\"",
+        ),
+        ("malformed_json_stdout", b"{not json}\n"),
+        ("non_receipt_json_stdout", b"{\"error\":\"unexpected\"}\n"),
+    ];
+    for (label, bad_stdout) in cases {
+        let fixture =
+            Fixture::start(Mode::SuccessBadStdoutOnceThenSuccess { stdout: bad_stdout }).await;
+        let request = fixture.request();
+        let token = request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"].clone();
+        let output = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let sink = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || LogCapture(sink.clone()))
+            .finish();
+        let error = fixture
+            .assign(&request)
+            .with_subscriber(subscriber)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, crate::AdapterError::Unavailable(_)),
+            "case {label} must return Unavailable, got {error:?}"
+        );
+        assert!(!error.to_string().contains(&token), "{label}: {error}");
+        let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            log.matches("runtime assignment receipt could not be decoded")
+                .count(),
+            1,
+            "{label}: {log}"
+        );
+        assert!(log.contains("pod_name=claimed-pod"), "{label}: {log}");
+        assert!(log.contains("pod_uid=original-pod"), "{label}: {log}");
+        assert!(log.contains("sandbox_id=logical-sandbox"), "{label}: {log}");
+        assert!(
+            log.contains(&format!("stdout_len={}", bad_stdout.len())),
+            "{label}: {log}"
+        );
+        assert!(!log.contains(&token), "{label}: {log}");
+        fixture
+            .assign(&request)
+            .await
+            .unwrap_or_else(|err| panic!("case {label} must succeed on retry, got {err:?}"))
+            .validate_for(&request)
+            .unwrap();
+        assert_eq!(fixture.executions.load(Ordering::SeqCst), 2, "{label}");
+    }
 }

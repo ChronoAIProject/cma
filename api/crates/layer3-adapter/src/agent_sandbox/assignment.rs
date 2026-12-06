@@ -167,6 +167,11 @@ impl AgentSandboxClient {
             .ok_or_else(|| unavailable("runtime assignment status missing"))?;
         let bytes =
             serde_json::to_vec(request).map_err(|_| rejected("invalid runtime assignment"))?;
+        let sandbox_id = request
+            .environment
+            .get("CHRONO_SANDBOX_ID")
+            .map(String::as_str)
+            .unwrap_or("");
         let send = async {
             let result = async {
                 stdin
@@ -181,22 +186,48 @@ impl AgentSandboxClient {
             }
             .await;
             drop(stdin);
-            Ok::<Result<()>, crate::AdapterError>(result)
+            Ok::<Result<()>, OutputReadError>(result)
         };
-        let exit = async { Ok::<_, crate::AdapterError>(status.await) };
-        let (sent, stdout, stderr, exit_status) = tokio::try_join!(
+        let exit = async { Ok::<_, OutputReadError>(status.await) };
+        let (sent, stdout, stderr, exit_status) = match tokio::try_join!(
             send,
-            bounded_output(stdout, RECEIPT_LIMIT),
-            bounded_output(stderr, STDERR_LIMIT),
+            bounded_output(stdout, RECEIPT_LIMIT, "stdout"),
+            bounded_output(stderr, STDERR_LIMIT, "stderr"),
             exit
-        )?;
+        ) {
+            Ok(outputs) => outputs,
+            Err(OutputReadError::Failed(stream)) => {
+                tracing::warn!(
+                    pod_name = %pod_name,
+                    pod_uid = %request.pod_uid,
+                    sandbox_id = %sandbox_id,
+                    stream = %stream,
+                    typed_refusal = "none",
+                    "runtime assignment output stream failed"
+                );
+                return Err(unavailable("runtime assignment output failed"));
+            }
+            Err(OutputReadError::ExceededBound {
+                stream,
+                limit,
+                sample,
+            }) => {
+                let sanitized = sanitize_assignment_output(&sample, request);
+                tracing::warn!(
+                    pod_name = %pod_name,
+                    pod_uid = %request.pod_uid,
+                    sandbox_id = %sandbox_id,
+                    stream = %stream,
+                    limit,
+                    typed_refusal = "none",
+                    output = %sanitized,
+                    "runtime assignment output exceeded bound"
+                );
+                return Err(unavailable("runtime assignment output exceeds its bound"));
+            }
+        };
         if exit_status.as_ref().and_then(|s| s.status.as_deref()) != Some("Success") {
             let exit_code = exit_code_from_status(exit_status.as_ref());
-            let sandbox_id = request
-                .environment
-                .get("CHRONO_SANDBOX_ID")
-                .map(String::as_str)
-                .unwrap_or("");
             let raw_detail = if stderr.is_empty() && !stdout.is_empty() {
                 stdout.as_slice()
             } else {
@@ -237,8 +268,19 @@ impl AgentSandboxClient {
             .join()
             .await
             .map_err(|_| unavailable("runtime assignment stream failed"))?;
-        let receipt: RuntimeBootstrapReceipt = serde_json::from_slice(&stdout)
-            .map_err(|_| rejected("runtime assignment receipt is invalid"))?;
+        let Ok(receipt) = serde_json::from_slice::<RuntimeBootstrapReceipt>(&stdout) else {
+            let sanitized = sanitize_assignment_output(&stdout, request);
+            tracing::warn!(
+                pod_name = %pod_name,
+                pod_uid = %request.pod_uid,
+                sandbox_id = %sandbox_id,
+                stdout_len = stdout.len(),
+                typed_refusal = "none",
+                stdout = %sanitized,
+                "runtime assignment receipt could not be decoded"
+            );
+            return Err(unavailable("runtime assignment receipt is invalid"));
+        };
         receipt.validate_for(request)?;
         Ok(receipt)
     }
@@ -392,15 +434,32 @@ fn sanitize_assignment_output(raw: &[u8], request: &RuntimeBootstrapRequest) -> 
     truncated
 }
 
-async fn bounded_output(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>> {
+enum OutputReadError {
+    Failed(&'static str),
+    ExceededBound {
+        stream: &'static str,
+        limit: usize,
+        sample: Vec<u8>,
+    },
+}
+
+async fn bounded_output(
+    reader: impl AsyncRead + Unpin,
+    limit: usize,
+    stream: &'static str,
+) -> std::result::Result<Vec<u8>, OutputReadError> {
     let mut bytes = Vec::new();
     reader
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .await
-        .map_err(|_| unavailable("runtime assignment output failed"))?;
+        .map_err(|_| OutputReadError::Failed(stream))?;
     if bytes.len() > limit {
-        return Err(rejected("runtime assignment output exceeds its bound"));
+        return Err(OutputReadError::ExceededBound {
+            stream,
+            limit,
+            sample: bytes,
+        });
     }
     Ok(bytes)
 }
