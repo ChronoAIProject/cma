@@ -5,8 +5,9 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
+use layer2_core::account_deletion::OpeningAccountStanding;
 use layer2_core::profiles::WorkspaceProfileRef;
 use layer2_core::sandbox::{CreateInlineWorkspace, CreateWorkspace};
 use layer2_core::{Capability, SandboxId, WorkspaceId, WorkspaceProfileId};
@@ -174,6 +175,7 @@ pub(super) async fn read(
     State(state): State<HierarchyState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<Extension<OpeningAccountStanding>>,
     Path(id): Path<String>,
 ) -> Result<Json<AccessibleWorkspaceDetailView>, HierarchyProblem> {
     let id = WorkspaceId(id);
@@ -181,10 +183,11 @@ pub(super) async fn read(
         Some(resource) => {
             state
                 .hierarchy
-                .workspace_authorized(
+                .workspace_authorized_with_opening_standing(
                     &resource.context,
                     resource.credential.as_ref().map(DelegatedCredential::value),
                     &id,
+                    opening.as_ref().map(|Extension(proof)| proof),
                 )
                 .await
         }

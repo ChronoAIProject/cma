@@ -161,7 +161,6 @@ impl WorkspaceService {
     ) -> Result<Workspace, WorkspaceServiceError> {
         require(caller)?;
         let sandbox = self.owned_sandbox(caller, sandbox_id).await?;
-        self.connections.check_sandbox(&sandbox).await?;
         if !sandbox.accepts_creation_admission() {
             return Err(WorkspaceServiceError::SandboxNotReady);
         }
@@ -197,7 +196,6 @@ impl WorkspaceService {
     ) -> Result<Workspace, WorkspaceServiceError> {
         require(caller)?;
         let sandbox = self.owned_sandbox(caller, sandbox_id).await?;
-        self.connections.check_sandbox(&sandbox).await?;
         if !sandbox.accepts_creation_admission() {
             return Err(WorkspaceServiceError::SandboxNotReady);
         }
@@ -317,7 +315,6 @@ impl WorkspaceService {
         id: &WorkspaceId,
     ) -> Result<Workspace, WorkspaceServiceError> {
         require(caller)?;
-        self.owned_workspace(caller, id).await?;
         self.store
             .begin_workspace_removal(id, &caller.subject, now_rfc3339())
             .await

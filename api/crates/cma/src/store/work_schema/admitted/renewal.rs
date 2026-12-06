@@ -67,6 +67,55 @@ impl MongoSandboxStore {
     }
 }
 
+/// The exact live grant of `epoch` held by this member on the unchanged
+/// Active snapshot: its runtime, credential, fence and (for delivery) revision.
+pub(super) fn live_receiver_filter(
+    scope: &WorkScope<'_>,
+    sandbox: &Sandbox,
+    epoch: u64,
+    purpose: ActiveReceiverPurpose,
+) -> Result<Option<Document>, SandboxStoreError> {
+    let Some((mut filter, generation, fence)) = active_receiver_snapshot(scope, sandbox, purpose)?
+    else {
+        return Ok(None);
+    };
+    if epoch == 0 {
+        return Ok(None);
+    }
+    let epoch = signed(epoch, "Active receiver epoch").map_err(SandboxStoreError::Corrupt)?;
+    filter.insert("runtime_generation", generation);
+    filter.insert("owner_epoch", epoch);
+    filter.insert("active_credential_receiver.epoch", epoch);
+    filter.insert(
+        "active_credential_receiver.member",
+        scope.member_instance_id,
+    );
+    filter.insert("active_credential_receiver.write_fence", fence);
+    let revision_match = match purpose {
+        ActiveReceiverPurpose::CredentialDelivery => {
+            doc! { "$eq": ["$active_credential_receiver.revision", "$revision"] }
+        }
+        ActiveReceiverPurpose::Workspace => doc! { "$literal": true },
+    };
+    filter.insert(
+        "$and",
+        [doc! { "$expr": { "$and": [
+            { "$eq": [{ "$type": "$active_credential_receiver" }, "object"] },
+            { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] },
+            exact_integer("$owner_epoch"),
+            exact_integer("$runtime_generation"),
+            exact_integer("$active_credential_receiver.epoch"),
+            exact_integer("$active_credential_receiver.write_fence"),
+            exact_integer("$active_credential_receiver.expires_at_ms"),
+            revision_match,
+            { "$eq": ["$active_credential_receiver.runtime", "$record.runtime"] },
+            { "$eq": ["$active_credential_receiver.lease", { "$ifNull": ["$op_lease", null] }] },
+            { "$gt": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
+        ] } }],
+    );
+    Ok(Some(filter))
+}
+
 /// A definitive failure, reported as a loss without a readback. Any other
 /// error is ambiguous. Reporting a loss for a write that did apply is safe;
 /// only an extension proved applied is reported as one.

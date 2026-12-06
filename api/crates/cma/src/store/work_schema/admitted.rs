@@ -104,8 +104,15 @@ impl MongoSandboxStore {
             doc! { "op_lease.owner_member": scope.member_instance_id },
             doc! { "op_lease.lease_until_ms": { "$lte": now_ms } },
         ];
-        if let Ok(dead) = crate::store::sandbox_transactions::MongoSandboxPhases::terminated_candidate_owners(self, scope, now_ms).await {
-            if !dead.is_empty() { ownership.push(doc! { "op_lease.owner_member": { "$in": dead } }); }
+        if let Ok(dead) =
+            crate::store::sandbox_transactions::MongoSandboxPhases::terminated_candidate_owners(
+                self, scope, now_ms,
+            )
+            .await
+        {
+            if !dead.is_empty() {
+                ownership.push(doc! { "op_lease.owner_member": { "$in": dead } });
+            }
         }
         let mut predicates = vec![
             doc! { "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() } },
@@ -273,7 +280,10 @@ impl MongoSandboxStore {
                     { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] },
                     exact_integer("$active_credential_receiver.epoch"),
                     exact_integer("$active_credential_receiver.expires_at_ms"),
-                    { "$lte": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
+                    { "$or": [
+                        { "$lte": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
+                        { "$ne": ["$active_credential_receiver.runtime", "$record.runtime"] },
+                    ] },
                 ] },
             ] },
         ] } }]);
@@ -309,7 +319,7 @@ impl MongoSandboxStore {
         epoch: u64,
         purpose: ActiveReceiverPurpose,
     ) -> Result<Option<ActiveCredentialReceiverGrant>, SandboxStoreError> {
-        let Some(filter) = live_receiver_filter(scope, sandbox, epoch, purpose)? else {
+        let Some(filter) = renewal::live_receiver_filter(scope, sandbox, epoch, purpose)? else {
             return Ok(None);
         };
         self.sandboxes
@@ -353,49 +363,6 @@ impl MongoSandboxStore {
     }
 }
 
-/// The exact live grant of `epoch` held by this member on the unchanged
-/// Active snapshot: its parent revision, runtime, credential and fence.
-fn live_receiver_filter(
-    scope: &WorkScope<'_>,
-    sandbox: &Sandbox,
-    epoch: u64,
-    purpose: ActiveReceiverPurpose,
-) -> Result<Option<Document>, SandboxStoreError> {
-    let Some((mut filter, generation, fence)) = active_receiver_snapshot(scope, sandbox, purpose)?
-    else {
-        return Ok(None);
-    };
-    if epoch == 0 {
-        return Ok(None);
-    }
-    let epoch = signed(epoch, "Active receiver epoch").map_err(SandboxStoreError::Corrupt)?;
-    filter.insert("runtime_generation", generation);
-    filter.insert("owner_epoch", epoch);
-    filter.insert("active_credential_receiver.epoch", epoch);
-    filter.insert(
-        "active_credential_receiver.member",
-        scope.member_instance_id,
-    );
-    filter.insert("active_credential_receiver.write_fence", fence);
-    filter.insert(
-        "$and",
-        [doc! { "$expr": { "$and": [
-            { "$eq": [{ "$type": "$active_credential_receiver" }, "object"] },
-            { "$eq": [{ "$type": "$active_credential_receiver.member" }, "string"] },
-            exact_integer("$owner_epoch"),
-            exact_integer("$runtime_generation"),
-            exact_integer("$active_credential_receiver.epoch"),
-            exact_integer("$active_credential_receiver.write_fence"),
-            exact_integer("$active_credential_receiver.expires_at_ms"),
-            { "$eq": ["$active_credential_receiver.revision", "$revision"] },
-            { "$eq": ["$active_credential_receiver.runtime", "$record.runtime"] },
-            { "$eq": ["$active_credential_receiver.lease", { "$ifNull": ["$op_lease", null] }] },
-            { "$gt": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
-        ] } }],
-    );
-    Ok(Some(filter))
-}
-
 fn active_receiver_snapshot(
     scope: &WorkScope<'_>,
     sandbox: &Sandbox,
@@ -412,10 +379,7 @@ fn active_receiver_snapshot(
     let Some(runtime) = sandbox.runtime.as_ref() else {
         return Ok(None);
     };
-    let Some(generation) = runtime
-        .provision_generation
-        .filter(|generation| *generation > 0)
-    else {
+    let Some(generation) = runtime.provision_generation.filter(|g| *g > 0) else {
         return Ok(None);
     };
     if runtime.runtime_id.is_empty() || runtime.boot_id.as_deref().is_none_or(str::is_empty) {
@@ -440,21 +404,24 @@ fn active_receiver_snapshot(
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let credential = mongodb::bson::serialize_to_document(&sandbox.credential)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let purpose_match = match purpose {
+        ActiveReceiverPurpose::CredentialDelivery => doc! { "$and": [
+            { "$eq": ["$revision", signed(sandbox.revision, "Active receiver revision").map_err(SandboxStoreError::Corrupt)?] },
+            credential_delivery_due()?,
+        ] },
+        ActiveReceiverPurpose::Workspace => doc! { "$literal": true },
+    };
     let filter = super::super::sandbox_quarantine::exclude(doc! {
         "_id": sandbox.id.as_str(),
         "owner": sandbox.owner.as_str(),
         "status": "active",
-        "revision": signed(sandbox.revision, "Active receiver revision").map_err(SandboxStoreError::Corrupt)?,
         "shard_id": i32::from(shard),
         "$expr": { "$and": [
             lease_match,
             { "$eq": [{ "$ifNull": ["$runtime_generation", generation] }, generation] },
             { "$eq": ["$record.runtime", { "$literal": runtime }] },
             { "$eq": ["$record.credential", { "$literal": credential }] },
-            match purpose {
-                ActiveReceiverPurpose::CredentialDelivery => credential_delivery_due()?,
-                ActiveReceiverPurpose::Workspace => doc! { "$literal": true },
-            },
+            purpose_match,
         ] },
     });
     Ok(Some((filter, generation, fence)))
