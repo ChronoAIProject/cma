@@ -16,7 +16,7 @@ enum Collision {
     Observed(Site),
 }
 
-fn member_fence(event: &CommandStartedEvent) -> Option<&str> {
+pub(super) fn member_fence(event: &CommandStartedEvent) -> Option<&str> {
     let command = &event.command;
     if command.get_str("update").ok()? != "cma_agent_manager_members"
         || command.get_bool("autocommit").ok()?
