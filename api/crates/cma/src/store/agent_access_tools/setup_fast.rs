@@ -386,7 +386,7 @@ fn verify_starting_row(
     };
     if lease.phase != OpExecPhase::Executing
         || lease.op_kind != MajorOpKind::StartAgent
-        || lease.op_fence != expected.write_fence
+        || expected.write_fence > lease.op_fence
         || lease.originating_fence() != expected.provenance.originating_fence
         || lease.lease_until_ms <= now
         || lease.deadline_at_ms <= now

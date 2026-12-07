@@ -43,6 +43,41 @@ impl MongoAgentAccessToolSource {
         (fence, numbered, confirmed): (u64, &NumberedOpen, Option<&str>),
         session: &mut ClientSession,
     ) -> Result<Option<OpenPublication>> {
+        self.numbered_publication_mode(
+            lineage,
+            request,
+            (fence, numbered, confirmed),
+            session,
+            false,
+        )
+        .await
+    }
+
+    pub(super) async fn numbered_setup_publication(
+        &self,
+        lineage: &ResourceLineage,
+        request: &AgentOpenRequest,
+        (fence, numbered, confirmed): (u64, &NumberedOpen, Option<&str>),
+        session: &mut ClientSession,
+    ) -> Result<Option<OpenPublication>> {
+        self.numbered_publication_mode(
+            lineage,
+            request,
+            (fence, numbered, confirmed),
+            session,
+            true,
+        )
+        .await
+    }
+
+    async fn numbered_publication_mode(
+        &self,
+        lineage: &ResourceLineage,
+        request: &AgentOpenRequest,
+        (fence, numbered, confirmed): (u64, &NumberedOpen, Option<&str>),
+        session: &mut ClientSession,
+        setup_discovery: bool,
+    ) -> Result<Option<OpenPublication>> {
         let agent = lineage.agent.as_ref().ok_or(Error::Refused)?;
         let tree = lineage.worktree.as_ref().ok_or(Error::Refused)?;
         if request.options != crate::sandbox::runtime_options(agent, &lineage.sandbox, tree)
@@ -55,20 +90,19 @@ impl MongoAgentAccessToolSource {
         } else {
             request.resume_conversation.as_deref().or(confirmed)
         };
-        agent_tool_open::read_verified(
-            &self.store,
-            session,
-            lineage,
-            &OpenIdentity {
-                effect_id: &request.operation_id,
-                request_sha256: &numbered.payload_sha256,
-                provenance: &numbered.provenance,
-                conversation_id: conversation,
-                write_fence: fence,
-            },
-        )
-        .await
-        .map_err(|error| match error {
+        let identity = OpenIdentity {
+            effect_id: &request.operation_id,
+            request_sha256: &numbered.payload_sha256,
+            provenance: &numbered.provenance,
+            conversation_id: conversation,
+            write_fence: fence,
+        };
+        let verified = if setup_discovery {
+            agent_tool_open::read_verified_setup(&self.store, session, lineage, &identity).await
+        } else {
+            agent_tool_open::read_verified(&self.store, session, lineage, &identity).await
+        };
+        verified.map_err(|error| match error {
             layer2_core::sandbox::store::SandboxStoreError::Corrupt(_) => Error::Refused,
             _ => Error::Unavailable,
         })

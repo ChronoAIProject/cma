@@ -7,7 +7,7 @@ use layer3_adapter::wire::v4::{
     PreparedAgentResources, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeRequest,
     RuntimeIdentity,
 };
-use layer3_adapter::{AdapterError, AgentHomeRequest, AgentOpenRequest, RuntimeHandle};
+use layer3_adapter::{AdapterError, AgentHomeRequest, RuntimeHandle};
 
 use super::{
     ActiveOpLease, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady, AgentWorker,
@@ -17,7 +17,9 @@ use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPers
 use crate::sandbox::agent_worker::{
     inspection_park, ledger_telemetry, startup_timing::StartupTiming, support::adapter_failure,
 };
-use crate::sandbox::runtime_attachment::{fresh_bound_runtime_handle, needs_fresh_open_inspection};
+use crate::sandbox::runtime_attachment::{
+    direct_open_runtime, needs_fresh_open_inspection, open_agent_once,
+};
 use crate::store::startup_open::{StartupSkillFailure, StartupWorktreeRefusal, INVALID_SKILL_PIN};
 use layer2_core::sandbox::AgentEffect;
 
@@ -230,26 +232,38 @@ impl AgentOperationClaim {
         let adapter = worker.dependencies.adapter.as_ref();
         let own_credentials = startup.sandbox.profile.content.model_access
             == layer2_core::profiles::ModelAccess::OwnCredentials;
-        let fresh_runtime = (!own_credentials
-            && self.context.lease.phase == OpExecPhase::Executing
-            && self.context.lease.op_fence == self.context.lease.originating_fence())
-        .then(|| {
-            fresh_bound_runtime_handle(
-                &startup.sandbox,
-                self.context.runtime_generation,
-                boot_id,
-                &self.home_identity,
-            )
-        })
-        .flatten();
+        let takeover = self.context.lease.op_fence > self.context.lease.originating_fence();
         let mut direct_reply = None;
-        if let Some(runtime) = fresh_runtime {
-            timing.completed("open_context");
-            let started = tokio::time::Instant::now();
-            let reply = open_agent_once(adapter, &runtime, &request, options.clone()).await;
-            if !needs_fresh_open_inspection(&reply) {
-                worker.observe_runtime_startup(&startup.sandbox, started, &reply);
-                direct_reply = Some(reply);
+        if !own_credentials && self.context.lease.phase == OpExecPhase::Executing {
+            let store = worker.dependencies.store.as_ref();
+            if let Some(runtime) = direct_open_runtime(
+                adapter,
+                &worker.config.deployment_id,
+                store,
+                &startup.sandbox,
+                (
+                    self.context.runtime_generation,
+                    boot_id,
+                    &self.home_identity,
+                ),
+                takeover,
+            )
+            .await
+            {
+                let ok = !takeover
+                    || worker
+                        .confirm_inspection(&startup.agent, &startup.sandbox, &self.context.lease)
+                        .await
+                        .is_ok();
+                if ok {
+                    timing.completed("open_context");
+                    let started = tokio::time::Instant::now();
+                    let reply = open_agent_once(adapter, &runtime, &request, options.clone()).await;
+                    if !needs_fresh_open_inspection(&reply) {
+                        worker.observe_runtime_startup(&startup.sandbox, started, &reply);
+                        direct_reply = Some(reply);
+                    }
+                }
             }
         }
         let reply = if let Some(reply) = direct_reply {
@@ -483,17 +497,4 @@ impl AgentOperationClaim {
                     provenance.originating_fence,
                 )
     }
-}
-async fn open_agent_once(
-    adapter: &dyn layer3_adapter::SandboxAdapter,
-    runtime: &RuntimeHandle,
-    request: &OpenAgentCompleteRequest,
-    options: layer3_adapter::RuntimeOptions,
-) -> layer3_adapter::Result<OpenAgentCompleteResponse> {
-    let attachment = AgentOpenRequest::new(request.request.rt_op_id.clone(), options, None);
-    layer3_adapter::hosted::with_numbered_access_tool_request(
-        attachment,
-        adapter.open_agent_complete(runtime, request),
-    )
-    .await
 }

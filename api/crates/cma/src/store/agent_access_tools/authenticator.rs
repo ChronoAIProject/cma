@@ -38,7 +38,7 @@ impl MongoAgentAccessToolSource {
             async {
                 if let Some(numbered) = record.numbered.as_ref() {
                     let publication = self
-                        .numbered_publication(
+                        .numbered_setup_publication(
                             &snapshot.resource.lineage,
                             &record.request,
                             (record.fence, numbered, record.conversation.as_deref()),

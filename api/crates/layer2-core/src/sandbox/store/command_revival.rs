@@ -37,8 +37,15 @@ impl<T: SandboxStore + SandboxTransactionStore + Send + Sync> CommandRevivalStor
             current
                 .validate()
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            let at = crate::now_rfc3339();
-            let application = plan_revival(current, &at)?;
+            let now = std::time::SystemTime::now();
+            let at = crate::rfc3339_at(now);
+            let at_ms = i64::try_from(
+                now.duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis(),
+            )
+            .map_err(|_| SandboxStoreError::InvalidTransaction("invalid revival time"))?;
+            let application = plan_revival(current, &at, at_ms)?;
             let SandboxLifecycleCommandApplication::Commit {
                 expected_revision,
                 sandbox,
@@ -92,11 +99,26 @@ pub fn validate_command_revival_transition(
     current
         .validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let floor_ms = crate::seconds_from_rfc3339(at)
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .ok_or(SandboxStoreError::InvalidTransaction(
+            "invalid revival time",
+        ))?;
+    let budget_ms = i64::try_from(MajorOpKind::ReviveSandbox.hard_deadline().as_millis())
+        .map_err(|_| SandboxStoreError::InvalidTransaction("invalid revival time"))?;
+    let at_ms = candidate
+        .operation_lease()
+        .and_then(|lease| lease.deadline_at_ms.checked_sub(budget_ms))
+        .filter(|&ms| {
+            current.status == SandboxStatus::Paused && ms >= floor_ms && ms < floor_ms + 1_000
+        })
+        .unwrap_or(floor_ms);
     let SandboxLifecycleCommandApplication::Commit {
         expected_revision,
         sandbox,
         event: expected_event,
-    } = plan_revival(current.clone(), at)?
+    } = plan_revival(current.clone(), at, at_ms)?
     else {
         return Err(SandboxStoreError::Conflict);
     };
@@ -109,9 +131,10 @@ pub fn validate_command_revival_transition(
 fn plan_revival(
     current: Sandbox,
     at: &str,
+    at_ms: i64,
 ) -> Result<SandboxLifecycleCommandApplication, SandboxStoreError> {
     let command = revival(&current, at);
-    let lease = revival_lease(&current, at)?;
+    let lease = revival_lease(&current, at_ms)?;
     let fresh = lease.is_some();
     let mut application = apply_sandbox_lifecycle_command(current, &command, lease)?;
     if let (true, SandboxLifecycleCommandApplication::Commit { sandbox, .. }) =
@@ -135,17 +158,13 @@ fn revival(current: &Sandbox, at: &str) -> SandboxLifecycleCommand {
     )
 }
 
-fn revival_lease(current: &Sandbox, at: &str) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+fn revival_lease(
+    current: &Sandbox,
+    at_ms: i64,
+) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
     if current.status != SandboxStatus::Paused {
         return Ok(None);
     }
-    let at_ms = crate::seconds_from_rfc3339(at)
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| seconds.checked_add(1))
-        .and_then(|seconds| seconds.checked_mul(1_000))
-        .ok_or(SandboxStoreError::InvalidTransaction(
-            "invalid revival time",
-        ))?;
     // The dispatcher claims the committed operation. The transaction and its
     // validator derive exactly the same successor from the authorized preimage.
     ActiveOpLease::successor(
