@@ -130,6 +130,29 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('describes the attachment URL byte limit and enables review after shortening the URL', () => {
+  render(content(true));
+  const atLimit = 'https://media.example/'.padEnd(8192, 'a');
+  add(atLimit);
+  const url = screen.getByRole('textbox', { name: 'HTTPS URL 1' });
+  const review = screen.getByRole('button', { name: 'Review message' });
+  expect(review).toBeEnabled();
+
+  fireEvent.change(url, { target: { value: atLimit + 'a' } });
+  expect(review).toBeDisabled();
+  expect(url).toHaveAttribute('aria-invalid', 'true');
+  expect(url).toHaveAccessibleDescription(/URL must be 8,192 bytes or fewer/);
+
+  fireEvent.change(url, { target: { value: atLimit.slice(0, -1) + 'é' } });
+  expect(review).toBeDisabled();
+  expect(url).toHaveAccessibleDescription(/URL must be 8,192 bytes or fewer/);
+
+  fireEvent.change(url, { target: { value: atLimit } });
+  expect(url).toHaveAccessibleDescription('Required.');
+  expect(url).not.toHaveAttribute('aria-invalid');
+  expect(review).toBeEnabled();
+});
+
 it('describes simultaneous media URL and caption errors on their own fields', () => {
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
