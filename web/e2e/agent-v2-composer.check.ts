@@ -228,6 +228,26 @@ for (const theme of ['light', 'dark']) {
         .poll(() => transcript.evaluate((element) => element.scrollWidth - element.clientWidth))
         .toBe(0);
       await expect(improve).toBeInViewport({ ratio: 1 });
+      for (const control of [improve, helpful, copy, failedSummary]) {
+        await control.focus();
+        await control.scrollIntoViewIfNeeded();
+        await expect(control).toHaveCSS('outline-width', '2px');
+        await expect(control).toHaveCSS('outline-offset', '-4px');
+        await expect(control).toHaveCSS('box-shadow', 'none');
+        expect(
+          await control.evaluate((node) => {
+            const button = node.getBoundingClientRect();
+            const port = node.closest('.agent-surface__conversation')!.getBoundingClientRect();
+            const inset = 4;
+            return (
+              button.left + inset >= port.left &&
+              button.right - inset <= port.right &&
+              button.top + inset >= port.top &&
+              button.bottom - inset <= port.bottom
+            );
+          }),
+        ).toBe(true);
+      }
     } finally {
       await fixture.close(page);
     }
