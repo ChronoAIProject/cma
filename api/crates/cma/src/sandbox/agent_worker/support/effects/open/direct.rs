@@ -5,14 +5,15 @@ use layer3_adapter::{AdapterError, RuntimeOptions};
 use super::super::{AgentOpenError, AgentOperationClaim};
 use crate::sandbox::agent_worker::{inspection_park, startup_timing::StartupTiming, AgentWorker};
 use crate::sandbox::runtime_attachment::{
-    direct_open_runtime, needs_fresh_open_inspection, open_agent_once,
+    direct_open_runtime, hydrate_bound_runtime, needs_fresh_open_inspection, open_agent_once,
 };
 
 impl AgentOperationClaim {
-    /// Attempts direct `StartAgent` Open using an already-hydrated handle
-    /// without running a throwaway unowned hydration probe. Cold replicas miss
-    /// in memory (`unknown runtime`) and fall back to `inspect_claimed_runtime`
-    /// under the active owner scope so ownership negotiates on the serving pool.
+    /// Attempts direct `StartAgent` Open using an already-hydrated handle. Cold
+    /// replicas that miss in memory (`unknown runtime`) hydrate via K8s graph
+    /// and Mongo authority proof without `pods.exec` (Layer 4 verifies exact
+    /// runtime provenance on the fenced v4 `open_agent_complete` RPC) and retry
+    /// once before falling back to `inspect_claimed_runtime`.
     pub(super) async fn try_direct_open(
         &self,
         worker: &AgentWorker,
@@ -40,18 +41,41 @@ impl AgentOperationClaim {
         let takeover = self.context.lease.op_fence > self.context.lease.originating_fence();
         let adapter = worker.dependencies.adapter.as_ref();
         let started = tokio::time::Instant::now();
-        let open = open_agent_once(adapter, &runtime, request, options);
+        let attempt = async {
+            let reply = open_agent_once(adapter, &runtime, request, options.clone()).await;
+            if !matches!(&reply, Err(AdapterError::Unavailable(msg)) if msg.starts_with("unknown runtime "))
+            {
+                return reply;
+            }
+            let Some(binding) = startup.sandbox.runtime.as_ref() else {
+                return reply;
+            };
+            if hydrate_bound_runtime(
+                adapter,
+                &worker.config.deployment_id,
+                worker.dependencies.store.as_ref(),
+                &startup.sandbox,
+                binding,
+                false,
+            )
+            .await
+            .is_err()
+            {
+                return reply;
+            }
+            open_agent_once(adapter, &runtime, request, options).await
+        };
         let reply = if takeover {
             inspection_park::observe(
                 &startup.agent,
                 &startup.sandbox,
                 Some(&self.context.lease),
                 None,
-                open,
+                attempt,
             )
             .await
         } else {
-            open.await
+            attempt.await
         };
         if needs_fresh_open_inspection(&reply) {
             return Ok(None);

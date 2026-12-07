@@ -69,7 +69,7 @@ hosted_backend! {
         _: &RuntimeHandle,
         _: &ProviderSandboxRequest,
         _: &crate::HomeVolumeAttachment,
-        _: &str,
+        _: Option<&str>,
     ) -> Result<crate::hosted::NativeRuntimeHydration> {
         Err(crate::AdapterError::Unsupported("retained runtime binding is unavailable".into()))
     }

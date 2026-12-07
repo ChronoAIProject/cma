@@ -264,7 +264,7 @@ pub trait SandboxAdapter: Send + Sync {
     async fn hydrate_retained_runtime(
         &self,
         _: &RuntimeAdoptionRequest,
-        _: &str,
+        _: Option<&str>,
         _: &dyn crate::RetainedRuntimeAuthority,
     ) -> Result<()> {
         Err(crate::AdapterError::Unsupported(

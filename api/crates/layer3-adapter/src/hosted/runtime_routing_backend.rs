@@ -72,7 +72,7 @@ super::super::adapter::routing_hosted_backend! {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        boot_id: &str,
+        boot_id: Option<&str>,
     ) -> Result<crate::hosted::NativeRuntimeHydration> {
         self.verify_retained_home_route(handle, &home.request)?;
         self.for_handle(handle)?.hydrate_retained_runtime(handle, request, home, boot_id).await

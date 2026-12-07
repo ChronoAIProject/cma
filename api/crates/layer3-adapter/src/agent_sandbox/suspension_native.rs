@@ -151,7 +151,7 @@ pub(super) fn runtime_generation(request: &ProviderSandboxRequest) -> Result<u64
         .ok_or_else(|| rejected("Sandbox runtime generation is absent"))
 }
 
-pub(super) fn validate_successor(
+pub(in crate::agent_sandbox) fn validate_successor(
     previous: &ProviderSandboxRequest,
     next: &ProviderSandboxRequest,
 ) -> Result<()> {

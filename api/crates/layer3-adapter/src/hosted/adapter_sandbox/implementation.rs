@@ -237,7 +237,7 @@ impl SandboxAdapter for HostedAdapter {
     async fn hydrate_retained_runtime(
         &self,
         adoption: &RuntimeAdoptionRequest,
-        boot_id: &str,
+        boot_id: Option<&str>,
         authority: &dyn crate::RetainedRuntimeAuthority,
     ) -> Result<()> {
         let home =

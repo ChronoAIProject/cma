@@ -274,7 +274,7 @@ impl SandboxAdapter for CodexAdapter {
     async fn hydrate_retained_runtime(
         &self,
         request: &RuntimeAdoptionRequest,
-        boot_id: &str,
+        boot_id: Option<&str>,
         authority: &dyn crate::RetainedRuntimeAuthority,
     ) -> Result<()> {
         self.hosted

@@ -393,15 +393,19 @@ pub(crate) async fn hydrate_bound_runtime(
     store: &dyn SandboxStore,
     sandbox: &Sandbox,
     runtime: &RuntimeBinding,
+    verify_boot: bool,
 ) -> layer3_adapter::Result<()> {
     if !runtime.runtime_id.starts_with("agent-sandbox:") {
         return Ok(());
     }
     let request = retained_runtime_request(sandbox, runtime, deployment)?;
-    let boot_id = runtime
-        .boot_id
-        .as_deref()
-        .ok_or_else(|| AdapterError::Rejected("retained runtime has no admitted boot".into()))?;
+    let boot_id = if verify_boot {
+        Some(runtime.boot_id.as_deref().ok_or_else(|| {
+            AdapterError::Rejected("retained runtime has no admitted boot".into())
+        })?)
+    } else {
+        None
+    };
     let authority = HydrationAuthority {
         store,
         expected: sandbox,
@@ -429,7 +433,7 @@ pub(crate) async fn direct_open_runtime(
     )?;
     if takeover {
         let binding = sandbox.runtime.as_ref()?;
-        hydrate_bound_runtime(adapter, deployment, store, sandbox, binding)
+        hydrate_bound_runtime(adapter, deployment, store, sandbox, binding, false)
             .await
             .ok()?;
     }
@@ -464,6 +468,7 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
             self.store.as_ref(),
             sandbox,
             runtime,
+            true,
         )
         .await
     }

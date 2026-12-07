@@ -92,7 +92,7 @@ super::adapter::native_hosted_backend! {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        boot_id: &str,
+        boot_id: Option<&str>,
     ) -> Result<crate::hosted::NativeRuntimeHydration> {
         self.hydrate_native_runtime(handle, request, home, boot_id).await
     }
