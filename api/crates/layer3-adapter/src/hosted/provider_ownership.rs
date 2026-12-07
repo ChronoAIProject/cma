@@ -13,9 +13,8 @@ use serde::{de::DeserializeOwned, Serialize};
 mod cache;
 #[path = "provider_ownership/sandbox.rs"]
 mod sandbox;
-pub(super) use cache::{
-    attempt_deadline, negotiation_budget_expired, AcquiredLease, ParkedReceiverLease,
-};
+use cache::attempt_deadline;
+pub(super) use cache::{AcquiredLease, ParkedReceiverLease};
 
 const INITIAL_NEGOTIATION_DEADLINE: Duration = Duration::from_secs(6);
 const NEGOTIATION_DEADLINE: Duration = Duration::from_secs(3);

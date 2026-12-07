@@ -3,28 +3,19 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use layer3_adapter::owner_protocol::SandboxOwnerWatermark;
 use layer3_adapter::wire::{ResponseFrame, WireOperation};
 use layer3_adapter::{
     RuntimeStatus, RUNTIME_LEDGER_STATUS_MEDIA_TYPE, RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
 };
-use serde::Serialize;
 
 use crate::supervisor::Supervisor;
 
+#[cfg(test)]
 pub(crate) const RUNTIME_STATUS_WATERMARK_MEDIA_TYPE: &str =
     "application/vnd.chrono.cma.runtime-status-watermark.v1+json";
+#[cfg(test)]
 pub(crate) const RESTORE_BATCH_WITH_STATUS_MEDIA_TYPE: &str =
     "application/vnd.chrono.cma.restore-batch-status.v1+json";
-
-#[derive(Serialize)]
-struct RuntimeStatusWithWatermark {
-    t: &'static str,
-    #[serde(flatten)]
-    status: RuntimeStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    owner_watermark: Option<SandboxOwnerWatermark>,
-}
 
 pub(super) fn accepts_media_type(headers: &HeaderMap, media_type: &str) -> bool {
     headers
@@ -85,20 +76,6 @@ pub(super) async fn response(
             Json(supervisor.startup_policy_observation(status)),
         )
             .into_response();
-    }
-    if accepts_media_type(headers, RUNTIME_STATUS_WATERMARK_MEDIA_TYPE) {
-        return match supervisor.runtime_status_watermark(&status).await {
-            Ok(watermark) => (
-                [(header::CONTENT_TYPE, RUNTIME_STATUS_WATERMARK_MEDIA_TYPE)],
-                Json(RuntimeStatusWithWatermark {
-                    t: "runtime_status",
-                    status,
-                    owner_watermark: Some(watermark),
-                }),
-            )
-                .into_response(),
-            Err(error) => Json(error.response(WireOperation::RuntimeStatus)).into_response(),
-        };
     }
     Json(ResponseFrame::RuntimeStatus(status)).into_response()
 }

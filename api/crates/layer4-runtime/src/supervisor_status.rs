@@ -106,7 +106,7 @@ impl Supervisor {
                 .count();
             (live + dormant.len()).try_into().map_err(|_| invalid())?
         };
-        let status = RuntimeStatus {
+        let mut status = RuntimeStatus {
             agent_browser: false,
             agent_filesystem: crate::agent_attachment::supported(&self.config),
             agent_attachment_upload: crate::agent_attachment::supported(&self.config),
@@ -123,7 +123,9 @@ impl Supervisor {
             credential_ready: *phase == Phase::Credentialed,
             restore_pending: false,
             agent_processes,
+            owner_watermark: None,
         };
+        status.owner_watermark = Some(self.runtime_status_watermark(&status).await?);
         status.validate_for(&request).map_err(|_| invalid())?;
         Ok(status)
     }
