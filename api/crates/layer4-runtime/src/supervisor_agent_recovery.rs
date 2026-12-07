@@ -59,19 +59,19 @@ impl Supervisor {
         self.mutations
             .mutation_ledger()?
             .publish_mutation(permit, move || {
+                let mut to_clear = Vec::with_capacity(prior.len());
                 for previous in prior {
                     match SlotBinding::read(&config, &previous.slot) {
                         Ok(Some(mut current)) if current.same_writer_lineage(&previous) => {
                             current.writer = None;
-                            if current.write(&config).is_err() {
-                                faults.insert(current.slot, invalid_slot_record());
-                            }
+                            to_clear.push(current);
                         }
                         _ => {
                             faults.insert(previous.slot, invalid_slot_record());
                         }
                     }
                 }
+                super::batch_v4::write_slot_bindings_batch(&config, to_clear, &mut faults);
                 Ok(faults)
             })
             .await
@@ -219,7 +219,7 @@ impl Supervisor {
                 &resources,
                 request.launch,
                 Some(&request.conversation_id),
-                None,
+                super::agent_process::SlotSpawnMode::ClaimWriter,
             )
             .await?
         {
@@ -364,7 +364,7 @@ fn capacity_error(error: CapacityRecoveryError) -> RuntimeError {
     }
 }
 
-fn matches_retained_plan(
+pub(in crate::supervisor) fn matches_retained_plan(
     config: &crate::config::RuntimeConfig,
     binding: &SlotBinding,
     agent: &ReopenAgent,

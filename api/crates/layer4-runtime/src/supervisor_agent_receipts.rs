@@ -291,7 +291,7 @@ impl SlotBinding {
         Ok(staged)
     }
 
-    fn stage_write_with_dirty_dirs(
+    pub(in crate::supervisor) fn stage_write_with_dirty_dirs(
         &self,
         config: &RuntimeConfig,
         dirty: &mut std::collections::BTreeSet<PathBuf>,

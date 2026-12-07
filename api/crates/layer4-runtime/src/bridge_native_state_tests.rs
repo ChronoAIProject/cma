@@ -45,7 +45,7 @@ fn permission(call: Value) -> Value {
 
 #[test]
 fn open_requires_correlated_success_and_invalidates_previous_identity() {
-    for method in ["session/load", "session/new"] {
+    for method in ["session/load", "session/resume", "session/new"] {
         for result in [json!({}), json!({"sessionId":"conversation"})] {
             let mut state = loaded();
             input(
@@ -60,7 +60,7 @@ fn open_requires_correlated_success_and_invalidates_previous_identity() {
             );
             assert!(state.conversation_id.is_none());
             output(&mut state, json!({"id":42,"result":result}));
-            let succeeds = method == "session/load" || result.get("sessionId").is_some();
+            let succeeds = method != "session/new" || result.get("sessionId").is_some();
             assert_eq!(state.native_state.is_some(), succeeds);
             assert_eq!(state.conversation_id.is_some(), succeeds);
         }

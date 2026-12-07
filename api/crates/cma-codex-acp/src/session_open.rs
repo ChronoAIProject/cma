@@ -203,6 +203,10 @@ impl BridgeState {
             .unwrap_or_default();
         let additional_dirs = params.get("additionalDirectories").cloned();
         let config = build_session_config(additional_dirs.as_ref(), &mcp_servers)?;
+        let startup_verify = params
+            .pointer("/_meta/cma/startupVerify")
+            .and_then(Value::as_bool)
+            == Some(true);
 
         let open_fut = async {
             self.await_pending_persist(session_id).await;
@@ -251,9 +255,14 @@ impl BridgeState {
             };
             Ok::<(Value, Option<Value>, Option<Value>), RpcError>((resp, history, cfg_read))
         };
-        let (open_res, models_res) = tokio::join!(open_fut, fetch_model_list(&codex));
-        let (resp, history_resp, cfg_read) = open_res?;
-        let mut models = models_res?;
+        let (resp, history_resp, cfg_read, mut models) = if startup_verify {
+            let (resp, history_resp, cfg_read) = open_fut.await?;
+            (resp, history_resp, cfg_read, Vec::new())
+        } else {
+            let (open_res, models_res) = tokio::join!(open_fut, fetch_model_list(&codex));
+            let (resp, history_resp, cfg_read) = open_res?;
+            (resp, history_resp, cfg_read, models_res?)
+        };
         apply_configured_managed_model(&mut models, cfg_read.as_ref());
 
         let actual_cwd = resp
@@ -308,7 +317,9 @@ impl BridgeState {
             |sid| self.probe_session(sid),
             self.is_codex_alive(),
         );
-        self.schedule_deferred_metadata(session_id.to_owned(), actual_cwd, inst, true);
+        if !startup_verify {
+            self.schedule_deferred_metadata(session_id.to_owned(), actual_cwd, inst, true);
+        }
 
         Ok(json!({
             "modes": modes_state(mode),

@@ -24,6 +24,12 @@ use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 
 use super::{AgentProcess, Supervisor};
 
+pub(in crate::supervisor) enum SlotSpawnMode {
+    FreshHome(AgentHomePlan),
+    ClaimWriter,
+    PreclaimedWriter,
+}
+
 impl Supervisor {
     pub(crate) fn validate_slot_launch_plan(&self, plan: &AgentProcessPlan) -> Result<()> {
         super::agent::validate_program(&plan.program, &plan.args)?;
@@ -167,7 +173,12 @@ impl Supervisor {
         request: RestartAgentPayload,
     ) -> Fenced<RestartAgentReceipt> {
         match self
-            .reopen_slot(permit, &request.rt_op_id, request.agent)
+            .reopen_slot(
+                permit,
+                &request.rt_op_id,
+                request.agent,
+                SlotSpawnMode::ClaimWriter,
+            )
             .await?
         {
             Ok(reopened) => Ok(Ok(RestartAgentReceipt {
@@ -228,24 +239,26 @@ impl Supervisor {
         operation: &str,
         resources: &PreparedAgentResources,
         plan: AgentProcessPlan,
-        pending_initial_home: Option<AgentHomePlan>,
+        spawn_mode: SlotSpawnMode,
     ) -> Fenced<Arc<SlotProcess>> {
         let _worktree = self.worktree_gate.lock().await;
         let _spawn = self.spawn_slot_gate.lock().await;
         let binding = SlotBinding::read(&self.config, &resources.agent_id)?
             .ok_or_else(invalid_slot_record)?;
-        if let Some(writer) = &binding.writer {
+        if matches!(spawn_mode, SlotSpawnMode::PreclaimedWriter) {
+            let expected = SlotWriter {
+                boot: self.boot_id.clone(),
+                operation: operation.to_owned(),
+            };
+            if binding.writer.as_ref() != Some(&expected) {
+                return Err(invalid_slot_record());
+            }
+        } else if let Some(writer) = &binding.writer {
             self.require_prior_writer_absence(&writer.boot)?;
         }
         let process = match self
             .start_slot_process_inner(
-                permit,
-                binding,
-                operation,
-                resources,
-                plan,
-                pending_initial_home,
-                true,
+                permit, binding, operation, resources, plan, spawn_mode, true,
             )
             .await?
         {
@@ -282,7 +295,7 @@ impl Supervisor {
                 operation,
                 resources,
                 plan,
-                Some(home_plan),
+                SlotSpawnMode::FreshHome(home_plan),
                 false,
             )
             .await?
@@ -307,6 +320,31 @@ impl Supervisor {
         );
     }
 
+    async fn clear_unspawned_writer(
+        &self,
+        permit: &MutationPermit,
+        binding: &SlotBinding,
+    ) -> Fenced<()> {
+        let config = self.config.clone();
+        let binding = binding.clone();
+        self.mutations
+            .mutation_ledger()?
+            .publish_mutation(permit, move || {
+                let mut current =
+                    SlotBinding::read(&config, &binding.slot)?.ok_or_else(invalid_slot_record)?;
+                let mut expected = binding;
+                if expected.registration.is_none() {
+                    expected.registration = current.registration.clone();
+                }
+                if !current.same_writer_lineage(&expected) {
+                    return Err(invalid_slot_record());
+                }
+                current.writer = None;
+                current.write(&config)
+            })
+            .await
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn start_slot_process_inner(
         &self,
@@ -315,9 +353,11 @@ impl Supervisor {
         operation: &str,
         resources: &PreparedAgentResources,
         plan: AgentProcessPlan,
-        pending_initial_home: Option<AgentHomePlan>,
+        spawn_mode: SlotSpawnMode,
         worktree_published: bool,
     ) -> Fenced<SlotProcess> {
+        let preclaimed = matches!(spawn_mode, SlotSpawnMode::PreclaimedWriter);
+        let home_published = !matches!(spawn_mode, SlotSpawnMode::FreshHome(_));
         let mut launch = AgentLaunch {
             operation_id: operation.to_owned(),
             request_sha256: String::new(),
@@ -329,71 +369,92 @@ impl Supervisor {
             env: plan.env,
         };
         launch.request_sha256 = launch.payload_sha256();
-        self.validate_launch(&launch, pending_initial_home.is_none(), worktree_published)
-            .await?;
-        let mut environment = self.launch_environment(&launch)?;
-        environment.insert("CMA_SLOT_OPERATION".into(), operation.to_owned());
-        // Skip duplicate config/read deduplication in ACP's createSessionConfig;
-        // open_completion_runtime still verifies !configured.has(server.name).
-        environment
-            .entry("DISABLE_MCP_CONFIG_FILTERING".into())
-            .or_insert_with(|| "true".into());
-        // Defer empty initial conversation flush off the open_agent critical path;
-        // SlotProcess::quiesce waits for the conversation header before stopping.
-        environment
-            .entry("CMA_DEFER_EMPTY_PERSIST".into())
-            .or_insert_with(|| "true".into());
-        if self.credential.has_github_repository_scope().await {
-            environment.insert(
-                crate::github_proxy::ACCESS_PATH_ENV.into(),
-                crate::upstream::github_scope::ACCESS_PATH.into(),
-            );
+        let (environment, cgroup) = match async {
+            self.validate_launch(&launch, home_published, worktree_published)
+                .await?;
+            let mut environment = self.launch_environment(&launch)?;
+            environment.insert("CMA_SLOT_OPERATION".into(), operation.to_owned());
+            // Skip duplicate config/read deduplication in ACP's createSessionConfig;
+            // open_completion_runtime still verifies !configured.has(server.name).
+            environment
+                .entry("DISABLE_MCP_CONFIG_FILTERING".into())
+                .or_insert_with(|| "true".into());
+            // Defer empty initial conversation flush off the open_agent critical path;
+            // SlotProcess::quiesce waits for the conversation header before stopping.
+            environment
+                .entry("CMA_DEFER_EMPTY_PERSIST".into())
+                .or_insert_with(|| "true".into());
+            if self.credential.has_github_repository_scope().await {
+                environment.insert(
+                    crate::github_proxy::ACCESS_PATH_ENV.into(),
+                    crate::upstream::github_scope::ACCESS_PATH.into(),
+                );
+            }
+            #[cfg(target_os = "linux")]
+            let cgroup = SlotCgroup::create(&self.boot_id, launch.agent_id.as_str(), operation)
+                .map_err(finality)?
+                .map(Arc::new);
+            #[cfg(not(target_os = "linux"))]
+            let cgroup: Option<std::fs::File> = None;
+            Ok::<_, RuntimeError>((environment, cgroup))
         }
-
-        #[cfg(target_os = "linux")]
-        let cgroup = SlotCgroup::create(&self.boot_id, launch.agent_id.as_str(), operation)
-            .map_err(finality)?
-            .map(Arc::new);
+        .await
+        {
+            Ok(ready) => ready,
+            Err(error) => {
+                if preclaimed {
+                    if let Err(refusal) = self.clear_unspawned_writer(permit, &binding).await? {
+                        return Ok(Err(refusal));
+                    }
+                }
+                return Err(error);
+            }
+        };
         #[cfg(target_os = "linux")]
         let entry = cgroup.as_deref().map(SlotCgroup::entry_file);
         #[cfg(not(target_os = "linux"))]
-        let entry = None;
+        let entry = cgroup.as_ref();
 
-        let writer = SlotWriter {
+        let make_writer = || SlotWriter {
             boot: self.boot_id.clone(),
             operation: operation.to_owned(),
         };
-        binding = if let Some(home_plan) = pending_initial_home {
-            let config = self.config.clone();
-            match self
-                .mutations
-                .mutation_ledger()?
-                .publish_mutation(permit, move || {
-                    let mut current = SlotBinding::read(&config, &binding.slot)?
-                        .ok_or_else(invalid_slot_record)?;
-                    let mut expected = binding.clone();
-                    if expected.registration.is_none() {
-                        expected.registration = current.registration.clone();
-                    }
-                    if !current.same_writer_lineage(&expected) {
-                        return Err(invalid_slot_record());
-                    }
-                    if let Some(adoption) = current.home_adoption.as_mut() {
-                        adoption.populated = true;
-                    }
-                    current.publish_initial_home(&config, &home_plan, Some(writer))
-                })
-                .await?
-            {
-                Ok(updated) => updated,
-                Err(refusal) => return Ok(Err(refusal)),
+        binding = match spawn_mode {
+            SlotSpawnMode::FreshHome(home_plan) => {
+                let writer = make_writer();
+                let config = self.config.clone();
+                match self
+                    .mutations
+                    .mutation_ledger()?
+                    .publish_mutation(permit, move || {
+                        let mut current = SlotBinding::read(&config, &binding.slot)?
+                            .ok_or_else(invalid_slot_record)?;
+                        let mut expected = binding.clone();
+                        if expected.registration.is_none() {
+                            expected.registration = current.registration.clone();
+                        }
+                        if !current.same_writer_lineage(&expected) {
+                            return Err(invalid_slot_record());
+                        }
+                        if let Some(adoption) = current.home_adoption.as_mut() {
+                            adoption.populated = true;
+                        }
+                        current.publish_initial_home(&config, &home_plan, Some(writer))
+                    })
+                    .await?
+                {
+                    Ok(updated) => updated,
+                    Err(refusal) => return Ok(Err(refusal)),
+                }
             }
-        } else {
-            binding.writer = Some(writer);
-            if let Err(refusal) = self.write_slot_binding(permit, binding.clone()).await? {
-                return Ok(Err(refusal));
+            SlotSpawnMode::ClaimWriter => {
+                binding.writer = Some(make_writer());
+                if let Err(refusal) = self.write_slot_binding(permit, binding.clone()).await? {
+                    return Ok(Err(refusal));
+                }
+                binding
             }
-            binding
+            SlotSpawnMode::PreclaimedWriter => binding,
         };
         let spawn_dir = if worktree_published {
             Path::new(&launch.cwd)
@@ -407,25 +468,7 @@ impl Supervisor {
                 // Command::spawn supplies the OS error. Bridge post-spawn
                 // invariant errors carry no OS code and keep the writer held.
                 if error.raw_os_error().is_some() {
-                    let config = self.config.clone();
-                    if let Err(refusal) = self
-                        .mutations
-                        .mutation_ledger()?
-                        .publish_mutation(permit, move || {
-                            let mut current = SlotBinding::read(&config, &binding.slot)?
-                                .ok_or_else(super::agent::receipts::invalid_slot_record)?;
-                            let mut expected = binding.clone();
-                            if expected.registration.is_none() {
-                                expected.registration = current.registration.clone();
-                            }
-                            if !current.same_writer_lineage(&expected) {
-                                return Err(super::agent::receipts::invalid_slot_record());
-                            }
-                            current.writer = None;
-                            current.write(&config)
-                        })
-                        .await?
-                    {
+                    if let Err(refusal) = self.clear_unspawned_writer(permit, &binding).await? {
                         return Ok(Err(refusal));
                     }
                 }

@@ -12,7 +12,7 @@ use super::Supervisor;
 use crate::bridge::{Bridge, StartupConversation};
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
-use crate::supervisor::agent_resources::slot_workspace;
+use crate::supervisor::{agent_process::SlotSpawnMode, agent_resources::slot_workspace};
 use crate::workspace_removal_paths::{self, Presence};
 #[cfg(target_os = "linux")]
 use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
@@ -216,6 +216,7 @@ impl Supervisor {
         permit: &MutationPermit,
         operation: &str,
         plan: ReopenAgent,
+        spawn_mode: SlotSpawnMode,
     ) -> Fenced<Reopened> {
         let started = Instant::now();
         let agent = plan.agent_id.clone();
@@ -251,7 +252,7 @@ impl Supervisor {
                 resources,
                 plan.launch,
                 Some(&plan.conversation_id),
-                None,
+                spawn_mode,
             )
             .await?
         {
@@ -395,7 +396,7 @@ impl Supervisor {
         resources: &PreparedAgentResources,
         plan: AgentProcessPlan,
         conversation: Option<&ConversationId>,
-        pending_initial_home: Option<layer3_adapter::AgentHomePlan>,
+        spawn_mode: SlotSpawnMode,
     ) -> Fenced<(ConversationId, u64, u64)> {
         let prior = self
             .agents
@@ -406,19 +407,14 @@ impl Supervisor {
         let spawn_started = Instant::now();
         let (process, spawn_ms) = match prior {
             Some(prior)
-                if prior.launch.operation_id == operation && pending_initial_home.is_none() =>
+                if prior.launch.operation_id == operation
+                    && !matches!(spawn_mode, SlotSpawnMode::FreshHome(_)) =>
             {
                 (prior, 0)
             }
             Some(_) => return Err(invalid_slot_record()),
             None => match self
-                .spawn_and_register_slot_process(
-                    permit,
-                    operation,
-                    resources,
-                    plan,
-                    pending_initial_home,
-                )
+                .spawn_and_register_slot_process(permit, operation, resources, plan, spawn_mode)
                 .await?
             {
                 Ok(process) => (process, elapsed_ms(spawn_started)),
@@ -465,8 +461,10 @@ impl Supervisor {
                 {
                     return Err(invalid_slot_record());
                 }
-                binding.conversation = Some(confirmed.clone());
-                binding.write(&config)?;
+                if binding.conversation.as_ref() != Some(&confirmed) {
+                    binding.conversation = Some(confirmed.clone());
+                    binding.write(&config)?;
+                }
                 process.publish_operation(process.launch.operation_id.clone());
                 Ok((confirmed, spawn_ms, verify_ms))
             })

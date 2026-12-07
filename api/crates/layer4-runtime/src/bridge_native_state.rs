@@ -37,7 +37,7 @@ impl NativeObservation {
             return;
         };
         match value.get("method").and_then(Value::as_str) {
-            Some("session/load" | "session/new") => {
+            Some(method @ ("session/load" | "session/resume" | "session/new")) => {
                 // Loading does not prove that an existing or uncertain prompt
                 // stopped. Once correlation is lost, a later load cannot erase it.
                 if self.uncertain
@@ -59,7 +59,7 @@ impl NativeObservation {
                     self.invalidate();
                     return;
                 };
-                let session = if value["method"] == "session/load" {
+                let session = if method != "session/new" {
                     let Some(session) = session(&value) else {
                         self.invalidate();
                         return;

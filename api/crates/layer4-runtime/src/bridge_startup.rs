@@ -153,7 +153,16 @@ impl Bridge {
                             ));
                         }
                         params["sessionId"] = json!(id);
-                        ("session/load", Some(id))
+                        params["_meta"] = json!({ "cma": { "startupVerify": true } });
+                        let method = if initialized
+                            .pointer("/agentCapabilities/sessionCapabilities/resume")
+                            .is_some_and(|value| !value.is_null() && value.as_bool() != Some(false))
+                        {
+                            "session/resume"
+                        } else {
+                            "session/load"
+                        };
+                        (method, Some(id))
                     }
                     StartupConversation::Load(_) => {
                         return Err(invalid("native conversation ID is invalid"));

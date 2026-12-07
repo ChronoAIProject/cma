@@ -195,6 +195,48 @@ done
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn verified_startup_uses_session_resume_with_startup_verify_meta_when_supported() {
+    let mut launch = launch();
+    launch.args[1] = r#"
+while IFS= read -r line; do
+    case "$line" in
+        *'"method":"initialize"'*)
+            printf '%s\n' '{"jsonrpc":"2.0","id":"cma-runtime-initialize","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}}'
+            ;;
+        *'"method":"session/resume"'*)
+            case "$line" in
+                *'"sessionId":"retained"'*) ;;
+                *) exit 10 ;;
+            esac
+            case "$line" in
+                *'"_meta":{"cma":{"startupVerify":true}}'*) ;;
+                *) exit 11 ;;
+            esac
+            printf '%s\n' '{"jsonrpc":"2.0","id":"cma-runtime-session","result":{}}'
+            ;;
+        *) exit 12 ;;
+    esac
+done
+"#
+    .into();
+    let retained = ConversationId::new("retained");
+    let bridge = Bridge::start_contained(&launch, &BTreeMap::new(), true, None).unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let verified = bridge
+        .verify_startup(&launch.cwd, StartupConversation::Load(&retained), deadline)
+        .await
+        .unwrap();
+    assert_eq!(verified, retained);
+    {
+        let observed = bridge.observation.as_ref().unwrap().lock().await;
+        assert_eq!(observed.conversation_id.as_deref(), Some("retained"));
+        assert_eq!(observed.native_state, Some(ConfirmedAgentState::Idle));
+    }
+    bridge.terminate().await.unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn bridge_places_the_child_before_exec_and_refuses_a_failed_placement() {
