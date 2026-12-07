@@ -220,6 +220,17 @@ pub trait ResourceAccessStore: Send + Sync {
         Ok(false)
     }
 
+    /// Optional fresh authority for a previously selected personal Sandbox page.
+    /// Capture all selected Sandboxes, their resource policies, and active Sandbox
+    /// shares consistently in one snapshot session, preserving request order.
+    /// `None` retains `resource_access_snapshots`; errors never select fallback.
+    async fn personal_sandbox_page_fence(
+        &self,
+        _sandboxes: &[crate::sandbox::Sandbox],
+    ) -> Result<Option<Vec<ResourceAccessSnapshot>>, ResourceAccessStoreError> {
+        Ok(None)
+    }
+
     /// Optional fresh authority for a previously selected personal Agent page.
     /// Capture all selected resources consistently, preserve request order and
     /// refuse missing targets. None retains the established per-row path; errors

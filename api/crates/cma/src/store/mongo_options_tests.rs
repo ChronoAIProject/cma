@@ -10,11 +10,11 @@ async fn explicit_pool_allocation_survives_observer_configuration() {
 }
 
 #[tokio::test]
-async fn unspecified_pool_allocation_retains_driver_defaults() {
+async fn unspecified_pool_allocation_uses_application_default_max_pool_size() {
     let options = connection_options("mongodb://localhost/", "cma")
         .await
         .unwrap();
-    assert_eq!(options.max_pool_size, None);
+    assert_eq!(options.max_pool_size, Some(64));
     assert_eq!(options.min_pool_size, None);
 }
 

@@ -382,9 +382,7 @@ async fn unset_ceilings_add_zero_mongo_commands_to_fresh_messages() {
     assert_eq!(
         unset
             .iter()
-            .filter(
-                |(_, command)| command.get_str("findAndModify").ok() == Some("platform_settings")
-            )
+            .filter(|(_, command)| command.get_str("find").ok() == Some("platform_settings"))
             .count(),
         1
     );
@@ -393,7 +391,7 @@ async fn unset_ceilings_add_zero_mongo_commands_to_fresh_messages() {
             .iter()
             .filter(|(_, command)| matches!(
                 command
-                    .get_str("find")
+                    .get_str("findAndModify")
                     .ok()
                     .or_else(|| command.get_str("update").ok()),
                 Some("platform_settings")

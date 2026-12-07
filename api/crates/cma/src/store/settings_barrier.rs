@@ -31,7 +31,7 @@ impl ProtectedSettings {
     }
 }
 
-pub(super) async fn acquire(
+pub(super) async fn read_or_bootstrap(
     collection: &Collection<Document>,
     initial: InitialSettings,
     session: &mut ClientSession,
@@ -61,8 +61,17 @@ pub(super) async fn acquire(
     let settings = super::settings::read_settings(document.clone())
         .map_err(|_| Error::Unreadable)?
         .settings;
-    increment(collection, "admission_policy_fence", session).await?;
     Ok(ProtectedSettings { document, settings })
+}
+
+pub(super) async fn acquire(
+    collection: &Collection<Document>,
+    initial: InitialSettings,
+    session: &mut ClientSession,
+) -> Result<ProtectedSettings, Error> {
+    let protected = read_or_bootstrap(collection, initial, session).await?;
+    increment(collection, "admission_policy_fence", session).await?;
+    Ok(protected)
 }
 
 /// Also used by existing model-budget writers. Missing/invalid evidence never
@@ -90,31 +99,6 @@ pub(super) async fn increment(
         return Err(Error::Unreadable);
     }
     Ok(())
-}
-
-/// Atomically increment the settings fence counter and return the updated
-/// settings document in one round trip inside the caller's transaction.
-pub(super) async fn increment_and_read(
-    collection: &Collection<Document>,
-    counter: &str,
-    session: &mut ClientSession,
-) -> Result<Document, Error> {
-    collection
-        .find_one_and_update(
-            doc! {
-                "_id": "platform", "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "$or": [
-                    {counter: {"$exists": false}},
-                    {counter: {"$type": ["int", "long"], "$gte": 0_i64, "$lt": i64::MAX}},
-                ],
-            },
-            doc! {"$inc": {counter: 1_i64}},
-        )
-        .return_document(mongodb::options::ReturnDocument::After)
-        .session(session)
-        .await
-        .map_err(Error::Driver)?
-        .ok_or(Error::Unreadable)
 }
 
 #[cfg(test)]

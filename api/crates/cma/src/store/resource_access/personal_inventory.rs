@@ -21,6 +21,7 @@ mod decode;
 pub(super) mod parents;
 pub(in crate::store) mod provenance;
 pub(in crate::store) mod query;
+pub(super) mod sandbox_fence;
 
 impl MongoSandboxStore {
     pub(crate) fn with_resource_list_batch_reads(mut self, enabled: bool) -> Self {

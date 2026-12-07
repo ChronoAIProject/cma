@@ -72,7 +72,7 @@ impl SandboxDetailTimer {
 
     fn emit(&mut self, outcome: &'static str) {
         if let Some(start) = self.start.take() {
-            tracing::info!(
+            tracing::debug!(
                 target: "sandbox_read_phase",
                 parent: None,
                 phase = self.phase.label(),

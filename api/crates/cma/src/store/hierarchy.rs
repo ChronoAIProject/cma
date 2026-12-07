@@ -224,6 +224,14 @@ impl HierarchyReadStore for MongoSandboxStore {
         }
     }
 
+    async fn read_sandbox_details_batch(
+        &self,
+        ids: &[SandboxId],
+    ) -> Result<Option<Vec<Option<layer2_core::sandbox::SandboxDetailRecord>>>, SandboxStoreError>
+    {
+        snapshot::read_batch(self, ids).await.map(Some)
+    }
+
     async fn read_workspace_hierarchy(
         &self,
         id: &WorkspaceId,

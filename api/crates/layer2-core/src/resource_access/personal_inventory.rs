@@ -239,6 +239,73 @@ impl ResourceAccessService {
         }
         Ok(true)
     }
+
+    pub(crate) async fn require_personal_caller_standing(
+        &self,
+        caller: &Caller,
+    ) -> Result<(), ResourceAccessError> {
+        self.require_account_available(&caller.subject, false).await
+    }
+
+    /// Fence a bounded personal Sandbox inventory page with one batched authority
+    /// snapshot read and one caller standing check instead of per-row reads.
+    pub(crate) async fn validate_personal_sandbox_page(
+        &self,
+        caller: &Caller,
+        query: &crate::sandbox::OwnerSandboxQuery,
+        sandboxes: &[crate::sandbox::Sandbox],
+    ) -> Result<(), ResourceAccessError> {
+        if sandboxes.is_empty() {
+            return Ok(());
+        }
+        let targets: Vec<ResourceTarget> = sandboxes
+            .iter()
+            .map(|sandbox| ResourceTarget::Sandbox {
+                sandbox_id: sandbox.id.clone(),
+            })
+            .collect();
+        let (snapshots, standing, active) = tokio::join!(
+            async {
+                match self.store.personal_sandbox_page_fence(sandboxes).await? {
+                    Some(snapshots) => Ok(snapshots),
+                    None => self.store.resource_access_snapshots(&targets).await,
+                }
+            },
+            self.require_account_available(&caller.subject, false),
+            async {
+                if let Some(policy) = &self.execution {
+                    policy
+                        .require_active()
+                        .await
+                        .map_err(execution::access_error)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        let snapshots = snapshots?;
+        standing?;
+        active?;
+        if snapshots.len() != sandboxes.len() {
+            return Err(ResourceAccessStoreError::Conflict.into());
+        }
+        for ((selected, target), snapshot) in sandboxes.iter().zip(&targets).zip(&snapshots) {
+            let scope = snapshot.scope(target)?;
+            let ResourceOwner::Person { subject } = scope.owner else {
+                return Err(AccessError::NotFound.into());
+            };
+            AccessDecision::personal(caller, &subject).require(ResourceCapability::ViewDetails)?;
+            let current = &snapshot.lineage.sandbox;
+            if current.id != selected.id
+                || current.owner != selected.owner
+                || current.created_at != selected.created_at
+                || !query.matches_status(current.status)
+            {
+                return Err(ResourceAccessStoreError::Conflict.into());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[tracing::instrument(

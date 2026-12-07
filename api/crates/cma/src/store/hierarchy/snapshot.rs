@@ -20,6 +20,7 @@ use super::super::{
 };
 
 mod agent_projection;
+mod batch_page;
 mod batched;
 mod sandbox;
 
@@ -94,6 +95,35 @@ pub(super) async fn read(
             let _ = session.abort_guarded().await;
         }
         match result {
+            Ok(value) => return Ok(value),
+            Err(Error::Domain(error)) => return Err(error),
+            Err(Error::Driver(error)) if is_transient(&error) => continue,
+            Err(Error::Driver(error)) => return Err(super::unavailable(error)),
+        }
+    }
+    Err(SandboxStoreError::Unavailable(
+        "hierarchy snapshot retry budget exhausted".into(),
+    ))
+}
+
+pub(super) async fn read_batch(
+    store: &MongoSandboxStore,
+    ids: &[SandboxId],
+) -> Result<Vec<Option<layer2_core::sandbox::SandboxDetailRecord>>, SandboxStoreError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if ids.len() > usize::from(layer2_core::sandbox::store::MAX_PAGE_SIZE) {
+        return Err(SandboxStoreError::InvalidPage);
+    }
+    for _ in 0..TRANSACTION_ATTEMPTS {
+        let mut session = store
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(super::unavailable)?;
+        match batch_page::read(store, ids, &mut session).await {
             Ok(value) => return Ok(value),
             Err(Error::Domain(error)) => return Err(error),
             Err(Error::Driver(error)) if is_transient(&error) => continue,

@@ -12,9 +12,14 @@ use crate::store::sandbox_mongo::{
 };
 use layer2_core::warm_pool::WarmPoolLane;
 
-const TRANSACTION_ATTEMPTS: usize = 16;
+const TRANSACTION_ATTEMPTS: usize = 32;
 const PREPARED_WAIT: Duration = Duration::from_millis(2_500);
 const PREPARED_POLL: Duration = Duration::from_millis(50);
+
+fn jittered_retry_delay(attempt: usize) -> Duration {
+    let jitter = (uuid::Uuid::new_v4().as_u128() as u64) & 31;
+    admission_retry_delay(attempt) + Duration::from_millis(jitter)
+}
 
 impl MongoSandboxStore {
     pub(super) async fn commit_sandbox_admission(
@@ -82,7 +87,7 @@ impl MongoSandboxStore {
                 if is_transient(&error) {
                     last_transient = Some(error.to_string());
                     failures += 1;
-                    delay = admission_retry_delay(failures);
+                    delay = jittered_retry_delay(failures);
                     continue;
                 }
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
@@ -120,14 +125,14 @@ impl MongoSandboxStore {
                     let _ = session.abort_guarded().await;
                     last_transient = Some(error.to_string());
                     failures += 1;
-                    delay = admission_retry_delay(failures);
+                    delay = jittered_retry_delay(failures);
                     continue;
                 }
                 Err(AdmissionError::Retry(error)) => {
                     let _ = session.abort_guarded().await;
                     last_transient = Some(error.to_string());
                     failures += 1;
-                    delay = admission_retry_delay(failures);
+                    delay = jittered_retry_delay(failures);
                     continue;
                 }
                 Err(AdmissionError::Duplicate) => {
@@ -155,7 +160,7 @@ impl MongoSandboxStore {
                 CommitOutcome::Retry(error) => {
                     last_transient = Some(error.to_string());
                     failures += 1;
-                    delay = admission_retry_delay(failures);
+                    delay = jittered_retry_delay(failures);
                 }
                 CommitOutcome::Unknown(error) => {
                     let result = reconcile(self, &admission, &receipt)
