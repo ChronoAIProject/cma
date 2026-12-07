@@ -10,6 +10,10 @@ pub trait AccountStanding: Send + Sync {
     async fn authoritative(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
         self.erasing(subject).await
     }
+    /// Fast in-memory denial check without I/O; `false` never authorizes release.
+    fn cached_denial(&self, _subject: &SubjectId) -> bool {
+        false
+    }
     /// Block locally after an accepted or uncertain commit until authoritative reconciliation.
     fn insert_local(&self, _hash: &str) {}
 }

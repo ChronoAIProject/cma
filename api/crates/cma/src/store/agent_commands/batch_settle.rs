@@ -26,6 +26,7 @@ pub(in crate::store) async fn settle_retired_agents(
     tx: &mut ClientSession,
     agents: &[RetiredAgentSettlement<'_>],
     at: &str,
+    prefetched_unfinished: Option<Vec<Document>>,
 ) -> Result<(), ApplyError> {
     if agents.is_empty() {
         return Ok(());
@@ -50,18 +51,27 @@ pub(in crate::store) async fn settle_retired_agents(
         agent_ids.push(agent.id.as_str());
     }
 
-    let mut rows = store
-        .agent_commands
-        .find(doc! {
-            "agent_id": { "$in": agent_ids },
-            "status": { "$in": records::UNFINISHED },
-        })
-        .sort(doc! { "agent_id": 1, "agent_order": 1 })
-        .session(&mut *tx)
-        .await?;
+    let command_rows = match prefetched_unfinished {
+        Some(rows) => rows,
+        None => {
+            let mut cursor = store
+                .agent_commands
+                .find(doc! {
+                    "agent_id": { "$in": agent_ids },
+                    "status": { "$in": records::UNFINISHED },
+                })
+                .sort(doc! { "agent_id": 1, "agent_order": 1 })
+                .session(&mut *tx)
+                .await?;
+            let mut rows = Vec::new();
+            while let Some(row) = cursor.next(&mut *tx).await {
+                rows.push(row?);
+            }
+            rows
+        }
+    };
     let mut grouped: BTreeMap<AgentId, Vec<AdmittedAgentCommand>> = BTreeMap::new();
-    while let Some(row) = rows.next(&mut *tx).await {
-        let row = row?;
+    for row in command_rows {
         let command = records::read(&row)?;
         let target = by_id
             .get(command.receipt.envelope.agent_id.as_str())

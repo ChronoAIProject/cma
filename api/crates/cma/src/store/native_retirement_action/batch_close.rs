@@ -125,6 +125,7 @@ pub(super) async fn run_ordered_updates(
 
 /// Close a validated cohort of legacy Agents in set-based batches within the
 /// caller's retirement transaction, returning deleted Agent IDs in `_id` order.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::store) async fn close_legacy_agents_batch(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
@@ -132,6 +133,7 @@ pub(in crate::store) async fn close_legacy_agents_batch(
     at: &str,
     lease: &Document,
     agents: Vec<DeferredLegacyAgent>,
+    prefetched_unfinished_commands: Option<Vec<Document>>,
 ) -> Result<Vec<AgentId>, ApplyError> {
     if agents.is_empty() {
         return Ok(Vec::new());
@@ -143,7 +145,8 @@ pub(in crate::store) async fn close_legacy_agents_batch(
 
     let mut parsed_integrities = Vec::with_capacity(agents.len());
     let mut fast_ok = vec![false; agents.len()];
-    let mut tail_ids = Vec::new();
+    let mut log_clauses = Vec::with_capacity(agents.len());
+    let mut expected_tails = 0_usize;
     for (idx, item) in agents.iter().enumerate() {
         let parsed = if store.bounded_log_enabled(&item.current.id)
             && !item.row.contains_key(QUARANTINE_FIELD)
@@ -165,7 +168,13 @@ pub(in crate::store) async fn close_legacy_agents_batch(
                 {
                     fast_ok[idx] = true;
                     if integrity.head_seq > 0 {
-                        tail_ids.push(log_id(&item.current.id, integrity.head_seq));
+                        expected_tails += 1;
+                        log_clauses.push(doc! {
+                            "agent_id": item.current.id.as_str(),
+                            "seq": { "$gte": integrity.head_seq as i64 },
+                        });
+                    } else {
+                        log_clauses.push(doc! { "agent_id": item.current.id.as_str() });
                     }
                     Some(integrity)
                 }
@@ -177,78 +186,69 @@ pub(in crate::store) async fn close_legacy_agents_batch(
         parsed_integrities.push(parsed);
     }
 
-    if !tail_ids.is_empty() {
-        let mut tails: HashMap<String, (Option<String>, AgentLogEntry, [u8; HASH_BYTES])> =
-            HashMap::with_capacity(tail_ids.len());
+    if !log_clauses.is_empty() {
+        let filter = if log_clauses.len() == 1 {
+            log_clauses.pop().expect("single agent log clause")
+        } else {
+            doc! { "$or": log_clauses }
+        };
+        let mut tails: HashMap<String, (String, AgentLogEntry, [u8; HASH_BYTES])> =
+            HashMap::with_capacity(expected_tails);
+        let mut counts: HashMap<String, usize> = HashMap::with_capacity(expected_tails);
         let mut cursor = store
             .agent_log
             .clone_with_type::<RawDocumentBuf>()
-            .find(doc! { "_id": { "$in": tail_ids } })
+            .find(filter)
+            .limit(expected_tails as i64 + 1)
             .session(&mut *tx)
             .await
             .map_err(ApplyError::Driver)?;
+        let (mut observed, mut invalid_scan) = (0_usize, false);
         while cursor.advance(&mut *tx).await.map_err(ApplyError::Driver)? {
+            observed += 1;
             let raw = cursor.current();
             let hash = hash_raw(raw.as_bytes());
-            if let Ok(document) = Document::try_from(raw) {
-                if let (Ok(id), Ok(entry)) = (
-                    document.get_str("_id").map(str::to_owned),
-                    read_entry(&document),
-                ) {
-                    let row_agent = document.get_str("agent_id").ok().map(str::to_owned);
-                    tails.insert(id, (row_agent, entry, hash));
-                }
-            }
-        }
-        for (idx, item) in agents.iter().enumerate() {
-            if !fast_ok[idx] {
-                continue;
-            }
-            let Some(integrity) = parsed_integrities[idx].as_ref() else {
-                fast_ok[idx] = false;
-                continue;
-            };
-            if integrity.head_seq == 0 {
-                continue;
-            }
-            let expected_id = log_id(&item.current.id, integrity.head_seq);
-            let verified = tails
-                .get(&expected_id)
-                .is_some_and(|(row_agent, entry, hash)| {
-                    row_agent.as_deref() == Some(item.current.id.as_str())
-                        && entry.agent_id == item.current.id
-                        && entry.seq == integrity.head_seq
-                        && *hash == integrity.head_hash
+            let parsed = (observed <= expected_tails)
+                .then(|| Document::try_from(raw).ok())
+                .flatten()
+                .and_then(|doc| {
+                    Some((
+                        doc.get_str("_id").ok()?.to_owned(),
+                        doc.get_str("agent_id").ok()?.to_owned(),
+                        read_entry(&doc).ok()?,
+                    ))
                 });
-            if !verified {
-                fast_ok[idx] = false;
-            }
+            let Some((id, row_agent, entry)) = parsed else {
+                invalid_scan = true;
+                break;
+            };
+            *counts.entry(row_agent.clone()).or_insert(0) += 1;
+            tails.insert(id, (row_agent, entry, hash));
         }
-    }
-
-    let extra_clauses: Vec<Document> = agents
-        .iter()
-        .enumerate()
-        .filter(|(idx, _)| fast_ok[*idx])
-        .filter_map(|(idx, item)| {
-            let integrity = parsed_integrities[idx].as_ref()?;
-            let mut clause = doc! { "agent_id": item.current.id.as_str() };
-            if integrity.head_seq > 0 {
-                clause.insert("seq", doc! { "$gt": integrity.head_seq as i64 });
-            }
-            Some(clause)
-        })
-        .collect();
-    if !extra_clauses.is_empty() {
-        let extra = store
-            .agent_log
-            .find_one(doc! { "$or": extra_clauses })
-            .projection(doc! { "_id": 1 })
-            .session(&mut *tx)
-            .await
-            .map_err(ApplyError::Driver)?;
-        if extra.is_some() {
+        if invalid_scan {
             fast_ok.fill(false);
+        } else {
+            for (idx, item) in agents.iter().enumerate() {
+                let Some(integrity) = parsed_integrities[idx].as_ref().filter(|_| fast_ok[idx])
+                else {
+                    fast_ok[idx] = false;
+                    continue;
+                };
+                let count = counts.get(item.current.id.as_str()).copied().unwrap_or(0);
+                fast_ok[idx] = if integrity.head_seq == 0 {
+                    count == 0
+                } else {
+                    count == 1
+                        && tails
+                            .get(&log_id(&item.current.id, integrity.head_seq))
+                            .is_some_and(|(row_agent, entry, hash)| {
+                                row_agent == item.current.id.as_str()
+                                    && entry.agent_id == item.current.id
+                                    && entry.seq == integrity.head_seq
+                                    && *hash == integrity.head_hash
+                            })
+                };
+            }
         }
     }
 
@@ -382,7 +382,7 @@ pub(in crate::store) async fn close_legacy_agents_batch(
             event_cursor: item.next.conversation.last_seq,
         })
         .collect();
-    settle_retired_agents(store, tx, &settlements, at)
+    settle_retired_agents(store, tx, &settlements, at, prefetched_unfinished_commands)
         .await
         .map_err(|error| match error {
             CommandError::Driver(error) => ApplyError::Driver(error),

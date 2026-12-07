@@ -456,5 +456,96 @@ async fn inventory_list_routes_capture_opening_standing_and_enforce_deletion_gat
     }
 }
 
+#[tokio::test]
+async fn deferred_personal_sandbox_list_standing_uses_cached_denial_and_gates_other_queries() {
+    use axum::{body::Body, extract::Extension, http::Request, routing::get, Router};
+    use tower::ServiceExt;
+
+    let (source, gate, subject) = fixture();
+    let gate = Arc::new(gate);
+    gate.refresh().await.unwrap();
+    let auth = super::super::AuthState::in_memory(
+        super::super::AuthMode::Trusted {
+            subject: subject.to_string(),
+        },
+        None,
+    )
+    .with_account_standing(gate.clone())
+    .with_deferred_personal_sandbox_list_standing(true);
+    let app = Router::new()
+        .route(
+            "/api/v1/sandboxes",
+            get(
+                |opening: Option<Extension<OpeningAccountStanding>>| async move {
+                    if opening.is_some() {
+                        "checked"
+                    } else {
+                        "deferred"
+                    }
+                },
+            )
+            .post(|| async { "write" }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            auth,
+            super::super::middleware::attach_subject,
+        ));
+
+    // Personal inventory skips opening point read and defers to handler release fence.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/sandboxes?limit=20")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"deferred");
+    assert_eq!(source.point_reads.load(Ordering::SeqCst), 0);
+
+    // Non-personal queries and writes still enforce the middleware standing read.
+    for (index, (method, uri)) in [
+        ("GET", "/api/v1/sandboxes?shared=true"),
+        ("GET", "/api/v1/sandboxes?organization=org-1"),
+        ("POST", "/api/v1/sandboxes"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{method} {uri}");
+        assert_eq!(source.point_reads.load(Ordering::SeqCst), index + 1);
+    }
+
+    // Cached local or snapshot denial still rejects personal GET /api/v1/sandboxes with 0 reads.
+    gate.insert_local(&subject_hash(&subject));
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/sandboxes")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403);
+    assert_eq!(source.point_reads.load(Ordering::SeqCst), 3);
+}
+
 #[path = "account_standing_tests/sessions.rs"]
 mod sessions;

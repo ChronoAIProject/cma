@@ -1,9 +1,10 @@
 //! Fetch validated ancestry in one consistent snapshot without combining output rows.
 use layer2_core::resource_access::{
-    ResourceAccessStoreError, ResourceLineage, ResourcePolicyRecord, ResourceTarget,
+    ResourceAccessStoreError, ResourceLineage, ResourcePolicyRecord, ResourceShare, ResourceTarget,
+    MAX_ACTIVE_RESOURCE_SHARES,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::{ClientSession, Collection};
 
 use super::super::{
@@ -83,6 +84,57 @@ pub(super) async fn read_initial(
         }
     }
     decode_initial(target, documents, observe_absence, read_parent).map_err(Into::into)
+}
+
+/// Fetch ancestry, policy, and active selector shares in one consistent
+/// aggregation round-trip while emitting each source document separately.
+pub(super) async fn read_initial_with_shares(
+    store: &MongoSandboxStore,
+    target: &ResourceTarget,
+    session: &mut ClientSession,
+    snapshot_session: bool,
+    observe_absence: bool,
+    read_parent: SandboxReader,
+) -> Result<
+    (
+        ResourceLineage,
+        Option<ResourcePolicyRecord>,
+        Vec<ResourceShare>,
+    ),
+    ReadError,
+> {
+    let (collection, pipeline) = plan_with_shares(store, target);
+    let collection = super::super::snapshot_collection::collection(collection, snapshot_session);
+    let max_docs = FIELDS.len() + MAX_ACTIVE_RESOURCE_SHARES + 1;
+    let mut cursor = collection
+        .aggregate(pipeline)
+        .batch_size((max_docs + 1) as u32)
+        .session(&mut *session)
+        .await?;
+    let mut documents = Vec::with_capacity(FIELDS.len() + 2);
+    while cursor.advance(&mut *session).await? {
+        documents.push(cursor.deserialize_current()?);
+        if documents.len() > max_docs {
+            return Err(ResourceAccessStoreError::Capacity.into());
+        }
+    }
+    if documents.is_empty() {
+        return Err(ResourceAccessStoreError::NotFound.into());
+    }
+    if documents.len() < FIELDS.len() {
+        return Err(ResourceAccessStoreError::Corrupt.into());
+    }
+    let share_docs = documents.split_off(FIELDS.len());
+    let (lineage, policy) = decode_initial(target, documents, observe_absence, read_parent)?;
+    let sandbox_id = &lineage.sandbox.id;
+    let mut shares = Vec::with_capacity(share_docs.len());
+    for document in share_docs {
+        shares.push(records::read_share(sandbox_id, &document)?);
+        if shares.len() > MAX_ACTIVE_RESOURCE_SHARES {
+            return Err(ResourceAccessStoreError::Capacity.into());
+        }
+    }
+    Ok((lineage, policy, shares))
 }
 
 pub(super) fn decode(
@@ -171,6 +223,105 @@ fn plan_from<'a>(
     store: LineageCollections<'a>,
     target: &ResourceTarget,
 ) -> (&'a Collection<Document>, Vec<Document>) {
+    let (collection, mut pipeline) = plan_joins(store, target);
+    // Intermediate aggregation documents may exceed the BSON output limit.
+    // Emit each unchanged source record separately, so legal retained ancestry
+    // is not required to fit into a single combined 16 MiB result document.
+    let documents: Vec<Document> = FIELDS
+        .iter()
+        .map(|field| doc! {"$ifNull":[format!("${field}"), {}]})
+        .collect();
+    pipeline.extend([
+        doc! {"$project":{"_id":0,"records":documents}},
+        doc! {"$unwind":"$records"},
+        doc! {"$replaceWith":"$records"},
+    ]);
+    (collection, pipeline)
+}
+
+fn plan_with_shares<'a>(
+    store: &'a MongoSandboxStore,
+    target: &ResourceTarget,
+) -> (&'a Collection<Document>, Vec<Document>) {
+    let (collection, mut pipeline) = plan_joins(store.into(), target);
+    let share_limit = MAX_ACTIVE_RESOURCE_SHARES as i64 + 1;
+    let shares_lookup = match target {
+        ResourceTarget::Sandbox { sandbox_id } => doc! { "$lookup": {
+            "from": store.resource_shares.name(),
+            "pipeline": [
+                { "$match": {
+                    "sandbox_id": sandbox_id.as_str(),
+                    "revoked": false,
+                    "selector_kind": "sandbox",
+                    "selector_id": sandbox_id.as_str(),
+                } },
+                { "$sort": { "_id": 1 } },
+                { "$limit": share_limit },
+            ],
+            "as": "shares",
+        } },
+        ResourceTarget::Agent { agent_id } => doc! { "$lookup": {
+            "from": store.resource_shares.name(),
+            "localField": "sandbox._id",
+            "foreignField": "sandbox_id",
+            "let": { "sbx_id": "$sandbox._id" },
+            "pipeline": [
+                { "$match": {
+                    "sandbox_id": { "$ne": Bson::Null },
+                    "revoked": false,
+                    "$or": [
+                        { "selector_kind": "agent", "selector_id": agent_id.as_str() },
+                        { "selector_kind": "sandbox", "$expr": scalar_or_array_eq("$selector_id", "$$sbx_id") },
+                    ],
+                } },
+                { "$sort": { "_id": 1 } },
+                { "$limit": share_limit },
+            ],
+            "as": "shares",
+        } },
+        ResourceTarget::Workspace { .. } | ResourceTarget::Worktree { .. } => doc! { "$lookup": {
+            "from": store.resource_shares.name(),
+            "localField": "sandbox._id",
+            "foreignField": "sandbox_id",
+            "let": { "sbx_id": "$sandbox._id" },
+            "pipeline": [
+                { "$match": {
+                    "sandbox_id": { "$ne": Bson::Null },
+                    "revoked": false,
+                    "selector_kind": "sandbox",
+                    "$expr": scalar_or_array_eq("$selector_id", "$$sbx_id"),
+                } },
+                { "$sort": { "_id": 1 } },
+                { "$limit": share_limit },
+            ],
+            "as": "shares",
+        } },
+    };
+    pipeline.push(shares_lookup);
+    let documents: Vec<Document> = FIELDS
+        .iter()
+        .map(|field| doc! {"$ifNull":[format!("${field}"), {}]})
+        .collect();
+    pipeline.extend([
+        doc! {"$project":{"_id":0,"records":{"$concatArrays":[documents, {"$ifNull":["$shares", []]}]}}},
+        doc! {"$unwind":"$records"},
+        doc! {"$replaceWith":"$records"},
+    ]);
+    (collection, pipeline)
+}
+
+fn scalar_or_array_eq(field: &str, expected: &str) -> Document {
+    doc! { "$cond": [
+        { "$isArray": field },
+        { "$in": [expected, field] },
+        { "$eq": [field, expected] },
+    ] }
+}
+
+fn plan_joins<'a>(
+    store: LineageCollections<'a>,
+    target: &ResourceTarget,
+) -> (&'a Collection<Document>, Vec<Document>) {
     let (collection, id, root) = match target {
         ResourceTarget::Agent { agent_id } => (store.agents, agent_id.as_str(), "agent"),
         ResourceTarget::Worktree { worktree_id } => {
@@ -225,18 +376,6 @@ fn plan_from<'a>(
         "sandbox._id",
         "policy",
     );
-    // Intermediate aggregation documents may exceed the BSON output limit.
-    // Emit each unchanged source record separately, so legal retained ancestry
-    // is not required to fit into a single combined 16 MiB result document.
-    let documents: Vec<Document> = FIELDS
-        .iter()
-        .map(|field| doc! {"$ifNull":[format!("${field}"), {}]})
-        .collect();
-    pipeline.extend([
-        doc! {"$project":{"_id":0,"records":documents}},
-        doc! {"$unwind":"$records"},
-        doc! {"$replaceWith":"$records"},
-    ]);
     (collection, pipeline)
 }
 

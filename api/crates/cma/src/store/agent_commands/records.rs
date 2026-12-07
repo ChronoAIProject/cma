@@ -17,7 +17,7 @@ pub(super) const INTERRUPTED: &str = "interrupted";
 const RUNNING: &str = "running";
 const LEGACY_RUNNING: &str = "in_progress";
 const WAITING_ACTION: &str = "waiting_action";
-pub(super) const UNFINISHED: [&str; 6] = [
+pub(in crate::store) const UNFINISHED: [&str; 6] = [
     ADMITTED,
     PENDING_STARTUP,
     "queued",

@@ -180,6 +180,7 @@ fn command_key(command: &str) -> String {
 }
 
 /// Reserve at the durable command boundary, after authorization and exact replay.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn reserve_command(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -187,9 +188,12 @@ pub(super) async fn reserve_command(
     now: u64,
     cause: layer2_core::admission::AdmissionCause,
     existing_consumer: bool,
+    prefetched_settings: Option<Document>,
     session: &mut ClientSession,
 ) -> Result<(), super::agent_commands::ApplyError> {
-    let snapshot = period::fenced_snapshot(store, &agent.owner, session).await?;
+    let snapshot =
+        period::fenced_snapshot_with_document(store, &agent.owner, prefetched_settings, session)
+            .await?;
     let Some(policy) = snapshot.owner.as_ref() else {
         period::require_unbudgeted(store, &snapshot, now, cause, session).await?;
         require_command_capacity(store, agent, &snapshot, cause, existing_consumer, session)

@@ -137,6 +137,7 @@ impl std::fmt::Debug for AuthMode {
 pub struct AuthState {
     creation_outcomes_enabled: bool,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+    defer_personal_sandbox_list_standing: bool,
     account_deletion_enabled: bool,
     privacy_export_enabled: bool,
     binding_diagnostics_enabled: bool,
@@ -206,6 +207,7 @@ impl AuthState {
         };
         Arc::new(Self {
             standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
+            defer_personal_sandbox_list_standing: false,
             account_deletion_enabled: false,
             privacy_export_enabled: false,
             binding_diagnostics_enabled: false,

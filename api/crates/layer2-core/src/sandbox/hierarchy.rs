@@ -129,6 +129,19 @@ pub trait HierarchyReadStore: Send + Sync {
         Ok(None)
     }
 
+    /// Select a bounded page of personal Sandboxes with their projected detail
+    /// records under one consistent snapshot. `None` retains the separate root
+    /// listing and detail-batch path; errors never select fallback.
+    async fn list_owner_sandbox_details_page(
+        &self,
+        _owner: &SubjectId,
+        _status: Option<SandboxStatus>,
+        _exclude_retired: bool,
+        _page: &PageRequest,
+    ) -> Result<Option<Page<SandboxDetailRecord>>, SandboxStoreError> {
+        Ok(None)
+    }
+
     async fn read_workspace_hierarchy(
         &self,
         id: &WorkspaceId,

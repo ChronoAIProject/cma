@@ -44,7 +44,7 @@ impl HierarchyReadService {
 
         let opening_checked =
             opening.is_some_and(|proof| access.accepts_opening_standing(proof, &caller.subject));
-        if !opening_checked {
+        let require_standing = || async {
             tokio::time::timeout(
                 Duration::from_secs(15),
                 access.require_personal_caller_standing(caller),
@@ -53,10 +53,78 @@ impl HierarchyReadService {
             .map_err(|_| {
                 HierarchyReadError::Unavailable("hierarchy authorization timed out".into())
             })?
+            .map_err(authorized::access_error)
+        };
+
+        let detail_page = tokio::time::timeout(
+            Duration::from_secs(15),
+            self.store.list_owner_sandbox_details_page(
+                &caller.subject,
+                query.status,
+                query.exclude_retired,
+                &query.page,
+            ),
+        )
+        .await
+        .map_err(|_| HierarchyReadError::Unavailable("hierarchy read timed out".into()))
+        .and_then(|result| result.map_err(store_error));
+        let detail_page = match detail_page {
+            Ok(page) => page,
+            Err(error) => {
+                if !opening_checked {
+                    require_standing().await?;
+                }
+                return Err(error);
+            }
+        };
+        if let Some(detail_page) = detail_page {
+            let selected: Vec<Sandbox> = detail_page
+                .items
+                .iter()
+                .map(|record| record.sandbox().clone())
+                .collect();
+            if let Err(error) =
+                validate_personal_page(caller, query, selected.iter(), detail_page.next.as_deref())
+            {
+                if !opening_checked {
+                    require_standing().await?;
+                }
+                return Err(error);
+            }
+            if selected.is_empty() {
+                if !opening_checked {
+                    require_standing().await?;
+                }
+                return Ok(Page {
+                    items: Vec::new(),
+                    next: detail_page.next,
+                });
+            }
+            let projected = detail_page
+                .items
+                .into_iter()
+                .map(|record| {
+                    let view = sandbox_view(record)?;
+                    Ok(SandboxHierarchySummary {
+                        sandbox: view.sandbox,
+                        counts: view.counts,
+                    })
+                })
+                .collect::<Result<Vec<_>, HierarchyReadError>>();
+            tokio::time::timeout(
+                Duration::from_secs(15),
+                access.validate_personal_sandbox_page(caller, query, &selected),
+            )
+            .await
+            .map_err(|_| HierarchyReadError::Unavailable("hierarchy validation timed out".into()))?
             .map_err(authorized::access_error)?;
+            return Ok(Page {
+                items: projected?,
+                next: detail_page.next,
+            });
         }
 
-        let page = self
+        let page = match self
             .store
             .list_owner_sandbox_roots(
                 &caller.subject,
@@ -65,9 +133,28 @@ impl HierarchyReadService {
                 &query.page,
             )
             .await
-            .map_err(store_error)?;
-        validate_personal_page(caller, query, page.items.iter(), page.next.as_deref())?;
+            .map_err(store_error)
+        {
+            Ok(page) => page,
+            Err(error) => {
+                if !opening_checked {
+                    require_standing().await?;
+                }
+                return Err(error);
+            }
+        };
+        if let Err(error) =
+            validate_personal_page(caller, query, page.items.iter(), page.next.as_deref())
+        {
+            if !opening_checked {
+                require_standing().await?;
+            }
+            return Err(error);
+        }
         if page.items.is_empty() {
+            if !opening_checked {
+                require_standing().await?;
+            }
             return Ok(Page {
                 items: Vec::new(),
                 next: page.next,

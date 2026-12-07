@@ -12,6 +12,7 @@ use crate::store::sandbox_credentials::{
 use crate::store::sandbox_transactions::{ApplyError, MongoSandboxStore};
 
 pub(in crate::store) const PREFETCH_AGENT_LIMIT: usize = 64;
+const PREFETCH_UNFINISHED_COMMANDS_LIMIT: usize = 128;
 
 pub(in crate::store) struct RetirePrefetch {
     pub outbox_debts: Vec<Document>,
@@ -19,6 +20,7 @@ pub(in crate::store) struct RetirePrefetch {
     pub credentials: Vec<Document>,
     pub revocations: Vec<Document>,
     pub agents: Vec<Document>,
+    pub unfinished_commands: Option<Vec<Document>>,
     pub worktrees: Vec<Document>,
     pub workspaces: Vec<Document>,
     pub bindings: Vec<Document>,
@@ -47,12 +49,18 @@ pub(super) async fn load_for_seal(
         return Err(corrupt("multiple sandbox rows matched retirement seal"));
     }
     let parent = Parent::from_row(take_doc(&mut batch, "sandbox")?)?;
+    let agents = take_docs(&mut batch, "agents")?;
+    let unfinished = take_docs(&mut batch, "unfinished_commands")?;
+    let unfinished_commands = (agents.len() < PREFETCH_AGENT_LIMIT
+        && unfinished.len() < PREFETCH_UNFINISHED_COMMANDS_LIMIT)
+        .then_some(unfinished);
     let prefetch = RetirePrefetch {
         outbox_debts: take_docs(&mut batch, "outbox_debts")?,
         issuance: take_first_doc(&mut batch, "issuance")?,
         credentials: take_docs(&mut batch, "credentials")?,
         revocations: take_docs(&mut batch, "revocations")?,
-        agents: take_docs(&mut batch, "agents")?,
+        agents,
+        unfinished_commands,
         worktrees: take_docs(&mut batch, "worktrees")?,
         workspaces: take_docs(&mut batch, "workspaces")?,
         bindings: take_docs(&mut batch, "bindings")?,
@@ -106,6 +114,20 @@ fn build_pipeline(store: &MongoSandboxStore, sandbox_id: &str, owner: &str) -> V
         ],
         "agents",
     );
+    pipeline.push(doc! { "$lookup": {
+        "from": store.agent_commands.name(),
+        "localField": "agents._id",
+        "foreignField": "agent_id",
+        "pipeline": [
+            { "$match": {
+                "agent_id": { "$type": "string" },
+                "status": { "$in": crate::store::agent_commands::records::UNFINISHED },
+            } },
+            { "$sort": { "agent_id": 1, "agent_order": 1 } },
+            { "$limit": PREFETCH_UNFINISHED_COMMANDS_LIMIT as i64 },
+        ],
+        "as": "unfinished_commands",
+    } });
     lookup(
         &mut pipeline,
         store.worktrees.name(),

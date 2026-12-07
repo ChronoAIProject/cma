@@ -11,7 +11,7 @@ use super::super::super::agent_log_segments::{
 use super::super::super::sandbox_mongo::MongoSandboxStore;
 use super::super::{records, ApplyError};
 
-const FIELDS: [&str; 11] = [
+const FIELDS: [&str; 12] = [
     "existing",
     "command_id_exists",
     "agent",
@@ -23,6 +23,7 @@ const FIELDS: [&str; 11] = [
     "log_projection",
     "log_corrupt_audit",
     "log_active_proof",
+    "budget_settings",
 ];
 
 pub(super) enum InitialRead {
@@ -40,6 +41,7 @@ pub(super) struct Prefetched {
     pub(super) policy_row: Option<Document>,
     pub(super) order_row: Option<Document>,
     pub(super) log_source: Option<PrefetchedLogSource>,
+    pub(super) budget_settings_row: Option<Document>,
     pub(super) command_id_exists: bool,
     pub(super) waiting: u64,
 }
@@ -129,8 +131,8 @@ async fn read_batched(
     if documents.is_empty() {
         return Ok(None);
     }
-    let [existing, cmd_exists, agent_row, parent_row, policy_row, waiting_doc, order_row, log_head, log_projection, log_corrupt_audit, log_active_proof]: [Document;
-        11] = documents
+    let [existing, cmd_exists, agent_row, parent_row, policy_row, waiting_doc, order_row, log_head, log_projection, log_corrupt_audit, log_active_proof, budget_settings_row]: [Document;
+        12] = documents
         .try_into()
         .map_err(|_| CommandLedgerError::Corrupt)?;
     if !existing.is_empty() {
@@ -163,6 +165,7 @@ async fn read_batched(
                 corrupt_audit: (!log_corrupt_audit.is_empty()).then_some(log_corrupt_audit),
                 active_proof,
             }),
+            budget_settings_row: (!budget_settings_row.is_empty()).then_some(budget_settings_row),
             command_id_exists: !cmd_exists.is_empty(),
             waiting,
         })),
@@ -267,6 +270,20 @@ fn build_pipeline(store: &MongoSandboxStore, request: &CommandReservation) -> Ve
                 doc! { "$limit": 1_i64 },
             ],
             "log_active_proof",
+        );
+    }
+    if matches!(
+        request.envelope.command,
+        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
+    ) {
+        lookup_first(
+            &mut pipeline,
+            store.budget_settings.name(),
+            vec![
+                doc! { "$match": { "_id": "platform" } },
+                doc! { "$limit": 1_i64 },
+            ],
+            "budget_settings",
         );
     }
     let records: Vec<Document> = FIELDS

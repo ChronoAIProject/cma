@@ -305,6 +305,78 @@ impl OutboxDebtStore {
             return Ok(Vec::new());
         }
         let row = self.sandbox_aggregate(tx, origin, context.parent).await?;
+        if intents.len() > 1 {
+            if let Some(known) = context.known_debt_ids {
+                let mut seen = BTreeSet::new();
+                let mut all_fresh = true;
+                for intent in intents {
+                    Self::authorize_pending_intent(&row, &origin.resource, intent)?;
+                    let kind = match intent {
+                        PendingIntent::CredentialRevoke(_) => CREDENTIAL,
+                        PendingIntent::ChannelUnbind(_) => CompensationDebtKind::ChannelUnbind,
+                        PendingIntent::HomeStorageRelease(_)
+                        | PendingIntent::HomeReservationRelease(_)
+                        | PendingIntent::HomeReleaseGroup(_) => {
+                            CompensationDebtKind::HomeStorageRelease
+                        }
+                    };
+                    let key = origin.debt_key(kind);
+                    if known.contains(&key) || !seen.insert(key) {
+                        all_fresh = false;
+                        break;
+                    }
+                }
+                if all_fresh {
+                    let mut documents = Vec::with_capacity(intents.len());
+                    for intent in intents {
+                        let build = if matches!(intent, PendingIntent::CredentialRevoke(_)) {
+                            seal_credential.take()
+                        } else {
+                            None
+                        };
+                        let mut envelope = if let Some(build) = build {
+                            let PendingIntent::CredentialRevoke(targets) =
+                                intent.clone().validated(origin)?
+                            else {
+                                return Err(invalid());
+                            };
+                            let authority = build(targets.clone());
+                            authority.validate(&origin.owner_id, &origin.sandbox_id, &targets)?;
+                            let encoded_targets = mongodb::bson::serialize_to_bson(&targets)
+                                .map_err(|_| WriterError::Invalid("target BSON"))?;
+                            let mut envelope = origin.envelope(CREDENTIAL)?;
+                            envelope.insert("payload", doc! {"targets": encoded_targets});
+                            envelope.insert("source_guard", Bson::Null);
+                            envelope.insert(CREDENTIAL_ISSUANCE_AUTHORITY, encode(&authority)?);
+                            envelope
+                        } else {
+                            let (kind, payload) = intent.immutable_payload(origin)?;
+                            let mut envelope = origin.envelope(kind)?;
+                            envelope.insert("payload", payload);
+                            envelope.insert("source_guard", Bson::Null);
+                            envelope
+                        };
+                        envelope.extend(doc! {
+                            "status": PENDING.as_str(),
+                            "created_at_ms": now_ms,
+                            "next_attempt_at_ms": now_ms,
+                            "attempts": 0_i64,
+                            "pending_activated_at_ms": now_ms,
+                        });
+                        documents.push(envelope);
+                    }
+                    self.rows
+                        .insert_many(documents)
+                        .ordered(true)
+                        .session(&mut *tx)
+                        .await?;
+                    if let Some(build) = seal_credential {
+                        self.seal_credential_authority(tx, origin, build).await?;
+                    }
+                    return Ok(vec![InsertOutcome::Inserted; intents.len()]);
+                }
+            }
+        }
         let mut outcomes = Vec::with_capacity(intents.len());
         for intent in intents {
             Self::authorize_pending_intent(&row, &origin.resource, intent)?;

@@ -271,6 +271,9 @@ async fn apply_reservation(
     if matches!(request.envelope.command, AgentCommand::Message { .. }) {
         let now = layer2_core::seconds_from_rfc3339(&request.admitted_at)
             .ok_or(CommandLedgerError::Invalid)?;
+        let prefetched_settings = prefetched
+            .as_mut()
+            .and_then(|snap| snap.budget_settings_row.take());
         super::super::budget::reserve_command(
             store,
             &agent,
@@ -278,6 +281,7 @@ async fn apply_reservation(
             now,
             cause,
             request.binding.is_some(),
+            prefetched_settings,
             session,
         )
         .await?;
