@@ -141,6 +141,7 @@ fn revival_lease(current: &Sandbox, at: &str) -> Result<Option<ActiveOpLease>, S
     }
     let at_ms = crate::seconds_from_rfc3339(at)
         .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_add(1))
         .and_then(|seconds| seconds.checked_mul(1_000))
         .ok_or(SandboxStoreError::InvalidTransaction(
             "invalid revival time",

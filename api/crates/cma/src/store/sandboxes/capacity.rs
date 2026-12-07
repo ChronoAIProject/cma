@@ -33,6 +33,10 @@ pub(in crate::store) fn owner_physical_slots(owner: &str) -> Document {
             {"$not": [{"$or": [
                 {"$eq": [{"$ifNull": ["$record.lifecycle.home.released", false]}, true]},
                 {"$and": [
+                    {"$eq": ["$status", "failed"]},
+                    {"$eq": ["$op_home_released", true]},
+                ]},
+                {"$and": [
                     {"$eq": ["$op_create_no_home", true]},
                     {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
                 ]},
