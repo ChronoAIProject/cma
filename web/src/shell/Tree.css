@@ -230,19 +230,12 @@ body:not([data-ds-dark-theme])
   }
 }
 
-/* Agent cards do not reserve hierarchy indentation or disclosure space. */
-.agent-navigation .tree-row {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
 .agent-navigation .tree-row__disclosure {
   display: none;
 }
 
 /*
- * One-line rows (§10, §28): a quiet list of titles, each led by its Agent's
- * 24px character. The 8px inset and 4px gap put the character's centre under
- * the action-row glyphs and the title on the action-row labels' edge.
+ * One-line rows keep their compact alignment in service navigation.
  */
 .tree-row[data-layout='line'] {
   gap: 4px;
@@ -262,13 +255,13 @@ body:not([data-ds-dark-theme])
   height: 24px;
 }
 
-.tree-row[data-layout='line'] .tree-row__content {
+.tree-row[data-layout='line']:not(:where(.agent-navigation *)) .tree-row__content {
   flex-direction: row;
   gap: 8px;
   align-items: center;
 }
 
-.tree-row[data-layout='line'] .tree-row__name {
+.tree-row[data-layout='line']:not(:where(.agent-navigation *)) .tree-row__name {
   flex: 1 0 4ch;
   min-width: 0;
   line-height: 18px;
@@ -395,6 +388,7 @@ body:not([data-ds-dark-theme])
   color: var(--dsw-alias-label-secondary);
 }
 .agent-navigation .tree-row {
+  grid-template-columns: minmax(0, 1fr) auto;
   min-height: 48px;
   padding: 7px 4px 7px 10px;
   border-radius: 10px;
@@ -402,11 +396,6 @@ body:not([data-ds-dark-theme])
 .agent-navigation .tree-row .tree-row__label {
   gap: 10px;
   padding: 0;
-}
-.agent-navigation .tree-row .tree-row__content {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
 }
 .agent-navigation .tree-row__name {
   font-size: 13.5px;

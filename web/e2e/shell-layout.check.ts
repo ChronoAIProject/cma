@@ -195,6 +195,7 @@ test('LOCAL expanded navigation fits its rail and still scrolls vertically', asy
   const environments = mode.getByRole('button', { name: 'Environments', exact: true });
   await expect(tasks).toHaveAttribute('aria-pressed', 'true');
   const current = list.locator('[data-node-id="agent:agt_contract"][aria-selected="true"]');
+  await expect(current).toHaveCSS('height', '48px');
   await expect(current.locator('.tree-row__name')).toHaveCSS('font-weight', '600');
   expect(
     await current.evaluate((row) => getComputedStyle(row, '::before').borderInlineStartWidth),
