@@ -54,7 +54,7 @@
   background: var(--dsw-specific-menu);
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 18px;
-  box-shadow: var(--dsw-shadow-lv1);
+  box-shadow: var(--dsw-shadow-lv1), var(--dsw-shadow-lv3);
 }
 
 .agent-composer textarea {

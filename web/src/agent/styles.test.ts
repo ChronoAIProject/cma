@@ -40,7 +40,7 @@ describe('conversation geometry with readable labels', () => {
     expect(box.getPropertyValue('border-radius')).toBe('18px');
     expect(box.getPropertyValue('border')).toBe('1px solid var(--dsw-alias-border-l2)');
     expect(box.getPropertyValue('background')).toBe('var(--dsw-specific-menu)');
-    expect(box.getPropertyValue('box-shadow')).toBe('var(--dsw-shadow-lv1)');
+    expect(box.getPropertyValue('box-shadow')).toBe('var(--dsw-shadow-lv1), var(--dsw-shadow-lv3)');
     const field = declaration(rules, '.agent-composer textarea');
     expect(field.getPropertyValue('min-height')).toBe('48px');
     expect(field.getPropertyValue('max-height')).toBe('min(240px, 40dvh)');
