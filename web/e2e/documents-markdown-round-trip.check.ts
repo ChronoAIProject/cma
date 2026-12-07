@@ -38,6 +38,50 @@ async function saveAndReopen(page: Page, content: Locator, fixture: LocalDocumen
   await page.reload();
 }
 
+test('LOCAL pasted column widths, cell headings and quoted link titles survive saving', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalDocuments();
+  fixture.markdown = '';
+  await fixture.route(page, baseURL!);
+  await page.goto('/artifacts/' + documentId);
+  const content = page.getByRole('textbox', { name: 'Document content', exact: true });
+  const href = 'https://example.test/release';
+  const title = 'Release "May" notes';
+  await paste(
+    content,
+    'text/html',
+    '<table><colgroup><col width="520"><col width="180"></colgroup>' +
+      '<tr><th>Left</th><th>Right</th></tr>' +
+      '<tr><td><p>Body</p><h2>Section</h2></td><td><h3>Subsection</h3></td></tr></table>' +
+      '<p><a href="' +
+      href +
+      '" title="Release &quot;May&quot; notes"><strong>Read the release notes</strong></a></p>',
+  );
+
+  const expectContents = async () => {
+    const columns = content.locator('col');
+    await expect(columns).toHaveCount(2);
+    await expect(columns.nth(0)).toHaveCSS('width', '520px');
+    await expect(columns.nth(1)).toHaveCSS('width', '180px');
+    await expect(content.locator('td p + h2')).toHaveText('Section');
+    await expect(content.locator('td h3:only-child')).toHaveText('Subsection');
+    const link = content.getByRole('link', { name: 'Read the release notes', exact: true });
+    await expect(link).toHaveAttribute('href', href);
+    await expect(link).toHaveAttribute('title', title);
+    await expect(link.locator('strong')).toHaveText('Read the release notes');
+  };
+  await expectContents();
+  await saveAndReopen(page, content, fixture);
+  await expectContents();
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(content).toHaveAttribute('contenteditable', 'false');
+  await expectContents();
+  expect(fixture.boundary.errors).toEqual([]);
+  expect(fixture.boundary.unexpected).toEqual([]);
+});
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
     test.describe(width + 'px ' + theme, () => {
