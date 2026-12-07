@@ -17,7 +17,7 @@ use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPers
 use crate::sandbox::agent_worker::{
     inspection_park, ledger_telemetry, startup_timing::StartupTiming, support::adapter_failure,
 };
-use crate::sandbox::runtime_attachment::{needs_fresh_open_inspection, open_agent_once};
+use crate::sandbox::runtime_attachment::open_agent_once;
 use crate::store::startup_open::{StartupSkillFailure, StartupWorktreeRefusal, INVALID_SKILL_PIN};
 use layer2_core::sandbox::AgentEffect;
 
@@ -232,40 +232,19 @@ impl AgentOperationClaim {
         let adapter = worker.dependencies.adapter.as_ref();
         let own_credentials = startup.sandbox.profile.content.model_access
             == layer2_core::profiles::ModelAccess::OwnCredentials;
-        let takeover = self.context.lease.op_fence > self.context.lease.originating_fence();
-        let mut direct_reply = None;
-        if !own_credentials && self.context.lease.phase == OpExecPhase::Executing {
-            if let Some(runtime) = direct::resolve_direct_open_runtime(
+        let direct_reply = if !own_credentials && self.context.lease.phase == OpExecPhase::Executing
+        {
+            self.try_direct_open(
                 worker,
-                &startup.sandbox,
-                (
-                    self.context.runtime_generation,
-                    boot_id,
-                    &self.home_identity,
-                ),
-                takeover,
+                (startup, boot_id.as_str()),
+                (&request, options.clone()),
+                &mut timing,
+                scope_is_current,
             )
-            .await
-            {
-                if !scope_is_current() {
-                    return Err(AgentOpenError::Superseded);
-                }
-                let ok = !takeover
-                    || worker
-                        .confirm_inspection(&startup.agent, &startup.sandbox, &self.context.lease)
-                        .await
-                        .is_ok();
-                if ok {
-                    timing.completed("open_context");
-                    let started = tokio::time::Instant::now();
-                    let reply = open_agent_once(adapter, &runtime, &request, options.clone()).await;
-                    if !needs_fresh_open_inspection(&reply) {
-                        worker.observe_runtime_startup(&startup.sandbox, started, &reply);
-                        direct_reply = Some(reply);
-                    }
-                }
-            }
-        }
+            .await?
+        } else {
+            None
+        };
         let reply = if let Some(reply) = direct_reply {
             reply
         } else {
