@@ -138,13 +138,6 @@ impl AppOperation {
     }
 }
 
-pub(super) fn validate_key(key: &str) -> Result<(), Error> {
-    if key.is_empty() || key.len() > 200 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
-        return Err(Error::Invalid);
-    }
-    Ok(())
-}
-
 fn serialize_secret<S: serde::Serializer>(
     secret: &Secret,
     serializer: S,
@@ -154,14 +147,14 @@ fn serialize_secret<S: serde::Serializer>(
 
 impl CreateAppRequest {
     fn validate(&self) -> Result<(), Error> {
-        if self.app_id == 0
-            || self.display_name.trim().is_empty()
-            || self.display_name.len() > 200
-            || self.display_name.chars().any(char::is_control)
-            || self
-                .webhook_secret
-                .as_ref()
-                .is_some_and(|secret| !(16..=4096).contains(&secret.as_str().len()))
+        if self.app_id == 0 {
+            return Err(Error::Invalid);
+        }
+        cmaeg_github::validate_display_name(&self.display_name)?;
+        if self
+            .webhook_secret
+            .as_ref()
+            .is_some_and(|secret| !(16..=4096).contains(&secret.as_str().len()))
         {
             return Err(Error::Invalid);
         }
@@ -185,15 +178,7 @@ impl Gateway {
         owner: &str,
         query: ListAppsQuery,
     ) -> Result<AppList, Error> {
-        let limit = query.limit.unwrap_or(50);
-        if !(1..=100).contains(&limit)
-            || query
-                .after
-                .as_deref()
-                .is_some_and(|after| !super::valid_ref(after))
-        {
-            return Err(Error::Invalid);
-        }
+        let limit = cmaeg_github::validate_list_apps_query(query.after.as_deref(), query.limit)?;
         let records = self
             .store
             .list_owner::<AppIntegration>(
@@ -227,7 +212,7 @@ impl Gateway {
         request: CreateAppRequest,
     ) -> Result<(AppIntegration, bool), Error> {
         request.validate()?;
-        validate_key(idempotency_key)?;
+        super::validate_idempotency_key(idempotency_key)?;
         let operation_id = super::identity("app-registration", &(owner, idempotency_key));
         let input = request.fingerprint_input()?;
         match self.registration(owner, &operation_id, &input).await {

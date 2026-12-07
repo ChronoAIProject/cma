@@ -245,15 +245,14 @@ impl Store {
                 .pointer("/receipt/retained_until")
                 .and_then(serde_json::Value::as_i64)
                 .ok_or(Error::Unavailable)?;
-            let max_retention = receipt_retention_limit(
+            if !cmaeg_github::is_receipt_retention_valid(
+                received,
+                until,
+                self.current_time(),
                 value
                     .pointer("/receipt/status")
                     .and_then(serde_json::Value::as_str),
-            );
-            if until <= self.current_time()
-                || until <= received
-                || until.saturating_sub(received) > max_retention
-            {
+            ) {
                 return Err(Error::DeliveryExpired);
             }
             Some(DateTime::from_millis(
@@ -262,8 +261,8 @@ impl Store {
         } else {
             None
         };
-        let dispatch_pending = kind == "delivery" && delivery_pending(&value);
-        let next_dispatch_at = delivery_next_attempt(&value).unwrap_or(0);
+        let dispatch_pending = kind == "delivery" && cmaeg_github::delivery_pending(&value);
+        let next_dispatch_at = cmaeg_github::delivery_next_attempt(&value).unwrap_or(0);
         let sealed = Sealed {
             id: id.into(),
             owner: owner.into(),
@@ -436,41 +435,6 @@ impl Store {
         }
         Ok(values)
     }
-}
-fn receipt_retention_limit(status: Option<&str>) -> i64 {
-    if status == Some("ignored") {
-        7 * 86400
-    } else {
-        14 * 86400
-    }
-}
-fn delivery_pending(value: &serde_json::Value) -> bool {
-    value
-        .pointer("/dispatch/channels")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|channels| {
-            channels.iter().any(|channel| {
-                channel.get("status").and_then(serde_json::Value::as_str) == Some("pending")
-            })
-        })
-}
-fn delivery_next_attempt(value: &serde_json::Value) -> Option<i64> {
-    value
-        .pointer("/dispatch/channels")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|channels| {
-            channels
-                .iter()
-                .filter(|channel| {
-                    channel.get("status").and_then(serde_json::Value::as_str) == Some("pending")
-                })
-                .filter_map(|channel| {
-                    channel
-                        .get("next_attempt_at")
-                        .and_then(serde_json::Value::as_i64)
-                })
-                .min()
-        })
 }
 fn guarded_update(row: Row) -> Document {
     doc! {"$set":{"owner":row.owner,"kind":row.kind,"version":row.version,"schema_version":row.schema_version,"blob":row.blob},"$inc":{"guard_revision":1_i64}}

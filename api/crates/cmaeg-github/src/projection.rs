@@ -2,7 +2,7 @@ use crate::ValidationError as Error;
 use serde::{Deserialize, Serialize};
 
 /// The only GitHub data allowed to cross the gateway/provider boundary.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GithubProjection {
     pub delivery_id: String,
@@ -18,14 +18,14 @@ pub struct GithubProjection {
     pub draft: Option<bool>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GithubRepository {
     pub id: u64,
     pub full_name: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GithubSender {
     pub login: String,

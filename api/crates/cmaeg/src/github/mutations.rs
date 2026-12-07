@@ -3,11 +3,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{
-    integrations::{
-        validate_key, AppOperation, AppVerification, WebhookCredential, WebhookCredentialOverlap,
-    },
+    integrations::{AppOperation, AppVerification, WebhookCredential, WebhookCredentialOverlap},
     store::{NewRecord, RecordUpdate},
-    AppIntegration, Error, Gateway,
+    validate_idempotency_key, AppIntegration, Error, Gateway,
 };
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
@@ -88,29 +86,21 @@ impl AppMutation {
     fn input(&self) -> Result<Vec<u8>, Error> {
         match self {
             Self::Retirement(request) => {
-                if request.expected_version == 0 {
-                    return Err(Error::Invalid);
-                }
+                cmaeg_github::validate_retire_app_input(request.expected_version)?;
                 serde_json::to_vec(request).map_err(|_| Error::Unavailable)
             }
             Self::Metadata(request) => {
-                if request.expected_version == 0
-                    || request.display_name.trim().is_empty()
-                    || request.display_name.len() > 200
-                    || request.display_name.chars().any(char::is_control)
-                {
-                    return Err(Error::Invalid);
-                }
+                cmaeg_github::validate_update_app_input(
+                    request.expected_version,
+                    &request.display_name,
+                )?;
                 serde_json::to_vec(request).map_err(|_| Error::Unavailable)
             }
             Self::Verification { request, .. } => {
-                if request.expected_version == 0
-                    || request.evidence_ref.trim().is_empty()
-                    || request.evidence_ref.len() > 512
-                    || request.evidence_ref.chars().any(char::is_control)
-                {
-                    return Err(Error::Invalid);
-                }
+                cmaeg_github::validate_verify_app_input(
+                    request.expected_version,
+                    &request.evidence_ref,
+                )?;
                 serde_json::to_vec(request).map_err(|_| Error::Unavailable)
             }
             Self::WebhookSecret(request) => {
@@ -149,7 +139,7 @@ impl Gateway {
         key: &str,
         mutation: AppMutation,
     ) -> Result<AppIntegration, Error> {
-        validate_key(key)?;
+        validate_idempotency_key(key)?;
         let input = mutation.input()?;
         let mut app = self.read_app(owner, app_ref).await?;
         if app.status == "retired" && !matches!(mutation, AppMutation::Retirement(_)) {

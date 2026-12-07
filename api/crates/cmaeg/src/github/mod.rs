@@ -26,7 +26,6 @@ use std::sync::Arc;
 use cmaeg_core::seal::MasterKeyRing;
 use mongodb::Database;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 pub struct Gateway {
     store: store::Store,
@@ -100,6 +99,16 @@ impl From<cmaeg_github::ValidationError> for Error {
     }
 }
 
+impl From<cmaeg_github::AuthorityError> for Error {
+    fn from(error: cmaeg_github::AuthorityError) -> Self {
+        match error {
+            cmaeg_github::AuthorityError::Invalid => Self::Invalid,
+            cmaeg_github::AuthorityError::Forbidden => Self::Forbidden,
+            cmaeg_github::AuthorityError::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Delivery {
     receipt: Receipt,
@@ -108,44 +117,18 @@ struct Delivery {
     dispatch: Option<DispatchState>,
 }
 
+use cmaeg_github::{
+    apply_authority_failure_to_pending, apply_binding_verification, apply_lifecycle_event, backoff,
+    body_sha256, classify_delivery_authority, dispatch_batch, duplicate_matches, extract_action,
+    extract_installation_id, extract_optional_repository_id, extract_repository_context,
+    has_pending_dispatch, is_lifecycle_event, is_repository_approved, receipt_status_for_dispatch,
+    record_identity as identity, validate_idempotency_key, DeliveryAuthorityDecision,
+    DispatchChannel, DispatchState,
+};
 pub(crate) use cmaeg_github::{
     valid_ref, validate_binding, validate_binding_verification, validate_event, validate_ping,
     verify_signature, GithubProjection,
 };
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DispatchState {
-    schema_version: u8,
-    projection: GithubProjection,
-    channels: Vec<DispatchChannel>,
-    #[serde(default)]
-    lease: Option<DispatchLease>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DispatchChannel {
-    channel_id: String,
-    record_id: String,
-    channel_version: u64,
-    status: String,
-    #[serde(default)]
-    reason: Option<String>,
-    #[serde(default)]
-    admission_id: Option<String>,
-    #[serde(default)]
-    attempts: u32,
-    #[serde(default)]
-    next_attempt_at: i64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DispatchLease {
-    owner: String,
-    until: i64,
-}
 
 struct LifecycleDelivery<'a> {
     integration: &'a AppIntegration,
@@ -154,7 +137,6 @@ struct LifecycleDelivery<'a> {
     delivery_id: &'a str,
     fingerprint: &'a str,
     event: &'a str,
-    repository_id: Option<u64>,
     payload: &'a serde_json::Value,
     body: &'a [u8],
 }
@@ -267,13 +249,13 @@ fn now() -> i64 {
 }
 
 fn duplicate(delivery: Delivery, event: &str, fingerprint: &str) -> Result<(Receipt, bool), Error> {
-    if delivery.receipt.event != event || delivery.receipt.body_sha256 != fingerprint {
+    if !duplicate_matches(
+        &delivery.receipt.event,
+        &delivery.receipt.body_sha256,
+        event,
+        fingerprint,
+    ) {
         return Err(Error::Conflict);
     }
     Ok((delivery.receipt, false))
-}
-
-fn identity(kind: &str, value: &impl Serialize) -> String {
-    let bytes = serde_json::to_vec(&("github.com", kind, value)).expect("serializable identity");
-    format!("{kind}_{:x}", Sha256::digest(bytes))
 }

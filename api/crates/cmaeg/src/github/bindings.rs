@@ -30,7 +30,7 @@ impl Gateway {
         if app.status != "verified" || request.proof_ref.is_some() {
             return Err(Error::Forbidden);
         }
-        integrations::validate_key(key)?;
+        validate_idempotency_key(key)?;
         let fingerprint = identity("binding-input", &request);
         let operation_id = identity("binding-operation", &(owner, "create", key));
         match self
@@ -154,7 +154,7 @@ impl Gateway {
         key: &str,
         request: VerifyBindingRequest,
     ) -> Result<Binding, Error> {
-        integrations::validate_key(key)?;
+        validate_idempotency_key(key)?;
         validate_binding_verification(
             request.expected_version,
             &request.evidence_ref,
@@ -181,31 +181,8 @@ impl Gateway {
         if binding.version != request.expected_version {
             return Err(Error::VersionConflict(binding.version));
         }
-        if binding.status == "uninstalled" {
-            return Err(Error::Forbidden);
-        }
-        let eligibility_changed = binding.status != "active"
-            || binding
-                .repository_ids
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                != request
-                    .repository_ids
-                    .iter()
-                    .collect::<std::collections::BTreeSet<_>>();
-        binding.version = binding.version.checked_add(1).ok_or(Error::Unavailable)?;
-        if eligibility_changed {
-            binding.authority_revision = binding
-                .authority_revision
-                .checked_add(1)
-                .ok_or(Error::Unavailable)?;
-        }
-        binding.status = "active".into();
-        binding.approved_repository_ids = request.repository_ids.clone();
-        binding.repository_ids = request.repository_ids.clone();
-        binding.excluded_repository_ids.retain(|id| {
-            binding.requested_repository_ids.contains(id) && !request.repository_ids.contains(id)
-        });
+        let updated = apply_binding_verification(&binding.scope(), &request.repository_ids)?;
+        binding.apply_scope(updated);
         binding.verified_by = verifier.into();
         binding.verification_ref = request.evidence_ref.clone();
         let approval = BindingApproval {

@@ -1,4 +1,4 @@
-use crate::ValidationError as Error;
+use crate::{validation::validate_evidence_ref, ValidationError as Error};
 
 const MAX_REPOSITORIES: usize = 256;
 
@@ -21,13 +21,10 @@ pub fn validate_binding_verification(
     evidence_ref: &str,
     repository_ids: &[u64],
 ) -> Result<(), Error> {
-    if expected_version == 0
-        || evidence_ref.trim().is_empty()
-        || evidence_ref.len() > 512
-        || evidence_ref.chars().any(char::is_control)
-    {
+    if expected_version == 0 {
         return Err(Error::Invalid);
     }
+    validate_evidence_ref(evidence_ref)?;
     validate_repository_ids(repository_ids)
 }
 

@@ -43,17 +43,28 @@ pub struct Binding {
 }
 
 impl Binding {
-    /// Outside-scope repositories already have no authority. Retain exclusions
-    /// only for the approved/requested scope, never an installation inventory.
-    pub(super) fn exclude_repository(&mut self, id: u64) {
-        if (self.approved_repository_ids.contains(&id)
-            || self.requested_repository_ids.contains(&id))
-            && !self.excluded_repository_ids.contains(&id)
-        {
-            self.excluded_repository_ids.push(id);
-            self.excluded_repository_ids.sort_unstable();
+    pub(super) fn scope(&self) -> cmaeg_github::BindingScope {
+        cmaeg_github::BindingScope {
+            app_id: self.app_id,
+            account_id: self.account_id,
+            status: self.status.clone(),
+            authority_revision: self.authority_revision,
+            version: self.version,
+            repository_ids: self.repository_ids.clone(),
+            requested_repository_ids: self.requested_repository_ids.clone(),
+            approved_repository_ids: self.approved_repository_ids.clone(),
+            excluded_repository_ids: self.excluded_repository_ids.clone(),
         }
-        self.repository_ids.retain(|candidate| *candidate != id);
+    }
+
+    pub(super) fn apply_scope(&mut self, scope: cmaeg_github::BindingScope) {
+        self.status = scope.status;
+        self.authority_revision = scope.authority_revision;
+        self.version = scope.version;
+        self.repository_ids = scope.repository_ids;
+        self.requested_repository_ids = scope.requested_repository_ids;
+        self.approved_repository_ids = scope.approved_repository_ids;
+        self.excluded_repository_ids = scope.excluded_repository_ids;
     }
 }
 
@@ -152,98 +163,16 @@ pub enum TaskResultStatus {
 
 impl Task {
     pub(crate) fn status_for(consumers: &[ActivityConsumer]) -> &'static str {
-        if consumers
-            .iter()
-            .any(|consumer| consumer.state == ConsumerState::Refused)
-        {
-            return "owner_action";
-        }
-        if consumers
-            .iter()
-            .any(|consumer| consumer.state == ConsumerState::Failed)
-        {
-            return "failed";
-        }
-        if consumers
-            .iter()
-            .any(|consumer| consumer.state == ConsumerState::Unknown)
-        {
-            return "recovering";
-        }
-        if !consumers.is_empty()
-            && consumers
-                .iter()
-                .all(|consumer| consumer.state == ConsumerState::Completed)
-        {
-            return "succeeded";
-        }
-        if consumers.iter().any(|consumer| {
-            matches!(
-                consumer.state,
-                ConsumerState::Dispatching | ConsumerState::Accepted | ConsumerState::Produced
-            )
-        }) {
-            return "running";
-        }
-        "queued"
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn consumer(state: ConsumerState) -> ActivityConsumer {
-        ActivityConsumer {
-            refusal_code: None,
-            last_non_admission_code: None,
-            consumer_id: "goal-agent".into(),
-            display_name: None,
-            agent_id: None,
-            execution_reference: None,
-            execution_attributions: Vec::new(),
-            provider: None,
-            conversation_id: None,
-            state,
-            dispatched_at: None,
-            accepted_at: None,
-            produced_at: None,
-            produced_by: None,
-            completed_at: None,
-            response_id: None,
-            deliveries: Vec::new(),
-            media_responses: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn task_status_projection_preserves_recovery_and_terminal_states() {
-        assert_eq!(
-            Task::status_for(&[consumer(ConsumerState::Queued)]),
-            "queued"
-        );
-        assert_eq!(
-            Task::status_for(&[consumer(ConsumerState::Accepted)]),
-            "running"
-        );
-        assert_eq!(
-            Task::status_for(&[consumer(ConsumerState::Unknown)]),
-            "recovering"
-        );
-        assert_eq!(
-            Task::status_for(&[consumer(ConsumerState::Completed)]),
-            "succeeded"
-        );
-        assert_eq!(
-            Task::status_for(&[consumer(ConsumerState::Refused)]),
-            "owner_action"
-        );
-        assert_eq!(
-            Task::status_for(&[
-                consumer(ConsumerState::Completed),
-                consumer(ConsumerState::Failed),
-            ]),
-            "failed"
-        );
+        cmaeg_github::project_task_status(consumers.iter().map(|consumer| match consumer.state {
+            ConsumerState::Received => cmaeg_github::TaskConsumerState::Received,
+            ConsumerState::Queued => cmaeg_github::TaskConsumerState::Queued,
+            ConsumerState::Dispatching => cmaeg_github::TaskConsumerState::Dispatching,
+            ConsumerState::Accepted => cmaeg_github::TaskConsumerState::Accepted,
+            ConsumerState::Produced => cmaeg_github::TaskConsumerState::Produced,
+            ConsumerState::Completed => cmaeg_github::TaskConsumerState::Completed,
+            ConsumerState::Refused => cmaeg_github::TaskConsumerState::Refused,
+            ConsumerState::Failed => cmaeg_github::TaskConsumerState::Failed,
+            ConsumerState::Unknown => cmaeg_github::TaskConsumerState::Unknown,
+        }))
     }
 }

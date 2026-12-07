@@ -268,29 +268,13 @@ pub async fn webhook(
     let gateway = state.github.get().ok_or(Error::Unavailable)?;
     let delivery = header(&headers, "x-github-delivery")?;
     let content_type = header(&headers, "content-type").map_err(|_| Error::MediaType)?;
-    let mut media = content_type.split(';').map(str::trim);
-    if !media
-        .next()
-        .is_some_and(|value| value.eq_ignore_ascii_case("application/json"))
-    {
-        return Err(Error::MediaType);
-    }
-    if let Some(parameter) = media.next() {
-        let (name, value) = parameter.split_once('=').ok_or(Error::MediaType)?;
-        if !name.trim().eq_ignore_ascii_case("charset")
-            || !value.trim().trim_matches('"').eq_ignore_ascii_case("utf-8")
-            || media.next().is_some()
-        {
-            return Err(Error::MediaType);
-        }
-    }
-    if headers.contains_key("content-encoding")
-        && !header(&headers, "content-encoding")
-            .map_err(|_| Error::MediaType)?
-            .eq_ignore_ascii_case("identity")
-    {
-        return Err(Error::MediaType);
-    }
+    let content_encoding = if headers.contains_key("content-encoding") {
+        Some(header(&headers, "content-encoding").map_err(|_| Error::MediaType)?)
+    } else {
+        None
+    };
+    cmaeg_github::validate_webhook_media_type(content_type, content_encoding)
+        .map_err(|_| Error::MediaType)?;
     let event = header(&headers, "x-github-event")?;
     if !super::valid_ref(delivery) || !super::valid_ref(event) {
         return Err(Error::Invalid);
@@ -308,7 +292,7 @@ pub async fn webhook(
     .map_err(|_| Error::Unavailable)??;
     Ok(crate::http::problems::no_store(
         (
-            if created && matches!(receipt.status.as_str(), "pending" | "accepted") {
+            if cmaeg_github::webhook_returns_accepted(created, &receipt.status) {
                 StatusCode::ACCEPTED
             } else {
                 StatusCode::OK

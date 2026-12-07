@@ -192,11 +192,10 @@ impl Gateway {
                 .await
             {
                 Ok(binding)
-                    if binding.status == "active"
-                        && delivery.receipt.repository_id.is_some_and(|id| {
-                            binding.repository_ids.contains(&id)
-                                && !binding.excluded_repository_ids.contains(&id)
-                        }) =>
+                    if delivery
+                        .receipt
+                        .repository_id
+                        .is_some_and(|id| is_repository_approved(&binding.scope(), id)) =>
                 {
                     Some((app, binding))
                 }
@@ -215,20 +214,7 @@ impl Gateway {
             Ok(_) => None,
         };
         if authority_retry || authority.is_none() {
-            for channel_state in &mut dispatch.channels {
-                if channel_state.status == "pending" {
-                    if authority_retry {
-                        channel_state.attempts = channel_state.attempts.saturating_add(1);
-                        channel_state.next_attempt_at =
-                            now.saturating_add(backoff(channel_state.attempts));
-                        channel_state.reason = Some("github_authority_unavailable".into());
-                    } else {
-                        channel_state.status = "refused".into();
-                        channel_state.reason =
-                            Some("github_authority_tightened_before_admission".into());
-                    }
-                }
-            }
+            apply_authority_failure_to_pending(&mut dispatch.channels, now, authority_retry);
         }
         for index in dispatch_batch(&dispatch.channels, now) {
             let channel_state = &mut dispatch.channels[index];
@@ -329,18 +315,7 @@ impl Gateway {
         dispatch.lease = None;
         let has_tasks = !task_ids.is_empty();
         delivery.receipt.task_ids = task_ids;
-        let terminal = dispatch
-            .channels
-            .iter()
-            .all(|channel| matches!(channel.status.as_str(), "dispatched" | "refused"));
-        delivery.receipt.status = if has_tasks {
-            "accepted"
-        } else if terminal {
-            "failed"
-        } else {
-            "pending"
-        }
-        .into();
+        delivery.receipt.status = receipt_status_for_dispatch(&dispatch.channels, has_tasks).into();
         delivery.receipt.dispatch = Some(
             dispatch
                 .channels
@@ -366,21 +341,3 @@ impl Gateway {
         Ok(delivery.receipt)
     }
 }
-
-fn dispatch_batch(channels: &[DispatchChannel], now: i64) -> Vec<usize> {
-    let mut due: Vec<_> = channels
-        .iter()
-        .enumerate()
-        .filter(|(_, channel)| channel.status == "pending" && channel.next_attempt_at <= now)
-        .map(|(index, _)| index)
-        .collect();
-    // Persisted retry deadlines move failed attempts behind older pending work,
-    // including when recovery restarts or ticks arrive after every deadline.
-    due.sort_by_key(|&index| channels[index].next_attempt_at);
-    due.truncate(16);
-    due
-}
-
-#[cfg(test)]
-#[path = "receiver_dispatch_tests.rs"]
-mod tests;
