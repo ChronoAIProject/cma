@@ -12,6 +12,7 @@ const EVIDENCE_BYTES: i32 = 64 * 1024;
 pub(in crate::store) struct TaskEvidence {
     pub observation: Observation,
     pub activity_at: Option<String>,
+    pub task_started_at: Option<String>,
 }
 
 // Avoid combining several individually valid 16 MiB records into an invalid
@@ -31,7 +32,8 @@ pub(super) fn pipeline(agents: &[&Agent], include_activity: bool) -> Vec<Documen
     };
     let mut stages = vec![
         doc! {"$match": {"_id": {"$in": agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>()}}},
-        doc! {"$project": {"_id": 1, "last_seq": 1, "status_agent_id": status_agent_id}},
+        doc! {"$project": {"_id": 1, "last_seq": 1, "status_agent_id": status_agent_id,
+        "active_turn": "$record.conversation.active_turn"}},
         doc! {"$lookup": {
             "from": "agent_log", "localField": "status_agent_id", "foreignField": "agent_id", "as": "latest",
             "pipeline": [
@@ -61,7 +63,7 @@ pub(super) fn pipeline(agents: &[&Agent], include_activity: bool) -> Vec<Documen
             ],
         }},
         doc! {"$project": {
-            "_id": 1, "last_seq": 1, "latest": 1,
+            "_id": 1, "last_seq": 1, "latest": 1, "active_turn": 1,
             "gap": {"$arrayElemAt": ["$gap", 0]},
             "pending": {"$arrayElemAt": ["$pending", 0]},
         }},
@@ -111,6 +113,7 @@ async fn read_batch<'a>(
                 TaskEvidence {
                     observation: (AgentTaskStatus::from_latest(agent, None, None, false), None),
                     activity_at: None,
+                    task_started_at: None,
                 },
             );
         }
@@ -131,10 +134,10 @@ async fn read_batch<'a>(
             let row: Document = cursor.deserialize_current().map_err(unavailable)?;
             let id = row.get_str("_id").map_err(|_| corrupt())?;
             let agent = remaining.remove(id).ok_or_else(corrupt)?;
-            let activity_at = if include_activity {
+            let (activity_at, task_started_at) = if include_activity {
                 activity::read(agent, &row)?
             } else {
-                None
+                (None, None)
             };
             let observation = match decode(agent, &row)? {
                 Some(status) => status,
@@ -145,6 +148,7 @@ async fn read_batch<'a>(
                 TaskEvidence {
                     observation,
                     activity_at,
+                    task_started_at,
                 },
             );
         }
