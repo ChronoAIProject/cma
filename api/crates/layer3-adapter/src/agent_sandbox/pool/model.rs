@@ -291,7 +291,8 @@ fn template_inner(
             "securityContext":{"allowPrivilegeEscalation":false,"privileged":false,
                 "runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001,
                 "seccompProfile":{"type":"RuntimeDefault"},"capabilities":{"drop":["ALL"]}},
-            "resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"cpu":"100m","memory":"64Mi"}},
+            "resources":{"requests":{"cpu":"10m","memory":"16Mi"},
+                "limits":{"cpu":format!("{}m",spec.cpu_millis.max(100)),"memory":format!("{}Mi",spec.memory_mib.max(64))}},
             "volumeMounts":[{"name":"home","mountPath":"/mnt/cma-home","readOnly":false}]
         }]);
     }

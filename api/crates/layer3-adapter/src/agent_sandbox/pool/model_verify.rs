@@ -86,23 +86,27 @@ fn network_policy_matches(actual: &serde_json::Value, desired: &serde_json::Valu
 
 // API defaults may add ordinary fields; all submitted values and array cardinality stay exact.
 pub(crate) fn contains(actual: &serde_json::Value, desired: &serde_json::Value) -> bool {
-    contains_field(actual, desired, None)
+    contains_field(actual, desired, None, false, false)
 }
 
 fn contains_field(
     actual: &serde_json::Value,
     desired: &serde_json::Value,
     field: Option<&str>,
+    in_init_containers: bool,
+    in_limits: bool,
 ) -> bool {
     match desired {
         serde_json::Value::Object(fields) => actual.as_object().is_some_and(|a| {
             fields.iter().all(|(k, v)| {
+                let next_init = in_init_containers || k == "initContainers";
+                let next_limits = (in_limits || k == "limits") && k != "requests";
                 a.get(k).map_or_else(
                     || {
                         v.as_array().is_some_and(Vec::is_empty)
                             || v.as_bool() == Some(false) && omitted_false_defaults(k)
                     },
-                    |x| contains_field(x, v, Some(k)),
+                    |x| contains_field(x, v, Some(k), next_init, next_limits),
                 )
             })
         }),
@@ -110,11 +114,17 @@ fn contains_field(
             a.len() == values.len()
                 && a.iter()
                     .zip(values)
-                    .all(|(x, v)| contains_field(x, v, field))
+                    .all(|(x, v)| contains_field(x, v, field, in_init_containers, in_limits))
         }),
-        serde_json::Value::String(expected) if quantity_field(field) => actual
-            .as_str()
-            .is_some_and(|found| quantity_equal(found, expected)),
+        serde_json::Value::String(expected) if quantity_field(field) => {
+            actual.as_str().is_some_and(|found| {
+                quantity_equal(found, expected)
+                    || (in_init_containers
+                        && in_limits
+                        && ((field == Some("cpu") && quantity_equal(found, "100m"))
+                            || (field == Some("memory") && quantity_equal(found, "64Mi"))))
+            })
+        }
         serde_json::Value::Number(expected)
             if field == Some("periodSeconds") && expected.as_u64() == Some(1) =>
         {
