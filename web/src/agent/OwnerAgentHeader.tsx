@@ -32,8 +32,12 @@ export function OwnerAgentHeader({
   const client = useCmaClient();
   const source = detail.workspace.source;
   const repository =
-    !readOnly && !header.detailsUnavailable && source?.type !== 'empty' && source
-      ? URL.parse(source.url)?.pathname.replace(/^\/|\.git$/g, '')
+    !readOnly &&
+    !header.detailsUnavailable &&
+    source &&
+    source.type !== 'empty' &&
+    URL.canParse(source.url)
+      ? new URL(source.url).pathname.replace(/^\/|\.git$/g, '')
       : undefined;
   const sandbox = header.parentSandbox ?? detail.sandbox;
   const configReason = agentConfigurationReason({
