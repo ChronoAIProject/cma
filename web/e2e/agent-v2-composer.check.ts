@@ -123,6 +123,14 @@ for (const theme of ['light', 'dark']) {
         kind: 'execute',
         status: 'running',
       });
+      fixture.append({
+        type: 'tool_updated',
+        call_id: 'ongoing',
+        title: null,
+        status: 'running',
+        output: { text: 'Recorded command output', truncated: false },
+      });
+      await expect(page.getByLabel('Latest recorded output')).toHaveText('Recorded command output');
       await page.getByRole('button', { name: 'View activity', exact: true }).click();
       await expect(page.locator('.thinking__activity')).toContainText('Continue original work');
       await field.fill('Keep this next draft');

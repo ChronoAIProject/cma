@@ -15,7 +15,7 @@ import { StateDot } from '../ui/StateDot';
 import { ToolIcon } from './ToolIcon';
 import './ToolCallRows.css';
 
-function ToolCallLine({
+export function ToolCallLine({
   tool,
   activeRunId,
 }: {
@@ -113,6 +113,7 @@ function ToolCallLine({
           {tool.output || (running && !open) ? (
             <pre
               className={open ? undefined : 'tool-call__live-output'}
+              aria-live={running ? 'off' : undefined}
               aria-label={
                 open
                   ? category === 'edit'
@@ -178,10 +179,6 @@ export const ToolCallGroup = memo(function ToolCallGroup({
 }) {
   const [open, setOpen] = useState(false);
   const rowsId = useId();
-  const liveCommands = group.items.filter(
-    (tool) => toolOutcome(tool, activeRunId) === 'running' && toolCategory(tool) === 'command',
-  );
-  const visible = open || liveCommands.length > 0;
   const summary = summarizeTools(group.items);
   const failures = group.items.filter((tool) => toolOutcome(tool, activeRunId) === 'failed').length;
   return (
@@ -190,7 +187,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
         type="button"
         className="tool-calls__toggle"
         aria-expanded={open}
-        aria-controls={visible ? rowsId : undefined}
+        aria-controls={open ? rowsId : undefined}
         onClick={() => setOpen(!open)}
       >
         <span className="tool-calls__chevron" aria-hidden="true">
@@ -220,9 +217,9 @@ export const ToolCallGroup = memo(function ToolCallGroup({
           </>
         ) : null}
       </button>
-      {visible ? (
-        <div className="tool-calls__rows" id={rowsId} onFocus={() => setOpen(true)}>
-          {(open ? group.items : liveCommands).map((tool) => (
+      {open ? (
+        <div className="tool-calls__rows" id={rowsId}>
+          {group.items.map((tool) => (
             <ToolCallLine key={tool.id} tool={tool} activeRunId={activeRunId} />
           ))}
         </div>

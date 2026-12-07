@@ -13,6 +13,8 @@ import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { useMessageFeedback } from './useMessageFeedback';
 import { OwnerMessageStream } from './OwnerMessageStream';
+import { ToolCallLine } from './ToolCallRows';
+import { toolOutcome } from './toolStatus';
 import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
@@ -357,6 +359,18 @@ export function ActiveAgentSurface({
                 : undefined
             }
           >
+            {!accessUncertain && !historyIncomplete
+              ? conversation.toolCalls.map((tool) =>
+                  tool.kind === 'execute' &&
+                  toolOutcome(tool, conversation.activeRunId) === 'running' ? (
+                    <ToolCallLine
+                      key={tool.id}
+                      tool={tool}
+                      activeRunId={conversation.activeRunId}
+                    />
+                  ) : null,
+                )
+              : null}
             <AgentCommandNotices
               key={JSON.stringify([agentId, viewerId])}
               controller={controller}

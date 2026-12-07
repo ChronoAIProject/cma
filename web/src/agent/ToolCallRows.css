@@ -33,13 +33,19 @@
 }
 .tool-calls__rows {
   margin-top: 4px;
+  overflow: clip;
+}
+.tool-calls__rows,
+.agent-event--tool[data-outcome='running'] {
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 14px;
   background: var(--dsw-alias-bg-layer-1);
-  overflow: clip;
 }
 .agent-event--tool {
   min-width: 0;
+}
+.agent-event--tool[data-outcome='running'] {
+  margin-block: 8px;
 }
 .agent-event--tool + .agent-event--tool {
   border-top: 1px solid var(--dsw-alias-border-l1);

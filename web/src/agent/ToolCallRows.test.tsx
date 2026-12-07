@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ToolCall } from './model';
 import { conversationFromTranscript, foldAgentEvent } from './conversation';
 import type { AgentEvent } from '../api/types';
-import { ToolCallGroup, ToolCallRow } from './ToolCallRows';
+import { ToolCallGroup, ToolCallLine, ToolCallRow } from './ToolCallRows';
 import type { ToolGroup } from './timeline';
 import { AgentComputerObservation } from './environment/observation';
 import { ComputerContext } from './environment/context';
@@ -44,14 +44,14 @@ describe('ToolCallRow', () => {
     else expect(row.querySelector('.tool-call__duration')).toBeNull();
   });
 
-  it('shows one active command and output tail before the group opens', () => {
+  it('shows the output tail on an active command before its details open', () => {
     const stdout = 'old data '.repeat(300) + 'latest';
     const tool = call('a', 'in_progress', { output: { text: stdout, truncated: true } });
-    const view = render(<ToolCallRow tool={tool} activeRunId="1" />);
+    const view = render(<ToolCallLine tool={tool} activeRunId="1" />);
     const tail = screen.getByLabelText('Latest recorded output');
     expect(tail.textContent).toBe(stdout.slice(-2000));
     expect(screen.getAllByRole('article')).toHaveLength(1);
-    view.rerender(<ToolCallRow tool={{ ...tool, status: 'completed' }} />);
+    view.rerender(<ToolCallLine tool={{ ...tool, status: 'completed' }} />);
     expect(screen.queryByLabelText('Latest recorded output')).toBeNull();
   });
 
