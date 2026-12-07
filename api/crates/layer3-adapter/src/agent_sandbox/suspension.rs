@@ -8,8 +8,8 @@ use std::time::Duration;
 
 #[path = "suspension_native.rs"]
 mod native;
-pub(super) use native::validate_successor;
 use native::{runtime_generation, transition_version, validate_permit, validate_permit_identity};
+pub(super) use native::{validate_successor, SuspendHandoff};
 
 const TRANSITION_FENCE_ANNOTATION: &str = "cma/runtime-transition-fence";
 
@@ -58,14 +58,18 @@ impl AgentSandboxClient {
         {
             return Err(rejected("runtime transition has already been fenced"));
         }
-        Ok(RuntimeTransitionPermit {
+        let permit = RuntimeTransitionPermit {
             runtime: runtime.clone(),
             generation,
             controller_uid: uid.to_owned(),
             resource_version: transition_version(&actual, None)?.to_owned(),
             operation_id: operation_id.to_owned(),
             action,
-        })
+        };
+        if action == RuntimeTransitionAction::Suspend {
+            self.remember_prepared_suspend(runtime, request, home, &permit, desired, actual);
+        }
+        Ok(permit)
     }
 
     pub(crate) async fn fence_transition(
@@ -74,6 +78,7 @@ impl AgentSandboxClient {
         permit: &RuntimeTransitionPermit,
     ) -> Result<()> {
         let (name, _) = validate_permit_identity(runtime, permit)?;
+        self.suspend_handoff.invalidate(runtime);
         let actual = self
             .get(runtime)
             .await?
@@ -162,6 +167,12 @@ impl AgentSandboxClient {
         home: Option<&HomeVolumeAttachment>,
         permit: Option<&RuntimeTransitionPermit>,
     ) -> Result<()> {
+        if self
+            .try_suspend_from_prepared_handoff(runtime, request, home, permit)
+            .await?
+        {
+            return Ok(());
+        }
         let (name, uid) = parse_handle(runtime)?;
         let (mut desired, prefetched) = self
             .resolve_desired_for_transition(runtime, request, home)
@@ -197,6 +208,7 @@ impl AgentSandboxClient {
             }
             self.matches(&updated, &desired)?;
             if permit.is_some() {
+                self.remember_suspended_native(runtime, request, home, desired, updated.clone());
                 self.request_graceful_pod_delete(name, &updated, observed_pod)
                     .await;
                 return Ok(());
@@ -413,6 +425,12 @@ impl AgentSandboxClient {
         request: &ProviderSandboxRequest,
         home: Option<&HomeVolumeAttachment>,
     ) -> Result<()> {
+        if let Some((desired, updated)) = self.take_suspended_native(runtime, request, home)? {
+            return self
+                .wait_suspended_object(runtime, &desired, Some(updated))
+                .await
+                .map(|_| ());
+        }
         let (_, uid) = parse_handle(runtime)?;
         let (mut desired, prefetched) = self
             .resolve_desired_for_transition(runtime, request, home)

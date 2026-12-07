@@ -1,4 +1,5 @@
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::sandbox::agent_worker::{CapacityRecoveryReconnect, ReconnectAction};
@@ -7,6 +8,8 @@ use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentLifecycleStore, SandboxStoreError,
 };
 use layer2_core::AgentId;
+use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use super::{LiveAgentRegistry, RegistryEntry};
 use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
@@ -14,6 +17,55 @@ use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
 mod missing;
 
 const RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
+const ON_DEMAND_ATTACHMENT_TTL: Duration = Duration::from_secs(120);
+const MAX_ON_DEMAND_ATTACHMENTS: usize = 1024;
+
+/// Tracks idle `Ready` Agents that an admitted command or interaction actively
+/// needs attached, keeping freshly revived dormant slots unmaterialized until
+/// demand arrives.
+pub(crate) struct OnDemandAttachments {
+    requested: Mutex<HashMap<AgentId, Instant>>,
+    wake: Arc<Notify>,
+}
+
+impl OnDemandAttachments {
+    pub(crate) fn new(wake: Arc<Notify>) -> Self {
+        Self {
+            requested: Mutex::new(HashMap::new()),
+            wake,
+        }
+    }
+
+    pub(crate) fn request(&self, agent_id: &AgentId) {
+        let now = Instant::now();
+        let mut requested = self
+            .requested
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if requested.len() >= MAX_ON_DEMAND_ATTACHMENTS {
+            requested.retain(|_, until| now < *until);
+        }
+        requested.insert(agent_id.clone(), now + ON_DEMAND_ATTACHMENT_TTL);
+        drop(requested);
+        self.wake.notify_one();
+    }
+
+    pub(crate) fn is_requested(&self, agent_id: &AgentId) -> bool {
+        let now = Instant::now();
+        self.requested
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(agent_id)
+            .is_some_and(|until| now < *until)
+    }
+
+    pub(crate) fn clear(&self, agent_id: &AgentId) {
+        self.requested
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(agent_id);
+    }
+}
 
 enum ConnectionEnd {
     Recorder,
@@ -48,16 +100,27 @@ pub(crate) trait LiveAgentConnectionLossHandler: Send + Sync {
 pub(crate) struct DurableAgentConnectionLossHandler {
     store: Arc<dyn AgentLifecycleStore>,
     capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
+    on_demand: Option<Arc<OnDemandAttachments>>,
 }
 
 impl DurableAgentConnectionLossHandler {
+    #[cfg(test)]
     pub(crate) fn with_capacity_recovery(
         store: Arc<dyn AgentLifecycleStore>,
         capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
     ) -> Arc<Self> {
+        Self::with_capacity_and_on_demand(store, capacity_restart, None)
+    }
+
+    pub(crate) fn with_capacity_and_on_demand(
+        store: Arc<dyn AgentLifecycleStore>,
+        capacity_restart: Arc<OnceLock<Arc<dyn CapacityRecoveryReconnect>>>,
+        on_demand: Option<Arc<OnDemandAttachments>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             store,
             capacity_restart,
+            on_demand,
         })
     }
 }
@@ -74,6 +137,11 @@ impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
 
     async fn missing_attachment(&self, target: &AgentRuntimeTarget, registry: &LiveAgentRegistry) {
         let result = self.schedule_missing(target, registry).await;
+        if result == missing::MissingRecovery::ReconciliationPending {
+            if let Some(on_demand) = &self.on_demand {
+                on_demand.request(&target.agent_id);
+            }
+        }
         tracing::info!(agent_id = %target.agent_id, outcome = ?result,
             "Claimed command attachment recovery decision");
     }

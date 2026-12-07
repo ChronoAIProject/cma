@@ -40,7 +40,26 @@ pub(in crate::hosted::provider_transport) fn cancel_runtime(
             }
         }
     }
+    if let Some(openings) = state.opening_attachments.remove(handle) {
+        for opening in openings {
+            if let Some(cancelled) = opening.upgrade() {
+                cancelled.send_replace(true);
+            }
+        }
+    }
     sessions.notify_waiters();
+}
+
+pub(in crate::hosted::provider_transport) fn register_opening_attachment(
+    state: &mut TransportState,
+    handle: &RuntimeHandle,
+) -> (Arc<watch::Sender<bool>>, watch::Receiver<bool>) {
+    let tx = Arc::new(watch::channel(false).0);
+    let rx = tx.subscribe();
+    let entries = state.opening_attachments.entry(handle.clone()).or_default();
+    entries.retain(|entry| entry.strong_count() > 0);
+    entries.push(Arc::downgrade(&tx));
+    (tx, rx)
 }
 
 pub(in crate::hosted::provider_transport) fn cancel_all_incarnation(

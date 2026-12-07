@@ -287,11 +287,15 @@ impl SandboxLifecycleComposition {
                 let _ = command_wake.send(agent_id.clone());
             }));
         }
+        let lazy_idle_attachments = Arc::new(super::live_agents::OnDemandAttachments::new(
+            Arc::clone(&ownership_acquired),
+        ));
         let scoped_agent_startup = config.ownership.is_some();
         let mut agent_config =
             AgentWorkerConfig::new(config.holder.clone(), config.deployment_id.clone())
                 .with_parent_readiness(Arc::clone(&dependencies.store.agent_parent_ready))
                 .with_command_wake(dependencies.store.agent_turn_terminal.clone())
+                .with_lazy_idle_attachments(lazy_idle_attachments)
                 .with_ownership(config.ownership.clone())
                 .with_skip_ineligible_reconciliation(config.skip_ineligible_reconciliation)
                 .with_defer_foreign_reconciliation(config.defer_foreign_reconciliation)

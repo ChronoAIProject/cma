@@ -117,6 +117,7 @@ pub struct AgentSandboxClient {
     native_home_scope: HomeVolumeScope,
     legacy_home_scope: HomeVolumeScope,
     staging_startup_failure: Option<crate::runtime_bootstrap::StagingStartupFailure>,
+    suspend_handoff: std::sync::Arc<suspension::SuspendHandoff>,
     pub(crate) runtime_capacity: std::sync::Arc<RuntimeCapacityAuthority>,
     #[cfg(test)]
     runtime_requests: std::sync::Arc<tokio::sync::Semaphore>,
@@ -198,6 +199,7 @@ impl AgentSandboxClient {
             )?,
             native_home_scope,
             staging_startup_failure: None,
+            suspend_handoff: std::sync::Arc::default(),
             scope,
             config,
             #[cfg(test)]

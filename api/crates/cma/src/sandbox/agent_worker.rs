@@ -14,7 +14,9 @@ use layer3_adapter::SandboxAdapter;
 use tokio::sync::Semaphore;
 
 use super::agent_skills::AgentSkillResolver;
-use super::live_agents::{DurableAgentConnectionLossHandler, LiveAgentRegistry};
+use super::live_agents::{
+    DurableAgentConnectionLossHandler, LiveAgentRegistry, OnDemandAttachments,
+};
 
 mod acquisition_backoff;
 mod attempt;
@@ -103,6 +105,7 @@ pub(crate) struct AgentWorkerConfig {
     pub open_timeout: Duration,
     parent_readiness: Option<Arc<tokio::sync::Notify>>,
     command_wake: Option<tokio::sync::broadcast::Sender<AgentId>>,
+    pub(super) lazy_idle_attachments: Option<Arc<OnDemandAttachments>>,
 }
 
 impl AgentWorkerConfig {
@@ -128,6 +131,7 @@ impl AgentWorkerConfig {
             open_timeout: DEFAULT_OPEN_TIMEOUT,
             parent_readiness: None,
             command_wake: None,
+            lazy_idle_attachments: None,
         }
     }
 
@@ -202,6 +206,14 @@ impl AgentWorkerConfig {
         self.command_wake = Some(wake);
         self
     }
+
+    pub(crate) fn with_lazy_idle_attachments(
+        mut self,
+        on_demand: Arc<OnDemandAttachments>,
+    ) -> Self {
+        self.lazy_idle_attachments = Some(on_demand);
+        self
+    }
 }
 
 pub(crate) struct AgentWorker {
@@ -234,9 +246,10 @@ impl AgentWorker {
     pub fn new(dependencies: AgentWorkerDependencies, config: AgentWorkerConfig) -> Arc<Self> {
         let capacity_restart = Arc::new(OnceLock::new());
         dependencies.registry.install_connection_loss_handler(
-            DurableAgentConnectionLossHandler::with_capacity_recovery(
+            DurableAgentConnectionLossHandler::with_capacity_and_on_demand(
                 dependencies.store.clone(),
                 capacity_restart.clone(),
+                config.lazy_idle_attachments.clone(),
             ),
         );
         Arc::new(Self {
@@ -348,6 +361,24 @@ impl AgentWorker {
             .await
     }
 
+    pub(super) fn defer_idle_ready(
+        &self,
+        candidate: &layer2_core::sandbox::store::AgentConnectionRecoveryCandidate,
+    ) -> bool {
+        self.config
+            .lazy_idle_attachments
+            .as_ref()
+            .is_some_and(|on_demand| {
+                !candidate.active_work && !on_demand.is_requested(&candidate.agent_id)
+            })
+    }
+
+    pub(super) fn clear_on_demand_attachment(&self, agent_id: &AgentId) {
+        if let Some(on_demand) = &self.config.lazy_idle_attachments {
+            on_demand.clear(agent_id);
+        }
+    }
+
     pub(super) fn wake_command_scheduler(&self, agent_id: &AgentId) {
         if let Some(wake) = &self.config.command_wake {
             let _ = wake.send(agent_id.clone());
@@ -438,5 +469,20 @@ mod tests {
         assert!(Arc::clone(&slots).try_acquire_owned().is_err());
         drop(permits.pop());
         assert!(Arc::clone(&slots).try_acquire_owned().is_ok());
+    }
+
+    #[tokio::test]
+    async fn on_demand_attachments_request_wakes_and_clears_idle_agents() {
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let on_demand = OnDemandAttachments::new(Arc::clone(&wake));
+        let idle = AgentId("agt_idle_revived".into());
+        assert!(!on_demand.is_requested(&idle));
+        on_demand.request(&idle);
+        assert!(on_demand.is_requested(&idle));
+        tokio::time::timeout(Duration::from_millis(50), wake.notified())
+            .await
+            .expect("on-demand attachment request wakes reconciliation");
+        on_demand.clear(&idle);
+        assert!(!on_demand.is_requested(&idle));
     }
 }
