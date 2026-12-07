@@ -230,6 +230,10 @@ body[data-ds-dark-theme] {
 }
 
 body {
+  --dsw-specific-sidebar-new-current: var(--dsw-alias-bg-layer-3);
+}
+
+body {
   --dsw-specific-task-page: var(--dsw-alias-bg-base);
   --dsw-specific-task-shell: var(--dsw-alias-bg-layer-2);
   --dsw-specific-task-border: var(--dsw-alias-border-l1);
