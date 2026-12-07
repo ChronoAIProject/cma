@@ -201,6 +201,7 @@ for (const theme of ['light', 'dark']) {
       expect(fixture.errors).toEqual([]);
 
       fixture.append({ type: 'tool_updated', call_id: 'ongoing', title: null, status: 'failed' });
+      fixture.append({ type: 'message', role: 'assistant', content: 'The command failed.' });
       fixture.append({ type: 'turn_completed', turn_sequence: 1 });
       await page.setViewportSize({ width: 195, height: 422 });
       const failedSummary = transcript.getByRole('button', {
@@ -209,11 +210,24 @@ for (const theme of ['light', 'dark']) {
       });
       await failedSummary.focus();
       await expect(failedSummary).toBeFocused();
+      await failedSummary.scrollIntoViewIfNeeded();
+      await expect(failedSummary).toBeInViewport({ ratio: 1 });
+
+      const actions = transcript.getByRole('group', { name: 'Message actions', exact: true });
+      const copy = actions.getByRole('button', { name: 'Copy content', exact: true });
+      const helpful = actions.getByRole('button', { name: 'Helpful', exact: true });
+      const improve = actions.getByRole('button', { name: 'Needs improvement', exact: true });
+      await expect(improve).toBeEnabled();
+      await copy.scrollIntoViewIfNeeded();
+      await copy.focus();
+      await page.keyboard.press('Tab');
+      await expect(helpful).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(improve).toBeFocused();
       await expect
         .poll(() => transcript.evaluate((element) => element.scrollWidth - element.clientWidth))
         .toBe(0);
-      await failedSummary.scrollIntoViewIfNeeded();
-      await expect(failedSummary).toBeInViewport({ ratio: 1 });
+      await expect(improve).toBeInViewport({ ratio: 1 });
     } finally {
       await fixture.close(page);
     }

@@ -368,9 +368,6 @@
 .message__timestamp {
   font-variant-numeric: tabular-nums;
 }
-.message-footer__actions {
-  flex-wrap: nowrap;
-}
 /* Icons are always visible. Supplemental time reveals without moving controls. */
 .message__timestamp {
   opacity: 0;
