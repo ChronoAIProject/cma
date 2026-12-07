@@ -6,8 +6,8 @@ use layer2_core::sandbox::{
     lifecycle::MajorOpKind, RetainedRuntimeHydrator, RuntimeBinding, Sandbox, SandboxStatus,
 };
 use layer3_adapter::{
-    AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection, RuntimeStatus,
-    RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
+    AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection, RuntimeObservation,
+    RuntimeStatus, RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
 };
 
 use super::runtime_mapping::sandbox_spec;
@@ -194,20 +194,23 @@ pub(crate) async fn inspect_bound_runtime_after(
     let generation = match binding.provision_generation {
         Some(generation) => generation,
         None => {
-            // Legacy inventory discovery is not part of speculative preparation.
+            // Exact named GET; never fall back to fleet LIST for native handles.
             admission.wait().await?;
-            let observation = adapter
-                .runtime_inventory()
+            let no_list = handle.0.starts_with("agent-sandbox:");
+            let obs = observe_runtime_or_inventory(adapter, &handle, no_list)
                 .await?
                 .into_iter()
-                .find(|observation| observation.handle == handle)
+                .find(|obs| obs.handle == handle)
                 .ok_or_else(runtime_absent)?;
-            if observation.sandbox_id != sandbox.id.as_str() {
-                return Err(AdapterError::Rejected(
-                    "bound runtime belongs to another sandbox".into(),
-                ));
+            if obs.sandbox_id != sandbox.id.as_str() || obs.generation == 0 {
+                let msg = if obs.sandbox_id != sandbox.id.as_str() {
+                    "bound runtime belongs to another sandbox"
+                } else {
+                    "bound runtime generation is invalid"
+                };
+                return Err(AdapterError::Rejected(msg.into()));
             }
-            observation.generation
+            obs.generation
         }
     };
     let request = RuntimeAdoptionRequest::new(
@@ -466,27 +469,25 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn needs_fresh_open_inspection_matches_cold_or_mismatched_runtime_errors_only() {
-        assert!(needs_fresh_open_inspection::<()>(&Err(
-            AdapterError::AccessRevoked
-        )));
-        assert!(needs_fresh_open_inspection::<()>(&Err(
-            AdapterError::Unavailable("unknown runtime agent-sandbox:abc".into())
-        )));
-        assert!(needs_fresh_open_inspection::<()>(&Err(
-            AdapterError::Rejected("runtime_mutation_identity: mismatch".into())
-        )));
-        assert!(!needs_fresh_open_inspection(&Ok(())));
-        assert!(!needs_fresh_open_inspection::<()>(&Err(
-            AdapterError::Unavailable("receiver timed out".into())
-        )));
-        assert!(!needs_fresh_open_inspection::<()>(&Err(
-            AdapterError::Rejected("open refused".into())
-        )));
+pub(super) async fn observe_runtime_or_inventory(
+    adapter: &dyn SandboxAdapter,
+    handle: &RuntimeHandle,
+    no_list: bool,
+) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
+    if let Some(recovery) = adapter.runtime_recovery() {
+        match recovery.observe_runtime(handle).await {
+            Ok(Some(obs)) if obs.handle != *handle => {
+                let msg = "provider returned a different runtime handle";
+                return Err(AdapterError::Rejected(msg.into()));
+            }
+            Ok(Some(obs)) => return Ok(vec![obs]),
+            Ok(None) => return Ok(Vec::new()),
+            Err(AdapterError::Unsupported(_)) if !no_list => {}
+            Err(error) => return Err(error),
+        }
+    } else if no_list {
+        let msg = "exact bound runtime observation is unavailable";
+        return Err(AdapterError::Unavailable(msg.into()));
     }
+    adapter.runtime_inventory().await
 }

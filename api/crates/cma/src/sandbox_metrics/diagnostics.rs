@@ -5,6 +5,9 @@ use layer3_adapter::agent_sandbox::MetricCandidate;
 use std::collections::BTreeSet;
 impl MetricsWorkers {
     pub(super) async fn diagnostics(&self, holder: &str) -> Result<()> {
+        if !self.diagnostics_enabled() {
+            return Err(MetricsError::Unavailable);
+        }
         let Some(native) = &self.native else {
             return Ok(());
         };

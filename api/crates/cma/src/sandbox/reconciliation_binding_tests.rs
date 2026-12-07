@@ -453,3 +453,183 @@ async fn native_claim_waits_for_exact_runtime_proof_before_reclamation() {
         [local.rows[1].request.volume_id.clone()]
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn wpv2_bound_runtime_recovery_uses_named_get_and_never_lists() {
+    use crate::sandbox::runtime_mapping::sandbox_spec;
+    use layer2_core::sandbox::{
+        RuntimeBinding, SandboxCredentialAuthority, SandboxPolicy, SandboxWorkState,
+    };
+    use layer3_adapter::{
+        codex::{CodexAdapter, CodexSandboxSpec},
+        hosted::{HostedBackend, InMemoryHostedBackend},
+        provider::ProviderSandboxRequest,
+        wire::{RequestFrame, ResponseFrame},
+        AdapterError, RuntimeHandle, RuntimeProvisionRequest, SandboxAdapter,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct NoListBackend {
+        inner: InMemoryHostedBackend,
+        observe_calls: AtomicUsize,
+        unsupported_observe: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl HostedBackend for NoListBackend {
+        async fn provision(
+            &self,
+            request: ProviderSandboxRequest,
+        ) -> layer3_adapter::Result<RuntimeHandle> {
+            self.inner.provision(request).await
+        }
+
+        async fn inventory(&self) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
+            panic!("forbidden Sandbox fleet LIST during WPv2 bound runtime recovery")
+        }
+
+        async fn observe_runtime(
+            &self,
+            handle: &RuntimeHandle,
+        ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+            self.observe_calls.fetch_add(1, Ordering::SeqCst);
+            if self.unsupported_observe.load(Ordering::SeqCst) {
+                return Err(AdapterError::Unsupported(
+                    "exact runtime observation disabled".into(),
+                ));
+            }
+            Ok(self
+                .inner
+                .inventory()
+                .await?
+                .into_iter()
+                .find(|observation| observation.handle == *handle))
+        }
+
+        async fn adopt(
+            &self,
+            handle: &RuntimeHandle,
+            request: &ProviderSandboxRequest,
+        ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+            self.inner.adopt(handle, request).await
+        }
+
+        async fn exchange(
+            &self,
+            handle: &RuntimeHandle,
+            request: RequestFrame,
+        ) -> layer3_adapter::Result<ResponseFrame> {
+            self.inner.exchange(handle, request).await
+        }
+
+        async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+            self.inner.teardown(handle).await
+        }
+    }
+
+    let backend = Arc::new(NoListBackend {
+        inner: InMemoryHostedBackend::default(),
+        observe_calls: AtomicUsize::new(0),
+        unsupported_observe: AtomicBool::new(false),
+    });
+    let spec = CodexSandboxSpec::default();
+    let image = spec.deployment.image.uri.clone();
+    let adapter: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::new(backend.clone(), spec));
+    let store = fixtures::Store::new(Duration::ZERO);
+    let past = rfc3339_at(SystemTime::now() - Duration::from_secs(60));
+    let mut row = sandbox(0);
+    row.status = SandboxStatus::Active;
+    row.hydrate_operation_lease(None);
+    row.created_at = past.clone();
+    row.updated_at = past.clone();
+    row.last_activity_at = past.clone();
+    row.work = SandboxWorkState::settled(past.clone());
+    row.credential.key_generation = 1;
+    row.credential.delivered = true;
+    row.credential.current = Some(SandboxCredentialAuthority {
+        generation: 1,
+        provider_key_id: "provider-key".into(),
+        provider_state_version: 1,
+        issued_at: past.clone(),
+        expires_at: rfc3339_at(SystemTime::now() + Duration::from_secs(3600)),
+        grant_fingerprint: "a".repeat(64),
+    });
+    let runtime_spec = sandbox_spec(&row, "test").unwrap();
+    let handle = adapter
+        .provision_runtime(&RuntimeProvisionRequest::new(1, runtime_spec))
+        .await
+        .unwrap();
+    // Legacy binding without provision_generation: must adopt via named GET, zero LISTs.
+    row.runtime = Some(RuntimeBinding {
+        runtime_id: handle.0.clone(),
+        runtime_version: image,
+        provision_generation: None,
+        boot_id: None,
+        bound_at: past,
+    });
+    row.validate().unwrap();
+    store.inner.create_sandbox(row.clone()).await.unwrap();
+
+    let policy = SandboxPolicy {
+        max_sandboxes_per_owner: 10,
+        max_sandboxes_per_visitor: 1,
+        inactivity_pause_after_seconds: 900,
+        checkpoint_interval_seconds: layer2_core::DEFAULT_CHECKPOINT_INTERVAL_SECONDS,
+        retention_grace: Duration::from_secs(60),
+        baseline_services: vec![],
+    };
+    let reconciler =
+        SandboxReconciler::new(store.clone(), adapter, Arc::new(policy), "test".into());
+    reconciler.set_skip_k8s_orphan_inventory(true);
+
+    // 1. Live legacy binding adopts via named GET and records generation = Some(1) without LIST.
+    assert!(reconciler
+        .reconcile_binding(
+            &row,
+            &[],
+            SystemTime::now() - Duration::from_secs(30),
+            false
+        )
+        .await
+        .unwrap());
+    assert_eq!(backend.observe_calls.load(Ordering::SeqCst), 1);
+    let adopted = store.inner.get_sandbox(&row.id).await.unwrap().unwrap();
+    assert_eq!(
+        adopted
+            .runtime
+            .as_ref()
+            .and_then(|binding| binding.provision_generation),
+        Some(1)
+    );
+
+    // 2. When observe_runtime returns Unsupported under WPv2, fail closed without LIST fallback.
+    backend.unsupported_observe.store(true, Ordering::SeqCst);
+    assert!(reconciler
+        .reconcile_binding(
+            &adopted,
+            &[],
+            SystemTime::now() - Duration::from_secs(1),
+            false
+        )
+        .await
+        .is_err());
+    assert_eq!(backend.observe_calls.load(Ordering::SeqCst), 2);
+    backend.unsupported_observe.store(false, Ordering::SeqCst);
+
+    // 3. When the bound runtime disappears, named GET proves absence and triggers recovery without LIST.
+    backend.teardown(&handle).await.unwrap();
+    let before = backend.observe_calls.load(Ordering::SeqCst);
+    assert!(reconciler
+        .reconcile_binding(
+            &adopted,
+            &[],
+            SystemTime::now() - Duration::from_secs(1),
+            false
+        )
+        .await
+        .unwrap());
+    assert_eq!(backend.observe_calls.load(Ordering::SeqCst), before + 1);
+    let recovered = store.inner.get_sandbox(&adopted.id).await.unwrap().unwrap();
+    assert_ne!(recovered.status, SandboxStatus::Active);
+}
