@@ -2,9 +2,7 @@ use layer2_core::now_rfc3339;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{AgentContextError, SandboxLifecycleCommandError};
 
-use super::execution::{
-    authority_readiness, authorization_error_kind, check_lineage_target, ResourceCommandExecution,
-};
+use super::execution::{authority_readiness, authorization_error_kind, ResourceCommandExecution};
 
 impl ResourceCommandExecution {
     pub(super) async fn prepare(
@@ -36,7 +34,8 @@ impl ResourceCommandExecution {
             return Err(Error::StateChanged);
         }
         // Revival authorization already verifies retained custody and Agent/Sandbox
-        // access; commit fences the exact durable command row in Mongo.
+        // access; `revive_for_command` reads one snapshot for target/prerequisite
+        // checks and scheduling, and commit fences the exact command row in Mongo.
         let authority = observe_command_preparation(
             command,
             "revival_authorization",
@@ -62,13 +61,6 @@ impl ResourceCommandExecution {
                     | CommandAuthorizationError::RenewalRequired => Error::AuthorityUnavailable,
                 })?;
         }
-        let snapshot = authority
-            .current_snapshot()
-            .await
-            .map_err(|error| readiness_error(authority_readiness(error.into())))?;
-        let agent = snapshot.lineage.agent.ok_or(Error::AuthorityUnavailable)?;
-        check_lineage_target(&agent, &snapshot.lineage.sandbox, command, false)
-            .map_err(readiness_error)?;
         self.context
             .prepare_command_input(authority)
             .await

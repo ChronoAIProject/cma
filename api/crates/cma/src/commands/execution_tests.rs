@@ -235,3 +235,37 @@ fn inspect_target_defers_ordinary_appends_while_first_message_is_unsettled() {
         ))
     );
 }
+
+#[test]
+fn inspect_target_short_circuits_paused_message_directly_to_preparation() {
+    let mut sandbox = active_sandbox();
+    sandbox.status = SandboxStatus::Paused;
+    let mut agent = ready_agent(&sandbox);
+    agent.status = AgentStatus::Paused;
+    let message = admitted(&agent, AgentCommand::message("wake up"), None);
+    assert_eq!(
+        inspect_lineage_target(&agent, &sandbox, &message),
+        Err(CommandReadiness::NeedsPreparation)
+    );
+
+    let mut startup = message.clone();
+    startup.receipt.envelope.authorization.authority_id =
+        format!("agent-startup:{}", "a".repeat(64));
+    assert_eq!(inspect_lineage_target(&agent, &sandbox, &startup), Ok(()));
+
+    let interrupt = admitted(&agent, AgentCommand::Interrupt, Some(1));
+    assert_eq!(
+        inspect_lineage_target(&agent, &sandbox, &interrupt),
+        Err(CommandReadiness::Reject(
+            CommandFailureCode::TargetTurnChanged
+        ))
+    );
+
+    sandbox.status = SandboxStatus::Retiring;
+    assert_eq!(
+        inspect_lineage_target(&agent, &sandbox, &message),
+        Err(CommandReadiness::Reject(
+            CommandFailureCode::AgentUnavailable
+        ))
+    );
+}

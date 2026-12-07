@@ -40,6 +40,7 @@ pub enum CommandAttempt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandReadiness {
     Ready,
+    NeedsPreparation,
     Retry,
     WaitingForActiveTurn,
     WaitingForAttachment,
@@ -205,7 +206,10 @@ impl AgentCommandWorker {
                     CommandReadiness::Retry
                 })
         };
-        if readiness != CommandReadiness::Ready {
+        if !matches!(
+            readiness,
+            CommandReadiness::Ready | CommandReadiness::NeedsPreparation
+        ) {
             tracing::warn!(
                 event = "command_readiness",
                 command_id = %id,
@@ -216,7 +220,7 @@ impl AgentCommandWorker {
             );
         }
         match readiness {
-            CommandReadiness::Ready => {}
+            CommandReadiness::Ready | CommandReadiness::NeedsPreparation => {}
             CommandReadiness::WaitingForActiveTurn | CommandReadiness::WaitingForAttachment => {
                 let delay = api_message_recheck_delay(
                     &candidate.receipt.envelope,
@@ -252,6 +256,9 @@ impl AgentCommandWorker {
                 scope_recheck_delay(&candidate),
             ));
         };
+        if readiness == CommandReadiness::NeedsPreparation {
+            return scope.run(self.prepare_unclaimed(id, candidate)).await;
+        }
         scope.run(self.claim_and_drive(id, candidate)).await
     }
 
@@ -282,51 +289,10 @@ impl AgentCommandWorker {
                 .await?
                 .ok_or(CommandLedgerError::NotFound)?;
             current.validate()?;
-            if current != candidate
-                || !current.awaiting_claim(&now_rfc3339())
-                || current.queue_expired(&now_rfc3339())
-            {
+            if current != candidate {
                 return Ok(Duration::ZERO);
             }
-            let preparation =
-                tokio::time::timeout(IO_BOUND, self.execution.prepare_queued(&current))
-                    .await
-                    .unwrap_or(Err(CommandPreparationError::TimedOut));
-            if let Err(error) = preparation {
-                tracing::warn!(event = "command_preparation", command_id = %id,
-                    agent_id = %current.receipt.envelope.agent_id,
-                    boundary = "prepare_queued", error_kind = ?error,
-                    "Queued command preparation failed");
-                if let CommandPreparationError::Rejected(code) = error {
-                    // The revision CAS refuses stale rejection after another
-                    // worker claims, dispatches, edits or cancels this command.
-                    return bounded(self.store.reject_unclaimed_command(
-                        id,
-                        current.revision,
-                        code,
-                        now_rfc3339(),
-                    ))
-                    .await
-                    .map(|()| Duration::ZERO);
-                }
-            }
-            // Channel preparation or an explicit interruption may have just
-            // cancelled the active turn. Revisit its replacement promptly,
-            // still reacquiring authority and the lane on the next attempt.
-            let delay = if (matches!(current.receipt.envelope.actor, AgentActor::Channel { .. })
-                && current.receipt.envelope.source.kind == AgentSourceKind::Channel)
-                || current.queue_priority().0 == 0
-            {
-                Duration::from_millis(250)
-            } else {
-                api_message_recheck_delay(
-                    &current.receipt.envelope,
-                    &current.receipt.admitted_at,
-                    &current.queue_deadline,
-                    &now_rfc3339(),
-                )
-            };
-            return Ok(unclaimed_cooldown(&current, delay));
+            return self.prepare_unclaimed(id, current).await;
         };
         command.validate()?;
         let claim = command
@@ -362,6 +328,55 @@ impl AgentCommandWorker {
         }
         let attempt = self.drive(&command, &claim, claim_started_at).await;
         self.settle(&command, &claim, attempt).await
+    }
+
+    async fn prepare_unclaimed(
+        &self,
+        id: &AgentCommandId,
+        current: AdmittedAgentCommand,
+    ) -> Result<Duration, CommandLedgerError> {
+        let now = now_rfc3339();
+        if !current.awaiting_claim(&now) || current.queue_expired(&now) {
+            return Ok(Duration::ZERO);
+        }
+        let preparation = tokio::time::timeout(IO_BOUND, self.execution.prepare_queued(&current))
+            .await
+            .unwrap_or(Err(CommandPreparationError::TimedOut));
+        if let Err(error) = preparation {
+            tracing::warn!(event = "command_preparation", command_id = %id,
+                agent_id = %current.receipt.envelope.agent_id,
+                boundary = "prepare_queued", error_kind = ?error,
+                "Queued command preparation failed");
+            if let CommandPreparationError::Rejected(code) = error {
+                // The revision CAS refuses stale rejection after another
+                // worker claims, dispatches, edits or cancels this command.
+                return bounded(self.store.reject_unclaimed_command(
+                    id,
+                    current.revision,
+                    code,
+                    now_rfc3339(),
+                ))
+                .await
+                .map(|()| Duration::ZERO);
+            }
+        }
+        // Channel preparation or an explicit interruption may have just
+        // cancelled the active turn. Revisit its replacement promptly,
+        // still reacquiring authority and the lane on the next attempt.
+        let delay = if (matches!(current.receipt.envelope.actor, AgentActor::Channel { .. })
+            && current.receipt.envelope.source.kind == AgentSourceKind::Channel)
+            || current.queue_priority().0 == 0
+        {
+            Duration::from_millis(250)
+        } else {
+            api_message_recheck_delay(
+                &current.receipt.envelope,
+                &current.receipt.admitted_at,
+                &current.queue_deadline,
+                &now_rfc3339(),
+            )
+        };
+        Ok(unclaimed_cooldown(&current, delay))
     }
 
     async fn drive(
