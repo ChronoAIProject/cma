@@ -368,6 +368,19 @@
     min-height: 44px;
   }
 }
+@media (max-width: 280px) {
+  .task-home__templates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .task-crew__card {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+  .task-crew__top > :nth-child(2),
+  .task-crew__meta {
+    grid-area: auto / 2;
+    justify-self: start;
+  }
+}
 @media (pointer: coarse), (max-width: 600px) {
   .task-home__template-chip {
     height: 44px;

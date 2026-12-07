@@ -90,15 +90,38 @@ for (const theme of ['dark', 'light']) {
             await tasks.last().scrollIntoViewIfNeeded();
             await expect(tasks.last()).toBeInViewport({ ratio: 1 });
           }
-          if (width === 1440) {
-            await page.setViewportSize({ width: 720, height: 450 });
-            await expect
-              .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-              .toBeLessThanOrEqual(720);
-            const home = page.locator('.task-home');
-            expect(await home.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-            await starter.scrollIntoViewIfNeeded();
-            await expect(starter).toBeInViewport({ ratio: 1 });
+          await page.setViewportSize({ width: width / 2, height: width === 390 ? 422 : 450 });
+          await expect
+            .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+            .toBeLessThanOrEqual(width / 2);
+          const home = page.locator('.task-home');
+          expect(await home.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+          await starter.scrollIntoViewIfNeeded();
+          await expect(starter).toBeInViewport({ ratio: 1 });
+          if (width === 390) {
+            const starters = page.locator('.task-home__templates');
+            const tracks = await starters.evaluate(
+              (node) => getComputedStyle(node).gridTemplateColumns.split(' ').length,
+            );
+            expect(tracks).toBe(1);
+            if (state === 'crew') {
+              const titles = page.locator('.task-crew__card strong');
+              await expect(titles).toHaveCount(3);
+              for (const title of await titles.all()) {
+                const lines = await title.evaluate(
+                  (node) =>
+                    node.getBoundingClientRect().height /
+                    parseFloat(getComputedStyle(node).lineHeight),
+                );
+                expect(lines).toBeLessThanOrEqual(2);
+              }
+              const last = page.locator('.task-crew__card').last();
+              await last.scrollIntoViewIfNeeded();
+              await expect(last).toBeInViewport({ ratio: 1 });
+              await page.screenshot({ path: info.outputPath(`home-crew-${theme}-zoom-200.png`) });
+            } else {
+              await page.screenshot({ path: info.outputPath(`home-empty-${theme}-zoom-200.png`) });
+            }
           }
           if (state === 'crew') {
             const recent = page
