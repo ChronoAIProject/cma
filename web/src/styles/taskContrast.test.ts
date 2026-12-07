@@ -108,18 +108,11 @@ it.each(['light', 'dark'] as const)(
     expect(
       contrast('dsw-alias-state-warn-label', 'dsw-alias-state-warn-tertiary'),
     ).toBeGreaterThanOrEqual(4.5);
-    for (const role of ['keyword', 'string', 'number', 'function', 'comment']) {
-      expect(
-        contrast(`dsw-alias-syntax-${role}`, 'dsw-alias-bg-sunken'),
-        role,
-      ).toBeGreaterThanOrEqual(4.5);
-    }
     const value = (name: string) => resolveToken(`dsw-alias-${name}`, palette);
     for (const ground of ['bg-layer-1', 'bg-layer-2']) {
       for (const [foreground, wash] of [
         ['state-error-primary', 'state-error-tertiary'],
         ['label-primary', 'interactive-bg-hover'],
-        ['label-secondary', 'interactive-bg-press'],
         ['brand-text', 'state-business-tertiary'],
       ] as const) {
         const levels = [

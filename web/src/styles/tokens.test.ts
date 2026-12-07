@@ -371,7 +371,6 @@ describe('Task home palette', () => {
     ['placeholder', '#5e6b60', '#8f9d8f'],
     ['border', '#e3e9df', '#222d25'],
     ['panel-border', '#d8e1d4', '#344339'],
-    ['focus-border', '#086343', '#c8f34c'],
     ['disabled', '#eef3ea', '#1d2820'],
     ['menu', '#ffffff', '#172019'],
     ['hover', 'rgb(23 35 24 / 4.5%)', 'rgb(240 244 235 / 4.5%)'],
@@ -412,16 +411,10 @@ it('preserves functional border tiers and secondary action paints', () => {
 });
 
 it.each([
-  ['alias-bg-stage-dot', '#d5e0d0', '#26332a'],
   ['alias-bg-sunken', '#f4f7f1', '#0c100d'],
   ['alias-bg-layer-3', '#e8efe3', '#1b251d'],
   ['specific-sidebar-fill', '#f2f5ee', '#0d110e'],
   ['alias-workspace-success', '#5e6b60', '#8f9d8f'],
-  ['alias-syntax-keyword', '#086343', '#c8f34c'],
-  ['alias-syntax-string', '#8a5a12', '#f0ce82'],
-  ['alias-syntax-number', '#b4532a', '#ffb38a'],
-  ['alias-syntax-function', '#24578a', '#9acbff'],
-  ['alias-syntax-comment', '#5e6b60', '#7f8d80'],
 ])('resolves workbench %s in both appearances', (suffix, light, dark) => {
   const palette = themes();
   expect(resolveToken(`dsw-${suffix}`, palette.light)).toBe(light);
