@@ -21,7 +21,6 @@ mod telegram_refusal_notice;
 
 pub(crate) mod configuration_view;
 pub mod history;
-pub(crate) mod html;
 pub mod management;
 mod management_responses;
 mod management_schema;

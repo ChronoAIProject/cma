@@ -1,7 +1,7 @@
 //! HTML text escaping shared by the gateway's server-rendered pages.
 
 /// Escape `value` for HTML text and quoted attribute values.
-pub(crate) fn escape(value: &str) -> String {
+pub fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")

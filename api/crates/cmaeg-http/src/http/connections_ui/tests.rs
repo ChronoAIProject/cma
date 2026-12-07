@@ -253,8 +253,8 @@ fn pending_retry_uses_only_the_existing_browser_operation_and_same_origin_csrf_p
     }
 }
 
-#[tokio::test]
-async fn private_views_preserve_post_origin_without_cross_origin_referrer_leaks() {
+#[test]
+fn private_views_preserve_post_origin_without_cross_origin_referrer_leaks() {
     let response = render(&page(ConnectionSetupState::Choose(choices()))).unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
@@ -268,18 +268,41 @@ async fn private_views_preserve_post_origin_without_cross_origin_referrer_leaks(
     assert!(policy.contains("default-src 'none'"));
     assert!(policy.contains("form-action 'self'"));
     assert!(!policy.contains("unsafe-inline"));
-    assert!(policy.contains(&STANDARD.encode(Sha256::digest(STYLE.as_bytes()))));
-    let body = axum::body::to_bytes(response.into_body(), 128 * 1024)
-        .await
-        .unwrap();
-    assert!(std::str::from_utf8(&body).unwrap().contains(STYLE));
+    assert!(policy.contains("sha256-Tl19cFmcd+5LWj2Y8HRvOfM+goGNr6WQCgkhOpXokSE="));
+    let body = body_text(response);
+    assert!(body.contains(STYLE));
     let expired = render(&page(ConnectionSetupState::Expired { restart: None })).unwrap();
     assert_eq!(expired.status(), StatusCode::GONE);
-    let html = axum::body::to_bytes(expired.into_body(), 128 * 1024)
-        .await
-        .unwrap();
-    assert!(!std::str::from_utf8(&html).unwrap().contains("<form"));
-    assert!(std::str::from_utf8(&html)
-        .unwrap()
-        .contains("Return to the assistant where you started"));
+    let html = body_text(expired);
+    assert!(!html.contains("<form"));
+    assert!(html.contains("Return to the assistant where you started"));
+}
+
+fn body_text(response: Response) -> String {
+    use std::{
+        future::Future,
+        task::{Context, Poll, Waker},
+    };
+
+    let mut body = std::pin::pin!(axum::body::to_bytes(response.into_body(), 128 * 1024));
+    let Poll::Ready(bytes) = body.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
+        panic!("rendered HTML must be available without I/O");
+    };
+    String::from_utf8(bytes.unwrap().to_vec()).unwrap()
+}
+
+#[test]
+fn csp_hash_uses_standard_padded_base64_sha256() {
+    assert_eq!(
+        sha256_base64(b""),
+        "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+    );
+    assert_eq!(
+        sha256_base64(b"abc"),
+        "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+    );
+    assert_eq!(
+        sha256_base64(b"The quick brown fox jumps over the lazy dog"),
+        "16j7swfXgJRpypq8sAguT41WUeRtPNt2LQLQvzfJ5ZI="
+    );
 }
