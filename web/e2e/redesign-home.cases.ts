@@ -57,11 +57,11 @@ export function registerRedesignHomeCases() {
           ).toHaveCount(3);
         if (state !== 'empty') {
           for (const card of await page.locator('.task-crew__card').all()) {
-            const top = await card.locator('.task-crew__top').boundingBox();
+            const poster = await card.locator('.agent-mascot').boundingBox();
             const title = await card.locator('strong').boundingBox();
-            expect(top).not.toBeNull();
+            expect(poster).not.toBeNull();
             expect(title).not.toBeNull();
-            expect(title!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+            expect(title!.x).toBeGreaterThanOrEqual(poster!.x + poster!.width);
           }
         }
         if (state === 'crew' || state === 'empty')
@@ -79,7 +79,7 @@ export function registerRedesignHomeCases() {
             .boundingBox();
           expect(manage!.y + manage!.height).toBeLessThan(900);
           const templates = await page
-            .getByRole('button', { name: 'Templates', exact: true })
+            .getByRole('button', { name: 'Research a topic', exact: true })
             .boundingBox();
           expect(templates!.y).toBeLessThan(900);
           await expect(
@@ -202,8 +202,8 @@ export function registerRedesignHomeCases() {
           'placeholder',
           'Describe the job. It gets its own cloud computer to do it.',
         );
-        await page.getByRole('link', { name: 'Help starting a task' }).focus();
-        await page.keyboard.press('Tab');
+        await page.getByRole('button', { name: /^Cloud computer/ }).focus();
+        await page.keyboard.press('Shift+Tab');
         await expect(input).toBeFocused();
         const focus = await page.locator('.task-home__composer').evaluate((node) => {
           const style = getComputedStyle(node);
