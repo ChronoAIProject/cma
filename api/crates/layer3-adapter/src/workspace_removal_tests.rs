@@ -19,6 +19,7 @@ fn request() -> WorkspaceRemovalRequest {
             credential_ready: true,
             restore_pending: false,
             agent_processes: 2,
+            owner_watermark: None,
         },
         request: WorkspaceRemoveRequest::new(
             "workspace:wks_target:remove:v1",

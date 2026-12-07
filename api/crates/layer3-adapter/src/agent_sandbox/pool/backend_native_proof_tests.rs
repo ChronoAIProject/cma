@@ -94,6 +94,7 @@ impl HostedControlTransport for StatusTransport {
             credential_ready: true,
             restore_pending: false,
             agent_processes: 0,
+            owner_watermark: None,
         }))
     }
     async fn exchange_mutation(

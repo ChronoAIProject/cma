@@ -30,6 +30,7 @@ impl HostedControlTransport for Serving {
             exact_github_credential_route: false,
             github_repository_scope: false,
             agent_processes: 0,
+            owner_watermark: None,
         }))
     }
     async fn exchange_mutation(

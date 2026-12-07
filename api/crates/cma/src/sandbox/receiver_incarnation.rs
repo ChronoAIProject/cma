@@ -29,6 +29,8 @@ pub(super) async fn bind_verified_receiver(
     };
     let watermark = if reservation.is_bound() {
         None
+    } else if let Some(watermark) = &observed.owner_watermark {
+        Some(watermark.clone())
     } else {
         match adapter
             .read_sandbox_owner_watermark(handle, &receiver)

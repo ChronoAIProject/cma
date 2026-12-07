@@ -62,6 +62,8 @@ pub struct RuntimeStatus {
     pub credential_ready: bool,
     pub restore_pending: bool,
     pub agent_processes: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_watermark: Option<crate::owner_protocol::SandboxOwnerWatermark>,
 }
 
 impl RuntimeStatus {

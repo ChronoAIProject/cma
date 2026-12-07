@@ -4,6 +4,9 @@
 use sha2::{Digest as _, Sha256};
 
 pub const PROGRAM: &str = "/usr/bin/python3";
+pub const NATIVE_PROGRAM: &str = "/usr/local/bin/layer4-runtime";
+pub const RELAY_FLAG: &str = "--relay";
+pub const RUNTIME_PORT_STR: &str = "9090";
 pub const SCRIPT: &str = include_str!("runtime_control_relay.py");
 // Retained previous relay script digests for rolling upgrades across replicas.
 const RETAINED_SCRIPT_SHA256: [[u8; 32]; 2] = [
@@ -23,12 +26,27 @@ pub fn command() -> [&'static str; 5] {
     [PROGRAM, "-I", "-u", "-c", SCRIPT]
 }
 
+pub fn native_command() -> [&'static str; 3] {
+    [NATIVE_PROGRAM, RELAY_FLAG, RUNTIME_PORT_STR]
+}
+
 pub fn matches_command_line(bytes: &[u8]) -> bool {
     let Some(body) = bytes.strip_suffix(&[0]) else {
         return false;
     };
     let mut parts = body.split(|byte| *byte == 0);
-    let prefix_matches = [PROGRAM, "-I", "-u", "-c"]
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if first == NATIVE_PROGRAM.as_bytes() {
+        return parts.next() == Some(RELAY_FLAG.as_bytes())
+            && parts.next() == Some(RUNTIME_PORT_STR.as_bytes())
+            && parts.next().is_none();
+    }
+    if first != PROGRAM.as_bytes() {
+        return false;
+    }
+    let prefix_matches = ["-I", "-u", "-c"]
         .into_iter()
         .all(|expected| parts.next() == Some(expected.as_bytes()));
     if !prefix_matches {
@@ -63,6 +81,18 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert!(matches_command_line(&encode(&command())));
+        assert!(matches_command_line(&encode(&native_command())));
+        assert!(!matches_command_line(&encode(&[
+            NATIVE_PROGRAM,
+            RELAY_FLAG,
+            "9091"
+        ])));
+        assert!(!matches_command_line(&encode(&[
+            NATIVE_PROGRAM,
+            RELAY_FLAG,
+            RUNTIME_PORT_STR,
+            "x"
+        ])));
         let prior_script = SCRIPT.replace("delay = 0.005", "delay = 0.05").replace(
             "delay = min(0.025, delay * 1.5)",
             "delay = min(0.1, delay * 2)",

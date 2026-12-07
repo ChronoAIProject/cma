@@ -411,6 +411,7 @@ pub(super) fn inspect(
             .count()
             .try_into()
             .map_err(|_| AdapterError::Rejected("invalid agent process count".into()))?,
+        owner_watermark: None,
     };
     status.validate_for(&request)?;
     Ok(ResponseFrame::RuntimeStatus(status))

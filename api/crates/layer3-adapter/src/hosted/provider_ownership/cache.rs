@@ -90,7 +90,65 @@ impl ReceiverLease {
     }
 }
 
+pub(super) fn attempt_deadline(
+    window: Option<tokio::time::Instant>,
+) -> crate::Result<tokio::time::Instant> {
+    let now = tokio::time::Instant::now();
+    match window {
+        Some(deadline) if deadline <= now => Err(negotiation_budget_expired()),
+        Some(deadline) => Ok(deadline.min(now + NEGOTIATION_DEADLINE)),
+        None => Ok(now + INITIAL_NEGOTIATION_DEADLINE),
+    }
+}
+
+pub(super) fn negotiation_budget_expired() -> crate::AdapterError {
+    crate::AdapterError::Unavailable("file read receiver negotiation budget expired".into())
+}
+
+pub(super) struct OwnershipRenewalGuard {
+    renewals: Arc<std::sync::Mutex<BTreeMap<RuntimeHandle, usize>>>,
+    handle: RuntimeHandle,
+}
+
+impl Drop for OwnershipRenewalGuard {
+    fn drop(&mut self) {
+        let mut guard = self
+            .renewals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = guard.get_mut(&self.handle) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                guard.remove(&self.handle);
+            }
+        }
+    }
+}
+
 impl TransportState {
+    pub(in crate::hosted::provider_transport) fn has_ownership_renewal(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> bool {
+        self.ownership_renewals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(handle)
+            .is_some_and(|count| *count > 0)
+    }
+
+    pub(super) fn track_ownership_renewal(&self, handle: RuntimeHandle) -> OwnershipRenewalGuard {
+        let mut guard = self
+            .ownership_renewals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard.entry(handle.clone()).or_insert(0) += 1;
+        OwnershipRenewalGuard {
+            renewals: self.ownership_renewals.clone(),
+            handle,
+        }
+    }
+
     pub(in crate::hosted::provider_transport) fn evict_receiver_leases(
         &mut self,
         handle: &RuntimeHandle,

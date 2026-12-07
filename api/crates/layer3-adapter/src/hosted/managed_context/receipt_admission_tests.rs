@@ -70,6 +70,7 @@ impl HostedBackend for Source {
                     credential_ready: self.fault != 2,
                     restore_pending: false,
                     agent_processes: 1,
+                    owner_watermark: None,
                 }))
             },
         )

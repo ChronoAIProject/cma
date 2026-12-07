@@ -250,13 +250,7 @@ async fn api_request(
                     .filter(|(k, _)| k == "command")
                     .map(|(_, v)| v.into_owned())
                     .collect::<Vec<_>>(),
-                [
-                    "/usr/bin/python3",
-                    "-I",
-                    "-u",
-                    "-c",
-                    crate::runtime_control_relay::SCRIPT
-                ]
+                crate::runtime_control_relay::native_command()
             );
             let fields: std::collections::BTreeMap<_, _> = url.query_pairs().collect();
             assert_eq!(fields.get("container").map(|v| v.as_ref()), Some("runtime"));
