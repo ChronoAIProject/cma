@@ -34,6 +34,7 @@ pub use interruption::*;
 mod lane;
 mod ledger;
 mod ledger_store;
+mod outer_completion;
 mod queued_cancellation;
 mod queued_input;
 pub use queued_input::*;
@@ -91,6 +92,9 @@ pub use ledger::{
     CommandReservation, CommandReservationResult, MAX_COMMAND_QUEUE_CAPACITY,
 };
 pub use ledger_store::AgentCommandStore;
+pub use outer_completion::{
+    current_outer_operation_completion, scope_outer_operation_completion, OuterOperationCompletion,
+};
 pub use queued_cancellation::{
     queued_cancellation_eligible, AdmittedQueuedCancellation, QueuedCancellationBinding,
     QueuedCancellationError, QueuedCancellationObservation, QueuedCancellationOutcome,

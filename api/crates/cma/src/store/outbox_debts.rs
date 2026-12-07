@@ -402,6 +402,7 @@ pub(crate) trait DebtWriter {
         now_ms: i64,
     ) -> Result<Vec<InsertOutcome>, WriterError>;
 
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn transfer_mint_guard(
         &self,
         tx: &mut ClientSession,

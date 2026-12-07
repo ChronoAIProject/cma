@@ -1,6 +1,7 @@
 //! One bounded retry sequence inside the existing verification single-flight.
 
 use std::{
+    borrow::Cow,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -112,24 +113,20 @@ pub(super) async fn verify_detailed_with_profile(
             let started = Instant::now();
             let deadline = started + ATTEMPT;
             let result = async {
-                let discovered;
                 let metadata = match metadata {
-                    Some(metadata) => metadata,
-                    None => {
-                        discovered = auth.verification_metadata_until(deadline).await?;
-                        &discovered
-                    }
+                    Some(metadata) => Cow::Borrowed(metadata),
+                    None => Cow::Owned(auth.verification_metadata_until(deadline).await?),
                 };
                 identity::verify_subject_expected(
                     auth,
-                    metadata,
+                    &metadata,
                     token,
                     expected_subject,
                     deadline,
                     need_profile,
                 )
                 .await
-                .map(|evidence| (evidence, metadata.clone()))
+                .map(|evidence| (evidence, metadata))
             }
             .await;
             match result {
@@ -205,7 +202,7 @@ pub(super) async fn verify_detailed_with_profile(
         .err()
         .is_some_and(|failure| matches!(failure.error, Error::Rejected(_) | Error::Unavailable(_)))
     {
-        auth.identity_store.invalidate_token(token);
+        auth.identity_store.invalidate_key(&live_key, token);
     }
     result
 }

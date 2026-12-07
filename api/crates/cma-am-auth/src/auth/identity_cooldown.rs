@@ -1,8 +1,13 @@
 //! Per-process negative provider backoff. Successful identity evidence is never cached.
 
+#[cfg(test)]
+use std::sync::Arc;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    },
 };
 
 use tokio::time::Instant;
@@ -13,7 +18,6 @@ use super::{
 };
 
 const MAX_SCOPES: usize = 1024;
-type Entry = Mutex<Option<RetryAfter>>;
 
 #[derive(Hash, PartialEq, Eq)]
 struct Scope {
@@ -25,13 +29,15 @@ struct Scope {
 }
 
 pub(super) struct Cooldowns {
-    entries: Mutex<HashMap<Scope, Arc<Entry>>>,
+    active: AtomicUsize,
+    entries: Mutex<HashMap<Scope, RetryAfter>>,
     capacity: usize,
 }
 
 impl Default for Cooldowns {
     fn default() -> Self {
         Self {
+            active: AtomicUsize::new(0),
             entries: Mutex::new(HashMap::new()),
             capacity: MAX_SCOPES,
         }
@@ -39,28 +45,46 @@ impl Default for Cooldowns {
 }
 
 impl Cooldowns {
-    fn acquire(&self, scope: Scope) -> Result<Arc<Entry>, Error> {
+    fn has_active(&self) -> bool {
+        self.active.load(Ordering::Acquire) > 0 || self.capacity == 0
+    }
+
+    fn check(&self, scope: &Scope, endpoint: Endpoint) -> Result<(), Error> {
         let mut entries = self.entries.lock().expect("identity cooldown map");
-        // Keep entries with an active caller or an unexpired provider backoff.
-        // Never evict a live backoff just to admit another credential.
-        entries.retain(|_, entry| {
-            Arc::strong_count(entry) > 1
-                || entry
-                    .lock()
-                    .expect("identity cooldown entry")
-                    .is_some_and(|hint| !hint.remaining().is_zero())
-        });
-        if let Some(entry) = entries.get(&scope) {
-            return Ok(entry.clone());
+        // Keep unexpired provider backoffs and never evict a live backoff just
+        // to admit another credential.
+        entries.retain(|_, hint| !hint.remaining().is_zero());
+        self.active.store(entries.len(), Ordering::Release);
+        if let Some(&backoff) = entries.get(scope) {
+            metrics::counter!(
+                "cma_identity_cooldown_hits_total",
+                "endpoint" => endpoint.label()
+            )
+            .increment(1);
+            return Err(Error::RateLimited(backoff));
         }
         if entries.len() >= self.capacity {
             return Err(Error::Unavailable(
                 "identity cooldown capacity exhausted".into(),
             ));
         }
-        let entry = Arc::new(Entry::new(None));
-        entries.insert(scope, entry.clone());
-        Ok(entry)
+        Ok(())
+    }
+
+    fn record(&self, scope: Scope, backoff: RetryAfter) {
+        if backoff.remaining().is_zero() {
+            return;
+        }
+        let mut entries = self.entries.lock().expect("identity cooldown map");
+        entries.retain(|_, hint| !hint.remaining().is_zero());
+        if let Some(existing) = entries.get_mut(&scope) {
+            if existing.remaining() < backoff.remaining() {
+                *existing = backoff;
+            }
+        } else if entries.len() < self.capacity {
+            entries.insert(scope, backoff);
+        }
+        self.active.store(entries.len(), Ordering::Release);
     }
 }
 
@@ -82,37 +106,30 @@ pub(super) async fn json(
             "no identity provider is configured".into(),
         ));
     };
-    let entry = auth.identity_cooldowns.acquire(Scope {
-        provider: base_url.clone(),
-        client: client_id.clone(),
-        credential: auth.identity_store.key(credential),
-        endpoint: url.to_owned(),
-        kind: endpoint.label(),
-    })?;
-    {
-        let mut hint = entry.lock().expect("identity cooldown entry");
-        if let Some(backoff) = *hint {
-            if !backoff.remaining().is_zero() {
-                metrics::counter!(
-                    "cma_identity_cooldown_hits_total",
-                    "endpoint" => endpoint.label()
-                )
-                .increment(1);
-                return Err(Error::RateLimited(backoff));
-            }
-            // No completed success is retained or shared. Once backoff expires
-            // this caller must obtain fresh evidence from the provider.
-            *hint = None;
-        }
+    let mut cached_scope = None;
+    if auth.identity_cooldowns.has_active() {
+        let scope = Scope {
+            provider: base_url.clone(),
+            client: client_id.clone(),
+            credential: auth.identity_store.key(credential),
+            endpoint: url.to_owned(),
+            kind: endpoint.label(),
+        };
+        auth.identity_cooldowns.check(&scope, endpoint)?;
+        cached_scope = Some(scope);
     }
     // Never hold the cooldown lock across network I/O so concurrent uncoalesced
     // callers for the same credential are not serialized head-of-line.
     let result = super::identity_http::json(request, deadline, endpoint).await;
     if let Err(Error::RateLimited(backoff)) = &result {
-        let mut hint = entry.lock().expect("identity cooldown entry");
-        if !hint.is_some_and(|existing| existing.remaining() >= backoff.remaining()) {
-            *hint = Some(*backoff);
-        }
+        let scope = cached_scope.unwrap_or_else(|| Scope {
+            provider: base_url.clone(),
+            client: client_id.clone(),
+            credential: auth.identity_store.key(credential),
+            endpoint: url.to_owned(),
+            kind: endpoint.label(),
+        });
+        auth.identity_cooldowns.record(scope, *backoff);
     }
     result
 }

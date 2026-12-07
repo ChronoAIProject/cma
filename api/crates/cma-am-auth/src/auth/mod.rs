@@ -328,8 +328,8 @@ impl AuthState {
             }
             nyxid_proxy::note_disabled();
         }
-        if let Some(token) = bearer::bearer_token(headers) {
-            if agent_keys::is_agent_key(&token) {
+        let bearer = match bearer::bearer_token(headers) {
+            Some(token) if agent_keys::is_agent_key(&token) => {
                 if self.bindings.is_some() {
                     if let Some(request) = self.binding_request(token.clone()).await? {
                         return Ok(Some(request));
@@ -353,7 +353,8 @@ impl AuthState {
                 }
                 return identity::request_for_bearer(self, token).await;
             }
-        }
+            other => other,
+        };
         match &self.mode {
             AuthMode::Trusted { subject } => Ok(Some(RequestAuth {
                 binding: None,
@@ -372,7 +373,7 @@ impl AuthState {
                             .await;
                     }
                 }
-                let Some(token) = bearer::bearer_token(headers) else {
+                let Some(token) = bearer else {
                     return Ok(None);
                 };
                 identity::request_for_bearer_with_profile(self, token, need_profile).await
@@ -438,7 +439,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn provider_http_client_does_not_pin_idle_keep_alive_connections() {
+    async fn provider_http_client_reuses_http1_keep_alive_connections() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -447,18 +448,20 @@ mod tests {
         let accepts = Arc::new(AtomicUsize::new(0));
         let seen = accepts.clone();
         let server = tokio::spawn(async move {
-            let mut held_streams = Vec::new();
+            let (mut stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .expect("first request must connect")
+                .unwrap();
+            seen.fetch_add(1, Ordering::SeqCst);
             for _ in 0..2 {
-                let (mut stream, _) =
-                    tokio::time::timeout(Duration::from_secs(2), listener.accept())
-                        .await
-                        .expect("second request must open a fresh TCP connection")
-                        .unwrap();
-                seen.fetch_add(1, Ordering::SeqCst);
                 let mut raw = Vec::new();
                 let mut chunk = [0u8; 256];
                 while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
-                    let read = stream.read(&mut chunk).await.unwrap();
+                    let read =
+                        tokio::time::timeout(Duration::from_secs(2), stream.read(&mut chunk))
+                            .await
+                            .expect("pooled connection must carry both HTTP/1.1 requests")
+                            .unwrap();
                     assert!(read > 0);
                     raw.extend_from_slice(&chunk[..read]);
                 }
@@ -466,7 +469,6 @@ mod tests {
                     .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
                     .await
                     .unwrap();
-                held_streams.push(stream);
             }
         });
         let auth = AuthState::in_memory(
@@ -482,6 +484,6 @@ mod tests {
             let _ = response.bytes().await.unwrap();
         }
         server.await.unwrap();
-        assert_eq!(accepts.load(Ordering::SeqCst), 2);
+        assert_eq!(accepts.load(Ordering::SeqCst), 1);
     }
 }

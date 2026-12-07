@@ -6,6 +6,24 @@ use super::{SandboxLifecycleCommand, SandboxLifecycleCommandResult, SandboxStore
 use crate::sandbox::{Agent, Sandbox, SandboxEventKind, Workspace, Worktree};
 use crate::{SandboxId, SubjectId};
 
+/// Encodes a confirmed retired or retiring Sandbox aggregate into the caller's
+/// opaque durable operation replay bytes.
+pub type RetireOutcomeEncoder =
+    dyn Fn(&Sandbox) -> Result<Vec<u8>, SandboxStoreError> + Send + Sync;
+
+/// Result of attempting a direct owner retirement with a folded durable
+/// operation claim in the same store transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DirectRetireWithClaim {
+    /// Store does not fold operation claims or the observed sandbox/claim state
+    /// requires the standard outer reservation path.
+    Fallback,
+    /// Retirement committed (or replayed) with the exact recorded outcome bytes.
+    Completed(Vec<u8>),
+    /// An active claim for this key carries a different request fingerprint.
+    FingerprintMismatch,
+}
+
 #[derive(Debug, Clone)]
 pub struct RepositoryPreparationRuntime {
     pub binding: crate::sandbox::RuntimeBinding,
@@ -128,6 +146,20 @@ pub trait SandboxTransactionStore: Send + Sync {
         _requested_at: &str,
     ) -> Result<Option<Sandbox>, SandboxStoreError> {
         Ok(None)
+    }
+
+    /// Seal retirement directly with an atomic durable operation-claim lookup
+    /// and completed-outcome write in the same transaction. Stores without
+    /// folded claim support return `Ok(DirectRetireWithClaim::Fallback)`.
+    async fn try_retire_owned_sandbox_with_claim(
+        &self,
+        _owner: &SubjectId,
+        _id: &SandboxId,
+        _requested_at: &str,
+        _claim: &crate::OperationClaim,
+        _encode_outcome: Arc<RetireOutcomeEncoder>,
+    ) -> Result<DirectRetireWithClaim, SandboxStoreError> {
+        Ok(DirectRetireWithClaim::Fallback)
     }
 
     async fn commit_with_outcome(

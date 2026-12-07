@@ -9,6 +9,8 @@ use crate::{Authorization, SubjectId};
 
 use super::{agent_projection::AgentProjectionOwner, *};
 
+mod deferred_standing;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ResourceAccessError {
     #[error("account deletion is in progress")]
@@ -36,6 +38,7 @@ pub struct AuthorizedResource {
 struct OpeningAuthorization {
     runtime: Option<crate::RuntimeCapability>,
     caller_standing_checked: bool,
+    allow_deferred_opening: bool,
 }
 
 #[derive(Clone)]
@@ -180,6 +183,7 @@ impl ResourceAccessService {
             OpeningAuthorization {
                 runtime: None,
                 caller_standing_checked,
+                allow_deferred_opening: !caller_standing_checked && opening.is_none(),
             },
         )
         .await
@@ -202,6 +206,7 @@ impl ResourceAccessService {
             OpeningAuthorization {
                 runtime: Some(runtime),
                 caller_standing_checked: false,
+                allow_deferred_opening: false,
             },
         )
         .await
@@ -218,6 +223,17 @@ impl ResourceAccessService {
     ) -> Result<AuthorizedResource, ResourceAccessError> {
         if !context.validate_principal() {
             return Err(AccessError::NotFound.into());
+        }
+        if !opening.caller_standing_checked && opening.allow_deferred_opening {
+            if let Some(deferred) =
+                deferred_standing::claim_deferred_standing(&context.caller.subject)
+            {
+                return self
+                    .authorize_after_deferred_standing(
+                        context, credential, target, capability, purpose, deferred,
+                    )
+                    .await;
+            }
         }
         if !opening.caller_standing_checked {
             self.require_account_available(&context.caller.subject, false)
@@ -271,6 +287,19 @@ impl ResourceAccessService {
                 }),
             )
             .await?;
+        self.authorize_with_snapshot(context, credential, target, capability, purpose, snapshot)
+            .await
+    }
+
+    async fn authorize_with_snapshot(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        snapshot: ResourceAccessSnapshot,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
         let scope = snapshot.scope(target)?;
         let mut current = context.clone();
         // Admission/stream callers cannot smuggle old evidence into a new check.

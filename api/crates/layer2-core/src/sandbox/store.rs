@@ -317,8 +317,9 @@ pub trait WorktreeStore: Send + Sync {
 
 mod transactions;
 pub use transactions::{
-    operator_retirement_operation_id, RepositoryPreparationRuntime, SandboxTransaction,
-    SandboxTransactionError, SandboxTransactionOutcome, SandboxTransactionStore,
+    operator_retirement_operation_id, DirectRetireWithClaim, RepositoryPreparationRuntime,
+    RetireOutcomeEncoder, SandboxTransaction, SandboxTransactionError, SandboxTransactionOutcome,
+    SandboxTransactionStore,
 };
 
 #[derive(Clone, Default)]

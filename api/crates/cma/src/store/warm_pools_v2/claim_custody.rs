@@ -51,6 +51,32 @@ pub(super) enum ClaimCustody {
     Replay,
 }
 
+/// Build the `sandboxes` guard predicate and `$set` mutation shared by the
+/// sequential and `bulk_write` Txn-1 paths so both enforce identical fencing.
+pub(super) fn claim_guard_sandbox_predicate_and_update(
+    owner_id: &SubjectId,
+    fence: &Document,
+    guard: &V2ClaimGuardRecord,
+) -> Result<(Document, Document), WarmPoolV2StoreError> {
+    let guard_doc = bson::serialize_to_document(guard)
+        .map_err(|_| WarmPoolV2StoreError::Invalid("v2_claim_guard_record"))?;
+    let predicate = doc! {
+        "$and": [
+            fence.clone(),
+            doc! {
+                "owner": owner_id.as_str(),
+                "$expr": {
+                    "$or": [
+                        { "$eq": [{ "$type": format!("${V2_CLAIM_GUARD}") }, "missing"] },
+                        { "$eq": [format!("${V2_CLAIM_GUARD}"), { "$literal": &guard_doc }] },
+                    ]
+                },
+            },
+        ]
+    };
+    Ok((predicate, doc! { "$set": { V2_CLAIM_GUARD: guard_doc } }))
+}
+
 impl MongoWarmPoolV2Store {
     /// Take a fenced write on the parent Sandbox inside Txn-1 so a concurrent
     /// Phase R rollback cannot miss or race an authorized v2 Claim guard.
@@ -62,22 +88,8 @@ impl MongoWarmPoolV2Store {
         fence: &Document,
         guard: &V2ClaimGuardRecord,
     ) -> Result<(), WarmPoolV2StoreError> {
-        let guard_doc = bson::serialize_to_document(guard)
-            .map_err(|_| WarmPoolV2StoreError::Invalid("v2_claim_guard_record"))?;
-        let predicate = doc! {
-            "$and": [
-                fence.clone(),
-                doc! {
-                    "owner": owner_id.as_str(),
-                    "$expr": {
-                        "$or": [
-                            { "$eq": [{ "$type": format!("${V2_CLAIM_GUARD}") }, "missing"] },
-                            { "$eq": [format!("${V2_CLAIM_GUARD}"), { "$literal": &guard_doc }] },
-                        ]
-                    },
-                },
-            ]
-        };
+        let (predicate, mutation) =
+            claim_guard_sandbox_predicate_and_update(owner_id, fence, guard)?;
         match transition_with_fence_where(
             &self.sandboxes,
             tx,
@@ -85,7 +97,7 @@ impl MongoWarmPoolV2Store {
             ctx.lease.op_fence,
             "provisioning",
             predicate,
-            doc! { "$set": { V2_CLAIM_GUARD: guard_doc } },
+            mutation,
         )
         .await?
         {

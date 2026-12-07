@@ -125,6 +125,12 @@ pub(super) fn decode_mutation_failure(
         AdapterError::OperationIdentityConflict(_) => Some(
             AdapterError::OperationIdentityConflict("runtime mutation identity conflicts".into()),
         ),
+        AdapterError::Unavailable(_) if !failure.code.is_empty() => {
+            Some(AdapterError::Unavailable(format!(
+                "guarded runtime request returned {status} ({})",
+                failure.code
+            )))
+        }
         _ => None,
     }
 }
@@ -388,5 +394,57 @@ mod tests {
                 conflict
             );
         }
+    }
+
+    #[test]
+    fn retryable_503_preserves_failure_code_without_leaking_detail() {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "t": "failure",
+            "code": "install_in_progress",
+            "detail": "private-detail-must-not-leak",
+            "retryable": true,
+        }))
+        .unwrap();
+        assert_eq!(
+            decode_mutation_failure(http::StatusCode::SERVICE_UNAVAILABLE, &bytes, false, None),
+            Some(AdapterError::Unavailable(
+                "guarded runtime request returned 503 Service Unavailable (install_in_progress)"
+                    .into()
+            ))
+        );
+
+        let ledger_hold = serde_json::to_vec(&serde_json::json!({
+            "t": "failure",
+            "code": "mutation_ledger_busy",
+            "detail": "runtime mutation ledger worker capacity is exhausted",
+            "retryable": true,
+        }))
+        .unwrap();
+        assert!(matches!(
+            decode_mutation_failure(
+                http::StatusCode::SERVICE_UNAVAILABLE,
+                &ledger_hold,
+                false,
+                None
+            ),
+            Some(AdapterError::RuntimeLedgerHold(_))
+        ));
+
+        let empty_code = serde_json::to_vec(&serde_json::json!({
+            "t": "failure",
+            "code": "",
+            "detail": "busy",
+            "retryable": true,
+        }))
+        .unwrap();
+        assert_eq!(
+            decode_mutation_failure(
+                http::StatusCode::SERVICE_UNAVAILABLE,
+                &empty_code,
+                false,
+                None
+            ),
+            None
+        );
     }
 }

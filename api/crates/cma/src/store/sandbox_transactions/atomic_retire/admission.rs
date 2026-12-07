@@ -1,37 +1,42 @@
 use std::ops::ControlFlow;
 
-use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, preempt_with_known_fence, PreemptionOutcome,
-};
+use cma_am_mongo_primitives::guarded::{preempt_with_known_fence, PreemptionOutcome};
 use layer2_core::sandbox_shard_id;
-use mongodb::options::ReturnDocument;
 
-use super::merged_finish::{finish_merged_seal, DeferredParentWrite, MergedFinishInput};
+use super::claim_fold::{
+    evaluate_prefetched_claim, insert_completed_claim_in_tx, FoldedClaim, FoldedClaimDecision,
+    FoldedClaimOutcome,
+};
+use super::merged_finish::DeferredParentWrite;
 use super::*;
 use crate::sandbox::native_retire::{RetireAdmission, RetireRequest, RetirementOutcome};
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::agent_receiver_pause::{RetirementPause, RetirementReplacement};
-use crate::store::native_retirement_action::batch_close::{
-    plan_legacy_agents_batch, settle_owned_agents,
-};
-use crate::store::native_retirement_action::bulk_batch::RetirementWriteBatch;
 use crate::store::native_retirement_action::{
     advance_past_migrated_debt, seal_children_and_inventory, slot_release_origin,
-    RetirementInventory,
 };
 use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 
 pub(in crate::store) struct PendingSeal {
-    previous: Document,
-    retiring_parent: Option<Document>,
-    deferred_parent: Option<DeferredParentWrite>,
-    previous_status: SandboxStatus,
-    preceding_pause: Option<RetirementPause>,
-    preceding_replacement: Option<RetirementReplacement>,
-    receipt: RetirementReceipt,
-    origin: Origin,
-    now: String,
-    prefetch: RetirePrefetch,
+    pub(super) previous: Document,
+    pub(super) retiring_parent: Option<Document>,
+    pub(super) deferred_parent: Option<DeferredParentWrite>,
+    pub(super) previous_status: SandboxStatus,
+    pub(super) preceding_pause: Option<RetirementPause>,
+    pub(super) preceding_replacement: Option<RetirementReplacement>,
+    pub(super) receipt: RetirementReceipt,
+    pub(super) origin: Origin,
+    pub(super) now: String,
+    pub(super) prefetch: RetirePrefetch,
+}
+
+pub(in crate::store) enum PreparedSeal {
+    Pending(Box<PendingSeal>),
+    Replayed {
+        outcome: RetirementOutcome,
+        sandbox: Box<Sandbox>,
+    },
+    ClaimEarly(FoldedClaimOutcome),
 }
 
 /// W44/W45. Keep authorization evidence, the numbered seal and all child
@@ -75,15 +80,84 @@ pub(in crate::store) async fn seal_in_transaction_with_sandbox(
         .await
 }
 
+pub(in crate::store) async fn seal_in_transaction_with_claim(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    request: &RetireRequest<'_>,
+    reject_retained_transition: bool,
+    folded_claim: FoldedClaim<'_>,
+) -> Result<FoldedClaimOutcome, ApplyError> {
+    let mut prepared = match scope
+        .prepare_retirement_seal_with_claim(
+            store,
+            request,
+            reject_retained_transition,
+            Some(&folded_claim),
+        )
+        .await?
+    {
+        PreparedSeal::ClaimEarly(outcome) => return Ok(outcome),
+        PreparedSeal::Replayed { .. } => return Err(corrupt("claim seal missed replay encoding")),
+        PreparedSeal::Pending(prepared) => *prepared,
+    };
+    let inventory = seal_children_and_inventory(
+        store,
+        scope,
+        &prepared.previous,
+        &prepared.origin,
+        &prepared.now,
+        request.now_ms,
+        request.member,
+        &mut prepared.prefetch,
+    )
+    .await?;
+    let (outcome, _, encoded) = scope
+        .finish_retirement_seal_with_claim(store, prepared, inventory, Some(&folded_claim))
+        .await?;
+    let encoded = encoded.ok_or_else(|| corrupt("missing folded operation claim outcome"))?;
+    Ok(FoldedClaimOutcome::Committed { outcome, encoded })
+}
+
 pub(in crate::store) async fn prepare_seal(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     request: &RetireRequest<'_>,
     reject_retained_transition: bool,
 ) -> Result<ControlFlow<(RetirementOutcome, Sandbox), PendingSeal>, ApplyError> {
-    let (parent, prefetch) = Parent::load_for_seal(store, tx, request.sandbox_id, request.owner)
-        .await?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+    match prepare_seal_with_claim(store, tx, request, reject_retained_transition, None).await? {
+        PreparedSeal::Pending(prepared) => Ok(ControlFlow::Continue(*prepared)),
+        PreparedSeal::Replayed { outcome, sandbox } => Ok(ControlFlow::Break((outcome, *sandbox))),
+        PreparedSeal::ClaimEarly(_) => Err(corrupt("unexpected claim early return")),
+    }
+}
+
+pub(in crate::store) async fn prepare_seal_with_claim(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    request: &RetireRequest<'_>,
+    reject_retained_transition: bool,
+    folded_claim: Option<&FoldedClaim<'_>>,
+) -> Result<PreparedSeal, ApplyError> {
+    let (parent, prefetch) = Parent::load_for_seal_with_claim(
+        store,
+        tx,
+        request.sandbox_id,
+        request.owner,
+        folded_claim.map(|folded| folded.claim),
+    )
+    .await?
+    .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+
+    if let (Some(folded), Some(claim_row)) = (folded_claim, prefetch.operation_claim.as_ref()) {
+        return Ok(PreparedSeal::ClaimEarly(
+            match evaluate_prefetched_claim(folded.claim, claim_row) {
+                FoldedClaimDecision::Replay(bytes) => FoldedClaimOutcome::Replayed(bytes),
+                FoldedClaimDecision::FingerprintMismatch => FoldedClaimOutcome::FingerprintMismatch,
+                FoldedClaimDecision::Fallback => FoldedClaimOutcome::Fallback,
+            },
+        ));
+    }
+
     let lease = match request
         .admit(parent.status, parent.lease.as_ref())
         .map_err(ApplyError::Domain)?
@@ -122,24 +196,32 @@ pub(in crate::store) async fn prepare_seal(
             }
             let receipt =
                 Seal::read(&parent.row, request.sandbox_id, request.owner, lease)?.receipt;
-            if parent.status == SandboxStatus::Retired {
+            let outcome = if parent.status == SandboxStatus::Retired {
                 let purge_after = parent
                     .aggregate
                     .purge_after
                     .clone()
                     .ok_or_else(|| corrupt("retirement deadline is missing"))?;
-                return Ok(ControlFlow::Break((
-                    RetirementOutcome::Retired {
-                        receipt,
-                        purge_after,
-                    },
-                    parent.aggregate,
-                )));
+                RetirementOutcome::Retired {
+                    receipt,
+                    purge_after,
+                }
+            } else {
+                RetirementOutcome::Replayed(receipt)
+            };
+            if let Some(folded) = folded_claim {
+                let encoded =
+                    (folded.encode_outcome)(&parent.aggregate).map_err(ApplyError::Domain)?;
+                insert_completed_claim_in_tx(store, tx, folded.claim, encoded.clone()).await?;
+                return Ok(PreparedSeal::ClaimEarly(FoldedClaimOutcome::Committed {
+                    outcome,
+                    encoded,
+                }));
             }
-            return Ok(ControlFlow::Break((
-                RetirementOutcome::Replayed(receipt),
-                parent.aggregate,
-            )));
+            return Ok(PreparedSeal::Replayed {
+                outcome,
+                sandbox: Box::new(parent.aggregate),
+            });
         }
     };
 
@@ -287,7 +369,7 @@ pub(in crate::store) async fn prepare_seal(
         (None, None)
     };
 
-    Ok(ControlFlow::Continue(PendingSeal {
+    Ok(PreparedSeal::Pending(Box::new(PendingSeal {
         previous: parent.row,
         retiring_parent,
         deferred_parent,
@@ -298,170 +380,5 @@ pub(in crate::store) async fn prepare_seal(
         origin,
         now,
         prefetch,
-    }))
-}
-
-pub(in crate::store) async fn finish_seal(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    prepared: PendingSeal,
-    mut inventory: RetirementInventory,
-) -> Result<(RetirementOutcome, Sandbox), ApplyError> {
-    let PendingSeal {
-        previous: _,
-        retiring_parent,
-        deferred_parent,
-        previous_status,
-        preceding_pause,
-        preceding_replacement,
-        receipt,
-        origin,
-        now,
-        prefetch,
-    } = prepared;
-    let deferred_agents = inventory.deferred_agents.take();
-    let pre_closed_agent_ids = std::mem::take(&mut inventory.pre_closed_agent_ids);
-    let workspace_writes = std::mem::take(&mut inventory.workspace_writes);
-    let removed_workspace_ids = std::mem::take(&mut inventory.removed_workspace_ids);
-
-    let mut agent_writes = RetirementWriteBatch::default();
-    let mut settlements = Vec::new();
-    let mut deleted_agent_ids = pre_closed_agent_ids;
-    if let Some(deferred) = deferred_agents {
-        deleted_agent_ids.extend(deferred.deleted_agent_ids);
-        agent_writes.extend(deferred.segmented_writes);
-        settlements.extend(deferred.segmented_settlements);
-        plan_legacy_agents_batch(
-            store,
-            tx,
-            &origin,
-            &deferred.lease,
-            deferred.legacy,
-            &mut agent_writes,
-            &mut settlements,
-        )
-        .await?;
-    }
-
-    let mut debt_writes = RetirementWriteBatch::default();
-    let (debts, no_effect) = inventory
-        .plan_or_write_debts(
-            store,
-            tx,
-            &origin,
-            receipt.accepted_at_ms,
-            retiring_parent.as_ref(),
-            &mut debt_writes,
-        )
-        .await?;
-    validate_expected_debts(&origin, &debts)?;
-    let mut seal = doc! { "receipt": encode(&receipt)? };
-    if let Some(pause) = preceding_pause {
-        seal.insert("preceding_pause", encode(&pause)?);
-    }
-    if let Some(replacement) = preceding_replacement {
-        seal.insert("preceding_replacement", encode(&replacement)?);
-    }
-    let child_event_count = deleted_agent_ids
-        .len()
-        .checked_add(removed_workspace_ids.len())
-        .ok_or_else(|| corrupt("retirement event count overflow"))?;
-    let event_count = child_event_count
-        .checked_add(1)
-        .and_then(|count| i64::try_from(count).ok())
-        .ok_or_else(|| corrupt("retirement event count overflow"))?;
-
-    let mut kinds = Vec::with_capacity(child_event_count + 1);
-    for agent_id in deleted_agent_ids {
-        kinds.push(SandboxEventKind::AgentDeleted { agent_id });
-    }
-    for workspace_id in removed_workspace_ids {
-        kinds.push(SandboxEventKind::WorkspaceRemoved { workspace_id });
-    }
-    kinds.push(SandboxEventKind::StatusChanged {
-        from: previous_status,
-        to: layer2_core::sandbox::SandboxStatus::Retiring,
-    });
-
-    if let Some(deferred) = deferred_parent {
-        return finish_merged_seal(
-            store,
-            tx,
-            MergedFinishInput {
-                deferred,
-                receipt,
-                now,
-                seal,
-                debts,
-                no_effect,
-                event_count,
-                kinds,
-                agent_writes,
-                workspace_writes,
-                debt_writes,
-                settlements,
-                prefetched_unfinished_commands: prefetch.unfinished_commands,
-                prefetched_usage: prefetch.sandbox_usage,
-            },
-        )
-        .await;
-    }
-
-    let mut child_batch = RetirementWriteBatch::default();
-    child_batch.extend(agent_writes);
-    child_batch.extend(workspace_writes);
-    child_batch.extend(debt_writes);
-    child_batch.execute(&store.client, tx).await?;
-    settle_owned_agents(store, tx, &settlements, &now, prefetch.unfinished_commands).await?;
-
-    let filter = lifecycle_admission_filter(
-        receipt.sandbox_id.as_str(),
-        Some(receipt.op_fence),
-        SandboxStatus::Retiring.as_str(),
-        crate::store::work_schema::query(doc! {
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "last_seq": { "$type": ["int", "long"], "$gte": 0_i64, "$lte": i64::MAX - event_count },
-        }),
-    )
-    .map_err(guard_error)?;
-    let mutation = doc! {
-        "$set": {
-            SEAL: seal,
-            EXPECTED_DEBTS: encode(&debts)?,
-            "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&no_effect)
-                .map_err(corrupt)?,
-        },
-        "$inc": { "last_seq": event_count },
-    };
-    let updated = store
-        .sandboxes
-        .find_one_and_update(filter, mutation)
-        .return_document(ReturnDocument::After)
-        .comment(Bson::from("lifecycle.transition"))
-        .session(&mut *tx)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let final_seq = updated
-        .get_i64("last_seq")
-        .map_err(corrupt)
-        .and_then(|seq| {
-            crate::store::sandbox_mongo::unsigned(seq, "sandbox event sequence").map_err(corrupt)
-        })?;
-    let first_seq = final_seq
-        .checked_sub(child_event_count as u64)
-        .filter(|seq| *seq > 0)
-        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-    let sandbox = crate::store::sandbox_events::append_after_sandbox_update(
-        store,
-        tx,
-        &updated,
-        &receipt.sandbox_id,
-        first_seq,
-        &now,
-        kinds,
-        prefetch.sandbox_usage,
-    )
-    .await?;
-    Ok((RetirementOutcome::Sealed(receipt), sandbox))
+    })))
 }

@@ -1,6 +1,7 @@
 //! Owner-facing Sandbox routes.
 
 pub(super) mod creation;
+mod deletion;
 #[path = "sandbox_enrichment.rs"]
 mod enrichment;
 
@@ -320,24 +321,7 @@ pub(super) async fn remove(
     Path(id): Path<String>,
     key: IdempotencyKey,
 ) -> Response {
-    let command_state = state.clone();
-    let command_caller = caller.clone();
-    execute_empty_command(
-        &state,
-        &caller,
-        Capability::DeleteOwnSandbox,
-        key,
-        format!("sandbox:delete:{id}"),
-        move || async move {
-            let sandbox = command_state
-                .sandboxes
-                .delete(&command_caller, &SandboxId(id))
-                .await
-                .map_err(HierarchyProblem::sandbox)?;
-            Ok((StatusCode::ACCEPTED, Json(SandboxView::from(&sandbox))).into_response())
-        },
-    )
-    .await
+    deletion::remove(state, caller, id, key).await
 }
 
 #[utoipa::path(

@@ -3,11 +3,16 @@
 use std::collections::HashMap;
 
 use layer2_core::ids::AgentId;
-use layer2_core::sandbox::store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE};
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus};
 use mongodb::bson::{doc, Document, RawDocumentBuf};
 use mongodb::ClientSession;
-use sha2::{Digest, Sha256};
+
+mod tail_verify;
+use tail_verify::{
+    hash_raw, history_identity, prepare_fast_delete_append, verify_prefetched_tail, HASH_BYTES,
+    PHYSICAL_AGENT_LOG_ENTRIES,
+};
 
 use super::bulk_batch::{
     raw_doc_to_exact_document, RetirementWriteBatch, WriteCheck, WriteErrorClass,
@@ -15,20 +20,21 @@ use super::bulk_batch::{
 use super::child_write::settle_retired_agent as record_agent_retirement_settlement;
 use super::terminal_log::prepare_legacy_terminal_log;
 use super::transaction::{child_error, known_fence, preempt_resource};
-use crate::store::agent_commands::batch_settle::{settle_retired_agents, RetiredAgentSettlement};
+use crate::store::agent_commands::batch_settle::{
+    finish_budget_settlements, plan_retired_agents_batch, PlannedBudgetSettlements,
+    RetiredAgentSettlement,
+};
 use crate::store::agent_commands::ApplyError as CommandError;
-use crate::store::agent_log_codec::{log_id, read_entry, turn_log_document};
+use crate::store::agent_log_codec::{log_id, read_entry};
 use crate::store::agent_log_integrity::{
-    fleet::telemetry, parse_integrity, PreparedAppend, INTEGRITY_FIELD, NORMAL_AGENT_LOG_ENTRIES,
-    PHYSICAL_AGENT_LOG_BYTES, QUARANTINE_FIELD,
+    fleet::telemetry, parse_integrity, PreparedAppend, INTEGRITY_FIELD, PHYSICAL_AGENT_LOG_BYTES,
+    QUARANTINE_FIELD,
 };
 use crate::store::outbox_debts::Origin;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
+use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::PrefetchedCommandSettlement;
 use crate::store::sandbox_transactions::ApplyError;
 
-const HASH_BYTES: usize = 32;
-const PHYSICAL_AGENT_LOG_ENTRIES: u64 = NORMAL_AGENT_LOG_ENTRIES + 64 + 64;
-const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 const TERMINAL_STATUSES: [&str; 3] = ["retired", "deleted", "removed"];
 
 pub(in crate::store) struct DeferredLegacyAgent {
@@ -80,14 +86,16 @@ pub(super) fn build_preempt_filter_and_set(
 }
 
 /// Plan a validated cohort of legacy Agents into the caller's ordered
-/// multi-collection `RetirementWriteBatch`, running at most one bounded
-/// `agent_log` tail verification read across the cohort.
+/// multi-collection `RetirementWriteBatch`, verifying raw `agent_log` tails
+/// in memory when prefetched (0 Mongo RTTs) or via one bounded query fallback.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::store) async fn plan_legacy_agents_batch(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     origin: &Origin,
     lease: &Document,
     agents: Vec<DeferredLegacyAgent>,
+    prefetched_log_tails: Option<&HashMap<String, Vec<RawDocumentBuf>>>,
     batch: &mut RetirementWriteBatch,
     settlements: &mut Vec<OwnedAgentSettlement>,
 ) -> Result<(), ApplyError> {
@@ -101,7 +109,7 @@ pub(in crate::store) async fn plan_legacy_agents_batch(
 
     let mut parsed_integrities = Vec::with_capacity(agents.len());
     let mut fast_ok = vec![false; agents.len()];
-    let mut log_clauses = Vec::with_capacity(agents.len());
+    let mut log_clauses = Vec::new();
     let mut expected_tails = 0_usize;
     for (idx, item) in agents.iter().enumerate() {
         let parsed = if store.bounded_log_enabled(&item.current.id)
@@ -122,15 +130,29 @@ pub(in crate::store) async fn plan_legacy_agents_batch(
                         && integrity.semantic.valid
                         && integrity.semantic.matches_agent(&item.current) =>
                 {
-                    fast_ok[idx] = true;
-                    if integrity.head_seq > 0 {
-                        expected_tails += 1;
-                        log_clauses.push(doc! {
-                            "agent_id": item.current.id.as_str(),
-                            "seq": { "$gte": integrity.head_seq as i64 },
-                        });
+                    if let Some(prefetched) = prefetched_log_tails {
+                        fast_ok[idx] =
+                            prefetched
+                                .get(item.current.id.as_str())
+                                .is_some_and(|rows| {
+                                    verify_prefetched_tail(
+                                        &item.current.id,
+                                        integrity.head_seq,
+                                        &integrity.head_hash,
+                                        rows,
+                                    )
+                                });
                     } else {
-                        log_clauses.push(doc! { "agent_id": item.current.id.as_str() });
+                        fast_ok[idx] = true;
+                        if integrity.head_seq > 0 {
+                            expected_tails += 1;
+                            log_clauses.push(doc! {
+                                "agent_id": item.current.id.as_str(),
+                                "seq": { "$gte": integrity.head_seq as i64 },
+                            });
+                        } else {
+                            log_clauses.push(doc! { "agent_id": item.current.id.as_str() });
+                        }
                     }
                     Some(integrity)
                 }
@@ -142,7 +164,7 @@ pub(in crate::store) async fn plan_legacy_agents_batch(
         parsed_integrities.push(parsed);
     }
 
-    if !log_clauses.is_empty() {
+    if prefetched_log_tails.is_none() && !log_clauses.is_empty() {
         let filter = if log_clauses.len() == 1 {
             log_clauses.pop().expect("single agent log clause")
         } else {
@@ -332,17 +354,58 @@ pub(in crate::store) async fn plan_legacy_agents_batch(
     Ok(())
 }
 
+pub(in crate::store) async fn plan_owned_agents_settlement(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    settlements: &[OwnedAgentSettlement],
+    at: &str,
+    prefetched: Option<PrefetchedCommandSettlement>,
+    batch: &mut RetirementWriteBatch,
+) -> Result<PlannedBudgetSettlements, ApplyError> {
+    if settlements.is_empty() {
+        return Ok(PlannedBudgetSettlements::default());
+    }
+    let borrowed = borrow_settlements(settlements);
+    plan_retired_agents_batch(store, tx, &borrowed, at, prefetched, batch)
+        .await
+        .map_err(command_error)
+}
+
+pub(in crate::store) async fn finish_owned_agents_budget_settlement(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    settlements: &[OwnedAgentSettlement],
+    at: &str,
+    planned: PlannedBudgetSettlements,
+) -> Result<(), ApplyError> {
+    if settlements.is_empty() {
+        return Ok(());
+    }
+    let borrowed = borrow_settlements(settlements);
+    finish_budget_settlements(store, tx, &borrowed, at, planned)
+        .await
+        .map_err(command_error)
+}
+
 pub(in crate::store) async fn settle_owned_agents(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     settlements: &[OwnedAgentSettlement],
     at: &str,
-    prefetched_unfinished_commands: Option<Vec<Document>>,
+    prefetched: Option<PrefetchedCommandSettlement>,
 ) -> Result<(), ApplyError> {
     if settlements.is_empty() {
         return Ok(());
     }
-    let borrowed: Vec<RetiredAgentSettlement<'_>> = settlements
+    let mut batch = RetirementWriteBatch::default();
+    let planned =
+        plan_owned_agents_settlement(store, tx, settlements, at, prefetched, &mut batch).await?;
+    batch.execute(&store.client, tx).await?;
+    finish_owned_agents_budget_settlement(store, tx, settlements, at, planned).await
+}
+
+fn borrow_settlements(settlements: &[OwnedAgentSettlement]) -> Vec<RetiredAgentSettlement<'_>> {
+    settlements
         .iter()
         .map(|item| RetiredAgentSettlement {
             previous_agent: &item.previous_agent,
@@ -350,109 +413,14 @@ pub(in crate::store) async fn settle_owned_agents(
             op_fence: item.op_fence,
             event_cursor: item.event_cursor,
         })
-        .collect();
-    settle_retired_agents(store, tx, &borrowed, at, prefetched_unfinished_commands)
-        .await
-        .map_err(|error| match error {
-            CommandError::Driver(error) => ApplyError::Driver(error),
-            CommandError::Domain(error) => {
-                ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
-            }
-        })
+        .collect()
 }
 
-struct FastDeleteAppend {
-    head_seq: u64,
-    encoded_bytes: usize,
-    head_hash: [u8; HASH_BYTES],
-    documents: Vec<RawDocumentBuf>,
-}
-
-fn prepare_fast_delete_append(
-    agent: &Agent,
-    entry_count: u64,
-    encoded_bytes: usize,
-    head_hash: [u8; HASH_BYTES],
-    appended: &[AgentLogEntry],
-    semantic_through_seq: u64,
-) -> Result<FastDeleteAppend, SandboxStoreError> {
-    if appended.len() > MAX_AGENT_LOG_BATCH_SIZE {
-        return Err(SandboxStoreError::AgentLogCapacityExceeded);
-    }
-    let mut documents = Vec::with_capacity(appended.len());
-    let mut active_turn = agent.conversation.active_turn;
-    let mut pending_bytes = 0_usize;
-    for (offset, entry) in appended.iter().enumerate() {
-        let expected = entry_count
-            .checked_add(offset as u64)
-            .and_then(|value| value.checked_add(1))
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        if entry.agent_id != agent.id || entry.seq != expected {
-            return Err(SandboxStoreError::SequenceConflict);
+fn command_error(error: CommandError) -> ApplyError {
+    match error {
+        CommandError::Driver(error) => ApplyError::Driver(error),
+        CommandError::Domain(error) => {
+            ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
         }
-        let raw = RawDocumentBuf::try_from(&turn_log_document(entry, &mut active_turn)?)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let doc_bytes = raw.as_bytes().len();
-        if doc_bytes > MAX_AGENT_LOG_DOCUMENT_BYTES {
-            return Err(SandboxStoreError::AgentLogCapacityExceeded);
-        }
-        pending_bytes = pending_bytes
-            .checked_add(doc_bytes)
-            .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
-        documents.push(raw);
     }
-    let pending_count =
-        u64::try_from(documents.len()).map_err(|_| SandboxStoreError::AgentLogCapacityExceeded)?;
-    let head_seq = entry_count
-        .checked_add(pending_count)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-    if head_seq > PHYSICAL_AGENT_LOG_ENTRIES {
-        return Err(SandboxStoreError::AgentLogCapacityExceeded);
-    }
-    let total_bytes = encoded_bytes
-        .checked_add(pending_bytes)
-        .filter(|total| *total <= PHYSICAL_AGENT_LOG_BYTES)
-        .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
-    if semantic_through_seq != head_seq {
-        return Err(SandboxStoreError::Corrupt(
-            "append checkpoint does not cover the final log head".into(),
-        ));
-    }
-    let next_hash = documents
-        .last()
-        .map_or(head_hash, |raw| hash_raw(raw.as_bytes()));
-    Ok(FastDeleteAppend {
-        head_seq,
-        encoded_bytes: total_bytes,
-        head_hash: next_hash,
-        documents,
-    })
-}
-
-fn hash_raw(raw: &[u8]) -> [u8; HASH_BYTES] {
-    let mut digest = Sha256::new();
-    digest.update(b"cma.agent-log.head.v1\0");
-    digest.update(raw);
-    digest.finalize().into()
-}
-
-fn update_hash_material(digest: &mut Sha256, value: &str) {
-    digest.update((value.len() as u64).to_le_bytes());
-    digest.update(value.as_bytes());
-}
-
-fn history_identity(agent: &Agent) -> [u8; HASH_BYTES] {
-    let mut digest = Sha256::new();
-    digest.update(b"cma.agent-log.history.v1\0");
-    for value in [
-        agent.id.as_str(),
-        agent.creation_key.as_str(),
-        agent.creation_fingerprint.as_str(),
-        agent.created_at.as_str(),
-        agent.workspace_id.as_str(),
-        agent.creation_worktree_id().as_str(),
-    ] {
-        update_hash_material(&mut digest, value);
-    }
-    digest.finalize().into()
 }

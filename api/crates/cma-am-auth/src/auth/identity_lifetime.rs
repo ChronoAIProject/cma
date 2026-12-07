@@ -1,5 +1,10 @@
 //! Exact live verification receipts held only by their admitted consumers.
-use std::{cell::RefCell, future::Future, sync::Arc, time::SystemTime};
+use std::{
+    cell::RefCell,
+    future::Future,
+    sync::{Arc, OnceLock},
+    time::SystemTime,
+};
 
 use tokio::time::Instant;
 
@@ -143,13 +148,143 @@ pub(super) async fn scope_with_receipts<T, E>(
         .await
 }
 
+type DeferredStandingOutcome = Result<
+    Option<layer2_core::account_deletion::OpeningAccountStanding>,
+    layer2_core::account_deletion::AccountDeletionError,
+>;
+
+struct DeferredStandingParts {
+    source: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+    subject: layer2_core::SubjectId,
+    task: tokio::task::JoinHandle<DeferredStandingOutcome>,
+}
+
+pub(super) struct DeferredStandingTask {
+    source: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+    subject: layer2_core::SubjectId,
+    task: Option<tokio::task::JoinHandle<DeferredStandingOutcome>>,
+}
+
+impl DeferredStandingTask {
+    pub(super) fn new(
+        source: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+        subject: layer2_core::SubjectId,
+        task: tokio::task::JoinHandle<DeferredStandingOutcome>,
+    ) -> Self {
+        Self {
+            source,
+            subject,
+            task: Some(task),
+        }
+    }
+
+    pub(super) async fn into_audit_failure_response(mut self) -> axum::response::Response {
+        let Some(handle) = self.task.take() else {
+            return super::account_standing::unavailable();
+        };
+        match handle.await {
+            Ok(Ok(Some(_))) => super::middleware::store_failure(),
+            Ok(Ok(None)) => super::account_standing::deletion_problem(),
+            Ok(Err(_)) | Err(_) => super::account_standing::unavailable(),
+        }
+    }
+
+    fn into_parts(mut self) -> Option<DeferredStandingParts> {
+        let task = self.task.take()?;
+        Some(DeferredStandingParts {
+            source: self.source.clone(),
+            subject: self.subject.clone(),
+            task,
+        })
+    }
+}
+
+impl Drop for DeferredStandingTask {
+    fn drop(&mut self) {
+        if let Some(handle) = self.task.take() {
+            handle.abort();
+        }
+    }
+}
+
+pub(super) struct PrefetchedApiBearerCustody {
+    resolved: tokio::sync::OnceCell<Option<super::persistence::ApiBearerCustody>>,
+    task: tokio::sync::Mutex<
+        Option<tokio::task::JoinHandle<Option<super::persistence::ApiBearerCustody>>>,
+    >,
+}
+
+impl Drop for PrefetchedApiBearerCustody {
+    fn drop(&mut self) {
+        if let Some(handle) = self.task.get_mut().take() {
+            handle.abort();
+        }
+    }
+}
+
+impl PrefetchedApiBearerCustody {
+    fn ready(custody: super::persistence::ApiBearerCustody) -> Arc<Self> {
+        Arc::new(Self {
+            resolved: tokio::sync::OnceCell::new_with(Some(Some(custody))),
+            task: tokio::sync::Mutex::new(None),
+        })
+    }
+
+    fn spawned(
+        handle: tokio::task::JoinHandle<Option<super::persistence::ApiBearerCustody>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            resolved: tokio::sync::OnceCell::new(),
+            task: tokio::sync::Mutex::new(Some(handle)),
+        })
+    }
+
+    async fn resolve(&self) -> Option<super::persistence::ApiBearerCustody> {
+        self.resolved
+            .get_or_init(|| async {
+                let mut guard = self.task.lock().await;
+                let handle = guard.as_mut()?;
+                let output = handle.await;
+                *guard = None;
+                output.ok().flatten()
+            })
+            .await
+            .clone()
+    }
+}
+
+pub(super) struct PostAuthDeferred {
+    api_bearer_custody: Option<Arc<PrefetchedApiBearerCustody>>,
+    standing: Option<DeferredStandingTask>,
+}
+
+impl PostAuthDeferred {
+    pub(super) fn ready_custody(custody: Option<super::persistence::ApiBearerCustody>) -> Self {
+        Self {
+            api_bearer_custody: custody.map(PrefetchedApiBearerCustody::ready),
+            standing: None,
+        }
+    }
+
+    pub(super) fn spawned(
+        standing: DeferredStandingTask,
+        custody: Option<tokio::task::JoinHandle<Option<super::persistence::ApiBearerCustody>>>,
+    ) -> Self {
+        Self {
+            api_bearer_custody: custody.map(PrefetchedApiBearerCustody::spawned),
+            standing: Some(standing),
+        }
+    }
+}
+
 /// Request-local verification and standing evidence captured by HTTP ingress
 /// middleware and dropped when the single request finishes; never cached across requests.
 pub(super) struct RequestEvidence {
     auth: std::sync::Weak<AuthState>,
     bearer: Option<(TokenHash, Arc<VerifiedSubject>)>,
-    api_bearer_custody: Option<super::persistence::ApiBearerCustody>,
-    opening_standing: Option<layer2_core::account_deletion::OpeningAccountStanding>,
+    api_bearer_custody: Option<Arc<PrefetchedApiBearerCustody>>,
+    opening_standing: Arc<OnceLock<layer2_core::account_deletion::OpeningAccountStanding>>,
+    deferred_standing: Option<DeferredStandingTask>,
 }
 
 impl RequestEvidence {
@@ -158,7 +293,7 @@ impl RequestEvidence {
         resolved: &super::RequestAuth,
         receipts: &[Arc<VerifiedSubject>],
         opening_standing: Option<layer2_core::account_deletion::OpeningAccountStanding>,
-        api_bearer_custody: Option<super::persistence::ApiBearerCustody>,
+        deferred: PostAuthDeferred,
     ) -> Option<Self> {
         let bearer = match (
             resolved.credential_source,
@@ -181,27 +316,57 @@ impl RequestEvidence {
             }
             _ => None,
         };
-        let api_bearer_custody = api_bearer_custody.filter(|_| bearer.is_some());
-        if bearer.is_none() && opening_standing.is_none() {
+        let api_bearer_custody = deferred.api_bearer_custody.filter(|_| bearer.is_some());
+        let deferred_standing = deferred.standing;
+        if bearer.is_none() && opening_standing.is_none() && deferred_standing.is_none() {
             return None;
+        }
+        let opening_lock = Arc::new(OnceLock::new());
+        if let Some(opening) = opening_standing {
+            let _ = opening_lock.set(opening);
         }
         Some(Self {
             auth: Arc::downgrade(auth),
             bearer,
             api_bearer_custody,
-            opening_standing,
+            opening_standing: opening_lock,
+            deferred_standing,
         })
     }
 }
 
 tokio::task_local! { static REQUEST_EVIDENCE: RequestEvidence; }
 
-pub(super) async fn run_with_request_evidence<T>(
+pub(super) async fn run_with_request_evidence(
     evidence: Option<RequestEvidence>,
-    future: impl Future<Output = T>,
-) -> T {
+    future: impl Future<Output = axum::response::Response>,
+) -> axum::response::Response {
     match evidence {
-        Some(evidence) => REQUEST_EVIDENCE.scope(evidence, future).await,
+        Some(mut evidence) => {
+            if let Some(parts) = evidence
+                .deferred_standing
+                .take()
+                .and_then(DeferredStandingTask::into_parts)
+            {
+                let published = evidence.opening_standing.clone();
+                let (response, standing) = Box::pin(
+                    layer2_core::resource_access::ResourceAccessService::scope_deferred_opening_standing(
+                        parts.source,
+                        parts.subject,
+                        published,
+                        parts.task,
+                        REQUEST_EVIDENCE.scope(evidence, future),
+                    ),
+                )
+                .await;
+                return match standing {
+                    Ok(Some(_)) => response,
+                    Ok(None) => super::account_standing::deletion_problem(),
+                    Err(_) => super::account_standing::unavailable(),
+                };
+            }
+            REQUEST_EVIDENCE.scope(evidence, future).await
+        }
         None => future.await,
     }
 }
@@ -224,11 +389,11 @@ pub(super) fn request_bearer_evidence(
         .flatten()
 }
 
-pub(super) fn request_api_bearer_custody(
+pub(super) async fn request_api_bearer_custody(
     auth: &AuthState,
     id: &super::persistence::SecretDigest,
 ) -> Option<super::persistence::ApiBearerCustody> {
-    REQUEST_EVIDENCE
+    let (evidence, prefetched) = REQUEST_EVIDENCE
         .try_with(|entry| {
             let owner = entry.auth.upgrade()?;
             if !std::ptr::eq(Arc::as_ptr(&owner), auth) {
@@ -238,14 +403,13 @@ pub(super) fn request_api_bearer_custody(
             if !current(auth, evidence) {
                 return None;
             }
-            entry
-                .api_bearer_custody
-                .as_ref()
-                .filter(|custody| custody.id == *id)
-                .cloned()
+            let prefetched = entry.api_bearer_custody.as_ref()?.clone();
+            Some((evidence.clone(), prefetched))
         })
         .ok()
-        .flatten()
+        .flatten()?;
+    let custody = prefetched.resolve().await?;
+    (current(auth, &evidence) && custody.id == *id).then_some(custody)
 }
 
 pub(super) fn request_opening_standing_covers(
@@ -260,7 +424,7 @@ pub(super) fn request_opening_standing_covers(
             std::ptr::eq(Arc::as_ptr(&owner), auth)
                 && entry
                     .opening_standing
-                    .as_ref()
+                    .get()
                     .is_some_and(|opening| opening.covers(&auth.standing, subject))
         })
         .unwrap_or(false)

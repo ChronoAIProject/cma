@@ -195,30 +195,10 @@ impl OperationStore for MongoOperationStore {
     }
 
     async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError> {
-        let stored_outcome = binary(outcome.clone());
-        let expires_at = SystemTime::now()
-            .checked_add(claim.outcome_retention())
-            .ok_or_else(|| {
-                StoreError::Malformed("operation outcome retention overflowed".into())
-            })?;
+        let (filter, update) = completion_update(claim, outcome.clone())?;
         let result = self
             .operations
-            .update_one(
-                doc! {
-                    "_id": id_bson(claim),
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "claim_id": claim.claim_id(),
-                    "fingerprint": binary(claim.fingerprint().to_vec()),
-                    "outcome": Bson::Null,
-                },
-                doc! {
-                    "$set": {
-                        "outcome": stored_outcome,
-                        "recovery_required": false,
-                        "expires_at": DateTime::from_system_time(expires_at),
-                    }
-                },
-            )
+            .update_one(filter, update)
             .await
             .map_err(|error| {
                 StoreError::Unavailable(format!("complete operation claim: {error}"))
@@ -252,6 +232,30 @@ impl OperationStore for MongoOperationStore {
             )),
         }
     }
+}
+
+pub(super) fn completion_update(
+    claim: &OperationClaim,
+    outcome: Vec<u8>,
+) -> Result<(mongodb::bson::Document, mongodb::bson::Document), StoreError> {
+    let expires_at = SystemTime::now()
+        .checked_add(claim.outcome_retention())
+        .ok_or_else(|| StoreError::Malformed("operation outcome retention overflowed".into()))?;
+    let filter = doc! {
+        "_id": id_bson(claim),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "claim_id": claim.claim_id(),
+        "fingerprint": binary(claim.fingerprint().to_vec()),
+        "outcome": Bson::Null,
+    };
+    let update = doc! {
+        "$set": {
+            "outcome": binary(outcome),
+            "recovery_required": false,
+            "expires_at": DateTime::from_system_time(expires_at),
+        }
+    };
+    Ok((filter, update))
 }
 
 fn to_doc(claim: &OperationClaim) -> OperationDoc {

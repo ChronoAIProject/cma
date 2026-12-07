@@ -2,6 +2,8 @@
 
 #[path = "claim_custody.rs"]
 mod claim_custody;
+#[path = "claim_txns_fast.rs"]
+mod claim_txns_fast;
 
 use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::{
@@ -29,6 +31,7 @@ use super::{
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::outbox_debts::{DebtResource, GuardOutcome, Origin, PoolClaimCleanupPayload};
 use claim_custody::{cold_claim_fence, ClaimCustody};
+use claim_txns_fast::GuardClaimParams;
 
 impl MongoWarmPoolV2Store {
     pub(super) async fn tx_select_pool_and_guard_claim_impl(
@@ -64,11 +67,31 @@ impl MongoWarmPoolV2Store {
             origin_fence: input.ctx.lease.originating_fence(),
             runtime_generation: input.ctx.runtime_generation,
         };
-        let claim_key_ref = claim_key.as_str();
-        let claim_name_ref = claim_name.as_str();
-        let origin_ref = &origin;
+        let params = GuardClaimParams {
+            pool_id: &input.pool_id,
+            claim_key: claim_key.as_str(),
+            claim_name: claim_name.as_str(),
+            origin: &origin,
+            is_prepared_refill: false,
+            allow_cold_fallback_activation: input.allow_cold_fallback_activation,
+            now_ms: input.now_ms,
+        };
+        if let Some(receipt) = self
+            .try_fast_select_pool_and_guard_claim(
+                &input.ctx,
+                &input.owner_id,
+                &fence,
+                &guard_record,
+                &params,
+            )
+            .await?
+        {
+            return Ok(receipt);
+        }
+
         let fence_ref = &fence;
         let guard_record_ref = &guard_record;
+        let params_ref = &params;
 
         self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
@@ -83,19 +106,7 @@ impl MongoWarmPoolV2Store {
                 )
                 .await?;
 
-                self.guard_claim_in_session(
-                    tx,
-                    GuardClaimParams {
-                        pool_id: &input.pool_id,
-                        claim_key: claim_key_ref,
-                        claim_name: claim_name_ref,
-                        origin: origin_ref,
-                        is_prepared_refill: false,
-                        allow_cold_fallback_activation: input.allow_cold_fallback_activation,
-                        now_ms: input.now_ms,
-                    },
-                )
-                .await
+                self.guard_claim_in_session(tx, params_ref).await
             })
         })
         .await
@@ -132,26 +143,22 @@ impl MongoWarmPoolV2Store {
             op_fence: input.op_fence,
             write_fence: input.op_fence,
         };
-        let claim_key_ref = claim_key.as_str();
-        let claim_name_ref = claim_name.as_str();
-        let origin_ref = &origin;
+        let params = GuardClaimParams {
+            pool_id: &input.pool_id,
+            claim_key: claim_key.as_str(),
+            claim_name: claim_name.as_str(),
+            origin: &origin,
+            is_prepared_refill: true,
+            allow_cold_fallback_activation: false,
+            now_ms: input.now_ms,
+        };
+        if let Some(receipt) = self.try_fast_guard_claim(None, &params).await? {
+            return Ok(receipt);
+        }
+        let params_ref = &params;
 
         self.run_snapshot_tx(|tx, _| {
-            Box::pin(async move {
-                self.guard_claim_in_session(
-                    tx,
-                    GuardClaimParams {
-                        pool_id: &input.pool_id,
-                        claim_key: claim_key_ref,
-                        claim_name: claim_name_ref,
-                        origin: origin_ref,
-                        is_prepared_refill: true,
-                        allow_cold_fallback_activation: false,
-                        now_ms: input.now_ms,
-                    },
-                )
-                .await
-            })
+            Box::pin(async move { self.guard_claim_in_session(tx, params_ref).await })
         })
         .await
     }
@@ -159,7 +166,7 @@ impl MongoWarmPoolV2Store {
     async fn guard_claim_in_session(
         &self,
         tx: &mut ClientSession,
-        params: GuardClaimParams<'_>,
+        params: &GuardClaimParams<'_>,
     ) -> Result<ClaimGuardReceipt, WarmPoolV2StoreError> {
         let payload = PoolClaimCleanupPayload {
             claim_key: params.claim_key.to_owned(),
@@ -347,6 +354,20 @@ impl MongoWarmPoolV2Store {
         let authority_ref = &authority_doc;
         // Adoption fails once rollback fences the Create. The cleanup guard retains custody.
         let fence = cold_claim_fence(sandbox_ctx)?;
+        if let Some(pool_id) = self
+            .try_fast_commit_adoption_and_detach(
+                claim_key,
+                debt_key,
+                sandbox_ctx,
+                authority,
+                authority_ref,
+                &fence,
+                now_ms,
+            )
+            .await?
+        {
+            return Ok(Some(pool_id));
+        }
         let fence_ref = &fence;
 
         self.run_snapshot_tx(|tx, _| {
@@ -463,30 +484,5 @@ impl MongoWarmPoolV2Store {
             })
         })
         .await
-    }
-}
-
-struct GuardClaimParams<'a> {
-    pool_id: &'a str,
-    claim_key: &'a str,
-    claim_name: &'a str,
-    origin: &'a Origin,
-    is_prepared_refill: bool,
-    allow_cold_fallback_activation: bool,
-    now_ms: i64,
-}
-
-impl GuardClaimParams<'_> {
-    fn receipt(&self, debt_key: String, replayed: bool, promoted: bool) -> ClaimGuardReceipt {
-        ClaimGuardReceipt {
-            claim_key: self.claim_key.to_owned(),
-            claim_name: self.claim_name.to_owned(),
-            pool_id: self.pool_id.to_owned(),
-            debt_key,
-            op_id: self.origin.op_id.clone(),
-            op_fence: self.origin.op_fence,
-            replayed,
-            promoted_from_preparing: promoted,
-        }
     }
 }

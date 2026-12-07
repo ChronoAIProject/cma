@@ -337,6 +337,8 @@ fn plan_joins<'a>(
     let mut pipeline = vec![doc! {"$match":{"_id":id}}];
     if matches!(target, ResourceTarget::Sandbox { .. }) {
         pipeline.push(sandbox_sidecar_projection());
+    } else if matches!(target, ResourceTarget::Agent { .. }) {
+        pipeline.push(agent_sidecar_projection());
     }
     pipeline.push(doc! {"$replaceWith":wrapped});
     if matches!(target, ResourceTarget::Agent { .. }) {
@@ -366,7 +368,7 @@ fn plan_joins<'a>(
         );
     }
     if matches!(target, ResourceTarget::Worktree { .. }) {
-        join(
+        join_agent(
             &mut pipeline,
             store.agents,
             "worktree.record.agent_id",
@@ -382,8 +384,23 @@ fn plan_joins<'a>(
     (collection, pipeline)
 }
 
+/// Drop unused top-level operational sidecars from Agent documents without
+/// altering `record` or any field read by `read_agent`.
+fn agent_sidecar_projection() -> Document {
+    doc! { "$set": {
+        "agent_log_integrity_v1": "$$REMOVE",
+        "agent_message_checkpoint": "$$REMOVE",
+        "agent_message_checkpoint_lease": "$$REMOVE",
+        "worker_failure_pacing_v1": "$$REMOVE",
+        "op_terminal_result": "$$REMOVE",
+        "op_quiescence_target": "$$REMOVE",
+        "op_committed_phase": "$$REMOVE",
+    } }
+}
+
 /// Drop unused top-level operational sidecars from Sandbox documents without
-/// altering any field read by `read_sandbox`, `settled_rollback`, or callers.
+/// altering `record` or any field read by `read_sandbox`, `settled_rollback`,
+/// `legacy_finalization`, `sandbox_inventory`, or desktop/profile callers.
 fn sandbox_sidecar_projection() -> Document {
     let keep_rollback_receipt = doc! { "$and": [
         { "$ne": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.failure", Bson::Null] }, Bson::Null] },
@@ -402,7 +419,30 @@ fn sandbox_sidecar_projection() -> Document {
         "op_image_update_rollback": "$$REMOVE",
         "op_image_update_target_dispatch": "$$REMOVE",
         "op_committed_phase": rollback_field("$op_committed_phase"),
+        "op_quiescence_target": "$$REMOVE",
+        "op_rollback_proof": "$$REMOVE",
+        "op_rollback_cause": "$$REMOVE",
+        "op_rollback_receiver_incarnation": "$$REMOVE",
     } }
+}
+
+fn join_agent(
+    pipeline: &mut Vec<Document>,
+    collection: &Collection<Document>,
+    local: &str,
+    field: &str,
+) {
+    pipeline.push(doc! {"$lookup":{
+        "from":collection.name(), "localField":local, "foreignField":"_id",
+        // Valid references are scalar IDs; malformed arrays must not fan out.
+        "pipeline":[{"$limit":1}, agent_sidecar_projection()], "as":field,
+    }});
+    let mut flatten = Document::new();
+    flatten.insert(
+        field,
+        doc! {"$ifNull":[{"$arrayElemAt":[format!("${field}"),0]},{}]},
+    );
+    pipeline.push(doc! {"$set":flatten});
 }
 
 fn join_sandbox(pipeline: &mut Vec<Document>, collection: &Collection<Document>, local: &str) {

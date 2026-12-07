@@ -1,6 +1,7 @@
 //! Multi-collection ordered MongoDB 8.0 `bulk_write` batch for retirement
 //! transactions, with automatic sequential fallback on pre-8.0 servers.
 
+use layer2_core::sandbox::agent_io::CommandLedgerError;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{Document, RawDocumentBuf};
 use mongodb::error::{ErrorKind, UNKNOWN_TRANSACTION_COMMIT_RESULT};
@@ -19,6 +20,7 @@ use crate::store::sandbox_transactions::ApplyError;
 pub(in crate::store) enum WriteCheck {
     None,
     MatchedOne,
+    MatchedOneCommand,
     MatchedOneOrUpserted,
 }
 
@@ -28,6 +30,7 @@ pub(in crate::store) enum WriteErrorClass {
     OutboxDebt,
     SandboxEvent,
     SegmentedLog,
+    OperationClaim,
 }
 
 pub(in crate::store) struct PlannedWrite {
@@ -182,6 +185,17 @@ fn verify_bulk_results(
                     return Err(ApplyError::Domain(SandboxStoreError::Conflict));
                 }
             }
+            WriteCheck::MatchedOneCommand => {
+                let matched = result
+                    .update_results
+                    .get(&idx)
+                    .map_or(0, |update| update.matched_count);
+                if matched != 1 {
+                    return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                        CommandLedgerError::Conflict.to_string(),
+                    )));
+                }
+            }
             WriteCheck::MatchedOneOrUpserted => {
                 let applied = result.update_results.get(&idx).is_some_and(|update| {
                     update.matched_count == 1 || update.upserted_id.is_some()
@@ -221,6 +235,7 @@ fn classify_duplicate_error(class: WriteErrorClass, error: mongodb::error::Error
         WriteErrorClass::OutboxDebt => debt_writer_error(WriterError::Mongo(error)),
         WriteErrorClass::SandboxEvent => ApplyError::Domain(SandboxStoreError::SequenceConflict),
         WriteErrorClass::SegmentedLog => ApplyError::Domain(SandboxStoreError::Conflict),
+        WriteErrorClass::OperationClaim => super::operation_claim_collision(error),
         WriteErrorClass::Default => ApplyError::Driver(error),
     }
 }
@@ -297,6 +312,15 @@ fn check_update(check: WriteCheck, matched_count: u64, upserted: bool) -> Result
                 Ok(())
             } else {
                 Err(ApplyError::Domain(SandboxStoreError::Conflict))
+            }
+        }
+        WriteCheck::MatchedOneCommand => {
+            if matched_count == 1 {
+                Ok(())
+            } else {
+                Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                    CommandLedgerError::Conflict.to_string(),
+                )))
             }
         }
         WriteCheck::MatchedOneOrUpserted => {

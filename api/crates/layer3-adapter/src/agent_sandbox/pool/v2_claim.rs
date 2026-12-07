@@ -11,8 +11,7 @@
 //!   Sandbox/PVC) are confirmed absent by 404 responses, without any LIST calls.
 use std::time::Duration;
 
-use futures_util::StreamExt;
-use kube::api::{DynamicObject, PostParams, WatchEvent, WatchParams};
+use kube::api::{DynamicObject, PostParams};
 use kube::ResourceExt;
 
 use super::{
@@ -23,7 +22,8 @@ use crate::HomeVolumeAttachment;
 
 mod home_annotation;
 use home_annotation::{
-    decode_home_origin, home_authority_conflict, patch_home_origin, HomeAnnotationTarget,
+    decode_home_origin, home_authority_conflict, patch_home_origin, sandbox_identity_present,
+    watch_object_until, HomeAnnotationTarget, CLAIM_WATCH_MESSAGES, MEMBER_WATCH_MESSAGES,
 };
 
 /// Copy the durable lease fence and deterministic claim key
@@ -92,9 +92,7 @@ pub struct AbortedClaimCheckpoint {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AbortedClaimAbsence {
     /// Confirmed 404 on `SandboxClaim` and every checkpointed descendant (`Sandbox`, `Pod`, `PVC`).
-    ConfirmedAbsent {
-        observed_claim_uid: Option<String>,
-    },
+    ConfirmedAbsent { observed_claim_uid: Option<String> },
     /// `Foreground` deletion issued or still terminating; caller MUST retry and NOT decrement.
     StillTerminating,
     /// Caller MUST durably persist this checkpoint BEFORE re-invoking deletion.
@@ -146,7 +144,9 @@ impl AgentSandboxPools {
                     &self.claims,
                     &desired,
                     post,
-                    async |desired| super::super::allocation_dispatch::send_once(&self.claims, desired).await,
+                    async |desired| {
+                        super::super::allocation_dispatch::send_once(&self.claims, desired).await
+                    },
                     |actual, desired| verify_v2_claim(actual, desired, &req.fence.claim_key),
                 )
                 .await?
@@ -289,7 +289,9 @@ impl AgentSandboxPools {
             member,
             encoded,
             &origin,
-            HomeAnnotationTarget::Sandbox,
+            HomeAnnotationTarget::Sandbox {
+                deployment: &self.config.deployment,
+            },
             |member| {
                 self.verify_v2_member_owner(member, &current)?;
                 static_view.member_spec(member, &origin, false)?;
@@ -297,6 +299,18 @@ impl AgentSandboxPools {
             },
         )
         .await?;
+        let member_updated = if super::super::model::ready(&member_updated) {
+            member_updated
+        } else {
+            self.wait_member_ready(
+                member_updated,
+                &current,
+                &origin,
+                &static_view,
+                req.bind_timeout,
+            )
+            .await?
+        };
 
         let attachment = self.native_attachment(&origin, &volume)?;
         let isolation_profile_sha256 = req
@@ -353,92 +367,61 @@ impl AgentSandboxPools {
         expected_claim_key: &str,
         bind_timeout: Duration,
     ) -> Result<(NativePoolClaim, DynamicObject)> {
-        let claim_name = initial.name_any();
-        let expected_uid = initial
-            .uid()
-            .ok_or_else(|| rejected("native v2 claim UID missing"))?;
-        let mut last_rv = initial.resource_version().unwrap_or_default();
-        let field_selector = format!("metadata.name={claim_name}");
-        let timeout_secs = bind_timeout.as_secs().clamp(1, 290) as u32;
-
-        let wait_fut = async {
-            loop {
-                let wp = WatchParams::default()
-                    .fields(&field_selector)
-                    .timeout(timeout_secs);
-                match self.claims.watch(&wp, &last_rv).await {
-                    Ok(stream) => {
-                        tokio::pin!(stream);
-                        while let Some(item) = stream.next().await {
-                            match item {
-                                Ok(WatchEvent::Added(obj) | WatchEvent::Modified(obj)) => {
-                                    verify_binding_uid(&obj, &expected_uid)?;
-                                    verify_v2_claim(&obj, desired, expected_claim_key)?;
-                                    if let Some(rv) =
-                                        obj.resource_version().filter(|v| !v.is_empty())
-                                    {
-                                        last_rv = rv;
-                                    }
-                                    let receipt = claims::receipt(request, &obj)?;
-                                    if receipt.sandbox_name.is_some() {
-                                        return Ok((receipt, obj));
-                                    }
-                                }
-                                // Re-read by name to distinguish absence from a confirmed replacement.
-                                Ok(WatchEvent::Deleted(_)) => break,
-                                Ok(WatchEvent::Bookmark(bm)) => {
-                                    if !bm.metadata.resource_version.is_empty() {
-                                        last_rv = bm.metadata.resource_version;
-                                    }
-                                }
-                                Ok(WatchEvent::Error(status)) => {
-                                    if status.code == 410 {
-                                        last_rv.clear();
-                                    }
-                                    break;
-                                }
-                                Err(_) => break,
-                            }
-                        }
-                    }
-                    Err(kube::Error::Api(status)) if status.code == 410 => {
-                        last_rv.clear();
-                    }
-                    Err(_) => {}
-                }
-                // Single-object GET reconciliation before re-opening the field-selected Watch.
-                let Some(current) = self.claims.get_opt(&claim_name).await.map_err(api_error)?
-                else {
-                    return Err(unavailable("native v2 claim disappeared before binding"));
-                };
-                verify_binding_uid(&current, &expected_uid)?;
-                verify_v2_claim(&current, desired, expected_claim_key)?;
-                if let Some(rv) = current.resource_version().filter(|v| !v.is_empty()) {
-                    last_rv = rv;
-                }
-                let receipt = claims::receipt(request, &current)?;
-                if receipt.sandbox_name.is_some() {
-                    return Ok((receipt, current));
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        };
-
-        tokio::time::timeout(bind_timeout, wait_fut)
-            .await
-            .map_err(|_| unavailable("native v2 claim timed out waiting for Sandbox assignment"))?
+        watch_object_until(
+            &self.claims,
+            initial,
+            bind_timeout,
+            CLAIM_WATCH_MESSAGES,
+            |obj| {
+                verify_v2_claim(obj, desired, expected_claim_key)?;
+                let receipt = claims::receipt(request, obj)?;
+                Ok(receipt
+                    .sandbox_name
+                    .is_some()
+                    .then(|| (receipt, obj.clone())))
+            },
+        )
+        .await
     }
-}
 
-fn verify_binding_uid(claim: &DynamicObject, expected_uid: &str) -> Result<()> {
-    match claim.metadata.uid.as_deref().filter(|uid| !uid.is_empty()) {
-        Some(uid) if uid == expected_uid => Ok(()),
-        Some(_) => Err(home_authority_conflict(
-            "native v2 Claim UID changed while waiting for binding",
-        )),
-        None => Err(rejected(
-            "native v2 claim UID missing while waiting for binding",
-        )),
+    async fn wait_member_ready(
+        &self,
+        initial: DynamicObject,
+        claim: &NativePoolClaim,
+        origin: &NativePoolHomeOrigin,
+        static_view: &Self,
+        timeout: Duration,
+    ) -> Result<DynamicObject> {
+        let sandbox_id = origin.claim.request.home.sandbox_id.as_str();
+        let generation = origin.claim.request.runtime_generation.to_string();
+        watch_object_until(
+            &self.members,
+            initial,
+            timeout,
+            MEMBER_WATCH_MESSAGES,
+            |obj| {
+                if obj.metadata.deletion_timestamp.is_some() {
+                    return Err(unavailable(
+                        "native v2 Sandbox is terminating while waiting for readiness",
+                    ));
+                }
+                self.verify_v2_member_owner(obj, claim)?;
+                if !static_view.member_spec(obj, origin, false)?
+                    || !sandbox_identity_present(
+                        obj,
+                        &self.config.deployment,
+                        sandbox_id,
+                        &generation,
+                    )
+                {
+                    return Err(home_authority_conflict(
+                        "native v2 Sandbox identity metadata changed while waiting for readiness",
+                    ));
+                }
+                Ok(super::super::model::ready(obj).then(|| obj.clone()))
+            },
+        )
+        .await
     }
 }
 
