@@ -25,23 +25,25 @@ const bytes = (value: string) => new TextEncoder().encode(value).length;
 const forbidden = /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
 const mime = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
 
-export function validOutboundMediaUrl(value: string): boolean {
+function outboundMediaUrlError(value: string): string | undefined {
+  const formatError = 'Enter an HTTPS URL without a username, password, fragment or spaces.';
   try {
     const url = new URL(value);
-    return (
-      /^https:\/\//i.test(value) &&
-      url.protocol === 'https:' &&
-      !!url.hostname &&
-      !url.username &&
-      !url.password &&
-      !value.includes('#') &&
-      !/[\s\\]/u.test(value) &&
-      !forbidden.test(value) &&
-      bytes(value) <= 8192
-    );
+    if (
+      !/^https:\/\//i.test(value) ||
+      url.protocol !== 'https:' ||
+      !url.hostname ||
+      url.username ||
+      url.password ||
+      value.includes('#') ||
+      /[\s\\]/u.test(value) ||
+      forbidden.test(value)
+    )
+      return formatError;
   } catch {
-    return false;
+    return formatError;
   }
+  return bytes(value) > 8192 ? 'URL must be 8,192 bytes or fewer.' : undefined;
 }
 export type OutboundAttachmentErrors = Partial<
   Record<'kind' | 'url' | 'filename' | 'mime' | 'caption', string>
@@ -51,8 +53,8 @@ export function outboundAttachmentErrors(item: OutboundNativeAttachment): Outbou
   const errors: OutboundAttachmentErrors = {};
   if (!outboundMediaKinds.includes(item.kind))
     errors.kind = 'Choose an image, file, audio or video.';
-  if (item.source?.type !== 'url' || !validOutboundMediaUrl(item.source.url))
-    errors.url = 'Enter an HTTPS URL without a username, password, fragment or spaces.';
+  const urlError = outboundMediaUrlError(item.source?.type === 'url' ? item.source.url : '');
+  if (urlError) errors.url = urlError;
   for (const [field, label, value, limit] of [
     ['filename', 'Filename', item.filename, 255],
     ['mime', 'MIME type', item.mime_type, 255],

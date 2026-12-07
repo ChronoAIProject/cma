@@ -74,9 +74,9 @@ export function SetupPolicy({
 }
 
 export function SetupReview({ value }: { value: Fields }) {
-  const profile = object(value.profile),
-    provider = object(value.provider),
-    target = object(provider.target);
+  const target = object(object(value.provider).target);
+  const permission = object(object(value.profile).permission);
+  const serviceScope = strings(permission.service_scope).filter((service) => service.trim());
   const reply = object(value.reply);
   const hmacErrors = useHmacReferenceErrors();
   const sinks = records(reply.sinks);
@@ -122,9 +122,7 @@ export function SetupReview({ value }: { value: Fields }) {
         </div>
         <div>
           <dt>Service scope</dt>
-          <dd>
-            {strings(object(profile.permission).service_scope).join(', ') || 'No services selected'}
-          </dd>
+          <dd>{serviceScope.join(', ') || 'No services selected'}</dd>
         </div>
         <div>
           <dt>Replies</dt>
