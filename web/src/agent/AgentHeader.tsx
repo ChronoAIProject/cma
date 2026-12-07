@@ -1,21 +1,23 @@
 import { SidebarContext } from '../shell/sidebarContext';
-import { useContext, useState, type ReactNode, type Ref } from 'react';
+import { useContext, useEffect, useState, type Ref } from 'react';
 import type { AgentStatus } from '../api/types';
 import { AgentMascot } from '../brand/AgentMascot';
 import { agentVisual } from '../brand/agentVisual';
-import type { SandboxStatusObservation } from '../sandbox/presentation';
+import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
 import type { ActivityStatus } from './activityStatus';
 import { Button } from '../ui/Button';
-import { Badge } from '../ui/Badge';
+import { Badge, toneDot } from '../ui/Badge';
 import type { TaskAcceptance } from '@cma/client';
 import { acceptanceForTurn, taskAcceptanceStatus } from './taskAcceptance';
 import { Menu, type MenuEntry } from '../ui/Menu';
 import type { Crumb } from '../ui/PageHeader';
+import { elapsedTime } from './workspaceTime';
 import {
   IconChevronDownOutline14,
   IconEllipsisOutline16,
   IconPanelLeftOutline16,
   IconComputerOutline16,
+  IconFolderOpenOutline16,
   IconShareOutline16,
 } from '../ui/icons';
 import './AgentHeader.css';
@@ -29,6 +31,9 @@ export function AgentHeader({
   parentSandbox,
   readOnly = false,
   activityStatus,
+  activeRunStartedAt,
+  repository,
+  branch,
   turnId,
   taskAcceptance,
   headingRef,
@@ -42,6 +47,7 @@ export function AgentHeader({
   onMoreAction,
   filesOpen = false,
   onFilesOpenChange,
+  onOpenFiles,
   onShare,
   onViewDeletionStatus,
   onReviewEnvironment,
@@ -53,7 +59,9 @@ export function AgentHeader({
   readonly activityStatus?: ActivityStatus;
   readonly turnId?: string;
   readonly taskAcceptance?: TaskAcceptance;
-  readonly breadcrumb: readonly Crumb[];
+  readonly activeRunStartedAt?: string;
+  readonly repository?: string;
+  readonly breadcrumb?: readonly Crumb[];
   readonly branch?: string;
   readonly headingRef?: Ref<HTMLHeadingElement>;
   readonly viewerId?: string;
@@ -65,11 +73,10 @@ export function AgentHeader({
   readonly onActionsOpenChange?: (open: boolean) => void;
   readonly moreActions?: readonly MenuEntry[];
   readonly onMoreAction?: (id: string) => void;
-  readonly sandbox?: ReactNode;
   readonly filesOpen?: boolean;
   readonly onFilesOpenChange?: (open: boolean) => void;
+  readonly onOpenFiles?: (opener: HTMLButtonElement) => void;
   readonly onShare?: () => void;
-  readonly progress?: ReactNode;
   readonly onViewDeletionStatus?: () => void;
   readonly onReviewEnvironment?: () => void;
 }) {
@@ -83,6 +90,23 @@ export function AgentHeader({
     acceptance,
     turnId,
   });
+  const tone =
+    visual.action === 'working'
+      ? 'active'
+      : visual.action === 'question'
+        ? 'warning'
+        : visual.action === 'failed'
+          ? 'error'
+          : 'neutral';
+  const sandbox =
+    parentSandbox && !detailsUnavailable ? sandboxStatusPresentation(parentSandbox) : undefined;
+  const startedAt = tone === 'active' ? Date.parse(activeRunStartedAt ?? '') : NaN;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!Number.isFinite(startedAt)) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
   const [open, setMenuOpen] = useState(false);
   const setOpen = (value: boolean) => {
     setMenuOpen(value);
@@ -160,17 +184,59 @@ export function AgentHeader({
             <span>{title}</span>
             <IconChevronDownOutline14 />
           </button>
+          {repository ? (
+            <small
+              className="agent-toolbar__repository"
+              title={[repository, branch].filter(Boolean).join(' · ')}
+            >
+              {repository}
+              {branch ? ` · ${branch}` : ''}
+            </small>
+          ) : null}
         </h1>
       </div>
       <div className="agent-toolbar__status" title={visual.detail}>
-        <AgentMascot visual={visual} size={32} />
+        <AgentMascot visual={visual} size={32} decorative />
+        <span className="agent-toolbar__pill" data-tone={tone}>
+          {toneDot(tone)}
+          <span>{visual.label}</span>
+          {now >= startedAt ? (
+            <time dateTime={`PT${Math.floor((now - startedAt) / 1000)}S`}>
+              {elapsedTime(now - startedAt)}
+            </time>
+          ) : null}
+        </span>
+        {sandbox ? (
+          <span
+            className="agent-toolbar__pill"
+            data-tone={sandbox.tone === 'active' ? 'neutral' : sandbox.tone}
+          >
+            {toneDot(sandbox.tone === 'active' ? 'neutral' : sandbox.tone)}
+            Sandbox · {sandbox.label}
+          </span>
+        ) : null}
         {readOnly ? <Badge tone="neutral">Read only</Badge> : null}
       </div>
       <div className="agent-toolbar__actions">
         {onShare ? (
-          <Button size="sm" variant="ghost" icon={<IconShareOutline16 />} onClick={onShare}>
-            Share
-          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<IconShareOutline16 />}
+            aria-label="Share"
+            title="Share"
+            onClick={onShare}
+          />
+        ) : null}
+        {onOpenFiles ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<IconFolderOpenOutline16 />}
+            aria-label="Show Agent files"
+            title="Files"
+            onClick={(event) => onOpenFiles(event.currentTarget)}
+          />
         ) : null}
         {onFilesOpenChange ? (
           <Button
@@ -182,9 +248,7 @@ export function AgentHeader({
             aria-expanded={filesOpen}
             aria-controls="agent-files-panel"
             onClick={() => onFilesOpenChange(!filesOpen)}
-          >
-            Computer
-          </Button>
+          />
         ) : null}
         <Menu
           open={open}

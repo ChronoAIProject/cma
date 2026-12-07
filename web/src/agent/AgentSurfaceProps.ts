@@ -30,6 +30,7 @@ export interface AgentSurfaceProps {
   readonly viewPosition?: AgentViewPosition;
   readonly filesOpen?: boolean;
   readonly onFilesOpenChange?: (open: boolean) => void;
+  readonly onOpenFiles?: (opener: HTMLButtonElement) => void;
   readonly detailsOpen: boolean;
   readonly onDetailsOpenChange: (open: boolean) => void;
   readonly onNavigate: (route: AppRoute) => void;

@@ -75,7 +75,10 @@ for (const theme of ['light', 'dark']) {
       expect(await page.evaluate((id) => document.getElementById(id!) !== null, body)).toBe(true);
       await expect(page.locator('.thinking__reasoning')).toHaveText('Inspecting dependencies');
       await expect(page.locator('.thinking__activity')).toHaveCount(2);
-      await expect(page.locator('.agent-event--tool')).toHaveCount(0);
+      const tools = page.getByRole('article', { name: /^Tool call: / });
+      const command = page.getByRole('article', { name: 'Tool call: Run tests', exact: true });
+      await expect(tools).toHaveCount(1);
+      await expect(command.getByRole('img', { name: 'In progress', exact: true })).toBeVisible();
       await expect(message(page)).toHaveValue('');
       await expect(page.locator('.message--user').filter({ hasText: 'Sending…' })).toContainText(
         'Inspect the repository.',
@@ -158,10 +161,12 @@ for (const theme of ['light', 'dark']) {
       fixture.append({ type: 'tool_updated', call_id: 'fast', status: 'completed', title: null });
       await expect(page.locator('.thinking__activity')).toHaveCount(1);
       await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
-      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package']);
+      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
+      await expect(command.getByRole('img', { name: 'In progress', exact: true })).toBeVisible();
       fixture.append({ type: 'tool_updated', call_id: 'slow', status: 'failed', title: null });
       await expect(page.locator('.thinking__activity')).toHaveCount(0);
       await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
+      await expect(command.getByRole('img', { name: 'Failed', exact: true })).toBeVisible();
       fixture.append({ type: 'message', role: 'assistant', content: text });
       await page.reload();
       await expect(toggle).toBeVisible();
@@ -171,7 +176,7 @@ for (const theme of ['light', 'dark']) {
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.append({ type: 'turn_completed', turn_sequence: 1 });
       await expect(toggle).toHaveCount(0);
-      await expect(page.locator('.agent-event--tool')).toHaveCount(2);
+      await expect(tools).toHaveCount(2);
       expect(fixture.writes).toHaveLength(1);
       clean(fixture);
     } finally {

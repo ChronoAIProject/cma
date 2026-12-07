@@ -41,6 +41,24 @@ it('shows the compact title immediately with no pin or hover strip', () => {
   expect(document.querySelector('.agent-header__strip')).toBeNull();
 });
 
+it('uses the recorded active start and clears the elapsed display when access is uncertain', () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-10-29T10:00:03Z'));
+    const { container, rerender } = render(
+      draw({ status: 'working', activeRunStartedAt: '2026-10-29T10:00:00Z' }),
+    );
+    expect(container.querySelector('time')).toHaveAttribute('datetime', 'PT3S');
+    act(() => vi.advanceTimersByTime(1000));
+    expect(container.querySelector('time')).toHaveAttribute('datetime', 'PT4S');
+    rerender(draw({ detailsUnavailable: true, status: 'working' }));
+    expect(container.querySelector('time')).toBeNull();
+    expect(container.querySelector('.statedot__ping')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('keeps the heading focusable for arrival without opening the menu', () => {
   const heading = createRef<HTMLHeadingElement>();
   render(draw({ headingRef: heading }));
