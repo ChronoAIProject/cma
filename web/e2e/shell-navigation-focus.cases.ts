@@ -69,6 +69,81 @@ export function registerNavigationFocusCases() {
   });
 
   for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL drawer preserves focus, reflow and status paint in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+      const fixture = new LocalStartup();
+      const current = fixture.workspace.agents[0]!;
+      fixture.workspace = {
+        ...fixture.workspace,
+        agents: [
+          current,
+          { ...current, id: 'agt_approval', title: 'Approval task', status: 'waiting_approval' },
+          { ...current, id: 'agt_failed', title: 'Failed task', status: 'failed' },
+        ],
+      };
+      await fixture.route(page, baseURL!);
+      await routePolicy(page);
+      await page.goto('/agents/agt_contract');
+      await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+      const opener = page.getByRole('button', { name: 'Show navigation', exact: true });
+      await opener.press('Enter');
+      const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
+      const row = drawer.locator('.tree-row[data-node-id="agent:agt_contract"]');
+      await expect(row).toHaveAttribute('aria-selected', 'true');
+      await row.focus();
+      await expect(row).toBeFocused();
+      await expect(row).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+      const rowBounds = (await row.boundingBox())!;
+      const listBounds = (await drawer.locator('.manager-navigation__list').boundingBox())!;
+      expect(rowBounds.x - 4).toBeGreaterThanOrEqual(listBounds.x);
+      expect(rowBounds.x + rowBounds.width + 4).toBeLessThanOrEqual(
+        listBounds.x + listBounds.width,
+      );
+      const tasks = drawer.getByRole('tree', { name: 'Personal Agents' });
+      await expect(tasks.getByText('Waiting for approval', { exact: true })).toHaveCSS(
+        'color',
+        theme === 'light' ? 'rgb(138, 100, 22)' : 'rgb(240, 206, 130)',
+      );
+      await expect(tasks.getByText('Failed', { exact: true })).toHaveCSS(
+        'color',
+        theme === 'light' ? 'rgb(178, 58, 42)' : 'rgb(255, 150, 137)',
+      );
+      await page.screenshot({ path: info.outputPath('selected-agent-focus.png') });
+
+      await page.setViewportSize({ width: 195, height: 844 });
+      const environments = drawer.getByRole('button', { name: 'Environments', exact: true });
+      const filter = drawer.getByRole('button', { name: 'Filter', exact: true });
+      await insideViewport(environments);
+      await insideViewport(filter);
+      const environmentBounds = (await environments.boundingBox())!;
+      const filterBounds = (await filter.boundingBox())!;
+      expect(environmentBounds.y + environmentBounds.height).toBeLessThanOrEqual(filterBounds.y);
+      await environments.focus();
+      await page.keyboard.press('Tab');
+      await expect(filter).toBeFocused();
+      await filter.press('Enter');
+      await expect(filter).toHaveAttribute('aria-expanded', 'true');
+      await page.screenshot({ path: info.outputPath('drawer-reflow.png') });
+
+      await page.goto('/');
+      await opener.press('Enter');
+      const newAgent = drawer.getByRole('button', { name: 'New agent', exact: true });
+      await expect(newAgent).toHaveClass(/sidebar__new--active/);
+      await expect(newAgent).toHaveCSS(
+        'border-inline-start-color',
+        theme === 'light' ? 'rgb(8, 99, 67)' : 'rgb(200, 243, 76)',
+      );
+      expect(fixture.errors).toEqual([]);
+      expect(fixture.writes).toEqual([]);
+    });
+
     for (const width of [390, 1600]) {
       test(`LOCAL navigation keyboard focus at ${width}px in ${theme}`, async ({
         page,

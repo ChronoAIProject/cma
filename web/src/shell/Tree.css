@@ -203,12 +203,11 @@ body:not([data-ds-dark-theme])
   background: var(--dsw-specific-task-accent);
 }
 
-/* A person must act: the word takes the tone as well as the dot. */
-.tree-row__state[data-tone='warning'] {
+.tree-row__meta > [data-tone='warning'] {
   color: var(--dsw-alias-state-warn-label);
 }
 
-.tree-row__state[data-tone='error'] {
+.tree-row__meta > [data-tone='error'] {
   color: var(--dsw-alias-state-error-primary);
 }
 
@@ -234,9 +233,6 @@ body:not([data-ds-dark-theme])
   display: none;
 }
 
-/*
- * One-line rows keep their compact alignment in service navigation.
- */
 .tree-row[data-layout='line'] {
   gap: 4px;
   min-height: 32px;
@@ -268,7 +264,6 @@ body:not([data-ds-dark-theme])
 }
 
 .tree-row[data-layout='line'] .tree-row__meta {
-  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -282,7 +277,6 @@ body:not([data-ds-dark-theme])
 .tree-row[data-layout='line'] .tree-row__meta > :first-child {
   flex-shrink: 0;
   max-width: 100%;
-  box-sizing: border-box;
 }
 
 .tree-row[data-layout='line'] .tree-row__menu {
@@ -392,6 +386,7 @@ body:not([data-ds-dark-theme])
   min-height: 48px;
   padding: 7px 4px 7px 10px;
   border-radius: 10px;
+  transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out);
 }
 .agent-navigation .tree-row .tree-row__label {
   gap: 10px;
@@ -466,6 +461,10 @@ body:not([data-ds-dark-theme])
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .agent-navigation .tree-row {
+    transition: none;
+  }
+
   .task-running__dot {
     animation: none;
   }
