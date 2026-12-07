@@ -3,6 +3,8 @@ mod lifecycle;
 #[path = "session_open.rs"]
 mod open;
 
+use lifecycle::InitState;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -50,7 +52,8 @@ pub struct BridgeState {
     pub client_session_failure: AtomicBool,
     pub codex: AsyncMutex<Option<Arc<CodexProc>>>,
     pub codex_factory: AsyncMutex<Option<CodexFactory>>,
-    pub eager_codex: StdMutex<Option<tokio::task::JoinHandle<Result<(), RpcError>>>>,
+    pub eager_codex: StdMutex<Option<tokio::task::JoinHandle<Result<Arc<CodexProc>, RpcError>>>>,
+    init_state: watch::Sender<InitState>,
     pub codex_alive: AtomicBool,
     pub sessions: StdMutex<HashMap<String, SessionEntry>>,
     pub session_generations: StdMutex<HashMap<String, u64>>,
@@ -79,6 +82,7 @@ impl BridgeState {
             codex: AsyncMutex::new(None),
             codex_factory: AsyncMutex::new(factory),
             eager_codex: StdMutex::new(None),
+            init_state: watch::channel(InitState::Idle).0,
             codex_alive: AtomicBool::new(false),
             sessions: StdMutex::new(HashMap::new()),
             session_generations: StdMutex::new(HashMap::new()),
@@ -92,14 +96,6 @@ impl BridgeState {
             open_completion: OpenCompletion::new(),
             prompts: PromptManager::new(stop_coordinator),
         })
-    }
-
-    pub async fn require_codex(&self) -> Result<Arc<CodexProc>, RpcError> {
-        self.codex
-            .lock()
-            .await
-            .clone()
-            .ok_or_else(|| RpcError::internal_error("Bridge has not been initialized"))
     }
 
     pub fn is_codex_alive(&self) -> bool {
@@ -318,6 +314,7 @@ impl BridgeState {
         if self.initialized.swap(true, Ordering::SeqCst) {
             return Err(RpcError::already_initialized());
         }
+        self.mark_initialize_queued();
         let supports_failure = params
             .pointer("/clientCapabilities/_meta/jetbrains/air/capabilities")
             .and_then(Value::as_array)
@@ -325,10 +322,15 @@ impl BridgeState {
         self.client_session_failure
             .store(supports_failure, Ordering::SeqCst);
 
-        if let Err(err) = self.ensure_codex_initialized().await {
-            self.initialized.store(false, Ordering::SeqCst);
-            return Err(err);
-        }
+        let codex = match self.ensure_codex_initialized().await {
+            Ok(codex) => codex,
+            Err(err) => {
+                self.initialized.store(false, Ordering::SeqCst);
+                self.finish_initialize(Err(()));
+                return Err(err);
+            }
+        };
+        self.finish_initialize(Ok(codex));
 
         Ok(json!({
             "protocolVersion": 1,

@@ -226,38 +226,46 @@ impl OpenCompletion {
     ) -> Option<Value> {
         let (kind, binding, carried) =
             self.prepare_native_open(native_kind, thread_id, process_alive)?;
-        let Ok(Ok(cfg_read)) = tokio::time::timeout(
-            EVIDENCE_TIMEOUT,
-            codex.send_request("config/read", json!({ "includeLayers": false })),
-        )
-        .await
-        else {
+        let need_loaded_list = kind != OpenKind::New
+            && !carried
+                .as_ref()
+                .is_some_and(|prev| self.lock().record_live(prev, &probe, process_alive));
+        let cfg_fut = async {
+            tokio::time::timeout(
+                EVIDENCE_TIMEOUT,
+                codex.send_request("config/read", json!({ "includeLayers": false })),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+        };
+        let loaded_fut = async {
+            if !need_loaded_list {
+                return true;
+            }
+            tokio::time::timeout(
+                EVIDENCE_TIMEOUT,
+                codex.send_request("thread/loaded/list", json!({ "limit": 128 })),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .is_some_and(|inv| {
+                inv.get("data")
+                    .and_then(Value::as_array)
+                    .is_some_and(Vec::is_empty)
+                    && inv.get("nextCursor").is_none_or(Value::is_null)
+            })
+        };
+        let (cfg_read, loaded_empty) = tokio::join!(cfg_fut, loaded_fut);
+        let Some(cfg_read) = cfg_read else {
             if let Some(current) = self.lock().opening.as_mut() {
                 current.eligible = false;
             }
             return None;
         };
-        let mut eligible = cwd == binding.cwd && servers_match_config(&binding, &cfg_read, config);
-        if eligible && kind != OpenKind::New {
-            let carried_live = carried
-                .as_ref()
-                .is_some_and(|prev| self.lock().record_live(prev, &probe, process_alive));
-            if !carried_live {
-                eligible = tokio::time::timeout(
-                    EVIDENCE_TIMEOUT,
-                    codex.send_request("thread/loaded/list", json!({ "limit": 128 })),
-                )
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .is_some_and(|inv| {
-                    inv.get("data")
-                        .and_then(Value::as_array)
-                        .is_some_and(Vec::is_empty)
-                        && inv.get("nextCursor").is_none_or(Value::is_null)
-                });
-            }
-        }
+        let eligible =
+            cwd == binding.cwd && servers_match_config(&binding, &cfg_read, config) && loaded_empty;
         if let Some(current) = self.lock().opening.as_mut() {
             current.eligible = eligible;
         }

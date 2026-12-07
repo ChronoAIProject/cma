@@ -79,6 +79,9 @@ pub(crate) async fn run_stdio<R, W>(
                 });
             }
             Ok(RpcMessage::Request { id, method, params }) => {
+                if method == "initialize" {
+                    state.mark_initialize_queued();
+                }
                 let st = Arc::clone(&state);
                 tokio::spawn(async move {
                     dispatch_request(&st, id, &method, &params).await;

@@ -9,7 +9,52 @@ use crate::codex_proc::{CodexProc, ExitHandler, NotificationHandler, ServerReque
 use crate::jsonrpc::RpcError;
 use crate::session::BridgeState;
 
+#[derive(Clone)]
+pub(super) enum InitState {
+    Idle,
+    Starting,
+    Ready(Arc<CodexProc>),
+    Failed,
+}
+
 impl BridgeState {
+    pub(crate) fn mark_initialize_queued(&self) {
+        self.init_state.send_if_modified(|state| {
+            if matches!(state, InitState::Idle | InitState::Failed) {
+                *state = InitState::Starting;
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    pub(super) fn finish_initialize(&self, outcome: Result<Arc<CodexProc>, ()>) {
+        let next = match outcome {
+            Ok(codex) => InitState::Ready(codex),
+            Err(()) => InitState::Failed,
+        };
+        self.init_state.send_replace(next);
+    }
+
+    pub async fn require_codex(&self) -> Result<Arc<CodexProc>, RpcError> {
+        if let Some(codex) = self.codex.lock().await.clone() {
+            return Ok(codex);
+        }
+        let mut rx = self.init_state.subscribe();
+        let state = rx
+            .wait_for(|state| !matches!(state, InitState::Starting))
+            .await
+            .map_err(|_| RpcError::internal_error("Bridge has not been initialized"))?
+            .clone();
+        match state {
+            InitState::Ready(codex) => Ok(codex),
+            InitState::Idle | InitState::Starting | InitState::Failed => {
+                Err(RpcError::internal_error("Bridge has not been initialized"))
+            }
+        }
+    }
+
     fn codex_handlers(
         self: &Arc<Self>,
     ) -> (NotificationHandler, ServerRequestHandler, ExitHandler) {
@@ -30,34 +75,43 @@ impl BridgeState {
         let handle = tokio::spawn(async move {
             let codex = spawned?;
             state.codex_alive.store(codex.is_alive(), Ordering::SeqCst);
-            *state.codex.lock().await = Some(Arc::clone(&codex));
-            codex.initialize().await?;
-            Ok(())
+            if let Err(err) = codex.initialize().await {
+                state.codex_alive.store(false, Ordering::SeqCst);
+                return Err(err);
+            }
+            Ok(codex)
         });
         *self.eager_codex.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
     }
 
-    pub(super) async fn ensure_codex_initialized(self: &Arc<Self>) -> Result<(), RpcError> {
+    pub(super) async fn ensure_codex_initialized(
+        self: &Arc<Self>,
+    ) -> Result<Arc<CodexProc>, RpcError> {
         let eager = self
             .eager_codex
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        if let Some(handle) = eager {
-            return handle.await.map_err(|e| {
+        let codex = if let Some(handle) = eager {
+            handle.await.map_err(|e| {
                 RpcError::internal_error(format!("codex startup task failed: {e}"))
-            })?;
-        }
-        let (on_notif, on_req, on_exit) = self.codex_handlers();
-        let factory = self.codex_factory.lock().await.take();
-        let codex = match factory {
-            Some(build) => build(on_notif, on_req, on_exit),
-            None => CodexProc::spawn(on_notif, on_req, on_exit)?,
+            })??
+        } else {
+            let (on_notif, on_req, on_exit) = self.codex_handlers();
+            let factory = self.codex_factory.lock().await.take();
+            let codex = match factory {
+                Some(build) => build(on_notif, on_req, on_exit),
+                None => CodexProc::spawn(on_notif, on_req, on_exit)?,
+            };
+            self.codex_alive.store(codex.is_alive(), Ordering::SeqCst);
+            if let Err(err) = codex.initialize().await {
+                self.codex_alive.store(false, Ordering::SeqCst);
+                return Err(err);
+            }
+            codex
         };
-        self.codex_alive.store(codex.is_alive(), Ordering::SeqCst);
         *self.codex.lock().await = Some(Arc::clone(&codex));
-        codex.initialize().await?;
-        Ok(())
+        Ok(codex)
     }
 
     pub(super) fn spawn_deferred_empty_persist(

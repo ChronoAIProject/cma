@@ -489,4 +489,66 @@ done
             );
         }
     }
+
+    #[tokio::test]
+    async fn v4_restore_without_tombstones_merges_prior_clear_and_claim_and_isolates_invalid_session(
+    ) {
+        use crate::supervisor::agent::receipts::{SlotBinding, SlotWriter};
+
+        let (fixture, supervisor, mut request) = retained_batch().await;
+        std::fs::remove_dir_all(fixture.config.home.join("deleted-project")).unwrap();
+        request.request.pending_dir_tombstones.clear();
+        for name in ["left", "bad", "right"] {
+            let slot = AgentSlot::new(name);
+            let mut binding = SlotBinding::read(&fixture.config, &slot).unwrap().unwrap();
+            binding.writer = Some(SlotWriter {
+                boot: "f".repeat(32),
+                operation: binding.operation.clone(),
+            });
+            binding.write(&fixture.config).unwrap();
+        }
+        std::fs::remove_file(
+            fixture
+                .config
+                .agent_home("bad")
+                .join("sessions/retained.jsonl"),
+        )
+        .unwrap();
+
+        let response: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &response).unwrap();
+        let [AgentReopenOutcome::Reopened(left), AgentReopenOutcome::AgentFault(bad), AgentReopenOutcome::Reopened(right)] =
+            response.receipt.agents.as_slice()
+        else {
+            panic!("expected two healthy slots and an isolated invalid session");
+        };
+        assert_eq!(
+            left.conversation_id,
+            request.request.agents[0].conversation_id
+        );
+        assert_eq!(
+            right.conversation_id,
+            request.request.agents[2].conversation_id
+        );
+        assert_eq!(bad.agent_id.as_str(), "bad");
+        assert!(supervisor.bridge("left").await.is_some());
+        assert!(supervisor.bridge("right").await.is_some());
+        assert!(supervisor.bridge("bad").await.is_none());
+        assert!(!fixture.root.join("bad").exists());
+        for name in ["left", "right"] {
+            let binding = SlotBinding::read(&fixture.config, &AgentSlot::new(name))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                binding.writer.as_ref().map(|w| w.boot.as_str()),
+                Some(supervisor.boot_id())
+            );
+        }
+        assert!(SlotBinding::read(&fixture.config, &bad.agent_id)
+            .unwrap()
+            .unwrap()
+            .writer
+            .is_none());
+    }
 }
