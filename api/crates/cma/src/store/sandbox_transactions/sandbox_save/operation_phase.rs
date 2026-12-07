@@ -438,4 +438,10 @@ impl TimeoutPersistence for MongoSandboxPhases<'_> {
             }
         }
     }
+
+    fn arm_retry_wake(&self, wake_at: tokio::time::Instant, ready_at_ms: i64) {
+        self.store
+            .sandbox_retry_wake
+            .schedule_with_wall_clock(wake_at, ready_at_ms);
+    }
 }

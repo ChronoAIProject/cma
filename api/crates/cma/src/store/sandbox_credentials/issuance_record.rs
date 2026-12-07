@@ -27,7 +27,7 @@ mod create;
 mod rejected_mint;
 mod revive;
 mod transaction;
-use transaction::{finish_issuance, finish_measurement};
+use transaction::{run_admitted_issuance, AdmittedIssuanceBody};
 
 enum IssuanceWriteError {
     Custody(CredentialCustodyError),
@@ -58,7 +58,9 @@ impl From<IssuanceWriteError> for CredentialCustodyError {
     }
 }
 
-pub(in crate::store) fn decode(row: Document) -> Result<CredentialIssuance, CredentialCustodyError> {
+pub(in crate::store) fn decode(
+    row: Document,
+) -> Result<CredentialIssuance, CredentialCustodyError> {
     if row.get_i64("document_schema_version").ok() != Some(1) {
         return Err(corrupt());
     }
@@ -230,116 +232,107 @@ impl MongoSandboxCredentialStore {
         intent: &CredentialIssuance,
     ) -> Result<bool, CredentialCustodyError> {
         validate_admitted_issuance(sandbox, authority, intent)?;
-        let (mut session, measurement) = self
-            .begin_admitted_issuance(sandbox, authority, intent.generation)
-            .await?
-            .ok_or_else(corrupt)?;
-        let result = async {
-            if let CredentialIssuanceFence::Create(ctx) = authority {
-                if !self.reserve_create_guard(&mut session, ctx, intent).await? {
-                    return Ok(false);
-                }
-            }
-            let existing = self
-                .intents
-                .find_one(doc! { "_id": sandbox.id.as_str() })
-                .session(&mut session)
-                .await
-                .map_err(unavailable)?;
-            let filter = if let Some(existing) = existing {
-                let previous = decode(existing)?;
-                if previous.owner != sandbox.owner
-                    || previous.generation > sandbox.credential.key_generation
-                    || previous.generation >= intent.generation
-                    || previous.operation_id == intent.operation_id
-                {
-                    return Ok(false);
-                }
-                if previous.state == IssuanceState::Unknown {
-                    let database = self.client.database(&self.sandboxes.namespace().db);
-                    if !crate::store::sandbox_transactions::settled_revive_mint(
-                        &database,
-                        &mut session,
-                        &previous,
-                    )
-                    .await?
+        struct ReserveBody<'a> {
+            store: &'a MongoSandboxCredentialStore,
+            sandbox: &'a Sandbox,
+            authority: CredentialIssuanceFence<'a>,
+            intent: &'a CredentialIssuance,
+            replacement: Document,
+            credentials: mongodb::Collection<Document>,
+            database: mongodb::Database,
+        }
+        impl AdmittedIssuanceBody for ReserveBody<'_> {
+            async fn execute(
+                &mut self,
+                session: &mut ClientSession,
+            ) -> Result<bool, IssuanceWriteError> {
+                if let CredentialIssuanceFence::Create(ctx) = self.authority {
+                    if !self
+                        .store
+                        .reserve_create_guard(session, ctx, self.intent)
+                        .await?
                     {
                         return Ok(false);
                     }
                 }
-                doc! { "_id": sandbox.id.as_str(), "record.operation_id": previous.operation_id }
-            } else {
-                let row = self
-                    .sandboxes
-                    .find_one(doc! { "_id": sandbox.id.as_str() })
-                    .projection(doc! { "credential_issuance_fence": 1 })
-                    .session(&mut session)
+                let existing = self
+                    .store
+                    .intents
+                    .find_one(doc! { "_id": self.sandbox.id.as_str() })
+                    .session(&mut *session)
                     .await
-                    .map_err(unavailable)?
-                    .ok_or_else(corrupt)?;
-                if row.get_i64("credential_issuance_fence").ok() != Some(1) {
-                    return Err(corrupt());
-                }
-                doc! { "_id": sandbox.id.as_str(), "record": { "$exists": false } }
-            };
-            crate::store::work_schema::floor::retain_rows(
-                &self.collection.clone_with_type::<Document>(),
-                &mut session,
-            )
-            .await
-            .map_err(unavailable)?;
-            let result = self
-                .intents
-                .replace_one(filter, intent_document(intent)?)
-                .upsert(true)
-                .session(&mut session)
-                .await
-                .map_err(unavailable)?;
-            Ok(result.matched_count == 1 || result.upserted_id.is_some())
-        }
-        .await;
-        finish_issuance(&mut session, measurement, result).await
-    }
-
-    async fn begin_admitted_issuance(
-        &self,
-        sandbox: &Sandbox,
-        authority: CredentialIssuanceFence<'_>,
-        generation: u64,
-    ) -> Result<Option<(ClientSession, Option<Transaction>)>, CredentialCustodyError> {
-        let mut session = self.client.start_session().await.map_err(unavailable)?;
-        let measurement = match authority {
-            CredentialIssuanceFence::Create(ctx) | CredentialIssuanceFence::Revive(ctx) => Some(
-                Transaction::begin(ctx.lease.op_kind, TransactionPhase::Admission),
-            ),
-            CredentialIssuanceFence::Active(_) => None,
-        };
-        if let Err(error) = start_transaction(&mut session).await {
-            finish_measurement(
-                measurement,
-                if is_transient(&error) {
-                    TransactionOutcome::Aborted
+                    .map_err(IssuanceWriteError::Driver)?;
+                let filter = if let Some(existing) = existing {
+                    let previous = decode(existing)?;
+                    if previous.owner != self.sandbox.owner
+                        || previous.generation > self.sandbox.credential.key_generation
+                        || previous.generation >= self.intent.generation
+                        || previous.operation_id == self.intent.operation_id
+                    {
+                        return Ok(false);
+                    }
+                    if previous.state == IssuanceState::Unknown {
+                        let settled = crate::store::sandbox_transactions::settled_revive_mint(
+                            &self.database,
+                            session,
+                            &previous,
+                        )
+                        .await
+                        .map_err(|error| match error {
+                            ApplyError::Driver(error) => IssuanceWriteError::Driver(error),
+                            ApplyError::Domain(
+                                layer2_core::sandbox::store::SandboxStoreError::Corrupt(message),
+                            ) => IssuanceWriteError::Custody(CredentialCustodyError::Corrupt(
+                                message,
+                            )),
+                            ApplyError::Domain(error) => {
+                                IssuanceWriteError::Custody(unavailable(error))
+                            }
+                        })?;
+                        if !settled {
+                            return Ok(false);
+                        }
+                    }
+                    doc! { "_id": self.sandbox.id.as_str(), "record.operation_id": previous.operation_id }
                 } else {
-                    TransactionOutcome::Unconfirmed
-                },
-            );
-            return Err(unavailable(error));
+                    let row = self
+                        .store
+                        .sandboxes
+                        .find_one(doc! { "_id": self.sandbox.id.as_str() })
+                        .projection(doc! { "credential_issuance_fence": 1 })
+                        .session(&mut *session)
+                        .await
+                        .map_err(IssuanceWriteError::Driver)?
+                        .ok_or_else(corrupt)?;
+                    if row.get_i64("credential_issuance_fence").ok() != Some(1) {
+                        return Err(corrupt().into());
+                    }
+                    doc! { "_id": self.sandbox.id.as_str(), "record": { "$exists": false } }
+                };
+                crate::store::work_schema::floor::retain_rows(&self.credentials, session)
+                    .await
+                    .map_err(IssuanceWriteError::Driver)?;
+                let result = self
+                    .store
+                    .intents
+                    .replace_one(filter, self.replacement.clone())
+                    .upsert(true)
+                    .session(session)
+                    .await
+                    .map_err(IssuanceWriteError::Driver)?;
+                Ok(result.matched_count == 1 || result.upserted_id.is_some())
+            }
         }
-        let refusal = match self
-            .write_admitted_issuance(&mut session, sandbox, authority, generation)
-            .await
-        {
-            Ok(TransitionOutcome::Applied) => return Ok(Some((session, measurement))),
-            Ok(TransitionOutcome::StaleFence | TransitionOutcome::Superseded) => Ok(None),
-            Err(error) => Err(error.into()),
+        let body = ReserveBody {
+            store: self,
+            sandbox,
+            authority,
+            intent,
+            replacement: intent_document(intent)?,
+            credentials: self.collection.clone_with_type::<Document>(),
+            database: self.client.database(&self.sandboxes.namespace().db),
         };
-        let outcome = if refusal.is_ok() {
-            TransactionOutcome::Refused
-        } else {
-            TransactionOutcome::Unconfirmed
-        };
-        let _ = abort_attempt(&mut session, measurement, outcome).await;
-        refusal
+        run_admitted_issuance(self, sandbox, authority, intent.generation, corrupt, body).await
     }
 
     async fn write_admitted_issuance(

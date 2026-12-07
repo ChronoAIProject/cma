@@ -416,7 +416,8 @@ impl SandboxLifecycleComposition {
             reconciliation: reconciliation.with_revive_recovery_worker(sandbox_worker.clone()),
             sandbox_worker: Arc::clone(&sandbox_worker),
             sandbox: SandboxScheduler::new(sandbox_worker, dependencies.routing.clone())
-                .with_admission_wake(sandbox_admitted),
+                .with_admission_wake(sandbox_admitted)
+                .with_retry_wake(Arc::clone(&dependencies.store.sandbox_retry_wake)),
             retirement_wakes: None,
             workspace: SandboxScheduler::for_workspaces(
                 workspace_worker,

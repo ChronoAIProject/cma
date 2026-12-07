@@ -104,35 +104,53 @@ impl MongoSandboxCredentialStore {
                 { "$lte": [due, "$$NOW"] },
             ] },
         };
-        let Some((mut session, measurement)) = self
-            .begin_admitted_issuance(
-                sandbox,
-                CredentialIssuanceFence::Create(ctx),
-                intent.generation,
-            )
-            .await?
-        else {
-            return Err(unavailable(
-                "credential observation authority was superseded",
-            ));
-        };
-        let result = async {
-            let updated = self.intents.update_one(guard, vec![doc! { "$set": {
-                "last_observation": { "$literal": observation },
-                "observed_at": "$$NOW",
-                "record.next_check_at": { "$dateToString": {
-                    "format": "%Y-%m-%dT%H:%M:%SZ", "timezone": "UTC",
-                    "date": { "$dateAdd": { "startDate": "$$NOW", "unit": "second", "amount": 30_i64 } },
-                } },
-            } }]).session(&mut session).await.map_err(unavailable)?;
-            if updated.matched_count != 1 {
-                return Err(unavailable("credential observation is no longer due"));
+        struct ObservationBody<'a> {
+            store: &'a MongoSandboxCredentialStore,
+            guard: Document,
+            observation: Document,
+        }
+        impl AdmittedIssuanceBody for ObservationBody<'_> {
+            async fn execute(
+                &mut self,
+                session: &mut ClientSession,
+            ) -> Result<bool, IssuanceWriteError> {
+                let updated = self
+                    .store
+                    .intents
+                    .update_one(
+                        self.guard.clone(),
+                        vec![doc! { "$set": {
+                            "last_observation": { "$literal": &self.observation },
+                            "observed_at": "$$NOW",
+                            "record.next_check_at": { "$dateToString": {
+                                "format": "%Y-%m-%dT%H:%M:%SZ", "timezone": "UTC",
+                                "date": { "$dateAdd": { "startDate": "$$NOW", "unit": "second", "amount": 30_i64 } },
+                            } },
+                        } }],
+                    )
+                    .session(session)
+                    .await
+                    .map_err(IssuanceWriteError::Driver)?;
+                if updated.matched_count != 1 {
+                    return Err(unavailable("credential observation is no longer due").into());
+                }
+                Ok(true)
             }
-            Ok(true)
-        }.await;
-        finish_issuance(&mut session, measurement, result)
-            .await
-            .map(|_| ())
+        }
+        run_admitted_issuance(
+            self,
+            sandbox,
+            CredentialIssuanceFence::Create(ctx),
+            intent.generation,
+            || unavailable("credential observation authority was superseded"),
+            ObservationBody {
+                store: self,
+                guard,
+                observation,
+            },
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Qualify the accepted mint before settling its D1 guard in Phase C.
@@ -212,13 +230,13 @@ impl MongoSandboxCredentialStore {
         session: &mut ClientSession,
         ctx: &OperationContext,
         intent: &CredentialIssuance,
-    ) -> Result<bool, CredentialCustodyError> {
+    ) -> Result<bool, IssuanceWriteError> {
         let IssuanceIdentity::Prepared {
             provider_identity,
             request_digest,
         } = &intent.identity
         else {
-            return Err(corrupt());
+            return Err(corrupt().into());
         };
         let origin = Origin {
             resource: DebtResource::Sandbox(ctx.sandbox_id.clone()),
@@ -245,7 +263,8 @@ impl MongoSandboxCredentialStore {
             Ok(DispatchReservation::Reserved) => Ok(true),
             Ok(DispatchReservation::Existing)
             | Err(WriterError::StaleFence | WriterError::Superseded) => Ok(false),
-            Err(error) => Err(unavailable(error)),
+            Err(WriterError::Mongo(error)) => Err(IssuanceWriteError::Driver(error)),
+            Err(error) => Err(unavailable(error).into()),
         }
     }
 }

@@ -199,6 +199,7 @@ pub struct MongoSandboxStore {
         Arc<OnceLock<crate::sandbox::native_prepared::PreparedReservationRunner>>,
     // Coalesced process-local hints; durable discovery owns recovery and authority.
     pub(crate) sandbox_admitted: std::sync::Arc<tokio::sync::Notify>,
+    pub(crate) sandbox_retry_wake: std::sync::Arc<crate::sandbox::RetryWake>,
     pub(crate) access_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) agent_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) agent_command_admitted: Option<std::sync::Arc<tokio::sync::Notify>>,

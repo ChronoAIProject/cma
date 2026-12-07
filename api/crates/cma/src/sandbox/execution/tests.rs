@@ -13,7 +13,9 @@ struct Execution {
     error: Option<PhaseBError>,
     pending: bool,
     lost: Option<Confirmed<RollbackCause>>,
+    retry_result: Option<Confirmed<()>>,
     expected_retry_at_ms: Option<i64>,
+    armed_retry_wakes: Mutex<Vec<(tokio::time::Instant, i64)>>,
 }
 
 impl Execution {
@@ -62,7 +64,14 @@ impl TimeoutPersistence for Execution {
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         assert_eq!(ready_at_ms, self.expected_retry_at_ms.unwrap_or(100));
         self.record("retry");
-        Ok(Confirmed::Applied(()))
+        Ok(self.retry_result.unwrap_or(Confirmed::Applied(())))
+    }
+
+    fn arm_retry_wake(&self, wake_at: tokio::time::Instant, ready_at_ms: i64) {
+        self.armed_retry_wakes
+            .lock()
+            .unwrap()
+            .push((wake_at, ready_at_ms));
     }
 }
 
@@ -312,4 +321,42 @@ async fn dispatcher_separates_retry_failure_and_custody_loss() {
         ))
     ));
     assert_eq!(execution.steps.into_inner().unwrap(), ["revive"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_scheduled_arms_local_wake_hint_only_when_confirmed() {
+    let mut ctx = operation(MajorOpKind::ProvisionSandbox);
+    ctx.lease.deadline_at_ms = 60_000;
+    let started = tokio::time::Instant::now();
+    let clock = || i64::try_from(started.elapsed().as_millis()).unwrap();
+
+    for (result, expected_outcome, expect_wake) in [
+        (Confirmed::Applied(()), Outcome::RetryScheduled, true),
+        (Confirmed::Replayed(()), Outcome::RetryScheduled, true),
+        (Confirmed::StaleFence, Outcome::StaleFence, false),
+        (Confirmed::Superseded, Outcome::Superseded, false),
+    ] {
+        let execution = Execution {
+            retry_result: Some(result),
+            expected_retry_at_ms: Some(250),
+            ..Execution::default()
+        };
+        let outcome = FencedTimeoutGuard::new(&execution, &clock)
+            .run::<(), QuiescenceProof>(
+                &ctx,
+                async { Err(PhaseBError::RetryAfter(Duration::from_millis(250))) },
+                async |_| panic!("retry must not attempt rollback"),
+                async |()| panic!("retry must not publish success"),
+                async |_, _| panic!("retry must not publish rollback"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome, expected_outcome);
+        let wakes = execution.armed_retry_wakes.into_inner().unwrap();
+        if expect_wake {
+            assert_eq!(wakes, vec![(started + Duration::from_millis(250), 250)]);
+        } else {
+            assert!(wakes.is_empty());
+        }
+    }
 }
