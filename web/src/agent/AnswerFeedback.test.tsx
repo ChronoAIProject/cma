@@ -1,3 +1,4 @@
+import { createClient } from '@cma/client';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -65,7 +66,7 @@ function Answers({
   );
 }
 
-const client = agentClient(messageFeedbackClient());
+const client = agentClient(messageFeedbackClient(createClient().agents));
 function draw(props: Parameters<typeof Answers>[0] = {}) {
   return (
     <CmaClientProvider client={client}>
@@ -132,7 +133,7 @@ it('keeps regenerated identical answers independent and determines finality by d
   };
   vi.stubGlobal('fetch', async (path: string, options?: RequestInit) => {
     if (options?.method !== 'PUT') return Response.json({ items: [], next: null });
-    if (!path.endsWith('/messages/event%3A5/feedback')) throw new Error('Wrong answer identity');
+    if (!path.endsWith('/messages/event:5/feedback')) throw new Error('Wrong answer identity');
     return Response.json({ message_id: 'event:5', vote: 'up' });
   });
   render(draw({ snapshot }));
@@ -366,7 +367,7 @@ it('keeps copy available without voting controls when access becomes read-only',
 it('offers feedback only on the recorded final answer and restores it when reopened', async () => {
   const votes = new Map<string, MessageVote>();
   vi.stubGlobal('fetch', async (path: string, options?: RequestInit) => {
-    if (options?.method === 'PUT' && path.endsWith('/messages/event%3A5/feedback')) {
+    if (options?.method === 'PUT' && path.endsWith('/messages/event:5/feedback')) {
       const { vote } = JSON.parse(String(options.body)) as { vote: MessageVote };
       votes.set('event:5', vote);
       return Response.json({ message_id: 'event:5', vote });

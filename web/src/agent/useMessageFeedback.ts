@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ApiError } from '@cma/client';
+import { ApiError, TransportError } from '@cma/client';
 import { useCmaClient } from '../api/context';
 import type { MessageVote } from '../api/client';
 import { useConcurrentCommands } from '../data/command';
@@ -8,6 +8,14 @@ import { useQuerySession } from '../data/queryIdentity';
 import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import { pendingFeedback, retainFeedback } from './feedbackRecovery';
 import { useFeedbackReasons, type FeedbackReasonControls } from './useFeedbackReasons';
+
+function feedbackError(cause: unknown, fallback: string) {
+  if (cause instanceof ApiError)
+    return [401, 403].includes(cause.status)
+      ? 'Message feedback is unavailable for this account.'
+      : 'Message feedback could not be confirmed. Retry to check or save your vote.';
+  return cause instanceof Error ? cause.message : fallback;
+}
 
 interface FeedbackRow {
   readonly vote: MessageVote;
@@ -153,7 +161,9 @@ export function useMessageFeedback(
             )
               return;
             const retryable =
-              cause instanceof ApiError ? cause.isRetryable : cause instanceof TypeError;
+              cause instanceof ApiError
+                ? cause.isRetryable
+                : cause instanceof TypeError || cause instanceof TransportError;
             setState((previous) => ({
               scope,
               ready: false,
@@ -164,8 +174,7 @@ export function useMessageFeedback(
                       Object.entries(previous.rows).map(([id, { vote }]) => [id, { vote }]),
                     )
                   : {},
-              error:
-                cause instanceof Error ? cause.message : 'Message feedback could not be loaded.',
+              error: feedbackError(cause, 'Message feedback could not be loaded.'),
             }));
           })
           .finally(() => {
@@ -261,7 +270,7 @@ export function useMessageFeedback(
                 ...previous.rows,
                 [messageId]: {
                   vote: previous.rows[messageId]?.vote ?? null,
-                  error: cause instanceof Error ? cause.message : 'Your vote could not be saved.',
+                  error: feedbackError(cause, 'Your vote could not be saved.'),
                   retryVote: vote,
                 },
               },

@@ -1,3 +1,4 @@
+import { createClient } from '@cma/client';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -24,7 +25,7 @@ function Surface({ viewer = 'reason-owner', agent = 'reason-agent', enabled = tr
     </>
   );
 }
-const client = agentClient(messageFeedbackClient());
+const client = agentClient(messageFeedbackClient(createClient().agents));
 function draw(props = {}) {
   return (
     <CmaClientProvider client={client}>

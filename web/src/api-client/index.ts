@@ -158,10 +158,11 @@ export type {
   MessageFeedback,
   MessageFeedbackPage,
 } from './agents/message-feedback.js';
-export type {
-  FeedbackReason,
-  FeedbackReasonRequest,
-  FeedbackDetails,
+export {
+  feedbackReasons,
+  type FeedbackReason,
+  type FeedbackReasonRequest,
+  type FeedbackDetails,
 } from './agents/feedback-reasons.js';
 
 export * from './documents.js';
@@ -198,3 +199,4 @@ export {
   type GitHubConnectionFacts,
   type RepositoryAccessProjection,
 } from './repository-connection-facts.js';
+export type { TaskTemplate } from './agents/task-template.js';
