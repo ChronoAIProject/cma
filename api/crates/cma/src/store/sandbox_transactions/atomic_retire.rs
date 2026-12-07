@@ -198,6 +198,7 @@ impl Seal {
 }
 
 mod admission;
+mod merged_finish;
 pub(in crate::store) mod retire_prefetch;
 pub(in crate::store) use admission::{
     finish_seal, prepare_seal, seal_in_transaction, seal_in_transaction_with_sandbox, PendingSeal,
@@ -335,6 +336,37 @@ fn status_fields(parent: &Parent, status: SandboxStatus, at: &str) -> Result<Doc
         "updated_at": at,
         "record.updated_at": at,
     })
+}
+
+pub(super) fn build_retiring_sandbox(
+    mut sandbox: Sandbox,
+    lease: ActiveOpLease,
+    now: &str,
+) -> Result<Sandbox, ApplyError> {
+    sandbox.status = layer2_core::sandbox::SandboxStatus::Retiring;
+    sandbox.revision = sandbox
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| corrupt("retirement revision overflow"))?;
+    sandbox.updated_at = now.to_owned();
+    sandbox.failure = None;
+    sandbox.work.ready_at = now.to_owned();
+    sandbox.work.attempts = 0;
+    sandbox.work.lease = None;
+    sandbox.work.retirement_credential_recovery = None;
+    sandbox.lifecycle.pending_followup_update = None;
+    sandbox.lifecycle.rollback_image = None;
+    sandbox.lifecycle.operation = None;
+    sandbox.lifecycle.runtime_provision = None;
+    sandbox.lifecycle.home_recovery = None;
+    sandbox.lifecycle.paused_notice = None;
+    sandbox.lifecycle.owner_slot_released = true;
+    sandbox.lifecycle.settled_rollback_update = false;
+    sandbox.hydrate_operation_lease(Some(lease));
+    sandbox
+        .validate()
+        .map_err(|error| corrupt(format!("stored sandbox is invalid: {error}")))?;
+    Ok(sandbox)
 }
 
 pub(super) fn encode(value: &impl Serialize) -> Result<Document, ApplyError> {

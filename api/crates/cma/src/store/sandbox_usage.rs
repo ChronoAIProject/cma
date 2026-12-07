@@ -27,7 +27,10 @@ pub(in crate::store) mod raw_event;
 mod reads;
 pub(super) mod save;
 
-pub(super) use batch::lifecycle_events_for_document_with_usage;
+pub(super) use batch::{
+    lifecycle_events_for_document_with_usage, plan_lifecycle_events_for_sandbox,
+    PlannedUsageWrites, UsageStateWrite,
+};
 
 pub(super) async fn ensure_indexes(
     store: &MongoSandboxStore,

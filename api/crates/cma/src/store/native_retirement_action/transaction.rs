@@ -257,10 +257,26 @@ fn close_agents_boxed<'a, 'session>(
     at: &'a str,
     lease: &'a Document,
     prefetched: Option<Vec<Document>>,
+    segmented_prefetch: Option<
+        crate::store::sandbox_transactions::atomic_retire::retire_prefetch::SegmentedAgentPrefetch,
+    >,
 ) -> futures_util::future::BoxFuture<'a, Result<super::capture::ClosedAgents, ApplyError>> {
     Box::pin(super::capture::close_agents(
-        store, scope, origin, at, lease, prefetched,
+        store,
+        scope,
+        origin,
+        at,
+        lease,
+        prefetched,
+        segmented_prefetch,
     ))
+}
+
+pub(super) struct ClosedHierarchy {
+    pub deferred_agents: Option<super::batch_close::DeferredAgentsBatch>,
+    pub pre_closed_agent_ids: Vec<AgentId>,
+    pub workspace_writes: super::bulk_batch::RetirementWriteBatch,
+    pub removed_workspace_ids: Vec<WorkspaceId>,
 }
 
 pub(super) async fn close_hierarchy(
@@ -271,13 +287,7 @@ pub(super) async fn close_hierarchy(
     now_ms: i64,
     member: &str,
     mut prefetch: Option<&mut RetirePrefetch>,
-) -> Result<
-    (
-        Option<super::batch_close::DeferredLegacyAgents>,
-        Vec<WorkspaceId>,
-    ),
-    ApplyError,
-> {
+) -> Result<ClosedHierarchy, ApplyError> {
     let lease = ActiveOpLease::successor(
         None,
         origin.op_id.clone(),
@@ -287,15 +297,21 @@ pub(super) async fn close_hierarchy(
     )
     .ok_or_else(|| child_error("invalid retirement child lease"))?;
     let lease = mongodb::bson::serialize_to_document(&lease).map_err(child_error)?;
+    let (prefetched_agents, segmented_prefetch) = match prefetch.as_mut() {
+        Some(prefetch) => (
+            Some(std::mem::take(&mut prefetch.agents)),
+            prefetch.segmented.take(),
+        ),
+        None => (None, None),
+    };
     let closed_agents = close_agents_boxed(
         store,
         scope,
         origin,
         at,
         &lease,
-        prefetch
-            .as_mut()
-            .map(|prefetch| std::mem::take(&mut prefetch.agents)),
+        prefetched_agents,
+        segmented_prefetch,
     )
     .await?;
     let prefetched_children = prefetch.as_mut().map(|prefetch| {
@@ -304,32 +320,41 @@ pub(super) async fn close_hierarchy(
             std::mem::take(&mut prefetch.workspaces),
         )
     });
+    let mut workspace_writes = super::bulk_batch::RetirementWriteBatch::default();
     let removed_workspace_ids = scope
-        .close_retirement_workspaces(store, origin, at, &lease, prefetched_children)
+        .plan_retirement_workspaces(
+            store,
+            origin,
+            at,
+            &lease,
+            prefetched_children,
+            &mut workspace_writes,
+        )
         .await?;
-    let deferred_legacy_agents = match closed_agents {
-        super::capture::ClosedAgents::None => None,
-        super::capture::ClosedAgents::Scoped => {
-            if let Some(prefetch) = prefetch {
-                prefetch.sandbox_usage = None;
-            }
-            None
-        }
-        super::capture::ClosedAgents::DeferredLegacy(agents) => {
-            Some(super::batch_close::DeferredLegacyAgents { lease, agents })
-        }
+    let (deferred_agents, pre_closed_agent_ids) = match closed_agents {
+        super::capture::ClosedAgents::None => (None, Vec::new()),
+        super::capture::ClosedAgents::Deferred(batch) => (Some(batch), Vec::new()),
+        super::capture::ClosedAgents::Paged { deleted_agent_ids } => (None, deleted_agent_ids),
     };
-    Ok((deferred_legacy_agents, removed_workspace_ids))
+    Ok(ClosedHierarchy {
+        deferred_agents,
+        pre_closed_agent_ids,
+        workspace_writes,
+        removed_workspace_ids,
+    })
 }
 
-pub(in crate::store) async fn close_workspaces_and_worktrees(
+pub(in crate::store) async fn plan_workspaces_and_worktrees(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     origin: &Origin,
     at: &str,
     lease: &Document,
     prefetched: Option<(Vec<Document>, Vec<Document>)>,
+    batch: &mut super::bulk_batch::RetirementWriteBatch,
 ) -> Result<Vec<WorkspaceId>, ApplyError> {
+    use super::bulk_batch::{WriteCheck, WriteErrorClass};
+
     let (prefetched_worktrees, prefetched_workspaces) = match prefetched {
         Some((worktrees, workspaces)) => (Some(worktrees), Some(workspaces)),
         None => (None, None),
@@ -359,7 +384,6 @@ pub(in crate::store) async fn close_workspaces_and_worktrees(
                 rows
             }
         };
-        let mut updates = Vec::with_capacity(rows.len());
         let mut fallback = Vec::new();
         for row in rows {
             let id = row.get_str("_id").map_err(child_error)?;
@@ -380,9 +404,16 @@ pub(in crate::store) async fn close_workspaces_and_worktrees(
                 update
             };
             if let Some(fence) = known_fence(&row) {
-                let (_, update_doc) =
-                    super::batch_close::build_preempt_update(id, fence, lease, fields)?;
-                updates.push(update_doc);
+                let (_, filter, update_doc) =
+                    super::batch_close::build_preempt_filter_and_set(id, fence, lease, fields)?;
+                batch.push_update_one(
+                    collection.namespace(),
+                    filter,
+                    update_doc,
+                    false,
+                    WriteCheck::MatchedOne,
+                    WriteErrorClass::Default,
+                );
             } else {
                 fallback.push((id.to_owned(), fields));
             }
@@ -390,14 +421,6 @@ pub(in crate::store) async fn close_workspaces_and_worktrees(
                 removed_workspace_ids.push(WorkspaceId(id.into()));
             }
         }
-        super::batch_close::run_ordered_updates(
-            store,
-            tx,
-            collection.name(),
-            updates,
-            "lifecycle.preempt",
-        )
-        .await?;
         for (id, fields) in fallback {
             preempt_resource(collection, tx, &id, lease, doc! { "$set": fields }).await?;
         }

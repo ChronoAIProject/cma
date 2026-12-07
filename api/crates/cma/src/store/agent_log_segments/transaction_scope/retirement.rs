@@ -4,7 +4,8 @@ use super::TransactionScope;
 use crate::sandbox::native_retire::RetirementReceipt;
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::native_retirement_action::{
-    capture::retirement_inventory, close_workspaces_and_worktrees, RetirementInventory,
+    bulk_batch::RetirementWriteBatch, capture::retirement_inventory, plan_workspaces_and_worktrees,
+    RetirementInventory,
 };
 use crate::store::outbox_debts::{Origin, UnbindTarget};
 use crate::store::sandbox_maintenance::{
@@ -28,6 +29,28 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, Workspace};
 use layer2_core::WorkspaceId;
 use mongodb::bson::Document;
+
+impl<'session> TransactionScope<'session> {
+    /// Start a snapshot/majority transaction whose first command is a read
+    /// (`Parent::load_for_seal`). When a worker publication scope is active,
+    /// fall back to the full barrier and work fence before any write runs.
+    pub(in crate::store) async fn start_retirement(
+        session: &'session mut mongodb::ClientSession,
+    ) -> Result<Self, mongodb::error::Error> {
+        if crate::store::work_publication::is_scoped() {
+            return Self::start(session).await;
+        }
+        session
+            .start_transaction()
+            .read_concern(mongodb::options::ReadConcern::snapshot())
+            .write_concern(mongodb::options::WriteConcern::majority())
+            .await?;
+        Ok(Self {
+            identity: super::TransactionIdentity::new(session.id().clone()),
+            session,
+        })
+    }
+}
 
 impl TransactionScope<'_> {
     pub(in crate::store) async fn prepare_retirement_seal(
@@ -58,15 +81,17 @@ impl TransactionScope<'_> {
         retirement_inventory(store, self.session, previous, origin, prefetch).await
     }
 
-    pub(in crate::store) async fn close_retirement_workspaces(
+    pub(in crate::store) async fn plan_retirement_workspaces(
         &mut self,
         store: &MongoSandboxStore,
         origin: &Origin,
         at: &str,
         lease: &Document,
         prefetched: Option<(Vec<Document>, Vec<Document>)>,
+        batch: &mut RetirementWriteBatch,
     ) -> Result<Vec<WorkspaceId>, ApplyError> {
-        close_workspaces_and_worktrees(store, self.session, origin, at, lease, prefetched).await
+        plan_workspaces_and_worktrees(store, self.session, origin, at, lease, prefetched, batch)
+            .await
     }
 
     pub(in crate::store) async fn disable_retirement_triggers(

@@ -90,6 +90,19 @@ impl ActiveProof {
         Self::new(&after.head, next_revision, digest::binary(leaves))
     }
 
+    pub(super) fn write_spec(
+        &self,
+    ) -> Result<(Document, Document), layer2_core::sandbox::store::SandboxStoreError> {
+        self.validate()?;
+        let filter = doc! {"_id": &self.id, "head.incarnation": &self.head.incarnation,
+        "$or": [
+            {"head.revision": {"$lt": self.head.revision}},
+            {"head.revision": self.head.revision, "agent_revision": {"$lt": self.agent_revision}},
+        ]};
+        let replacement = bson::serialize_to_document(self).map_err(|_| corrupt())?;
+        Ok((filter, replacement))
+    }
+
     pub(super) async fn persist(
         &self,
         store: &MongoSandboxStore,

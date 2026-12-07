@@ -7,6 +7,7 @@ pub(in crate::store::agent_log_segments) struct PrefetchedHead {
     pub unexpected_seal: Option<Option<Document>>,
     pub creation: Option<Option<Document>>,
     pub outside: Option<bool>,
+    pub segments_empty: bool,
 }
 
 pub(in crate::store) async fn read_head(
@@ -112,6 +113,7 @@ async fn read_head_inner(
         prefetched_unexpected_seal,
         prefetched_creation,
         prefetched_outside,
+        segments_empty,
     ) = match prefetched {
         Some(prefetched) => (
             Some(prefetched.head),
@@ -119,8 +121,9 @@ async fn read_head_inner(
             prefetched.unexpected_seal,
             prefetched.creation,
             prefetched.outside,
+            prefetched.segments_empty,
         ),
-        None => (None, None, None, None, None),
+        None => (None, None, None, None, None, false),
     };
     let has_corrupt_audit = match prefetched_audit {
         Some(None) => false,
@@ -178,6 +181,7 @@ async fn read_head_inner(
     }
     let has_unexpected_seal = match prefetched_unexpected_seal {
         Some(row) => row.is_some(),
+        None if segments_empty && head.active_ordinal == 0 => false,
         None => {
             let seals = majority_collection::<Document>(db, SEGMENTS);
             one(
@@ -271,12 +275,20 @@ pub(super) async fn validate_unsealed_creation(
             .map_err(TransactionLogError::Driver)?
             .ok_or_else(corrupt)?
     };
-    read.document(
-        mongodb::bson::serialize_to_vec(&row)
-            .map_err(|_| corrupt())?
-            .len(),
-    );
-    let entry = read_entry(&row)?;
+    let bytes = validate_unsealed_creation_row(agent, &row)?;
+    read.document(bytes);
+    read.complete();
+    Ok(())
+}
+
+fn validate_unsealed_creation_row(
+    agent: &layer2_core::sandbox::Agent,
+    row: &Document,
+) -> Result<usize> {
+    let bytes = mongodb::bson::serialize_to_vec(row)
+        .map_err(|_| corrupt())?
+        .len();
+    let entry = read_entry(row)?;
     if entry.agent_id != agent.id
         || entry.seq != 1
         || !matches!(&entry.kind,
@@ -285,8 +297,7 @@ pub(super) async fn validate_unsealed_creation(
     {
         return Err(corrupt().into());
     }
-    read.complete();
-    Ok(())
+    Ok(bytes)
 }
 
 pub(in crate::store::agent_log_segments) async fn seal_at(

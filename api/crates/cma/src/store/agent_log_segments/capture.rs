@@ -229,6 +229,73 @@ fn pending() -> TransactionLogError {
     .into()
 }
 
+pub(in crate::store) struct PrefetchedSegmentedCapture {
+    pub head: Option<Document>,
+    pub projection: Option<Document>,
+    pub corrupt_audit: Option<Document>,
+    pub segments_empty: bool,
+    pub creation_entry: Option<Option<Document>>,
+    pub active_proof: Option<Option<Document>>,
+}
+
+/// Capture an already-loaded segmented Agent row in the exclusive transaction
+/// scope without repeating its `agents.find_one` read, reusing any prefetched
+/// metadata from the same transaction snapshot.
+pub(in crate::store) async fn capture_transaction_segmented_row(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    row: &Document,
+    prefetched: Option<PrefetchedSegmentedCapture>,
+    scope: &mut TransactionScope<'_>,
+) -> Result<CapturedLog, TransactionLogError> {
+    if crate::store::agents::read_agent(row)? != *current {
+        return Err(SandboxStoreError::SequenceConflict.into());
+    }
+    if super::read_format(row)?.is_none() {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    let context = SourceContext::Transaction {
+        identity: scope.identity(),
+        database: store.agents.namespace().db,
+    };
+    match prefetched {
+        Some(prefetched) => {
+            segmented::read_prefetched(
+                store,
+                current,
+                row,
+                scope.session(),
+                context,
+                segmented::PrefetchedFields {
+                    head: super::reads::PrefetchedHead {
+                        head: prefetched.head,
+                        corrupt_audit: prefetched.corrupt_audit,
+                        unexpected_seal: None,
+                        creation: prefetched.creation_entry,
+                        outside: None,
+                        segments_empty: prefetched.segments_empty,
+                    },
+                    projection: prefetched.projection,
+                    active_proof: prefetched.active_proof,
+                },
+            )
+            .await
+        }
+        None => {
+            segmented::read(
+                store,
+                current,
+                row,
+                scope.session(),
+                context,
+                false,
+                segmented::ReadBudget::Standard,
+            )
+            .await
+        }
+    }
+}
+
 /// Only the exclusive scope can establish transaction identity.
 pub(in crate::store) async fn capture_transaction(
     store: &MongoSandboxStore,
