@@ -113,6 +113,16 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
     session: &mut ClientSession,
     failure_policy: IntegrityFailurePolicy,
 ) -> Result<MaintenanceReceipt, ApplyError> {
+    let capture_segments = matches!(request, MaintenanceRequest::Inactivity(_))
+        && sandbox_uses_segments(store, request.sandbox_id()).await?;
+    let mut scope = TransactionScope::start(session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    let sources = if capture_segments {
+        Some(CapturedActivities::capture(store, request.sandbox_id(), &mut scope).await?)
+    } else {
+        None
+    };
     let admitted_at_ms = match request {
         MaintenanceRequest::Inactivity(_)
         | MaintenanceRequest::Rotation(_)
@@ -129,16 +139,6 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
     };
     let aligned = request.align_inactivity_clock(admitted_at_ms);
     let request = aligned.as_ref().unwrap_or(request);
-    let capture_segments = matches!(request, MaintenanceRequest::Inactivity(_))
-        && sandbox_uses_segments(store, request.sandbox_id()).await?;
-    let mut scope = TransactionScope::start(session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    let sources = if capture_segments {
-        Some(CapturedActivities::capture(store, request.sandbox_id(), &mut scope).await?)
-    } else {
-        None
-    };
     let preparation = MaintenancePreparation {
         request,
         sources: sources.as_ref(),

@@ -20,6 +20,13 @@ use tokio::{
 use super::{recipient, record, Routed, WakeAfterCommit, NETWORK_BUDGET};
 use crate::agent_manager::relay::{authentication::Proof, Relay, WorkKind, PROOF};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum PokeKind {
+    Lane(WorkKind),
+    Command,
+    StartupRefresh,
+}
+
 /// A peer request whose proof verified, holding its inbound permit.
 pub(super) struct Inbound<'a> {
     pub(super) wake: &'a WakeAfterCommit,
@@ -158,7 +165,7 @@ impl WakeAfterCommit {
             }
             Routed::Peer(target) => {
                 if let Some(peer) = &self.peer {
-                    peer.enqueue(self.clone(), target, bucket);
+                    peer.enqueue(self.clone(), target, bucket, PokeKind::Command);
                 }
             }
             Routed::NoCurrentView => {
@@ -179,5 +186,45 @@ impl WakeAfterCommit {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl WakeAfterCommit {
+    pub(in crate::agent_manager::relay) fn fixture_view(
+        &self,
+    ) -> Option<Arc<crate::agent_manager::shard_router::ShardView>> {
+        self.routing.snapshot(Instant::now())
+    }
+
+    pub(in crate::agent_manager::relay) async fn hold_fixture_outbound(
+        &self,
+    ) -> tokio::sync::SemaphorePermit<'_> {
+        self.peer
+            .as_ref()
+            .unwrap()
+            .outbound
+            .acquire_many(super::MAX_CONCURRENT as u32)
+            .await
+            .unwrap()
+    }
+
+    pub(in crate::agent_manager::relay) fn fixture_poke_state(
+        &self,
+        target: &str,
+        bucket: u16,
+    ) -> (bool, Option<Instant>) {
+        let queue = self.peer.as_ref().unwrap().queue.lock().unwrap();
+        let pending = queue
+            .pending
+            .iter()
+            .any(|(peer, shard, _)| peer == target && *shard == bucket);
+        let recent = queue
+            .recent
+            .iter()
+            .filter(|((peer, shard, _), _)| peer == target && *shard == bucket)
+            .map(|(_, until)| *until)
+            .max();
+        (pending, recent)
     }
 }

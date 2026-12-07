@@ -177,14 +177,16 @@ impl CommandScheduler {
                             }
                             _ = async {
                                 tokio::time::sleep_until(next_cancel_scan).await;
-                                tokio::select! {
-                                    _ = notified(&cancel_wake) => {},
-                                    _ = notified(&admitted) => {},
-                                }
-                            }, if (cancel_wake.is_some() || admitted.is_some()) && work.can_poll() => {
+                                notified(&cancel_wake).await;
+                            }, if cancel_wake.is_some() && work.can_poll() => {
                                 if !*shutdown.borrow() {
                                     work.poll();
                                     work.next_cancel_scan = Instant::now() + CANCEL_WAKE_SPACING;
+                                }
+                            }
+                            _ = notified(&admitted), if admitted.is_some() && work.can_poll() => {
+                                if !*shutdown.borrow() {
+                                    work.poll();
                                 }
                             }
                         }

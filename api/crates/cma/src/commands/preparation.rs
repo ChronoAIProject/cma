@@ -2,7 +2,9 @@ use layer2_core::now_rfc3339;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{AgentContextError, SandboxLifecycleCommandError};
 
-use super::execution::{authority_readiness, authorization_error_kind, ResourceCommandExecution};
+use super::execution::{
+    authority_readiness, authorization_error_kind, check_lineage_target, ResourceCommandExecution,
+};
 
 impl ResourceCommandExecution {
     pub(super) async fn prepare(
@@ -21,48 +23,52 @@ impl ResourceCommandExecution {
         {
             return Ok(());
         }
-        self.checked(command).await.map_err(readiness_error)?;
         // Startup already ran under its Create and released this exact command.
         if command.receipt.envelope.has_startup_command_authority() {
+            self.checked(command).await.map_err(readiness_error)?;
             return Ok(());
         }
-        // Provider and policy IO can overlap another replica's claim. Recheck
-        // the exact durable command before entering lifecycle work.
-        let current = observe_command_preparation(
-            command,
-            "command_refresh",
-            self.store.get_command(&command.receipt.envelope.command_id),
-            |error| match error {
-                CommandLedgerError::Corrupt => "command_corrupt",
-                _ => "command_store_unavailable",
-            },
-        )
-        .await
-        .map_err(|error| match error {
-            CommandLedgerError::Corrupt | CommandLedgerError::Invalid => {
-                Error::Rejected(CommandFailureCode::ExecutionFailed)
-            }
-            _ => Error::DependencyUnavailable,
-        })?
-        .ok_or(Error::StateChanged)?;
-        current
+        command
             .validate()
             .map_err(|_| Error::Rejected(CommandFailureCode::ExecutionFailed))?;
-        if current != *command
-            || !current.awaiting_claim(&now_rfc3339())
-            || current.queue_expired(&now_rfc3339())
-        {
+        let now = now_rfc3339();
+        if !command.awaiting_claim(&now) || command.queue_expired(&now) {
             return Err(Error::StateChanged);
         }
+        // Revival authorization already verifies retained custody and Agent/Sandbox
+        // access; commit fences the exact durable command row in Mongo.
         let authority = observe_command_preparation(
-            &current,
+            command,
             "revival_authorization",
             self.authority
-                .authorize_command_revival(&self.access, &current),
+                .authorize_command_revival(&self.access, command),
             authorization_error_kind,
         )
         .await
         .map_err(|error| readiness_error(authority_readiness(error)))?;
+        if command.receipt.envelope.continuation.is_some() {
+            let source = self
+                .source_guard
+                .as_ref()
+                .ok_or(Error::Rejected(CommandFailureCode::AuthorityRevoked))?;
+            source
+                .check(&command.receipt.envelope)
+                .await
+                .map_err(|error| match error {
+                    CommandAuthorizationError::Revoked => {
+                        Error::Rejected(CommandFailureCode::AgentUnavailable)
+                    }
+                    CommandAuthorizationError::Unavailable
+                    | CommandAuthorizationError::RenewalRequired => Error::AuthorityUnavailable,
+                })?;
+        }
+        let snapshot = authority
+            .current_snapshot()
+            .await
+            .map_err(|error| readiness_error(authority_readiness(error.into())))?;
+        let agent = snapshot.lineage.agent.ok_or(Error::AuthorityUnavailable)?;
+        check_lineage_target(&agent, &snapshot.lineage.sandbox, command, false)
+            .map_err(readiness_error)?;
         self.context
             .prepare_command_input(authority)
             .await

@@ -116,6 +116,35 @@ async fn cancel_wake_scans_before_the_periodic_tick_and_coalesces_at_fifty_ms() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn admitted_wake_is_not_throttled_by_cancel_wake_spacing() {
+    let probe = Arc::new(Probe::default());
+    let cancel_wake = Arc::new(Notify::new());
+    let admitted = Arc::new(Notify::new());
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .paced()
+        .with_cancel_wake(Some(cancel_wake.clone()))
+        .with_idle_discovery_pacing(Some(admitted.clone()))
+        .spawn(signal);
+    settle().await;
+    let first = probe.put("cmd_cancel", Behavior::Complete);
+    cancel_wake.notify_one();
+    advance(Duration::from_millis(1)).await;
+    assert_eq!(probe.count(&first), 1);
+
+    let fresh = probe.put("cmd_admitted", Behavior::Complete);
+    admitted.notify_one();
+    advance(Duration::from_millis(1)).await;
+    assert_eq!(
+        probe.count(&fresh),
+        1,
+        "fresh admitted wake must scan immediately without waiting for cancel spacing"
+    );
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancel_wake_waits_for_capacity_and_shutdown_drops_pending_discovery() {
     let probe = Arc::new(Probe::default());
     let release = Arc::new(Notify::new());

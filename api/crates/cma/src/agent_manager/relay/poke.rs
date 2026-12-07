@@ -87,23 +87,32 @@ struct Peer {
     authentication: Authentication,
     client: reqwest::Client,
     tasks: LifecycleDrain,
-    queue: Mutex<Queue>,
-    reconcile_queue: Mutex<Queue>,
+    queue: Mutex<Queue<PokeKey>>,
+    reconcile_queue: Mutex<Queue<Target>>,
     outbound: Semaphore,
     inbound: Semaphore,
 }
 
 type Target = (String, u16);
+type PokeKey = (String, u16, inbound::PokeKind);
 
-#[derive(Default)]
-struct Queue {
-    pending: BTreeSet<Target>,
-    recent: BTreeMap<Target, Instant>,
+struct Queue<K = Target> {
+    pending: BTreeSet<K>,
+    recent: BTreeMap<K, Instant>,
+}
+
+impl<K> Default for Queue<K> {
+    fn default() -> Self {
+        Self {
+            pending: BTreeSet::new(),
+            recent: BTreeMap::new(),
+        }
+    }
 }
 
 struct Queued {
     peer: Arc<Peer>,
-    key: Target,
+    key: PokeKey,
     enqueued_at: Instant,
     attempted: bool,
 }
@@ -228,7 +237,12 @@ impl WakeAfterCommit {
                                 if owner.instance_id != wake.local
                                     && notified.insert(owner.instance_id.clone())
                                 {
-                                    peer.enqueue(wake.clone(), owner.instance_id.clone(), bucket);
+                                    peer.enqueue(
+                                        wake.clone(),
+                                        owner.instance_id.clone(),
+                                        bucket,
+                                        inbound::PokeKind::StartupRefresh,
+                                    );
                                 }
                             }
                         }
@@ -254,7 +268,7 @@ impl WakeAfterCommit {
             }
             Routed::Peer(target) => {
                 if let Some(peer) = &self.peer {
-                    peer.enqueue(self.clone(), target, bucket);
+                    peer.enqueue(self.clone(), target, bucket, inbound::PokeKind::Lane(kind));
                 }
             }
             Routed::NoCurrentView => record("no_current_view"),
@@ -331,8 +345,14 @@ impl Relay {
 }
 
 impl Peer {
-    fn enqueue(self: &Arc<Self>, wake: WakeAfterCommit, target: String, bucket: u16) {
-        let key = (target, bucket);
+    fn enqueue(
+        self: &Arc<Self>,
+        wake: WakeAfterCommit,
+        target: String,
+        bucket: u16,
+        kind: inbound::PokeKind,
+    ) {
+        let key = (target, bucket, kind);
         let now = Instant::now();
         {
             let mut queue = self.queue.lock().unwrap();
@@ -350,7 +370,7 @@ impl Peer {
                 || queue
                     .pending
                     .iter()
-                    .filter(|(peer, _)| peer == &key.0)
+                    .filter(|(peer, _, _)| peer == &key.0)
                     .count()
                     == MAX_PER_PEER
             {
@@ -463,38 +483,4 @@ pub(super) fn recipient(member: &Member) -> OwnershipToken {
 
 fn record(result: &'static str) {
     metrics::counter!("cma_relay_poke_total", "result" => result).increment(1);
-}
-
-#[cfg(test)]
-impl WakeAfterCommit {
-    pub(in crate::agent_manager::relay) fn fixture_view(
-        &self,
-    ) -> Option<Arc<crate::agent_manager::shard_router::ShardView>> {
-        self.routing.snapshot(Instant::now())
-    }
-
-    pub(in crate::agent_manager::relay) async fn hold_fixture_outbound(
-        &self,
-    ) -> tokio::sync::SemaphorePermit<'_> {
-        self.peer
-            .as_ref()
-            .unwrap()
-            .outbound
-            .acquire_many(MAX_CONCURRENT as u32)
-            .await
-            .unwrap()
-    }
-
-    pub(in crate::agent_manager::relay) fn fixture_poke_state(
-        &self,
-        target: &str,
-        bucket: u16,
-    ) -> (bool, Option<Instant>) {
-        let queue = self.peer.as_ref().unwrap().queue.lock().unwrap();
-        let key = (target.into(), bucket);
-        (
-            queue.pending.contains(&key),
-            queue.recent.get(&key).copied(),
-        )
-    }
 }
