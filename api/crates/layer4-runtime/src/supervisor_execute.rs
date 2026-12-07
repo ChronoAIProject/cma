@@ -117,9 +117,8 @@ pub(crate) async fn scope_mutation_replay<F: std::future::Future>(future: F) -> 
     MUTATION_REPLAYED
         .scope(std::sync::atomic::AtomicBool::new(false), async move {
             let output = future.await;
-            let replayed = MUTATION_REPLAYED.with(|flag| {
-                flag.load(std::sync::atomic::Ordering::Acquire)
-            });
+            let replayed =
+                MUTATION_REPLAYED.with(|flag| flag.load(std::sync::atomic::Ordering::Acquire));
             (output, replayed)
         })
         .await
