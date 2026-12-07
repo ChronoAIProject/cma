@@ -1,14 +1,10 @@
-use super::super::{
-    api_error, model, parse_handle, rejected, resume_placement::ObservedPausePod,
-    AgentSandboxClient,
-};
+use super::super::{api_error, model, parse_handle, rejected, AgentSandboxClient};
 use crate::{
     provider::ProviderSandboxRequest, HomeVolumeAttachment, Result, RuntimeHandle,
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
-use k8s_openapi::api::core::v1::Pod;
 use kube::{
-    api::{DeleteParams, DynamicObject, Patch, PatchParams, Preconditions},
+    api::{DynamicObject, Patch, PatchParams},
     ResourceExt,
 };
 use serde_json::json;
@@ -234,8 +230,7 @@ impl AgentSandboxClient {
         let mut patch = json!({"metadata": {"uid": actual.uid(),
             "resourceVersion": version},
             "spec": {"operatingMode": "Suspended"}});
-        let observed_pod = self
-            .capture_pause_node(&actual, request, &mut patch)
+        self.capture_pause_node(&actual, request, &mut patch)
             .await?;
         let updated = match self
             .sandboxes
@@ -250,9 +245,7 @@ impl AgentSandboxClient {
             return Err(rejected("Sandbox UID changed during suspend"));
         }
         self.matches(&updated, &desired)?;
-        self.remember_suspended_native(runtime, request, Some(home), desired, updated.clone());
-        self.request_graceful_pod_delete(name, &updated, observed_pod)
-            .await;
+        self.remember_suspended_native(runtime, request, Some(home), desired, updated);
         Ok(true)
     }
 
@@ -285,53 +278,6 @@ impl AgentSandboxClient {
         }
         let (name, _) = parse_handle(runtime)?;
         self.desired_at_with_member(request, name).await
-    }
-
-    /// Issue a UID-preconditioned graceful DELETE (preserving SIGTERM and clean RWOP unmount)
-    /// right after patching `operatingMode: Suspended`, avoiding waiting for the controller watch.
-    pub(super) async fn graceful_delete_owned_pod(&self, name: &str, sandbox_uid: &str, pod: &Pod) {
-        if pod.metadata.deletion_timestamp.is_some()
-            || !model::owned_pod(pod, &self.config, name, sandbox_uid)
-        {
-            return;
-        }
-        let Some(pod_uid) = pod.uid().filter(|uid| !uid.is_empty()) else {
-            return;
-        };
-        let params = DeleteParams {
-            preconditions: Some(Preconditions {
-                uid: Some(pod_uid),
-                resource_version: None,
-            }),
-            ..Default::default()
-        };
-        match self.pods.delete(name, &params).await {
-            Ok(_) => {}
-            Err(kube::Error::Api(error)) if matches!(error.code, 404 | 409 | 412) => {}
-            Err(error) => {
-                tracing::debug!(%error, pod = name, "early graceful Pod delete skipped during suspend");
-            }
-        }
-    }
-
-    pub(super) async fn request_graceful_pod_delete(
-        &self,
-        name: &str,
-        sandbox: &DynamicObject,
-        observed: ObservedPausePod,
-    ) {
-        let Some(sandbox_uid) = sandbox.uid().filter(|uid| !uid.is_empty()) else {
-            return;
-        };
-        let pod = match observed {
-            ObservedPausePod::Running(pod) => Some(pod),
-            ObservedPausePod::NoDeleteNeeded => None,
-            ObservedPausePod::Unchecked => self.pods.get_opt(name).await.ok().flatten(),
-        };
-        if let Some(pod) = pod {
-            self.graceful_delete_owned_pod(name, &sandbox_uid, &pod)
-                .await;
-        }
     }
 }
 

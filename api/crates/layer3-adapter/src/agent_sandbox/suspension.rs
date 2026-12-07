@@ -12,6 +12,7 @@ use native::{runtime_generation, transition_version, validate_permit, validate_p
 pub(super) use native::{validate_successor, SuspendHandoff};
 
 const TRANSITION_FENCE_ANNOTATION: &str = "cma/runtime-transition-fence";
+const SUSPENDED_SANDBOX_RECHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 impl AgentSandboxClient {
     pub(crate) async fn prepare_transition(
@@ -173,7 +174,7 @@ impl AgentSandboxClient {
         {
             return Ok(());
         }
-        let (name, uid) = parse_handle(runtime)?;
+        let (name, _) = parse_handle(runtime)?;
         let (mut desired, prefetched) = self
             .resolve_desired_for_transition(runtime, request, home)
             .await?;
@@ -195,8 +196,7 @@ impl AgentSandboxClient {
             let mut patch = json!({"metadata": {"uid": actual.uid(),
                 "resourceVersion": version},
                 "spec": {"operatingMode": "Suspended"}});
-            let observed_pod = self
-                .capture_pause_node(&actual, request, &mut patch)
+            self.capture_pause_node(&actual, request, &mut patch)
                 .await?;
             let updated = self
                 .sandboxes
@@ -208,44 +208,13 @@ impl AgentSandboxClient {
             }
             self.matches(&updated, &desired)?;
             if permit.is_some() {
-                self.remember_suspended_native(runtime, request, home, desired, updated.clone());
-                self.request_graceful_pod_delete(name, &updated, observed_pod)
-                    .await;
+                self.remember_suspended_native(runtime, request, home, desired, updated);
                 return Ok(());
             }
-            match observed_pod {
-                resume_placement::ObservedPausePod::Running(pod) => {
-                    self.graceful_delete_owned_pod(name, uid, &pod).await;
-                    return self
-                        .wait_suspended_object(runtime, &desired, Some(updated))
-                        .await
-                        .map(|_| ());
-                }
-                resume_placement::ObservedPausePod::NoDeleteNeeded => {
-                    return self
-                        .wait_suspended_object(runtime, &desired, Some(updated))
-                        .await
-                        .map(|_| ());
-                }
-                resume_placement::ObservedPausePod::Unchecked => {
-                    let started = tokio::time::Instant::now();
-                    let pod = self.pods.get_opt(name).await.map_err(api_error)?;
-                    let owned_pod = pod.filter(|pod| {
-                        pod.metadata
-                            .owner_references
-                            .as_ref()
-                            .is_some_and(|owners| owners.iter().any(|owner| owner.uid == uid))
-                    });
-                    let Some(pod) = owned_pod else {
-                        return Ok(());
-                    };
-                    if pod.metadata.deletion_timestamp.is_none() {
-                        self.graceful_delete_owned_pod(name, uid, &pod).await;
-                    }
-                    tokio::time::sleep(super::observation::refresh_delay(started.elapsed())).await;
-                    return self.wait_suspended(runtime, &desired).await;
-                }
-            }
+            return self
+                .wait_suspended_object(runtime, &desired, Some(updated))
+                .await
+                .map(|_| ());
         } else if permit.is_some() {
             return Ok(());
         }
@@ -456,25 +425,38 @@ impl AgentSandboxClient {
         &self,
         runtime: &RuntimeHandle,
         desired: &DynamicObject,
-        mut initial: Option<DynamicObject>,
+        initial: Option<DynamicObject>,
     ) -> Result<DynamicObject> {
         let (name, uid) = parse_handle(runtime)?;
         tokio::time::timeout(Duration::from_secs(120), async {
             let started = tokio::time::Instant::now();
+            let mut last_sandbox_check = started;
+            let mut verified = match initial {
+                Some(actual) => {
+                    self.matches(&actual, desired)?;
+                    Some((actual, true))
+                }
+                None => None,
+            };
             loop {
-                let (actual, pod) = match initial.take() {
-                    Some(actual) => {
-                        self.matches(&actual, desired)?;
-                        (actual, self.pods.get_opt(name).await.map_err(api_error)?)
-                    }
-                    None => {
-                        let (actual, pod) =
-                            tokio::join!(self.get(runtime), self.pods.get_opt(name));
-                        let actual =
-                            actual?.ok_or_else(|| unavailable("Suspended Sandbox is absent"))?;
-                        self.matches(&actual, desired)?;
-                        (actual, pod.map_err(api_error)?)
-                    }
+                let recheck_sandbox = verified.is_none()
+                    || last_sandbox_check.elapsed() >= SUSPENDED_SANDBOX_RECHECK_INTERVAL;
+                let (actual, fresh_on_iter, pod) = if recheck_sandbox {
+                    let (actual, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
+                    let actual =
+                        actual?.ok_or_else(|| unavailable("Suspended Sandbox is absent"))?;
+                    self.matches(&actual, desired)?;
+                    last_sandbox_check = tokio::time::Instant::now();
+                    (actual, true, pod.map_err(api_error)?)
+                } else {
+                    let (actual, fresh) = verified
+                        .take()
+                        .expect("verified Sandbox present when skipping recheck");
+                    (
+                        actual,
+                        fresh,
+                        self.pods.get_opt(name).await.map_err(api_error)?,
+                    )
                 };
                 let still_owned = pod.as_ref().is_some_and(|pod| {
                     pod.metadata
@@ -483,8 +465,17 @@ impl AgentSandboxClient {
                         .is_some_and(|owners| owners.iter().any(|owner| owner.uid == uid))
                 });
                 if !still_owned {
+                    if fresh_on_iter && (recheck_sandbox || pod.is_none()) {
+                        return Ok(actual);
+                    }
+                    let actual = self
+                        .get(runtime)
+                        .await?
+                        .ok_or_else(|| unavailable("Suspended Sandbox is absent"))?;
+                    self.matches(&actual, desired)?;
                     return Ok(actual);
                 }
+                verified = Some((actual, false));
                 tokio::time::sleep(super::observation::refresh_delay(started.elapsed())).await;
             }
         })

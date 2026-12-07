@@ -627,7 +627,7 @@ async fn resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_d
 }
 
 #[tokio::test]
-async fn native_pause_with_home_proves_graph_once_per_phase_and_gracefully_deletes_pod() {
+async fn native_pause_with_home_proves_graph_once_per_phase_without_pod_delete() {
     let fixture = Fixture::new().await;
     let claim = assigned_spec(&fixture, &spec()).await;
     let home = adopted(&fixture, &claim).await;
@@ -682,25 +682,24 @@ async fn native_pause_with_home_proves_graph_once_per_phase_and_gracefully_delet
         .unwrap();
     assert_eq!(fixture.state.lock().unwrap().calls.len(), 3);
 
-    // Phase 2: suspend_with_permit_and_home consumes the Phase 1 handoff (0 graph GETs),
-    // CAS-patches Sandbox with (uid, resourceVersion), reads owned Pod, and issues a
-    // UID-preconditioned graceful DELETE (no gracePeriodSeconds: 0).
+    // Phase 2: suspend_with_permit_and_home consumes the Phase 1 handoff (0 graph GETs)
+    // and only CAS-patches Sandbox with (uid, resourceVersion); controller owns Pod deletion.
     fixture.state.lock().unwrap().calls.clear();
     runtime
         .suspend_with_permit_and_home(&handle, &request, Some(&home), &permit)
         .await
         .unwrap();
     {
-        let state = fixture.state.lock().unwrap();
-        assert_eq!(state.calls.len(), 3);
-        let delete = state
+        let mut state = fixture.state.lock().unwrap();
+        assert_eq!(state.calls.len(), 1);
+        assert_eq!(state.calls[0].0, format!("PATCH {MEMBER}"));
+        assert_eq!(state.calls[0].1["spec"]["operatingMode"], "Suspended");
+        assert!(state
             .calls
             .iter()
-            .find(|(call, _)| call == &format!("DELETE {pod_path}"))
-            .expect("expected graceful Pod DELETE");
-        assert_eq!(delete.1["preconditions"]["uid"], "live-pod-uid");
-        assert!(delete.1["gracePeriodSeconds"].is_null());
-        assert!(!state.rows.contains_key(pod_path));
+            .all(|(call, _)| !call.starts_with("DELETE ")));
+        // Simulate agent-sandbox-controller removing the Pod upon operatingMode: Suspended.
+        state.rows.remove(pod_path);
     }
 
     // Phase 3: verify_suspended_with_home consumes the Phase 2 patched Sandbox handoff

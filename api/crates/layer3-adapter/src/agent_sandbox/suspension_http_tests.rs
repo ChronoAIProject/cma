@@ -98,12 +98,12 @@ async fn transition_lost_reply_is_fenced(action: RuntimeTransitionAction) {
         replies.extend([
             (200, pvc.clone()),
             (200, original.clone()),
-            (200, original.clone()),
             (404, missing()),
         ]);
+    } else {
+        replies.push((200, original.clone()));
     }
     replies.extend([
-        (200, original.clone()),
         (0, Value::Null),      // first mutation dispatched, response lost
         (200, original),       // the previous mode and generation still appear current
         (200, fenced.clone()), // provider fence CAS
@@ -207,73 +207,174 @@ async fn suspension_retains_crd_and_pvc_and_waits_for_terminating_pods() {
 }
 
 #[tokio::test]
-async fn suspend_with_permit_issues_uid_preconditioned_graceful_pod_delete_and_ignores_races() {
-    for delete_status in [200, 404, 409, 412] {
-        let (request, object, pvc) = retained(2, None);
-        let handle = runtime(&object);
-        let name = object["metadata"]["name"].as_str().unwrap().to_owned();
-        let mut suspended = object.clone();
-        suspended["spec"]["operatingMode"] = json!("Suspended");
-        let pod = json!({
-            "apiVersion": "v1",
-            "kind": "Pod",
-            "metadata": {
+async fn suspend_with_permit_patches_sandbox_without_pod_delete() {
+    let (request, object, pvc) = retained(2, None);
+    let handle = runtime(&object);
+    let name = object["metadata"]["name"].as_str().unwrap().to_owned();
+    let mut suspended = object.clone();
+    suspended["spec"]["operatingMode"] = json!("Suspended");
+    let permit = RuntimeTransitionPermit {
+        runtime: handle.clone(),
+        generation: 2,
+        controller_uid: "original-crd".into(),
+        resource_version: "7".into(),
+        operation_id: "b".repeat(64),
+        action: RuntimeTransitionAction::Suspend,
+    };
+    let fixture = Fixture::start_routed(
+        vec![(200, pvc)],
+        vec![(200, object), (200, suspended)],
+        vec![],
+    );
+    fixture
+        .client
+        .suspend_with_permit(&handle, &request, &permit)
+        .await
+        .unwrap();
+    let calls = fixture.calls.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert!(calls[2].0.starts_with("PATCH "));
+    assert!(calls[2].0.contains(&format!("/sandboxes/{name}")));
+    assert_eq!(calls[2].1["metadata"]["uid"], "original-crd");
+    assert_eq!(calls[2].1["metadata"]["resourceVersion"], "7");
+    assert_eq!(calls[2].1["spec"], json!({"operatingMode": "Suspended"}));
+    assert!(calls
+        .iter()
+        .all(|(line, _)| !line.starts_with("DELETE ") && !line.contains("/pods/")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn wait_suspended_polls_only_pod_while_terminating_then_reconfirms_sandbox() {
+    let (request, object, pvc) = retained(2, None);
+    let handle = runtime(&object);
+    let name = object["metadata"]["name"].as_str().unwrap().to_owned();
+    let mut suspended = object.clone();
+    suspended["spec"]["operatingMode"] = json!("Suspended");
+    let terminating_pod = json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": name,
+            "deletionTimestamp": "2026-10-13T00:00:00Z",
+            "ownerReferences": [{
+                "apiVersion": "agents.x-k8s.io/v1beta1",
+                "kind": "Sandbox",
                 "name": name,
-                "namespace": "cma-test",
-                "uid": "live-pod-uid",
-                "labels": {
-                    OWNER_LABEL: "cma-test",
-                    pods::TRACKING_LABEL: pods::name_hash(&name),
-                },
-                "ownerReferences": [{
-                    "apiVersion": "agents.x-k8s.io/v1beta1",
-                    "kind": "Sandbox",
-                    "name": name,
-                    "uid": "original-crd",
-                    "controller": true,
-                }],
-            },
-        });
-        let delete_reply = if delete_status == 200 {
-            pod.clone()
-        } else {
-            json!({
-                "apiVersion": "v1",
-                "kind": "Status",
-                "status": "Failure",
-                "reason": "Race",
-                "code": delete_status,
-                "message": "race",
-            })
-        };
-        let permit = RuntimeTransitionPermit {
-            runtime: handle.clone(),
-            generation: 2,
-            controller_uid: "original-crd".into(),
-            resource_version: "7".into(),
-            operation_id: "b".repeat(64),
-            action: RuntimeTransitionAction::Suspend,
-        };
+                "uid": "original-crd",
+            }],
+        },
+    });
+    // 5 terminating pod polls (< 5s total) followed by 404:
+    // suspend issues 0 intermediate GET sandboxes, then 1 final confirmation GET after 404.
+    let fixture = Fixture::start_routed(
+        vec![(200, pvc.clone())],
+        vec![
+            (200, object.clone()),
+            (200, suspended.clone()),
+            (200, suspended.clone()),
+        ],
+        vec![
+            (200, terminating_pod.clone()),
+            (200, terminating_pod.clone()),
+            (200, terminating_pod.clone()),
+            (200, terminating_pod.clone()),
+            (200, terminating_pod.clone()),
+            (404, missing()),
+        ],
+    );
+    fixture.client.suspend(&handle, &request).await.unwrap();
+    let calls = fixture.calls.lock().unwrap();
+    let sandbox_gets: Vec<_> = calls
+        .iter()
+        .filter(|(line, _)| line.starts_with("GET ") && line.contains("/sandboxes/"))
+        .collect();
+    let pod_gets: Vec<_> = calls
+        .iter()
+        .filter(|(line, _)| line.starts_with("GET ") && line.contains("/pods/"))
+        .collect();
+    // 1 initial GET in suspend_inner + 1 final confirmation GET after pod 404.
+    assert_eq!(sandbox_gets.len(), 2);
+    assert_eq!(pod_gets.len(), 6);
+    assert!(calls.last().unwrap().0.contains("/sandboxes/"));
+    drop(calls);
+
+    // Final confirmation after pod 404 catches mid-wait Sandbox drift or absence.
+    for (final_status, final_body, expect_drift) in
+        [(200, object.clone(), true), (404, missing(), false)]
+    {
         let fixture = Fixture::start_routed(
-            vec![(200, pvc)],
-            vec![(200, object), (200, suspended)],
-            vec![(200, pod), (delete_status, delete_reply)],
+            vec![(200, pvc.clone())],
+            vec![
+                (200, object.clone()),
+                (200, suspended.clone()),
+                (final_status, final_body),
+            ],
+            vec![
+                (200, terminating_pod.clone()),
+                (200, terminating_pod.clone()),
+                (404, missing()),
+            ],
         );
-        fixture
-            .client
-            .suspend_with_permit(&handle, &request, &permit)
-            .await
-            .unwrap();
-        let calls = fixture.calls.lock().unwrap();
-        let deletes: Vec<_> = calls
-            .iter()
-            .filter(|(line, _)| line.starts_with("DELETE "))
-            .collect();
-        assert_eq!(deletes.len(), 1, "status={delete_status}");
-        assert!(deletes[0].0.contains(&format!("/pods/{name}")));
-        assert_eq!(deletes[0].1["preconditions"]["uid"], "live-pod-uid");
-        assert!(deletes[0].1["gracePeriodSeconds"].is_null());
+        let result = fixture.client.suspend(&handle, &request).await;
+        if expect_drift {
+            assert!(matches!(
+                result,
+                Err(AdapterError::AdmittedSandboxSpecDrift)
+            ));
+        } else {
+            assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+        }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn wait_suspended_rechecks_sandbox_after_five_seconds_when_pod_lingers() {
+    let (request, object, pvc) = retained(2, None);
+    let handle = runtime(&object);
+    let name = object["metadata"]["name"].as_str().unwrap().to_owned();
+    let mut suspended = object.clone();
+    suspended["spec"]["operatingMode"] = json!("Suspended");
+    let terminating_pod = json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": name,
+            "deletionTimestamp": "2026-10-13T00:00:00Z",
+            "ownerReferences": [{
+                "apiVersion": "agents.x-k8s.io/v1beta1",
+                "kind": "Sandbox",
+                "name": name,
+                "uid": "original-crd",
+            }],
+        },
+    });
+    // 250 * 20ms = 5s; on the poll at >= 5s the periodic Sandbox recheck detects drift
+    // back to Running and aborts immediately instead of waiting for the 120s timeout.
+    let pod_replies = vec![(200, terminating_pod); 260];
+    let fixture = Fixture::start_routed(
+        vec![(200, pvc)],
+        vec![(200, object.clone()), (200, suspended), (200, object)],
+        pod_replies,
+    );
+    let started = tokio::time::Instant::now();
+    let result = fixture.client.suspend(&handle, &request).await;
+    assert!(matches!(
+        result,
+        Err(AdapterError::AdmittedSandboxSpecDrift)
+    ));
+    assert!(
+        started.elapsed() >= std::time::Duration::from_secs(5)
+            && started.elapsed() < std::time::Duration::from_secs(6),
+        "elapsed={:?}",
+        started.elapsed()
+    );
+    let calls = fixture.calls.lock().unwrap();
+    let sandbox_gets = calls
+        .iter()
+        .filter(|(line, _)| line.starts_with("GET ") && line.contains("/sandboxes/"))
+        .count();
+    // 1 initial GET before PATCH + 1 periodic recheck at 5s (zero during 0..5s).
+    assert_eq!(sandbox_gets, 2);
 }
 
 #[tokio::test]
@@ -287,10 +388,8 @@ async fn resume_reuses_original_name_uid_and_pvc_with_a_new_generation() {
     let fixture = Fixture::start(vec![
         (200, pvc.clone()),
         (200, pvc.clone()),
-        (200, old.clone()),
-        (200, old.clone()),
-        (404, missing()),
         (200, old),
+        (404, missing()),
         (0, Value::Null),
         // Lost acknowledgement / restarted controller replay observes the same next identity.
         (200, pvc.clone()),
@@ -435,10 +534,8 @@ async fn scope_resume_keeps_uid_version_and_absent_pod_fences_and_replays_exact_
     let fixture = Fixture::start(vec![
         (200, pvc.clone()),
         (200, pvc.clone()),
-        (200, old.clone()),
-        (200, old.clone()),
-        (404, missing()),
         (200, old),
+        (404, missing()),
         (0, Value::Null),
         (200, pvc.clone()),
         (200, pvc),
@@ -468,7 +565,7 @@ async fn scope_resume_keeps_uid_version_and_absent_pod_fences_and_replays_exact_
         patch["metadata"]["annotations"],
         resumed["metadata"]["annotations"]
     );
-    assert!(calls[4].0.contains(&format!("/pods/{name}")));
+    assert!(calls[3].0.contains(&format!("/pods/{name}")));
     assert!(calls
         .iter()
         .all(|(line, _)| !line.starts_with("POST ") && !line.starts_with("DELETE ")));
