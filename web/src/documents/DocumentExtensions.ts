@@ -5,7 +5,7 @@ import Image from '@tiptap/extension-image';
 import Paragraph from '@tiptap/extension-paragraph';
 import TaskList from '@tiptap/extension-task-list';
 import { DetailsContent, DetailsSummary } from '@tiptap/extension-details';
-import { DocumentClipboard, DocumentStarterKit } from './DocumentClipboard';
+import { DocumentClipboard, documentStarterKit } from './DocumentClipboard';
 import { documentTable } from './DocumentTable';
 import { DocumentCodeBlock } from './DocumentCodeBlock';
 import { DocumentLink } from './DocumentLink';
@@ -130,7 +130,7 @@ const SafeImage = Image.extend({
 });
 export function documentExtensions(): Extensions {
   const extensions: Extensions = [
-    DocumentStarterKit.configure({
+    documentStarterKit(() => extensions).configure({
       codeBlock: false,
       heading: { HTMLAttributes: { tabindex: '-1' } },
       link: false,

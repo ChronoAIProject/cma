@@ -1,46 +1,55 @@
-import { Extension, PasteRule } from '@tiptap/core';
+import { Extension, generateHTML, PasteRule, type Extensions } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { Fragment, Slice } from '@tiptap/pm/model';
 import { Plugin } from '@tiptap/pm/state';
 
-export const DocumentStarterKit = StarterKit.extend({
-  addExtensions() {
-    return (
-      this.parent?.().map((extension) =>
-        extension.name === 'heading'
-          ? extension.extend({
+export const documentStarterKit = (extensions: () => Extensions) =>
+  StarterKit.extend({
+    addExtensions() {
+      return this.parent!().map((extension) => {
+        switch (extension.name) {
+          case 'heading':
+            return extension.extend({
               renderMarkdown(node, helpers, context) {
                 // Keep the heading marker even when there is no inline content.
-                return (
-                  this.parent?.({ ...node, content: node.content ?? [] }, helpers, context) ?? ''
+                return this.parent!({ ...node, content: node.content ?? [] }, helpers, context);
+              },
+            });
+          case 'code':
+            return extension.extend({
+              addPasteRules() {
+                return this.parent!().map(
+                  (rule) =>
+                    new PasteRule({
+                      find: rule.find,
+                      handler: (context) => {
+                        const { state, range } = context;
+                        // Code imported with an existing mark already has literal text.
+                        if (
+                          !state.doc.rangeHasMark(range.from, range.to, state.schema.marks.code!)
+                        ) {
+                          return rule.handler(context);
+                        }
+                      },
+                    }),
                 );
               },
-            })
-          : extension.name === 'code'
-            ? extension.extend({
-                addPasteRules() {
-                  return (this.parent?.() ?? []).map(
-                    (rule) =>
-                      new PasteRule({
-                        find: rule.find,
-                        handler: (context) => {
-                          const { state, range } = context;
-                          // Code imported with an existing mark already has literal text.
-                          if (
-                            !state.doc.rangeHasMark(range.from, range.to, state.schema.marks.code!)
-                          ) {
-                            return rule.handler(context);
-                          }
-                        },
-                      }),
-                  );
-                },
-              })
-            : extension,
-      ) ?? []
-    );
-  },
-});
+            });
+          case 'orderedList':
+            return extension.extend({
+              renderMarkdown(node, helpers, context) {
+                // Tiptap's Markdown list codec replaces a zero start with one.
+                if (node.attrs?.start !== 0) return this.parent!(node, helpers, context);
+                const html = generateHTML({ type: 'doc', content: [node] }, extensions());
+                return html.replaceAll('\n', '&#10;');
+              },
+            });
+          default:
+            return extension;
+        }
+      });
+    },
+  });
 
 export const DocumentClipboard = Extension.create({
   name: 'documentClipboard',

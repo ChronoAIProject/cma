@@ -29,6 +29,31 @@ function reopenAfterRepeatedSaves(editor: Editor) {
 
 afterEach(() => editors.splice(0).forEach((editor) => editor.destroy()));
 
+it.each([
+  [0, ['First', 'Next']],
+  [0, ['First', 'Next', 'Last']],
+  [7, ['First', 'Next']],
+] as const)('keeps a pasted list starting at %i after saving', (start, items) => {
+  const editor = open();
+  const entries = items.map((item) => `<li>${item}</li>`).join('');
+  editor.view.pasteHTML(`<ol start="${start}">${entries}</ol>`, pasteEvent());
+  for (const instance of [editor, reopenAfterRepeatedSaves(editor)]) {
+    const list = instance.view.dom.querySelector('ol');
+    expect(list?.start).toBe(start);
+    expect(Array.from(list?.children ?? [], (item) => item.textContent)).toEqual(items);
+  }
+});
+
+it('retains a zero-start list inside another list', () => {
+  const editor = open();
+  editor.view.pasteHTML(
+    '<ul><li>Outer<ol start="0"><li>Inner</li></ol></li></ul><p>After</p>',
+    pasteEvent(),
+  );
+  const reopened = reopenAfterRepeatedSaves(editor);
+  expect(reopened.view.dom.querySelector('ul ol')?.getAttribute('start')).toBe('0');
+});
+
 it.each(['const value = `delta`', 'quote `one` and \\`two\\`', '``one``'])(
   'preserves literal inline-code content through rich paste and reload (%s)',
   (text) => {
