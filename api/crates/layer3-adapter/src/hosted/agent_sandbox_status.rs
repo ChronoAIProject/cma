@@ -67,15 +67,27 @@ impl AgentSandboxBackend {
             crate::file_read_diagnostics::measure(
                 crate::file_read_diagnostics::Stage::StatusPostValidation,
                 timed(Stage::NativeIdentity, async {
-                    let object = self
-                        .client
-                        .validate_request(handle, &assigned.request)
-                        .await?
-                        .ok_or_else(|| {
-                            AdapterError::Unavailable("status runtime disappeared".into())
-                        })?;
-                    self.client.verify_explicit_runtime_policy(&object).await?;
-                    let pod = self.client.pod_binding(handle).await?;
+                    let pod = if let Some(home) = &assigned.native_home {
+                        let (proof, policy) = tokio::join!(
+                            self.client
+                                .native_runtime_proof(handle, &assigned.request, home),
+                            self.client.verify_native_runtime_policy(handle, home),
+                        );
+                        let proof = proof?;
+                        self.client
+                            .complete_native_runtime_policy(home, proof.member(), policy)?;
+                        proof.pod().clone()
+                    } else {
+                        let object = self
+                            .client
+                            .validate_request(handle, &assigned.request)
+                            .await?
+                            .ok_or_else(|| {
+                                AdapterError::Unavailable("status runtime disappeared".into())
+                            })?;
+                        self.client.verify_explicit_runtime_policy(&object).await?;
+                        self.client.pod_binding(handle).await?
+                    };
                     // Bootstrap can replay the same assignment while status is in flight.
                     // Compare its authority after the fresh Pod and policy reads.
                     if pod != assigned.pod

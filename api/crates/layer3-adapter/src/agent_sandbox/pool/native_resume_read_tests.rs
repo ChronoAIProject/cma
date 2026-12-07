@@ -112,10 +112,9 @@ async fn native_resume_proves_home_once_then_preserves_suspension_and_final_cas_
         patch["metadata"]["resourceVersion"],
         before["metadata"]["resourceVersion"]
     );
-    assert_eq!(
-        state.rows[MEMBER]["spec"]["podTemplate"],
-        before["spec"]["podTemplate"]
-    );
+    let mut expected_template = before["spec"]["podTemplate"].clone();
+    expected_template["spec"]["initContainers"] = json!([]);
+    assert_eq!(state.rows[MEMBER]["spec"]["podTemplate"], expected_template);
     assert_eq!(state.rows[VOLUME]["metadata"]["uid"], "pvc-uid");
     assert_eq!(
         state.rows[MEMBER]["metadata"]["annotations"]["cma/runtime-generation"],

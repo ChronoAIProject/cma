@@ -91,6 +91,64 @@ impl Fixture {
             task,
         }
     }
+
+    fn start_routed(
+        pvcs: Vec<(u16, Value)>,
+        sandboxes: Vec<(u16, Value)>,
+        pods: Vec<(u16, Value)>,
+    ) -> Self {
+        use http_body_util::BodyExt;
+        use std::collections::VecDeque;
+        let pvcs = Arc::new(Mutex::new(VecDeque::from(pvcs)));
+        let sandboxes = Arc::new(Mutex::new(VecDeque::from(sandboxes)));
+        let pods = Arc::new(Mutex::new(VecDeque::from(pods)));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let observed = calls.clone();
+        let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
+            let line = format!("{} {}", request.method(), request.uri());
+            let path = request.uri().path().to_owned();
+            let queue = if path.contains("/persistentvolumeclaims/") {
+                pvcs.clone()
+            } else if path.contains("/pods/") {
+                pods.clone()
+            } else {
+                sandboxes.clone()
+            };
+            let observed = observed.clone();
+            async move {
+                let bytes = request.into_body().collect().await.unwrap().to_bytes();
+                let payload = if bytes.is_empty() {
+                    Value::Null
+                } else {
+                    serde_json::from_slice(&bytes).unwrap()
+                };
+                observed.lock().unwrap().push((line, payload));
+                let (status, body) = queue
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or_else(|| panic!("unexpected request to {path}"));
+                Ok::<_, std::convert::Infallible>(
+                    http::Response::builder()
+                        .status(status)
+                        .header(http::header::CONTENT_TYPE, "application/json")
+                        .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
+                        .unwrap(),
+                )
+            }
+        });
+        let client = AgentSandboxClient::new(
+            kube::Client::new(service, "cma-test"),
+            super::tests::config(),
+            "fixture",
+        )
+        .unwrap();
+        Self {
+            client,
+            calls,
+            task: tokio::spawn(async {}),
+        }
+    }
 }
 fn object() -> (crate::provider::ProviderSandboxRequest, Value) {
     let mut request = super::tests::request();

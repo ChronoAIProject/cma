@@ -55,7 +55,7 @@ async fn native_upgrade_keeps_entire_original_graph_and_supports_recovery_resume
         let mut expected = original[MEMBER]["spec"].clone();
         expected["operatingMode"] = json!("Running");
         expected["podTemplate"]["spec"]["containers"][0]["image"] = json!(next.image.uri);
-        expected["podTemplate"]["spec"]["initContainers"][0]["image"] = json!(next.image.uri);
+        expected["podTemplate"]["spec"]["initContainers"] = json!([]);
         assert_eq!(state.rows[MEMBER]["spec"], expected);
         let writes: Vec<_> = state
             .calls
@@ -261,8 +261,8 @@ async fn native_upgrade_rejects_live_drift_and_missing_or_changed_upgrade_proof(
                     member["spec"]["podTemplate"]["spec"]["serviceAccountName"] = json!("foreign")
                 }
                 "init_image" => {
-                    member["spec"]["podTemplate"]["spec"]["initContainers"][0]["image"] =
-                        json!(image('c'))
+                    member["spec"]["podTemplate"]["spec"]["initContainers"] =
+                        json!([{"name": "initialize-home", "image": image('c')}]);
                 }
                 "pvc" => state.rows.get_mut(VOLUME).unwrap()["metadata"]["uid"] = json!("replaced"),
                 "oversized" => {

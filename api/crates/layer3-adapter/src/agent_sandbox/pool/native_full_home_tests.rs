@@ -34,7 +34,7 @@ fn active_pool_validation_obeys_every_declared_runtime_version() {
 }
 
 fn full_home_spec() -> NativePoolSpec {
-        let mut spec = spec();
+    let mut spec = spec();
     spec.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
     spec.image.labels.insert(
         crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
@@ -153,7 +153,9 @@ async fn full_home_pause_resume_keeps_exact_claim_sandbox_pvc_and_mounts() {
         fixture.client.recover_home(&claim).await.unwrap(),
         Some(home.clone())
     );
-    assert_eq!(fixture.state.lock().unwrap().rows[MEMBER]["spec"], original);
+    let mut expected = original;
+    expected["podTemplate"]["spec"]["initContainers"] = json!([]);
+    assert_eq!(fixture.state.lock().unwrap().rows[MEMBER]["spec"], expected);
     assert_eq!(fixture.state.lock().unwrap().rows[VOLUME], volume);
     assert_eq!(
         fixture.row("sandboxclaims", &claim.name)["metadata"]["uid"],

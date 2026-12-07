@@ -180,8 +180,17 @@ impl AgentSandboxBackend {
         self.check_startup_hold_before_wait(handle, request, None)
             .await?;
         let mut timing = crate::agent_sandbox::resume_timing::ResumeTiming::new();
+        let resumed_generation = request
+            .metadata
+            .get("cma/runtime-generation")
+            .and_then(|value| value.parse::<u64>().ok());
         let pod = self
-            .wait_ready_with_breaker_for_target(handle, Duration::from_secs(180), target)
+            .wait_ready_with_breaker_for_target(
+                handle,
+                Duration::from_secs(180),
+                target,
+                resumed_generation,
+            )
             .await?;
         timing.completed("wait_ready");
         if let Some(until) = request.funded_until {

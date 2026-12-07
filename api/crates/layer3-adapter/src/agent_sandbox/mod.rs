@@ -331,13 +331,14 @@ impl AgentSandboxClient {
 
     pub async fn pod_binding(&self, runtime: &RuntimeHandle) -> Result<PodBinding> {
         let (object, pod) = self.ready_runtime_pod(runtime).await?;
-        model::pod_binding(&object, &pod)
+        model::runtime_pod_binding(&object, &pod)
     }
 
-    pub(super) async fn poll_ready_binding_for_target(
+    pub(super) async fn poll_binding_for_target(
         &self,
         runtime: &RuntimeHandle,
         target: Option<&TargetStartupExpectation>,
+        resumed_generation: Option<u64>,
     ) -> Result<Option<WaitReadyOutcome>> {
         let (name, _) = parse_handle(runtime)?;
         let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
@@ -369,7 +370,15 @@ impl AgentSandboxClient {
                 }));
             }
         }
-        if !model::ready(&object) {
+        let accept_started = resumed_generation.is_some_and(|expected| {
+            model::is_resumed_native_vct_running(&object)
+                && object
+                    .annotations()
+                    .get("cma/runtime-generation")
+                    .and_then(|value| value.parse::<u64>().ok())
+                    == Some(expected)
+        });
+        if !accept_started && !model::ready(&object) {
             return Ok(None);
         }
         let pod = match owned_pod {
@@ -377,7 +386,12 @@ impl AgentSandboxClient {
             Err(AdapterError::Unavailable(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
-        match model::pod_binding(&object, &pod) {
+        let binding = if accept_started {
+            model::runtime_pod_binding(&object, &pod)
+        } else {
+            model::pod_binding(&object, &pod)
+        };
+        match binding {
             Ok(binding) => Ok(Some(WaitReadyOutcome::Ready(binding))),
             Err(AdapterError::Unavailable(_)) => Ok(None),
             Err(error) => Err(error),
@@ -390,7 +404,10 @@ impl AgentSandboxClient {
         // Both reads remain fresh; consume Sandbox authority and readiness before any Pod result.
         let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
         let object = object?.ok_or_else(|| unavailable("Sandbox no longer exists"))?;
-        if object.metadata.deletion_timestamp.is_some() || !model::ready(&object) {
+        let allow_started = model::is_resumed_native_vct_running(&object);
+        if object.metadata.deletion_timestamp.is_some()
+            || (!allow_started && !model::ready(&object))
+        {
             return Err(unavailable("Sandbox is not ready"));
         }
         let pod = if object.name_any() == name {
@@ -406,10 +423,12 @@ impl AgentSandboxClient {
     }
 
     fn pod_binding_from_opt(&self, object: &DynamicObject, pod: Option<Pod>) -> Result<PodBinding> {
-        if object.metadata.deletion_timestamp.is_some() || !model::ready(object) {
+        let allow_started = model::is_resumed_native_vct_running(object);
+        if object.metadata.deletion_timestamp.is_some() || (!allow_started && !model::ready(object))
+        {
             return Err(unavailable("Sandbox is not ready"));
         }
-        model::pod_binding(object, &self.owned_pod_from_opt(object, pod)?)
+        model::runtime_pod_binding(object, &self.owned_pod_from_opt(object, pod)?)
     }
 
     fn owned_pod_from_opt(&self, object: &DynamicObject, pod: Option<Pod>) -> Result<Pod> {

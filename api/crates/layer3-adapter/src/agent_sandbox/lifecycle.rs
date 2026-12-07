@@ -124,6 +124,8 @@ impl AgentSandboxClient {
                 return Err(rejected("native Sandbox UID differs from its adopted home"));
             }
         }
+        let legacy = self.pools.legacy_init_containers_desired(actual, desired)?;
+        let desired = legacy.as_ref().unwrap_or(desired);
         if actual
             .annotations()
             .get(super::pool::runtime_upgrade::UPGRADE_ANNOTATION)
@@ -263,10 +265,24 @@ impl AgentSandboxClient {
         timeout: Duration,
         target: Option<&super::TargetStartupExpectation>,
     ) -> Result<super::WaitReadyOutcome> {
+        self.wait_ready_outcome_for_target_generation(runtime, timeout, target, None)
+            .await
+    }
+
+    pub(crate) async fn wait_ready_outcome_for_target_generation(
+        &self,
+        runtime: &RuntimeHandle,
+        timeout: Duration,
+        target: Option<&super::TargetStartupExpectation>,
+        resumed_generation: Option<u64>,
+    ) -> Result<super::WaitReadyOutcome> {
         tokio::time::timeout(timeout, async {
             let started = tokio::time::Instant::now();
             loop {
-                match self.poll_ready_binding_for_target(runtime, target).await {
+                match self
+                    .poll_binding_for_target(runtime, target, resumed_generation)
+                    .await
+                {
                     Ok(Some(outcome)) => return Ok(outcome),
                     Ok(None) | Err(crate::AdapterError::Unavailable(_)) => {
                         tokio::time::sleep(super::observation::refresh_delay(started.elapsed()))

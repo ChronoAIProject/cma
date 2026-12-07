@@ -1,10 +1,18 @@
-use super::{rejected, unavailable, OWNER_LABEL, RUNTIME_LABEL, SPEC_ANNOTATION};
+use super::{rejected, OWNER_LABEL, RUNTIME_LABEL, SPEC_ANNOTATION};
 use crate::{provider::ProviderSandboxRequest, Result, RuntimeHandle};
 use k8s_openapi::api::core::v1::Pod;
 use kube::{api::DynamicObject, ResourceExt};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
+
+#[path = "model_pod_binding.rs"]
+mod pod_binding_impl;
+#[cfg(test)]
+pub(super) use pod_binding_impl::pod_started_binding;
+pub use pod_binding_impl::PodBinding;
+pub(super) use pod_binding_impl::{
+    is_resumed_native_vct_running, pod_binding, retirement_pod_binding, runtime_pod_binding,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct AgentSandboxConfig {
@@ -259,6 +267,16 @@ fn resource<'a>(request: &'a ProviderSandboxRequest, key: &str, unit: &str) -> R
     Ok(value)
 }
 
+pub(crate) fn spec_digest(spec: &serde_json::Value) -> Result<String> {
+    let mut canonical = spec.clone();
+    if let Some(object) = canonical.as_object_mut() {
+        object.remove("shutdownTime");
+        object.remove("shutdownPolicy");
+    }
+    canonical["operatingMode"] = json!("Running");
+    crate::provider_request_digest(&canonical)
+}
+
 pub(super) fn spec_annotation_matches(
     actual: &DynamicObject,
     desired: &DynamicObject,
@@ -281,15 +299,10 @@ pub(super) fn spec_annotation_matches(
         return Ok(false);
     }
     let mut legacy = desired.data["spec"].clone();
-    if let Some(object) = legacy.as_object_mut() {
-        object.remove("shutdownTime");
-        object.remove("shutdownPolicy");
-    }
-    legacy["operatingMode"] = json!("Running");
     if let Some(probe) = legacy.pointer_mut("/podTemplate/spec/containers/0/readinessProbe") {
         probe["periodSeconds"] = json!(2);
     }
-    let expected = crate::provider_request_digest(&legacy)?;
+    let expected = spec_digest(&legacy)?;
     Ok(actual_digest == Some(&expected))
 }
 
@@ -328,113 +341,6 @@ pub(super) fn owned_pod(pod: &Pod, config: &AgentSandboxConfig, name: &str, uid:
             })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PodBinding {
-    pub sandbox_name: String,
-    pub sandbox_uid: String,
-    pub pod_name: String,
-    pub pod_uid: String,
-    pub pod_ip: std::net::IpAddr,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime_generation: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime_container_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime_restart_count: Option<i32>,
-}
-
-pub(super) fn pod_binding(object: &DynamicObject, pod: &Pod) -> Result<PodBinding> {
-    let status = pod
-        .status
-        .as_ref()
-        .ok_or_else(|| unavailable("Pod status missing"))?;
-    if pod.metadata.deletion_timestamp.is_some()
-        || status.phase.as_deref() != Some("Running")
-        || !status
-            .conditions
-            .as_ref()
-            .is_some_and(|cs| cs.iter().any(|c| c.type_ == "Ready" && c.status == "True"))
-    {
-        return Err(unavailable("Pod is not ready"));
-    }
-    let ip: std::net::IpAddr = status
-        .pod_ip
-        .as_ref()
-        .and_then(|ip| ip.parse().ok())
-        .ok_or_else(|| unavailable("Pod has no valid IP"))?;
-    if ip.is_loopback()
-        || ip.is_unspecified()
-        || ip.is_multicast()
-        || matches!(ip, std::net::IpAddr::V4(v) if v.is_link_local())
-        || matches!(ip, std::net::IpAddr::V6(v) if v.is_unicast_link_local())
-    {
-        return Err(rejected("Pod address is not routable"));
-    }
-    let container = status.container_statuses.as_ref().and_then(|containers| {
-        containers.iter().find(|container| {
-            container.name == "runtime"
-                && container
-                    .state
-                    .as_ref()
-                    .is_some_and(|state| state.running.is_some())
-        })
-    });
-    Ok(PodBinding {
-        sandbox_name: object.name_any(),
-        sandbox_uid: object
-            .uid()
-            .ok_or_else(|| rejected("Sandbox UID missing"))?,
-        pod_name: pod.name_any(),
-        pod_uid: pod
-            .uid()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| rejected("Pod UID missing"))?,
-        pod_ip: ip,
-        runtime_generation: object
-            .annotations()
-            .get("cma/runtime-generation")
-            .and_then(|value| value.parse().ok()),
-        runtime_container_id: container.and_then(|container| container.container_id.clone()),
-        runtime_restart_count: container.map(|container| container.restart_count),
-    })
-}
-
-/// Retirement may observe an owned Pod before it has a reachable endpoint.
-pub(super) fn retirement_pod_binding(
-    object: &DynamicObject,
-    pod: &Pod,
-) -> Result<Option<PodBinding>> {
-    let status = pod
-        .status
-        .as_ref()
-        .ok_or_else(|| unavailable("Pod status missing"))?;
-    if pod.metadata.deletion_timestamp.is_some() {
-        return Err(unavailable("retirement Pod is being replaced or deleted"));
-    }
-    match status.phase.as_deref() {
-        Some("Pending") => return Ok(None),
-        Some("Running") => {}
-        _ => return Err(unavailable("retirement Pod phase is unknown")),
-    }
-    let ready = status
-        .conditions
-        .as_ref()
-        .is_some_and(|cs| cs.iter().any(|c| c.type_ == "Ready" && c.status == "True"));
-    let crash_loop = status.container_statuses.iter().flatten().any(|container| {
-        container.name == "runtime"
-            && container
-                .state
-                .as_ref()
-                .and_then(|state| state.waiting.as_ref())
-                .and_then(|waiting| waiting.reason.as_deref())
-                == Some("CrashLoopBackOff")
-    });
-    if !ready || crash_loop || status.pod_ip.as_deref().is_none_or(str::is_empty) {
-        return Ok(None);
-    }
-    pod_binding(object, pod).map(Some)
-}
-
 #[cfg(test)]
 pub(super) fn direct_native_provision_request() -> crate::RuntimeProvisionRequest {
     crate::RuntimeProvisionRequest::new(
@@ -450,43 +356,5 @@ pub(super) fn direct_native_provision_request() -> crate::RuntimeProvisionReques
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn native_allocation_key_does_not_change_provider_spec_fingerprint() {
-        let deployment = crate::hosted::HostedDeployment::default();
-        let mut admitted = direct_native_provision_request();
-        let mut keyed = deployment.render_request(&admitted).unwrap();
-        admitted.native_allocation_key = None;
-        let historical = deployment.render_request(&admitted).unwrap();
-        let fingerprint = keyed.metadata.remove("cma/spec-sha256").unwrap();
-
-        assert_eq!(historical.metadata["cma/spec-sha256"], fingerprint);
-        assert_eq!(
-            crate::hosted::provider_request_fingerprint(&keyed).unwrap(),
-            fingerprint,
-        );
-    }
-
-    #[test]
-    fn logical_native_key_preserves_the_provider_name_and_binds_the_sandbox() {
-        let mut request = super::super::tests::request();
-        request
-            .metadata
-            .insert("cma/sandbox".into(), "sbx_one".into());
-        let config = super::super::tests::config();
-        let original = desired(&config, &request, "fixture-control").unwrap();
-
-        let key = ProviderSandboxRequest::NATIVE_ALLOCATION_KEY;
-        request.metadata.insert(key.into(), "sbx-sbx_one".into());
-        let keyed = desired(&config, &request, "fixture-control").unwrap();
-        assert!(dns_label(&keyed.name_any()));
-        assert_eq!(original.name_any(), keyed.name_any());
-        assert_eq!(original.annotations(), keyed.annotations());
-
-        request.metadata.insert(key.into(), "sbx-sbx_other".into());
-        assert!(name(&request).is_err());
-        assert!(desired_at(&config, &request, "fixture-control", &original.name_any()).is_err());
-    }
-}
+#[path = "model_tests.rs"]
+mod tests;

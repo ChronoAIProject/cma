@@ -37,6 +37,7 @@ pub use pod_policy::NativeFsGroupChangePolicy;
 mod reconciliation;
 mod recovery;
 mod runtime;
+pub(super) use runtime::is_resumed_native_vct_generation;
 pub(crate) mod runtime_upgrade;
 mod sandbox_census;
 mod v2_claim;

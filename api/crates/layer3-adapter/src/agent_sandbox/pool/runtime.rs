@@ -1,6 +1,6 @@
 //! Bind logical runtime authority to an adopted pool member without replacing its Pod template.
 use super::runtime_upgrade::{RuntimeUpgradeProof, UPGRADE_ANNOTATION};
-use kube::api::DynamicObject;
+use kube::{api::DynamicObject, ResourceExt};
 use serde_json::json;
 
 use super::{
@@ -137,7 +137,7 @@ impl AgentSandboxPools {
             }
             None => &origin.claim.request.pool.spec.image.uri,
         };
-        validate_request(&self.config.deployment, origin, home, request, image)?;
+        let generation = validate_request(&self.config.deployment, origin, home, request, image)?;
         let config = model::binding_config(&self.config, &origin.claim.request.pool);
         let mut spec = if self.static_network_policy_mode {
             let template = model::template_v2(&config, &origin.claim.request.pool.spec)?;
@@ -149,6 +149,10 @@ impl AgentSandboxPools {
         if !origin.claim.request.home.policy.is_native_vct() {
             spec["volumeClaimTemplates"] = json!([]);
             spec["podTemplate"]["spec"]["volumes"] = super::home::explicit_volumes(origin)?;
+        } else if is_resumed_native_vct_generation(origin, generation) {
+            // The persistent VCT PVC was already initialized on Gen 1; omitting the
+            // redundant initContainer on resumed generations removes 500-1,000ms of startup.
+            spec["podTemplate"]["spec"]["initContainers"] = json!([]);
         }
         if proof.is_some() {
             super::runtime_upgrade::replace_image(&mut spec, image)?;
@@ -191,7 +195,28 @@ impl AgentSandboxPools {
             request,
             &origin.claim.request.pool.spec.image.uri,
         )
+        .map(|_| ())
     }
+}
+
+pub(crate) fn is_resumed_native_vct_generation(
+    origin: &NativePoolHomeOrigin,
+    generation: u64,
+) -> bool {
+    origin.claim.request.home.policy.is_native_vct()
+        && generation >= 2
+        && generation > origin.claim.request.runtime_generation
+}
+
+pub(super) fn member_resumed_native_vct(
+    member: &DynamicObject,
+    origin: &NativePoolHomeOrigin,
+) -> bool {
+    member
+        .annotations()
+        .get("cma/runtime-generation")
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|generation| is_resumed_native_vct_generation(origin, generation))
 }
 
 fn validate_request(
@@ -200,7 +225,7 @@ fn validate_request(
     home: &HomeVolumeAttachment,
     request: &ProviderSandboxRequest,
     image: &str,
-) -> Result<()> {
+) -> Result<u64> {
     let identity = crate::hosted::provider_request_identity(request)?;
     let mut unfingerprinted = request.clone();
     unfingerprinted.metadata.remove("cma/spec-sha256");
@@ -274,5 +299,6 @@ fn validate_request(
         staging_startup_confirmed: false,
         environment,
     }
-    .validate()
+    .validate()?;
+    Ok(identity.generation)
 }

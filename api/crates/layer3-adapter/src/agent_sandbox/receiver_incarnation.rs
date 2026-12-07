@@ -33,7 +33,7 @@ impl AgentSandboxClient {
         expected: &PodBinding,
     ) -> Result<ReceiverIncarnation> {
         let (sandbox, pod) = self.ready_runtime_pod(runtime).await?;
-        if model::pod_binding(&sandbox, &pod)? != *expected {
+        if model::runtime_pod_binding(&sandbox, &pod)? != *expected {
             return Err(rejected("runtime receiver incarnation changed"));
         }
         let invalid = || rejected("runtime receiver incarnation is incomplete");

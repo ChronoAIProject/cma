@@ -162,7 +162,7 @@ async fn native_proof_context_with_routed_home_accepts_only_configured_authority
     assert_eq!(inspected.observation.handle, fixture.bound.runtime);
     assert!(inspected.status.unwrap().credential_ready);
     assert_eq!(fixture.transport.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(read_count(&fixture), 13);
+    assert_eq!(read_count(&fixture), 10);
 
     let foreign = inspection_fixture_with_home_authority(false, "different-cluster").await;
     assert!(matches!(
@@ -191,7 +191,7 @@ async fn native_proof_context_shares_dispatch_reads_but_revalidates_after_each_r
     // rollback returns to the original pool image. The combined path shares that read.
     assert_eq!(
         read_count(&fixture),
-        30,
+        23,
         "adoption and status each repeat exact authority after their response"
     );
     fixture.bound.fixture.state.lock().unwrap().calls.clear();
@@ -205,8 +205,8 @@ async fn native_proof_context_shares_dispatch_reads_but_revalidates_after_each_r
     assert!(inspected.status.unwrap().credential_ready);
     assert_eq!(
         read_count(&fixture),
-        13,
-        "4 authority + 2 dispatch + 4 post-status authority + 3 home reads"
+        10,
+        "4 authority + 2 dispatch + 4 post-status authority"
     );
     fixture.bound.fixture.state.lock().unwrap().calls.clear();
     fixture
@@ -217,7 +217,7 @@ async fn native_proof_context_shares_dispatch_reads_but_revalidates_after_each_r
         .unwrap();
     assert_eq!(
         read_count(&fixture),
-        13,
+        10,
         "next operation must acquire all fresh evidence again"
     );
     assert_eq!(fixture.transport.calls.load(Ordering::SeqCst), 3);

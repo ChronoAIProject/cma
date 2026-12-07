@@ -429,11 +429,18 @@ pub(super) fn respond(
             let Some(current) = state.rows.get(path) else {
                 return (404, not_found(path), lost.is_some());
             };
-            assert!(
-                !body["preconditions"]["uid"].is_null()
-                    && !body["preconditions"]["resourceVersion"].is_null(),
-                "DELETE requires UID and resourceVersion preconditions"
-            );
+            if path.contains("/pods/") {
+                assert!(
+                    !body["preconditions"]["uid"].is_null() && body["gracePeriodSeconds"].is_null(),
+                    "Pod DELETE requires UID precondition and graceful termination"
+                );
+            } else {
+                assert!(
+                    !body["preconditions"]["uid"].is_null()
+                        && !body["preconditions"]["resourceVersion"].is_null(),
+                    "DELETE requires UID and resourceVersion preconditions"
+                );
+            }
             if path.starts_with(&format!("{}/sandboxwarmpools/", prefix())) {
                 assert!(matches!(
                     body["propagationPolicy"].as_str(),
@@ -458,8 +465,9 @@ pub(super) fn respond(
                 );
             }
             if body["preconditions"]["uid"] != current["metadata"]["uid"]
-                || body["preconditions"]["resourceVersion"]
-                    != current["metadata"]["resourceVersion"]
+                || (!body["preconditions"]["resourceVersion"].is_null()
+                    && body["preconditions"]["resourceVersion"]
+                        != current["metadata"]["resourceVersion"])
             {
                 return (409, conflict, false);
             }

@@ -200,18 +200,24 @@ impl RuntimeUpgradeProof {
 
 /// Preserve the original template hashes, immutable VCT and all policy fields.
 pub(crate) fn replace_image(spec: &mut serde_json::Value, image: &str) -> Result<()> {
-    for (field, name) in [
-        ("containers", "runtime"),
-        ("initContainers", "initialize-home"),
-    ] {
-        let containers = spec["podTemplate"]["spec"][field]
-            .as_array_mut()
-            .ok_or_else(|| rejected("native runtime template has no image slot"))?;
-        let container = containers
+    let containers = spec["podTemplate"]["spec"]["containers"]
+        .as_array_mut()
+        .ok_or_else(|| rejected("native runtime template has no image slot"))?;
+    let runtime = containers
+        .iter_mut()
+        .find(|c| c["name"] == "runtime")
+        .ok_or_else(|| rejected("native runtime template image slot changed"))?;
+    runtime["image"] = serde_json::json!(image);
+
+    let init_containers = spec["podTemplate"]["spec"]["initContainers"]
+        .as_array_mut()
+        .ok_or_else(|| rejected("native runtime template has no image slot"))?;
+    if !init_containers.is_empty() {
+        let init = init_containers
             .iter_mut()
-            .find(|c| c["name"] == name)
+            .find(|c| c["name"] == "initialize-home")
             .ok_or_else(|| rejected("native runtime template image slot changed"))?;
-        container["image"] = serde_json::json!(image);
+        init["image"] = serde_json::json!(image);
     }
     Ok(())
 }
@@ -257,6 +263,15 @@ impl super::AgentSandboxPools {
             let template = super::model::template(&pool_config, &pool.spec)?;
             super::model::sandbox_spec(&template, pool)
         };
+        if super::runtime::is_resumed_native_vct_generation(origin, identity.generation)
+            && member
+                .data
+                .pointer("/spec/podTemplate/spec/initContainers")
+                .and_then(serde_json::Value::as_array)
+                .is_none_or(Vec::is_empty)
+        {
+            spec["podTemplate"]["spec"]["initContainers"] = serde_json::json!([]);
+        }
         let image = if let Some(proof) = &proof {
             proof.validate_request(request)?;
             replace_image(&mut spec, proof.image())?;

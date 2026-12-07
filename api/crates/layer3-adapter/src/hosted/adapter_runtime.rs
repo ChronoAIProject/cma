@@ -64,16 +64,17 @@ impl HostedAdapter {
         observe_only: bool,
     ) -> crate::Result<()> {
         let rendered = self.retained_request(request, request.generation)?;
-        self.verify_spec_home(&request.spec).await?;
-        self.verify_adoption_home_route(request)?;
+        let home = self.verify_transition_home(request).await?;
         if observe_only {
             self.backend
-                .verify_suspended(&request.handle, &rendered, false)
+                .verify_suspended_with_home(&request.handle, &rendered, home, false)
                 .await
         } else {
-            self.backend.suspend(&request.handle, &rendered).await?;
+            self.backend
+                .suspend_with_home(&request.handle, &rendered, home)
+                .await?;
             self.states.lock().await.remove(&request.handle);
-            self.verify_spec_home(&request.spec).await
+            self.verify_post_suspend_home(request).await
         }
     }
 
