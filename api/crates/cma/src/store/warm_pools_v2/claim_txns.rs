@@ -41,11 +41,12 @@ impl MongoWarmPoolV2Store {
             return Err(WarmPoolV2StoreError::Invalid("op1b_claim_guard_input"));
         }
         let claim_key = input.ctx.keys().pool_claim_lease_key().to_string();
-        let claim_name = DeterministicKeyTree::pool_claim_name(
-            &self.deployment_id,
-            input.ctx.sandbox_id.as_str(),
-            input.ctx.runtime_generation,
-        );
+        let claim_name =
+            super::layer3_bridge::normalize_k8s_claim_name(&DeterministicKeyTree::pool_claim_name(
+                &self.deployment_id,
+                input.ctx.sandbox_id.as_str(),
+                input.ctx.runtime_generation,
+            ));
         let origin = Origin {
             resource: DebtResource::Sandbox(input.ctx.sandbox_id.clone()),
             sandbox_id: input.ctx.sandbox_id.clone(),
@@ -117,11 +118,12 @@ impl MongoWarmPoolV2Store {
             input.op_fence,
         );
         let claim_key = keys.pool_claim_lease_key().to_string();
-        let claim_name = DeterministicKeyTree::pool_claim_name(
-            &self.deployment_id,
-            input.sandbox_id.as_str(),
-            input.generation,
-        );
+        let claim_name =
+            super::layer3_bridge::normalize_k8s_claim_name(&DeterministicKeyTree::pool_claim_name(
+                &self.deployment_id,
+                input.sandbox_id.as_str(),
+                input.generation,
+            ));
         let origin = Origin {
             resource: DebtResource::Sandbox(input.sandbox_id.clone()),
             sandbox_id: input.sandbox_id.clone(),
@@ -181,7 +183,8 @@ impl MongoWarmPoolV2Store {
             let existing = decode_claim_lease(existing_raw)?;
             if existing.lease.pool_id != params.pool_id
                 || existing.lease.sandbox_id != params.origin.sandbox_id.as_str()
-                || existing.lease.claim_name != params.claim_name
+                || super::layer3_bridge::normalize_k8s_claim_name(&existing.lease.claim_name)
+                    != params.claim_name
             {
                 return Err(WarmPoolV2StoreError::Conflict(
                     "pool_claim_lease_replay_mismatch",

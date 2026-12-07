@@ -76,7 +76,7 @@ pub(super) async fn recover_predecessor(
     let payload = PoolClaimCleanupPayload {
         claim_key: original.key_tree().pool_claim_lease_key().to_string(),
         pool_id: authority.pool_id,
-        claim_name: raw_claim,
+        claim_name: authority.claim_name.clone(),
         sandbox_id: id.to_string(),
         is_prepared_refill: true,
         claim_uid: Some(authority.claim_uid),
