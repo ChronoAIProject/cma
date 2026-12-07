@@ -334,7 +334,11 @@ fn plan_joins<'a>(
     };
     let mut wrapped = Document::new();
     wrapped.insert(root, "$$ROOT");
-    let mut pipeline = vec![doc! {"$match":{"_id":id}}, doc! {"$replaceWith":wrapped}];
+    let mut pipeline = vec![doc! {"$match":{"_id":id}}];
+    if matches!(target, ResourceTarget::Sandbox { .. }) {
+        pipeline.push(sandbox_sidecar_projection());
+    }
+    pipeline.push(doc! {"$replaceWith":wrapped});
     if matches!(target, ResourceTarget::Agent { .. }) {
         join(
             &mut pipeline,
@@ -355,11 +359,10 @@ fn plan_joins<'a>(
         );
     }
     if !matches!(target, ResourceTarget::Sandbox { .. }) {
-        join(
+        join_sandbox(
             &mut pipeline,
             store.sandboxes,
             "workspace.record.sandbox_id",
-            "sandbox",
         );
     }
     if matches!(target, ResourceTarget::Worktree { .. }) {
@@ -377,6 +380,38 @@ fn plan_joins<'a>(
         "policy",
     );
     (collection, pipeline)
+}
+
+/// Drop unused top-level operational sidecars from Sandbox documents without
+/// altering any field read by `read_sandbox`, `settled_rollback`, or callers.
+fn sandbox_sidecar_projection() -> Document {
+    let keep_rollback_receipt = doc! { "$and": [
+        { "$ne": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.failure", Bson::Null] }, Bson::Null] },
+        { "$eq": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.failed_at", Bson::Null] }, Bson::Null] },
+        { "$eq": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.completed_at", Bson::Null] }, Bson::Null] },
+        { "$eq": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.cancelled_at", Bson::Null] }, Bson::Null] },
+    ] };
+    let rollback_field = |path: &str| {
+        doc! { "$cond": [keep_rollback_receipt.clone(), path, "$$REMOVE"] }
+    };
+    doc! { "$set": {
+        "warm_pool_v2_claim_guard": "$$REMOVE",
+        "op_terminal_result": rollback_field("$op_terminal_result"),
+        "op_image_update_result": rollback_field("$op_image_update_result"),
+        "op_image_update_target": rollback_field("$op_image_update_target"),
+        "op_image_update_rollback": "$$REMOVE",
+        "op_image_update_target_dispatch": "$$REMOVE",
+        "op_committed_phase": rollback_field("$op_committed_phase"),
+    } }
+}
+
+fn join_sandbox(pipeline: &mut Vec<Document>, collection: &Collection<Document>, local: &str) {
+    pipeline.push(doc! {"$lookup":{
+        "from":collection.name(), "localField":local, "foreignField":"_id",
+        // Valid references are scalar IDs; malformed arrays must not fan out.
+        "pipeline":[{"$limit":1}, sandbox_sidecar_projection()], "as":"sandbox",
+    }});
+    pipeline.push(doc! {"$set":{"sandbox":{"$ifNull":[{"$arrayElemAt":["$sandbox",0]},{}]}}});
 }
 
 fn join(pipeline: &mut Vec<Document>, collection: &Collection<Document>, local: &str, field: &str) {

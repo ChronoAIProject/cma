@@ -12,7 +12,7 @@ use super::super::sandbox_mongo::{
 };
 use super::ApplyError;
 
-fn document(audit: &CommandAuthorizationAudit) -> Result<Document, CommandLedgerError> {
+pub(super) fn document(audit: &CommandAuthorizationAudit) -> Result<Document, CommandLedgerError> {
     audit.validate()?;
     Ok(doc! {
         "_id": &audit.id,
