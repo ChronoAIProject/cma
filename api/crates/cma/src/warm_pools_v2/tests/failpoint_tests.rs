@@ -309,3 +309,146 @@ async fn fp5_store_probe_returns_false_and_preserves_retired_tombstone() {
     assert!(control.handle(probe).await["error"].is_string());
     assert_eq!(harness.store.state().record_reconciles, calls + 1);
 }
+
+/// Live 8.3-4 regression on a single owning member: FP5 holds candidate `C1`
+/// rev 1 before `admit_mutation` while `ReconcileScheduler::run` still
+/// converges another pool `C2`, advances superseded `C1` through
+/// `Draining -> Removing -> Retired`, and rejects rev 1 with zero provider
+/// writes once FP5 releases.
+#[cfg(feature = "qualification-hooks")]
+#[tokio::test]
+async fn fp5_held_on_scheduler_does_not_block_other_targets_or_same_pool_retirement() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use layer2_core::warm_pool::{LaneCandidateRelease, WarmPoolPoint};
+    use tokio::sync::{watch, Notify};
+    use tokio::time::Instant;
+
+    use super::super::ports::{now_ms, CandidateStage, PoolControl, PoolStore, PoolWake};
+    use super::super::reconciler::PoolTargetReconciler;
+    use super::super::scheduler::ReconcileScheduler;
+    use super::fakes::{configuration, image, isolation, spec, Harness, MEMBER};
+
+    struct NotifyWake(Arc<Notify>);
+
+    impl PoolWake for NotifyWake {
+        fn pool_committed(&self, _pool_id: &str) {
+            self.0.notify_one();
+        }
+        fn lane_committed(&self, _lane: WarmPoolLane) {}
+        fn prepared_cutover(&self, _lane: WarmPoolLane) {}
+    }
+
+    let harness = Harness::new();
+    let started_ms = now_ms();
+    harness.store.seed_lane_releases(started_ms).await.unwrap();
+    let cfg = configuration(spec(&image(WarmPoolLane::Agent, 57), 1000, 1024));
+    let c1 = cfg.config_sha256.clone();
+    let candidate =
+        LaneCandidateRelease::new(c1.clone(), cfg.spec.image.uri.clone(), 1, started_ms).unwrap();
+    assert!(harness
+        .store
+        .stage_lane_candidate(&CandidateStage {
+            lane: WarmPoolLane::Agent,
+            expected_release_seq: 0,
+            candidate: &candidate,
+            configuration: &cfg,
+            isolation_profile_sha256: &isolation(),
+            target_replicas: 1,
+            owner_member: MEMBER,
+            now_ms: started_ms,
+        })
+        .await
+        .unwrap());
+
+    let mut c2_record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::OperatorCustom,
+        WarmPoolStatus::Active,
+        58,
+        1,
+    );
+    c2_record.binding = None;
+    let c2 = c2_record.target.pool_id.clone();
+    harness.store.insert(c2_record);
+
+    let arm = cma_qualification::warm_pool::global()
+        .arm(
+            WarmPoolPoint::ReconcileBeforeProviderWrite,
+            &c1,
+            Duration::from_secs(10),
+            None,
+        )
+        .unwrap();
+
+    let pool_wake = Arc::new(Notify::new());
+    let reconciler = Arc::new(PoolTargetReconciler::new(
+        harness.store.clone(),
+        harness.control.clone(),
+        Arc::new(NotifyWake(pool_wake.clone())),
+    ));
+    let scheduler = Arc::new(ReconcileScheduler::new(
+        harness.store.clone(),
+        reconciler,
+        harness.shards.clone(),
+    ));
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(scheduler.run(pool_wake.clone(), harness.control.changed(), stopped));
+
+    let arrival = arm
+        .reached(Instant::now() + Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(arrival.pool_id.as_deref(), Some(c1.as_str()));
+    let held_fence = arrival.op_fence.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !harness
+            .control
+            .state()
+            .pools
+            .get(&c2)
+            .is_some_and(|pool| pool.desired == 1)
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("C2 converged while C1 was held at FP5");
+
+    assert!(harness
+        .store
+        .abort_lane_candidate(WarmPoolLane::Agent, 0, &c1, now_ms())
+        .await
+        .unwrap());
+    pool_wake.notify_one();
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while harness.store.target(&c1).target.status != WarmPoolStatus::Retired {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("C1 retired while FP5 still held rev 1");
+
+    let tombstone = harness.store.target(&c1);
+    assert!(tombstone.last_op_fence > held_fence);
+    assert_eq!(tombstone.target.op_lease, None);
+    let calls_before = harness.control.state().reconciles;
+    let records_before = harness.store.state().record_reconciles;
+    assert_eq!(calls_before, 1);
+
+    arm.release();
+    stop.send(true).unwrap();
+    task.await.unwrap();
+
+    let provider = harness.control.state();
+    assert_eq!(provider.reconciles, calls_before);
+    assert!(!provider.pools.contains_key(&c1));
+    assert!(!provider.templates.contains(&c1));
+    drop(provider);
+    assert_eq!(harness.store.target(&c1), tombstone);
+    assert_eq!(harness.store.state().record_reconciles, records_before);
+    assert!(harness.store.state().permits.is_empty());
+}

@@ -5,25 +5,43 @@
 //! cache changes; a bounded safety sweep and the earliest drain cooldown or
 //! cold idle TTL are the only timers, so a quiet deployment issues two indexed
 //! reads per sweep.
+//!
+//! Reconcile attempts run concurrently inside a bounded `JoinSet` keyed by
+//! `(pool_id, revision, status)` so a slow or held reconcile on one target
+//! never head-of-line blocks other targets or a superseding transition on the
+//! same target, while duplicate wakes for an identical durable state never
+//! spawn concurrent duplicate writes.
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(test)]
 use futures_util::{stream, StreamExt};
-use layer2_core::warm_pool::{LaneRelease, WarmPoolLane};
-use tokio::sync::{watch, Notify};
+use layer2_core::warm_pool::{LaneRelease, PoolOpLease, WarmPoolLane, WarmPoolStatus};
+use tokio::sync::{watch, Notify, Semaphore};
+use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::Instant;
 
-use super::ports::{now_ms, OwnedShards, PoolStore, ShardOwnership, WarmPoolV2Error};
+use super::ports::{
+    now_ms, OwnedShards, PoolStore, PoolTargetRecord, ShardOwnership, WarmPoolV2Error,
+};
 use super::reconciler::{PoolStep, PoolTargetReconciler};
 use super::ArmedWake;
 use crate::agent_manager::shard_router::DispatchRouting;
 
-/// Concurrent target reconciles one member runs in a pass.
+/// Concurrent target reconciles one member keeps in flight at once.
 pub(crate) const MAX_CONCURRENT_RECONCILES: usize = 8;
+/// Concurrent in-flight attempts allowed for one pool across distinct
+/// `(revision, status)` states so a superseding transition advances while a
+/// stale attempt is held without letting one pool starve the shared semaphore.
+const MAX_IN_FLIGHT_PER_TARGET: usize = 2;
 /// Fallback sweep when no wakeup arrives.
 pub(crate) const SAFETY_SWEEP: Duration = Duration::from_secs(30);
+/// Bounded grace window to let in-flight reconciles settle their permits on stop.
+const SHUTDOWN_DRAIN_BUDGET: Duration = PoolOpLease::LEASE_DURATION;
 
 /// Outcome of one scheduling pass.
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct PassReport {
     pub(crate) steps: Vec<(String, Result<PoolStep, WarmPoolV2Error>)>,
@@ -50,23 +68,35 @@ impl ReconcileScheduler {
         }
     }
 
-    /// Reconcile every owned non-retired target once.
-    pub(crate) async fn pass(&self, now_ms: i64) -> Result<PassReport, WarmPoolV2Error> {
+    async fn load_pass_inputs(
+        &self,
+    ) -> Result<Option<(OwnedShards, Vec<PoolTargetRecord>, Arc<[LaneRelease]>)>, WarmPoolV2Error>
+    {
         let Some(owned) = self.shards.owned() else {
-            return Ok(PassReport::default());
+            return Ok(None);
         };
         if owned.buckets.is_empty() {
-            return Ok(PassReport::default());
+            return Ok(None);
         }
         let targets = self.store.pool_targets(&owned.buckets).await?;
         let lane_buckets: Vec<u16> = WarmPoolLane::ALL
             .into_iter()
             .map(WarmPoolLane::shard_id)
             .collect();
-        let lanes: Vec<LaneRelease> = self.store.lane_releases(&lane_buckets).await?;
-        let owned_targets = targets
+        let lanes: Arc<[LaneRelease]> = self.store.lane_releases(&lane_buckets).await?.into();
+        let owned_targets: Vec<PoolTargetRecord> = targets
             .into_iter()
-            .filter(|record| owned.owns(record.target.shard_id));
+            .filter(|record| owned.owns(record.target.shard_id))
+            .collect();
+        Ok(Some((owned, owned_targets, lanes)))
+    }
+
+    /// Reconcile every owned non-retired target once.
+    #[cfg(test)]
+    pub(crate) async fn pass(&self, now_ms: i64) -> Result<PassReport, WarmPoolV2Error> {
+        let Some((owned, owned_targets, lanes)) = self.load_pass_inputs().await? else {
+            return Ok(PassReport::default());
+        };
         let outcomes: Vec<(String, Option<i64>, Result<PoolStep, WarmPoolV2Error>)> =
             stream::iter(owned_targets)
                 .map(|record| {
@@ -82,11 +112,7 @@ impl ReconcileScheduler {
                             .reconciler
                             .reconcile(&record, lanes, &owned.member_id, now_ms)
                             .await;
-                        let retry_at = match &step {
-                            Ok(PoolStep::Busy) => busy_until,
-                            Ok(other) => other.retry_at_ms(),
-                            Err(_) => None,
-                        };
+                        let retry_at = retry_at_for(&step, busy_until);
                         (record.target.pool_id, retry_at, step)
                     }
                 })
@@ -104,46 +130,311 @@ impl ReconcileScheduler {
         Ok(PassReport { steps, next_due_ms })
     }
 
-    /// Run passes until `stop` turns true.
+    /// Run non-blocking scheduling passes until `stop` turns true.
     pub(crate) async fn run(
         self: Arc<Self>,
         pool_wake: Arc<Notify>,
         provider_changed: Option<Arc<Notify>>,
         mut stop: watch::Receiver<bool>,
     ) {
+        let mut in_flight = InFlight::new(MAX_CONCURRENT_RECONCILES);
+        let mut reason = WakeReason::Initial;
         while !*stop.borrow() {
-            // Armed before the pass, so a watch delta that lands while it runs still wakes
-            // the wait below instead of waiting for the safety sweep.
+            // Armed before reading durable state so a watch delta that lands
+            // while loading or dispatching still wakes the wait below.
             let provider = ArmedWake::arm(provider_changed.as_deref());
+            // Reap finished tasks strictly before reading durable state so a
+            // snapshot read while a task was still running can never be
+            // dispatched as fresh work after that task settles.
+            let reaped_due = in_flight.reap_ready();
             let started_ms = now_ms();
-            let next_due_ms = match self.pass(started_ms).await {
-                Ok(report) => {
-                    for (pool_id, step) in &report.steps {
-                        match step {
-                            Ok(PoolStep::Steady | PoolStep::IdleUntil(_)) => {}
-                            Ok(step) => {
-                                tracing::debug!(%pool_id, ?step, "warm pool target reconcile step");
-                            }
-                            Err(error) => {
-                                tracing::warn!(%pool_id, %error, "warm pool target reconcile failed");
-                            }
-                        }
+            let mut next_due_ms = match self.load_pass_inputs().await {
+                Ok(Some((owned, targets, lanes))) => {
+                    let member_id: Arc<str> = owned.member_id.into();
+                    let ctx = DispatchContext {
+                        reconciler: &self.reconciler,
+                        lanes: &lanes,
+                        member_id: &member_id,
+                        now_ms: started_ms,
+                        provider_woke: reason == WakeReason::ProviderChanged,
+                    };
+                    in_flight.clear_global_deferral();
+                    for record in targets {
+                        in_flight.dispatch(&ctx, record);
                     }
-                    report.next_due_ms
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "warm pool reconcile pass failed");
                     None
                 }
+                Ok(None) => None,
+                Err(error) => {
+                    tracing::warn!(%error, "warm pool reconcile pass failed");
+                    reaped_due
+                }
             };
-            // Read both clocks together so a long pass does not delay every revisit.
-            let deadline = next_deadline(now_ms(), next_due_ms, Instant::now());
-            tokio::select! {
-                changed = stop.changed() => if changed.is_err() { break },
-                () = pool_wake.notified() => {}
-                () = provider.wait() => {}
-                () = tokio::time::sleep_until(deadline) => {}
+            if *stop.borrow() {
+                break;
             }
+            let mut deadline = next_deadline(now_ms(), next_due_ms, Instant::now());
+            let provider_wait = provider.wait();
+            let pool_notified = pool_wake.notified();
+            let sleep = tokio::time::sleep_until(deadline);
+            tokio::pin!(provider_wait, pool_notified, sleep);
+
+            reason = loop {
+                tokio::select! {
+                    changed = stop.changed() => {
+                        if changed.is_err() || *stop.borrow() {
+                            break WakeReason::Stop;
+                        }
+                    }
+                    Some(joined) = in_flight.join_next(), if !in_flight.is_empty() => {
+                        let reaped = in_flight.finish(joined);
+                        if let Some(due_ms) = reaped.retry_at_ms {
+                            next_due_ms = Some(next_due_ms.map_or(due_ms, |prev| prev.min(due_ms)));
+                            let updated =
+                                deadline.min(next_deadline(now_ms(), next_due_ms, Instant::now()));
+                            if updated < deadline {
+                                deadline = updated;
+                                sleep.as_mut().reset(deadline);
+                            }
+                        }
+                        if reaped.trigger_pass {
+                            break WakeReason::TaskCompleted;
+                        }
+                    }
+                    () = &mut pool_notified => break WakeReason::PoolWake,
+                    () = &mut provider_wait => break WakeReason::ProviderChanged,
+                    () = &mut sleep => break WakeReason::Deadline,
+                }
+            };
+            if reason == WakeReason::Stop {
+                break;
+            }
+        }
+        in_flight.shutdown().await;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WakeReason {
+    Initial,
+    PoolWake,
+    ProviderChanged,
+    Deadline,
+    TaskCompleted,
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct TargetKey {
+    pool_id: String,
+    revision: u64,
+    status: WarmPoolStatus,
+}
+
+impl TargetKey {
+    fn of(record: &PoolTargetRecord) -> Self {
+        Self {
+            pool_id: record.target.pool_id.clone(),
+            revision: record.revision,
+            status: record.target.status,
+        }
+    }
+}
+
+struct DispatchContext<'a> {
+    reconciler: &'a Arc<PoolTargetReconciler>,
+    lanes: &'a Arc<[LaneRelease]>,
+    member_id: &'a Arc<str>,
+    now_ms: i64,
+    provider_woke: bool,
+}
+
+struct TaskOutcome {
+    retry_at_ms: Option<i64>,
+    step: Result<PoolStep, WarmPoolV2Error>,
+}
+
+struct Reaped {
+    retry_at_ms: Option<i64>,
+    trigger_pass: bool,
+}
+
+struct InFlight {
+    permits: Arc<Semaphore>,
+    tasks: JoinSet<TaskOutcome>,
+    by_id: HashMap<Id, TargetKey>,
+    /// Active `(pool_id, revision, status)` -> whether a provider watch delta
+    /// arrived while this exact attempt was already running.
+    active: HashMap<TargetKey, bool>,
+    deferred_global: bool,
+    recheck_pools: HashSet<String>,
+}
+
+impl InFlight {
+    fn new(max_concurrent: usize) -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(max_concurrent)),
+            tasks: JoinSet::new(),
+            by_id: HashMap::new(),
+            active: HashMap::new(),
+            deferred_global: false,
+            recheck_pools: HashSet::new(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tasks.is_empty()
+    }
+
+    fn clear_global_deferral(&mut self) {
+        self.deferred_global = false;
+    }
+
+    fn count_for_pool(&self, pool_id: &str) -> usize {
+        self.active
+            .keys()
+            .filter(|active| active.pool_id == pool_id)
+            .count()
+    }
+
+    fn dispatch(&mut self, ctx: &DispatchContext<'_>, record: PoolTargetRecord) {
+        let key = TargetKey::of(&record);
+        if let Some(recheck) = self.active.get_mut(&key) {
+            if ctx.provider_woke {
+                *recheck = true;
+            }
+            return;
+        }
+        if self.count_for_pool(&key.pool_id) >= MAX_IN_FLIGHT_PER_TARGET {
+            self.recheck_pools.insert(key.pool_id);
+            return;
+        }
+        let Ok(permit) = self.permits.clone().try_acquire_owned() else {
+            self.deferred_global = true;
+            return;
+        };
+        self.active.insert(key.clone(), false);
+
+        let reconciler = ctx.reconciler.clone();
+        let lanes = ctx.lanes.clone();
+        let member_id = ctx.member_id.clone();
+        let now_ms = ctx.now_ms;
+        let handle = self.tasks.spawn(async move {
+            let _permit = permit;
+            let busy_until = record
+                .target
+                .op_lease
+                .as_ref()
+                .map(|lease| lease.lease_until_ms);
+            let step = reconciler
+                .reconcile(&record, &lanes, &member_id, now_ms)
+                .await;
+            let retry_at_ms = retry_at_for(&step, busy_until);
+            TaskOutcome { retry_at_ms, step }
+        });
+        self.by_id.insert(handle.id(), key);
+    }
+
+    async fn join_next(&mut self) -> Option<Result<(Id, TaskOutcome), JoinError>> {
+        self.tasks.join_next_with_id().await
+    }
+
+    fn reap_ready(&mut self) -> Option<i64> {
+        let mut earliest: Option<i64> = None;
+        while let Some(joined) = self.tasks.try_join_next_with_id() {
+            if let Some(due_ms) = self.finish(joined).retry_at_ms {
+                earliest = Some(earliest.map_or(due_ms, |prev| prev.min(due_ms)));
+            }
+        }
+        earliest
+    }
+
+    fn finish(&mut self, joined: Result<(Id, TaskOutcome), JoinError>) -> Reaped {
+        let (id, outcome) = match joined {
+            Ok((id, outcome)) => (id, Ok(outcome)),
+            Err(error) => (error.id(), Err(error)),
+        };
+        let Some((key, recheck)) = self.release(id) else {
+            if let Err(error) = outcome {
+                tracing::warn!(%error, "warm pool target reconcile task terminated abnormally");
+            }
+            return Reaped {
+                retry_at_ms: None,
+                trigger_pass: std::mem::take(&mut self.deferred_global),
+            };
+        };
+        let trigger_pass = recheck
+            || std::mem::take(&mut self.deferred_global)
+            || self.recheck_pools.remove(&key.pool_id);
+        let retry_at_ms = match outcome {
+            Ok(outcome) => {
+                log_step(&key.pool_id, &outcome.step);
+                let may_involve_permit = matches!(
+                    outcome.step,
+                    Ok(PoolStep::Converged
+                        | PoolStep::Superseded
+                        | PoolStep::Busy
+                        | PoolStep::Failed(_)
+                        | PoolStep::WaitingForMutation)
+                );
+                if may_involve_permit && self.count_for_pool(&key.pool_id) > 0 {
+                    self.recheck_pools.insert(key.pool_id);
+                }
+                outcome.retry_at_ms
+            }
+            Err(error) => {
+                if !error.is_cancelled() {
+                    tracing::warn!(
+                        pool_id = %key.pool_id,
+                        %error,
+                        "warm pool target reconcile task terminated abnormally"
+                    );
+                }
+                None
+            }
+        };
+        Reaped {
+            retry_at_ms,
+            trigger_pass,
+        }
+    }
+
+    fn release(&mut self, id: Id) -> Option<(TargetKey, bool)> {
+        let key = self.by_id.remove(&id)?;
+        let recheck = self.active.remove(&key).unwrap_or(false);
+        Some((key, recheck))
+    }
+
+    async fn shutdown(&mut self) {
+        let _ = tokio::time::timeout(SHUTDOWN_DRAIN_BUDGET, async {
+            while let Some(joined) = self.tasks.join_next_with_id().await {
+                let _ = self.finish(joined);
+            }
+        })
+        .await;
+        self.tasks.abort_all();
+        while let Some(joined) = self.tasks.join_next_with_id().await {
+            let _ = self.finish(joined);
+        }
+    }
+}
+
+fn retry_at_for(step: &Result<PoolStep, WarmPoolV2Error>, busy_until: Option<i64>) -> Option<i64> {
+    match step {
+        Ok(PoolStep::Busy) => busy_until,
+        Ok(other) => other.retry_at_ms(),
+        Err(_) => None,
+    }
+}
+
+fn log_step(pool_id: &str, step: &Result<PoolStep, WarmPoolV2Error>) {
+    match step {
+        Ok(PoolStep::Steady | PoolStep::IdleUntil(_)) => {}
+        Ok(step) => {
+            tracing::debug!(%pool_id, ?step, "warm pool target reconcile step");
+        }
+        Err(error) => {
+            tracing::warn!(%pool_id, %error, "warm pool target reconcile failed");
         }
     }
 }
