@@ -17,7 +17,7 @@ use super::{
 use crate::HomeVolumeMode;
 
 fn v2_spec(tag: char) -> NativePoolSpec {
-        let mut s = spec();
+    let mut s = spec();
     s.image.uri = format!(
         "registry.example/runtime@sha256:{}",
         tag.to_string().repeat(64)
@@ -416,10 +416,10 @@ async fn deliver(
     .expect("the reflector publishes the Watch event");
 }
 
-/// A foreground retirement woken by each Watch delta issues exactly
-/// one GET before each of its two DELETEs, and no LIST.
+/// A foreground retirement woken by each Watch delta deletes the cached pool
+/// directly with 0 GETs and issues 1 GET before the template DELETE, with no LIST.
 #[tokio::test]
-async fn v2_retirement_uses_the_watch_cache_and_issues_two_gets() {
+async fn v2_retirement_uses_the_watch_cache_and_issues_one_get() {
     let fixture = Fixture::new().await;
     let (config_sha256, binding) = reconciled_pool(&fixture, 'c').await;
     let pools_path = format!("{}/sandboxwarmpools", prefix());
@@ -437,7 +437,7 @@ async fn v2_retirement_uses_the_watch_cache_and_issues_two_gets() {
     fixture.state.lock().unwrap().calls.clear();
     fixture.state.lock().unwrap().list_queries.clear();
 
-    // Pass 1: the cache shows a live pool, so retirement reads it once and deletes it.
+    // Pass 1: the cache holds the live pool UID/RV, so retirement deletes it directly (0 GETs).
     assert_eq!(
         retire(&pools, &config_sha256, &binding).await,
         PoolRemovalStatus::PendingPoolDeletion
@@ -521,7 +521,6 @@ async fn v2_retirement_uses_the_watch_cache_and_issues_two_gets() {
     assert_eq!(
         http_calls(&fixture),
         [
-            format!("GET {pool_path}"),
             format!("DELETE {pool_path}"),
             format!("GET {template_path}"),
             format!("DELETE {template_path}"),
@@ -615,5 +614,155 @@ async fn v2_retirement_never_trusts_absence_the_watch_did_not_observe() {
         !state.rows.contains_key(&pool_path) && !state.rows.contains_key(&template_path)
     };
     assert!(gone);
+    handle.shutdown();
+}
+
+/// Draining an existing cached pool to zero and retiring it through Watch deltas
+/// costs 1 GET total (0 GETs for drain PATCH, 0 GETs for Pool DELETE, 1 GET for Template DELETE)
+/// while still refusing a stale lower fence before any write.
+#[tokio::test]
+async fn v2_drain_and_retire_uses_watch_cache_with_one_get_and_preserves_fencing() {
+    let fixture = Fixture::new().await;
+    let s = v2_spec('e');
+    let pod_policy = NativePoolPodPolicy::from(&fixture.client.config);
+    let config_sha256 = model::digest(&fixture.client.config, &s).unwrap();
+    let created = fixture
+        .client
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s.clone(),
+                pod_policy: pod_policy.clone(),
+                target_replicas: 1,
+                fence: PoolFenceMetadata {
+                    op_id: "op-init-e".into(),
+                    op_fence: 2,
+                    release_seq: 1,
+                },
+            },
+            &mut PoolReconcileTrace::default(),
+        )
+        .await
+        .unwrap();
+    let pools_path = format!("{}/sandboxwarmpools", prefix());
+    let templates_path = format!("{}/sandboxtemplates", prefix());
+    let pool_path = format!("{pools_path}/{}", model::pool_name(&config_sha256));
+    let template_path = format!("{templates_path}/{}", model::template_name(&config_sha256));
+    let template_row = fixture.state.lock().unwrap().rows[&template_path].clone();
+
+    let handle =
+        PoolReflectorCache::spawn(fixture.kubernetes.clone(), fixture.client.config.clone());
+    let cache = Arc::new(handle.cache());
+    assert!(cache.wait_initial_sync(Duration::from_secs(2)).await);
+    let pools = fixture.client.clone().with_reflector_cache(cache.clone());
+    fixture.state.lock().unwrap().calls.clear();
+    fixture.state.lock().unwrap().list_queries.clear();
+
+    // A stale lower fence during cached drain refuses with 0 HTTP calls.
+    let mut stale_trace = PoolReconcileTrace::default();
+    let stale_err = pools
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s.clone(),
+                pod_policy: pod_policy.clone(),
+                target_replicas: 0,
+                fence: PoolFenceMetadata {
+                    op_id: "op-stale-e".into(),
+                    op_fence: 1,
+                    release_seq: 1,
+                },
+            },
+            &mut stale_trace,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(stale_err, crate::AdapterError::NativePoolTargetSuperseded);
+    assert!(stale_trace.writes_attempted.is_empty());
+    assert!(http_calls(&fixture).is_empty());
+
+    // Valid cached drain issues 0 GETs and 1 CAS-guarded PATCH.
+    let drained = pools
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s,
+                pod_policy,
+                target_replicas: 0,
+                fence: PoolFenceMetadata {
+                    op_id: "op-drain-e".into(),
+                    op_fence: 3,
+                    release_seq: 2,
+                },
+            },
+            &mut PoolReconcileTrace::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(drained.desired_replicas, 0);
+    assert_eq!(drained.binding.uid, created.binding.uid);
+    let drained_row = fixture.state.lock().unwrap().rows[&pool_path].clone();
+    deliver(
+        &fixture,
+        &cache,
+        &pools_path,
+        json!({"type": "MODIFIED", "object": drained_row.clone()}),
+        |cache| {
+            cache
+                .get_pool(&config_sha256)
+                .is_some_and(|view| view.status.desired_replicas == 0 && view.op_fence == Some(3))
+        },
+    )
+    .await;
+
+    // Retire pool (0 GETs) then template (1 GET) via Watch deltas.
+    assert_eq!(
+        retire(&pools, &config_sha256, &drained.binding).await,
+        PoolRemovalStatus::PendingPoolDeletion
+    );
+    deliver(
+        &fixture,
+        &cache,
+        &pools_path,
+        json!({"type": "DELETED", "object": drained_row}),
+        |cache| {
+            cache.saw_pool_removed(
+                &model::pool_name(&config_sha256),
+                Some(&drained.binding.uid),
+            )
+        },
+    )
+    .await;
+    assert_eq!(
+        retire(&pools, &config_sha256, &drained.binding).await,
+        PoolRemovalStatus::PendingTemplateDeletion
+    );
+    deliver(
+        &fixture,
+        &cache,
+        &templates_path,
+        json!({"type": "DELETED", "object": template_row}),
+        |cache| {
+            cache.saw_template_removed(
+                &model::template_name(&config_sha256),
+                Some(&drained.binding.template_uid),
+            )
+        },
+    )
+    .await;
+    assert_eq!(
+        retire(&pools, &config_sha256, &drained.binding).await,
+        PoolRemovalStatus::Removed
+    );
+    assert_eq!(
+        http_calls(&fixture),
+        [
+            format!("PATCH {pool_path}"),
+            format!("DELETE {pool_path}"),
+            format!("GET {template_path}"),
+            format!("DELETE {template_path}"),
+        ]
+    );
+    assert!(fixture.state.lock().unwrap().list_queries.is_empty());
     handle.shutdown();
 }

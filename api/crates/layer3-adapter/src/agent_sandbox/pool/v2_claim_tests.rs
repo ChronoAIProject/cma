@@ -206,6 +206,39 @@ async fn reconcile_v2_rejects_stale_aba_fence_with_zero_patches_and_handles_412_
         .iter()
         .any(|(c, _)| c.starts_with("PATCH ")));
 
+    // Newer fence 7 with identical replicas 4 emits 0 redundant PATCHes (8.3-1 stale cache race).
+    let before_noop = fixture.state.lock().unwrap().calls.len();
+    let mut noop_trace = PoolReconcileTrace::default();
+    let unchanged = fixture
+        .client
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s.clone(),
+                pod_policy: pod_policy.clone(),
+                target_replicas: 4,
+                fence: PoolFenceMetadata {
+                    op_id: "op-7-noop".into(),
+                    op_fence: 7,
+                    release_seq: 3,
+                },
+            },
+            &mut noop_trace,
+        )
+        .await
+        .unwrap();
+    assert_eq!(unchanged.desired_replicas, 4);
+    assert!(noop_trace.writes_attempted.is_empty());
+    assert_eq!(
+        noop_trace.pool,
+        Some(PoolWriteDecision::Unchanged {
+            pool_uid: Some(status.binding.uid.clone())
+        })
+    );
+    assert!(!fixture.state.lock().unwrap().calls[before_noop..]
+        .iter()
+        .any(|(c, _)| c.starts_with("PATCH ")));
+
     // Conflict (409) on valid fence 7 maps cleanly to retryable Unavailable.
     fixture.state.lock().unwrap().conflict.push(format!(
         "PATCH {}/sandboxwarmpools/{}",

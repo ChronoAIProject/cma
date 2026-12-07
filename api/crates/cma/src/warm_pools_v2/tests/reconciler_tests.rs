@@ -8,9 +8,9 @@ use layer3_adapter::agent_sandbox::{PoolReconcileTrace, PoolWriteDecision};
 
 use super::super::cold::ColdPools;
 use super::super::ports::{
-    PoolControl, PoolControlError, PoolReconcile, PoolStore, PoolTransition,
+    PoolControl, PoolControlError, PoolObservation, PoolReconcile, PoolStore, PoolTransition,
 };
-use super::super::reconciler::{PoolStep, PoolTargetReconciler};
+use super::super::reconciler::{needs_converge, PoolStep, PoolTargetReconciler};
 use super::fake_store::StoreState;
 use super::fakes::{image, spec, target, FakePlanner, Harness, Wake, MEMBER};
 use super::{lane_buckets, NOW};
@@ -613,4 +613,25 @@ async fn an_existing_pool_with_a_greater_fence_refuses_at_the_provider() {
     assert_eq!(provider.reconciles, 1);
     assert_eq!(provider.pools[&pool_id].desired, 1);
     assert_eq!(provider.pools[&pool_id].op_fence, 99);
+}
+
+#[test]
+fn matching_replicas_pending_upstream_observation_does_not_retrigger_converge() {
+    let record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::OperatorCustom,
+        WarmPoolStatus::Active,
+        51,
+        3,
+    );
+    let unobserved_match = PoolObservation {
+        desired_replicas: 3,
+        ready_replicas: 0,
+        observed: false,
+        deleting: false,
+        op_fence: Some(1),
+    };
+    assert!(!needs_converge(&record, Some(unobserved_match), 3));
+    assert!(needs_converge(&record, Some(unobserved_match), 4));
+    assert!(needs_converge(&record, None, 3));
 }
