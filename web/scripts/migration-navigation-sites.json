@@ -66,14 +66,6 @@
     "lint": true
   },
   {
-    "path": "documents/DocumentOutline.tsx",
-    "metric": "focus",
-    "anchor": "focusElement ( node , { preventScroll : true } )",
-    "owner": "navigation",
-    "reason": "An outline action focuses the selected section node.",
-    "lint": true
-  },
-  {
     "path": "preparation/usePreparationTimestampFocus.ts",
     "metric": "focus",
     "anchor": "focusElement ( time , { preventScroll : true } )",

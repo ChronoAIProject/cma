@@ -32,22 +32,18 @@ export const DocumentDetails = Details.extend({
 export function revealDetailsAncestors(editor: Editor, position: number) {
   const { state, view } = editor;
   const resolved = state.doc.resolve(position);
-  const ancestors: number[] = [];
   const transaction = state.tr;
   for (let depth = 1; depth <= resolved.depth; depth++) {
     const node = resolved.node(depth);
     if (node.type.name !== 'details') continue;
     const ancestor = resolved.before(depth);
-    ancestors.push(ancestor);
     if (editor.isEditable && !node.attrs.open) {
       transaction.setNodeAttribute(ancestor, 'open', true);
+    } else {
+      // Preview can leave a saved open section closed in the view.
+      const dom = view.nodeDOM(ancestor);
+      if (dom) revealViews.get(dom)?.();
     }
   }
   if (transaction.docChanged) view.dispatch(transaction);
-  // Preview expansion is local to the view. It must also work when the view's
-  // open state differs from the saved attribute after switching editing modes.
-  for (const ancestor of ancestors) {
-    const dom = view.nodeDOM(ancestor);
-    if (dom) revealViews.get(dom)?.();
-  }
 }
