@@ -58,6 +58,135 @@ async fn a_missing_bound_runtime_does_not_allocate_or_publish_failure() {
     assert!(sandbox.failure.is_none());
 }
 
+#[test]
+fn needs_fresh_open_inspection_matches_cold_or_mismatched_runtime_errors_only() {
+    use crate::sandbox::runtime_attachment::needs_fresh_open_inspection;
+    use layer3_adapter::AdapterError;
+
+    assert!(needs_fresh_open_inspection::<()>(&Err(
+        AdapterError::AccessRevoked
+    )));
+    assert!(needs_fresh_open_inspection::<()>(&Err(
+        AdapterError::Unavailable("unknown runtime agent-sandbox:abc".into())
+    )));
+    assert!(needs_fresh_open_inspection::<()>(&Err(
+        AdapterError::Rejected("runtime_mutation_identity: mismatch".into())
+    )));
+    assert!(!needs_fresh_open_inspection(&Ok(())));
+    assert!(!needs_fresh_open_inspection::<()>(&Err(
+        AdapterError::Unavailable("receiver timed out".into())
+    )));
+    assert!(!needs_fresh_open_inspection::<()>(&Err(
+        AdapterError::Rejected("open refused".into())
+    )));
+}
+
+#[tokio::test]
+async fn legacy_binding_without_generation_uses_named_get_without_sandbox_list() {
+    use crate::sandbox::runtime_attachment::inspect_bound_runtime;
+    use layer3_adapter::{
+        hosted::HostedBackend, provider::ProviderSandboxRequest, wire::ResponseFrame, AdapterError,
+        RuntimeObservation,
+    };
+
+    struct NoListBackend {
+        inner: InMemoryHostedBackend,
+        observe_calls: AtomicUsize,
+        unsupported_observe: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl HostedBackend for NoListBackend {
+        async fn provision(
+            &self,
+            request: ProviderSandboxRequest,
+        ) -> layer3_adapter::Result<RuntimeHandle> {
+            self.inner.provision(request).await
+        }
+
+        async fn inventory(&self) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
+            panic!("forbidden Sandbox fleet LIST for legacy bound runtime lookup")
+        }
+
+        async fn observe_runtime(
+            &self,
+            handle: &RuntimeHandle,
+        ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+            self.observe_calls.fetch_add(1, Ordering::SeqCst);
+            if self.unsupported_observe.load(Ordering::SeqCst) {
+                return Err(AdapterError::Unsupported(
+                    "exact runtime observation disabled".into(),
+                ));
+            }
+            Ok(self
+                .inner
+                .inventory()
+                .await?
+                .into_iter()
+                .find(|observation| observation.handle == *handle))
+        }
+
+        async fn adopt(
+            &self,
+            handle: &RuntimeHandle,
+            request: &ProviderSandboxRequest,
+        ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+            self.inner.adopt(handle, request).await
+        }
+
+        async fn exchange(
+            &self,
+            handle: &RuntimeHandle,
+            request: RequestFrame,
+        ) -> layer3_adapter::Result<ResponseFrame> {
+            self.inner.exchange(handle, request).await
+        }
+
+        async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+            self.inner.teardown(handle).await
+        }
+    }
+
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let (mut sandbox, handle) = bind_fixture_runtime(&harness).await;
+    sandbox.runtime.as_mut().unwrap().provision_generation = None;
+
+    let backend = Arc::new(NoListBackend {
+        inner: harness.backend.clone(),
+        observe_calls: AtomicUsize::new(0),
+        unsupported_observe: AtomicBool::new(false),
+    });
+    let mut spec = CodexSandboxSpec::default();
+    spec.deployment.image.uri = "registry.example/runtime:next".into();
+    let adapter: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::new(backend.clone(), spec));
+
+    // Legacy binding without provision_generation resolves generation via named GET, 0 LISTs.
+    let (attached, _) = inspect_bound_runtime(adapter.as_ref(), &sandbox, "test")
+        .await
+        .unwrap();
+    assert_eq!(attached, handle);
+    assert_eq!(backend.observe_calls.load(Ordering::SeqCst), 1);
+
+    // Owner mismatch is rejected without issuing a fleet Sandbox LIST.
+    let mut foreign = sandbox.clone();
+    foreign.id = layer2_core::SandboxId("sbx_foreign".into());
+    assert!(matches!(
+        inspect_bound_runtime(adapter.as_ref(), &foreign, "test").await,
+        Err(AdapterError::Rejected(_))
+    ));
+    assert_eq!(backend.observe_calls.load(Ordering::SeqCst), 2);
+
+    // Native agent-sandbox handle never falls back to runtime_inventory() on Unsupported.
+    backend.unsupported_observe.store(true, Ordering::SeqCst);
+    let mut native = sandbox;
+    native.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:warm-member:member-uid".into();
+    assert!(matches!(
+        inspect_bound_runtime(adapter.as_ref(), &native, "test").await,
+        Err(AdapterError::Unsupported(_))
+    ));
+    assert_eq!(backend.observe_calls.load(Ordering::SeqCst), 3);
+}
+
 pub(super) mod cold_dispatch;
 pub(super) mod fenced_rollback;
 

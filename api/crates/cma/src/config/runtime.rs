@@ -111,6 +111,14 @@ impl fmt::Debug for RuntimeConfig {
 }
 
 impl RuntimeConfig {
+    /// True when Warm Pool v2 is composed (agent-sandbox provider + home policy),
+    /// matching `composition::warm_pool_v2::attach`. Under WPv2, background AM-SA
+    /// collection LIST calls on Sandboxes, SandboxClaims, Pods and PVCs are skipped.
+    pub(crate) fn warm_pool_v2_enabled(&self) -> bool {
+        self.agent_sandbox.is_some()
+            && (self.agent_sandbox_home_policy.is_some() || self.home_policy.is_some())
+    }
+
     pub(super) fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
         provider: Provider,

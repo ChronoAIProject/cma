@@ -142,6 +142,15 @@ pub(super) struct Manager {
 }
 impl Manager {
     pub fn new(source: &'static str, provider: Arc<Provider>, flags: FeatureFlags) -> Self {
+        Self::new_with_zero_list(source, provider, flags, false)
+    }
+
+    pub fn new_with_zero_list(
+        source: &'static str,
+        provider: Arc<Provider>,
+        flags: FeatureFlags,
+        zero_list: bool,
+    ) -> Self {
         let activity = ActivityService::new(Arc::new(UnusedStores));
         let settings = Arc::new(PlatformSettingsService::new(
             Arc::new(UnusedStores),
@@ -155,7 +164,11 @@ impl Manager {
             activity.clone(),
         ));
         let adapter = Arc::new(CodexAdapter::new(provider, CodexSandboxSpec::default()));
-        let state = super::super::admin_state(flags, settings, operators, activity, adapter);
+        let state = if zero_list {
+            super::super::admin_state_for_mode(flags, settings, operators, activity, adapter, true)
+        } else {
+            super::super::admin_state(flags, settings, operators, activity, adapter)
+        };
         Self {
             source,
             app: layer1_public::rest::admin::router(state),

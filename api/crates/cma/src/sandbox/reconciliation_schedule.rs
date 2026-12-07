@@ -272,7 +272,7 @@ impl SandboxReconciler {
             None => None,
         };
         if *orphan_fence != renewed {
-            sweep.reset_orphan_inventory(renewed.is_some());
+            sweep.reset_orphan_inventory(renewed.is_some() && !self.skip_k8s_orphan_inventory());
             *orphan_fence = renewed;
         }
         if let (Some(view), Some(fence)) = (&placement, renewed) {
@@ -381,7 +381,7 @@ impl SandboxReconciler {
                 }
                 Ok(Err(error)) => {
                     if error == SandboxStoreError::Conflict && current.phase.is_orphan_scan() {
-                        current.reset_orphan_inventory(true);
+                        current.reset_orphan_inventory(!self.skip_k8s_orphan_inventory());
                     }
                     attempt.finish("unavailable");
                     return Err(error);

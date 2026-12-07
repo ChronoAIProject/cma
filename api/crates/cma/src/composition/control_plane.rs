@@ -187,12 +187,13 @@ impl ControlPlaneComposition {
             .install_post_commit_wake(wake.clone())
             .map_err(|error| error.to_string())?;
         wake.spawn_startup_peer_refresh();
-        let admin = runtime_inventory::admin_state(
+        let admin = runtime_inventory::admin_state_for_mode(
             config.features,
             Arc::clone(&settings),
             access::sandbox_operators(&stores, &activity, config.features, wake.clone()),
             Arc::clone(&activity),
             Arc::clone(&adapter),
+            config.runtime.warm_pool_v2_enabled(),
         )
         .with_user_directory(Arc::clone(&users))
         .with_maintenance(stores.sandbox_model.clone())

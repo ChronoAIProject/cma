@@ -130,6 +130,7 @@ fn fixture_worker(store: Arc<ReportingStore>, source: MetricsClient) -> MetricsW
         native: None,
         cluster: "fixture".into(),
         enabled: true,
+        zero_list_mode: false,
     }
 }
 

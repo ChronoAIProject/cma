@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -88,6 +89,7 @@ pub(crate) struct SandboxReconciler {
     runtime_loss_bounded_proof_enabled: bool,
     pending_homes: Option<Arc<dyn pending_homes::PendingHomesSweep>>,
     pending_homes_schedule: tokio::sync::Mutex<pending_homes::PendingHomesSchedule>,
+    skip_k8s_orphan_inventory: AtomicBool,
 }
 
 impl SandboxReconciler {
@@ -134,7 +136,17 @@ impl SandboxReconciler {
             runtime_loss_bounded_proof_enabled: false,
             pending_homes: None,
             pending_homes_schedule: Default::default(),
+            skip_k8s_orphan_inventory: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn set_skip_k8s_orphan_inventory(&self, skip: bool) {
+        self.skip_k8s_orphan_inventory
+            .store(skip, Ordering::Relaxed);
+    }
+
+    pub(super) fn skip_k8s_orphan_inventory(&self) -> bool {
+        self.skip_k8s_orphan_inventory.load(Ordering::Relaxed)
     }
 
     pub(crate) fn with_background_work(mut self, work: crate::background::BackgroundWork) -> Self {
@@ -407,7 +419,7 @@ impl SandboxReconciler {
         let boundary = fresh_recovery_boundary(sandbox, now);
         let fresh = measure(
             Stage::FinalLossObservation,
-            self.adapter.runtime_inventory(),
+            self.observe_bound_runtime_fresh(&binding.runtime_id),
             adapter_outcome,
         )
         .await
@@ -442,6 +454,24 @@ impl SandboxReconciler {
                 .await;
         }
         Ok(true)
+    }
+
+    async fn observe_bound_runtime_fresh(
+        &self,
+        runtime_id: &str,
+    ) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
+        if runtime_id.trim().is_empty() {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "bound runtime handle is missing".into(),
+            ));
+        }
+        let handle = layer3_adapter::RuntimeHandle(runtime_id.to_owned());
+        super::runtime_attachment::observe_runtime_or_inventory(
+            self.adapter.as_ref(),
+            &handle,
+            self.skip_k8s_orphan_inventory(),
+        )
+        .await
     }
 }
 
