@@ -202,13 +202,13 @@
   max-height: none;
 }
 @media (max-width: 15rem) and (max-height: 30rem) {
-  [data-sidebar-overlay] .sidebar {
+  .sidebar__navigation {
     overflow-y: auto;
     scroll-padding-block: 4px;
   }
-  [data-sidebar-overlay] .sidebar__navigation:not([hidden]) {
+  .manager-navigation,
+  .manager-navigation__list {
     flex: none;
-    overflow: visible;
   }
 }
 .sidebar__account {

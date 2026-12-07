@@ -133,8 +133,11 @@ export function registerNavigationFocusCases() {
       await expect(row).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
       await expect(row).toBeInViewport({ ratio: 1 });
       const zoomedRow = (await row.boundingBox())!;
-      expect(zoomedRow.y - 4).toBeGreaterThanOrEqual(0);
-      expect(zoomedRow.y + zoomedRow.height + 4).toBeLessThanOrEqual(422);
+      const navigation = (await drawer.locator('.sidebar__navigation').boundingBox())!;
+      expect(zoomedRow.y - 4).toBeGreaterThanOrEqual(navigation.y);
+      expect(zoomedRow.y + zoomedRow.height + 4).toBeLessThanOrEqual(
+        navigation.y + navigation.height,
+      );
       await page.screenshot({ path: info.outputPath('zoomed-agent-focus.png') });
       await page.keyboard.press('Shift+Tab');
       await expect(filter).toBeFocused();
