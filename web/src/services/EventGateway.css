@@ -189,3 +189,13 @@
   right: 0;
   padding: 0;
 }
+@media (max-width: 280px) {
+  .gateway-navigation .gateway-sidebar [role='treeitem'] {
+    padding-inline: calc(var(--space-1) / 2);
+  }
+  .gateway-navigation .gateway-sidebar [data-wrap='true'][data-tone='warning'] {
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+    overflow-wrap: normal;
+  }
+}
