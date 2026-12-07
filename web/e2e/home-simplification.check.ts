@@ -246,19 +246,28 @@ for (const theme of ['dark', 'light']) {
         const stage = page.locator('.conversation-empty');
         await expect(stage.locator(':scope > :first-child')).toHaveCSS('background-image', dot);
         const composer = page.getByRole('textbox', { name: 'Message', exact: true });
-        await expect(stage.locator('.agent-mascot__poster')).toHaveAttribute('width', '96');
+        const poster = stage.locator('.agent-mascot__poster');
+        await expect(poster).toHaveAttribute('width', '96');
         await expect(stage.locator('.agent-mascot__sprite')).toHaveCount(0);
         await page.evaluate(() => document.fonts.ready);
-        await expect(stage.locator('.agent-mascot__poster')).toBeInViewport({ ratio: 1 });
         if (width === 195) {
           await expect(stage.locator('.conversation-empty__message')).toBeInViewport({ ratio: 1 });
           await expect(composer).toBeFocused();
-        }
+          const toolbar = (await page.locator('.agent-toolbar__status').boundingBox())!;
+          const history = (await page.locator('.agent-surface__conversation').boundingBox())!;
+          expect(toolbar.y + toolbar.height).toBeLessThanOrEqual(history.y);
+        } else await expect(poster).toBeInViewport({ ratio: 1 });
         await expect(composer).toBeInViewport({ ratio: 1 });
         await page.screenshot({
           path: info.outputPath(`conversation-empty-${theme}-${width}.png`),
         });
         if (width === 195) {
+          await poster.scrollIntoViewIfNeeded();
+          await expect(poster).toBeInViewport({ ratio: 1 });
+          await expect(composer).toBeInViewport({ ratio: 1 });
+          await page.screenshot({
+            path: info.outputPath(`conversation-stage-${theme}-${width}.png`),
+          });
           await page.keyboard.press('Tab');
           const attach = page.getByRole('button', { name: 'Attach files', exact: true });
           await expect(attach).toBeFocused();
@@ -269,8 +278,6 @@ for (const theme of ['dark', 'light']) {
         await expect(page.getByText('The project is ready.', { exact: true })).toBeVisible();
         await expect(page.getByText('The project is ready.', { exact: true })).toBeInViewport();
         await expect(stage).toHaveCount(0);
-        if (width === 195)
-          await composer.evaluate((node) => node.scrollIntoView({ block: 'center' }));
         await expect(composer).toBeInViewport({ ratio: 1 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
