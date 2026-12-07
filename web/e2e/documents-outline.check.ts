@@ -8,6 +8,10 @@ const outlineMarkdown =
   '## Destination\n\n[Destination link](https://example.test/destination)\n\n' +
   'Notes after the destination.\n\n'.repeat(20);
 
+function collapsedSection(title: string, content: string) {
+  return `:::details {open=false}\n\n:::detailsSummary\n\n${title}\n\n:::\n\n:::detailsContent\n\n${content}\n\n:::\n\n:::`;
+}
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
     test.describe(`${width}px ${theme}`, () => {
@@ -15,6 +19,51 @@ for (const width of [390, 1600]) {
       test.beforeEach(async ({ page }) => {
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      });
+
+      test('LOCAL a collapsed outline destination keeps focus after the editable view updates', async ({
+        page,
+        baseURL,
+      }) => {
+        const cdp = await page.context().newCDPSession(page);
+        try {
+          await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+          const fixture = new LocalDocuments();
+          fixture.markdown = [
+            '# Outline fixture',
+            collapsedSection(
+              'Outer details',
+              collapsedSection(
+                'Inner details',
+                '## Destination\n\n[Next link](https://example.test)',
+              ),
+            ),
+            collapsedSection('Other details', '## Unrelated heading'),
+          ].join('\n\n');
+          await fixture.route(page, baseURL!);
+          await page.goto(`/artifacts/${documentId}`);
+          const content = page.getByRole('textbox', { name: 'Document content' });
+          const heading = content.getByRole('heading', { name: 'Destination', exact: true });
+          await expect(content).toBeEditable();
+          await expect(heading).toBeHidden();
+          await page.getByRole('button', { name: 'On this page', exact: true }).press('Enter');
+          const outline = page.getByRole('navigation', { name: 'On this page' });
+          await outline.getByRole('button', { name: 'Destination', exact: true }).press('Enter');
+          await expect(heading).toBeInViewport();
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+              ),
+          );
+          await expect(heading).toBeFocused();
+          await expect(content.getByRole('heading', { name: 'Unrelated heading' })).toBeHidden();
+          await page.keyboard.press('Tab');
+          await expect(content.getByRole('link', { name: 'Next link' })).toBeFocused();
+          expect(fixture.writes).toEqual([]);
+        } finally {
+          await cdp.detach();
+        }
       });
 
       test('LOCAL the complete outline moves Tab to the chosen preview section', async ({

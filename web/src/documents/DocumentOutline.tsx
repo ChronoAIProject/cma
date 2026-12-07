@@ -5,6 +5,12 @@ import { useEditorState, type Editor } from '@tiptap/react';
 import { focusElement } from '../ui/focus/focusElement';
 import { revealDetailsAncestors } from './DocumentDetails';
 
+function focusHeading(editor: Editor, heading: HTMLElement) {
+  // Place the caret first so Chromium keeps focus on the editable heading.
+  if (editor.isEditable) heading.ownerDocument.getSelection()?.collapse(heading, 0);
+  focusElement(heading, { preventScroll: true });
+}
+
 function usePreserveHeadingFocus(editor: Editor | null) {
   useEffect(() => {
     if (!editor) return;
@@ -38,7 +44,7 @@ function usePreserveHeadingFocus(editor: Editor | null) {
       const resolved = view.state.doc.resolve(position);
       if (resolved.parent.type.name !== 'heading') return;
       const heading = view.nodeDOM(resolved.before());
-      if (heading instanceof HTMLElement) focusElement(heading, { preventScroll: true });
+      if (heading instanceof HTMLElement) focusHeading(editor, heading);
     };
     editor.on('beforeTransaction', remember);
     editor.on('transaction', restore);
@@ -89,7 +95,7 @@ export function DocumentOutline({
                   revealDetailsAncestors(editor, heading.position);
                   const node = editor.view.nodeDOM(heading.position);
                   if (!(node instanceof HTMLElement)) return;
-                  focusElement(node, { preventScroll: true });
+                  focusHeading(editor, node);
                   node.scrollIntoView({
                     block: 'start',
                     behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
