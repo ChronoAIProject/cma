@@ -206,6 +206,10 @@
 }
 
 @container agent-conversation (max-width: 16rem) {
+  [data-active-conversation] .agent-composer {
+    flex-shrink: 0;
+  }
+
   .agent-composer textarea:placeholder-shown {
     min-height: 7rem;
   }
