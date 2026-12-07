@@ -190,16 +190,11 @@ export interface CmaWebClient {
   readonly accountDeletion?: Pick<Cma['accountDeletion'], 'status'>;
   /** The verified owner's acceptance of the deployment's published terms. */
   readonly legalConsent?: Pick<Cma['legalConsent'], 'status' | 'accept'>;
-  readonly readSuggestedReplies?: (
-    agentId: string,
-    scope: { readonly turn_sequence: number; readonly answer_sequence: number },
-    options?: { readonly signal?: AbortSignal },
-  ) => Promise<import('@cma/client').SuggestedReplyReading>;
   readonly deliverables?: Pick<
     Cma['agents'],
     'answerDeliverables' | 'readAnswerDeliverable' | 'downloadAnswerDeliverable'
   > &
-    Partial<Pick<Cma['agents'], 'confirmTaskDelivery'>>;
+    Partial<Pick<Cma['agents'], 'confirmTaskDelivery' | 'retainedOutput' | 'suggestions'>>;
   readonly readFeedbackDetails?: (
     agentId: string,
     messageId: string,
@@ -306,10 +301,6 @@ export interface CmaWebClient {
     id: string,
     options?: PageOptions<number> & { readonly cache?: 'no-store' },
   ): Promise<ResourcePage<AgentEvent, number>>;
-  readonly readRetainedOutput?: (
-    id: string,
-    options?: import('@cma/client').RetainedOutputOptions,
-  ) => Promise<import('@cma/client').RetainedOutputPage>;
   readonly readAgentReplyPreview?: (
     id: string,
     options?: ReadOptions,
