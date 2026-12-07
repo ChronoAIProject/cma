@@ -25,15 +25,15 @@ import type {
   AgentAttachment,
   AgentProvenance,
   AgentResources,
+  RepositoryAccessRefusal,
+  RepositoryScopeRepair,
+  TaskTemplate,
+  MessageFeedback,
 } from '@cma/client';
 import type { ResourceViewsClient } from '../resources/client';
 import type { BotClient } from '../bots/model';
 import type { createAgentTransport } from '../agent/transport/client';
 import type { ConnectionTarget } from '../connections/client';
-import type {
-  RepositoryAccessRefusal,
-  RepositoryScopeRepair,
-} from '../api-client/agents/lifecycle';
 import type { AgentFilesClient } from './agentFiles';
 import type { AgentBrowserClient, AgentBrowserControlClient } from '@cma/client';
 import type { DocumentsClient } from './documents';
@@ -60,7 +60,7 @@ export interface AgentLifecycleCreateInput {
   readonly name: string;
   readonly title_mode?: 'automatic' | 'named';
   readonly initial_message?: string;
-  readonly template?: import('../api-client/agents/task-template').TaskTemplate;
+  readonly template?: TaskTemplate;
   readonly desktop?: boolean;
   readonly machine_included?: boolean;
   readonly workspace_id?: string;
@@ -118,11 +118,8 @@ export interface AgentSettingsView {
   readonly permission_mode: 'guarded' | 'autonomous';
 }
 
-export type MessageVote = 'up' | 'down' | null;
-export interface MessageFeedback {
-  readonly message_id: string;
-  readonly vote: MessageVote;
-}
+export type MessageVote = MessageFeedback['vote'];
+export type { MessageFeedback } from '@cma/client';
 
 export interface AgentLifecycleCreateReceipt {
   readonly id: string;

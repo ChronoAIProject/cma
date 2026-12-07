@@ -113,7 +113,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         options,
       ),
     ...agentSettingsClient(),
-    ...messageFeedbackClient(),
+    ...messageFeedbackClient(sdk.agents),
     readSuggestedReplies: (agentId, scope, options) =>
       sdk.agents.suggestions(agentId, scope, options),
     ...agentSkillsClient(),
