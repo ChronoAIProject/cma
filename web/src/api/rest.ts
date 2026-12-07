@@ -84,7 +84,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
   return {
     usageViews: createUsageClient(sdk),
     legalConsent: sdk.legalConsent,
-    accountDeletion: { status: (options) => sdk.accountDeletion.status(options) },
+    accountDeletion: sdk.accountDeletion,
     deliverables: sdk.agents,
     documents: documentsClient(sdk.documents),
     browser: sdk.agentBrowser,
@@ -114,8 +114,6 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
       ),
     ...agentSettingsClient(),
     ...messageFeedbackClient(sdk.agents),
-    readSuggestedReplies: (agentId, scope, options) =>
-      sdk.agents.suggestions(agentId, scope, options),
     ...agentSkillsClient(),
     grantSandboxServiceAccess: async (id, services, options) => {
       await sdk.sandboxes.grantServiceAccess(id, { services: [...services] }, options);
