@@ -190,13 +190,17 @@
 }
 
 .menu__choice {
+  position: relative;
   flex: 1 1 min(100%, 6rem);
   min-width: 0;
-  padding: 6px 8px;
+  padding: 6px 20px;
   border-radius: 6px;
+  text-align: center;
 }
 
 .menu__choice .menu__check {
+  position: absolute;
+  inset-inline-end: 4px;
   color: var(--dsw-alias-brand-primary);
 }
 
