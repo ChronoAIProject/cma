@@ -64,6 +64,7 @@ export function ProviderFields({
       />
       <Choice
         label="Agent target"
+        wrapOptionLabels
         value={target.type ?? 'profile'}
         options={[
           { value: 'profile', label: 'Create an agent from these settings' },

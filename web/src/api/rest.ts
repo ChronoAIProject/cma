@@ -113,7 +113,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         options,
       ),
     ...agentSettingsClient(),
-    ...messageFeedbackClient(),
+    ...messageFeedbackClient(sdk.agents),
     ...agentSkillsClient(),
     grantSandboxServiceAccess: async (id, services, options) => {
       await sdk.sandboxes.grantServiceAccess(id, { services: [...services] }, options);

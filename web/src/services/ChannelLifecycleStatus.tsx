@@ -1,4 +1,5 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { Badge } from '../ui/Badge';
 import type { ChannelCreationState } from './channelLifecycle';
 
 export function ChannelLifecycleStatus({
@@ -25,10 +26,10 @@ export function ChannelLifecycleStatus({
   if (compact) {
     if (state.kind === 'legacy' && !stale) return null;
     return (
-      <span className="page-header__chip">
+      <Badge tone={!stale && state.kind === 'complete' ? 'neutral' : 'warning'} wrap>
         {label}
         {stale ? ' — status stale' : ''}
-      </span>
+      </Badge>
     );
   }
   return (

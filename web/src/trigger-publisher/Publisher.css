@@ -24,7 +24,7 @@
   grid-template-columns: 240px minmax(0, 1fr);
   gap: 32px;
   width: 100%;
-  max-width: 1148px;
+  max-width: calc(1184px + 48px);
   margin: 0 auto;
   padding: 24px;
   overflow: auto;
@@ -33,6 +33,9 @@
 .trigger-rail,
 .trigger-field {
   min-width: 0;
+}
+.trigger-publisher__editor form {
+  max-width: var(--read-column);
 }
 .trigger-publisher p,
 .trigger-publisher dt,
@@ -82,6 +85,7 @@
 }
 .trigger-steps {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   list-style: none;
   margin: 0 0 24px;
@@ -89,7 +93,7 @@
 }
 .trigger-steps li {
   position: relative;
-  flex: 1;
+  flex: 1 1 min(100%, 3.75rem);
   min-width: 0;
   display: grid;
   grid-template-rows: max-content 1fr;
@@ -138,14 +142,6 @@
 .trigger-publisher textarea {
   resize: vertical;
   max-height: 520px;
-}
-.trigger-publisher select:focus-visible,
-.trigger-publisher textarea:focus-visible,
-.trigger-tabs button:focus-visible,
-.trigger-rail a:focus-visible,
-.trigger-code pre:focus-visible {
-  outline: none;
-  box-shadow: var(--dsw-ring-accent-soft);
 }
 .trigger-picker__controls,
 .trigger-field-pair {
@@ -223,7 +219,7 @@
 }
 .trigger-draft-badge text {
   fill: var(--dsw-alias-trigger-badge-light-label);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+  font-family: var(--dsw-font-family);
   font-size: 13px;
   font-weight: 600;
 }
@@ -326,28 +322,6 @@
   color: var(--dsw-alias-preview-dark-label);
   background: var(--dsw-alias-preview-dark-bg);
 }
-.trigger-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--dsw-alias-border-l2);
-}
-.trigger-tabs button {
-  min-height: 40px;
-  padding: 8px;
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: var(--dsw-alias-label-secondary);
-  font: var(--dsw-font-xs-13);
-  cursor: pointer;
-}
-.trigger-tabs button[aria-selected='true'] {
-  color: var(--dsw-alias-label-primary);
-  border-bottom-color: var(--dsw-alias-brand-primary);
-  font-weight: 600;
-}
 .trigger-code {
   margin: 16px 0;
   background: var(--dsw-alias-bg-layer-1);
@@ -441,7 +415,6 @@
   }
 }
 @media (max-width: 30rem) {
-  .trigger-tabs button,
   .trigger-publisher .button,
   .trigger-rail__mobile select {
     min-height: 44px;
