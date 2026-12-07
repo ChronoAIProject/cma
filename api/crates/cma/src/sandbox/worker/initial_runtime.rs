@@ -193,6 +193,7 @@ impl SandboxWorker {
 
 impl SandboxWorker {
     /// Complete Phase B after the allocation and the issuer return their durable results.
+    #[cfg(test)]
     pub(in crate::sandbox) async fn execute_cold_bootstrap(
         &self,
         store: &MongoSandboxStore,
@@ -207,22 +208,47 @@ impl SandboxWorker {
         ),
         PhaseBError,
     > {
+        self.execute_cold_bootstrap_with_bound(store, ctx, workspace, material, None)
+            .await
+    }
+
+    pub(in crate::sandbox) async fn execute_cold_bootstrap_with_bound(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        workspace: WorkspacePlan,
+        material: CredentialMaterial,
+        freshly_bound: Option<Sandbox>,
+    ) -> Result<
+        (
+            Sandbox,
+            SandboxCredentialAuthority,
+            BootstrapRuntimeResponse,
+        ),
+        PhaseBError,
+    > {
         if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
             || ctx.lease.phase != OpExecPhase::Executing
         {
             return Err(PhaseBError::CustodyLost);
         }
-        let current = store
-            .read_executing_create(ctx)
-            .await
-            .map_err(|_| retry(ctx))?
-            .ok_or(PhaseBError::CustodyLost)?;
+        let (current, freshly_bound) = match freshly_bound {
+            Some(bound) => (bound, true),
+            None => (
+                store
+                    .read_executing_create(ctx)
+                    .await
+                    .map_err(|_| retry(ctx))?
+                    .ok_or(PhaseBError::CustodyLost)?,
+                false,
+            ),
+        };
         if current.runtime.is_none() {
             return Err(retry(ctx));
         }
         let authority = material.authority.clone();
         let response = self
-            .bootstrap_initial_runtime(&current, ctx, workspace, material)
+            .bootstrap_initial_runtime(&current, ctx, workspace, material, freshly_bound)
             .await?;
         Ok((current, authority, response))
     }
@@ -235,18 +261,27 @@ impl SandboxWorker {
         ctx: &OperationContext,
         workspace: WorkspacePlan,
         material: CredentialMaterial,
+        freshly_bound: bool,
     ) -> Result<BootstrapRuntimeResponse, PhaseBError> {
         let credential = bootstrap_credential(sandbox, material)?;
         let request = cold_bootstrap_request(sandbox, ctx, credential, workspace)
             .map_err(|error| provider_failure(ctx, error))?;
         let adapter = self.dependencies.adapter.as_ref();
-        let handle = crate::sandbox::runtime_attachment::adopt_bound_runtime(
-            adapter,
-            sandbox,
-            &self.config.deployment_id,
-        )
-        .await
-        .map_err(|error| provider_failure(ctx, error))?;
+        let handle = if freshly_bound {
+            // `bind_cold_runtime` just provisioned, checked status, and saved
+            // this binding on the same adapter; `with_confirmed_sandbox_receiver`
+            // and Layer 4 provenance still verify the live receiver before Bootstrap.
+            let binding = sandbox.runtime.as_ref().ok_or(PhaseBError::Fatal)?;
+            layer3_adapter::RuntimeHandle(binding.runtime_id.clone())
+        } else {
+            crate::sandbox::runtime_attachment::adopt_bound_runtime(
+                adapter,
+                sandbox,
+                &self.config.deployment_id,
+            )
+            .await
+            .map_err(|error| provider_failure(ctx, error))?
+        };
         let identity = &request
             .provenance
             .as_ref()

@@ -23,9 +23,9 @@ impl SandboxWorker {
         store: &MongoSandboxStore,
         ctx: &OperationContext,
         parent: Sandbox,
-    ) -> Result<(), PhaseBError> {
+    ) -> Result<Option<Sandbox>, PhaseBError> {
         if parent.runtime.is_some() {
-            return Ok(());
+            return Ok(None);
         }
         require_sandbox_provider_placement(ctx)?;
         let use_journal = store
@@ -76,9 +76,12 @@ impl SandboxWorker {
                 journal,
                 Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, true, reservation)),
             )
-            .await;
+            .await
+            .map(Some);
         }
-        Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, false, reservation)).await
+        Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, false, reservation))
+            .await
+            .map(Some)
     }
 
     async fn bind_dispatched_cold_runtime(
@@ -88,13 +91,17 @@ impl SandboxWorker {
         mut parent: Sandbox,
         journaled: bool,
         reservation: Option<(RuntimeProvisionRequest, bool)>,
-    ) -> Result<(), PhaseBError> {
+    ) -> Result<Sandbox, PhaseBError> {
         let started = Instant::now();
+        let defer_execution_save = parent.lifecycle.home.is_none();
         if parent.work.execution.is_none() {
             parent.work.execution = Some(self.config.execution);
-            save_progress(store, ctx, &mut parent, None).await?;
+            if !defer_execution_save {
+                save_progress(store, ctx, &mut parent, None).await?;
+            }
         }
         let adapter = self.dependencies.adapter.as_ref();
+        let mut home_bound = false;
         if parent.lifecycle.home.is_none() {
             let policy = self.config.home_policy.clone().ok_or(PhaseBError::Fatal)?;
             let key = ctx.keys().supervisor_operation_key("home-allocation");
@@ -205,6 +212,7 @@ impl SandboxWorker {
                         native_pool: None,
                     }));
                     save_progress(store, ctx, &mut parent, release).await?;
+                    home_bound = true;
                 } else {
                     let pools =
                         crate::store::warm_pools_v2::MongoWarmPoolV2Store::for_sandbox_store(
@@ -241,7 +249,7 @@ impl SandboxWorker {
                 save_progress(store, ctx, &mut parent, release).await?;
             }
         }
-        loop {
+        while !home_bound {
             if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
                 home.native_pool.is_none() && home.receipt.is_none() && !home.released
             }) {
@@ -283,6 +291,7 @@ impl SandboxWorker {
             else {
                 break;
             };
+            home_bound = next.receipt.is_some();
             parent.lifecycle.home = Some(Box::new(next));
             save_progress(store, ctx, &mut parent, None).await?;
         }
@@ -330,7 +339,8 @@ impl SandboxWorker {
             bound_at: layer2_core::now_rfc3339(),
         });
         parent.lifecycle.runtime_generation_high_water = ctx.runtime_generation;
-        save_progress(store, ctx, &mut parent, None).await
+        save_progress(store, ctx, &mut parent, None).await?;
+        Ok(parent)
     }
 }
 
