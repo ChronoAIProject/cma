@@ -292,3 +292,22 @@ async fn typed_assignment_refusals_are_distinguished_from_retryable_socket_error
     assert_eq!(parsed["error"], "runtime_assignment_rejected");
     assert_eq!(parsed["refusal"], true);
 }
+
+#[tokio::test]
+async fn sync_assignment_retries_until_socket_binds() {
+    let directory = Directory::new();
+    let request = directory.request();
+    let path = directory.socket();
+    let bind_path = path.clone();
+    let server_task = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        AssignmentServer::start(bind_path, "original-pod".into(), BTreeMap::new())
+            .await
+            .unwrap()
+    });
+    let receipt = assign(&path, &request).await.unwrap();
+    receipt.validate_for(&request).unwrap();
+    let (_server, ready) = server_task.await.unwrap();
+    let assigned = ready.await.unwrap();
+    assert_eq!(assigned.config.sandbox_id, "sbx_claimed");
+}

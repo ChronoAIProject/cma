@@ -54,6 +54,8 @@ mod resource_network;
 mod resources;
 mod retirement_archive;
 mod retirement_format;
+mod shutdown;
+pub(crate) use shutdown::ShutdownSignal;
 mod skills;
 mod snapshot_export;
 mod supervisor;
@@ -136,6 +138,9 @@ fn try_run_sync_command(arguments: &[std::ffi::OsString]) -> Option<Result<(), S
             .map_err(|error| format!("initialize persistent home: {error}")),
         );
     }
+    if arguments.len() == 1 && arguments[0] == "--assign-runtime" {
+        return Some(pool_bootstrap::assign_from_stdio());
+    }
     None
 }
 
@@ -143,15 +148,6 @@ fn main() {
     let arguments: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if let Some(result) = try_run_sync_command(&arguments) {
         result.unwrap_or_else(|error| exit_with_error(error));
-        return;
-    }
-    if arguments.len() == 1 && arguments[0] == "--assign-runtime" {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap_or_else(|error| exit_with_error(error))
-            .block_on(pool_bootstrap::assign_from_stdio())
-            .unwrap_or_else(|error| exit_with_error(error));
         return;
     }
     // Initialize machine-id and bind the bootstrap socket before Tokio/tracing
@@ -287,9 +283,6 @@ async fn run_arguments_with_prebound(
             .await
             .map_err(|error| error.to_string());
     }
-    if arguments.len() == 1 && arguments[0] == "--assign-runtime" {
-        return pool_bootstrap::assign_from_stdio().await;
-    }
     let qualification = publication_qualification::requested(&arguments);
     let waiting =
         qualification || (arguments.len() == 1 && arguments[0] == "--wait-for-assignment");
@@ -387,7 +380,7 @@ async fn run_arguments_with_prebound(
         );
     }
     if shutdown.is_triggered() {
-        supervisor.shutdown_desktop().await;
+        shutdown::shutdown_desktop_if_not_pid1(&supervisor).await;
         return Ok(());
     }
     let listener = tokio::net::TcpListener::bind(bind)
@@ -401,21 +394,7 @@ async fn run_arguments_with_prebound(
         "runtime supervisor listening"
     );
     let router = runtime_router(supervisor.clone(), control_auth);
-    // Runtime WebSockets carry interactive desktop and conversation frames.
-    // Flush small frames immediately instead of waiting for TCP coalescing.
-    use axum::serve::ListenerExt as _;
-    let listener = listener.tap_io(|stream| {
-        if let Err(error) = stream.set_nodelay(true) {
-            tracing::warn!(%error, "could not disable runtime TCP coalescing");
-        }
-    });
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async move {
-            shutdown.wait().await;
-            supervisor.shutdown_desktop().await;
-        })
-        .await
-        .map_err(|error| format!("serve runtime supervisor: {error}"))
+    shutdown::serve_with_bounded_drain(listener, router, supervisor, shutdown).await
 }
 
 fn runtime_router(
@@ -440,60 +419,5 @@ fn require_serving_contract(version: &str) -> failure::Result<()> {
             "runtime_contract_unsupported",
             "runtime serving requires contract 4",
         ))
-    }
-}
-
-pub(crate) struct ShutdownSignal {
-    triggered: tokio::sync::watch::Receiver<bool>,
-}
-
-impl ShutdownSignal {
-    fn install() -> Self {
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        #[cfg(unix)]
-        let mut terminate =
-            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-                Ok(signal) => Some(signal),
-                Err(error) => {
-                    tracing::warn!(%error, "could not install termination signal handler");
-                    None
-                }
-            };
-        tokio::spawn(async move {
-            let interrupt = async {
-                if let Err(error) = tokio::signal::ctrl_c().await {
-                    tracing::warn!(%error, "could not install interrupt signal handler");
-                    std::future::pending::<()>().await;
-                }
-            };
-            #[cfg(unix)]
-            let terminate = async move {
-                match terminate.as_mut() {
-                    Some(signal) => {
-                        signal.recv().await;
-                    }
-                    None => std::future::pending::<()>().await,
-                }
-            };
-            #[cfg(not(unix))]
-            let terminate = std::future::pending::<()>();
-            tokio::select! {
-                () = interrupt => {}
-                () = terminate => {}
-            }
-            let _ = tx.send(true);
-        });
-        Self { triggered: rx }
-    }
-
-    pub(crate) fn is_triggered(&self) -> bool {
-        *self.triggered.borrow()
-    }
-
-    pub(crate) async fn wait(&mut self) {
-        if *self.triggered.borrow() {
-            return;
-        }
-        let _ = self.triggered.wait_for(|triggered| *triggered).await;
     }
 }

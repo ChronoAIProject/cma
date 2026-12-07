@@ -1713,3 +1713,60 @@ async fn startup_verify_session_resume_skips_model_list_history_and_deferred_met
     .await;
     assert!(h.codex_calls().iter().any(|(m, _)| m == "model/list"));
 }
+
+#[tokio::test]
+async fn pipelined_initialize_and_startup_verify_session_resume_succeeds_and_uninitialized_refuses()
+{
+    let mut h = TestHarness::start(
+        StopCoordinator::new(false, false),
+        MockCodexState::default(),
+    )
+    .await;
+    let refused = h
+        .call_raw(
+            "session/resume",
+            json!({
+                "sessionId": "before-init",
+                "cwd": "/workspace",
+                "mcpServers": [],
+                "_meta": { "cma": { "startupVerify": true } }
+            }),
+        )
+        .await;
+    assert_eq!(
+        refused["error"]["data"]["details"],
+        "Bridge has not been initialized"
+    );
+
+    h.send_raw(&json!({
+        "jsonrpc": "2.0",
+        "id": "pipe-init",
+        "method": "initialize",
+        "params": { "protocolVersion": 1, "clientCapabilities": {} }
+    }));
+    h.send_raw(&json!({
+        "jsonrpc": "2.0",
+        "id": "pipe-resume",
+        "method": "session/resume",
+        "params": {
+            "sessionId": "retained-pipelined",
+            "cwd": "/workspace",
+            "mcpServers": [],
+            "_meta": { "cma": { "startupVerify": true } }
+        }
+    }));
+
+    let init = h
+        .wait_for(|f| f.get("id") == Some(&json!("pipe-init")) && f.get("method").is_none())
+        .await;
+    let resume = h
+        .wait_for(|f| f.get("id") == Some(&json!("pipe-resume")) && f.get("method").is_none())
+        .await;
+    assert!(init.get("error").is_none(), "init error: {init}");
+    assert!(resume.get("error").is_none(), "resume error: {resume}");
+    assert!(resume["result"].is_object());
+    assert!(h
+        .codex_calls()
+        .iter()
+        .any(|(m, p)| m == "thread/resume" && p["threadId"] == "retained-pipelined"));
+}

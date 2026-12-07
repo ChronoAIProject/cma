@@ -306,28 +306,11 @@ fn emit_typed_assignment_refusal(code: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
-pub(crate) async fn assign_from_stdio() -> Result<(), String> {
-    let bytes = tokio::time::timeout(
-        IO_TIMEOUT,
-        tokio::task::spawn_blocking(|| {
-            use std::io::Read;
-            let mut bytes = Vec::new();
-            std::io::stdin()
-                .take(MAX_RUNTIME_BOOTSTRAP_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|_| "cannot read runtime assignment")?;
-            if bytes.len() > MAX_RUNTIME_BOOTSTRAP_BYTES {
-                return Err("runtime assignment exceeds its bound");
-            }
-            Ok(bytes)
-        }),
-    )
-    .await
-    .map_err(|_| "runtime assignment input timed out")?
-    .map_err(|_| "runtime assignment input task failed")??;
+pub(crate) fn assign_from_stdio() -> Result<(), String> {
+    let bytes = socket::read_stdin_bounded(MAX_RUNTIME_BOOTSTRAP_BYTES, IO_TIMEOUT)?;
     let request: RuntimeBootstrapRequest =
         serde_json::from_slice(&bytes).map_err(|_| "invalid runtime assignment input")?;
-    let receipt = match assign(&socket_path(), &request).await {
+    let receipt = match assign_sync(&socket_path(), &request) {
         Ok(receipt) => receipt,
         Err(AssignError::Refused { code, message }) => {
             emit_typed_assignment_refusal(code);
@@ -343,7 +326,7 @@ pub(crate) async fn assign_from_stdio() -> Result<(), String> {
         .map_err(|_| "cannot write runtime assignment receipt".into())
 }
 
-async fn assign(
+fn assign_sync(
     path: &Path,
     request: &RuntimeBootstrapRequest,
 ) -> Result<RuntimeBootstrapReceipt, AssignError> {
@@ -355,41 +338,37 @@ async fn assign(
         code: "invalid_runtime_assignment_request",
         message: "invalid runtime assignment input",
     })?;
-    tokio::time::timeout(IO_TIMEOUT, async {
-        let mut stream = UnixStream::connect(path).await.map_err(|_| {
-            AssignError::Retryable("runtime assignment socket is unavailable".into())
-        })?;
-        stream
-            .write_all(&bytes)
-            .await
-            .map_err(|_| AssignError::Retryable("cannot send runtime assignment".into()))?;
-        stream
-            .shutdown()
-            .await
-            .map_err(|_| AssignError::Retryable("cannot finish runtime assignment input".into()))?;
-        let bytes = read_bounded(stream, 1024)
-            .await
-            .map_err(AssignError::Retryable)?;
-        match serde_json::from_slice::<Reply>(&bytes).map_err(|_| {
-            AssignError::Retryable("invalid runtime assignment acknowledgement".into())
-        })? {
-            Reply::Accepted { receipt } => {
-                receipt
-                    .validate_for(request)
-                    .map_err(|_| AssignError::Refused {
-                        code: "runtime_assignment_receipt_mismatch",
-                        message: "runtime assignment receipt mismatch",
-                    })?;
-                Ok(receipt)
-            }
-            Reply::Rejected => Err(AssignError::Refused {
-                code: "runtime_assignment_rejected",
-                message: "runtime assignment was rejected",
-            }),
+    let reply = socket::exchange_assignment_sync(path, &bytes, 1024, IO_TIMEOUT)
+        .map_err(|message| AssignError::Retryable(message.into()))?;
+    match serde_json::from_slice::<Reply>(&reply)
+        .map_err(|_| AssignError::Retryable("invalid runtime assignment acknowledgement".into()))?
+    {
+        Reply::Accepted { receipt } => {
+            receipt
+                .validate_for(request)
+                .map_err(|_| AssignError::Refused {
+                    code: "runtime_assignment_receipt_mismatch",
+                    message: "runtime assignment receipt mismatch",
+                })?;
+            Ok(receipt)
         }
-    })
-    .await
-    .map_err(|_| AssignError::Retryable("runtime assignment timed out".into()))?
+        Reply::Rejected => Err(AssignError::Refused {
+            code: "runtime_assignment_rejected",
+            message: "runtime assignment was rejected",
+        }),
+    }
+}
+
+#[cfg(test)]
+async fn assign(
+    path: &Path,
+    request: &RuntimeBootstrapRequest,
+) -> Result<RuntimeBootstrapReceipt, AssignError> {
+    let path = path.to_path_buf();
+    let request = request.clone();
+    tokio::task::spawn_blocking(move || assign_sync(&path, &request))
+        .await
+        .map_err(|_| AssignError::Retryable("runtime assignment task failed".into()))?
 }
 
 async fn read_bounded(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>, String> {

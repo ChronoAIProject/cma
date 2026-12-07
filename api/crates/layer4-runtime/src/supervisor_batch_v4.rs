@@ -1,15 +1,15 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use layer3_adapter::wire::v4::{
-    AgentFault, AgentReopenOutcome, ReopenAgent, Reopened, RestoreAndReopenBatchPayload,
+    AgentFault, AgentReopenOutcome, ReopenAgent, RestoreAndReopenBatchPayload,
     RestoreAndReopenBatchReceipt, RetainedDirectoryTombstone,
 };
 use layer3_adapter::AgentSlot;
 
-use super::agent::receipts::{invalid_slot_record, SlotBinding, SlotWriter};
+use super::agent::receipts::SlotBinding;
+use super::agent::slot_v4::{ConfirmedBatchReopen, PublishedBatchReopen};
 use super::agent_process::SlotSpawnMode;
-use super::agent_recovery::matches_retained_plan;
 use super::workspace_reconciliation::verified_writer_worktree;
 use super::Supervisor;
 use crate::config::RuntimeConfig;
@@ -18,6 +18,10 @@ use crate::mutation_ledger::{Fenced, MutationPermit};
 use crate::paths::{safe_component, safe_relative};
 use crate::workspace_removal_paths::{inspect_live, Presence};
 use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath};
+
+#[path = "supervisor_batch_v4_writers.rs"]
+mod writers;
+pub(in crate::supervisor) use writers::write_slot_bindings_batch;
 
 impl Supervisor {
     pub(crate) async fn restore_and_reopen_batch_effect(
@@ -44,11 +48,19 @@ impl Supervisor {
         let frame = self
             .validate_bootstrap_credential(&rt_op_id, credential)
             .await?;
-        let mut prior_faults = match self.clear_prior_batch_slot_writers(permit, &agents).await? {
-            Ok(faults) => faults,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        if !pending_dir_tombstones.is_empty() {
+        let (mut prior_faults, preclaimed) = if pending_dir_tombstones.is_empty() {
+            match self
+                .clear_and_claim_batch_slot_writers(permit, &rt_op_id, &frame, &agents)
+                .await?
+            {
+                Ok(result) => result,
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+        } else {
+            let prior_faults = match self.clear_prior_batch_slot_writers(permit, &agents).await? {
+                Ok(faults) => faults,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
             let live = self.agents.read().await;
             let protected_paths = agents
                 .iter()
@@ -76,14 +88,15 @@ impl Supervisor {
             {
                 return Ok(Err(refusal));
             }
-        }
-        self.activate_bootstrap_credential(&frame).await?;
-        let preclaimed = match self
-            .claim_batch_slot_writers(permit, &rt_op_id, &agents, &prior_faults)
-            .await?
-        {
-            Ok(claimed) => claimed,
-            Err(refusal) => return Ok(Err(refusal)),
+            self.activate_bootstrap_credential(&frame).await?;
+            let preclaimed = match self
+                .claim_batch_slot_writers(permit, &rt_op_id, &agents, &prior_faults)
+                .await?
+            {
+                Ok(claimed) => claimed,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            (prior_faults, preclaimed)
         };
 
         let outcomes = futures_util::future::join_all(agents.into_iter().map(|agent| {
@@ -96,94 +109,57 @@ impl Supervisor {
             self.reopen_batch_slot(permit, &rt_op_id, agent, fault, spawn_mode)
         }))
         .await;
-        let mut agents = Vec::with_capacity(outcomes.len());
+        let mut results = Vec::with_capacity(outcomes.len());
+        let mut pending_publish = Vec::with_capacity(outcomes.len());
         // All in-flight slots settle before deciding the batch outcome, so a
         // retry can recover exact per-slot evidence in the same order.
-        for outcome in outcomes {
+        for (index, outcome) in outcomes.into_iter().enumerate() {
             match outcome? {
-                Ok(Ok(reopened)) => agents.push(AgentReopenOutcome::Reopened(reopened)),
-                Ok(Err(fault)) => agents.push(AgentReopenOutcome::AgentFault(fault)),
+                Ok(Ok(confirmed)) => {
+                    pending_publish.push((index, confirmed));
+                    results.push(None);
+                }
+                Ok(Err(fault)) => results.push(Some(AgentReopenOutcome::AgentFault(fault))),
                 Err(refusal) => return Ok(Err(refusal)),
             }
         }
-        Ok(Ok(RestoreAndReopenBatchReceipt { rt_op_id, agents }))
-    }
-
-    async fn claim_batch_slot_writers(
-        &self,
-        permit: &MutationPermit,
-        operation: &str,
-        agents: &[ReopenAgent],
-        prior_faults: &BTreeMap<AgentSlot, RuntimeError>,
-    ) -> Fenced<HashSet<AgentSlot>> {
-        if agents.len() <= 1 {
-            return Ok(Ok(HashSet::new()));
-        }
-        let _worktree = self.worktree_gate.lock().await;
-        let _spawn = self.spawn_slot_gate.lock().await;
-        let live = self.agents.read().await;
-        let mut claimed_slots = live.len();
-        let mut claimed_cwds: HashSet<String> = live
-            .values()
-            .map(|process| process.launch.cwd.clone())
-            .collect();
-        let mut candidates = Vec::with_capacity(agents.len());
-        for agent in agents {
-            if prior_faults.contains_key(&agent.agent_id)
-                || live.contains_key(&agent.agent_id)
-                || claimed_slots >= super::MAX_AGENT_SLOTS
-                || claimed_cwds.contains(&agent.cwd)
+        if !pending_publish.is_empty() {
+            let published = match self
+                .publish_confirmed_conversations_batch(permit, &rt_op_id, pending_publish)
+                .await?
             {
-                continue;
-            }
-            let Ok(Some(binding)) = SlotBinding::read(&self.config, &agent.agent_id) else {
-                continue;
+                Ok(published) => published,
+                Err(refusal) => return Ok(Err(refusal)),
             };
-            if binding.writer.is_some()
-                || !matches_retained_plan(&self.config, &binding, agent)
-                || !Path::new(&agent.cwd).join(".git").is_file()
-                || crate::conversation::verify_named(
-                    Path::new(&agent.home),
-                    &agent.conversation_id.0,
-                )
-                .is_err()
-                || self.validate_slot_launch_plan(&agent.launch).is_err()
+            for PublishedBatchReopen {
+                index,
+                agent_id,
+                outcome,
+            } in published
             {
-                continue;
-            }
-            claimed_slots += 1;
-            claimed_cwds.insert(agent.cwd.clone());
-            candidates.push(binding);
-        }
-        drop(live);
-        if candidates.len() <= 1 {
-            return Ok(Ok(HashSet::new()));
-        }
-        let writer = SlotWriter {
-            boot: self.boot_id.clone(),
-            operation: operation.to_owned(),
-        };
-        let config = self.config.clone();
-        self.mutations
-            .mutation_ledger()?
-            .publish_mutation(permit, move || {
-                let mut to_write = Vec::with_capacity(candidates.len());
-                for previous in candidates {
-                    if let Ok(Some(mut current)) = SlotBinding::read(&config, &previous.slot) {
-                        if current.same_writer_lineage(&previous) {
-                            current.writer = Some(writer.clone());
-                            to_write.push(current);
-                        }
+                results[index] = Some(match outcome {
+                    Ok(reopened) => AgentReopenOutcome::Reopened(reopened),
+                    Err(error) => {
+                        tracing::warn!(
+                            operation = rt_op_id.as_str(),
+                            slot = agent_id.as_str(),
+                            code = error.code,
+                            "retained slot did not reopen"
+                        );
+                        AgentReopenOutcome::AgentFault(AgentFault {
+                            agent_id,
+                            code: error.code,
+                            detail: "the retained conversation could not be reopened".into(),
+                        })
                     }
-                }
-                let mut batch_faults = BTreeMap::new();
-                Ok(write_slot_bindings_batch(
-                    &config,
-                    to_write,
-                    &mut batch_faults,
-                ))
-            })
-            .await
+                });
+            }
+        }
+        let agents = results
+            .into_iter()
+            .map(|outcome| outcome.expect("every batch slot settled"))
+            .collect();
+        Ok(Ok(RestoreAndReopenBatchReceipt { rt_op_id, agents }))
     }
 
     async fn reopen_batch_slot(
@@ -193,19 +169,23 @@ impl Supervisor {
         agent: ReopenAgent,
         prior_fault: Option<RuntimeError>,
         spawn_mode: SlotSpawnMode,
-    ) -> Fenced<std::result::Result<Reopened, AgentFault>> {
+    ) -> Fenced<std::result::Result<ConfirmedBatchReopen, AgentFault>> {
         let agent_id = agent.agent_id.clone();
         let conversation_id = agent.conversation_id.clone();
         let prior_failed = prior_fault.is_some();
         let result = match prior_fault {
             Some(error) => Err(error),
-            None => self.reopen_slot(permit, operation, agent, spawn_mode).await,
+            None => {
+                self.reopen_slot_unpub(permit, operation, agent, spawn_mode)
+                    .await
+            }
         };
         match result {
-            Ok(Ok(reopened))
-                if reopened.agent_id == agent_id && reopened.conversation_id == conversation_id =>
+            Ok(Ok(confirmed))
+                if confirmed.agent_id == agent_id
+                    && confirmed.conversation_id == conversation_id =>
             {
-                Ok(Ok(Ok(reopened)))
+                Ok(Ok(Ok(confirmed)))
             }
             Ok(Ok(_)) => Err(RuntimeError::unavailable(
                 "retained_reopen_receipt_mismatch",
@@ -231,72 +211,6 @@ impl Supervisor {
             Err(error) => Err(error),
         }
     }
-}
-
-pub(in crate::supervisor) fn write_slot_bindings_batch(
-    config: &RuntimeConfig,
-    bindings: Vec<SlotBinding>,
-    faults: &mut BTreeMap<AgentSlot, RuntimeError>,
-) -> HashSet<AgentSlot> {
-    let mut staged = Vec::with_capacity(bindings.len());
-    let mut dirty = BTreeSet::new();
-    for binding in bindings {
-        match binding.stage_write_with_dirty_dirs(config, &mut dirty) {
-            Ok(record) => staged.push((binding.slot, record)),
-            Err(_) => {
-                faults.insert(binding.slot, invalid_slot_record());
-            }
-        }
-    }
-    if staged.is_empty() {
-        return HashSet::new();
-    }
-    let (mut entries, files): (Vec<_>, Vec<_>) = staged
-        .into_iter()
-        .map(|(slot, record)| ((slot, record.staged, record.record), record.file))
-        .unzip();
-    let dirs: Vec<PathBuf> = dirty.into_iter().collect();
-    if crate::fs_durability::sync_files_and_dirs(&files, &dirs).is_err() {
-        let dirs_ok = crate::fs_durability::sync_dir_set(dirs.into_iter().collect()).is_ok();
-        let mut synced = Vec::with_capacity(entries.len());
-        for (entry, file) in entries.into_iter().zip(files) {
-            if dirs_ok && file.sync_all().is_ok() {
-                synced.push(entry);
-            } else {
-                faults.insert(entry.0, invalid_slot_record());
-            }
-        }
-        entries = synced;
-    } else {
-        drop(files);
-    }
-    let mut renamed = Vec::with_capacity(entries.len());
-    let mut parents = BTreeSet::new();
-    for (slot, staged_path, record_path) in entries {
-        if std::fs::rename(&staged_path, &record_path).is_ok() {
-            let parent = record_path
-                .parent()
-                .expect("slot record has an agent directory")
-                .to_path_buf();
-            parents.insert(parent.clone());
-            renamed.push((slot, parent));
-        } else {
-            faults.insert(slot, invalid_slot_record());
-        }
-    }
-    let mut written = HashSet::with_capacity(renamed.len());
-    if crate::fs_durability::sync_dir_set(parents).is_ok() {
-        written.extend(renamed.into_iter().map(|(slot, _)| slot));
-    } else {
-        for (slot, parent) in renamed {
-            if crate::fs_durability::sync_directory(&parent).is_ok() {
-                written.insert(slot);
-            } else {
-                faults.insert(slot, invalid_slot_record());
-            }
-        }
-    }
-    written
 }
 
 fn validate_agents(config: &RuntimeConfig, agents: &[ReopenAgent]) -> Result<()> {
