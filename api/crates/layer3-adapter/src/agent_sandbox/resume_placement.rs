@@ -1,10 +1,7 @@
 //! A scheduling preference may reuse an attachment on the stopped Pod's node.
 use super::{model, rejected, AgentSandboxClient, NativePoolHomeOrigin, Result};
 use crate::{provider::ProviderSandboxRequest, provider_request_digest};
-use k8s_openapi::api::{
-    core::v1::{PersistentVolume, Pod},
-    storage::v1::VolumeAttachment,
-};
+use k8s_openapi::api::{core::v1::PersistentVolume, storage::v1::VolumeAttachment};
 use kube::{api::DynamicObject, Api, Client, ResourceExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -280,40 +277,34 @@ fn decode<T: DeserializeOwned>(member: &DynamicObject, name: &str) -> Result<Opt
         .transpose()
 }
 
-pub(super) enum ObservedPausePod {
-    Unchecked,
-    NoDeleteNeeded,
-    Running(Pod),
-}
-
 impl AgentSandboxClient {
     pub(super) async fn capture_pause_node(
         &self,
         member: &DynamicObject,
         request: &ProviderSandboxRequest,
         patch: &mut Value,
-    ) -> Result<ObservedPausePod> {
+    ) -> Result<()> {
         if member.annotations().contains_key(PAUSE_NODE) {
             patch["metadata"]["annotations"][PAUSE_NODE] = Value::Null;
         }
         if self.resume_attachments.is_none() {
-            return Ok(ObservedPausePod::Unchecked);
+            return Ok(());
         }
         let Some(origin) = member.annotations().get(super::NATIVE_HOME_ANNOTATION) else {
-            return Ok(ObservedPausePod::Unchecked);
+            return Ok(());
         };
         let origin: NativePoolHomeOrigin =
             serde_json::from_str(origin).map_err(|_| rejected("invalid native home origin"))?;
         if !origin.claim.request.home.policy.is_native_vct() {
-            return Ok(ObservedPausePod::Unchecked);
+            return Ok(());
         }
         let name = member.name_any();
         let pod = match tokio::time::timeout(READ_TIMEOUT, self.pods.get_opt(&name)).await {
             Ok(Ok(Some(pod))) => pod,
-            Ok(Ok(None)) => return Ok(ObservedPausePod::NoDeleteNeeded),
+            Ok(Ok(None)) => return Ok(()),
             _ => {
                 tracing::debug!("native resume placement could not observe the predecessor Pod");
-                return Ok(ObservedPausePod::Unchecked);
+                return Ok(());
             }
         };
         let claim = origin.storage_reference()?;
@@ -321,14 +312,13 @@ impl AgentSandboxClient {
             || pod.metadata.deletion_timestamp.is_some()
             || pod.uid().is_none()
         {
-            return Ok(ObservedPausePod::NoDeleteNeeded);
+            return Ok(());
         }
-        let observed = ObservedPausePod::Running(pod.clone());
         let Some(spec) = pod.spec.as_ref() else {
-            return Ok(observed);
+            return Ok(());
         };
         let Some(node) = spec.node_name.as_ref().filter(|node| valid_node(node)) else {
-            return Ok(observed);
+            return Ok(());
         };
         if !spec.volumes.as_ref().is_some_and(|volumes| {
             volumes.iter().any(|volume| {
@@ -338,7 +328,7 @@ impl AgentSandboxClient {
                     .is_some_and(|volume| volume.claim_name == claim)
             })
         }) {
-            return Ok(observed);
+            return Ok(());
         }
         if let Some(observed_at_ms) = unix_millis() {
             let prior = PauseNode {
@@ -350,7 +340,7 @@ impl AgentSandboxClient {
             };
             patch["metadata"]["annotations"][PAUSE_NODE] = json!(encode(&prior)?);
         }
-        Ok(observed)
+        Ok(())
     }
 
     pub(super) async fn admit_resume_placement(
