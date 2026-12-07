@@ -62,10 +62,8 @@ export function TaskComposer({
           />
         )}
         <div className="task-home__footer">
-          <div className="task-home__toolbar">
-            {children}
-            <span className="task-home__model">Default model</span>
-          </div>
+          <div className="task-home__toolbar">{children}</div>
+          <span className="task-home__model">Default model</span>
           {template && onClearTemplate ? (
             <Button variant="ghost" placement="task-home__write" onClick={onClearTemplate}>
               Write a task without a template

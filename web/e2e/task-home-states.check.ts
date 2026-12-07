@@ -143,6 +143,20 @@ for (const theme of ['light', 'dark']) {
       await page.goto('/');
       await settle(page, width);
       await expect(page.getByRole('button', { name: 'Add git repo' })).toBeEnabled();
+      if (width === 390) {
+        const composer = page.locator('.task-home__composer');
+        const cloud = await composer.getByRole('button', { name: /^Cloud computer/ }).boundingBox();
+        const repo = await composer.getByRole('button', { name: 'Add git repo' }).boundingBox();
+        const model = await composer.getByText('Default model', { exact: true }).boundingBox();
+        const shortcut = await composer.locator('.task-home__shortcut').boundingBox();
+        const start = await composer.getByRole('button', { name: 'Start task' }).boundingBox();
+        expect((await composer.boundingBox())!.height).toBeLessThanOrEqual(192);
+        expect(repo!.y).toBe(cloud!.y);
+        expect(model!.y).toBe(shortcut!.y);
+        expect(model!.y).toBeGreaterThanOrEqual(start!.y);
+        expect(model!.y + model!.height).toBeLessThanOrEqual(start!.y + start!.height);
+        expect(start!.y).toBeGreaterThanOrEqual(cloud!.y + cloud!.height);
+      }
       await capture('empty');
       await page.getByRole('button', { name: /^Cloud computer/ }).click();
       await expect(
