@@ -194,6 +194,12 @@ test('LOCAL expanded navigation fits its rail and still scrolls vertically', asy
   const tasks = mode.getByRole('button', { name: 'Tasks', exact: true });
   const environments = mode.getByRole('button', { name: 'Environments', exact: true });
   await expect(tasks).toHaveAttribute('aria-pressed', 'true');
+  const current = list.locator('[data-node-id="agent:agt_contract"][aria-selected="true"]');
+  await expect(current).toHaveCSS('height', '48px');
+  await expect(current.locator('.tree-row__name')).toHaveCSS('font-weight', '600');
+  expect(
+    await current.evaluate((row) => getComputedStyle(row, '::before').borderInlineStartWidth),
+  ).toBe('2px');
   await expectTruncation('agent:agt_rail_0');
   await expectRailFits(list);
   await environments.click();
@@ -298,12 +304,12 @@ test('LOCAL shell resize preserves draft, desktop navigation width and manual co
     page.getByRole('button', { name: 'Show Agent computer', exact: true }),
   ).toHaveAttribute('aria-expanded', 'false');
   await input.fill('Keep this draft while resizing the full shell.');
-  await settleShell(page, 1440, 264);
+  await settleShell(page, 1440, 272);
   const handle = (await page.getByRole('separator', { name: 'Resize navigation' }).boundingBox())!;
   const startX = handle.x + handle.width / 2;
   await page.mouse.move(startX, handle.y + 40);
   await page.mouse.down();
-  await page.mouse.move(startX + 56, handle.y + 40, { steps: 4 });
+  await page.mouse.move(startX + 48, handle.y + 40, { steps: 4 });
   await page.mouse.up();
   await settleShell(page, 1440, 320);
   for (const width of [390, 320, 1440]) {
@@ -419,7 +425,7 @@ test('LOCAL system text scales user and Agent content together without changing 
     await expect(
       page.getByRole('button', { name: 'Show Agent computer', exact: true }),
     ).toHaveAttribute('aria-expanded', 'false');
-    await settleShell(page, 1440, 264);
+    await settleShell(page, 1440, 272);
     await expect(page.locator('.agent-content h2')).toHaveText('Example');
     await expect(
       page.locator('.message--user').getByRole('button', { name: /^(Helpful|Needs improvement)$/ }),
@@ -480,7 +486,7 @@ test('LOCAL system text scales user and Agent content together without changing 
         path: info.outputPath(`conversation-${name.toLowerCase()}-320.png`),
       });
       await page.setViewportSize({ width: 1440, height: 900 });
-      await settleShell(page, 1440, 264);
+      await settleShell(page, 1440, 272);
     }
     expect(fixture.writes).toEqual([]);
     expect(fixture.boundary.writes).toEqual([]);

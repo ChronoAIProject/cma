@@ -3,7 +3,7 @@
   flex-direction: column;
   box-sizing: border-box;
   height: 100%;
-  padding: 10px 12px;
+  padding: 12px 10px 10px;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-specific-sidebar-fill);
   --cma-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
@@ -62,10 +62,6 @@
   border-radius: 8px;
   color: var(--dsw-alias-label-secondary);
 }
-/*
- * Plain rows, never filled at rest: the list of Agents below is what the
- * sidebar is for, so the actions above it must not out-shout it (§10).
- */
 .sidebar__new,
 .sidebar__search,
 .sidebar__link {
@@ -83,6 +79,19 @@
 .sidebar__search span {
   flex: 1;
   min-width: 0;
+}
+.sidebar__new {
+  gap: 10px;
+  min-height: 34px;
+  padding-inline: 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-inline-start-width: 3px;
+  border-radius: 9px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+.sidebar__new--active {
+  border-color: var(--dsw-alias-border-l2);
+  border-inline-start-color: var(--dsw-alias-brand-primary);
 }
 .sidebar__new[aria-disabled='true'] {
   opacity: 0.4;
@@ -104,6 +113,9 @@
   font-family: var(--ds-font-family-code);
   font-size: 0.6875rem;
   line-height: 1.125rem;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 4px;
+  padding: 0 4px;
 }
 .sidebar__link {
   text-decoration: none;
@@ -128,6 +140,7 @@
 .sidebar__sign-in:hover {
   background: var(--dsw-alias-button-primary-hover);
 }
+.sidebar__link[aria-current='page']:hover,
 .sidebar__link[aria-current='page'] {
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-specific-sidebar-nav-item-active);
@@ -145,19 +158,10 @@
   margin-bottom: 12px;
 }
 .sidebar__toggle:hover,
-.sidebar__new:hover:not([aria-disabled='true']),
+.sidebar__new:hover:not([aria-disabled='true'], .sidebar__new--active),
 .sidebar__search:hover,
 .sidebar__link:hover {
   background: var(--dsw-alias-interactive-bg-hover);
-}
-.sidebar__toggle:focus-visible,
-.sidebar__new:focus-visible,
-.sidebar__search:focus-visible,
-.sidebar__link:focus-visible,
-.sidebar__sign-in:focus-visible,
-.sidebar__brand:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
 }
 .sidebar__navigation {
   display: flex;
@@ -179,6 +183,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  padding: 4px;
+  scroll-padding: 4px;
 }
 /* The available navigation height also depends on the sidebar controls. */
 .sidebar__navigation:has(> .manager-navigation[data-navigation-view='sandbox']) {
@@ -195,11 +201,25 @@
 .manager-navigation[data-navigation-view='sandbox'] > [data-navigation-footer] {
   max-height: none;
 }
+@media (max-width: 15rem) and (max-height: 30rem) {
+  .sidebar__navigation {
+    overflow-y: auto;
+    scroll-padding-block: 4px;
+  }
+  .manager-navigation,
+  .manager-navigation__list {
+    flex: none;
+  }
+}
 .sidebar__account {
   min-width: 0;
   flex: none;
   margin-top: auto;
   padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .sidebar--collapsed .sidebar__head {
   flex-direction: column;
@@ -236,6 +256,7 @@
 }
 .navigation-filters__bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   min-width: 0;
@@ -245,7 +266,8 @@
 }
 .navigation-filters__views {
   display: flex;
-  flex: 1;
+  flex: 1 1 max-content;
+  flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
 }
@@ -320,11 +342,6 @@
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.navigation-filters__toggle:focus-visible,
-.navigation-filters__clear:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
 .navigation-filters__panel {
   display: grid;
   gap: 8px;
@@ -381,28 +398,9 @@
   }
 }
 
-.sidebar__new--active {
-  background: var(--dsw-specific-sidebar-new-current);
-}
 .sidebar__new--active > svg,
 .sidebar__link[aria-current='page'] > svg {
   color: var(--dsw-alias-brand-primary);
-}
-.sidebar__kbd {
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 4px;
-  padding: 0 4px;
-}
-
-.sidebar__link[aria-current='page']:hover {
-  background: var(--dsw-specific-sidebar-nav-item-active);
-}
-
-.sidebar__account {
-  border-top: 1px solid var(--dsw-alias-border-l1);
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 .sidebar__account > :not(.sidebar__settings) {
   flex: 1;
@@ -422,7 +420,6 @@
 }
 
 .sidebar--collapsed .sidebar__account {
-  border-top: 1px solid var(--dsw-alias-border-l1);
   flex-direction: column;
 }
 

@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import { SIDEBAR_DEFAULT } from '../src/shell/columns';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { routeHistoryBot } from './bot-history.fixture';
 import { test } from './screenshot-regression.fixture';
@@ -72,7 +73,7 @@ test('Home and navigation', async ({ page, baseURL, viewport, capture }) => {
   await page.waitForLoadState('networkidle');
   await expect(page.getByRole('button', { name: /open tanstack query devtools/i })).toHaveCount(0);
   const width = viewport!.width;
-  await settleShell(page, width, width === 390 ? 0 : 264);
+  await settleShell(page, width, width === 390 ? 0 : SIDEBAR_DEFAULT);
   if (width === 390) {
     await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
     const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
