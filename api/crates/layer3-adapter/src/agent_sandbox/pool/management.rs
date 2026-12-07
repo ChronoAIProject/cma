@@ -223,6 +223,9 @@ impl AgentSandboxPools {
         if let Some(cache) = self.reflector.as_deref().filter(|c| c.is_synced()) {
             return Ok(cache.inventory_cached());
         }
+        if self.zero_list_enabled() {
+            return Err(unavailable("warm pool reflector not synced"));
+        }
         let mut params = ListParams::default()
             .labels(&format!("{OWNER_LABEL}={}", self.config.deployment))
             .limit(100);

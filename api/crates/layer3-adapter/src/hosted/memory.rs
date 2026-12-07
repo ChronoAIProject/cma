@@ -122,19 +122,15 @@ pub struct InMemoryHostedBackend {
     inventory_unavailable: Arc<AtomicBool>,
 }
 
-impl InMemoryHostedBackend {
-    fn take_workspace_source_refusal(&self, workspace_id: &str) -> Option<&'static str> {
-        self.observations
-            .get()?
-            .workspace_source_refusals
-            .lock()
-            .unwrap()
-            .remove(workspace_id)
-    }
-}
-
 #[async_trait::async_trait]
 impl HostedBackend for InMemoryHostedBackend {
+    async fn observe_runtime(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> crate::Result<Option<RuntimeObservation>> {
+        self.observe_memory_runtime(handle).await
+    }
+
     async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,

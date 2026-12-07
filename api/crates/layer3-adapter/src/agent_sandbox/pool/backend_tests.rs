@@ -188,3 +188,61 @@ async fn prepared_status_requires_assignment_even_without_native_home_annotation
             if message == "native status requires a fresh acknowledged assignment"
     ));
 }
+
+#[tokio::test]
+async fn zero_list_backend_observes_bound_runtime_by_named_get_without_sandbox_list() {
+    let fixture = Fixture::new().await;
+    let claim = assigned(&fixture).await;
+    let home = adopted(&fixture, &claim).await;
+    let handle = client(&fixture, false)
+        .admit_pool_runtime(&claim, &home, &request(&home, 1))
+        .await
+        .unwrap();
+    fixture.state.lock().unwrap().calls.clear();
+    fixture.reject_forbidden_lists();
+
+    let transport = Arc::new(Transport {
+        state: fixture.state.clone(),
+        binds: Mutex::new(vec![]),
+        native_digests: Mutex::new(vec![]),
+    });
+    let backend =
+        AgentSandboxBackend::new(client(&fixture, false).with_zero_list_mode(true), transport);
+
+    // Fleet Sandbox LIST must fail closed with 0 API calls.
+    assert!(matches!(
+        backend.inventory().await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    assert!(fixture.state.lock().unwrap().calls.is_empty());
+
+    // Exact bound runtime observation uses named GET /sandboxes/warm-member.
+    let observed = backend.observe_runtime(&handle).await.unwrap().unwrap();
+    assert_eq!(observed.handle, handle);
+    assert_eq!(observed.sandbox_id, "sbx_one");
+    assert_eq!(observed.generation, 1);
+
+    // UID mismatch is rejected fail-closed without issuing a LIST.
+    let wrong_uid = RuntimeHandle::new("agent-sandbox:warm-member:other-uid");
+    assert!(matches!(
+        backend.observe_runtime(&wrong_uid).await,
+        Err(AdapterError::Rejected(_))
+    ));
+
+    // Absent Sandbox returns Ok(None) via named GET.
+    fixture.state.lock().unwrap().rows.remove(MEMBER);
+    assert!(backend.observe_runtime(&handle).await.unwrap().is_none());
+
+    let calls = fixture.state.lock().unwrap().calls.clone();
+    assert_eq!(
+        calls
+            .iter()
+            .map(|(call, _)| call.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "GET /apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/warm-member",
+            "GET /apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/warm-member",
+            "GET /apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/warm-member",
+        ]
+    );
+}

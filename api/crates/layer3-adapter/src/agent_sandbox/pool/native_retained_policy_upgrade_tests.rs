@@ -368,7 +368,7 @@ async fn retained_policy_upgrade_replays_an_exact_lost_ack_after_version_advance
 #[tokio::test]
 async fn retained_policy_refuses_an_owned_pod_even_without_its_tracking_label() {
     use crate::agent_sandbox::pods::TRACKING_LABEL;
-    const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-pod";
+    const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-member";
     let fixture = Resume::new().await;
     let observed = predecessor(&fixture).await.unwrap();
     let admission = RetainedStartupPolicyUpgrade {
@@ -382,7 +382,7 @@ async fn retained_policy_refuses_an_owned_pod_even_without_its_tracking_label() 
         fixture.fixture.state.lock().unwrap().rows.insert(
             POD.into(),
             json!({"apiVersion":"v1","kind":"Pod","metadata":{
-                "name":"warm-pod","namespace":"cma-test","uid":"pod-uid",
+                "name":"warm-member","namespace":"cma-test","uid":"pod-uid",
                 "labels": labels,
                 "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1",
                     "kind":"Sandbox","name":"warm-member","uid":observed.uid}]
@@ -464,9 +464,9 @@ async fn retained_policy_parking_keeps_compute_stopped_and_replays_after_reply_l
     fixture.no_writes();
 
     fixture.fixture.state.lock().unwrap().rows.insert(
-        format!("{PODS}/late-pod"),
+        format!("{PODS}/warm-member"),
         json!({"apiVersion":"v1","kind":"Pod","metadata":{
-            "name":"late-pod","namespace":"cma-test","uid":"late-pod",
+            "name":"warm-member","namespace":"cma-test","uid":"late-pod",
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1",
                 "kind":"Sandbox","name":"warm-member","uid":observed.uid}]
         }}),
@@ -486,7 +486,7 @@ async fn retained_policy_observation_refuses_a_concurrent_member_edit() {
     let gate = Gate::new();
     let effects = Effects::new(
         &fixture.fixture,
-        BTreeMap::from([(PODS.into(), gate.clone())]),
+        BTreeMap::from([(format!("{PODS}/warm-member"), gate.clone())]),
     );
     let adapter = AgentSandboxClient::new(
         effects.client.clone(),
@@ -519,16 +519,15 @@ async fn retained_policy_observation_refuses_a_concurrent_member_edit() {
 }
 
 #[tokio::test]
-async fn retained_policy_observation_rejects_an_incomplete_pod_inventory() {
+async fn retained_policy_observation_rejects_a_failed_pod_read() {
     let fixture = Resume::new().await;
     let (_, adapter) = fixture.reads(
         BTreeMap::from([(
-            PODS.into(),
+            format!("{PODS}/warm-member"),
             (
-                200,
-                json!({"apiVersion":"v1","kind":"PodList","metadata":{
-                    "resourceVersion":"5","continue":"repeated-page"
-                },"items":[]}),
+                500,
+                json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                    "reason":"InternalError","code":500,"message":"synthetic pod read failure"}),
             ),
         )]),
         BTreeMap::new(),

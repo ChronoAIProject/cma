@@ -1,7 +1,10 @@
 //! Provider-owned graceful recovery of an unpublished runtime incarnation.
 use serde::{Deserialize, Serialize};
 
-use crate::{AdapterError, Result, RuntimeAdoptionRequest, RuntimeHandle, RuntimeStatusRequest};
+use crate::{
+    AdapterError, Result, RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation,
+    RuntimeStatusRequest,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -75,6 +78,14 @@ pub struct NonexecutingRecoveryVerification {
 
 #[async_trait::async_trait]
 pub trait RuntimeRecovery: Send + Sync {
+    /// Read-only exact provider observation for one persisted runtime handle
+    /// using a named provider GET without issuing any fleet inventory LIST.
+    async fn observe_runtime(&self, _handle: &RuntimeHandle) -> Result<Option<RuntimeObservation>> {
+        Err(AdapterError::Unsupported(
+            "exact runtime observation is unavailable".into(),
+        ))
+    }
+
     /// Read-only proof for reopening already restored, idle conversations.
     /// Requires complete settled history and no Agent/unowned process. This
     /// grants no authority to stop a process or suspend the retained runtime.

@@ -65,7 +65,7 @@ fn binding() -> PodBinding {
     PodBinding {
         sandbox_name: "claimed".into(),
         sandbox_uid: "sandbox-uid".into(),
-        pod_name: "claimed-pod".into(),
+        pod_name: "claimed".into(),
         pod_uid: "original-pod".into(),
         pod_ip: "10.0.0.1".parse().unwrap(),
         runtime_container_id: None,
@@ -84,11 +84,11 @@ fn object() -> Value {
 }
 
 fn pods(replaced: bool) -> Value {
-    json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"8"},"items":[{
-        "metadata":{"name":"claimed-pod","namespace":"cma-test","uid":if replaced {"replacement-pod"} else {"original-pod"},
+    json!({"apiVersion":"v1","kind":"Pod",
+        "metadata":{"name":"claimed","namespace":"cma-test","uid":if replaced {"replacement-pod"} else {"original-pod"},
             "labels":{"cma/control-plane":"cma-test",super::super::pods::TRACKING_LABEL:super::super::pods::name_hash("claimed")},
             "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"claimed","uid":"sandbox-uid","controller":true}]},
-        "status":{"phase":"Running","podIP":"10.0.0.1","conditions":[{"type":"Ready","status":"True"}]}}]})
+        "status":{"phase":"Running","podIP":"10.0.0.1","conditions":[{"type":"Ready","status":"True"}]}})
 }
 
 impl Fixture {
@@ -373,7 +373,7 @@ impl Fixture {
                 }
                 assert!(line.starts_with("GET "));
                 let after = executed.load(Ordering::SeqCst) > 0;
-                let value = if path.starts_with("/api/v1/namespaces/cma-test/pods?") {
+                let value = if path == "/api/v1/namespaces/cma-test/pods/claimed" {
                     pods(after && matches!(mode, Mode::ReplacedPod))
                 } else {
                     assert_eq!(
@@ -583,7 +583,7 @@ async fn exec_maps_permanent_nonzero_refusal_to_rejected_and_emits_structured_wa
     let crate::AdapterError::Rejected(message) = error else {
         panic!("expected permanent refusal to return Rejected, got {error:?}");
     };
-    assert!(message.contains("pod=claimed-pod"), "{message}");
+    assert!(message.contains("pod=claimed"), "{message}");
     assert!(message.contains("pod_uid=original-pod"), "{message}");
     assert!(message.contains("exit_code=1"), "{message}");
     assert!(message.contains("injected_bad_handshake"), "{message}");
@@ -594,7 +594,7 @@ async fn exec_maps_permanent_nonzero_refusal_to_rejected_and_emits_structured_wa
         1,
         "{log}"
     );
-    assert!(log.contains("pod_name=claimed-pod"), "{log}");
+    assert!(log.contains("pod_name=claimed"), "{log}");
     assert!(log.contains("pod_uid=original-pod"), "{log}");
     assert!(log.contains("sandbox_id=logical-sandbox"), "{log}");
     assert!(log.contains("exit_code=Some(1)"), "{log}");
@@ -909,7 +909,7 @@ async fn exec_maps_oversized_stderr_to_unavailable_with_warn_and_succeeds_on_ret
             1,
             "{label}: {log}"
         );
-        assert!(log.contains("pod_name=claimed-pod"), "{label}: {log}");
+        assert!(log.contains("pod_name=claimed"), "{label}: {log}");
         assert!(log.contains("pod_uid=original-pod"), "{label}: {log}");
         assert!(log.contains("sandbox_id=logical-sandbox"), "{label}: {log}");
         assert!(log.contains("stream=stderr"), "{label}: {log}");
@@ -969,7 +969,7 @@ async fn exec_maps_success_with_empty_or_undecodable_stdout_to_unavailable_and_s
             1,
             "{label}: {log}"
         );
-        assert!(log.contains("pod_name=claimed-pod"), "{label}: {log}");
+        assert!(log.contains("pod_name=claimed"), "{label}: {log}");
         assert!(log.contains("pod_uid=original-pod"), "{label}: {log}");
         assert!(log.contains("sandbox_id=logical-sandbox"), "{label}: {log}");
         assert!(

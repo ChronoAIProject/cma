@@ -7,9 +7,9 @@ use sha2::{Digest, Sha256};
 use crate::hosted::{NonexecutingRuntimeProof, RuntimeRecoveryCommand};
 use crate::{
     AdapterError, NonexecutingRecoveryVerification, RecoveryConversationHistory, Result,
-    RuntimeAdoptionRequest, RuntimeRecovery, RuntimeRecoveryInspection,
-    RuntimeRecoveryInspectionError, RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescence,
-    RuntimeRecoveryQuiescenceRequest, SandboxAdapter,
+    RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation, RuntimeRecovery,
+    RuntimeRecoveryInspection, RuntimeRecoveryInspectionError, RuntimeRecoveryInspectionRequest,
+    RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest, SandboxAdapter,
 };
 
 use super::CodexAdapter;
@@ -22,6 +22,10 @@ const LIMIT: usize = 64 * 1024;
 
 #[async_trait::async_trait]
 impl RuntimeRecovery for CodexAdapter {
+    async fn observe_runtime(&self, handle: &RuntimeHandle) -> Result<Option<RuntimeObservation>> {
+        self.hosted.observe_runtime_exact(handle).await
+    }
+
     async fn inspect_idle_reopen(
         &self,
         request: &RuntimeRecoveryInspectionRequest,

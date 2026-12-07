@@ -1,10 +1,10 @@
 //! Exact owned Pod evidence for startup failure detection. Identities retain the
 //! same unmodified containerID format used by model::pod_binding.
-use super::{model, pods, AgentSandboxClient, NativePoolClaim, PodBinding};
+use super::{model, AgentSandboxClient, NativePoolClaim, PodBinding};
 use crate::runtime_startup::{StartupHistory, StartupIncarnation, StartupTermination};
 use crate::{RuntimeStartupFailure, RuntimeStartupFailureClass};
 use k8s_openapi::api::core::v1::{ContainerStateTerminated, Pod};
-use kube::{api::DynamicObject, api::ListParams, ResourceExt};
+use kube::{api::DynamicObject, ResourceExt};
 
 pub(crate) fn startup_boot_identity(binding: &PodBinding) -> &str {
     &binding.pod_uid
@@ -88,16 +88,8 @@ impl AgentSandboxClient {
                 .uid
                 .as_deref()
                 .filter(|uid| !uid.is_empty())?;
-            let page = self
-                .pods
-                .list(
-                    &ListParams::default()
-                        .labels(&pods::selector(sandbox_name))
-                        .limit(3),
-                )
-                .await
-                .ok()?;
-            let candidate = self.owned_pod_from_page(member, page).ok()?;
+            let candidate = self.pods.get_opt(sandbox_name).await.ok()?;
+            let candidate = self.owned_pod_from_opt(member, candidate).ok()?;
             let pod_name = candidate
                 .metadata
                 .name
@@ -139,16 +131,8 @@ impl AgentSandboxClient {
         &self,
         object: &DynamicObject,
     ) -> Option<(String, Option<PodBinding>)> {
-        let page = self
-            .pods
-            .list(
-                &ListParams::default()
-                    .labels(&pods::selector(&object.name_any()))
-                    .limit(3),
-            )
-            .await
-            .ok()?;
-        let pod = self.owned_pod_from_page(object, page).ok()?;
+        let pod = self.pods.get_opt(&object.name_any()).await.ok()?;
+        let pod = self.owned_pod_from_opt(object, pod).ok()?;
         let boot = pod.uid().filter(|uid| !uid.is_empty())?;
         let binding = (object.metadata.deletion_timestamp.is_none() && model::ready(object))
             .then(|| model::pod_binding(object, &pod).ok())
@@ -161,16 +145,8 @@ impl AgentSandboxClient {
         runtime: &crate::RuntimeHandle,
     ) -> Option<(String, Option<StartupTermination>)> {
         let object = self.get(runtime).await.ok()??;
-        let page = self
-            .pods
-            .list(
-                &ListParams::default()
-                    .labels(&pods::selector(&object.name_any()))
-                    .limit(3),
-            )
-            .await
-            .ok()?;
-        let pod = self.owned_pod_from_page(&object, page).ok()?;
+        let pod = self.pods.get_opt(&object.name_any()).await.ok()?;
+        let pod = self.owned_pod_from_opt(&object, pod).ok()?;
         let boot = pod.uid().filter(|uid| !uid.is_empty())?;
         Some((boot, termination(&pod)))
     }

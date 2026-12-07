@@ -97,10 +97,7 @@ impl AgentSandboxClient {
         request: &RuntimeBootstrapRequest,
     ) -> Result<kube::api::DynamicObject> {
         let (name, _) = super::parse_handle(runtime)?;
-        let parameters = kube::api::ListParams::default()
-            .labels(&super::pods::selector(name))
-            .limit(3);
-        let (object, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
+        let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
         let object =
             object?.ok_or_else(|| unavailable("Sandbox disappeared during runtime assignment"))?;
         if let Some(encoded) = object.annotations().get(super::NATIVE_HOME_ANNOTATION) {
@@ -128,19 +125,13 @@ impl AgentSandboxClient {
                 ));
             }
         }
-        let page = if object.name_any() == name {
-            page
+        let pod = if object.name_any() == name {
+            pod
         } else {
-            self.pods
-                .list(
-                    &kube::api::ListParams::default()
-                        .labels(&super::pods::selector(&object.name_any()))
-                        .limit(3),
-                )
-                .await
+            self.pods.get_opt(&object.name_any()).await
         }
         .map_err(api_error)?;
-        if self.pod_binding_from_page(&object, page)? != *expected {
+        if self.pod_binding_from_opt(&object, pod)? != *expected {
             return Err(rejected("Sandbox Pod changed during runtime assignment"));
         }
         Ok(object)

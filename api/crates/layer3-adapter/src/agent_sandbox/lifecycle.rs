@@ -8,7 +8,7 @@ use crate::{
 };
 use kube::{
     api::{
-        DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams, Preconditions,
+        DeleteParams, DynamicObject, Patch, PatchParams, PostParams, Preconditions,
         PropagationPolicy,
     },
     ResourceExt,
@@ -17,6 +17,39 @@ use serde_json::json;
 use std::time::Duration;
 
 impl AgentSandboxClient {
+    /// Verify API server reachability and agent-sandbox CRD registration via
+    /// API discovery without issuing any Kubernetes resource LIST calls.
+    pub async fn preflight(&self) -> Result<()> {
+        self.client.apiserver_version().await.map_err(api_error)?;
+        let core = self
+            .client
+            .list_api_group_resources("agents.x-k8s.io/v1beta1")
+            .await
+            .map_err(api_error)?;
+        if !core.resources.iter().any(|r| r.name == "sandboxes") {
+            return Err(unavailable("agents.x-k8s.io/v1beta1 sandboxes CRD missing"));
+        }
+        let extensions = self
+            .client
+            .list_api_group_resources("extensions.agents.x-k8s.io/v1beta1")
+            .await
+            .map_err(api_error)?;
+        if !extensions
+            .resources
+            .iter()
+            .any(|r| r.name == "sandboxclaims")
+            || !extensions
+                .resources
+                .iter()
+                .any(|r| r.name == "sandboxwarmpools")
+        {
+            return Err(unavailable(
+                "extensions.agents.x-k8s.io/v1beta1 warm pool CRDs missing",
+            ));
+        }
+        Ok(())
+    }
+
     async fn desired(&self, request: &ProviderSandboxRequest) -> Result<DynamicObject> {
         self.desired_at(request, &model::name(request)?).await
     }
@@ -316,25 +349,18 @@ impl AgentSandboxClient {
     ) -> Result<RuntimeProvisionReceipt> {
         let desired = self.desired(request).await?;
         let name = desired.name_any();
-        let before = self
+        if self
             .sandboxes
-            .list(
-                &ListParams::default()
-                    .labels(&self.selector())
-                    .fields(&format!("metadata.name={name}"))
-                    .limit(2),
-            )
+            .get_opt(&name)
             .await
-            .map_err(api_error)?;
-        if !before.items.is_empty() || before.metadata.continue_.is_some_and(|s| !s.is_empty()) {
+            .map_err(api_error)?
+            .is_some()
+        {
             return Err(rejected(
                 "existing Sandbox cannot acquire a new creation receipt",
             ));
         }
-        let before_version = before
-            .metadata
-            .resource_version
-            .ok_or_else(|| unavailable("pre-create observation has no version"))?;
+        let before_version = "absent-get".to_owned();
         // Receipts require the successful original response. Read-after-timeout
         // can recover ordinary allocation, but cannot forge a dispatch receipt.
         let object = self
@@ -418,41 +444,22 @@ impl AgentSandboxClient {
         tokio::time::timeout(Duration::from_secs(120), async {
             let started = tokio::time::Instant::now();
             loop {
-                let objects = self
-                    .sandboxes
-                    .list(
-                        &ListParams::default()
-                            .fields(&format!("metadata.name={name}"))
-                            .limit(2),
-                    )
-                    .await
-                    .map_err(api_error)?;
-                if objects
-                    .metadata
-                    .continue_
+                let observed = self.sandboxes.get_opt(name).await.map_err(api_error)?;
+                let original_exists = observed
                     .as_ref()
-                    .is_some_and(|s| !s.is_empty())
-                {
-                    return Err(unavailable("deletion observation is incomplete"));
-                }
-                let original_exists = objects
-                    .items
-                    .iter()
-                    .any(|object| object.uid().as_deref() == Some(uid));
+                    .is_some_and(|object| object.uid().as_deref() == Some(uid));
                 let pod_absence = if original_exists {
                     None
                 } else {
-                    self.pools.member_pod_absence_version(uid).await?
+                    self.pools.member_pod_absence_version(name, uid).await?
                 };
                 if let Some(pod_version) = pod_absence {
-                    return Ok((
-                        objects
-                            .metadata
-                            .resource_version
-                            .filter(|version| !version.is_empty())
-                            .ok_or_else(|| unavailable("missing Sandbox list version"))?,
-                        pod_version,
-                    ));
+                    let sandbox_version = observed
+                        .as_ref()
+                        .and_then(|object| object.resource_version())
+                        .filter(|version| !version.is_empty() && version != "0")
+                        .unwrap_or_else(|| "absent-get".into());
+                    return Ok((sandbox_version, pod_version));
                 }
                 tokio::time::sleep(super::observation::refresh_delay(started.elapsed())).await;
             }

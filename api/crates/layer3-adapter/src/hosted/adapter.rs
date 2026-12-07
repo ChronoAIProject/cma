@@ -226,6 +226,17 @@ macro_rules! hosted_backend {
                 Err($crate::AdapterError::Unsupported("Sandbox ownership exchange is unavailable".into()))
             }
 
+            /// Observe one persisted runtime handle via a named provider GET without
+            /// issuing any fleet inventory LIST.
+            async fn observe_runtime(
+                &self,
+                _handle: &RuntimeHandle,
+            ) -> Result<Option<RuntimeObservation>> {
+                Err(crate::AdapterError::Unsupported(
+                    "exact runtime observation is unavailable".into(),
+                ))
+            }
+
             /// Resolve the original provider for a fenced transition.
             fn transition_backend(&self, _handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
                 Err(crate::AdapterError::Rejected(
@@ -303,6 +314,15 @@ macro_rules! native_hosted_backend {
 
         #[async_trait::async_trait]
         impl HostedBackend for AgentSandboxBackend {
+            async fn observe_runtime(
+                &self,
+                handle: &RuntimeHandle,
+            ) -> Result<Option<RuntimeObservation>> {
+                let Some(object) = self.client.get(handle).await? else {
+                    return Ok(None);
+                };
+                observation(&object).map(Some)
+            }
             async fn prepare_runtime_transition(
                 &self,
                 handle: &RuntimeHandle,
@@ -357,6 +377,13 @@ macro_rules! routing_hosted_backend {
     ($($methods:tt)*) => {
         #[async_trait::async_trait]
         impl HostedBackend for RuntimeBackends {
+            async fn observe_runtime(
+                &self,
+                handle: &RuntimeHandle,
+            ) -> Result<Option<RuntimeObservation>> {
+                self.for_handle(handle)?.observe_runtime(handle).await
+            }
+
             fn transition_backend(&self, handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
                 self.for_handle(handle)
             }

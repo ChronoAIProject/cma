@@ -1186,24 +1186,20 @@ async fn permit_starvation_40_startup_burst_enforces_unified_16_session_cap_and_
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
     assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 0);
     assert_eq!(fixture.transport.native_sessions.waiting_ephemeral(), 0);
-    // Sequencing A (Cand13.5) contract: steady-state native HTTP open and reuse
-    // intentionally retain fresh complete owned-Pod inventory verification
-    // (label-filtered Pod LIST) so a second owned Pod is always detected and
-    // refused before any send. Named Pod GET must not replace that ambiguity
-    // check here; WPv2 reflector-backed zero-LIST steady-state verification
-    // moves to Cand13.6.
+    // Zero-LIST contract: steady-state native HTTP open and reuse verify the
+    // exact owned Pod via direct named Pod GET (zero Pod LISTs).
     let pod_lists_during_burst =
         fixture.state.pod_list_reads.load(Ordering::SeqCst) - pod_lists_before;
-    assert!(
-        pod_lists_during_burst >= TOTAL_OPENS,
-        "Sequencing A (Cand13.5) must verify complete owned-Pod inventory via Pod LIST \
-         for steady-state OpenComplete/Ownership exchanges (WPv2 zero-LIST moves to \
-         Cand13.6); saw only {pod_lists_during_burst} Pod LISTs for {TOTAL_OPENS} opens"
-    );
+    let pod_gets_during_burst =
+        fixture.state.pod_get_reads.load(Ordering::SeqCst) - pod_gets_before;
     assert_eq!(
-        fixture.state.pod_get_reads.load(Ordering::SeqCst),
-        pod_gets_before,
-        "Sequencing A (Cand13.5) must not bypass complete owned-Pod inventory with named Pod GETs"
+        pod_lists_during_burst, 0,
+        "Zero-LIST steady-state OpenComplete/Ownership exchanges must issue zero Pod LISTs"
+    );
+    assert!(
+        pod_gets_during_burst >= TOTAL_OPENS,
+        "Zero-LIST steady-state OpenComplete/Ownership exchanges must verify owned Pod via named GET; \
+         saw only {pod_gets_during_burst} Pod GETs for {TOTAL_OPENS} opens"
     );
 
     fixture.transport.retire(&extra_runtime).await.unwrap();

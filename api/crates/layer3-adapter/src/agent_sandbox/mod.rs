@@ -106,6 +106,7 @@ pub(crate) enum WaitReadyOutcome {
 
 #[derive(Clone)]
 pub struct AgentSandboxClient {
+    client: Client,
     resume_attachments: Option<resume_placement::AttachmentReader>,
     pools: std::sync::Arc<AgentSandboxPools>,
     sandboxes: Api<DynamicObject>,
@@ -180,6 +181,7 @@ impl AgentSandboxClient {
             &[authority, &config.namespace, &config.deployment],
         )?;
         Ok(Self {
+            client: client.clone(),
             resume_attachments: config
                 .native_resume_placement_enabled
                 .then(|| resume_placement::AttachmentReader::new(client.clone())),
@@ -220,6 +222,15 @@ impl AgentSandboxClient {
     ) -> Self {
         std::sync::Arc::make_mut(&mut self.pools).set_reflector_cache(reflector);
         self
+    }
+
+    pub fn with_zero_list_mode(mut self, enabled: bool) -> Self {
+        std::sync::Arc::make_mut(&mut self.pools).set_zero_list_mode(enabled);
+        self
+    }
+
+    pub fn zero_list_enabled(&self) -> bool {
+        self.pools.zero_list_enabled()
     }
 
     fn selector(&self) -> String {
@@ -286,6 +297,11 @@ impl AgentSandboxClient {
     }
 
     pub async fn inventory(&self) -> Result<Vec<DynamicObject>> {
+        if self.zero_list_enabled() {
+            return Err(unavailable(
+                "Sandbox fleet LIST is disabled under Warm Pool v2 zero-LIST mode",
+            ));
+        }
         let mut parameters = ListParams::default().labels(&self.selector()).limit(200);
         let mut result = Vec::new();
         let mut cursors = BTreeSet::new();
@@ -324,28 +340,21 @@ impl AgentSandboxClient {
         target: Option<&TargetStartupExpectation>,
     ) -> Result<Option<WaitReadyOutcome>> {
         let (name, _) = parse_handle(runtime)?;
-        let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
-        let (object, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
+        let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
         let Some(object) = object? else {
             return Ok(None);
         };
         if object.metadata.deletion_timestamp.is_some() {
             return Ok(None);
         }
-        let page = if object.name_any() == name {
-            page
+        let pod = if object.name_any() == name {
+            pod
         } else {
-            self.pods
-                .list(
-                    &ListParams::default()
-                        .labels(&pods::selector(&object.name_any()))
-                        .limit(3),
-                )
-                .await
+            self.pods.get_opt(&object.name_any()).await
         };
-        let owned_pod = page
+        let owned_pod = pod
             .map_err(api_error)
-            .and_then(|page| self.owned_pod_from_page(&object, page));
+            .and_then(|pod| self.owned_pod_from_opt(&object, pod));
         if let Ok(pod) = &owned_pod {
             if let Some(expected) = target {
                 if let Some(exit) = target_startup::nonzero_startup_exit(&object, pod, expected) {
@@ -377,64 +386,39 @@ impl AgentSandboxClient {
 
     async fn ready_runtime_pod(&self, runtime: &RuntimeHandle) -> Result<(DynamicObject, Pod)> {
         let (name, _) = parse_handle(runtime)?;
-        let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
-        // The handle already supplies the selector. Both reads remain fresh;
-        // consume Sandbox authority and readiness before any Pod result.
-        let (object, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
+        // The handle already supplies the Pod name (1:1 with Sandbox name).
+        // Both reads remain fresh; consume Sandbox authority and readiness before any Pod result.
+        let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
         let object = object?.ok_or_else(|| unavailable("Sandbox no longer exists"))?;
         if object.metadata.deletion_timestamp.is_some() || !model::ready(&object) {
             return Err(unavailable("Sandbox is not ready"));
         }
-        let page = if object.name_any() == name {
-            page
+        let pod = if object.name_any() == name {
+            pod
         } else {
             // Preserve discovery from the returned object's name even for a
-            // misaddressed API response; a speculative selector is not proof.
-            self.pods
-                .list(
-                    &ListParams::default()
-                        .labels(&pods::selector(&object.name_any()))
-                        .limit(3),
-                )
-                .await
+            // misaddressed API response; a speculative name is not proof.
+            self.pods.get_opt(&object.name_any()).await
         }
         .map_err(api_error)?;
-        let pod = self.owned_pod_from_page(&object, page)?;
+        let pod = self.owned_pod_from_opt(&object, pod)?;
         Ok((object, pod))
     }
 
-    fn pod_binding_from_page(
-        &self,
-        object: &DynamicObject,
-        page: kube::api::ObjectList<Pod>,
-    ) -> Result<PodBinding> {
+    fn pod_binding_from_opt(&self, object: &DynamicObject, pod: Option<Pod>) -> Result<PodBinding> {
         if object.metadata.deletion_timestamp.is_some() || !model::ready(object) {
             return Err(unavailable("Sandbox is not ready"));
         }
-        model::pod_binding(object, &self.owned_pod_from_page(object, page)?)
+        model::pod_binding(object, &self.owned_pod_from_opt(object, pod)?)
     }
 
-    fn owned_pod_from_page(
-        &self,
-        object: &DynamicObject,
-        page: kube::api::ObjectList<Pod>,
-    ) -> Result<Pod> {
+    fn owned_pod_from_opt(&self, object: &DynamicObject, pod: Option<Pod>) -> Result<Pod> {
         let name = object.name_any();
         let uid = object.uid().ok_or_else(|| rejected("Sandbox has no UID"))?;
-        if page.metadata.continue_.is_some_and(|s| !s.is_empty()) {
-            return Err(unavailable("Sandbox Pod inventory is incomplete"));
+        match pod {
+            Some(pod) if model::owned_pod(&pod, &self.config, &name, &uid) => Ok(pod),
+            _ => Err(unavailable("Sandbox has no owned Pod")),
         }
-        let mut owned = page
-            .items
-            .into_iter()
-            .filter(|pod| model::owned_pod(pod, &self.config, &name, &uid));
-        let pod = owned
-            .next()
-            .ok_or_else(|| unavailable("Sandbox has no owned Pod"))?;
-        if owned.next().is_some() {
-            return Err(unavailable("Sandbox has multiple owned Pods"));
-        }
-        Ok(pod)
     }
 
     pub(crate) fn control_token(&self, runtime_name: &str) -> String {
