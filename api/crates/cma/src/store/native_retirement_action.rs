@@ -29,6 +29,7 @@ use super::sandbox_mongo::{
 
 pub(super) const FIELD: &str = "native_retirement_action_v1";
 pub(in crate::store) const REVIEWED_RECEIPT_FIELD: &str = "reviewed_retirement_v1";
+pub(in crate::store) mod batch_close;
 pub(crate) mod capture;
 mod child_write;
 mod parent_write;
@@ -125,9 +126,11 @@ pub(in crate::store) async fn seal_children_and_inventory(
     let mut inventory = scope
         .capture_retirement_inventory(store, previous, origin, Some(prefetch))
         .await?;
-    inventory.removed_workspace_ids =
+    let (deferred_legacy_agents, removed_workspace_ids) =
         transaction::close_hierarchy(store, scope, origin, at, now_ms, member, Some(prefetch))
             .await?;
+    inventory.deferred_legacy_agents = deferred_legacy_agents;
+    inventory.removed_workspace_ids = removed_workspace_ids;
     inventory.channels = scope
         .disable_retirement_triggers(store, origin, Some(std::mem::take(&mut prefetch.bindings)))
         .await?;

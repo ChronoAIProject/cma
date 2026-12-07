@@ -285,7 +285,22 @@ pub(in crate::store) async fn finish_seal(
         now,
         prefetch,
     } = prepared;
+    let deferred_legacy_agents = inventory.deferred_legacy_agents.take();
     let removed_workspace_ids = std::mem::take(&mut inventory.removed_workspace_ids);
+    let deleted_agent_ids = match deferred_legacy_agents {
+        Some(deferred) => {
+            crate::store::native_retirement_action::batch_close::close_legacy_agents_batch(
+                store,
+                tx,
+                &origin,
+                &now,
+                &deferred.lease,
+                deferred.agents,
+            )
+            .await?
+        }
+        None => Vec::new(),
+    };
     let (debts, no_effect) = inventory
         .write_debts(
             store,
@@ -303,8 +318,11 @@ pub(in crate::store) async fn finish_seal(
     if let Some(replacement) = preceding_replacement {
         seal.insert("preceding_replacement", encode(&replacement)?);
     }
-    let event_count = removed_workspace_ids
+    let child_event_count = deleted_agent_ids
         .len()
+        .checked_add(removed_workspace_ids.len())
+        .ok_or_else(|| corrupt("retirement event count overflow"))?;
+    let event_count = child_event_count
         .checked_add(1)
         .and_then(|count| i64::try_from(count).ok())
         .ok_or_else(|| corrupt("retirement event count overflow"))?;
@@ -343,10 +361,13 @@ pub(in crate::store) async fn finish_seal(
             crate::store::sandbox_mongo::unsigned(seq, "sandbox event sequence").map_err(corrupt)
         })?;
     let first_seq = final_seq
-        .checked_sub(removed_workspace_ids.len() as u64)
+        .checked_sub(child_event_count as u64)
         .filter(|seq| *seq > 0)
         .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-    let mut kinds = Vec::with_capacity(removed_workspace_ids.len() + 1);
+    let mut kinds = Vec::with_capacity(child_event_count + 1);
+    for agent_id in deleted_agent_ids {
+        kinds.push(SandboxEventKind::AgentDeleted { agent_id });
+    }
     for workspace_id in removed_workspace_ids {
         kinds.push(SandboxEventKind::WorkspaceRemoved { workspace_id });
     }

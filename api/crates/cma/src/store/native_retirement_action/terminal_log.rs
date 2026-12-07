@@ -47,7 +47,7 @@ pub(in crate::store) async fn publish_legacy_agent_retirement(
     Ok((fence, next.conversation.last_seq))
 }
 
-async fn prepare_legacy_terminal_log(
+pub(super) async fn prepare_legacy_terminal_log(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     row: &Document,

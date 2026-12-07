@@ -1,8 +1,16 @@
+use super::super::batch_close::DeferredLegacyAgent;
 use super::MongoSandboxStore;
 use crate::store::outbox_debts::Origin;
+use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::PREFETCH_AGENT_LIMIT;
 use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use mongodb::bson::{doc, Document};
+
+pub(in crate::store::native_retirement_action) enum ClosedAgents {
+    None,
+    Scoped,
+    DeferredLegacy(Vec<DeferredLegacyAgent>),
+}
 
 pub(in crate::store::native_retirement_action) async fn close_agents(
     store: &MongoSandboxStore,
@@ -11,7 +19,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
     at: &str,
     lease: &Document,
     mut prefetched: Option<Vec<Document>>,
-) -> Result<bool, RetirementApplyError> {
+) -> Result<ClosedAgents, RetirementApplyError> {
     use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget};
     use crate::store::agent_log_integrity::TransactionLogError;
     use crate::store::agent_log_segments::{
@@ -20,7 +28,52 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
     };
     use crate::store::agents::read_agent;
 
-    const PAGE_SIZE: u32 = 16;
+    if let Some(rows) = prefetched.take() {
+        if rows.len() < PREFETCH_AGENT_LIMIT {
+            if rows.is_empty() {
+                return Ok(ClosedAgents::None);
+            }
+            let mut has_segmented = false;
+            for row in &rows {
+                if read_format(row)
+                    .map_err(RetirementApplyError::Domain)?
+                    .is_some()
+                {
+                    has_segmented = true;
+                    break;
+                }
+            }
+            if !has_segmented {
+                let mut deferred = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
+                    crate::store::native_retirement_action::transaction::child_status_fields(
+                        &row, origin, "deleted",
+                    )?;
+                    if !retirement_debt_is_local(&current) {
+                        return Err(RetirementApplyError::Domain(SandboxStoreError::Conflict));
+                    }
+                    let (mut next, mut logs) =
+                        crate::sandbox::native_retire::terminal_agent(&current, at)
+                            .map_err(RetirementApplyError::Domain)?;
+                    crate::store::agent_conversation_store::checkpoint::finish_published_text(
+                        &row, &current, &mut next, &mut logs,
+                    )
+                    .map_err(RetirementApplyError::Domain)?;
+                    deferred.push(DeferredLegacyAgent {
+                        row,
+                        current,
+                        next,
+                        logs,
+                    });
+                }
+                return Ok(ClosedAgents::DeferredLegacy(deferred));
+            }
+        }
+        prefetched = Some(rows);
+    }
+
+    const PAGE_SIZE: u32 = PREFETCH_AGENT_LIMIT as u32;
     let filter = doc! {
         "sandbox_id": origin.sandbox_id.as_str(), "status": {"$ne": "deleted"},
     };
@@ -87,7 +140,11 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
                 .await?;
         }
         if last_page {
-            return Ok(closed_any);
+            return Ok(if closed_any {
+                ClosedAgents::Scoped
+            } else {
+                ClosedAgents::None
+            });
         }
     }
 }
