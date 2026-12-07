@@ -12,7 +12,7 @@ use super::super::super::sandbox_mongo::MongoSandboxStore;
 use super::super::{records, ApplyError};
 use super::snapshot_stages::{lookup_segmented_evidence, sandbox_projection_stage};
 
-const FIELDS: [&str; 18] = [
+const BASE_FIELDS: [&str; 8] = [
     "existing",
     "command_id_exists",
     "agent",
@@ -20,11 +20,13 @@ const FIELDS: [&str; 18] = [
     "policy",
     "waiting",
     "order",
+    "budget_settings",
+];
+const SEGMENTED_FIELDS: [&str; 10] = [
     "log_head",
     "log_projection",
     "log_corrupt_audit",
     "log_active_proof",
-    "budget_settings",
     "log_unexpected_seal",
     "log_prev_seal",
     "log_creation",
@@ -32,7 +34,6 @@ const FIELDS: [&str; 18] = [
     "log_outside_high",
     "log_tail_witness",
 ];
-const TAIL_WITNESS_INDEX: usize = FIELDS.len() - 1;
 
 pub(super) enum InitialRead {
     /// An already-admitted command matched `(scope, key_sha256)`.
@@ -122,18 +123,25 @@ async fn read_batched(
     request: &CommandReservation,
     session: &mut ClientSession,
 ) -> Result<Option<InitialRead>, ApplyError> {
-    let pipeline = build_pipeline(store, request);
+    let include_segmented = store.segment_logs.observed();
+    let expected_len = if include_segmented {
+        BASE_FIELDS.len() + SEGMENTED_FIELDS.len()
+    } else {
+        BASE_FIELDS.len()
+    };
+    let tail_witness_index = include_segmented.then_some(expected_len - 1);
+    let pipeline = build_pipeline(store, request, include_segmented);
     let mut cursor = store
         .sandboxes
         .aggregate(pipeline)
-        .batch_size(FIELDS.len() as u32 + 1)
+        .batch_size(expected_len as u32 + 1)
         .session(&mut *session)
         .await?;
-    let mut documents = Vec::with_capacity(FIELDS.len() - 1);
+    let mut documents = Vec::with_capacity(expected_len);
     let mut tail_witness: Option<RawDocumentBuf> = None;
     let mut seen = 0_usize;
     while cursor.advance(&mut *session).await? {
-        if seen == TAIL_WITNESS_INDEX {
+        if tail_witness_index == Some(seen) {
             let raw = cursor.current();
             if !raw.is_empty() {
                 tail_witness = Some(raw.to_owned());
@@ -142,20 +150,25 @@ async fn read_batched(
             documents.push(cursor.deserialize_current()?);
         }
         seen += 1;
-        if seen > FIELDS.len() {
+        if seen > expected_len {
             return Err(CommandLedgerError::Corrupt.into());
         }
     }
     if seen == 0 {
         return Ok(None);
     }
-    let [existing, cmd_exists, agent_row, parent_row, policy_row, waiting_doc, order_row, log_head, log_projection, log_corrupt_audit, log_active_proof, budget_settings_row, log_unexpected_seal, log_prev_seal, log_creation, log_outside_low, log_outside_high]: [Document;
-        17] = documents
-        .try_into()
-        .map_err(|_| CommandLedgerError::Corrupt)?;
-    if seen != FIELDS.len() {
+    if seen != expected_len {
         return Err(CommandLedgerError::Corrupt.into());
     }
+    let segmented_docs = if include_segmented {
+        Some(documents.split_off(BASE_FIELDS.len()))
+    } else {
+        None
+    };
+    let [existing, cmd_exists, agent_row, parent_row, policy_row, waiting_doc, order_row, budget_settings_row]: [Document;
+        8] = documents
+        .try_into()
+        .map_err(|_| CommandLedgerError::Corrupt)?;
     if !existing.is_empty() {
         return Ok(Some(InitialRead::Existing(existing)));
     }
@@ -171,27 +184,26 @@ async fn read_batched(
             .and_then(|count| u64::try_from(count).ok())
             .ok_or(CommandLedgerError::Corrupt)?
     };
-    let head_usable = !log_head.is_empty()
-        && log_head.get_str("incarnation").is_ok()
-        && log_head
-            .get("active_ordinal")
-            .and_then(records::integer)
-            .is_some()
-        && log_head
-            .get("last_seq")
-            .and_then(records::integer)
-            .is_some();
-    let active_proof = store
-        .active_log_proofs
-        .then(|| (!log_active_proof.is_empty()).then_some(log_active_proof));
-    let prefetched_tail_witness = (store.active_log_proofs && head_usable).then_some(tail_witness);
-    Ok(Some(InitialRead::Loaded {
-        agent_row,
-        prefetched: Some(Box::new(Prefetched {
-            parent_row: (!parent_row.is_empty()).then_some(parent_row),
-            policy_row: (!policy_row.is_empty()).then_some(policy_row),
-            order_row: (!order_row.is_empty()).then_some(order_row),
-            log_source: Some(PrefetchedLogSource {
+    let log_source = match segmented_docs {
+        Some(docs) => {
+            let [log_head, log_projection, log_corrupt_audit, log_active_proof, log_unexpected_seal, log_prev_seal, log_creation, log_outside_low, log_outside_high]: [Document;
+                9] = docs.try_into().map_err(|_| CommandLedgerError::Corrupt)?;
+            let head_usable = !log_head.is_empty()
+                && log_head.get_str("incarnation").is_ok()
+                && log_head
+                    .get("active_ordinal")
+                    .and_then(records::integer)
+                    .is_some()
+                && log_head
+                    .get("last_seq")
+                    .and_then(records::integer)
+                    .is_some();
+            let active_proof = store
+                .active_log_proofs
+                .then(|| (!log_active_proof.is_empty()).then_some(log_active_proof));
+            let prefetched_tail_witness =
+                (store.active_log_proofs && head_usable).then_some(tail_witness);
+            Some(PrefetchedLogSource {
                 head: (!log_head.is_empty()).then_some(log_head),
                 projection: (!log_projection.is_empty()).then_some(log_projection),
                 corrupt_audit: (!log_corrupt_audit.is_empty()).then_some(log_corrupt_audit),
@@ -204,7 +216,17 @@ async fn read_batched(
                 outside: head_usable
                     .then(|| !log_outside_low.is_empty() || !log_outside_high.is_empty()),
                 tail_witness: prefetched_tail_witness,
-            }),
+            })
+        }
+        None => None,
+    };
+    Ok(Some(InitialRead::Loaded {
+        agent_row,
+        prefetched: Some(Box::new(Prefetched {
+            parent_row: (!parent_row.is_empty()).then_some(parent_row),
+            policy_row: (!policy_row.is_empty()).then_some(policy_row),
+            order_row: (!order_row.is_empty()).then_some(order_row),
+            log_source,
             budget_settings_row: (!budget_settings_row.is_empty()).then_some(budget_settings_row),
             command_id_exists: !cmd_exists.is_empty(),
             waiting,
@@ -212,7 +234,11 @@ async fn read_batched(
     }))
 }
 
-fn build_pipeline(store: &MongoSandboxStore, request: &CommandReservation) -> Vec<Document> {
+fn build_pipeline(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+    include_segmented: bool,
+) -> Vec<Document> {
     let agent_id = request.envelope.agent_id.as_str();
     let mut pipeline = vec![
         doc! { "$match": { "_id": request.parent.sandbox_id.as_str() } },
@@ -274,46 +300,6 @@ fn build_pipeline(store: &MongoSandboxStore, request: &CommandReservation) -> Ve
         ],
         "order",
     );
-    lookup_first(
-        &mut pipeline,
-        agent_log_segments::HEADS,
-        vec![
-            doc! { "$match": { "_id": agent_id } },
-            doc! { "$limit": 1_i64 },
-        ],
-        "log_head",
-    );
-    lookup_first(
-        &mut pipeline,
-        agent_log_segments::PROJECTIONS,
-        vec![
-            doc! { "$match": { "_id": agent_id } },
-            doc! { "$limit": 1_i64 },
-        ],
-        "log_projection",
-    );
-    lookup_first(
-        &mut pipeline,
-        agent_log_segments::AUDITS,
-        vec![
-            doc! { "$match": { "agent_id": agent_id, "status": "corrupt" } },
-            doc! { "$project": { "_id": 1, "incarnation": 1 } },
-            doc! { "$limit": 1_i64 },
-        ],
-        "log_corrupt_audit",
-    );
-    if store.active_log_proofs {
-        lookup_first(
-            &mut pipeline,
-            agent_log_segments::active_proof::COLLECTION,
-            vec![
-                doc! { "$match": { "_id": agent_id } },
-                doc! { "$limit": 1_i64 },
-            ],
-            "log_active_proof",
-        );
-    }
-    lookup_segmented_evidence(&mut pipeline, store.active_log_proofs, agent_id);
     if matches!(
         request.envelope.command,
         layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
@@ -328,8 +314,54 @@ fn build_pipeline(store: &MongoSandboxStore, request: &CommandReservation) -> Ve
             "budget_settings",
         );
     }
-    let records: Vec<Document> = FIELDS
-        .iter()
+    if include_segmented {
+        lookup_first(
+            &mut pipeline,
+            agent_log_segments::HEADS,
+            vec![
+                doc! { "$match": { "_id": agent_id } },
+                doc! { "$limit": 1_i64 },
+            ],
+            "log_head",
+        );
+        lookup_first(
+            &mut pipeline,
+            agent_log_segments::PROJECTIONS,
+            vec![
+                doc! { "$match": { "_id": agent_id } },
+                doc! { "$limit": 1_i64 },
+            ],
+            "log_projection",
+        );
+        lookup_first(
+            &mut pipeline,
+            agent_log_segments::AUDITS,
+            vec![
+                doc! { "$match": { "agent_id": agent_id, "status": "corrupt" } },
+                doc! { "$project": { "_id": 1, "incarnation": 1 } },
+                doc! { "$limit": 1_i64 },
+            ],
+            "log_corrupt_audit",
+        );
+        if store.active_log_proofs {
+            lookup_first(
+                &mut pipeline,
+                agent_log_segments::active_proof::COLLECTION,
+                vec![
+                    doc! { "$match": { "_id": agent_id } },
+                    doc! { "$limit": 1_i64 },
+                ],
+                "log_active_proof",
+            );
+        }
+        lookup_segmented_evidence(&mut pipeline, store.active_log_proofs, agent_id);
+    }
+    let fields = BASE_FIELDS.iter().chain(if include_segmented {
+        SEGMENTED_FIELDS.iter()
+    } else {
+        [].iter()
+    });
+    let records: Vec<Document> = fields
         .map(|field| doc! { "$ifNull": [format!("${field}"), {}] })
         .collect();
     pipeline.extend([

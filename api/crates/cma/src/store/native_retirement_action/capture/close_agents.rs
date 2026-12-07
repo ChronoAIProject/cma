@@ -60,6 +60,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
                 if let Some((incarnation, _)) =
                     read_format(&row).map_err(RetirementApplyError::Domain)?
                 {
+                    store.segment_logs.note_observed();
                     let prefetched_for_agent = segmented_prefetch
                         .as_mut()
                         .map(|cache| cache.take_for_agent(current.id.as_str(), incarnation));
