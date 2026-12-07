@@ -238,9 +238,7 @@ impl DurableAgentUpdateRecorder {
                         "uncertain update receipt is no longer the current checkpoint".into(),
                     ));
                 }
-                if (pending.active_turn.is_some() && turn_changed)
-                    || last_seq < pending.after_seq
-                {
+                if (pending.active_turn.is_some() && turn_changed) || last_seq < pending.after_seq {
                     return Err(AgentConversationError::InvalidState(
                         "unpublished update cannot follow a different turn or an older log head",
                     ));

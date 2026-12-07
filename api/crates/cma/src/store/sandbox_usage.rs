@@ -28,8 +28,7 @@ mod reads;
 pub(super) mod save;
 
 pub(super) use batch::{
-    lifecycle_events_for_document_with_usage, plan_lifecycle_events_for_sandbox,
-    PlannedUsageWrites, UsageStateWrite,
+    lifecycle_events_for_document_with_usage, plan_lifecycle_events_for_sandbox, UsageStateWrite,
 };
 
 pub(super) async fn ensure_indexes(

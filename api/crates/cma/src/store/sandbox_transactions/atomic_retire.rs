@@ -356,7 +356,6 @@ pub(super) fn build_retiring_sandbox(
     sandbox.work.retirement_credential_recovery = None;
     sandbox.lifecycle.pending_followup_update = None;
     sandbox.lifecycle.rollback_image = None;
-    sandbox.lifecycle.operation = None;
     sandbox.lifecycle.runtime_provision = None;
     sandbox.lifecycle.home_recovery = None;
     sandbox.lifecycle.paused_notice = None;
