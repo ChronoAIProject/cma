@@ -48,6 +48,7 @@ mod paths;
 mod persistent_home;
 mod pool_bootstrap;
 mod publication_qualification;
+mod relay;
 mod repository_snapshot;
 mod resource_cgroup;
 mod resource_network;
@@ -95,6 +96,12 @@ fn exit_with_error(error: impl std::fmt::Display) -> ! {
 }
 
 fn try_run_sync_command(arguments: &[std::ffi::OsString]) -> Option<Result<(), String>> {
+    if arguments.first().is_some_and(|arg| arg == "--relay") {
+        if relay::run_cli(&arguments[1..]).is_err() {
+            std::process::exit(relay::EXIT_ERROR);
+        }
+        return Some(Ok(()));
+    }
     if arguments.len() == 1 && arguments[0] == "--print-build-info" {
         let Some(version) = option_env!("CHRONO_BUILD") else {
             return Some(Err("Runtime build version is missing".into()));

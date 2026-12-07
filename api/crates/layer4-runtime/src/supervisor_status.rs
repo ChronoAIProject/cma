@@ -94,6 +94,18 @@ impl Supervisor {
                 "runtime readiness is not supported by durable home state",
             ));
         }
+        let agent_processes = {
+            let agents = self.agents.read().await;
+            let dormant = self.dormant_slots.read().await;
+            let live = agents
+                .values()
+                .filter(|agent| {
+                    !agent.bridge.is_ended()
+                        && agent.slot.as_ref().is_none_or(|slot| !slot.is_sealed())
+                })
+                .count();
+            (live + dormant.len()).try_into().map_err(|_| invalid())?
+        };
         let status = RuntimeStatus {
             agent_browser: false,
             agent_filesystem: crate::agent_attachment::supported(&self.config),
@@ -110,18 +122,32 @@ impl Supervisor {
             installation_ready,
             credential_ready: *phase == Phase::Credentialed,
             restore_pending: false,
-            agent_processes: self
-                .agents
-                .read()
-                .await
-                .values()
-                .filter(|agent| !agent.bridge.is_ended())
-                .count()
-                .try_into()
-                .map_err(|_| invalid())?,
+            agent_processes,
         };
         status.validate_for(&request).map_err(|_| invalid())?;
         Ok(status)
+    }
+
+    pub(crate) async fn current_runtime_status(&self) -> Result<RuntimeStatus> {
+        let request = RuntimeStatusRequest {
+            sandbox_id: self.config.sandbox_id.clone(),
+            generation: self.config.generation,
+            home_identity: self.config.home_identity.clone().ok_or_else(invalid)?,
+        };
+        self.runtime_status(request).await
+    }
+
+    pub(crate) async fn runtime_status_watermark(
+        &self,
+        status: &RuntimeStatus,
+    ) -> Result<layer3_adapter::owner_protocol::SandboxOwnerWatermark> {
+        let receiver = layer3_adapter::wire::v4::RuntimeIdentity {
+            sandbox_id: status.sandbox_id.clone(),
+            generation: status.generation,
+            home_identity: status.home_identity.clone(),
+            boot_id: status.boot_id.clone(),
+        };
+        self.manager_ownership.sandbox_watermark(&receiver).await
     }
 
     pub(super) async fn prepared_agent_status(

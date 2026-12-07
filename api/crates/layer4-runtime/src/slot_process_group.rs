@@ -216,6 +216,21 @@ impl SlotProcessGroup {
         self.cgroup.is_some()
     }
 
+    /// Fire-and-forget non-blocking SIGKILL for a superseded unconfirmed slot.
+    /// Does not sleep or wait for `/proc` absence; the successor joins finality.
+    pub(crate) fn kill_nonblocking(&self) {
+        if let Some(group) = &self.cgroup {
+            let _ = group.kill();
+            return;
+        }
+        let verified = BTreeSet::from([(self.root, self.start)]);
+        if let Ok((_, members)) = self.live_members_with(&verified) {
+            for (pid, record) in members {
+                let _ = signal_member(pid, record, libc::SIGKILL);
+            }
+        }
+    }
+
     pub(crate) async fn quiesce(&self, siblings: &[(i32, u64)]) -> Result<(), String> {
         let started = Instant::now();
         let result = self.quiesce_inner(started, siblings).await;

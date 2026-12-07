@@ -60,15 +60,36 @@ pub(super) async fn conversation(
         Ok(authority) => authority,
         Err(error) => return super::runtime_failure(error),
     };
-    let Some(bridge) = supervisor.bridge(&agent_id).await else {
-        return protocol_failure(
-            StatusCode::NOT_FOUND,
-            "agent_not_found",
-            "agent process was not found",
-            false,
-        );
-    };
     let requests_ack = query.output_ack.as_deref() == Some("1");
+    let bridge = match supervisor.bridge(&agent_id).await {
+        Some(bridge) => bridge,
+        None => match supervisor.dormant_slot_identity(&agent_id).await {
+            None => return agent_not_found(),
+            Some((dormant_op, dormant_conversation)) => {
+                if !matches_dormant_attachment(
+                    &query,
+                    requests_ack,
+                    supervisor.boot_id(),
+                    &agent_id,
+                    &dormant_op,
+                    &dormant_conversation,
+                    &authority,
+                ) {
+                    return reattachment_failure(
+                        "attachment requires the selected boot, mutation receipt and acknowledged output",
+                    );
+                }
+                if let Err(error) = authority.permit().await {
+                    return super::runtime_failure(error);
+                }
+                match supervisor.ensure_bridge(&agent_id).await {
+                    Ok(Some(bridge)) => bridge,
+                    Ok(None) => return agent_not_found(),
+                    Err(error) => return super::runtime_failure(error),
+                }
+            }
+        },
+    };
     let reattached_output = match (&query.boot_id, &query.rt_op_id, &query.conversation_id) {
         (Some(boot), Some(operation), Some(conversation))
             if boot == supervisor.boot_id()
@@ -161,6 +182,37 @@ pub(super) async fn conversation(
             )
         })
         .into_response()
+}
+
+fn agent_not_found() -> Response {
+    protocol_failure(
+        StatusCode::NOT_FOUND,
+        "agent_not_found",
+        "agent process was not found",
+        false,
+    )
+}
+
+fn matches_dormant_attachment(
+    query: &ConversationQuery,
+    requests_ack: bool,
+    boot_id: &str,
+    agent_id: &str,
+    dormant_op: &str,
+    dormant_conversation: &ConversationId,
+    authority: &OwnerSession,
+) -> bool {
+    requests_ack
+        && query.capacity_recovery_challenge.is_none()
+        && query.stream_id.is_none()
+        && query.boot_id.as_deref() == Some(boot_id)
+        && query.rt_op_id.as_deref() == Some(dormant_op)
+        && query.conversation_id.as_ref() == Some(dormant_conversation)
+        && authority
+            .owner()
+            .as_ref()
+            .map(|owner| owner.agent_id.as_str())
+            == Some(agent_id)
 }
 
 fn reattachment_failure(detail: impl Into<String>) -> Response {
@@ -408,67 +460,5 @@ fn gap(frames: usize) -> Message {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
-    use super::*;
-    use serde_json::{json, Value};
-    use sha2::{Digest as _, Sha256};
-    use tokio_tungstenite::{
-        tungstenite::Message as ClientMessage, MaybeTlsStream, WebSocketStream,
-    };
-
-    pub(in crate::link) type ClientSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
-
-    pub(in crate::link) async fn next(socket: &mut ClientSocket) -> ClientMessage {
-        tokio::time::timeout(std::time::Duration::from_secs(3), socket.next())
-            .await
-            .expect("conversation message deadline")
-            .unwrap()
-            .unwrap()
-    }
-
-    pub(in crate::link) async fn ready(socket: &mut ClientSocket) -> Value {
-        serde_json::from_str(&next(socket).await.into_text().unwrap()).unwrap()
-    }
-
-    pub(in crate::link) async fn acknowledge_prefix(
-        socket: &mut ClientSocket,
-        stream: Uuid,
-        conversation: &ConversationId,
-    ) -> (String, ClientMessage) {
-        let prompt = |sequence| {
-            let id = layer3_adapter::PromptIdentity::new(&conversation.0, 1, sequence);
-            let value = json!({
-                "jsonrpc":"2.0", "id":id.as_str(), "method":"session/prompt",
-                "params":{"sessionId":conversation,"prompt":[]}
-            });
-            ClientMessage::Binary(lanes::frame(
-                lanes::CONVERSATION,
-                value.to_string().as_bytes(),
-            ))
-        };
-        socket.send(prompt(1)).await.unwrap();
-        let prefix = next(socket).await.into_data();
-        assert_eq!(prefix[0], lanes::ACKNOWLEDGED_CONVERSATION);
-        assert_eq!(
-            lanes::output_acknowledgement(&prefix[1..25]),
-            Some((stream, 1))
-        );
-        let terminal = next(socket).await;
-
-        let mut ack = lanes::acknowledged_frame(stream, 1, b"");
-        ack[0] = lanes::OUTPUT_ACKNOWLEDGEMENT;
-        socket.send(ClientMessage::Binary(ack)).await.unwrap();
-        // The second prompt shares the input lane with the ACK, so its first
-        // output proves the ACK was processed before the ownership transfer.
-        socket.send(prompt(2)).await.unwrap();
-        let after_ack = next(socket).await.into_data();
-        assert_eq!(
-            lanes::output_acknowledgement(&after_ack[1..25]),
-            Some((stream, 3))
-        );
-        (
-            crate::command::hex(&Sha256::digest(&prefix[25..])),
-            terminal,
-        )
-    }
-}
+#[path = "conversation_tests.rs"]
+pub(super) mod tests;

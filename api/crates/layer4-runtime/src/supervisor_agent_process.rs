@@ -36,7 +36,10 @@ impl Supervisor {
         self.process_environment(&plan.env).map(drop)
     }
 
-    fn launch_environment(&self, launch: &AgentLaunch) -> Result<BTreeMap<String, String>> {
+    pub(in crate::supervisor) fn launch_environment(
+        &self,
+        launch: &AgentLaunch,
+    ) -> Result<BTreeMap<String, String>> {
         let mut environment = self.process_environment(&launch.env)?;
         environment.insert("HOME".into(), launch.home.clone());
         environment.insert(
@@ -172,6 +175,12 @@ impl Supervisor {
         _started: bool,
         request: RestartAgentPayload,
     ) -> Fenced<RestartAgentReceipt> {
+        let slot = &request.agent.agent_id;
+        if self.dormant_slots.read().await.contains_key(slot) {
+            if let Err(refusal) = self.stop_owned_slot(permit, slot).await? {
+                return Ok(Err(refusal));
+            }
+        }
         match self
             .reopen_slot(
                 permit,
@@ -308,8 +317,13 @@ impl Supervisor {
         Ok(Ok(process))
     }
 
-    async fn register_slot_process(&self, agent_id: &AgentSlot, process: Arc<SlotProcess>) {
-        self.agents.write().await.insert(
+    pub(in crate::supervisor) async fn register_slot_process(
+        &self,
+        agent_id: &AgentSlot,
+        process: Arc<SlotProcess>,
+    ) {
+        let mut agents = self.agents.write().await;
+        agents.insert(
             agent_id.clone(),
             AgentProcess {
                 launch: process.launch.clone(),
@@ -318,9 +332,10 @@ impl Supervisor {
                 prepared_probe_fence: std::sync::atomic::AtomicU64::new(0),
             },
         );
+        self.dormant_slots.write().await.remove(agent_id);
     }
 
-    async fn clear_unspawned_writer(
+    pub(in crate::supervisor) async fn clear_unspawned_writer(
         &self,
         permit: &MutationPermit,
         binding: &SlotBinding,
@@ -370,26 +385,9 @@ impl Supervisor {
         };
         launch.request_sha256 = launch.payload_sha256();
         let (environment, cgroup) = match async {
-            self.validate_launch(&launch, home_published, worktree_published)
+            self.validate_launch(&launch, home_published, worktree_published, None)
                 .await?;
-            let mut environment = self.launch_environment(&launch)?;
-            environment.insert("CMA_SLOT_OPERATION".into(), operation.to_owned());
-            // Skip duplicate config/read deduplication in ACP's createSessionConfig;
-            // open_completion_runtime still verifies !configured.has(server.name).
-            environment
-                .entry("DISABLE_MCP_CONFIG_FILTERING".into())
-                .or_insert_with(|| "true".into());
-            // Defer empty initial conversation flush off the open_agent critical path;
-            // SlotProcess::quiesce waits for the conversation header before stopping.
-            environment
-                .entry("CMA_DEFER_EMPTY_PERSIST".into())
-                .or_insert_with(|| "true".into());
-            if self.credential.has_github_repository_scope().await {
-                environment.insert(
-                    crate::github_proxy::ACCESS_PATH_ENV.into(),
-                    crate::upstream::github_scope::ACCESS_PATH.into(),
-                );
-            }
+            let environment = self.slot_launch_environment(&launch, operation).await?;
             #[cfg(target_os = "linux")]
             let cgroup = SlotCgroup::create(&self.boot_id, launch.agent_id.as_str(), operation)
                 .map_err(finality)?

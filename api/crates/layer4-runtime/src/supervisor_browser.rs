@@ -51,7 +51,13 @@ impl Supervisor {
         if request.operation == BrowserOperation::Enable
             && !browsers.contains_key(&request.agent_id)
         {
-            if !self.agents.read().await.contains_key(&request.agent_id) {
+            if !self.agents.read().await.contains_key(&request.agent_id)
+                && !self
+                    .dormant_slots
+                    .read()
+                    .await
+                    .contains_key(&request.agent_id)
+            {
                 return Err(RuntimeError::rejected(
                     "browser_agent_absent",
                     "Browser enablement requires a running Agent",

@@ -80,7 +80,7 @@ impl Default for OutputRetention {
 }
 
 impl OutputRetention {
-    pub(super) fn bind_conversation(&self, conversation: ConversationId) {
+    pub(crate) fn bind_conversation(&self, conversation: ConversationId) {
         self.conversation
             .set(conversation)
             .expect("a bridge verifies native startup once");

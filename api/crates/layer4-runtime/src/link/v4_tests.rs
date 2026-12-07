@@ -407,6 +407,23 @@ async fn v4_contract_routes_round_trip() {
         0
     );
     assert_eq!(attached["agentId"], SLOT);
+    // Verify the lazily materialized bridge handles a fresh initialize + session/load cleanly.
+    use futures_util::SinkExt as _;
+    use tokio_tungstenite::tungstenite::Message as ClientMessage;
+    socket
+        .send(ClientMessage::Binary(crate::lanes::frame(
+            crate::lanes::CONVERSATION,
+            br#"{"jsonrpc":"2.0","id":"attach-init","method":"initialize","params":{"protocolVersion":1}}"#,
+        )))
+        .await
+        .unwrap();
+    let init_reply = super::conversation::tests::next(&mut socket)
+        .await
+        .into_data();
+    assert_eq!(init_reply[0], crate::lanes::ACKNOWLEDGED_CONVERSATION);
+    let init_json: Value = serde_json::from_slice(&init_reply[25..]).unwrap();
+    assert_eq!(init_json["id"], "attach-init");
+    assert_eq!(init_json["result"]["protocolVersion"], 1);
     socket.close(None).await.unwrap();
 
     let mismatched = fixture.envelope(
@@ -439,6 +456,126 @@ async fn v4_contract_routes_round_trip() {
         fixture.receipt(REMOVE_WORKSPACE_PATH, &remove, None).await;
     assert_eq!(removed.receipt.workspace_id, WORKSPACE);
     assert!(!fixture.root.join("home/project").exists());
+}
+
+#[tokio::test]
+async fn v4_negotiated_status_watermark_and_restore_batch_status() {
+    let mut fixture = Fixture::new().await;
+    fixture.bootstrap().await;
+    fixture.restart().await;
+
+    let status_frame = json!({
+        "t": "runtime_status",
+        "sandbox_id": fixture.runtime.sandbox_id,
+        "generation": fixture.runtime.generation,
+        "home_identity": fixture.runtime.home_identity,
+    });
+    let response = fixture
+        .client
+        .post(format!("http://{}/runtime/control", fixture.address))
+        .header("x-cma-runtime-token", &fixture.token)
+        .header(
+            reqwest::header::ACCEPT,
+            super::runtime_status::RUNTIME_STATUS_WATERMARK_MEDIA_TYPE,
+        )
+        .json(&status_frame)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some(super::runtime_status::RUNTIME_STATUS_WATERMARK_MEDIA_TYPE)
+    );
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["t"], "runtime_status");
+    assert_eq!(body["boot_id"], fixture.runtime.boot_id);
+    assert_eq!(body["owner_watermark"]["record"]["state"], "absent");
+
+    let sandbox_owner = SandboxTransportOwner {
+        protocol: OWNER_PROTOCOL_VERSION,
+        runtime: fixture.runtime.clone(),
+        instance_id: "am-test-1".into(),
+        epoch: 3,
+    };
+    let challenge: SandboxOwnerChallenge = fixture
+        .receipt(SANDBOX_OWNER_CHALLENGE_PATH, &sandbox_owner, None)
+        .await;
+    let _: SandboxOwnerAcknowledgement = fixture
+        .receipt(
+            SANDBOX_OWNER_CONFIRM_PATH,
+            &SandboxOwnerConfirmation {
+                owner: sandbox_owner.clone(),
+                nonce: challenge.nonce,
+            },
+            None,
+        )
+        .await;
+
+    let response = fixture
+        .client
+        .post(format!("http://{}/runtime/control", fixture.address))
+        .header("x-cma-runtime-token", &fixture.token)
+        .header(
+            reqwest::header::ACCEPT,
+            super::runtime_status::RUNTIME_STATUS_WATERMARK_MEDIA_TYPE,
+        )
+        .json(&status_frame)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["owner_watermark"]["record"]["state"], "present");
+    assert_eq!(body["owner_watermark"]["record"]["owner"]["epoch"], 3);
+    assert_eq!(body["owner_watermark"]["record"]["retired"], false);
+
+    let batch = fixture.envelope(
+        2,
+        2,
+        false,
+        json!({
+            "rt_op_id": id(25),
+            "credential": credential(),
+            "pending_dir_tombstones": [],
+            "agents": []
+        }),
+    );
+    let response = fixture
+        .client
+        .post(format!(
+            "http://{}{RESTORE_AND_REOPEN_BATCH_PATH}",
+            fixture.address
+        ))
+        .header("x-cma-runtime-token", &fixture.token)
+        .header(SANDBOX_OWNER_HEADER, sandbox_owner.header().unwrap())
+        .header(
+            reqwest::header::ACCEPT,
+            super::runtime_status::RESTORE_BATCH_WITH_STATUS_MEDIA_TYPE,
+        )
+        .json(&batch)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some(super::runtime_status::RESTORE_BATCH_WITH_STATUS_MEDIA_TYPE)
+    );
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["authority_fence"], 2);
+    assert_eq!(body["receipt"]["rt_op_id"], id(25));
+    let runtime_status: layer3_adapter::RuntimeStatus =
+        serde_json::from_value(body["runtime_status"].clone()).unwrap();
+    assert_eq!(runtime_status.boot_id, fixture.runtime.boot_id);
+    assert!(runtime_status.installation_ready && runtime_status.credential_ready);
+    assert_eq!(runtime_status.agent_processes, 0);
 }
 
 #[path = "v4_open_notice_tests.rs"]

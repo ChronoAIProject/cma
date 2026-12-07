@@ -45,6 +45,12 @@ impl Supervisor {
             .await
             .values()
             .any(|agent| Path::new(&agent.launch.cwd).starts_with(&root))
+            || self
+                .dormant_slots
+                .read()
+                .await
+                .values()
+                .any(|slot| Path::new(&slot.resources.worktree_path).starts_with(&root))
         {
             return Err(RuntimeError::rejected(
                 "workspace_agent_open",
@@ -272,11 +278,11 @@ impl Supervisor {
             result = effect(self, &permit, started, payload) => Some(result),
         };
         let Some(result) = result else {
-            self.cleanup_superseded_slots(&permit, &rt_op_id).await;
+            self.cleanup_superseded_slots(&rt_op_id).await;
             return Err(crate::manager_ownership::refused());
         };
         if meta.sessions.iter().any(|session| session.is_superseded()) {
-            self.cleanup_superseded_slots(&permit, &rt_op_id).await;
+            self.cleanup_superseded_slots(&rt_op_id).await;
             return Err(crate::manager_ownership::refused());
         }
         let outcome = match &result {
@@ -295,21 +301,25 @@ impl Supervisor {
         }
     }
 
-    async fn cleanup_superseded_slots(&self, permit: &MutationPermit, rt_op_id: &str) {
-        let slots: Vec<layer3_adapter::AgentSlot> = {
+    async fn cleanup_superseded_slots(&self, rt_op_id: &str) {
+        let processes: Vec<std::sync::Arc<super::agent::slot_v4::SlotProcess>> = {
             let agents = self.agents.read().await;
             agents
-                .iter()
-                .filter_map(|(slot, entry)| {
+                .values()
+                .filter_map(|entry| {
                     let process = entry.slot.as_ref()?;
                     (process.launch.operation_id == rt_op_id && !process.accepting_attachments())
-                        .then(|| slot.clone())
+                        .then(|| std::sync::Arc::clone(process))
                 })
                 .collect()
         };
-        for slot in slots {
-            let _ = self.stop_owned_slot(permit, &slot).await;
+        for process in processes {
+            process.seal_and_kill_nonblocking();
         }
+        self.dormant_slots
+            .write()
+            .await
+            .retain(|_, slot| slot.rt_op_id != rt_op_id);
     }
 
     pub(crate) async fn rotate_credential_effect(

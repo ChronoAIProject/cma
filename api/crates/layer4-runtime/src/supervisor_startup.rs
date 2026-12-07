@@ -252,6 +252,7 @@ impl Supervisor {
             spawn_slot_gate: Arc::new(Mutex::new(())),
             credential: CredentialHolder::new(),
             agents: RwLock::new(BTreeMap::new()),
+            dormant_slots: RwLock::new(BTreeMap::new()),
             browsers: Mutex::new(BTreeMap::new()),
             resources: crate::resources::Sampler::new(
                 crate::resources::Roots::default(),

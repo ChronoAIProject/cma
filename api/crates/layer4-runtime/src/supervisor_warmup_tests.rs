@@ -226,6 +226,8 @@ mod batch {
     }
 
     const AGENT: &str = r#"
+if [ -d "$2/deleted-project" ]; then exit 13; fi
+printf 'spawn\n' >> "$3/$1"
 while IFS= read -r request; do
     id=$(printf '%s\n' "$request" | sed -nE 's/.*"id":[[:space:]]*("[^"]*"|[0-9]+).*/\1/p')
     case "$request" in
@@ -234,19 +236,7 @@ while IFS= read -r request; do
             printf '{"payload":{"id":"%s"}}\n' "$1" > "$HOME/sessions/retained.jsonl" || exit 17
             result=$(printf '{"sessionId":"%s"}' "$1") ;;
         *session/load*)
-            if [ -d "$2/deleted-project" ]; then exit 13; fi
             case "$request" in *"\"sessionId\":\"$1\""*) ;; *) exit 14 ;; esac
-            printf 'load\n' >> "$3/$1"
-            if [ "$1" = bad ]; then
-                printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"unreadable fixture"}}\n' "$id"
-                continue
-            fi
-            attempts=0
-            until [ -s "$3/left" ] && [ -s "$3/right" ]; do
-                attempts=$((attempts + 1))
-                [ "$attempts" -lt 300 ] || exit 15
-                sleep 0.02
-            done
             result='{}' ;;
         *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
     esac
@@ -334,6 +324,17 @@ done
             });
         }
         drop(original);
+        for name in ["left", "bad", "right"] {
+            let _ = std::fs::remove_file(fixture.root.join(name));
+        }
+        std::fs::write(
+            fixture
+                .config
+                .agent_home("bad")
+                .join("sessions/retained.jsonl"),
+            b"{\"payload\":{\"id\":\"bad\"}}\n{CORRUPT_JSON\n",
+        )
+        .unwrap();
 
         let deleted = fixture.config.home.join("deleted-project");
         std::fs::create_dir_all(deleted.join(".git/info")).unwrap();
@@ -375,10 +376,34 @@ done
             std::fs::read(directory.join(".git/info/cma-workspace-id")).unwrap(),
             b"retired-workspace"
         );
-        assert_eq!(std::fs::read(fixture.root.join("left")).unwrap(), b"load\n");
+        // Batch reopen registers healthy slots as dormant with zero eager spawns.
+        for slot in ["left", "right", "bad"] {
+            assert!(supervisor.bridge(slot).await.is_none());
+            assert!(!fixture.root.join(slot).exists());
+        }
+        assert!(supervisor.has_dormant_slot("left").await);
+        assert!(supervisor.has_dormant_slot("right").await);
+        assert!(!supervisor.has_dormant_slot("bad").await);
+
+        // Concurrent attach attempts coalesce cleanly into a single bridge spawn.
+        let (first_left, second_left, right) = tokio::join!(
+            supervisor.ensure_bridge("left"),
+            supervisor.ensure_bridge("left"),
+            supervisor.ensure_bridge("right"),
+        );
+        let first_left = first_left.unwrap().unwrap();
+        let second_left = second_left.unwrap().unwrap();
+        assert!(Arc::ptr_eq(&first_left, &second_left));
+        assert!(right.unwrap().is_some());
+        assert!(!supervisor.has_dormant_slot("left").await);
+        assert!(!supervisor.has_dormant_slot("right").await);
+        assert_eq!(
+            std::fs::read(fixture.root.join("left")).unwrap(),
+            b"spawn\n"
+        );
         assert_eq!(
             std::fs::read(fixture.root.join("right")).unwrap(),
-            b"load\n"
+            b"spawn\n"
         );
     }
 
@@ -402,11 +427,48 @@ done
             request.request.agents[2].conversation_id
         );
         assert_eq!(bad.agent_id.as_str(), "bad");
+        assert_eq!(bad.code, "conversation_corrupt");
         assert!(supervisor.bridge("bad").await.is_none());
+        assert!(!supervisor.has_dormant_slot("bad").await);
         assert!(fixture.config.agent_home("bad").is_dir());
         assert!(crate::supervisor::agent::receipts::SlotBinding::read(
             &fixture.config,
             &bad.agent_id
+        )
+        .unwrap()
+        .unwrap()
+        .writer
+        .is_none());
+
+        // Stopping a still-dormant slot clears its writer cleanly with zero spawns.
+        let right_binding =
+            crate::supervisor::agent::receipts::SlotBinding::read(&fixture.config, &right.agent_id)
+                .unwrap()
+                .unwrap();
+        let mut stop_right = fixture.request(
+            &supervisor,
+            5,
+            StopAgentPayload {
+                rt_op_id: format!("{:064x}", 45),
+                slot: right.agent_id.clone(),
+            },
+        );
+        stop_right.provenance.as_mut().unwrap().workspace_id = Some(right_binding.workspace);
+        let stopped: ControlResponse = receipt(
+            &supervisor,
+            "/runtime/control",
+            &ControlRequest::StopAgent(stop_right),
+        )
+        .await;
+        let ControlResponse::StopAgent(stopped) = stopped else {
+            panic!("expected StopAgent receipt for dormant slot");
+        };
+        assert_eq!(stopped.receipt.live_processes, 0);
+        assert!(!supervisor.has_dormant_slot("right").await);
+        assert!(!fixture.root.join("right").exists());
+        assert!(crate::supervisor::agent::receipts::SlotBinding::read(
+            &fixture.config,
+            &right.agent_id
         )
         .unwrap()
         .unwrap()
@@ -419,7 +481,7 @@ done
         let (fixture, supervisor, mut request) = retained_batch().await;
         let first: RestoreAndReopenBatchResponse =
             receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
-        let left = supervisor.bridge("left").await.unwrap();
+        let left = supervisor.ensure_bridge("left").await.unwrap().unwrap();
         request.authority_fence = 5;
         let replay: RestoreAndReopenBatchResponse =
             receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
@@ -430,9 +492,13 @@ done
             &left,
             &supervisor.bridge("left").await.unwrap()
         ));
-        for slot in ["left", "right", "bad"] {
-            assert_eq!(std::fs::read(fixture.root.join(slot)).unwrap(), b"load\n");
-        }
+        assert!(supervisor.has_dormant_slot("right").await);
+        assert_eq!(
+            std::fs::read(fixture.root.join("left")).unwrap(),
+            b"spawn\n"
+        );
+        assert!(!fixture.root.join("right").exists());
+        assert!(!fixture.root.join("bad").exists());
     }
 
     #[tokio::test]
@@ -448,10 +514,11 @@ done
                 .expect("the live predecessor holds the runtime ledger");
         assert_eq!(overlap.code, "mutation_ledger_writer_held");
         for slot in ["left", "right"] {
-            // Reap the old processes without clearing their durable writer records.
+            // Materialize and reap the old processes without clearing their durable writer records.
             original
-                .bridge(slot)
+                .ensure_bridge(slot)
                 .await
+                .unwrap()
                 .unwrap()
                 .terminate()
                 .await
@@ -480,14 +547,19 @@ done
             receipt(&successor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
         validate_reopen_batch_receipt(&request, &replay).unwrap();
         assert_eq!(replay.receipt, first.receipt);
-        assert!(successor.bridge("left").await.is_some());
-        assert!(successor.bridge("right").await.is_some());
-        for slot in ["left", "right", "bad"] {
+        assert!(successor.has_dormant_slot("left").await);
+        assert!(successor.has_dormant_slot("right").await);
+        assert!(successor.bridge("left").await.is_none());
+        assert!(successor.bridge("right").await.is_none());
+        assert!(successor.ensure_bridge("left").await.unwrap().is_some());
+        assert!(successor.ensure_bridge("right").await.unwrap().is_some());
+        for slot in ["left", "right"] {
             assert_eq!(
                 std::fs::read(fixture.root.join(slot)).unwrap(),
-                b"load\nload\n"
+                b"spawn\nspawn\n"
             );
         }
+        assert!(!fixture.root.join("bad").exists());
     }
 
     #[tokio::test]
@@ -532,9 +604,13 @@ done
             request.request.agents[2].conversation_id
         );
         assert_eq!(bad.agent_id.as_str(), "bad");
-        assert!(supervisor.bridge("left").await.is_some());
-        assert!(supervisor.bridge("right").await.is_some());
+        assert_eq!(bad.code, "conversation_not_found");
+        assert!(supervisor.has_dormant_slot("left").await);
+        assert!(supervisor.has_dormant_slot("right").await);
+        assert!(supervisor.bridge("left").await.is_none());
+        assert!(supervisor.bridge("right").await.is_none());
         assert!(supervisor.bridge("bad").await.is_none());
+        assert!(!supervisor.has_dormant_slot("bad").await);
         assert!(!fixture.root.join("bad").exists());
         for name in ["left", "right"] {
             let binding = SlotBinding::read(&fixture.config, &AgentSlot::new(name))
@@ -544,6 +620,7 @@ done
                 binding.writer.as_ref().map(|w| w.boot.as_str()),
                 Some(supervisor.boot_id())
             );
+            assert!(supervisor.ensure_bridge(name).await.unwrap().is_some());
         }
         assert!(SlotBinding::read(&fixture.config, &bad.agent_id)
             .unwrap()
