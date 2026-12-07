@@ -117,7 +117,7 @@ export function registerNavigationFocusCases() {
       );
       await page.screenshot({ path: info.outputPath('selected-agent-focus.png') });
 
-      await page.setViewportSize({ width: 195, height: 844 });
+      await page.setViewportSize({ width: 195, height: 422 });
       const environments = drawer.getByRole('button', { name: 'Environments', exact: true });
       const filter = drawer.getByRole('button', { name: 'Filter', exact: true });
       await insideViewport(environments);
@@ -127,6 +127,16 @@ export function registerNavigationFocusCases() {
       expect(environmentBounds.y + environmentBounds.height).toBeLessThanOrEqual(filterBounds.y);
       await environments.focus();
       await page.keyboard.press('Tab');
+      await expect(filter).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(row).toBeFocused();
+      await expect(row).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+      await expect(row).toBeInViewport({ ratio: 1 });
+      const zoomedRow = (await row.boundingBox())!;
+      expect(zoomedRow.y - 4).toBeGreaterThanOrEqual(0);
+      expect(zoomedRow.y + zoomedRow.height + 4).toBeLessThanOrEqual(422);
+      await page.screenshot({ path: info.outputPath('zoomed-agent-focus.png') });
+      await page.keyboard.press('Shift+Tab');
       await expect(filter).toBeFocused();
       await filter.press('Enter');
       await expect(filter).toHaveAttribute('aria-expanded', 'true');

@@ -201,6 +201,16 @@
 .manager-navigation[data-navigation-view='sandbox'] > [data-navigation-footer] {
   max-height: none;
 }
+@media (max-height: 30rem) {
+  [data-sidebar-overlay] .sidebar {
+    overflow-y: auto;
+    scroll-padding-block: 4px;
+  }
+  [data-sidebar-overlay] .sidebar__navigation:not([hidden]) {
+    flex: none;
+    overflow: visible;
+  }
+}
 .sidebar__account {
   min-width: 0;
   flex: none;
