@@ -190,7 +190,7 @@ impl WarmPoolRegistry {
         let (release, on_release) = oneshot::channel();
         let (replays, on_replay) = mpsc::channel(4);
         let (on_resume, resumed) = oneshot::channel();
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let expires_at = now + reach_window;
         let hold = hold.unwrap_or(DEFAULT_HOLD);
         state.entries.push(Entry {
