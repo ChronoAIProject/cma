@@ -29,6 +29,33 @@ describe('CodeBlock', () => {
     expect(screen.getByRole('button', { name: 'Copy code' })).toHaveAttribute('title', 'Copied');
   });
 
+  it('numbers explicit diff hunks and copies the source without the gutter', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(() => Promise.resolve());
+    clipboard(writeText);
+    const diff = [
+      '--- a/example',
+      '+++ b/example',
+      '@@ -3,2 +7,2 @@',
+      '-old',
+      '+new',
+      ' same',
+      '@@ -10,0 +18 @@',
+      '+added',
+    ].join('\n');
+    const { container } = render(<MessageContent content={['```diff', diff, '```'].join('\n')} />);
+    expect(container.querySelector('pre code')?.textContent).toBe(diff);
+    expect(
+      Array.from(container.querySelectorAll('.code-block__line-number[data-line]')).map((line) =>
+        line.getAttribute('data-line'),
+      ),
+    ).toEqual(['3', '7', '8', '18']);
+    expect(container.querySelector('[data-kind=removed]')).toHaveTextContent('-old');
+    expect(container.querySelectorAll('[data-kind=added]')).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Copy code' }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(diff);
+  });
+
   it('returns to Copy after a moment', async () => {
     clipboard(() => Promise.resolve());
     render(<MessageContent content={'```\nls\n```'} />);

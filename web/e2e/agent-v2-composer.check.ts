@@ -177,8 +177,8 @@ for (const theme of ['light', 'dark']) {
         const initial = await field.boundingBox();
         const control = await send.boundingBox();
         const seat = await page.locator('.agent-composer__form').boundingBox();
-        expect(initial?.height).toBe(40);
-        expect(control?.height).toBe(width > 480 ? 32 : 44);
+        expect(initial?.height).toBe(48);
+        expect(control?.height).toBe(width > 480 ? 34 : 44);
         const padding = await field.evaluate((element) => {
           const style = getComputedStyle(element);
           return [style.paddingTop, style.paddingBottom];
@@ -191,7 +191,7 @@ for (const theme of ['light', 'dark']) {
         await field.fill(text);
         const expanded = await field.boundingBox();
         expect(expanded!.height).toBeGreaterThan(initial!.height);
-        expect(expanded!.height).toBeLessThanOrEqual(336);
+        expect(expanded!.height).toBeLessThanOrEqual(240);
         expect(expanded!.y).toBeLessThan(initial!.y);
         expect(expanded!.y + expanded!.height).toBe(initial!.y + initial!.height);
         expect(await send.boundingBox()).toEqual(control);

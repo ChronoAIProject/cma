@@ -16,7 +16,7 @@ import { OwnerMessageStream } from './OwnerMessageStream';
 import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
-import { agentBreadcrumb, agentHeaderMenu, agentHeaderActionHandler } from './headerActions';
+import { agentHeaderMenu, agentHeaderActionHandler } from './headerActions';
 import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
 import { ownerTurnAvailability, turnStatus } from './turnPresentation';
 import type { SteeringMode } from './SteeringMode';
@@ -62,6 +62,7 @@ export function ActiveAgentSurface({
   detailsOpen,
   filesOpen,
   onFilesOpenChange,
+  onOpenFiles,
   onDetailsOpenChange,
   onNavigate,
   viewerId,
@@ -259,9 +260,15 @@ export function ActiveAgentSurface({
           historyIncomplete={state.historyLoading === true || !controlReady}
           filesOpen={filesOpen}
           onFilesOpenChange={accessUncertain ? undefined : onFilesOpenChange}
+          onOpenFiles={readOnly || !accessAuthorized ? undefined : onOpenFiles}
           title={title}
           status={status}
           activityStatus={state.activityStatus}
+          activeRunStartedAt={
+            running && !accessUncertain && !historyIncomplete
+              ? conversation.activeRunStartedAt
+              : undefined
+          }
           turnId={
             historyIncomplete || running || accessUncertain ? undefined : conversation.latestTurnId
           }
@@ -273,7 +280,6 @@ export function ActiveAgentSurface({
           onDetailsOpenChange={(open) => {
             if (!accessUncertain) onDetailsOpenChange(open);
           }}
-          breadcrumb={agentBreadcrumb(detail, title, onNavigate)}
           menu={[
             ...agentOriginEntries(source, provenance, originLabel),
             ...(signInAgain ? [{ id: SIGN_IN_AGAIN, label: SIGN_IN_AGAIN_LABEL }] : []),

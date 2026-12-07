@@ -3,6 +3,7 @@
  */
 
 .context-ring {
+  grid-area: usage;
   position: relative;
   display: inline-flex;
   flex: none;

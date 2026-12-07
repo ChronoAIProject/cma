@@ -10,7 +10,7 @@
 .agent-composer {
   grid-row: 4;
   /* The conversation's reading axis (Agent.css), so the box lines up with the history. */
-  padding: 8px max(24px, calc((100% - 768px) / 2)) 16px;
+  padding: 8px max(24px, calc((100% - 760px) / 2)) 16px;
   background: var(--dsw-alias-bg-base);
 }
 
@@ -53,13 +53,8 @@
   min-width: 0;
   background: var(--dsw-specific-menu);
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 16px;
+  border-radius: 18px;
   box-shadow: var(--dsw-shadow-lv1);
-  transition: border-color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
-}
-
-.agent-composer__box:focus-within {
-  border-color: var(--dsw-alias-state-business-primary);
 }
 
 .agent-composer textarea {
@@ -67,16 +62,16 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  height: 40px;
-  min-height: 40px;
-  max-height: min(336px, 40dvh);
+  height: 48px;
+  min-height: 48px;
+  max-height: min(240px, 40dvh);
   padding: 8px 16px;
   overflow-y: auto;
   resize: none;
   color: var(--dsw-alias-label-primary);
   caret-color: var(--dsw-alias-state-business-primary);
   font-family: var(--dsw-font-family);
-  font-size: 16px;
+  font-size: 15px;
   line-height: 24px;
   background: transparent;
   border: 0;
@@ -87,7 +82,7 @@
 }
 
 .agent-composer textarea:focus-visible {
-  box-shadow: none;
+  box-shadow: var(--focus-ring);
 }
 
 .agent-composer textarea::placeholder {
@@ -101,12 +96,12 @@
  */
 .agent-composer__controls {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   grid-template-areas:
-    'stop-scope stop-scope stop-scope stop-scope'
-    'attach steering settings send'
-    'settings-panel settings-panel settings-panel settings-panel'
-    'status status status status';
+    'stop-scope stop-scope stop-scope stop-scope stop-scope'
+    'attach settings usage steering send'
+    'settings-panel settings-panel settings-panel settings-panel settings-panel'
+    'status status status status status';
   align-items: center;
   column-gap: 4px;
   min-width: 0;
@@ -135,17 +130,9 @@
 }
 
 .agent-composer .agent-composer__submit {
-  position: relative;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-}
-
-/* The 28px circle answers a 32px square (§15, §29) without growing the composer row. */
-.agent-composer .agent-composer__submit::after {
-  position: absolute;
-  inset: -2px;
-  content: '';
 }
 
 /* Nothing to send yet: a neutral circle, not a faded accent. */
@@ -216,15 +203,9 @@
 }
 
 /* Use the space left by the sidebar, not only the browser viewport. */
-@container agent-conversation (max-width: 48rem) {
-  .agent-composer {
-    padding-inline: 24px;
-  }
-}
-
 @container agent-conversation (max-width: 30rem) {
   .agent-composer {
-    padding: 8px 14px 10px;
+    padding: 6px 10px calc(10px + env(safe-area-inset-bottom));
   }
 
   /* Icons carry the chips here; their names stay their accessible names. */
@@ -239,32 +220,31 @@
 
   .agent-composer__controls {
     grid-template-areas:
-      'settings settings settings settings'
-      'stop-scope stop-scope stop-scope stop-scope'
-      'attach steering . send'
-      'settings-panel settings-panel settings-panel settings-panel'
-      'status status status status';
+      'settings settings settings settings settings'
+      'stop-scope stop-scope stop-scope stop-scope stop-scope'
+      'attach . usage steering send'
+      'settings-panel settings-panel settings-panel settings-panel settings-panel'
+      'status status status status status';
   }
 }
 
 @media (max-width: 30rem) {
-  .agent-composer .agent-composer__submit,
+  .agent-composer .agent-composer__submit {
+    min-width: 44px;
+    height: 44px;
+    background-clip: content-box;
+    border: 2px solid transparent;
+    padding: 0;
+  }
+
   .composer-chip {
     min-width: 44px;
     height: 44px;
-  }
-
-  .agent-composer .agent-composer__submit:not(.agent-composer__submit--stop) {
-    width: 44px;
-  }
-
-  .composer-chip {
     justify-content: center;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-composer__box,
   .composer-chip {
     transition: none;
   }

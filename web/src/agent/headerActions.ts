@@ -1,6 +1,6 @@
 import { selectAgentAction } from '../shell/agentActionDispatch';
-import type { AgentDetail, AgentStatus } from '../api/types';
-import { routePath, type AppRoute } from '../routing/routes';
+import type { AgentStatus } from '../api/types';
+import { routePath } from '../routing/routes';
 import {
   agentActions,
   OPEN_RUNTIME_UPDATE,
@@ -9,7 +9,6 @@ import {
 } from '../shell/treeActions';
 import type { TreeAction, TreePermissions } from '../shell/Tree';
 import type { MenuEntry } from '../ui/Menu';
-import type { Crumb } from '../ui/PageHeader';
 
 /**
  * The Agent header's More actions: Stop agent and Export history, then
@@ -84,21 +83,4 @@ export function agentHeaderActionHandler(
         if (id === OPEN_SANDBOX_TO_RESUME || id === OPEN_RUNTIME_UPDATE) onOpenSandbox();
         else selectAgentAction(id, agentId, onAction, parentSandboxId);
       };
-}
-
-/** Where an owner's Agent lives, ending at the Agent itself. */
-export function agentBreadcrumb(
-  detail: Pick<AgentDetail, 'sandbox'>,
-  title: string,
-  onNavigate: (route: AppRoute) => void,
-): Crumb[] {
-  const sandbox = { kind: 'sandbox', sandboxId: detail.sandbox.id } as const;
-  return [
-    {
-      label: detail.sandbox.name,
-      href: routePath(sandbox),
-      onSelect: () => onNavigate(sandbox),
-    },
-    { label: title },
-  ];
 }

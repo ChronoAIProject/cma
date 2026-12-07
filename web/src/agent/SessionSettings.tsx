@@ -1,6 +1,7 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import type { AgentUsage } from '../api/types';
-import { usageDescriptionLines } from './usageDescription';
+import { contextFraction, usageDescriptionLines } from './usageDescription';
+import { ContextRing } from './ContextRing';
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCmaClient } from '../api/context';
 import type { AgentSettingsView } from '../api/client';
@@ -230,6 +231,7 @@ function SessionSettingsForm({
           Loading Agent settings…
         </AsyncStatus>
       )}
+      {contextFraction(usage) !== undefined ? <ContextRing usage={usage} /> : null}
       <div className="agent-settings__status">
         {changed && !intent && !pending ? (
           <AsyncStatus as="p" live="polite">

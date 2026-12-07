@@ -20,7 +20,7 @@ export function OwnerAgentHeader({
   actionsBusy = false,
   onTitleUpdated,
   ...header
-}: Omit<ComponentProps<typeof AgentHeader>, 'sandbox' | 'readOnly' | 'onShare'> & {
+}: Omit<ComponentProps<typeof AgentHeader>, 'readOnly' | 'onShare'> & {
   readonly detail: AgentDetail;
   readonly readOnly: boolean;
   readonly busy?: boolean;
@@ -30,6 +30,11 @@ export function OwnerAgentHeader({
   readonly onTitleUpdated?: (title: string) => void;
 }) {
   const client = useCmaClient();
+  const source = detail.workspace.source;
+  const repository =
+    !readOnly && !header.detailsUnavailable && source?.type !== 'empty' && source
+      ? URL.parse(source.url)?.pathname.replace(/^\/|\.git$/g, '')
+      : undefined;
   const sandbox = header.parentSandbox ?? detail.sandbox;
   const configReason = agentConfigurationReason({
     status: header.status,
@@ -62,6 +67,8 @@ export function OwnerAgentHeader({
       <AgentHeader
         {...header}
         parentSandbox={readOnly ? undefined : sandbox}
+        repository={repository}
+        branch={repository ? detail.worktree.branch : undefined}
         readOnly={readOnly && !header.detailsUnavailable}
         onActionsOpenChange={setMenuOpen}
         onShare={readOnly || !client.resourceViews ? undefined : () => setDialog('share')}

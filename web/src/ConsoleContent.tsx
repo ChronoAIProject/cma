@@ -70,7 +70,15 @@ export function ConsoleContent({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
   const panels = useAgentPanel(user.id, selectedAgent, surfaceRef);
-  const { panel, setPanel, setComputerOpen, detailsOpen, setDetailsOpen, openOperations } = panels;
+  const {
+    panel,
+    setPanel,
+    setComputerOpen,
+    detailsOpen,
+    setDetailsOpen,
+    openOperations,
+    openFiles,
+  } = panels;
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
@@ -205,7 +213,6 @@ export function ConsoleContent({
         onFilesOpenChange={setComputerOpen}
         detailsOpen={detailsOpen}
         onDetailsOpenChange={setDetailsOpen}
-        onNavigate={onNavigate}
       />
     ) : selectedAgent !== undefined && pendingAccess ? (
       <AgentAccessPending access={agentAccess} onNavigate={onNavigate} />
@@ -228,6 +235,7 @@ export function ConsoleContent({
           firstSendContext={{ authEpoch, visible: visible && !user.visitor }}
           filesOpen={panel !== undefined && panel !== 'details'}
           onFilesOpenChange={setComputerOpen}
+          onOpenFiles={client.files ? openFiles : undefined}
           detailsOpen={detailsOpen}
           onDetailsOpenChange={setDetailsOpen}
           onNavigate={onNavigate}

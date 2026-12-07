@@ -88,20 +88,20 @@
 }
 
 /*
- * One centred reading axis of at most 768px, shared with the composer, so a reply
+ * One centred reading axis of at most 760px, shared with the composer, so a reply
  * keeps a comfortable measure on any screen. Pixels, not rem: the text-size
  * preference scales the text, not the measure.
  */
 .agent-surface__conversation > section {
   width: 100%;
-  padding: 24px max(24px, calc((100% - 768px) / 2));
+  padding: 24px max(24px, calc((100% - 760px) / 2));
   margin: 0 auto;
 }
 
 .message-stream {
   width: 100%;
   min-height: 100%;
-  padding: 28px max(24px, calc((100% - 768px) / 2)) 40px;
+  padding: 28px max(24px, calc((100% - 760px) / 2)) 40px;
   margin: 0 auto;
 }
 
@@ -171,11 +171,11 @@
 }
 
 .message--user .message__body > p {
-  max-width: min(525px, 100%);
-  padding: 10px 16px;
+  max-width: min(560px, 100%);
+  padding: 11px 16px;
   margin-left: auto;
   background: var(--dsw-specific-bubble);
-  border-radius: 22px;
+  border-radius: 18px 18px 6px 18px;
 }
 
 .message--assistant {
@@ -311,15 +311,6 @@
   text-align: center;
 }
 
-@media (max-width: 30rem) {
-  .message-stream {
-    padding: 20px 14px 32px;
-  }
-
-  .message {
-    max-width: 96%;
-  }
-}
 .agent-channel-pending__message {
   padding: 12px 14px;
   color: var(--dsw-alias-workspace-secondary);
@@ -345,17 +336,14 @@
 }
 
 /* Use the space left by the sidebar, not only the browser viewport. */
-@container agent-conversation (max-width: 48rem) {
-  .agent-surface__conversation > section,
-  .message-stream {
-    padding-inline: 24px;
-  }
-}
-
 @container agent-conversation (max-width: 30rem) {
   .agent-surface__conversation > section,
   .message-stream {
-    padding-inline: 14px;
+    padding: 18px 16px 32px;
+  }
+
+  .message--user .message__body > p {
+    max-width: 92%;
   }
 }
 

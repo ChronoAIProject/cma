@@ -88,6 +88,7 @@ const components: Components = {
 
 const inertComponents: Components = {
   ...components,
+  pre: ({ children }) => <CodeBlock colorDiff={false}>{children}</CodeBlock>,
   a: ({ children }) => <span>{children}</span>,
   img: ({ alt }) => <span>{alt}</span>,
 };
