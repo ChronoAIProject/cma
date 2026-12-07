@@ -31,6 +31,8 @@ pub(super) struct StoreState {
     pub(super) targets: HashMap<String, PoolTargetRecord>,
     /// The last lease each pool held, so fences stay monotonic after settlement.
     pub(super) last_leases: HashMap<String, PoolOpLease>,
+    /// Pending keyed admin op_id awaiting reconciliation on each pool.
+    pub(super) pending_admin_ops: HashMap<String, String>,
     pub(super) admissions: HashMap<(String, &'static str, String), Admission>,
     pub(super) writes: usize,
     pub(super) reads: usize,
@@ -79,16 +81,29 @@ impl FakeStore {
 impl StoreState {
     /// Grant `owner` a successor lease that continues the pool's fence.
     fn grant(&mut self, pool_id: &str, kind: PoolOpKind, owner: &str, now_ms: i64) -> PoolOpLease {
-        self.next_op += 1;
+        self.grant_with_op(pool_id, None, kind, owner, now_ms)
+    }
+
+    fn grant_with_op(
+        &mut self,
+        pool_id: &str,
+        op_id: Option<String>,
+        kind: PoolOpKind,
+        owner: &str,
+        now_ms: i64,
+    ) -> PoolOpLease {
+        let op_id = op_id.unwrap_or_else(|| {
+            self.next_op += 1;
+            format!("op-{}", self.next_op)
+        });
         let previous = self.last_leases.get(pool_id);
-        let lease = PoolOpLease::successor(
-            previous,
-            format!("op-{}", self.next_op),
-            kind,
-            owner.into(),
-            now_ms,
-        )
-        .unwrap();
+        let mut lease = PoolOpLease::successor(None, op_id, kind, owner.into(), now_ms).unwrap();
+        let floor = self
+            .targets
+            .get(pool_id)
+            .map_or(0, |record| record.last_op_fence)
+            .max(previous.map_or(0, |prev| prev.op_fence));
+        lease.op_fence = floor + 1;
         self.last_leases.insert(pool_id.into(), lease.clone());
         lease
     }
@@ -109,6 +124,7 @@ pub(super) fn record_for(
         last_reconciliation_failure: None,
         revision: 1,
         last_op_fence: 0,
+        reconcile_requested: false,
     }
 }
 
@@ -357,7 +373,10 @@ impl PoolStore for FakeStore {
         let mut state = self.state();
         let current = state.targets[pool_id].target.op_lease.clone();
         let lease = match current {
-            None => state.grant(pool_id, op_kind, owner_member, now_ms),
+            None => {
+                let pending = state.pending_admin_ops.get(pool_id).cloned();
+                state.grant_with_op(pool_id, pending, op_kind, owner_member, now_ms)
+            }
             Some(lease) if now_ms < lease.lease_until_ms => {
                 if lease.owner_member != owner_member {
                     return Ok(None);
@@ -429,8 +448,12 @@ impl PoolStore for FakeStore {
         }
         if edge.to == WarmPoolStatus::Retired {
             target.op_lease = None;
+            record.reconcile_requested = false;
         }
         record.revision += 1;
+        if edge.to == WarmPoolStatus::Retired {
+            state.pending_admin_ops.remove(edge.pool_id);
+        }
         state.write();
         Ok(true)
     }
@@ -459,7 +482,9 @@ impl PoolStore for FakeStore {
         if failure.is_none() {
             record.binding = binding.cloned().or_else(|| record.binding.clone());
             record.target.op_lease = None;
+            record.reconcile_requested = false;
             record.revision += 1;
+            state.pending_admin_ops.remove(pool_id);
             for admission in state.admissions.values_mut() {
                 if admission.op_id == lease.op_id {
                     admission.settled = true;
@@ -479,13 +504,9 @@ impl PoolStore for FakeStore {
 }
 
 impl StoreState {
-    pub(super) fn grant_for_admin(
-        &mut self,
-        pool_id: &str,
-        owner: &str,
-        now_ms: i64,
-    ) -> PoolOpLease {
-        self.grant(pool_id, PoolOpKind::ResizePool, owner, now_ms)
+    pub(super) fn next_admin_op_id(&mut self) -> String {
+        self.next_op += 1;
+        format!("admin-op-{}", self.next_op)
     }
 
     pub(super) fn count_write(&mut self) {

@@ -43,6 +43,8 @@ pub(crate) struct PoolTargetRecord {
     pub(crate) revision: u64,
     /// The greatest operation fence ever granted on this target.
     pub(crate) last_op_fence: u64,
+    /// True when an admitted operator write awaits one provider reconcile pass.
+    pub(crate) reconcile_requested: bool,
 }
 
 /// A candidate staging request; `target_replicas` is the candidate pool's warm target.

@@ -6,9 +6,8 @@
 
 use cma_am_mongo_primitives::guarded::PreemptionOutcome;
 use layer2_core::warm_pool::{
-    admit, pool_shard_id, PoolOpKind, PoolOpLease, WarmPoolAdmissionDecision,
-    WarmPoolAdmissionRequest, WarmPoolAdmissionState, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
-    MAX_TARGET_REPLICAS,
+    admit, pool_shard_id, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest,
+    WarmPoolAdmissionState, WarmPoolMode, WarmPoolStatus, WarmPoolTarget, MAX_TARGET_REPLICAS,
 };
 use mongodb::{
     bson::{doc, Bson},
@@ -23,7 +22,7 @@ use super::{
         decode_lane_release, decode_target, encode_serde, encode_target, AdminSettledOutcome,
         PendingAdminSettlement,
     },
-    lease_ops::install_monotonic_pool_lease,
+    lease_ops::clear_pool_lease_and_advance_fence,
     AdminAdmitOutcome, AdminOpSettlementKey, AdminPoolWriteKind, AdminPoolWriteRequest,
     MongoWarmPoolV2Store, WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
@@ -127,15 +126,6 @@ impl MongoWarmPoolV2Store {
                                 if req.expected_revision.is_some() {
                                     return Ok(AdminAdmitOutcome::NotFound);
                                 }
-                                let lease = PoolOpLease::successor(
-                                    None,
-                                    req.op_id.clone(),
-                                    PoolOpKind::ResizePool,
-                                    req.owner_member.clone(),
-                                    req.now_ms,
-                                )
-                                .ok_or(WarmPoolV2StoreError::Invalid("admin_op_lease"))?;
-                                let lease_fence = lease.op_fence;
                                 let row = WarmPoolTargetDoc {
                                     target: WarmPoolTarget {
                                         pool_id: req.pool_id.clone(),
@@ -153,13 +143,14 @@ impl MongoWarmPoolV2Store {
                                         retire_eligible_after_ms: None,
                                         last_detached_at_ms: req.now_ms,
                                         idle_ttl_ms: None,
-                                        op_lease: Some(lease),
+                                        op_lease: None,
                                     },
                                     image: image.clone(),
                                     configuration: req.configuration.clone(),
                                     binding: None,
                                     revision: 1,
-                                    last_op_fence: lease_fence,
+                                    last_op_fence: 0,
+                                    reconcile_requested: true,
                                     pending_admin_settlement: pending_settlement.clone(),
                                     observed_ready_replicas: 0,
                                     observed_spec_replicas: 0,
@@ -247,31 +238,25 @@ impl MongoWarmPoolV2Store {
                         match admit(state, WarmPoolAdmissionRequest::RetireOrDelete) {
                             WarmPoolAdmissionDecision::Admit
                             | WarmPoolAdmissionDecision::Preempt => {
-                                let next_lease = PoolOpLease::successor(
-                                    current.target.op_lease.as_ref(),
-                                    req.op_id.clone(),
-                                    PoolOpKind::DrainPool,
-                                    req.owner_member.clone(),
-                                    req.now_ms,
-                                )
-                                .ok_or(WarmPoolV2StoreError::Invalid("admin_drain_lease"))?;
-                                let mut extra_set = doc! {
+                                let pending_bson = match &pending_settlement {
+                                    Some(pending) => Bson::Document(encode_serde(
+                                        pending,
+                                        "pending_admin_settlement",
+                                    )?),
+                                    None => Bson::Null,
+                                };
+                                let extra_set = doc! {
                                     "status": WarmPoolStatus::Draining.as_str(),
                                     "target_replicas": 0_i64,
                                     "retire_eligible_after_ms": req.now_ms,
+                                    "reconcile_requested": false,
+                                    "pending_admin_settlement": pending_bson,
                                     "updated_at_ms": req.now_ms,
                                 };
-                                if let Some(pending) = &pending_settlement {
-                                    extra_set.insert(
-                                        "pending_admin_settlement",
-                                        encode_serde(pending, "pending_admin_settlement")?,
-                                    );
-                                }
-                                let (outcome, _) = install_monotonic_pool_lease(
+                                let outcome = clear_pool_lease_and_advance_fence(
                                     &self.targets,
                                     tx,
                                     &current,
-                                    next_lease,
                                     extra_set,
                                     true,
                                 )
@@ -356,32 +341,23 @@ impl MongoWarmPoolV2Store {
         {
             return Ok(None);
         }
-        let next_lease = PoolOpLease::successor(
-            current.target.op_lease.as_ref(),
-            req.op_id.clone(),
-            PoolOpKind::ResizePool,
-            req.owner_member.clone(),
-            req.now_ms,
-        )
-        .ok_or(WarmPoolV2StoreError::Invalid("admin_resize_lease"))?;
-        // The successor's fence supersedes the predecessor's reconcile, so its
-        // failure no longer describes this target; only a failure recorded
-        // under the new fence makes the pool unavailable again.
-        let mut extra_set = doc! {
+        // Advancing the monotonic fence supersedes any predecessor reconcile, so its
+        // failure no longer describes this target; only a failure recorded under the
+        // shard owner's successor lease makes the pool unavailable again.
+        let pending_bson = match pending {
+            Some(pending) => Bson::Document(encode_serde(pending, "pending_admin_settlement")?),
+            None => Bson::Null,
+        };
+        let extra_set = doc! {
             "target_replicas": i64::from(target_replicas),
             "operator_replicas": i64::from(target_replicas),
             "last_error": Bson::Null,
+            "reconcile_requested": true,
+            "pending_admin_settlement": pending_bson,
             "updated_at_ms": req.now_ms,
         };
-        if let Some(pending) = pending {
-            extra_set.insert(
-                "pending_admin_settlement",
-                encode_serde(pending, "pending_admin_settlement")?,
-            );
-        }
-        let (outcome, _) =
-            install_monotonic_pool_lease(&self.targets, tx, current, next_lease, extra_set, true)
-                .await?;
+        let outcome =
+            clear_pool_lease_and_advance_fence(&self.targets, tx, current, extra_set, true).await?;
         match outcome {
             PreemptionOutcome::Applied { .. } => {}
             PreemptionOutcome::StaleFence => return Err(WarmPoolV2StoreError::StaleFence),

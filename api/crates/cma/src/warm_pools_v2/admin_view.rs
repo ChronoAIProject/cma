@@ -17,7 +17,8 @@ pub(crate) fn project(
 ) -> WarmPoolView {
     let target = &record.target;
     let spec = &record.configuration.spec;
-    let applied = target.op_lease.is_none() && record.binding.is_some();
+    let applied =
+        target.op_lease.is_none() && !record.reconcile_requested && record.binding.is_some();
     let observed = observation.is_some_and(|observed| {
         observed.observed && observed.desired_replicas == target.target_replicas
     });

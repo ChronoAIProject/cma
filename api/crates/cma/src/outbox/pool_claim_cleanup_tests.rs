@@ -194,6 +194,7 @@ async fn seed_active_pool(db: &Database, pool_id: &str, now_ms: i64) {
         binding: None,
         revision: 1,
         last_op_fence: 1,
+        reconcile_requested: false,
         pending_admin_settlement: None,
         observed_ready_replicas: 2,
         observed_spec_replicas: 2,
