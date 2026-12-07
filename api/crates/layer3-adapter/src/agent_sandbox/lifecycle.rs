@@ -135,9 +135,8 @@ impl AgentSandboxClient {
             || desired
                 .annotations()
                 .iter()
-                .any(|(k, v)| actual.annotations().get(k) != Some(v))
-            || actual.annotations().get(SPEC_ANNOTATION)
-                != desired.annotations().get(SPEC_ANNOTATION)
+                .any(|(k, v)| k != SPEC_ANNOTATION && actual.annotations().get(k) != Some(v))
+            || !model::spec_annotation_matches(actual, desired)?
         {
             return Err(rejected(
                 "Sandbox identity conflicts with its creation request",

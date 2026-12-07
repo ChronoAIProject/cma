@@ -223,7 +223,7 @@ pub(super) fn desired_at(
             "containers":[{"name":"runtime","image":request.image.uri,"command":request.entrypoint,
                 "env":env,"resources":{"requests":{"cpu":cpu,"memory":memory},"limits":{"cpu":cpu,"memory":memory}},
                 "ports":[{"name":"control","containerPort":9090}],
-                "readinessProbe":{"tcpSocket":{"port":9090},"periodSeconds":2},
+                "readinessProbe":{"tcpSocket":{"port":9090},"periodSeconds":1},
                 "securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},
                 "volumeMounts":mounts}],"volumes":volumes}}
     });
@@ -257,6 +257,40 @@ fn resource<'a>(request: &'a ProviderSandboxRequest, key: &str, unit: &str) -> R
         return Err(rejected("invalid resource size"));
     }
     Ok(value)
+}
+
+pub(super) fn spec_annotation_matches(
+    actual: &DynamicObject,
+    desired: &DynamicObject,
+) -> Result<bool> {
+    let actual_digest = actual.annotations().get(SPEC_ANNOTATION);
+    if actual_digest == desired.annotations().get(SPEC_ANNOTATION) {
+        return Ok(true);
+    }
+    if actual
+        .data
+        .pointer("/spec/podTemplate/spec/containers/0/readinessProbe/periodSeconds")
+        .and_then(serde_json::Value::as_u64)
+        != Some(2)
+        || desired
+            .data
+            .pointer("/spec/podTemplate/spec/containers/0/readinessProbe/periodSeconds")
+            .and_then(serde_json::Value::as_u64)
+            != Some(1)
+    {
+        return Ok(false);
+    }
+    let mut legacy = desired.data["spec"].clone();
+    if let Some(object) = legacy.as_object_mut() {
+        object.remove("shutdownTime");
+        object.remove("shutdownPolicy");
+    }
+    legacy["operatingMode"] = json!("Running");
+    if let Some(probe) = legacy.pointer_mut("/podTemplate/spec/containers/0/readinessProbe") {
+        probe["periodSeconds"] = json!(2);
+    }
+    let expected = crate::provider_request_digest(&legacy)?;
+    Ok(actual_digest == Some(&expected))
 }
 
 pub(crate) fn ready(object: &DynamicObject) -> bool {

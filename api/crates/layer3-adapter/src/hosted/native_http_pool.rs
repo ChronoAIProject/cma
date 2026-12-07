@@ -25,6 +25,12 @@ pub(super) enum NativeHttpLane {
     Status,
 }
 
+impl NativeHttpLane {
+    pub(super) fn shares_idle_connection(self) -> bool {
+        matches!(self, Self::Control | Self::Ownership | Self::Status)
+    }
+}
+
 pub(super) struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
@@ -39,7 +45,7 @@ pub(super) struct NativeConnection {
 }
 
 pub(super) struct NativeHttpSlot {
-    pub lane: NativeHttpLane,
+    lane: StdMutex<NativeHttpLane>,
     pub identity: NativeRuntimeIdentity,
     pub binding: PodBinding,
     connection: Arc<Mutex<Option<NativeConnection>>>,
@@ -69,7 +75,7 @@ impl NativeHttpSlot {
     ) -> Arc<Self> {
         let (physical, in_pool, checked_out) = allocation;
         Arc::new(Self {
-            lane,
+            lane: StdMutex::new(lane),
             identity,
             binding,
             connection: Arc::new(Mutex::new(None)),
@@ -84,6 +90,18 @@ impl NativeHttpSlot {
             in_pool,
             checked_out,
         })
+    }
+
+    pub(super) fn lane(&self) -> NativeHttpLane {
+        *self.lane.lock().unwrap()
+    }
+
+    pub(super) fn set_lane(&self, lane: NativeHttpLane) {
+        *self.lane.lock().unwrap() = lane;
+    }
+
+    pub(super) fn cancel_idle_timer(&self) {
+        self.idle_timer.lock().unwrap().take();
     }
 
     pub fn cancel(&self) {
@@ -125,8 +143,8 @@ impl NativeHttpSlot {
         self.physical.wake_handle()
     }
 
-    fn reusable(&self) -> bool {
-        (self.lane == NativeHttpLane::Ownership
+    pub(super) fn reusable_for(&self, lane: NativeHttpLane) -> bool {
+        (lane == NativeHttpLane::Ownership
             || (self.identity.request_sha256.is_some() && self.identity.sandbox_id.is_some()))
             && self
                 .binding
@@ -137,6 +155,19 @@ impl NativeHttpSlot {
                 .binding
                 .runtime_restart_count
                 .is_some_and(|count| count >= 0)
+    }
+
+    fn reusable(&self) -> bool {
+        self.reusable_for(self.lane())
+    }
+
+    pub(super) fn has_idle_live_connection(&self) -> bool {
+        !self.is_checked_out()
+            && self.connection.try_lock().ok().is_some_and(|guard| {
+                guard
+                    .as_ref()
+                    .is_some_and(|connection| !connection.sender.is_closed())
+            })
     }
 }
 
@@ -185,10 +216,11 @@ impl NativeLease {
             return Ok(());
         }
         let state = self.state.lock().await;
+        let lane = self.slot.lane();
         if identity(&state, &self.handle) != self.slot.identity
             || !state
                 .native_http
-                .get(&(self.handle.clone(), self.slot.lane))
+                .get(&(self.handle.clone(), lane))
                 .is_some_and(|slot| Arc::ptr_eq(slot, &self.slot))
         {
             return Err(retired());
@@ -200,7 +232,7 @@ impl NativeLease {
         *self.slot.last_used.lock().unwrap() = std::time::Instant::now();
         let weak_state = Arc::downgrade(&self.state);
         let weak_slot = Arc::downgrade(&self.slot);
-        let key = (self.handle.clone(), self.slot.lane);
+        let key = (self.handle.clone(), lane);
         *self.slot.idle_timer.lock().unwrap() = Some(AbortOnDrop(tokio::spawn(async move {
             tokio::time::sleep(idle_ttl).await;
             let (Some(state), Some(slot)) = (weak_state.upgrade(), weak_slot.upgrade()) else {
@@ -248,6 +280,23 @@ impl ProviderHostedControlTransport {
             .native_http
             .get(&(handle.clone(), lane))
             .filter(|slot| slot.identity == identity && slot.reusable())
+            .or_else(|| {
+                if !lane.shares_idle_connection() {
+                    return None;
+                }
+                state
+                    .native_http
+                    .iter()
+                    .find_map(|((runtime, other), slot)| {
+                        (runtime == handle
+                            && other.shares_idle_connection()
+                            && slot.identity == identity
+                            && slot.reusable_for(lane)
+                            && !busy_slot(slot)
+                            && slot.has_idle_live_connection())
+                        .then_some(slot)
+                    })
+            })
             .map(|slot| slot.binding.clone());
         (identity, hint)
     }
@@ -289,7 +338,7 @@ impl ProviderHostedControlTransport {
         slot: Arc<NativeHttpSlot>,
     ) -> crate::Result<NativeLease> {
         let waiting = std::time::Instant::now();
-        let mut observation = slot.telemetry.waiting(slot.lane);
+        let mut observation = slot.telemetry.waiting(slot.lane());
         let mut checkout = crate::binding_diagnostics::measure(
             crate::binding_diagnostics::Stage::TransportWait,
             slot.connection.clone().lock_owned(),
@@ -330,7 +379,7 @@ impl ProviderHostedControlTransport {
         if wait_ms > 0 || !reused_connection {
             tracing::info!(
                 runtime_id = lease.handle.as_str(),
-                lane = ?lease.slot.lane,
+                lane = ?lease.slot.lane(),
                 wait_ms,
                 reused_connection,
                 "Native runtime HTTP connection checked out"
@@ -348,12 +397,13 @@ impl ProviderHostedControlTransport {
             return;
         };
         let mut state = self.state.lock().await;
+        let key = (handle.clone(), slot.lane());
         if state
             .native_http
-            .get(&(handle.clone(), slot.lane))
+            .get(&key)
             .is_some_and(|current| Arc::ptr_eq(current, slot))
         {
-            if let Some(removed) = state.native_http.remove(&(handle.clone(), slot.lane)) {
+            if let Some(removed) = state.native_http.remove(&key) {
                 removed.mark_removed();
                 removed.cancel();
             }
