@@ -92,15 +92,23 @@ impl Gateway {
                 .persist(&integration_owner, &app, receipt, body, None)
                 .await;
         }
-        let installation_id = extract_installation_id(&payload)?;
+        let installation_id = payload
+            .pointer("/installation/id")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or(Error::Invalid)?;
         let ignored = |reason: &str, authority_revision: u64| Receipt {
             receipt_id: receipt_id.clone(),
             app_ref: app_ref.into(),
             installation_id: Some(installation_id),
             delivery_id: delivery_id.into(),
-            repository_id: extract_optional_repository_id(&payload),
+            repository_id: payload
+                .pointer("/repository/id")
+                .and_then(serde_json::Value::as_u64),
             event: event.into(),
-            action: extract_action(&payload).map(str::to_owned),
+            action: payload
+                .get("action")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
             status: "ignored".into(),
             reason: Some(reason.into()),
             received_at,
@@ -130,7 +138,10 @@ impl Gateway {
             }
             Err(error) => return Err(error),
         };
-        if is_lifecycle_event(event) {
+        if matches!(
+            event,
+            "installation" | "installation_repositories" | "repository"
+        ) {
             return self
                 .installation(
                     &owner,
@@ -142,42 +153,82 @@ impl Gateway {
                         delivery_id,
                         fingerprint: &fingerprint,
                         event,
+                        repository_id: if event == "repository" {
+                            payload
+                                .pointer("/repository/id")
+                                .and_then(serde_json::Value::as_u64)
+                        } else {
+                            None
+                        },
                         payload: &payload,
                         body,
                     },
                 )
                 .await;
         }
-        let repo = extract_repository_context(&payload)?;
-        let repository_id = repo.repository_id;
-        match classify_delivery_authority(&binding.scope(), repo.repository_id, repo.owner_id)? {
-            DeliveryAuthorityDecision::Approved => {}
-            DeliveryAuthorityDecision::Ignored {
-                reason,
-                authority_revision,
-            } => {
-                return self
-                    .persist(&owner, &app, ignored(reason, authority_revision), &[], None)
-                    .await;
+        let repository_id = payload
+            .pointer("/repository/id")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|id| *id > 0)
+            .ok_or(Error::Invalid)?;
+        let repository_owner = payload
+            .pointer("/repository/owner/id")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|id| *id > 0)
+            .ok_or(Error::Invalid)?;
+        if repository_owner != binding.account_id {
+            let expected = binding.version;
+            let eligible =
+                binding.status == "active" && binding.repository_ids.contains(&repository_id);
+            binding.exclude_repository(repository_id);
+            binding.version = binding.version.checked_add(1).ok_or(Error::Unavailable)?;
+            if eligible {
+                binding.authority_revision = binding
+                    .authority_revision
+                    .checked_add(1)
+                    .ok_or(Error::Unavailable)?;
             }
-            DeliveryAuthorityDecision::OwnerChanged {
-                scope,
-                previous_version,
-                reason,
-            } => {
-                binding.apply_scope(scope);
-                return self
-                    .persist(
-                        &owner,
-                        &app,
-                        ignored(reason, binding.authority_revision),
-                        &[],
-                        Some((&binding, previous_version)),
-                    )
-                    .await;
-            }
+            return self
+                .persist(
+                    &owner,
+                    &app,
+                    ignored("repository_owner_changed", binding.authority_revision),
+                    &[],
+                    Some((&binding, expected)),
+                )
+                .await;
         }
-        let action = extract_action(&payload);
+        if binding.status != "active" {
+            let reason = match binding.status.as_str() {
+                "pending_verification" => "installation_pending_verification",
+                "suspended" => "installation_suspended",
+                "uninstalled" => "installation_uninstalled",
+                _ => return Err(Error::Unavailable),
+            };
+            return self
+                .persist(
+                    &owner,
+                    &app,
+                    ignored(reason, binding.authority_revision),
+                    &[],
+                    None,
+                )
+                .await;
+        }
+        if !binding.repository_ids.contains(&repository_id)
+            || binding.excluded_repository_ids.contains(&repository_id)
+        {
+            return self
+                .persist(
+                    &owner,
+                    &app,
+                    ignored("repository_not_approved", binding.authority_revision),
+                    &[],
+                    None,
+                )
+                .await;
+        }
+        let action = payload.get("action").and_then(serde_json::Value::as_str);
         let supported = validate_event(&payload, event)?;
         if supported {
             let projection = projection::compact_projection(

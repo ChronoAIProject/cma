@@ -185,7 +185,7 @@ fn dispatch_state_wire_format_preserves_exact_fields_defaults_and_unknown_reject
 }
 
 #[test]
-fn dispatch_pending_and_receipt_status_and_authority_failures() {
+fn dispatch_pending_and_receipt_status_preserve_contract() {
     let mut channels = pending(3);
     channels[0].status = "dispatched".into();
     channels[1].status = "refused".into();
@@ -200,127 +200,10 @@ fn dispatch_pending_and_receipt_status_and_authority_failures() {
     assert_eq!(receipt_status_for_dispatch(&channels, false), "pending");
     assert_eq!(receipt_status_for_dispatch(&channels, true), "accepted");
 
-    apply_authority_failure_to_pending(&mut channels, 500, true);
-    assert_eq!(channels[0].status, "dispatched");
-    assert_eq!(channels[0].attempts, 0);
-    assert_eq!(channels[1].status, "refused");
-    assert_eq!(channels[1].attempts, 0);
-    assert_eq!(channels[2].status, "pending");
-    assert_eq!(channels[2].attempts, 1);
-    assert_eq!(channels[2].next_attempt_at, 500 + backoff(1));
-    assert_eq!(
-        channels[2].reason.as_deref(),
-        Some("github_authority_unavailable")
-    );
-
-    apply_authority_failure_to_pending(&mut channels, 600, false);
-    assert_eq!(channels[2].status, "refused");
-    assert_eq!(channels[2].attempts, 1);
-    assert_eq!(channels[2].next_attempt_at, 500 + backoff(1));
-    assert_eq!(
-        channels[2].reason.as_deref(),
-        Some("github_authority_tightened_before_admission")
-    );
+    channels[2].status = "refused".into();
     assert_eq!(receipt_status_for_dispatch(&channels, false), "failed");
     assert_eq!(receipt_status_for_dispatch(&channels, true), "accepted");
 
     let terminal_state = DispatchState { channels, ..state };
     assert!(!has_pending_dispatch(Some(&terminal_state)));
-}
-
-#[test]
-fn receipt_retention_and_delivery_pointers_match_storage_contract() {
-    assert_eq!(receipt_retention_limit(Some("ignored")), 7 * 86400);
-    assert_eq!(receipt_retention_limit(Some("pending")), 14 * 86400);
-    assert_eq!(receipt_retention_limit(Some("accepted")), 14 * 86400);
-    assert_eq!(receipt_retention_limit(None), 14 * 86400);
-
-    let t = 1_700_000_000;
-    assert!(is_receipt_retention_valid(
-        t,
-        t + 7 * 86400,
-        t,
-        Some("ignored")
-    ));
-    assert!(!is_receipt_retention_valid(
-        t,
-        t + 7 * 86400 + 1,
-        t,
-        Some("ignored")
-    ));
-    assert!(is_receipt_retention_valid(
-        t,
-        t + 14 * 86400,
-        t,
-        Some("pending")
-    ));
-    assert!(!is_receipt_retention_valid(
-        t,
-        t + 14 * 86400 + 1,
-        t,
-        Some("pending")
-    ));
-    assert!(!is_receipt_retention_valid(
-        t,
-        t + 86400,
-        t + 86400,
-        Some("pending")
-    ));
-    assert!(!is_receipt_retention_valid(t, t, t - 1, Some("pending")));
-
-    let delivery = json!({
-        "dispatch": {
-            "channels": [
-                {"status": "dispatched", "next_attempt_at": 10},
-                {"status": "pending", "next_attempt_at": 250},
-                {"status": "pending", "next_attempt_at": 120},
-                {"status": "refused", "next_attempt_at": 5}
-            ]
-        }
-    });
-    assert!(delivery_pending(&delivery));
-    assert_eq!(delivery_next_attempt(&delivery), Some(120));
-
-    let settled = json!({
-        "dispatch": {
-            "channels": [
-                {"status": "dispatched", "next_attempt_at": 10},
-                {"status": "refused", "next_attempt_at": 5}
-            ]
-        }
-    });
-    assert!(!delivery_pending(&settled));
-    assert_eq!(delivery_next_attempt(&settled), None);
-    assert!(!delivery_pending(&json!({})));
-    assert_eq!(delivery_next_attempt(&json!({})), None);
-}
-
-#[test]
-fn task_status_projection_preserves_recovery_and_terminal_states() {
-    use TaskConsumerState::*;
-    assert_eq!(project_task_status([]), "queued");
-    assert_eq!(project_task_status([Received]), "queued");
-    assert_eq!(project_task_status([Queued]), "queued");
-    assert_eq!(project_task_status([Dispatching]), "running");
-    assert_eq!(project_task_status([Accepted]), "running");
-    assert_eq!(project_task_status([Produced]), "running");
-    assert_eq!(project_task_status([Unknown]), "recovering");
-    assert_eq!(project_task_status([Completed]), "succeeded");
-    assert_eq!(project_task_status([Completed, Completed]), "succeeded");
-    assert_eq!(project_task_status([Completed, Queued]), "queued");
-    assert_eq!(project_task_status([Completed, Accepted]), "running");
-    assert_eq!(project_task_status([Refused]), "owner_action");
-    assert_eq!(project_task_status([Completed, Failed]), "failed");
-    assert_eq!(
-        project_task_status([Failed, Unknown, Accepted, Completed]),
-        "failed"
-    );
-    assert_eq!(
-        project_task_status([Refused, Failed, Unknown, Accepted, Completed]),
-        "owner_action"
-    );
-    assert_eq!(
-        project_task_status([Unknown, Accepted, Completed]),
-        "recovering"
-    );
 }

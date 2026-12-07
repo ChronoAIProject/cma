@@ -192,10 +192,11 @@ impl Gateway {
                 .await
             {
                 Ok(binding)
-                    if delivery
-                        .receipt
-                        .repository_id
-                        .is_some_and(|id| is_repository_approved(&binding.scope(), id)) =>
+                    if binding.status == "active"
+                        && delivery.receipt.repository_id.is_some_and(|id| {
+                            binding.repository_ids.contains(&id)
+                                && !binding.excluded_repository_ids.contains(&id)
+                        }) =>
                 {
                     Some((app, binding))
                 }
@@ -214,7 +215,20 @@ impl Gateway {
             Ok(_) => None,
         };
         if authority_retry || authority.is_none() {
-            apply_authority_failure_to_pending(&mut dispatch.channels, now, authority_retry);
+            for channel_state in &mut dispatch.channels {
+                if channel_state.status == "pending" {
+                    if authority_retry {
+                        channel_state.attempts = channel_state.attempts.saturating_add(1);
+                        channel_state.next_attempt_at =
+                            now.saturating_add(backoff(channel_state.attempts));
+                        channel_state.reason = Some("github_authority_unavailable".into());
+                    } else {
+                        channel_state.status = "refused".into();
+                        channel_state.reason =
+                            Some("github_authority_tightened_before_admission".into());
+                    }
+                }
+            }
         }
         for index in dispatch_batch(&dispatch.channels, now) {
             let channel_state = &mut dispatch.channels[index];

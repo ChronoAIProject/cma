@@ -292,7 +292,7 @@ pub async fn webhook(
     .map_err(|_| Error::Unavailable)??;
     Ok(crate::http::problems::no_store(
         (
-            if cmaeg_github::webhook_returns_accepted(created, &receipt.status) {
+            if created && matches!(receipt.status.as_str(), "pending" | "accepted") {
                 StatusCode::ACCEPTED
             } else {
                 StatusCode::OK

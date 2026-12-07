@@ -99,16 +99,6 @@ impl From<cmaeg_github::ValidationError> for Error {
     }
 }
 
-impl From<cmaeg_github::AuthorityError> for Error {
-    fn from(error: cmaeg_github::AuthorityError) -> Self {
-        match error {
-            cmaeg_github::AuthorityError::Invalid => Self::Invalid,
-            cmaeg_github::AuthorityError::Forbidden => Self::Forbidden,
-            cmaeg_github::AuthorityError::Unavailable => Self::Unavailable,
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct Delivery {
     receipt: Receipt,
@@ -118,11 +108,8 @@ struct Delivery {
 }
 
 use cmaeg_github::{
-    apply_authority_failure_to_pending, apply_binding_verification, apply_lifecycle_event, backoff,
-    body_sha256, classify_delivery_authority, dispatch_batch, duplicate_matches, extract_action,
-    extract_installation_id, extract_optional_repository_id, extract_repository_context,
-    has_pending_dispatch, is_lifecycle_event, is_repository_approved, receipt_status_for_dispatch,
-    record_identity as identity, validate_idempotency_key, DeliveryAuthorityDecision,
+    backoff, body_sha256, dispatch_batch, duplicate_matches, has_pending_dispatch,
+    receipt_status_for_dispatch, record_identity as identity, validate_idempotency_key,
     DispatchChannel, DispatchState,
 };
 pub(crate) use cmaeg_github::{
@@ -137,6 +124,7 @@ struct LifecycleDelivery<'a> {
     delivery_id: &'a str,
     fingerprint: &'a str,
     event: &'a str,
+    repository_id: Option<u64>,
     payload: &'a serde_json::Value,
     body: &'a [u8],
 }

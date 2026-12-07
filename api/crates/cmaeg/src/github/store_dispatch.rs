@@ -133,3 +133,14 @@ impl Store {
         Ok(values)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::receipt_retention_limit;
+    #[test]
+    fn pending_receipts_cover_late_admission_execution() {
+        assert_eq!(receipt_retention_limit(Some("ignored")), 7 * 86400);
+        assert_eq!(receipt_retention_limit(Some("pending")), 14 * 86400);
+        assert_eq!(receipt_retention_limit(Some("accepted")), 14 * 86400);
+    }
+}

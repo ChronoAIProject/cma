@@ -181,8 +181,31 @@ impl Gateway {
         if binding.version != request.expected_version {
             return Err(Error::VersionConflict(binding.version));
         }
-        let updated = apply_binding_verification(&binding.scope(), &request.repository_ids)?;
-        binding.apply_scope(updated);
+        if binding.status == "uninstalled" {
+            return Err(Error::Forbidden);
+        }
+        let eligibility_changed = binding.status != "active"
+            || binding
+                .repository_ids
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                != request
+                    .repository_ids
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>();
+        binding.version = binding.version.checked_add(1).ok_or(Error::Unavailable)?;
+        if eligibility_changed {
+            binding.authority_revision = binding
+                .authority_revision
+                .checked_add(1)
+                .ok_or(Error::Unavailable)?;
+        }
+        binding.status = "active".into();
+        binding.approved_repository_ids = request.repository_ids.clone();
+        binding.repository_ids = request.repository_ids.clone();
+        binding.excluded_repository_ids.retain(|id| {
+            binding.requested_repository_ids.contains(id) && !request.repository_ids.contains(id)
+        });
         binding.verified_by = verifier.into();
         binding.verification_ref = request.evidence_ref.clone();
         let approval = BindingApproval {

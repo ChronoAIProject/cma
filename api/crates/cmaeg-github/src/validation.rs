@@ -44,24 +44,3 @@ pub fn validate_list_apps_query(after: Option<&str>, limit: Option<u32>) -> Resu
     }
     Ok(limit)
 }
-
-pub fn validate_update_app_input(expected_version: u64, display_name: &str) -> Result<(), Error> {
-    if expected_version == 0 {
-        return Err(Error::Invalid);
-    }
-    validate_display_name(display_name)
-}
-
-pub fn validate_verify_app_input(expected_version: u64, evidence_ref: &str) -> Result<(), Error> {
-    if expected_version == 0 {
-        return Err(Error::Invalid);
-    }
-    validate_evidence_ref(evidence_ref)
-}
-
-pub fn validate_retire_app_input(expected_version: u64) -> Result<(), Error> {
-    if expected_version == 0 {
-        return Err(Error::Invalid);
-    }
-    Ok(())
-}

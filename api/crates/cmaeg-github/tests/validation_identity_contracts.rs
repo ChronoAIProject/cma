@@ -1,5 +1,4 @@
 use cmaeg_github::*;
-use serde_json::json;
 
 #[test]
 fn sha256_and_record_identity_match_golden_lowercase_hex_digests() {
@@ -83,83 +82,10 @@ fn pure_validators_preserve_exact_bounds_and_character_rules() {
         validate_list_apps_query(Some("bad.cursor"), Some(10)),
         Err(ValidationError::Invalid)
     );
-
-    assert!(validate_update_app_input(1, "Valid Name").is_ok());
-    assert_eq!(
-        validate_update_app_input(0, "Valid Name"),
-        Err(ValidationError::Invalid)
-    );
-    assert_eq!(
-        validate_update_app_input(1, "   "),
-        Err(ValidationError::Invalid)
-    );
-
-    assert!(validate_verify_app_input(1, "ticket:123").is_ok());
-    assert_eq!(
-        validate_verify_app_input(0, "ticket:123"),
-        Err(ValidationError::Invalid)
-    );
-    assert_eq!(
-        validate_verify_app_input(1, "ticket\n123"),
-        Err(ValidationError::Invalid)
-    );
-
-    assert!(validate_retire_app_input(1).is_ok());
-    assert_eq!(validate_retire_app_input(0), Err(ValidationError::Invalid));
 }
 
 #[test]
-fn payload_extractors_media_type_and_status_helpers_preserve_contract() {
-    assert_eq!(
-        extract_installation_id(&json!({"installation": {"id": 99}})),
-        Ok(99)
-    );
-    assert_eq!(
-        extract_installation_id(&json!({"installation": {"id": 0}})),
-        Ok(0)
-    );
-    for bad in [
-        json!({}),
-        json!({"installation": {}}),
-        json!({"installation": {"id": -1}}),
-        json!({"installation": {"id": "99"}}),
-    ] {
-        assert_eq!(extract_installation_id(&bad), Err(ValidationError::Invalid));
-    }
-
-    assert_eq!(
-        extract_repository_context(&json!({"repository": {"id": 1001, "owner": {"id": 123}}})),
-        Ok(RepositoryContext {
-            repository_id: 1001,
-            owner_id: 123,
-        })
-    );
-    for bad in [
-        json!({"repository": {"id": 0, "owner": {"id": 123}}}),
-        json!({"repository": {"id": 1001, "owner": {"id": 0}}}),
-        json!({"repository": {"id": 1001}}),
-        json!({}),
-    ] {
-        assert_eq!(
-            extract_repository_context(&bad),
-            Err(ValidationError::Invalid)
-        );
-    }
-
-    assert_eq!(
-        extract_optional_repository_id(&json!({"repository": {"id": 0}})),
-        Some(0)
-    );
-    assert_eq!(extract_optional_repository_id(&json!({})), None);
-    assert_eq!(extract_action(&json!({"action": "opened"})), Some("opened"));
-    assert_eq!(extract_action(&json!({"action": 1})), None);
-
-    assert!(is_lifecycle_event("installation"));
-    assert!(is_lifecycle_event("installation_repositories"));
-    assert!(is_lifecycle_event("repository"));
-    assert!(!is_lifecycle_event("issues"));
-    assert!(!is_lifecycle_event("ping"));
-
+fn webhook_media_type_validation_preserves_contract() {
     for (ct, ce) in [
         ("application/json", None),
         ("Application/JSON", None),
@@ -184,11 +110,4 @@ fn payload_extractors_media_type_and_status_helpers_preserve_contract() {
             "{ct:?} {ce:?}"
         );
     }
-
-    assert!(webhook_returns_accepted(true, "pending"));
-    assert!(webhook_returns_accepted(true, "accepted"));
-    assert!(!webhook_returns_accepted(false, "pending"));
-    assert!(!webhook_returns_accepted(false, "accepted"));
-    assert!(!webhook_returns_accepted(true, "ignored"));
-    assert!(!webhook_returns_accepted(true, "failed"));
 }

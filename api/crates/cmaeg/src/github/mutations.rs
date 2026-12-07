@@ -5,7 +5,7 @@ use utoipa::ToSchema;
 use super::{
     integrations::{AppOperation, AppVerification, WebhookCredential, WebhookCredentialOverlap},
     store::{NewRecord, RecordUpdate},
-    validate_idempotency_key, AppIntegration, Error, Gateway,
+    AppIntegration, Error, Gateway,
 };
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
@@ -86,21 +86,23 @@ impl AppMutation {
     fn input(&self) -> Result<Vec<u8>, Error> {
         match self {
             Self::Retirement(request) => {
-                cmaeg_github::validate_retire_app_input(request.expected_version)?;
+                if request.expected_version == 0 {
+                    return Err(Error::Invalid);
+                }
                 serde_json::to_vec(request).map_err(|_| Error::Unavailable)
             }
             Self::Metadata(request) => {
-                cmaeg_github::validate_update_app_input(
-                    request.expected_version,
-                    &request.display_name,
-                )?;
+                if request.expected_version == 0 {
+                    return Err(Error::Invalid);
+                }
+                cmaeg_github::validate_display_name(&request.display_name)?;
                 serde_json::to_vec(request).map_err(|_| Error::Unavailable)
             }
             Self::Verification { request, .. } => {
-                cmaeg_github::validate_verify_app_input(
-                    request.expected_version,
-                    &request.evidence_ref,
-                )?;
+                if request.expected_version == 0 {
+                    return Err(Error::Invalid);
+                }
+                cmaeg_github::validate_evidence_ref(&request.evidence_ref)?;
                 serde_json::to_vec(request).map_err(|_| Error::Unavailable)
             }
             Self::WebhookSecret(request) => {
@@ -139,7 +141,7 @@ impl Gateway {
         key: &str,
         mutation: AppMutation,
     ) -> Result<AppIntegration, Error> {
-        validate_idempotency_key(key)?;
+        super::validate_idempotency_key(key)?;
         let input = mutation.input()?;
         let mut app = self.read_app(owner, app_ref).await?;
         if app.status == "retired" && !matches!(mutation, AppMutation::Retirement(_)) {
