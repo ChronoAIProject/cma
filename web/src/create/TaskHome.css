@@ -67,6 +67,9 @@
   width: 1px;
   background: var(--dsw-specific-task-border);
 }
+.task-home__divider:has(+ [data-has-repository]) {
+  display: none;
+}
 .task-home__input {
   display: block;
   min-height: 96px;
@@ -428,9 +431,6 @@
     flex-wrap: wrap;
     min-width: 0;
     flex-basis: 100%;
-  }
-  .task-home__divider:has(+ [data-has-repository]) {
-    display: none;
   }
   .task-template-panel {
     padding: var(--space-3);
