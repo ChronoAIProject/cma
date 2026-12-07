@@ -317,3 +317,62 @@ async fn sandbox_incarnation_contract() {
         );
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn supersession_signals_higher_epoch_and_revocation_without_cancelling_refresh() {
+    use std::{
+        future::{poll_fn, Future},
+        task::Poll,
+    };
+    let fixture = Fixture::new();
+    let registry = Arc::new(fixture.registry());
+    confirm(&registry, owner(1)).await;
+    let old = registry.session("agent", Some(owner(1))).await.unwrap();
+    let permit = old.permit().await.unwrap();
+    assert!(!old.is_superseded());
+
+    // Same-epoch renewal and invalid confirmations must never mark supersession.
+    confirm(&registry, owner(1)).await;
+    assert!(!old.is_superseded());
+    assert!(registry
+        .confirm(OwnerConfirmation {
+            owner: owner(2),
+            nonce: "unknown-nonce".into(),
+        })
+        .await
+        .is_err());
+    assert!(!old.is_superseded());
+
+    // A validated higher-epoch confirmation signals supersession before effects drain.
+    let challenge = registry.challenge(owner(2)).await.unwrap();
+    let mut superseded = Box::pin(old.superseded());
+    let mut takeover = Box::pin(registry.confirm(OwnerConfirmation {
+        owner: owner(2),
+        nonce: challenge.nonce,
+    }));
+    poll_fn(|cx| {
+        assert!(takeover.as_mut().poll(cx).is_pending());
+        assert!(superseded.as_mut().poll(cx).is_ready());
+        Poll::Ready(())
+    })
+    .await;
+    assert!(old.is_superseded());
+    drop(permit);
+    takeover.await.unwrap();
+
+    // The newly confirmed owner is active until explicitly revoked or superseded.
+    let next = registry.session("agent", Some(owner(2))).await.unwrap();
+    let next_permit = next.permit().await.unwrap();
+    assert!(!next.is_superseded());
+    let mut next_superseded = Box::pin(next.superseded());
+    let mut revoke = Box::pin(registry.revoke(owner(2)));
+    poll_fn(|cx| {
+        assert!(revoke.as_mut().poll(cx).is_pending());
+        assert!(next_superseded.as_mut().poll(cx).is_ready());
+        Poll::Ready(())
+    })
+    .await;
+    assert!(next.is_superseded());
+    drop(next_permit);
+    revoke.await.unwrap();
+}

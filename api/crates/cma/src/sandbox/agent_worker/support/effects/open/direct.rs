@@ -39,7 +39,6 @@ impl AgentOperationClaim {
         };
         let takeover = self.context.lease.op_fence > self.context.lease.originating_fence();
         let adapter = worker.dependencies.adapter.as_ref();
-        timing.completed("open_context");
         let started = tokio::time::Instant::now();
         let open = open_agent_once(adapter, &runtime, request, options);
         let reply = if takeover {
@@ -57,6 +56,7 @@ impl AgentOperationClaim {
         if needs_fresh_open_inspection(&reply) {
             return Ok(None);
         }
+        timing.completed("open_context");
         worker.observe_runtime_startup(&startup.sandbox, started, &reply);
         if takeover && reply.is_ok() {
             if !scope_is_current() {

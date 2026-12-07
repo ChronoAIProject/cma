@@ -18,14 +18,13 @@ use super::{
 
 impl MongoSandboxStore {
     /// Reconcile a committed Op 7 Resume before a replacement receiver is
-    /// published. Rollback can recover the same permit after dispatch as well.
+    /// published, including after dispatch during executing recovery or rollback.
     pub(crate) async fn read_revive_resume_replay(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
         let mut evidence = doc! {"op_runtime_transition_permit": {"$exists": true}};
         if ctx.lease.phase == OpExecPhase::Executing {
-            evidence.insert("op_revive_dispatch", doc! {"$exists": false});
             evidence.insert("op_revive_rollback_suspend_permit", doc! {"$exists": false});
         }
         let Some((sandbox, row)) = self.read_revive_provider_source(ctx, evidence).await? else {

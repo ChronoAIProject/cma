@@ -1,8 +1,10 @@
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer3_adapter::{
     AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus,
 };
 
+use super::super::fenced_timeout::{OperationContext, PhaseBError};
 use super::super::SandboxWorker;
 use super::support::RetainedEffectError;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
@@ -37,14 +39,12 @@ impl SandboxWorker {
     /// already durably admitted batch.
     pub(super) async fn send_confirmed_revive_batch(
         &self,
-        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        ctx: &OperationContext,
         runtime: &RuntimeHandle,
         receiver: &layer3_adapter::wire::v4::RuntimeIdentity,
         batch: super::reopen_owned::RetainedReopenBatch,
         dispatch: &super::conversations::RetainedReopenDispatch,
     ) -> Result<super::conversations::DispatchedRetainedReopen, RetainedEffectError> {
-        use layer2_core::sandbox::store::SandboxStoreError;
-
         crate::sandbox::worker::with_confirmed_sandbox_receiver(
             ctx,
             runtime,
@@ -68,14 +68,8 @@ impl SandboxWorker {
     pub(in crate::sandbox) async fn prove_stopped_without_revive_launch(
         &self,
         store: &crate::store::MongoSandboxStore,
-        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
-    ) -> Result<
-        Option<layer3_adapter::RetainedStartupPolicyPredecessor>,
-        crate::sandbox::worker::fenced_timeout::PhaseBError,
-    > {
-        use crate::sandbox::worker::fenced_timeout::PhaseBError;
-        use layer2_core::sandbox::store::SandboxStoreError;
-
+        ctx: &OperationContext,
+    ) -> Result<Option<layer3_adapter::RetainedStartupPolicyPredecessor>, PhaseBError> {
         let store_error = |error| match error {
             SandboxStoreError::Conflict | SandboxStoreError::NotFound => PhaseBError::CustodyLost,
             SandboxStoreError::RetainedRuntimeUnverified => PhaseBError::RetainedRuntimeUnverified,
@@ -216,7 +210,27 @@ impl SandboxWorker {
                 AdapterError::Rejected("Op 7 changed the retained runtime handle".into()).into(),
             );
         }
-        let status = adapter.runtime_status(&handle).await?;
+        let status = match adapter.runtime_status(&handle).await {
+            Ok(status) => status,
+            Err(AdapterError::Unavailable(msg))
+                if dispatched.is_some() && msg.starts_with("unknown runtime ") =>
+            {
+                let adoption = retained_revive_successor(sandbox, &previous, generation);
+                match adapter.inspect_runtime(&adoption).await? {
+                    Some(inspected)
+                        if inspected.observation.handle == handle
+                            && inspected.observation.lifecycle.is_running() =>
+                    {
+                        match inspected.status {
+                            Some(status) => status,
+                            None => adapter.runtime_status(&handle).await?,
+                        }
+                    }
+                    _ => return Err(AdapterError::Unavailable(msg).into()),
+                }
+            }
+            Err(error) => return Err(error.into()),
+        };
         status.validate_for(&layer3_adapter::RuntimeStatusRequest {
             sandbox_id: sandbox.id.to_string(),
             generation,
@@ -335,23 +349,21 @@ impl SandboxWorker {
 }
 
 pub(super) fn require_provider_placement(
-    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ctx: &OperationContext,
 ) -> Result<(), RetainedEffectError> {
     crate::sandbox::worker::require_sandbox_provider_placement(ctx)
         .map_err(super::support::retained_scope_error)
 }
 
 /// Rollback confirmation reports a withdrawn claim as an absent proof.
-pub(super) fn rollback_provider_placement(
-    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
-) -> layer3_adapter::Result<bool> {
+pub(super) fn rollback_provider_placement(ctx: &OperationContext) -> layer3_adapter::Result<bool> {
     rollback_scope_result(
         crate::sandbox::worker::require_sandbox_provider_placement(ctx).map(|()| true),
     )
 }
 
 pub(super) fn provider_replay_authorized(
-    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ctx: &OperationContext,
     permit: &layer3_adapter::RuntimeTransitionPermit,
 ) -> layer3_adapter::Result<bool> {
     use crate::sandbox::worker::{pause_suspend_replay_permit, revive_resume_replay_permit};
@@ -365,10 +377,7 @@ pub(super) fn provider_replay_authorized(
     rollback_provider_placement(ctx)
 }
 
-fn rollback_scope_result(
-    result: Result<bool, crate::sandbox::worker::fenced_timeout::PhaseBError>,
-) -> layer3_adapter::Result<bool> {
-    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+fn rollback_scope_result(result: Result<bool, PhaseBError>) -> layer3_adapter::Result<bool> {
     match result {
         Ok(valid) => Ok(valid),
         Err(PhaseBError::CustodyLost) => Ok(false),
@@ -379,7 +388,7 @@ fn rollback_scope_result(
             AdapterError::Rejected("retained provider scope refused".into()),
         ),
         Err(PhaseBError::RetainedRuntimeUnverified) => Err(AdapterError::Rejected(
-            layer2_core::sandbox::store::SandboxStoreError::RetainedRuntimeUnverified.to_string(),
+            SandboxStoreError::RetainedRuntimeUnverified.to_string(),
         )),
     }
 }
@@ -404,15 +413,12 @@ impl SandboxWorker {
     pub(in crate::sandbox) async fn qualify_retained_receiver(
         &self,
         store: &crate::store::MongoSandboxStore,
-        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
-    ) -> Result<
-        crate::sandbox::worker::fenced_timeout::OperationContext,
-        layer2_core::sandbox::store::SandboxStoreError,
-    > {
+        ctx: &OperationContext,
+    ) -> Result<OperationContext, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
         use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-        use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
+        use layer2_core::sandbox::store::SandboxStore;
 
         if ctx.lease.op_kind != MajorOpKind::ReviveSandbox
             || ctx.lease.phase != OpExecPhase::Executing

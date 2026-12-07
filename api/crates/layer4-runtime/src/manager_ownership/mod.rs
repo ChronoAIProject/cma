@@ -86,11 +86,51 @@ struct GateState {
     challenges: BTreeMap<String, Challenge>,
 }
 
+#[derive(Clone, Default)]
+struct Supersession {
+    owner: Option<Owner>,
+    revoked: bool,
+}
+
+impl Supersession {
+    fn supersedes(&self, session: &Option<Owner>) -> bool {
+        self.owner.as_ref().is_some_and(|target| {
+            session.as_ref().is_none_or(|current| {
+                current.epoch() < target.epoch()
+                    || (current.epoch() == target.epoch() && (self.revoked || current != target))
+            })
+        })
+    }
+
+    fn advance(&mut self, owner: Owner, revoked: bool) -> bool {
+        let newer = self.owner.as_ref().is_none_or(|current| {
+            owner.epoch() > current.epoch() || (owner == *current && revoked && !self.revoked)
+        });
+        if newer {
+            self.owner = Some(owner);
+            self.revoked = revoked;
+        }
+        newer
+    }
+}
+
 struct Gate {
     state: Arc<tokio::sync::Mutex<GateState>>,
     effects: Arc<tokio::sync::RwLock<()>>,
     changed: watch::Sender<()>,
+    supersession: watch::Sender<Supersession>,
     path: PathBuf,
+}
+
+impl OwnerSession {
+    pub(crate) fn is_superseded(&self) -> bool {
+        self.gate.supersession.borrow().supersedes(&self.owner)
+    }
+
+    pub(crate) async fn superseded(&self) {
+        let mut watch = self.gate.supersession.subscribe();
+        let _ = watch.wait_for(|state| state.supersedes(&self.owner)).await;
+    }
 }
 
 pub(crate) struct OwnershipPermit {
@@ -146,6 +186,10 @@ impl ManagerOwnership {
             return Err(refused());
         }
         let record = persistence::load(&path, scope)?;
+        let initial_supersession = Supersession {
+            owner: record.owner.clone(),
+            revoked: record.retired,
+        };
         let gate = Arc::new(Gate {
             state: Arc::new(tokio::sync::Mutex::new(GateState {
                 record,
@@ -154,6 +198,7 @@ impl ManagerOwnership {
             })),
             effects: Arc::new(tokio::sync::RwLock::new(())),
             changed: watch::channel(()).0,
+            supersession: watch::channel(initial_supersession).0,
             path: path.clone(),
         });
         gates.insert(path, gate.clone());
@@ -263,13 +308,24 @@ impl ManagerOwnership {
     async fn confirm_owner(gate: &Gate, owner: Owner, nonce: &str) -> Result<()> {
         let refresh = {
             let state = gate.state.lock().await;
-            state.record.owner.as_ref() == Some(&owner)
+            let refresh = state.record.owner.as_ref() == Some(&owner)
                 && state.record.required
                 && !state.record.retired
-                && state.deadline.is_some()
+                && state.deadline.is_some();
+            if !refresh {
+                let challenge = state.challenges.get(nonce).ok_or_else(refused)?;
+                if challenge.owner != owner || challenge.deadline <= Instant::now() {
+                    return Err(refused());
+                }
+                admissible(&state.record, &owner)?;
+                gate.supersession
+                    .send_if_modified(|current| current.advance(owner.clone(), false));
+            }
+            refresh
         };
         // Renewals may proceed during an already-authorized long control call.
-        // A different epoch must wait for all prior effects to finish.
+        // A different epoch waits for prior effects to finish; signaling
+        // supersession first lets superseded in-flight mutations abort promptly.
         let _exclusive = if refresh {
             None
         } else {
@@ -324,23 +380,18 @@ impl ManagerOwnership {
     }
 
     async fn revoke_owner(gate: &Gate, owner: Owner) -> Result<()> {
+        {
+            let state = gate.state.lock().await;
+            if !revoke_applicable(&state.record, &owner)? {
+                return Ok(());
+            }
+            gate.supersession
+                .send_if_modified(|current| current.advance(owner.clone(), true));
+        }
         let _exclusive = gate.effects.clone().write_owned().await;
         let mut state = gate.state.lock().await;
-        if state
-            .record
-            .owner
-            .as_ref()
-            .is_some_and(|current| current.epoch() > owner.epoch())
-        {
+        if !revoke_applicable(&state.record, &owner)? {
             return Ok(());
-        }
-        if state
-            .record
-            .owner
-            .as_ref()
-            .is_some_and(|current| current.epoch() == owner.epoch() && current != &owner)
-        {
-            return Err(refused());
         }
         let mut next = state.record.clone();
         next.owner = Some(owner);
@@ -406,6 +457,18 @@ fn publish(gate: &Gate, state: &mut GateState, next: &Record) -> Result<()> {
     Ok(())
 }
 
+fn revoke_applicable(record: &Record, owner: &Owner) -> Result<bool> {
+    if let Some(current) = record.owner.as_ref() {
+        if current.epoch() > owner.epoch() {
+            return Ok(false);
+        }
+        if current.epoch() == owner.epoch() && current != owner {
+            return Err(refused());
+        }
+    }
+    Ok(true)
+}
+
 fn admissible(record: &Record, owner: &Owner) -> Result<()> {
     if record.owner.as_ref().is_some_and(|previous| {
         previous.epoch() > owner.epoch()
@@ -417,7 +480,7 @@ fn admissible(record: &Record, owner: &Owner) -> Result<()> {
     }
 }
 
-fn refused() -> RuntimeError {
+pub(crate) fn refused() -> RuntimeError {
     RuntimeError::rejected(
         "manager_ownership_stale",
         "Agent Manager transport authority is missing, stale or expired",
