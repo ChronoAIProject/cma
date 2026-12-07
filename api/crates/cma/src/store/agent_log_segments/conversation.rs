@@ -27,7 +27,7 @@ use mongodb::bson::doc;
 pub(in crate::store) mod adoption;
 pub(in crate::store) mod checkpoint;
 mod retirement;
-pub(in crate::store) use retirement::{plan_retirement, publish_retirement, RetirementPublication};
+pub(in crate::store) use retirement::{plan_retirement, RetirementPublication};
 
 pub(in crate::store) enum PublicationSource {
     Conversation,

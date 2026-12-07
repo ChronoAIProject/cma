@@ -21,9 +21,7 @@ use crate::store::{
     },
     work_schema::sandbox_phase_filter,
 };
-use cma_am_mongo_primitives::guarded::{
-    transition_with_fence_where, TransitionOutcome,
-};
+use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
 use mongodb::ClientSession;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,10 +256,7 @@ impl OutboxDebtStore {
         // Bare 404 (no Claim UID observed): settle ONLY if durable send finality
         // proves the original Claim POST cannot land.
         // Outbox debt rows store `op_id` and `op_fence` at the top level (identity.rs:109).
-        let origin_op_id = row
-            .get_str("op_id")
-            .ok()
-            .filter(|id| !id.is_empty());
+        let origin_op_id = row.get_str("op_id").ok().filter(|id| !id.is_empty());
         let origin_fence = row.get_i64("op_fence").ok().filter(|f| *f > 0);
         let still_executing = parent.get_str("status").ok() == Some("provisioning")
             && parent.get_document("op_lease").ok().is_some_and(|lease| {
