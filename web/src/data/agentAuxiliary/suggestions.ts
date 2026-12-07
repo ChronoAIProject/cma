@@ -24,7 +24,9 @@ export function useSuggestedReplyRead(
   const [saved, setSaved] = useState<{ scope: typeof scope; set: SuggestedReplySet | null }>();
   useEffect(() => {
     const { agentId, client, turn, sequence, ready, request } = scope;
-    if (!ready || !client.readSuggestedReplies || !turn || sequence === undefined) return;
+    const { deliverables } = client;
+    const read = deliverables?.suggestions;
+    if (!ready || !read || !turn || sequence === undefined) return;
     const answer = { turn_sequence: Number(turn), answer_sequence: sequence };
     let failures = 0;
     let reads = 0;
@@ -32,7 +34,7 @@ export function useSuggestedReplyRead(
       try {
         reads += 1;
         const result = await request('suggested-replies', signal, (active) =>
-          client.readSuggestedReplies!(agentId, answer, { signal: active }),
+          read.call(deliverables, agentId, answer, { signal: active }),
         );
         if (signal.aborted) return;
         setSaved({ scope, set: result.status === 'ready' ? result.set : null });
@@ -54,5 +56,5 @@ export function useSuggestedReplyRead(
     };
   }, [scope]);
   if (!ready) return null;
-  return client.readSuggestedReplies ? (saved?.scope === scope ? saved.set : null) : undefined;
+  return client.deliverables?.suggestions ? (saved?.scope === scope ? saved.set : null) : undefined;
 }
