@@ -15,7 +15,7 @@
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: var(--radius-xl);
   background:
-    radial-gradient(var(--dsw-alias-border-l2) 1px, transparent 1.2px) 0 0 / 16px 16px,
+    radial-gradient(var(--dsw-alias-stage-dot) 1px, transparent 1.2px) 0 0 / 16px 16px,
     var(--dsw-alias-bg-layer-2);
 }
 

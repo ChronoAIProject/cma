@@ -3,6 +3,7 @@ import { LocalAgentV2 } from './agent-v2.fixture';
 import { homeSimplificationFixture } from './home-simplification.fixture';
 
 for (const theme of ['dark', 'light']) {
+  const dot = theme === 'dark' ? /rgb\(38, 51, 42\) 1px/ : /rgb\(213, 224, 208\) 1px/;
   for (const width of [390, 1440]) {
     for (const state of [
       'crew',
@@ -27,6 +28,7 @@ for (const theme of ['dark', 'light']) {
         await expect(page.getByText('Default model', { exact: true })).toBeVisible();
         await expect(page.getByRole('button', { name: 'Default model' })).toHaveCount(0);
         if (state === 'empty') {
+          await expect(page.locator('.task-home__first-mascot')).toHaveCSS('background-image', dot);
           await expect(
             page.getByRole('button', { name: 'Research a topic', exact: true }),
           ).toBeVisible();
@@ -189,6 +191,7 @@ for (const theme of ['dark', 'light']) {
         const path = '/agents/agt_contract';
         await page.goto(path);
         const stage = page.locator('.conversation-empty');
+        await expect(stage.locator(':scope > :first-child')).toHaveCSS('background-image', dot);
         const composer = page.getByRole('textbox', { name: 'Message', exact: true });
         await expect(stage.locator('.agent-mascot__poster')).toHaveAttribute('width', '96');
         await expect(stage.locator('.agent-mascot__sprite')).toHaveCount(0);
