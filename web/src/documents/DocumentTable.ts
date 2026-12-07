@@ -5,13 +5,8 @@ import { Fragment, type Schema } from '@tiptap/pm/model';
 export function documentTable(extensions: () => Extensions) {
   let schema: Schema | undefined;
   return Table.extend({
-    renderMarkdown(node, helpers, context) {
-      const merged = node.content?.some((row) =>
-        row.content?.some((cell) => cell.attrs?.colspan > 1 || cell.attrs?.rowspan > 1),
-      );
-      if (!merged) return this.parent!(node, helpers, context);
-
-      // GFM table rows have no span syntax. The document schema also reads HTML tables.
+    renderMarkdown(node) {
+      // Pipe tables cannot preserve cell spans, column widths, or block structure.
       schema ??= getSchema(extensions());
       const table = schema.nodeFromJSON(node);
       const html = getHTMLFromFragment(Fragment.from(table), schema);
