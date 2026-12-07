@@ -272,28 +272,24 @@ impl ProviderHostedControlTransport {
                     class,
                     configured_reserve,
                 )),
-                None if lane.shares_idle_connection() => {
-                    state.native_http.iter().find_map(|(other_key, sibling)| {
-                        let (runtime, other) = other_key;
-                        (runtime == handle
-                            && *other != lane
-                            && other.shares_idle_connection()
-                            && sibling.identity == *expected
-                            && sibling.binding == *binding
-                            && sibling.reusable_for(lane)
-                            && !busy_slot(sibling)
-                            && sibling.has_idle_live_connection())
-                        .then(|| {
-                            stolen_key = Some(other_key.clone());
-                            self.native_sessions.try_admit_reused_pooled(
-                                sibling,
-                                class,
-                                configured_reserve,
-                            )
-                        })
+                None => state.native_http.iter().find_map(|(other_key, sibling)| {
+                    let (runtime, other) = other_key;
+                    (runtime == handle
+                        && lane.can_borrow_idle_connection_from(*other)
+                        && sibling.identity == *expected
+                        && sibling.binding == *binding
+                        && sibling.reusable_for(lane)
+                        && !busy_slot(sibling)
+                        && sibling.has_idle_live_connection())
+                    .then(|| {
+                        stolen_key = Some(other_key.clone());
+                        self.native_sessions.try_admit_reused_pooled(
+                            sibling,
+                            class,
+                            configured_reserve,
+                        )
                     })
-                }
-                None => None,
+                }),
             };
             if let Some(attempt) = reuse_attempt {
                 match attempt {

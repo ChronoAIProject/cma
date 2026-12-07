@@ -26,8 +26,15 @@ pub(super) enum NativeHttpLane {
 }
 
 impl NativeHttpLane {
-    pub(super) fn shares_idle_connection(self) -> bool {
-        matches!(self, Self::Control | Self::Ownership | Self::Status)
+    /// `Control`/`Status` share idle streams and `Ownership` may adopt theirs,
+    /// but other lanes never steal a warm `Ownership` stream needed for renewals.
+    pub(super) fn can_borrow_idle_connection_from(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Control, Self::Status)
+                | (Self::Status, Self::Control)
+                | (Self::Ownership, Self::Status | Self::Control)
+        )
     }
 }
 
@@ -281,15 +288,12 @@ impl ProviderHostedControlTransport {
             .get(&(handle.clone(), lane))
             .filter(|slot| slot.identity == identity && slot.reusable())
             .or_else(|| {
-                if !lane.shares_idle_connection() {
-                    return None;
-                }
                 state
                     .native_http
                     .iter()
                     .find_map(|((runtime, other), slot)| {
                         (runtime == handle
-                            && other.shares_idle_connection()
+                            && lane.can_borrow_idle_connection_from(*other)
                             && slot.identity == identity
                             && slot.reusable_for(lane)
                             && !busy_slot(slot)

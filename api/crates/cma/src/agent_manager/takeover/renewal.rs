@@ -184,7 +184,17 @@ impl ConfirmedSandboxReceiver {
             // The deadline, then a renewal outcome, then a reply.
             tokio::select! {
                 biased;
-                () = tokio::time::sleep_until(valid_until) => return None,
+                () = tokio::time::sleep_until(valid_until) => {
+                    let owner = &self.acknowledgement.owner;
+                    tracing::warn!(
+                        sandbox_id = %owner.runtime.sandbox_id,
+                        owner_epoch = owner.epoch,
+                        renewal_in_flight = renewal.is_some(),
+                        reply_held = reply.is_some(),
+                        "Sandbox receiver lease deadline expired before renewal completed"
+                    );
+                    return None;
+                }
                 renewed = async { renewal.as_mut().expect("renewal in flight").await },
                     if renewal.is_some() =>
                 {
