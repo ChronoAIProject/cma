@@ -274,7 +274,7 @@ impl Bridge {
             Err(error) => {
                 let previous = self.owned_prompt_waiters.fetch_sub(1, Ordering::SeqCst);
                 debug_assert!(previous > 0, "failed prompt releases its waiter");
-                if bounded_ingress {
+                if bounded_ingress || matches!(error, crate::AdapterError::PromptNotWritten(_)) {
                     // Admission or send uncertainty is not a native terminal.
                     // The caller retains the original durable input identity.
                     return Err(error);
