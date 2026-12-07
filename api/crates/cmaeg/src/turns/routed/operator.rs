@@ -58,7 +58,9 @@ pub(crate) async fn inspect(
         })
         .max()
         .unwrap_or(0);
-    let status = ReplyStore(j.clone(), None).status(plan, target).await?;
+    let (status, _) = ReplyStore(j.clone(), None)
+        .observation(plan, target)
+        .await?;
     let delivery_unknown = state.delivery.as_ref().is_some_and(|d| {
         matches!(
             d.status,

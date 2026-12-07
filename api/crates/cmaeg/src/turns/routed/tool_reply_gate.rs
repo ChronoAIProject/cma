@@ -2,7 +2,7 @@ use super::live_scope::Scope;
 use super::{
     dispatcher::current_target,
     tool_reply_store::{ReplyClaim, ReplyStore},
-    Authority,
+    Authority, ExecutionError,
 };
 use crate::{
     auth::AgentCaller,
@@ -64,6 +64,19 @@ impl ReplyGate {
         Arc::get_mut(&mut self).expect("unshared gate").scope = Some(scope);
         self
     }
+    pub fn with_deadline(mut self: Arc<Self>, deadline: Instant) -> Arc<Self> {
+        Arc::get_mut(&mut self).expect("unshared gate").deadline = deadline;
+        self
+    }
+    fn live_error(&self) -> ExecutionError {
+        if self.expires_at <= (self.store.0.clock)() {
+            ExecutionError::Expired
+        } else if self.deadline <= Instant::now() {
+            ExecutionError::Uncertain
+        } else {
+            ExecutionError::LostLease
+        }
+    }
     fn live(&self) -> bool {
         let claim = self
             .scope
@@ -78,27 +91,21 @@ impl ReplyGate {
             && self.expires_at > now
             && claim.until() > now
     }
-    async fn check(&self) -> Result<(), GateRefusal> {
+    pub(super) async fn check_execution(&self) -> Result<(), ExecutionError> {
         if !self.live() {
-            return Err(refused());
+            return Err(self.live_error());
         }
         if let Mode::Tool(context) = &self.mode {
             self.store
                 .0
                 .require_reply_open(&context.plan, &context.target)
-                .await
-                .map_err(|_| refused())?;
-        }
-        if let Mode::Tool(context) = &self.mode {
+                .await?;
             self.store
                 .0
                 .require_turn_running(&context.plan, &context.target)
-                .await
-                .map_err(|_| refused())?;
+                .await?;
             let current =
-                current_target(context.authority.as_ref(), &context.plan, &context.target)
-                    .await
-                    .map_err(|_| refused())?;
+                current_target(context.authority.as_ref(), &context.plan, &context.target).await?;
             if current.version != context.channel_version
                 || context.caller.consumer(&current).ok().as_ref()
                     != Some(&context.target.launch.consumer)
@@ -113,18 +120,21 @@ impl ReplyGate {
                         .sinks
                         .contains(&cmaeg_core::channel::Sink::Sync {}))
             {
-                return Err(refused());
+                return Err(ExecutionError::AuthorityChanged);
             }
         }
         if let Some(scope) = &self.scope {
-            scope.guard().await.map_err(|_| refused())?;
+            scope.guard().await?;
         } else {
-            self.store.guard(&self.claim).await.map_err(|_| refused())?;
+            self.store.guard(&self.claim).await?;
         }
         if !self.live() {
-            return Err(refused());
+            return Err(self.live_error());
         }
         Ok(())
+    }
+    async fn check(&self) -> Result<(), GateRefusal> {
+        self.check_execution().await.map_err(|_| refused())
     }
 }
 impl SendGate for ReplyGate {

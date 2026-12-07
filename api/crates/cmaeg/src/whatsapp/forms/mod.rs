@@ -1,12 +1,12 @@
 //! Static, managed Flow assets and explicit prepare/status/commit authority.
 pub(crate) mod callback;
-mod commit;
+pub(crate) mod commit;
 pub(crate) mod management;
 pub(crate) mod provision;
 pub(crate) mod registry;
 pub(crate) mod service;
 #[cfg(test)]
-mod test_fixture;
+pub(crate) mod test_fixture;
 #[cfg(test)]
 mod tests;
 pub(crate) mod worker;
@@ -25,6 +25,18 @@ pub(crate) mod durable_tests;
 #[cfg(test)]
 mod recovery_reads_tests;
 
+#[cfg(test)]
+pub(crate) mod suppression_fixture;
+#[cfg(test)]
+mod suppression_legacy_worker_tests;
+#[cfg(test)]
+mod suppression_outcomes_tests;
+#[cfg(test)]
+mod suppression_races_gate_tests;
+#[cfg(test)]
+mod suppression_recovery_tests;
+#[cfg(test)]
+mod suppression_tests;
 #[cfg(test)]
 mod tests_commit;
 #[cfg(test)]

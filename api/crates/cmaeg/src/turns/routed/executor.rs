@@ -38,7 +38,7 @@ pub struct RoutedTargetExecutor {
     acknowledgement_text: String,
     preparation_acknowledgement: bool,
     retained_recovery: Option<RetainedRecovery>,
-    pub(super) frame_limit: usize,
+    pub(crate) frame_limit: usize,
     pub(super) renew_interval: Duration,
     pub(super) invocation_bound: Duration,
 }
@@ -180,7 +180,7 @@ impl RoutedTargetExecutor {
         if journal.partitions.is_some() {
             let pending = self
                 .delivery
-                .retained_reply_observation(&work.identity, &work.target_id)
+                .retained_reply_observation(&work.identity, &work.target_id, None)
                 .await;
             if matches!(pending, Ok((ToolReplyStatus::Pending, Some(_)))) {
                 let _ = self.wait_for_tool(work, journal, &mut lease).await;
@@ -189,7 +189,7 @@ impl RoutedTargetExecutor {
             // live scope. Only proved absence of Pending authorizes release.
             if matches!(
                 self.delivery
-                    .retained_reply_observation(&work.identity, &work.target_id)
+                    .retained_reply_observation(&work.identity, &work.target_id, None)
                     .await,
                 Ok((_, None))
             ) {

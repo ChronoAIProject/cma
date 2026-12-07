@@ -22,6 +22,7 @@ pub(super) fn fits(card: &Card) -> bool {
         "provider":a.provider,"partition_key":a.original.partition_key,
         "conversation_id":a.original.conversation_id,"confirmed_at":i64::MAX,"retained_until":i64::MAX});
     let mut maximum = serde_json::to_value(card).expect("card serializes");
+    maximum["whatsapp_flow_reply_pending"] = json!(true);
     maximum["reference"] = json!("a".repeat(cmaeg_core::seal::MAX_TOKEN_LENGTH));
     maximum["consumed"] = json!({"event_id":event_id,"callback_id":message,
         "action":u16::MAX,"selection":null,"submitted":null,"form_launch":null,

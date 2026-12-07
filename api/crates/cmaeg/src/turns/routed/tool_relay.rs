@@ -35,6 +35,8 @@ struct Request {
     message: OutboundMessage,
     idempotency_key: Option<String>,
     expected: PartitionFence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    form_preparation_ref: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "result", content = "value", rename_all = "snake_case")]
@@ -115,12 +117,14 @@ impl RoutedToolReplies {
             )
             .with_state(self)
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn forward_reply(
         &self,
         caller: AgentCaller,
         event: &EventRefPayload,
         message: OutboundMessage,
         idempotency_key: Option<&str>,
+        form_preparation_ref: Option<&str>,
         plan: &AdmittedPlan,
         target: &StoredTarget,
     ) -> Result<IntentReceipt, ExecutionError> {
@@ -153,6 +157,7 @@ impl RoutedToolReplies {
                 message,
                 idempotency_key: idempotency_key.map(str::to_owned),
                 expected: owner.fence,
+                form_preparation_ref: form_preparation_ref.map(str::to_owned),
             },
         )?;
         let bytes = storage::bytes(&envelope)?;
@@ -228,18 +233,32 @@ async fn receive(
         .open(&replies.journal.keys, now)
         .map_err(|_| StatusCode::UNAUTHORIZED)?
         .payload;
-    let result = replies
-        .reply_inner(
-            AgentCaller {
-                key_hash: request.caller_key_hash,
-            },
-            &event,
-            request.message,
-            false,
-            request.idempotency_key.as_deref(),
-            Some(request.expected),
+    let caller = AgentCaller {
+        key_hash: request.caller_key_hash,
+    };
+    let form = request.form_preparation_ref.as_deref().map(|sel| {
+        (
+            sel,
+            None,
+            tokio::time::Instant::now() + Duration::from_secs(8),
         )
-        .await;
+    });
+    let result = if form.is_some() && request.idempotency_key.is_none() {
+        Err(ExecutionError::Invalid)
+    } else {
+        replies
+            .reply_core(
+                caller,
+                &event,
+                request.message,
+                false,
+                request.idempotency_key.as_deref(),
+                Some(request.expected),
+                form,
+            )
+            .await
+            .map_err(super::tool_replies::FormReplyError::into_execution_error)
+    };
     let outcome = match result {
         Ok(Some(receipt)) => Outcome::Receipt(Box::new(receipt)),
         Ok(None) => Outcome::Refused(Refusal::Invalid),

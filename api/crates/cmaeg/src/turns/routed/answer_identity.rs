@@ -133,6 +133,7 @@ impl FrameOperation {
                     .await
                 {
                     Err(ExecutionError::OperationLimit) => "reply_operation_limit",
+                    Ok(Admission::Suppressed) => "whatsapp_form_confirmed",
                     Ok(Admission::Unknown) => "accepted_answer_reply_guard_uncertain",
                     result => return result,
                 };

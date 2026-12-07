@@ -271,7 +271,24 @@ impl OperationStore {
             dispatch,
             settled_at: (self.0.clock)(),
         });
-        self.write(partition, &entry, Some(1)).await
+        match self.write(partition, &entry, Some(1)).await {
+            Ok(()) => Ok(()),
+            Err(error @ (ExecutionError::Busy | ExecutionError::LostLease)) => {
+                let saved = self
+                    .read(record, &attempt.operation, attempt.content_hash.as_deref())
+                    .await?;
+                if saved.is_some_and(|s| {
+                    s.matches_attempt(attempt)
+                        && s.receipt.as_ref().and_then(|r| storage::bytes(r).ok())
+                            == storage::bytes(receipt).ok()
+                }) {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
     pub async fn reconcile(
         &self,

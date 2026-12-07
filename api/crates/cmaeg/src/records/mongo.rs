@@ -472,6 +472,7 @@ mod thread_fences;
 pub use thread_fences::{migrate as migrate_thread_fences, role as thread_fences_role};
 #[path = "mongo_whatsapp_flows.rs"]
 mod whatsapp_flows;
+pub(crate) use whatsapp_flows::WhatsappFlowsReadiness;
 pub use whatsapp_flows::{migrate as migrate_whatsapp_flows, role as whatsapp_flows_role};
 #[path = "mongo_media_continuations.rs"]
 mod media_continuations;

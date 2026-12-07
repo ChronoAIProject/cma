@@ -22,6 +22,7 @@ mod legacy;
 mod replay;
 mod retained;
 mod settlement;
+pub(in crate::turns::routed) mod whatsapp_form;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolReplyStatus {
@@ -47,6 +48,16 @@ pub(super) struct Attempt {
     pub(super) until: i64,
     pub(super) receipt: Option<StoredReceipt>,
 }
+#[derive(Clone, Default)]
+pub(super) struct FormFlags {
+    pub(super) external_unknown: bool,
+    pub(super) confirmed_whatsapp_form: bool,
+}
+impl PartialEq for FormFlags {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Record {
@@ -69,6 +80,8 @@ pub(super) struct Record {
     pub(super) automatic: Option<Attempt>,
     #[serde(skip)]
     pub(super) version: u64,
+    #[serde(skip)]
+    pub(super) form_flags: FormFlags,
 }
 impl Record {
     fn keyed_attempt(&self, operation: &str) -> Result<&Attempt, ExecutionError> {
@@ -131,7 +144,15 @@ impl ReplyStore {
         plan: &AdmittedPlan,
         target: &StoredTarget,
     ) -> Result<ToolReplyStatus, ExecutionError> {
-        self.observation(plan, target).await.map(|value| value.0)
+        let record = self.load_reconciled(plan, target).await?;
+        let now = (self.0.clock)();
+        Ok(self
+            .unsettled_at(&record, now)
+            .unwrap_or(if record.confirmed_tool {
+                ToolReplyStatus::Confirmed
+            } else {
+                ToolReplyStatus::None
+            }))
     }
     /// One validated snapshot for status and deadline, including already-saved
     /// receipts. No execution-lease check is required for this read-only view.
@@ -164,7 +185,7 @@ impl ReplyStore {
         kind: Kind,
         operation: String,
     ) -> Result<Admission, ExecutionError> {
-        let mut record = self.load(plan, target).await?;
+        let mut record = self.load_reconciled(plan, target).await?;
         if let Some(status) = self.unsettled(&record) {
             return Ok(match status {
                 ToolReplyStatus::Pending => Admission::Pending,
@@ -298,7 +319,7 @@ impl ReplyStore {
         preserve_legacy: bool,
         allow_closed: bool,
     ) -> Result<Admission, ExecutionError> {
-        let mut record = self.load(plan, target).await?;
+        let mut record = self.load_reconciled(plan, target).await?;
         let operations = OperationStore(self.0.clone());
         if let Some(answer) = answer {
             self.0
@@ -344,7 +365,18 @@ impl ReplyStore {
                 Admission::Unknown
             });
         }
-        if record.closed && !allow_closed {
+        if answer.is_some() && record.form_flags.confirmed_whatsapp_form {
+            return Ok(Admission::Suppressed);
+        }
+        if !allow_closed
+            && (record.closed
+                || (matches!(kind, Kind::Tool)
+                    && record
+                        .automatic
+                        .as_ref()
+                        .and_then(|a| a.receipt.as_ref())
+                        .is_some_and(|r| matches!(r.delivery, DeliveryOutcome::Confirmed { .. }))))
+        {
             return Ok(Admission::Closed);
         }
         if preserve_legacy {

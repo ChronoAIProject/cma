@@ -461,6 +461,8 @@ mod thread_fences;
 
 #[path = "client_whatsapp_flows.rs"]
 mod whatsapp_flows;
+#[cfg(test)]
+pub(crate) use whatsapp_flows::probe_whatsapp_flows_with_timeout;
 
 #[path = "client_write.rs"]
 mod write;

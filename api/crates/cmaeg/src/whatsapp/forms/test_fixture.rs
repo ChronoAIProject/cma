@@ -18,7 +18,7 @@ use std::sync::{
     Arc,
 };
 
-pub(super) fn message() -> OutboundMessage {
+pub(crate) fn message() -> OutboundMessage {
     serde_json::from_value(json!({"text":"Please answer", "blocks":[{"type":"form","id":"survey","fields":[
         {"id":"business/name","label":"Name","required":true,"kind":{"type":"text"}},
         {"id":"amount","label":"Amount","required":true,"kind":{"type":"number"}},
@@ -30,9 +30,11 @@ pub(super) fn values() -> super::values::Submitted {
     serde_json::from_value(json!({"f0":"Ada","f1":"-2.5e2","f2":"2028-02-29","f3":"0"})).unwrap()
 }
 #[derive(Default)]
-pub(super) struct Graph {
+pub(crate) struct Graph {
     pub calls: AtomicUsize,
     pub unknown: AtomicBool,
+    pub reject: AtomicBool,
+    pub pause: std::sync::Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 impl Transport for Graph {
     fn exchange(
@@ -52,16 +54,37 @@ impl Transport for Graph {
             body["interactive"]["action"]["parameters"]["mode"],
             "published"
         );
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let wamid = if call == 1 {
+            "wamid.flow".to_owned()
+        } else {
+            format!("wamid.flow.{call}")
+        };
+        let pause = self.pause.lock().unwrap().take();
         Box::pin(async move {
+            if let Some((entered, release)) = pause {
+                entered.notify_one();
+                release.notified().await;
+            }
             if self.unknown.load(Ordering::SeqCst) {
                 return Err(crate::net::exchange::TransportError::Unavailable);
             }
-            Ok(crate::net::exchange::HttpReply { status:reqwest::StatusCode::OK,headers:Default::default(),body:Ok(serde_json::to_vec(&json!({"messaging_product":"whatsapp","contacts":[{"input":"447700900123","wa_id":"447700900123"}],"messages":[{"id":"wamid.flow"}]})).unwrap()) })
+            if self.reject.load(Ordering::SeqCst) {
+                return Ok(crate::net::exchange::HttpReply {
+                    status: reqwest::StatusCode::BAD_REQUEST,
+                    headers: Default::default(),
+                    body: Ok(serde_json::to_vec(&json!({"error":{"message":"rejected"}})).unwrap()),
+                });
+            }
+            Ok(crate::net::exchange::HttpReply {
+                status: reqwest::StatusCode::OK,
+                headers: Default::default(),
+                body: Ok(serde_json::to_vec(&json!({"messaging_product":"whatsapp","contacts":[{"input":"447700900123","wa_id":"447700900123"}],"messages":[{"id":wamid}]})).unwrap()),
+            })
         })
     }
 }
-pub(super) struct Management {
+pub(crate) struct Management {
     pub creates: AtomicUsize,
     pub publishes: AtomicUsize,
     pub published: AtomicBool,
@@ -70,6 +93,23 @@ pub(super) struct Management {
     pub ambiguous: AtomicBool,
     pub verify_delay: AtomicBool,
     pub digest: String,
+    pub inspect_pause:
+        std::sync::Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+}
+impl Management {
+    pub(crate) fn new(digest: String) -> Self {
+        Self {
+            creates: 0.into(),
+            publishes: 0.into(),
+            published: false.into(),
+            unknown_create: false.into(),
+            unknown_publish: false.into(),
+            ambiguous: false.into(),
+            verify_delay: false.into(),
+            digest,
+            inspect_pause: Default::default(),
+        }
+    }
 }
 impl Manager for Management {
     fn verify<'a>(
@@ -107,7 +147,12 @@ impl Manager for Management {
         id: &'a str,
         _: &'a str,
     ) -> BoxFuture<'a, Result<Proof, Error>> {
+        let pause = self.inspect_pause.lock().unwrap().take();
         Box::pin(async move {
+            if let Some((entered, release)) = pause {
+                entered.notify_one();
+                release.notified().await;
+            }
             Ok(Proof {
                 id: id.into(),
                 published: self.published.load(Ordering::SeqCst),
@@ -205,16 +250,7 @@ impl Fixture {
             true,
             true,
         );
-        let management = Arc::new(Management {
-            creates: 0.into(),
-            publishes: 0.into(),
-            published: false.into(),
-            unknown_create: false.into(),
-            unknown_publish: false.into(),
-            ambiguous: false.into(),
-            verify_delay: false.into(),
-            digest: compile::compile(form).unwrap().digest,
-        });
+        let management = Arc::new(Management::new(compile::compile(form).unwrap().digest));
         forms.provisioner.manager = management.clone();
         Self {
             base,

@@ -245,7 +245,8 @@ async fn write(
         version
     };
     state.writes.fetch_add(1, Ordering::SeqCst);
-    if let Some(observe) = state.after_write.lock().unwrap().take() {
+    let observe = state.after_write.lock().unwrap().take();
+    if let Some(observe) = observe {
         observe();
     }
     if let Some(fault) = fault {

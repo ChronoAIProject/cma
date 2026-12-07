@@ -48,8 +48,35 @@ impl ReplyStore {
         receipt: &IntentReceipt,
         dispatch: AnswerDispatch,
     ) -> Result<StoredReceipt, ExecutionError> {
-        self.guard(claim).await?;
-        let mut next = claim.record.clone();
+        let (_, stored) = self
+            .settle_inner(Some(claim), &claim.record, receipt, dispatch)
+            .await?;
+        Ok(stored)
+    }
+
+    pub(super) async fn settle_inner(
+        &self,
+        claim: Option<&ReplyClaim>,
+        record: &Record,
+        receipt: &IntentReceipt,
+        dispatch: AnswerDispatch,
+    ) -> Result<(Record, StoredReceipt), ExecutionError> {
+        let (partition, kind) = match claim {
+            Some(c) => (&c.partition, c.kind),
+            None => (&self.1, Kind::Tool),
+        };
+        let guard = || async {
+            match claim {
+                Some(claim) => self.guard(claim).await,
+                None => self.0.guard_partition(partition).await,
+            }
+        };
+        guard().await?;
+        let attempt = match kind {
+            Kind::Tool => record.tool.as_ref(),
+            Kind::Automatic => record.automatic.as_ref(),
+        }
+        .ok_or(ExecutionError::Corrupt)?;
         let receipt =
             if receipt.message_parts.is_empty() && storage::bytes(receipt)?.len() > 16 * 1024 {
                 crate::delivery::durable::receipt_for(DeliveryOutcome::Unknown {
@@ -58,76 +85,70 @@ impl ReplyStore {
             } else {
                 receipt.clone()
             };
-        let receipt = self
+        let stored = self
             .0
-            .receipts(
-                &claim.attempt().operation,
-                &claim.record.owner,
-                claim.record.retained_until,
-            )
+            .receipts(&attempt.operation, &record.owner, record.retained_until)
             .retain(&receipt)
             .await
             .map_err(|_| ExecutionError::Unavailable)?;
-        self.guard(claim).await?;
-        if claim.attempt().content_hash.is_some() {
+        guard().await?;
+        if attempt.content_hash.is_some() {
             OperationStore(self.0.clone())
-                .finish(
-                    &claim.partition,
-                    &claim.record,
-                    claim.attempt(),
-                    &receipt,
-                    dispatch,
-                )
+                .finish(partition, record, attempt, &stored, dispatch)
                 .await?;
         }
-        if matches!(claim.kind, Kind::Tool)
-            && matches!(receipt.delivery, DeliveryOutcome::Confirmed { .. })
-        {
-            next.confirmed_tool = true;
+        let mut next = record.clone();
+        let confirmed_tool = matches!(kind, Kind::Tool)
+            && matches!(stored.delivery, DeliveryOutcome::Confirmed { .. });
+        next.confirmed_tool |= confirmed_tool;
+        match kind {
+            Kind::Tool => next.tool.as_mut(),
+            Kind::Automatic => next.automatic.as_mut(),
         }
-        let attempt = match claim.kind {
-            Kind::Tool => &mut next.tool,
-            Kind::Automatic => &mut next.automatic,
-        };
-        attempt.as_mut().unwrap().receipt = Some(receipt.clone());
-        if let Err(error) = self.save_with_partition(&next, &claim.partition).await {
-            if self.0.partitions.is_none()
-                || !matches!(error, ExecutionError::Busy | ExecutionError::LostLease)
+        .unwrap()
+        .receipt = Some(stored.clone());
+        match self.save_with_partition(&next, partition).await {
+            Ok(version) => {
+                next.version = version;
+                Ok((next, stored))
+            }
+            Err(error @ (ExecutionError::Busy | ExecutionError::LostLease))
+                if claim.is_none() || self.0.partitions.is_some() =>
             {
-                return Err(error);
-            }
-            // A parent can close after reading the durable keyed receipt but
-            // before this guard CAS. Read-only confirmation must not turn that
-            // exact saved outcome into a failed tool response or overwrite close.
-            if let Some((stored, version)) = self.0.read::<Record>(&next.id).await? {
-                let attempt = match claim.kind {
-                    Kind::Tool => &stored.tool,
-                    Kind::Automatic => &stored.automatic,
-                };
-                if stored.closed
-                    && version > claim.record.version
-                    && stored.target == next.target
-                    && stored.root == next.root
-                    && stored.owner == next.owner
-                    && stored.request_hash == next.request_hash
-                    && stored.retained_until == next.retained_until
-                    && attempt.as_ref().is_some_and(|a| {
-                        a.claim == claim.attempt().claim
-                            && a.operation == claim.attempt().operation
-                            && a.content_hash == claim.attempt().content_hash
-                    })
-                    && attempt
-                        .as_ref()
-                        .and_then(|a| a.receipt.as_ref())
-                        .map(storage::bytes)
-                        .transpose()?
-                        == Some(storage::bytes(&receipt)?)
-                {
-                    return Ok(receipt);
+                // A concurrent parent close or form recovery may have already
+                // committed this exact attempt and receipt bytes.
+                if let Some((mut saved, version)) = self.0.read::<Record>(&next.id).await? {
+                    let saved_attempt = match kind {
+                        Kind::Tool => &saved.tool,
+                        Kind::Automatic => &saved.automatic,
+                    };
+                    if (claim.is_none() || saved.closed)
+                        && version > record.version
+                        && saved.target == next.target
+                        && saved.root == next.root
+                        && saved.owner == next.owner
+                        && saved.request_hash == next.request_hash
+                        && saved.retained_until == next.retained_until
+                        && (!confirmed_tool || saved.confirmed_tool)
+                        && saved_attempt.as_ref().is_some_and(|a| {
+                            a.claim == attempt.claim
+                                && a.operation == attempt.operation
+                                && a.content_hash == attempt.content_hash
+                        })
+                        && saved_attempt
+                            .as_ref()
+                            .and_then(|a| a.receipt.as_ref())
+                            .map(storage::bytes)
+                            .transpose()?
+                            == Some(storage::bytes(&stored)?)
+                    {
+                        saved.version = version;
+                        return Ok((saved, stored));
+                    }
                 }
+                Err(error)
             }
-            return Err(error);
+            Err(error) => Err(error),
         }
-        Ok(receipt)
     }
 }

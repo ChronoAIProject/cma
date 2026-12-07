@@ -54,7 +54,7 @@ pub struct ManagementState {
     pub custom_existing_agent_media_providers: BTreeSet<String>,
     pub profile_revisions_enabled: bool,
     pub native_whatsapp_forms_enabled: bool,
-    pub whatsapp_flows_ready: bool,
+    pub(crate) whatsapp_flows_readiness: crate::records::WhatsappFlowsReadiness,
     pub native_whatsapp_admission_enabled: bool,
     pub whatsapp: Option<Arc<crate::whatsapp::Client>>,
     pub native_discord_writes_enabled: bool,
@@ -119,9 +119,12 @@ impl ManagementState {
     pub(crate) fn relay_telegram_member_join_authoring(&self) -> bool {
         self.relay_telegram_member_joins_enabled && self.native_telegram_durable_admission_enabled
     }
+    pub fn whatsapp_flows_ready(&self) -> bool {
+        self.whatsapp_flows_readiness == crate::records::WhatsappFlowsReadiness::Ready
+    }
     pub(crate) fn whatsapp_forms_available(&self) -> bool {
         self.native_whatsapp_forms_enabled
-            && self.whatsapp_flows_ready
+            && self.whatsapp_flows_ready()
             && self.native_whatsapp_admission_enabled
     }
     pub(crate) fn write_flags(&self) -> super::write_gate::WriteFlags {
@@ -222,7 +225,7 @@ impl ManagementState {
             native_lark_admission_enabled: false,
             native_lark: None,
             native_whatsapp_forms_enabled: false,
-            whatsapp_flows_ready: false,
+            whatsapp_flows_readiness: crate::records::WhatsappFlowsReadiness::Unprovisioned,
             native_whatsapp_admission_enabled: false,
             whatsapp: None,
             native_discord_writes_enabled: false,

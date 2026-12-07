@@ -42,7 +42,7 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
         native_whatsapp_message_events_enabled: Some(state.native_whatsapp_admission_enabled),
         native_whatsapp_forms_enabled: Some(state.whatsapp_forms_available()),
         native_whatsapp_flow_writes_enabled: Some(
-            state.whatsapp_flows_ready && state.native_whatsapp_admission_enabled,
+            state.whatsapp_flows_ready() && state.native_whatsapp_admission_enabled,
         ),
         native_whatsapp_groups_writes_enabled: Some(state.native_whatsapp_admission_enabled),
         native_whatsapp_auto_activation_enabled: Some(state.native_whatsapp_admission_enabled),
