@@ -3,6 +3,7 @@ use crate::{
     inventory_cursor::{request, Child},
     InventoryCursor,
 };
+use kube::api::ListParams;
 use std::collections::BTreeSet;
 
 pub(super) struct Cursor {
