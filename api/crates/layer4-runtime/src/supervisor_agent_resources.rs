@@ -1,5 +1,6 @@
 //! Ordered preparation under the supervisor's existing mutation critical section.
 use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, SlotBinding};
+use super::agent_process::SlotSpawnMode;
 use super::agent_validation::conflict_evidence::WorktreeConflictCleanupEvidence;
 use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
@@ -53,6 +54,8 @@ impl Supervisor {
                 pending_initial_home,
             } => {
                 let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
+                let spawn_mode = pending_initial_home
+                    .map_or(SlotSpawnMode::ClaimWriter, SlotSpawnMode::FreshHome);
                 let confirmed = self
                     .confirm_slot_process(
                         permit,
@@ -60,7 +63,7 @@ impl Supervisor {
                         &resources,
                         request.launch,
                         None,
-                        pending_initial_home,
+                        spawn_mode,
                     )
                     .await;
                 (resources, confirmed)

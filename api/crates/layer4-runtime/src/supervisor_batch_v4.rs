@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use layer3_adapter::wire::v4::{
@@ -7,7 +7,9 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::AgentSlot;
 
-use super::agent::receipts::SlotBinding;
+use super::agent::receipts::{invalid_slot_record, SlotBinding, SlotWriter};
+use super::agent_process::SlotSpawnMode;
+use super::agent_recovery::matches_retained_plan;
 use super::workspace_reconciliation::verified_writer_worktree;
 use super::Supervisor;
 use crate::config::RuntimeConfig;
@@ -46,38 +48,52 @@ impl Supervisor {
             Ok(faults) => faults,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let live = self.agents.read().await;
-        let protected_paths = agents
-            .iter()
-            .flat_map(|agent| [&agent.cwd, &agent.home])
-            .chain(
-                live.values()
-                    .flat_map(|process| [&process.launch.cwd, &process.launch.home]),
-            )
-            .map(PathBuf::from)
-            .collect::<Vec<_>>();
-        drop(live);
-        let config = self.config.clone();
-        let operation = rt_op_id.clone();
-        let ledger = self.mutations.mutation_ledger()?;
-        if let Err(refusal) = ledger
-            .publish_mutation(permit, move || {
-                apply_tombstones(
-                    &config,
-                    &operation,
-                    &pending_dir_tombstones,
-                    &protected_paths,
+        if !pending_dir_tombstones.is_empty() {
+            let live = self.agents.read().await;
+            let protected_paths = agents
+                .iter()
+                .flat_map(|agent| [&agent.cwd, &agent.home])
+                .chain(
+                    live.values()
+                        .flat_map(|process| [&process.launch.cwd, &process.launch.home]),
                 )
-            })
-            .await?
-        {
-            return Ok(Err(refusal));
+                .map(PathBuf::from)
+                .collect::<Vec<_>>();
+            drop(live);
+            let config = self.config.clone();
+            let operation = rt_op_id.clone();
+            let ledger = self.mutations.mutation_ledger()?;
+            if let Err(refusal) = ledger
+                .publish_mutation(permit, move || {
+                    apply_tombstones(
+                        &config,
+                        &operation,
+                        &pending_dir_tombstones,
+                        &protected_paths,
+                    )
+                })
+                .await?
+            {
+                return Ok(Err(refusal));
+            }
         }
         self.activate_bootstrap_credential(&frame).await?;
+        let preclaimed = match self
+            .claim_batch_slot_writers(permit, &rt_op_id, &agents, &prior_faults)
+            .await?
+        {
+            Ok(claimed) => claimed,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
 
         let outcomes = futures_util::future::join_all(agents.into_iter().map(|agent| {
             let fault = prior_faults.remove(&agent.agent_id);
-            self.reopen_batch_slot(permit, &rt_op_id, agent, fault)
+            let spawn_mode = if preclaimed.contains(&agent.agent_id) {
+                SlotSpawnMode::PreclaimedWriter
+            } else {
+                SlotSpawnMode::ClaimWriter
+            };
+            self.reopen_batch_slot(permit, &rt_op_id, agent, fault, spawn_mode)
         }))
         .await;
         let mut agents = Vec::with_capacity(outcomes.len());
@@ -93,19 +109,97 @@ impl Supervisor {
         Ok(Ok(RestoreAndReopenBatchReceipt { rt_op_id, agents }))
     }
 
+    async fn claim_batch_slot_writers(
+        &self,
+        permit: &MutationPermit,
+        operation: &str,
+        agents: &[ReopenAgent],
+        prior_faults: &BTreeMap<AgentSlot, RuntimeError>,
+    ) -> Fenced<HashSet<AgentSlot>> {
+        if agents.len() <= 1 {
+            return Ok(Ok(HashSet::new()));
+        }
+        let _worktree = self.worktree_gate.lock().await;
+        let _spawn = self.spawn_slot_gate.lock().await;
+        let live = self.agents.read().await;
+        let mut claimed_slots = live.len();
+        let mut claimed_cwds: HashSet<String> = live
+            .values()
+            .map(|process| process.launch.cwd.clone())
+            .collect();
+        let mut candidates = Vec::with_capacity(agents.len());
+        for agent in agents {
+            if prior_faults.contains_key(&agent.agent_id)
+                || live.contains_key(&agent.agent_id)
+                || claimed_slots >= super::MAX_AGENT_SLOTS
+                || claimed_cwds.contains(&agent.cwd)
+            {
+                continue;
+            }
+            let Ok(Some(binding)) = SlotBinding::read(&self.config, &agent.agent_id) else {
+                continue;
+            };
+            if binding.writer.is_some()
+                || !matches_retained_plan(&self.config, &binding, agent)
+                || !Path::new(&agent.cwd).join(".git").is_file()
+                || crate::conversation::verify_named(
+                    Path::new(&agent.home),
+                    &agent.conversation_id.0,
+                )
+                .is_err()
+                || self.validate_slot_launch_plan(&agent.launch).is_err()
+            {
+                continue;
+            }
+            claimed_slots += 1;
+            claimed_cwds.insert(agent.cwd.clone());
+            candidates.push(binding);
+        }
+        drop(live);
+        if candidates.len() <= 1 {
+            return Ok(Ok(HashSet::new()));
+        }
+        let writer = SlotWriter {
+            boot: self.boot_id.clone(),
+            operation: operation.to_owned(),
+        };
+        let config = self.config.clone();
+        self.mutations
+            .mutation_ledger()?
+            .publish_mutation(permit, move || {
+                let mut to_write = Vec::with_capacity(candidates.len());
+                for previous in candidates {
+                    if let Ok(Some(mut current)) = SlotBinding::read(&config, &previous.slot) {
+                        if current.same_writer_lineage(&previous) {
+                            current.writer = Some(writer.clone());
+                            to_write.push(current);
+                        }
+                    }
+                }
+                let mut batch_faults = BTreeMap::new();
+                Ok(write_slot_bindings_batch(
+                    &config,
+                    to_write,
+                    &mut batch_faults,
+                ))
+            })
+            .await
+    }
+
     async fn reopen_batch_slot(
         &self,
         permit: &MutationPermit,
         operation: &str,
         agent: ReopenAgent,
         prior_fault: Option<RuntimeError>,
+        spawn_mode: SlotSpawnMode,
     ) -> Fenced<std::result::Result<Reopened, AgentFault>> {
         let agent_id = agent.agent_id.clone();
         let conversation_id = agent.conversation_id.clone();
         let prior_failed = prior_fault.is_some();
         let result = match prior_fault {
             Some(error) => Err(error),
-            None => self.reopen_slot(permit, operation, agent).await,
+            None => self.reopen_slot(permit, operation, agent, spawn_mode).await,
         };
         match result {
             Ok(Ok(reopened))
@@ -137,6 +231,72 @@ impl Supervisor {
             Err(error) => Err(error),
         }
     }
+}
+
+pub(in crate::supervisor) fn write_slot_bindings_batch(
+    config: &RuntimeConfig,
+    bindings: Vec<SlotBinding>,
+    faults: &mut BTreeMap<AgentSlot, RuntimeError>,
+) -> HashSet<AgentSlot> {
+    let mut staged = Vec::with_capacity(bindings.len());
+    let mut dirty = BTreeSet::new();
+    for binding in bindings {
+        match binding.stage_write_with_dirty_dirs(config, &mut dirty) {
+            Ok(record) => staged.push((binding.slot, record)),
+            Err(_) => {
+                faults.insert(binding.slot, invalid_slot_record());
+            }
+        }
+    }
+    if staged.is_empty() {
+        return HashSet::new();
+    }
+    let (mut entries, files): (Vec<_>, Vec<_>) = staged
+        .into_iter()
+        .map(|(slot, record)| ((slot, record.staged, record.record), record.file))
+        .unzip();
+    let dirs: Vec<PathBuf> = dirty.into_iter().collect();
+    if crate::fs_durability::sync_files_and_dirs(&files, &dirs).is_err() {
+        let dirs_ok = crate::fs_durability::sync_dir_set(dirs.into_iter().collect()).is_ok();
+        let mut synced = Vec::with_capacity(entries.len());
+        for (entry, file) in entries.into_iter().zip(files) {
+            if dirs_ok && file.sync_all().is_ok() {
+                synced.push(entry);
+            } else {
+                faults.insert(entry.0, invalid_slot_record());
+            }
+        }
+        entries = synced;
+    } else {
+        drop(files);
+    }
+    let mut renamed = Vec::with_capacity(entries.len());
+    let mut parents = BTreeSet::new();
+    for (slot, staged_path, record_path) in entries {
+        if std::fs::rename(&staged_path, &record_path).is_ok() {
+            let parent = record_path
+                .parent()
+                .expect("slot record has an agent directory")
+                .to_path_buf();
+            parents.insert(parent.clone());
+            renamed.push((slot, parent));
+        } else {
+            faults.insert(slot, invalid_slot_record());
+        }
+    }
+    let mut written = HashSet::with_capacity(renamed.len());
+    if crate::fs_durability::sync_dir_set(parents).is_ok() {
+        written.extend(renamed.into_iter().map(|(slot, _)| slot));
+    } else {
+        for (slot, parent) in renamed {
+            if crate::fs_durability::sync_directory(&parent).is_ok() {
+                written.insert(slot);
+            } else {
+                faults.insert(slot, invalid_slot_record());
+            }
+        }
+    }
+    written
 }
 
 fn validate_agents(config: &RuntimeConfig, agents: &[ReopenAgent]) -> Result<()> {

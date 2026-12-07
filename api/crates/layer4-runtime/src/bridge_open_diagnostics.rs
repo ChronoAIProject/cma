@@ -74,7 +74,10 @@ impl Frame<'_> {
 
     fn is_open(&self) -> bool {
         self.jsonrpc == Some("2.0")
-            && matches!(self.method.as_deref(), Some("session/new" | "session/load"))
+            && matches!(
+                self.method.as_deref(),
+                Some("session/new" | "session/load" | "session/resume")
+            )
     }
 }
 

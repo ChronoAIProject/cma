@@ -1637,3 +1637,79 @@ async fn deferred_empty_persist_flushes_before_first_prompt_and_allows_real_titl
     h.wait_for(|f| f.pointer("/params/update/title").and_then(Value::as_str) == Some("Real Title"))
         .await;
 }
+
+#[tokio::test]
+async fn startup_verify_session_resume_skips_model_list_history_and_deferred_metadata() {
+    let mut h = TestHarness::start(
+        StopCoordinator::new(false, false),
+        MockCodexState::default(),
+    )
+    .await;
+    let init = h
+        .call(
+            "initialize",
+            json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+        )
+        .await;
+    assert_eq!(
+        init["agentCapabilities"]["sessionCapabilities"]["resume"],
+        json!({})
+    );
+
+    let resumed = h
+        .call(
+            "session/resume",
+            json!({
+                "sessionId": "retained-verify",
+                "cwd": "/workspace",
+                "mcpServers": [],
+                "_meta": { "cma": { "startupVerify": true } }
+            }),
+        )
+        .await;
+    assert!(resumed.is_object());
+    tokio::time::sleep(Duration::from_millis(40)).await;
+
+    let calls = h.codex_calls();
+    assert!(
+        calls
+            .iter()
+            .any(|(m, p)| m == "thread/resume" && p["threadId"] == "retained-verify"),
+        "startupVerify must still prove session validity via thread/resume"
+    );
+    for skipped in [
+        "thread/read",
+        "model/list",
+        "account/read",
+        "skills/list",
+        "thread/goal/get",
+    ] {
+        assert!(
+            !calls.iter().any(|(m, _)| m == skipped),
+            "startupVerify session/resume must skip {skipped}"
+        );
+    }
+
+    // On-demand configuration and model selection still work after startupVerify.
+    let cfg = h
+        .call(
+            "session/set_config_option",
+            json!({
+                "sessionId": "retained-verify",
+                "configId": "reasoning_effort",
+                "value": "medium"
+            }),
+        )
+        .await;
+    assert!(cfg["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|o| o["id"] == "reasoning_effort" && o["currentValue"] == "medium"));
+    h.call(
+        "session/set_model",
+        json!({ "sessionId": "retained-verify", "modelId": "gpt-5.6-sol[low]" }),
+    )
+    .await;
+    assert!(h.codex_calls().iter().any(|(m, _)| m == "model/list"));
+}

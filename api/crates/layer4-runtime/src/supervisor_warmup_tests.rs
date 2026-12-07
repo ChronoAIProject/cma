@@ -404,6 +404,14 @@ done
         assert_eq!(bad.agent_id.as_str(), "bad");
         assert!(supervisor.bridge("bad").await.is_none());
         assert!(fixture.config.agent_home("bad").is_dir());
+        assert!(crate::supervisor::agent::receipts::SlotBinding::read(
+            &fixture.config,
+            &bad.agent_id
+        )
+        .unwrap()
+        .unwrap()
+        .writer
+        .is_none());
     }
 
     #[tokio::test]
