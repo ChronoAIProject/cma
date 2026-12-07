@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use kube::ResourceExt;
 
 use super::{
-    association::owners, cleanup_inventory::complete, unavailable, AgentSandboxPools,
-    NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION,
+    association::owners, claim_inventory, cleanup_inventory::complete, unavailable,
+    AgentSandboxPools, NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION,
 };
 
 /// The annotation an assigned member Sandbox carries for the CMA Sandbox.
@@ -56,7 +56,10 @@ impl AgentSandboxPools {
         };
         let mut present = Vec::new();
         let mut claim_uids = BTreeSet::new();
-        for claim in self.inventory_claims().await? {
+        for raw_claim in complete(&self.claims).await? {
+            let Some(claim) = claim_inventory::parse_claim(&self.config, &raw_claim)? else {
+                continue;
+            };
             if sandbox_ids.contains(&claim.request.home.sandbox_id) {
                 present.push(format!("claim:{}", claim.name));
                 claim_uids.insert(claim.uid);

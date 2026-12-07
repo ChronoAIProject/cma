@@ -61,6 +61,10 @@ pub trait NativePoolControl: Send + Sync {
     async fn adopt_home(&self, original: &NativePoolClaim) -> Result<HomeVolumeAttachment>;
     async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup>;
     async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()>;
+    /// Whether Warm Pool v2 zero-LIST mode disables legacy fleet LIST endpoints.
+    fn zero_list_enabled(&self) -> bool {
+        false
+    }
     /// Every Claim, member Sandbox, Pod and PVC still attributed to these CMA
     /// Sandboxes, from complete listings of each kind.
     async fn sandbox_census(
@@ -75,6 +79,10 @@ pub trait NativePoolControl: Send + Sync {
 
 #[async_trait::async_trait]
 impl NativePoolControl for AgentSandboxPools {
+    fn zero_list_enabled(&self) -> bool {
+        self.zero_list_enabled()
+    }
+
     async fn sandbox_census(
         &self,
         sandbox_ids: &std::collections::BTreeSet<String>,
