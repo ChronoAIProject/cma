@@ -383,6 +383,7 @@ fn relay_predecessor_prefers_the_last_completed_restart_and_requires_its_boot() 
                 conversation_id,
             },
         },
+        runtime_status: None,
     };
     let finality = DurableAgentControlReceipt::restart(&dispatch.request(), response).unwrap();
     row.insert(

@@ -190,6 +190,7 @@ pub(in crate::sandbox) mod transfer_fixture {
                 credential_ready: false,
                 restore_pending: false,
                 agent_processes: 1,
+                owner_watermark: None,
             };
             Arc::new(PreparedReceiver {
                 inspection: RuntimeInspection {

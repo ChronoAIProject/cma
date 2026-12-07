@@ -329,9 +329,19 @@ impl HierarchyReadService {
         caller: &Caller,
         query: &OwnerSandboxQuery,
     ) -> Result<Page<SandboxHierarchySummary>, HierarchyReadError> {
+        self.list_sandboxes_with_opening_standing(caller, query, None)
+            .await
+    }
+
+    pub async fn list_sandboxes_with_opening_standing(
+        &self,
+        caller: &Caller,
+        query: &OwnerSandboxQuery,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<Page<SandboxHierarchySummary>, HierarchyReadError> {
         tokio::time::timeout(
             std::time::Duration::from_secs(30),
-            self.personal_inventory(caller, query),
+            self.personal_inventory(caller, query, opening),
         )
         .await
         .map_err(|_| HierarchyReadError::Unavailable("hierarchy inventory timed out".into()))?

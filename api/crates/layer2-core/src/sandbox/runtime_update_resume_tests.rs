@@ -120,6 +120,7 @@ fn retained_startup_policy_keeps_the_admitted_image_on_ordinary_resume() {
                 credential_ready: true,
                 restore_pending: false,
                 agent_processes: 0,
+                owner_watermark: None,
             },
             legacy_journal_recovery_enabled: enabled,
         };

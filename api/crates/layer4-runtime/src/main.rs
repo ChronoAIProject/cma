@@ -167,16 +167,25 @@ fn main() {
         (false, None)
     };
     init_tracing();
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .unwrap_or_else(|error| exit_with_error(error))
-        .block_on(run_arguments_with_prebound(
-            arguments,
-            preinit_done,
-            prebound,
-        ))
         .unwrap_or_else(|error| exit_with_error(error));
+    let outcome = runtime.block_on(run_arguments_with_prebound(
+        arguments,
+        preinit_done,
+        prebound,
+    ));
+    // As container PID 1, avoid blocking indefinitely in `Runtime::drop` on
+    // background `spawn_blocking` tasks (such as startup trash sweeps or
+    // in-flight lazy slot materialization) after SIGTERM drain completes; the
+    // kernel reaps the PID namespace immediately upon PID 1 exit.
+    if std::process::id() == 1 {
+        runtime.shutdown_timeout(std::time::Duration::from_millis(50));
+    } else {
+        drop(runtime);
+    }
+    outcome.unwrap_or_else(|error| exit_with_error(error));
 }
 
 type PreboundAssignment = (bool, Option<pool_bootstrap::BoundAssignmentSocket>);

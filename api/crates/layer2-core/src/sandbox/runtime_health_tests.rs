@@ -41,6 +41,7 @@ fn fixture() -> (Sandbox, RuntimeStatus) {
         credential_ready: true,
         restore_pending: false,
         agent_processes: 1,
+        owner_watermark: None,
     };
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.lifecycle.runtime_generation_high_water = 1;

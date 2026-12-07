@@ -236,7 +236,7 @@ impl AuthState {
                 .timeout(Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::none())
                 .http1_only()
-                .pool_max_idle_per_host(0)
+                .pool_max_idle_per_host(64)
                 .tcp_nodelay(true)
                 .build()
                 .expect("the rustls HTTP client builds"),

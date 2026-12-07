@@ -8,6 +8,7 @@ impl HierarchyReadService {
         &self,
         caller: &Caller,
         query: &OwnerSandboxQuery,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
     ) -> Result<Page<SandboxHierarchySummary>, HierarchyReadError> {
         require(caller)?;
         PageRequest::new(query.page.limit, query.page.cursor.clone()).map_err(store_error)?;
@@ -41,13 +42,19 @@ impl HierarchyReadService {
             });
         };
 
-        tokio::time::timeout(
-            Duration::from_secs(15),
-            access.require_personal_caller_standing(caller),
-        )
-        .await
-        .map_err(|_| HierarchyReadError::Unavailable("hierarchy authorization timed out".into()))?
-        .map_err(authorized::access_error)?;
+        let opening_checked =
+            opening.is_some_and(|proof| access.accepts_opening_standing(proof, &caller.subject));
+        if !opening_checked {
+            tokio::time::timeout(
+                Duration::from_secs(15),
+                access.require_personal_caller_standing(caller),
+            )
+            .await
+            .map_err(|_| {
+                HierarchyReadError::Unavailable("hierarchy authorization timed out".into())
+            })?
+            .map_err(authorized::access_error)?;
+        }
 
         let page = self
             .store

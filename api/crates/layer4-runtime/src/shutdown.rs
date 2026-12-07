@@ -1,6 +1,7 @@
 //! Process termination handling and bounded HTTP graceful drain.
 
 const GRACEFUL_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
+const PID1_GRACEFUL_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(25);
 
 pub(crate) struct ShutdownSignal {
     triggered: tokio::sync::watch::Receiver<bool>,
@@ -71,7 +72,12 @@ pub(crate) async fn serve_with_bounded_drain(
     supervisor: std::sync::Arc<crate::supervisor::Supervisor>,
     shutdown: ShutdownSignal,
 ) -> Result<(), String> {
-    let result = serve_bounded(listener, router, shutdown, GRACEFUL_DRAIN_TIMEOUT).await;
+    let drain_timeout = if std::process::id() == 1 {
+        PID1_GRACEFUL_DRAIN_TIMEOUT
+    } else {
+        GRACEFUL_DRAIN_TIMEOUT
+    };
+    let result = serve_bounded(listener, router, shutdown, drain_timeout).await;
     shutdown_desktop_if_not_pid1(&supervisor).await;
     result
 }

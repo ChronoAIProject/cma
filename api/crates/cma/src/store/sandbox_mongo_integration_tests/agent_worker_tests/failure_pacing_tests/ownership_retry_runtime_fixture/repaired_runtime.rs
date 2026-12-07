@@ -70,6 +70,7 @@ pub(super) async fn repair_response(head: &str, bytes: &[u8], counts: &Counts) -
             credential_ready: true,
             restore_pending: false,
             agent_processes: 1,
+            owner_watermark: None,
         }),
         other => panic!(
             "unexpected repaired runtime request: {:?}",
