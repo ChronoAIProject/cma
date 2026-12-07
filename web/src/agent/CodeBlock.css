@@ -44,7 +44,8 @@
 }
 
 .code-block__diff-line {
-  display: inline-block;
+  display: block;
+  width: max-content;
   min-width: 100%;
 }
 
