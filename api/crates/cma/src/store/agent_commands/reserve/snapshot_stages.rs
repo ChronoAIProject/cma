@@ -4,13 +4,10 @@ use mongodb::bson::{doc, Document};
 use super::super::super::agent_log_segments;
 use super::super::super::sandbox_mongo::AGENT_LOG;
 
-/// Drop large warm-pool, terminal-receipt, and active-home subdocuments that
-/// command reservation never reads, skipping redundant `NativePoolSpec`
-/// JSON/SHA-256 validation while preserving non-Active lifecycle invariants.
+/// Drop large warm-pool claim guard, terminal-receipt, and unused profile script
+/// fields that command reservation never reads while preserving `record.lifecycle.home`
+/// and `warm_pool_v2_detached_authority` required by `read_sandbox` / `Sandbox::validate`.
 pub(super) fn sandbox_projection_stage() -> Document {
-    let remove_if_active = |path: &str| {
-        doc! { "$cond": [{ "$eq": ["$status", "active"] }, "$$REMOVE", path] }
-    };
     doc! { "$set": {
         "warm_pool_v2_claim_guard": "$$REMOVE",
         "op_terminal_result": "$$REMOVE",
@@ -19,11 +16,6 @@ pub(super) fn sandbox_projection_stage() -> Document {
         "op_image_update_rollback": "$$REMOVE",
         "op_image_update_target_dispatch": "$$REMOVE",
         "op_committed_phase": "$$REMOVE",
-        "warm_pool_v2_detached_authority": remove_if_active("$warm_pool_v2_detached_authority"),
-        "record.lifecycle.home": remove_if_active("$record.lifecycle.home"),
-        "record.lifecycle.home_recovery": remove_if_active("$record.lifecycle.home_recovery"),
-        "record.lifecycle.home_restore": remove_if_active("$record.lifecycle.home_restore"),
-        "record.lifecycle.superseded_homes": remove_if_active("$record.lifecycle.superseded_homes"),
         "record.profile.content.software_install_commands": "$$REMOVE",
         "record.profile.content.environment_variables": "$$REMOVE",
     } }
