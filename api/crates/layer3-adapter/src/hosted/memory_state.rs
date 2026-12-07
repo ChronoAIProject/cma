@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
@@ -167,6 +168,31 @@ impl InMemoryHostedBackend {
             .entry(handle.clone())
             .or_default()
             .insert(rt_op_id.to_owned());
+    }
+
+    pub(super) fn take_workspace_source_refusal(&self, workspace_id: &str) -> Option<&'static str> {
+        self.observations
+            .get()?
+            .workspace_source_refusals
+            .lock()
+            .unwrap()
+            .remove(workspace_id)
+    }
+
+    pub(super) async fn observe_memory_runtime(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> crate::Result<Option<RuntimeObservation>> {
+        if self.inventory_unavailable.load(Ordering::SeqCst) {
+            return Err(AdapterError::Unavailable(
+                "provider inventory is unavailable".into(),
+            ));
+        }
+        let runtimes = self.runtimes.lock().await;
+        let Some(runtime) = runtimes.get(handle) else {
+            return Ok(None);
+        };
+        memory_observation(handle, &runtime.request).map(Some)
     }
 
     pub(super) fn queued_failure(&self, operation: WireOperation) -> Option<WireFailure> {

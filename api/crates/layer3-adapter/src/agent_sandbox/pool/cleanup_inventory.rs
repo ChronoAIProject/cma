@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use kube::{
     api::{DynamicObject, ListParams},
@@ -18,72 +18,85 @@ use super::{
 use super::super::{model::dns_label, pods};
 
 impl AgentSandboxPools {
-    pub(in crate::agent_sandbox) async fn prove_member_pods_absent(&self, uid: &str) -> Result<()> {
-        self.member_pod_absence_version(uid)
+    pub(in crate::agent_sandbox) async fn prove_member_pods_absent(
+        &self,
+        name: &str,
+        uid: &str,
+    ) -> Result<()> {
+        self.member_pod_absence_version(name, uid)
             .await?
             .map(|_| ())
             .ok_or_else(|| unavailable("native member Pods remain present"))
     }
 
-    /// Read a complete namespace snapshot before checking the immutable owner UID.
-    /// Tracking labels can change without updating the owning member.
+    /// Observe exact Pod absence by direct GET without issuing any Pod LIST.
     pub(in crate::agent_sandbox) async fn member_pod_absence_version(
         &self,
+        name: &str,
         uid: &str,
     ) -> Result<Option<String>> {
-        self.pod_absence_version(uid, None).await
+        self.pod_absence_version(name, uid, None).await
     }
 
     pub(in crate::agent_sandbox) async fn pod_absence_version(
         &self,
+        name: &str,
         member_uid: &str,
         captured_uid: Option<&str>,
     ) -> Result<Option<String>> {
-        let (pods, version) = complete_with_version(&self.pods).await?;
-        let mut present = false;
-        for pod in pods {
-            if pod.namespace().as_deref() != Some(&self.config.namespace) {
-                return Err(rejected("native Pod is outside its namespace"));
-            }
-            present |= captured_uid.is_some_and(|uid| pod.metadata.uid.as_deref() == Some(uid))
-                || owners(&pod).iter().any(|owner| owner.uid == member_uid);
+        let Some(pod) = self.pods.get_opt(name).await.map_err(api_error)? else {
+            return Ok(Some("absent-get".into()));
+        };
+        if pod.namespace().as_deref() != Some(&self.config.namespace) {
+            return Err(rejected("native Pod is outside its namespace"));
         }
-        Ok((!present).then_some(version))
+        let present = captured_uid.is_some_and(|uid| pod.metadata.uid.as_deref() == Some(uid))
+            || owners(&pod).iter().any(|owner| owner.uid == member_uid);
+        if present {
+            return Ok(None);
+        }
+        Ok(Some(
+            pod.resource_version()
+                .filter(|v| !v.is_empty() && v != "0")
+                .unwrap_or_else(|| "absent-get".into()),
+        ))
     }
 
     pub(in crate::agent_sandbox) async fn member_successor_pod(
         &self,
+        name: &str,
         member_uid: &str,
         predecessor_uid: &str,
     ) -> Result<k8s_openapi::api::core::v1::Pod> {
-        let mut successor = None;
-        for pod in complete(&self.pods).await? {
-            if pod.namespace().as_deref() != Some(&self.config.namespace) {
-                return Err(rejected("native Pod is outside its namespace"));
-            }
-            if pod.metadata.uid.as_deref() == Some(predecessor_uid) {
-                return Err(unavailable("Revive predecessor Pod remains present"));
-            }
-            if owners(&pod).iter().any(|owner| owner.uid == member_uid) {
-                if successor.is_some() {
-                    return Err(unavailable("Revive member Pods are ambiguous"));
-                }
-                successor = Some(pod);
-            }
+        let Some(pod) = self.pods.get_opt(name).await.map_err(api_error)? else {
+            return Err(unavailable("Revive successor Pod is absent"));
+        };
+        if pod.namespace().as_deref() != Some(&self.config.namespace) {
+            return Err(rejected("native Pod is outside its namespace"));
         }
-        successor
-            .ok_or_else(|| unavailable("Revive successor Pod is absent"))?
-            .try_parse()
+        if pod.metadata.uid.as_deref() == Some(predecessor_uid) {
+            return Err(unavailable("Revive predecessor Pod remains present"));
+        }
+        if !owners(&pod).iter().any(|owner| owner.uid == member_uid) {
+            return Err(unavailable("Revive successor Pod is absent"));
+        }
+        pod.try_parse()
             .map_err(|_| rejected("Revive successor Pod is invalid"))
     }
 
     pub(in crate::agent_sandbox) async fn prove_retirement_volumes_absent(
         &self,
+        member_name: &str,
         member_uid: &str,
         home: &HomeVolumeAttachment,
     ) -> Result<()> {
-        let mut present = false;
-        for volume in complete(&self.volumes).await? {
+        let mut candidates = BTreeSet::new();
+        candidates.insert(home.receipt.storage_reference.clone());
+        candidates.insert(format!("home-{member_name}"));
+        for pvc_name in candidates {
+            let Some(volume) = self.volumes.get_opt(&pvc_name).await.map_err(api_error)? else {
+                continue;
+            };
             if volume.namespace().as_deref() != Some(&self.config.namespace) {
                 return Err(rejected("retirement PVC is outside its namespace"));
             }
@@ -96,16 +109,16 @@ impl AgentSandboxPools {
             }
             // A native VCT still belongs to this retirement if its owner
             // reference was removed. Detached legacy homes release later.
-            present |= (original_home && home.request.policy.is_native_vct())
+            let present = (original_home && home.request.policy.is_native_vct())
                 || volume
                     .metadata
                     .owner_references
                     .iter()
                     .flatten()
                     .any(|owner| owner.uid == member_uid);
-        }
-        if present {
-            return Err(unavailable("native retirement PVCs remain present"));
+            if present {
+                return Err(unavailable("native retirement PVCs remain present"));
+            }
         }
         Ok(())
     }
@@ -151,52 +164,47 @@ impl AgentSandboxPools {
         &self,
         claim: &NativePoolClaim,
     ) -> Result<Vec<NativePoolMember>> {
+        let candidates: BTreeSet<&str> = std::iter::once(claim.name.as_str())
+            .chain(claim.sandbox_name.as_deref())
+            .collect();
         let mut owned = Vec::new();
-        for member in complete(&self.members).await? {
-            let owners = member
-                .metadata
-                .owner_references
-                .as_deref()
-                .unwrap_or_default();
-            let name = member.name_any();
-            // An unassigned cold member takes its Claim's name.
-            let known_name =
-                name == claim.name || claim.sandbox_name.as_deref() == Some(name.as_str());
-            if known_name || owners.iter().any(|owner| owner.uid == claim.uid) {
-                self.cleanup_member(&member, claim)?;
-                let pvc_uid = if claim.request.home.policy.is_native_vct() {
-                    let volume = self
-                        .volumes
-                        .get_opt(&format!("home-{}", member.name_any()))
-                        .await
-                        .map_err(api_error)?;
-                    if let Some(volume) = volume {
-                        let uid = volume
-                            .uid()
-                            .ok_or_else(|| rejected("native cleanup PVC UID missing"))?;
-                        let mut assigned = claim.clone();
-                        assigned.sandbox_name = Some(member.name_any());
-                        let origin = super::NativePoolHomeOrigin {
-                            claim: assigned,
-                            sandbox_uid: member.uid().unwrap(),
-                            pvc_uid: uid.clone(),
-                        };
-                        let mut observed = volume;
-                        observed.metadata.deletion_timestamp = None;
-                        self.validate_native_volume(&observed, &origin)?;
-                        Some(uid)
-                    } else {
-                        None
-                    }
+        for candidate in candidates {
+            let Some(member) = self.members.get_opt(candidate).await.map_err(api_error)? else {
+                continue;
+            };
+            self.cleanup_member(&member, claim)?;
+            let pvc_uid = if claim.request.home.policy.is_native_vct() {
+                let volume = self
+                    .volumes
+                    .get_opt(&format!("home-{}", member.name_any()))
+                    .await
+                    .map_err(api_error)?;
+                if let Some(volume) = volume {
+                    let uid = volume
+                        .uid()
+                        .ok_or_else(|| rejected("native cleanup PVC UID missing"))?;
+                    let mut assigned = claim.clone();
+                    assigned.sandbox_name = Some(member.name_any());
+                    let origin = super::NativePoolHomeOrigin {
+                        claim: assigned,
+                        sandbox_uid: member.uid().unwrap(),
+                        pvc_uid: uid.clone(),
+                    };
+                    let mut observed = volume;
+                    observed.metadata.deletion_timestamp = None;
+                    self.validate_native_volume(&observed, &origin)?;
+                    Some(uid)
                 } else {
                     None
-                };
-                owned.push(NativePoolMember {
-                    name: member.name_any(),
-                    uid: member.uid().unwrap(),
-                    pvc_uid,
-                });
-            }
+                }
+            } else {
+                None
+            };
+            owned.push(NativePoolMember {
+                name: member.name_any(),
+                uid: member.uid().unwrap(),
+                pvc_uid,
+            });
         }
         Ok(owned)
     }
@@ -225,16 +233,16 @@ impl AgentSandboxPools {
             .iter()
             .map(|name| pods::name_hash(name))
             .collect();
-        let mut live_members = None;
-        let (pods, version) = complete_with_version(&self.pods).await?;
-        if version == "0" {
-            return Err(unavailable(
-                "native cleanup Pod inventory has no current version",
-            ));
-        }
-        for pod in pods {
+        let mut version: Option<String> = None;
+        for candidate in &member_names {
+            let Some(pod) = self.pods.get_opt(candidate).await.map_err(api_error)? else {
+                continue;
+            };
             if pod.namespace().as_deref() != Some(&self.config.namespace) {
                 return Err(rejected("native cleanup Pod is outside its namespace"));
+            }
+            if let Some(rv) = pod.resource_version().filter(|v| !v.is_empty() && v != "0") {
+                version = Some(rv);
             }
             let pod_name = pod.name_any();
             let pod_claim_uid = pod.labels().get(CLAIM_UID_LABEL).map(String::as_str);
@@ -272,26 +280,17 @@ impl AgentSandboxPools {
                         "native member Pods remain present",
                     ));
                 }
-                // List members after Pods so a missing parent cannot be
-                // inferred from an earlier cleanup snapshot.
-                if live_members.is_none() {
-                    let mut members = BTreeMap::new();
-                    for member in complete(&self.members).await? {
-                        if member.namespace().as_deref() != Some(&self.config.namespace)
-                            || members.insert(member.name_any(), member).is_some()
-                        {
-                            return Err(rejected("native cleanup member inventory is ambiguous"));
-                        }
-                    }
-                    live_members = Some(members);
-                }
-                if let Some(live) = live_members
-                    .as_ref()
-                    .unwrap()
-                    .get(&owner.name)
+                if let Some(live) = self
+                    .members
+                    .get_opt(&owner.name)
+                    .await
+                    .map_err(api_error)?
                     .filter(|member| member.uid().as_deref() == Some(&owner.uid))
                 {
-                    if owners(live)
+                    if live.namespace().as_deref() != Some(&self.config.namespace) {
+                        return Err(rejected("native cleanup member inventory is ambiguous"));
+                    }
+                    if owners(&live)
                         .iter()
                         .any(|o| claim_uid == Some(o.uid.as_str()) || o.name == claim_name)
                     {
@@ -324,7 +323,7 @@ impl AgentSandboxPools {
             }
         }
         Ok(CleanupObservation::Absent {
-            pod_list_version: version,
+            pod_list_version: version.unwrap_or_else(|| "absent-get".into()),
         })
     }
 }
@@ -382,9 +381,7 @@ where
     complete_with_version(api).await.map(|(objects, _)| objects)
 }
 
-pub(in crate::agent_sandbox) async fn complete_with_version<K>(
-    api: &Api<K>,
-) -> Result<(Vec<K>, String)>
+async fn complete_with_version<K>(api: &Api<K>) -> Result<(Vec<K>, String)>
 where
     K: Clone + std::fmt::Debug + serde::de::DeserializeOwned + kube::Resource,
 {

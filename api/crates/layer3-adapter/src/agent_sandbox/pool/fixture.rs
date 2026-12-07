@@ -41,6 +41,7 @@ pub(super) struct State {
     pub relay_first_marker: Option<tokio::time::Instant>,
     pub response_gates: VecDeque<ResponseGate>,
     pub watch: super::fixture_watch::WatchHub,
+    pub reject_forbidden_lists: bool,
     version: u64,
 }
 
@@ -240,6 +241,9 @@ pub(super) fn respond(
     let success = json!({"apiVersion":"v1","kind":"Status","status":"Success"});
     let conflict = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Conflict","message":"conflict","code":409});
     let (status, result) = match method {
+        "GET" if helpers::intercept_get(path, state.reject_forbidden_lists).is_some() => {
+            helpers::intercept_get(path, state.reject_forbidden_lists).unwrap()
+        }
         "GET"
             if path == format!("{}/sandboxwarmpools", prefix())
                 || path == format!("{}/sandboxclaims", prefix())

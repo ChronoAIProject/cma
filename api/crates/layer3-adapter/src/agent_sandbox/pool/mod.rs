@@ -102,6 +102,7 @@ pub struct AgentSandboxPools {
     create_scope: Option<crate::HomeVolumeScope>,
     reflector: Option<std::sync::Arc<PoolReflectorCache>>,
     static_network_policy_mode: bool,
+    zero_list_mode: bool,
     templates: Api<DynamicObject>,
     pools: Api<DynamicObject>,
     claims: Api<DynamicObject>,
@@ -131,6 +132,7 @@ impl AgentSandboxPools {
             create_scope: None,
             reflector: None,
             static_network_policy_mode: false,
+            zero_list_mode: false,
             templates: extensions("SandboxTemplate", TEMPLATE_RESOURCE),
             pools: extensions("SandboxWarmPool", POOL_RESOURCE),
             claims: extensions("SandboxClaim", "sandboxclaims"),
@@ -182,12 +184,28 @@ impl AgentSandboxPools {
     pub fn with_reflector_cache(mut self, reflector: std::sync::Arc<PoolReflectorCache>) -> Self {
         self.reflector = Some(reflector);
         self.static_network_policy_mode = true;
+        self.zero_list_mode = true;
         self
     }
 
     pub(crate) fn set_reflector_cache(&mut self, reflector: std::sync::Arc<PoolReflectorCache>) {
         self.reflector = Some(reflector);
         self.static_network_policy_mode = true;
+        self.zero_list_mode = true;
+    }
+
+    /// Enable or disable Warm Pool v2 zero-LIST mode explicitly.
+    pub fn with_zero_list_mode(mut self, enabled: bool) -> Self {
+        self.zero_list_mode = enabled;
+        self
+    }
+
+    pub(crate) fn set_zero_list_mode(&mut self, enabled: bool) {
+        self.zero_list_mode = enabled;
+    }
+
+    pub fn zero_list_enabled(&self) -> bool {
+        self.zero_list_mode
     }
 
     /// Enable or disable Warm Pool v2 static `NetworkPolicy` mode explicitly.

@@ -387,3 +387,32 @@ async fn foreign_allocation_scope_is_rejected_before_any_kubernetes_request() {
     ));
     assert!(fixture.finish().await.is_empty());
 }
+
+#[tokio::test]
+async fn preflight_verifies_template_and_apiserver_version_without_pvc_list() {
+    let version = (
+        200,
+        json!({
+            "major": "1",
+            "minor": "31",
+            "gitVersion": "v1.31.0-fixture",
+            "gitCommit": "fixture",
+            "gitTreeState": "clean",
+            "buildDate": "2026-01-01T00:00:00Z",
+            "goVersion": "go1.23.0",
+            "compiler": "gc",
+            "platform": "linux/amd64"
+        }),
+    );
+    let fixture = serve(vec![template(), version]).await;
+    fixture.store.preflight(&request().policy).await.unwrap();
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with(
+        "GET /apis/snapshot.storage.k8s.io/v1/namespaces/cma-test/volumesnapshots/empty-home "
+    ));
+    assert!(requests[1].starts_with("GET /version "));
+    assert!(requests
+        .iter()
+        .all(|req| !req.contains("/persistentvolumeclaims")));
+}

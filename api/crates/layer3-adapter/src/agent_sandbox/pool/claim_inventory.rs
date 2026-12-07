@@ -25,6 +25,11 @@ impl Cursor {
 #[async_trait::async_trait]
 impl InventoryCursor<NativePoolClaim> for Cursor {
     async fn advance(&mut self) -> Result<Option<Vec<NativePoolClaim>>> {
+        if self.pools.zero_list_enabled() {
+            return Err(super::unavailable(
+                "native SandboxClaim LIST is disabled under Warm Pool v2 zero-LIST mode",
+            ));
+        }
         let page =
             crate::inventory_cursor::request(crate::inventory_cursor::Child::RouteList, async {
                 self.pools

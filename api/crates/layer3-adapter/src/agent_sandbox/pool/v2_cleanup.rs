@@ -1,10 +1,10 @@
 //! Confirms provider objects are gone after an aborted warm-pool claim, using direct GETs
-//! with a Claim-UID member lookup fallback when status.sandbox.name is not yet published.
+//! with Foreground DELETE of the SandboxClaim so Kubernetes GC collects owned Sandboxes.
 //!
 //! Checkpoints Claim UID, assigned Sandbox name/UID, and PVC UID BEFORE issuing
 //! any Foreground DELETE, validates every ownerReference UID before deleting or
 //! certifying absence, and requires absence of Claim, original Sandbox, Pod, and PVC.
-use kube::api::{DeleteParams, DynamicObject, ListParams, Preconditions, PropagationPolicy};
+use kube::api::{DeleteParams, DynamicObject, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
 
 use super::v2_claim::{AbortedClaimAbsence, AbortedClaimCheckpoint};
@@ -185,8 +185,9 @@ impl AgentSandboxPools {
                 active_member_uid = Some(member_uid.clone());
                 if let Some(vol) = volume.as_ref() {
                     let pvc_uid = require_uid_pvc(vol)?;
-                    let pvc_owned = owner_ref_uid_pvc(vol, SANDBOX_API_VERSION, "Sandbox", target_sbx)
-                        == Some(member_uid.as_str());
+                    let pvc_owned =
+                        owner_ref_uid_pvc(vol, SANDBOX_API_VERSION, "Sandbox", target_sbx)
+                            == Some(member_uid.as_str());
                     if pvc_owned || next.pvc_uid.as_deref() == Some(pvc_uid.as_str()) {
                         merge_uid(&mut next.pvc_uid, &pvc_uid, "PersistentVolumeClaim")?;
                     }
@@ -213,7 +214,8 @@ impl AgentSandboxPools {
         }
 
         if let Some(pod) = pod {
-            if let Some(owner_uid) = owner_ref_uid(&pod, SANDBOX_API_VERSION, "Sandbox", target_sbx) {
+            if let Some(owner_uid) = owner_ref_uid(&pod, SANDBOX_API_VERSION, "Sandbox", target_sbx)
+            {
                 let matches = match active_member_uid.as_deref() {
                     Some(expected) => expected == owner_uid,
                     None => pod.labels().get(OWNER_LABEL) == Some(&self.config.deployment),
@@ -303,7 +305,9 @@ impl AgentSandboxPools {
         claim_uid: &str,
         next: &mut AbortedClaimCheckpoint,
     ) -> Result<()> {
-        // Fast path: check direct cold member name first without any LIST call.
+        // Direct cold-member check without issuing any Sandbox LIST call.
+        // Warm members not yet published in status.sandbox.name are collected by
+        // Kubernetes GC before the Foreground-deleted SandboxClaim disappears.
         if let Some(member) = self.members.get_opt(claim_name).await.map_err(api_error)? {
             if owner_ref_uid(&member, super::API_VERSION, "SandboxClaim", claim_name)
                 == Some(claim_uid)
@@ -313,34 +317,6 @@ impl AgentSandboxPools {
                     .observe_descendants_for_checkpoint(claim_name, claim_uid, claim_name, next)
                     .await;
             }
-        }
-        // Fallback ONLY when status.sandbox.name was never published: find any warm
-        // member owned by this exact Claim UID so it is checkpointed before DELETE.
-        let listed = self
-            .members
-            .list(&ListParams::default())
-            .await
-            .map_err(api_error)?;
-        let mut matched: Option<String> = None;
-        for item in listed.items {
-            if owner_ref_uid(&item, super::API_VERSION, "SandboxClaim", claim_name)
-                == Some(claim_uid)
-            {
-                let name = item.name_any();
-                if !super::super::model::dns_label(&name) {
-                    return Err(rejected("invalid warm member Sandbox name on aborted Claim"));
-                }
-                if matched.replace(name).is_some() {
-                    return Err(rejected(
-                        "multiple Sandbox members owned by the same aborted Claim UID",
-                    ));
-                }
-            }
-        }
-        if let Some(sbx) = matched {
-            next.sandbox_name = Some(sbx.clone());
-            self.observe_descendants_for_checkpoint(claim_name, claim_uid, &sbx, next)
-                .await?;
         }
         Ok(())
     }
@@ -422,10 +398,7 @@ fn owner_ref_uid<'a>(
         .as_deref()?
         .iter()
         .find(|o| {
-            o.api_version == api_version
-                && o.kind == kind
-                && o.name == name
-                && !o.uid.is_empty()
+            o.api_version == api_version && o.kind == kind && o.name == name && !o.uid.is_empty()
         })
         .map(|o| o.uid.as_str())
 }
@@ -441,10 +414,7 @@ fn owner_ref_uid_pvc<'a>(
         .as_deref()?
         .iter()
         .find(|o| {
-            o.api_version == api_version
-                && o.kind == kind
-                && o.name == name
-                && !o.uid.is_empty()
+            o.api_version == api_version && o.kind == kind && o.name == name && !o.uid.is_empty()
         })
         .map(|o| o.uid.as_str())
 }

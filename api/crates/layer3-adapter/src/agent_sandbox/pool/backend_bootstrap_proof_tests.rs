@@ -23,7 +23,7 @@ async fn native_bootstrap_policy_and_graph_overlap_without_dispatch_on_either_fa
         bound.claim.request.pool.name
     );
     let claim = format!("{}/sandboxclaims/{}", prefix(), bound.claim.name);
-    let pods = "/api/v1/namespaces/cma-test/pods";
+    let pods = POD;
     let paths = [
         template.clone(),
         pool,
@@ -31,8 +31,6 @@ async fn native_bootstrap_policy_and_graph_overlap_without_dispatch_on_either_fa
         VOLUME.into(),
         pods.into(),
     ];
-    let pod_list = json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"1"},
-        "items":[bound.fixture.state.lock().unwrap().rows[POD].clone()]});
     // Both completion orders and either failed branch must retain policy-first
     // errors. A valid graph cannot dispatch while policy remains pending.
     for (policy_first, policy_fails, graph_fails) in [
@@ -42,7 +40,7 @@ async fn native_bootstrap_policy_and_graph_overlap_without_dispatch_on_either_fa
         (true, true, true),
     ] {
         let gates: BTreeMap<_, _> = paths.iter().map(|p| (p.clone(), Gate::new())).collect();
-        let mut overrides = BTreeMap::from([(pods.into(), (200, pod_list.clone()))]);
+        let mut overrides = BTreeMap::new();
         if policy_fails {
             overrides.insert(template.clone(), failure(429));
         }

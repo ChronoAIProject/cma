@@ -1,5 +1,5 @@
 //! Recover a fenced Create's original controller and prove its Pods are gone.
-use kube::{api::ListParams, ResourceExt};
+use kube::ResourceExt;
 
 use super::{
     allocation_dispatch, api_error, lifecycle::delete_parameters, model, rejected,
@@ -162,7 +162,7 @@ impl AgentSandboxClient {
         };
         let Some(pod_list_version) = self
             .pools
-            .member_pod_absence_version(&controller.uid)
+            .member_pod_absence_version(&post.name, &controller.uid)
             .await?
             .filter(|version| version != "0")
         else {
@@ -203,24 +203,26 @@ impl AgentSandboxClient {
         if self.absent_allocation_name(name).await?.is_none() {
             return Ok(None);
         }
-        let (pods, pod_list_version) =
-            super::pool::cleanup_inventory::complete_with_version(&self.pods).await?;
+        let pod = self.pods.get_opt(name).await.map_err(api_error)?;
         let tracking = super::pods::name_hash(name);
-        if pod_list_version == "0"
-            || pods.iter().any(|pod| {
-                pod.namespace().as_deref() != Some(self.config.namespace.as_str())
-                    || pod.name_any() == *name
-                    || pod.labels().get(super::pods::TRACKING_LABEL) == Some(&tracking)
-                    || pod
-                        .metadata
-                        .owner_references
-                        .iter()
-                        .flatten()
-                        .any(|owner| owner.kind == "Sandbox" && owner.name == *name)
-            })
-        {
+        if pod.as_ref().is_some_and(|pod| {
+            pod.namespace().as_deref() != Some(self.config.namespace.as_str())
+                || pod.name_any() == *name
+                || pod.labels().get(super::pods::TRACKING_LABEL) == Some(&tracking)
+                || pod
+                    .metadata
+                    .owner_references
+                    .iter()
+                    .flatten()
+                    .any(|owner| owner.kind == "Sandbox" && owner.name == *name)
+        }) {
             return Ok(None);
         }
+        let pod_list_version = pod
+            .as_ref()
+            .and_then(|pod| pod.resource_version())
+            .filter(|version| !version.is_empty() && version != "0")
+            .unwrap_or_else(|| "absent-get".into());
         let Some(controller_list_version) = self.absent_allocation_name(name).await? else {
             return Ok(None);
         };
@@ -260,23 +262,16 @@ impl AgentSandboxClient {
     }
 
     async fn absent_allocation_name(&self, name: &str) -> Result<Option<String>> {
-        let rows = self
+        if self
             .sandboxes
-            .list(&ListParams::default().fields(&format!("metadata.name={name}")))
+            .get_opt(name)
             .await
-            .map_err(api_error)?;
-        if !rows.items.is_empty()
-            || rows
-                .metadata
-                .continue_
-                .is_some_and(|token| !token.is_empty())
+            .map_err(api_error)?
+            .is_some()
         {
             return Ok(None);
         }
-        Ok(rows
-            .metadata
-            .resource_version
-            .filter(|version| !version.is_empty() && version != "0"))
+        Ok(Some("absent-get".into()))
     }
 }
 

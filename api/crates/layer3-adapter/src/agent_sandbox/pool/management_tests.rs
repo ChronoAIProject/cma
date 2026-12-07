@@ -265,3 +265,19 @@ async fn recorded_pool_definition_absence_checks_surviving_identity() {
         fixture.client.bound_resources(&binding).await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn zero_list_mode_inventory_fails_closed_when_reflector_not_synced() {
+    let fixture = Fixture::new().await;
+    fixture.state.lock().unwrap().calls.clear();
+    let zero_list = fixture.client.clone().with_zero_list_mode(true);
+    let err = zero_list.inventory().await.unwrap_err();
+    assert!(
+        matches!(err, crate::AdapterError::Unavailable(ref msg) if msg == "warm pool reflector not synced"),
+        "expected unsynced reflector unavailable error, got {err:?}"
+    );
+    assert!(
+        fixture.state.lock().unwrap().calls.is_empty(),
+        "zero-LIST pool inventory must fail closed with zero K8s LIST calls when reflector is not synced"
+    );
+}

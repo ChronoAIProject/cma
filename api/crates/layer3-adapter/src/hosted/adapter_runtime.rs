@@ -153,6 +153,23 @@ impl HostedAdapter {
         self.attach_state(handle, spec, identity).await
     }
 
+    pub(crate) async fn observe_runtime_exact(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> crate::Result<Option<RuntimeObservation>> {
+        validate_adoption_handle(handle)?;
+        let Some(observation) = self.backend.observe_runtime(handle).await? else {
+            return Ok(None);
+        };
+        validate_inventory(std::slice::from_ref(&observation))?;
+        if observation.handle != *handle {
+            return Err(AdapterError::Rejected(
+                "provider returned a different runtime handle".into(),
+            ));
+        }
+        Ok(Some(observation))
+    }
+
     pub(super) async fn inventory_exact(&self) -> crate::Result<Vec<RuntimeObservation>> {
         let mut inventory = self.backend.inventory().await?;
         validate_inventory(&inventory)?;

@@ -226,32 +226,38 @@ async fn provider_response(
             json!({"apiVersion":"v1","kind":"Status","status":"Failure",
                 "reason":"NotFound","code":404,"message":"absent"}),
         )),
-        Method::GET if path == PODS => {
+        Method::GET if path.starts_with(&format!("{PODS}/")) => {
             if provider.fail_pod_inventory.load(SeqCst) {
                 return Ok(response(
                     500,
                     json!({"apiVersion":"v1","kind":"Status","status":"Failure",
-                        "reason":"InternalError","message":"synthetic Pod list failure","code":500}),
+                        "reason":"InternalError","message":"synthetic Pod read failure","code":500}),
                 ));
             }
+            let requested = path.strip_prefix(&format!("{PODS}/")).unwrap();
             let claim_named_pod = provider.claim_named_pod.lock().unwrap().clone();
-            let items = if let Some(name) = claim_named_pod {
-                vec![json!({"apiVersion":"v1","kind":"Pod","metadata":{
-                    "name":name,"namespace":"cma-test","uid":"claim-named-pod"
-                }})]
-            } else if provider.surviving_pod.load(SeqCst) {
-                vec![json!({"apiVersion":"v1","kind":"Pod","metadata":{
-                    "name":"label-less-pod","namespace":"cma-test","uid":"original-pod",
-                    "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
-                        "name":"original","uid":"original-controller","controller":true}]
-                }})]
-            } else {
-                vec![]
-            };
+            if let Some(name) = claim_named_pod.filter(|name| name == requested) {
+                return Ok(response(
+                    200,
+                    json!({"apiVersion":"v1","kind":"Pod","metadata":{
+                        "name":name,"namespace":"cma-test","uid":"claim-named-pod"
+                    }}),
+                ));
+            }
+            if provider.surviving_pod.load(SeqCst) {
+                return Ok(response(
+                    200,
+                    json!({"apiVersion":"v1","kind":"Pod","metadata":{
+                        "name":requested,"namespace":"cma-test","uid":"original-pod",
+                        "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+                            "name":requested,"uid":"original-controller","controller":true}]
+                    }}),
+                ));
+            }
             Ok(response(
-                200,
-                json!({"apiVersion":"v1","kind":"PodList",
-                "metadata":{"resourceVersion":"12"},"items":items}),
+                404,
+                json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                "reason":"NotFound","code":404,"message":"absent"}),
             ))
         }
         Method::GET if path.starts_with(SANDBOXES) => {
@@ -388,7 +394,7 @@ async fn fenced_create_waits_for_lost_post_and_owned_pods_then_replays_delete() 
     assert!(finality.matches(&rollback));
     assert!(!finality.matches(&stale));
     assert_eq!(finality.controller().unwrap().uid, "original-controller");
-    assert_eq!(finality.inventory_versions(), ("11", "12"));
+    assert_eq!(finality.inventory_versions(), ("absent-get", "absent-get"));
     let calls = provider.calls.lock().unwrap();
     assert_eq!(
         calls
@@ -460,7 +466,7 @@ async fn definitive_create_refusal_settles_without_deleting_an_allocation() {
         .unwrap();
     assert!(proof.matches(&rollback));
     assert!(proof.controller().is_none());
-    assert_eq!(proof.inventory_versions(), ("11", "12"));
+    assert_eq!(proof.inventory_versions(), ("absent-get", "absent-get"));
     assert_eq!(
         *provider.calls.lock().unwrap(),
         [Method::POST, Method::GET, Method::GET, Method::GET]

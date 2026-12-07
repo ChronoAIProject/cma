@@ -328,7 +328,7 @@ async fn api_request(
                 state.pod_reply_release.notified().await;
             }
             let pod_name = pod_path.split('?').next().unwrap();
-            let name = pod_name.strip_suffix("-pod").unwrap();
+            let name = pod_name.strip_suffix("-pod").unwrap_or(pod_name);
             pod(&state, name)
         } else {
             assert!(path.starts_with("/api/v1/namespaces/fixture/pods?"));

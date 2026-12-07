@@ -32,7 +32,7 @@ mod retirement_finality_tests;
 mod metrics_identity;
 
 fn spec() -> NativePoolSpec {
-        let mut spec = super::tests::spec();
+    let mut spec = super::tests::spec();
     spec.home.mode = HomeVolumeMode::NativeVctEmptyV1;
     spec.home.template_name.clear();
     spec.home.template_generation.clear();
@@ -498,4 +498,63 @@ async fn native_migration_keeps_same_cluster_legacy_inventory_and_scope_once() {
     assert!(new.policy.is_native_vct());
     assert_ne!(new.computed_sha256(), home.request.computed_sha256());
     assert_eq!(home.request.scope, None);
+}
+
+#[tokio::test]
+async fn wpv2_zero_list_mode_fails_closed_without_issuing_forbidden_lists() {
+    let fixture = Fixture::new().await;
+    let claim = assigned_spec(&fixture, &spec()).await;
+    let home = adopted(&fixture, &claim).await;
+    let claim_path = format!("{}/sandboxclaims/{}", super::fixture::prefix(), claim.name);
+    fixture.state.lock().unwrap().calls.clear();
+    fixture.reject_forbidden_lists();
+
+    let zero_list_homes = homes(&fixture).with_zero_list_mode(true);
+    let zero_list_pools = fixture.client.clone().with_zero_list_mode(true);
+
+    // Unreceipted native home removal must stay pending (Unavailable) with 0 LISTs.
+    assert!(matches!(
+        zero_list_homes.remove(&home.request, None).await,
+        Err(crate::AdapterError::Unavailable(_))
+    ));
+    // Collection inventories must fail closed with 0 HTTP/LIST calls.
+    assert!(matches!(
+        zero_list_homes.inventory().await,
+        Err(crate::AdapterError::Unavailable(_))
+    ));
+    assert!(matches!(
+        zero_list_pools.inventory_claims().await,
+        Err(crate::AdapterError::Unavailable(_))
+    ));
+    let mut claims = zero_list_pools.claim_inventory_cursor();
+    assert!(matches!(
+        crate::InventoryCursor::advance(claims.as_mut()).await,
+        Err(crate::AdapterError::Unavailable(_))
+    ));
+    assert!(
+        fixture.state.lock().unwrap().calls.is_empty(),
+        "zero-LIST refusals must not issue any Kubernetes API request"
+    );
+
+    // Receipted native home removal uses named GETs only: stays pending while resources live.
+    assert!(matches!(
+        zero_list_homes
+            .remove(&home.request, Some(&home.receipt))
+            .await,
+        Err(crate::AdapterError::Unavailable(_))
+    ));
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state.rows.remove(&claim_path);
+        state.rows.remove(MEMBER);
+        state.rows.remove(VOLUME);
+    }
+    zero_list_homes
+        .remove(&home.request, Some(&home.receipt))
+        .await
+        .unwrap();
+    let calls = fixture.state.lock().unwrap().calls.clone();
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|(call, _)| call.starts_with("GET ")));
+    no_storage_effects(&fixture);
 }

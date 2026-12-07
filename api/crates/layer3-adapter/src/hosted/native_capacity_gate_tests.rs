@@ -63,10 +63,7 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
     .await
     .expect("13th Open entered admission wait after initial 1-Pod observation");
 
-    fixture
-        .state
-        .duplicate_owned_pod
-        .store(true, Ordering::SeqCst);
+    fixture.state.wrong_owner.store(true, Ordering::SeqCst);
     fixture
         .state
         .hold_open_response
@@ -81,10 +78,10 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
         .await
         .expect("queued Open terminated after admission wait")
         .unwrap()
-        .expect_err("second owned Pod must refuse queued ephemeral Open before send");
+        .expect_err("unowned Pod must refuse queued ephemeral Open before send");
     assert!(
-        matches!(open_err, AdapterError::Unavailable(ref detail) if detail.contains("multiple owned Pods")),
-        "unexpected error for ambiguous owned Pods on ephemeral Open: {open_err:?}"
+        matches!(open_err, AdapterError::Unavailable(ref detail) if detail.contains("no owned Pod")),
+        "unexpected error for unowned Pod on ephemeral Open: {open_err:?}"
     );
     assert_eq!(
         fixture
@@ -96,17 +93,14 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
             .filter(|req| req.contains(&ambiguous_open_op) || req.contains("agent-ambiguous"))
             .count(),
         0,
-        "ambiguous ephemeral Open must deliver zero runtime mutations"
+        "unowned ephemeral Open must deliver zero runtime mutations"
     );
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 32);
     assert_eq!(fixture.transport.native_sessions.ephemeral_count(), 0);
 
-    // Arm 2: Reused pooled mutation transitions from 1 -> 2 owned Pods during
-    // checkout wait while the originally bound Pod stays Ready with identical UID.
-    fixture
-        .state
-        .duplicate_owned_pod
-        .store(false, Ordering::SeqCst);
+    // Arm 2: Reused pooled mutation loses Pod ownership during checkout wait
+    // while the originally bound Pod stays Ready with identical UID.
+    fixture.state.wrong_owner.store(false, Ordering::SeqCst);
     assert!(matches!(
         fixture
             .transport
@@ -162,10 +156,7 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
     .await
     .expect("pooled mutation queued behind busy cached Control connection");
 
-    fixture
-        .state
-        .duplicate_owned_pod
-        .store(true, Ordering::SeqCst);
+    fixture.state.wrong_owner.store(true, Ordering::SeqCst);
     drop(slot);
     fixture.state.hold_response.store(false, Ordering::SeqCst);
     assert!(matches!(
@@ -176,10 +167,10 @@ async fn ambiguous_second_owned_pod_refuses_ephemeral_and_reused_open_with_zero_
         .await
         .expect("queued pooled mutation terminated after checkout wait")
         .unwrap()
-        .expect_err("second owned Pod must refuse reused pooled mutation before send");
+        .expect_err("unowned Pod must refuse reused pooled mutation before send");
     assert!(
-        matches!(reused_err, AdapterError::Unavailable(ref detail) if detail.contains("multiple owned Pods")),
-        "unexpected error for ambiguous owned Pods on reused pooled mutation: {reused_err:?}"
+        matches!(reused_err, AdapterError::Unavailable(ref detail) if detail.contains("no owned Pod")),
+        "unexpected error for unowned Pod on reused pooled mutation: {reused_err:?}"
     );
     assert_eq!(
         fixture
