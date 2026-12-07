@@ -248,14 +248,22 @@ for (const theme of ['dark', 'light']) {
         const composer = page.getByRole('textbox', { name: 'Message', exact: true });
         await expect(stage.locator('.agent-mascot__poster')).toHaveAttribute('width', '96');
         await expect(stage.locator('.agent-mascot__sprite')).toHaveCount(0);
-        await expect(stage.locator('.agent-mascot__poster')).toBeInViewport({ ratio: 1 });
         await page.evaluate(() => document.fonts.ready);
+        await expect(stage.locator('.agent-mascot__poster')).toBeInViewport({ ratio: 1 });
+        if (width === 195) {
+          await expect(stage.locator('.conversation-empty__message')).toBeInViewport({ ratio: 1 });
+          await expect(composer).toBeFocused();
+        }
+        await expect(composer).toBeInViewport({ ratio: 1 });
         await page.screenshot({
           path: info.outputPath(`conversation-empty-${theme}-${width}.png`),
         });
-        if (width === 195)
-          await expect(stage.locator('.conversation-empty__message')).toBeInViewport({ ratio: 1 });
-        else await expect(composer).toBeInViewport({ ratio: 1 });
+        if (width === 195) {
+          await page.keyboard.press('Tab');
+          const attach = page.getByRole('button', { name: 'Attach files', exact: true });
+          await expect(attach).toBeFocused();
+          await expect(attach).toBeInViewport({ ratio: 1 });
+        }
         fixture.append({ type: 'message', role: 'assistant', content: 'The project is ready.' });
         await page.goto(path);
         await expect(page.getByText('The project is ready.', { exact: true })).toBeVisible();
