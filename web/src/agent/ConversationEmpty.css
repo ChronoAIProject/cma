@@ -1,11 +1,22 @@
-/* The empty conversation (§28): the character carries the space a lone sentence left thin. */
 .conversation-empty {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-3);
   align-items: center;
-  padding-top: 14vh;
+  padding-block-start: clamp(16px, 8vh, 72px);
   text-align: center;
+}
+
+.conversation-empty > :first-child {
+  display: grid;
+  place-items: center;
+  width: min(100%, 360px);
+  min-height: 132px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--radius-xl);
+  background:
+    radial-gradient(var(--dsw-alias-border-l2) 1px, transparent 1.2px) 0 0 / 16px 16px,
+    var(--dsw-alias-bg-layer-2);
 }
 
 .conversation-empty__message {
