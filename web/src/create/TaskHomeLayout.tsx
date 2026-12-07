@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type FocusEvent, type ReactNode } from 'react';
 import type { NavigationState } from '../shell/navigation';
 import type { AgentLifecycleOperationView } from '../api/client';
 import type { RuntimeAttention } from '../shell/runtimeAttention';
@@ -10,6 +10,11 @@ import { DocsLink } from '../services/DocsLink';
 import { TaskCrew } from './TaskCrew';
 import { selectTaskHomePresentation } from './taskHomePresentation';
 import { HomeRuntimeAttention } from './HomeRuntimeAttention';
+
+function revealTaskComposer({ target }: FocusEvent<HTMLElement>) {
+  if (target instanceof HTMLTextAreaElement)
+    target.closest('.task-home__composer')?.scrollIntoView?.({ block: 'nearest' });
+}
 
 export interface TaskHomeOverview {
   readonly navigation?: NavigationState;
@@ -76,12 +81,7 @@ export function TaskHomeLayout({
       data-first-visit={first || undefined}
       data-overview={personalOverview || undefined}
       aria-labelledby={titleId}
-      onFocus={(event) => {
-        if (first && event.target.matches('.task-home__input'))
-          event.target
-            .closest('.task-home__composer')
-            ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-      }}
+      onFocus={first ? revealTaskComposer : undefined}
     >
       {submitted ? null : contextual ? (
         <h2 className="sr-only" id={titleId}>
