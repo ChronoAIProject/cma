@@ -203,7 +203,7 @@ function renderItem(
           </Text>
         )}
       </span>
-      {selected && !compact ? <IconCheckOutline16 className="menu__check" /> : null}
+      {selected ? <IconCheckOutline16 className="menu__check" /> : null}
     </MenuItem>
   );
 }

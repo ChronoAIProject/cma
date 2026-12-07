@@ -71,7 +71,14 @@ test('LOCAL account Usage restores the retained Artifact title', async ({ page, 
   await page.setViewportSize({ width: 195, height: 422 });
   await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
   await page.getByRole('button', { name: /Account menu for/ }).press('Enter');
-  await expect(page.getByRole('menu', { name: 'Account' })).toBeVisible();
+  const menu = page.getByRole('menu', { name: 'Account' });
+  await expect(
+    menu.getByRole('menuitemradio', { checked: true }).locator('.menu__check'),
+  ).toHaveCount(2);
+  for (const choice of await menu.getByRole('menuitemradio').all()) {
+    const label = choice.locator('.menu__itemlabel');
+    expect(await label.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(195);

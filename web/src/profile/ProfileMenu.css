@@ -53,11 +53,10 @@
   background: var(--dsw-alias-interactive-bg-active);
 }
 
-@media (max-width: 24rem) {
-  [data-match-anchor]:has(> [role='menu'][aria-label='Account']) {
-    min-width: 0;
-    max-width: calc(100vw - 24px);
-  }
+[data-match-anchor]:has(> [role='menu'][aria-label='Account']) {
+  min-width: min(max(218px, var(--trigger-width, 0px)), 100vw - 24px);
+  max-width: min(360px, 100vw - 24px);
+  border-color: var(--dsw-alias-border-l1);
 }
 
 .profile__face {
