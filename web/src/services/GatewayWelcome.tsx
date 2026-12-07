@@ -1,6 +1,7 @@
 import { Button } from '../ui/Button';
 import { useId, type Ref } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { PageHeader } from '../ui/PageHeader';
 import { DeliveryFlow } from './DeliveryFlow';
 import type { ChannelNode } from './channelTopology';
 import './ChannelMap.css';
@@ -61,23 +62,27 @@ export function GatewayWelcome({
       className="gateway-welcome"
       aria-label={`${kind === 'channel' ? 'Channel' : 'Consumer'} workspace`}
     >
-      <div className="gateway-welcome__copy">
-        <p className="gateway-welcome__eyebrow">Event Gateway</p>
-        <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
-          {kind === 'channel' ? 'Connect events to action' : 'An agent for every event'}
-        </h1>
-        <p>
-          {kind === 'channel'
+      <PageHeader
+        wrapIdentity
+        placement="gateway-welcome__copy"
+        headingRef={headingRef}
+        breadcrumb={[{ label: 'Event Gateway' }]}
+        title={kind === 'channel' ? 'Connect events to action' : 'An agent for every event'}
+        description={
+          kind === 'channel'
             ? 'Bring your sources and agents together. Choose a channel in the sidebar to explore its delivery map.'
-            : 'Choose a consumer in the sidebar, or connect a new agent to the conversations that matter.'}
-        </p>
-        {onCreate ? (
-          <Button variant="primary" onClick={onCreate}>
-            New {kind}
-          </Button>
-        ) : null}
+            : 'Choose a consumer in the sidebar, or connect a new agent to the conversations that matter.'
+        }
+        actions={
+          onCreate && (
+            <Button variant="primary" onClick={onCreate}>
+              New {kind}
+            </Button>
+          )
+        }
+      >
         {loading ? <AsyncStatus kind="loading" message={`Loading ${kind}s…`} /> : null}
-      </div>
+      </PageHeader>
       <figure
         className="gateway-welcome__diagram"
         aria-label="Illustrative event journey"

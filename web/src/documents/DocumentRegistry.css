@@ -1,31 +1,20 @@
 .documents-page {
   width: 100%;
-  max-width: 1184px;
+  max-width: calc(1184px + 48px);
   margin: 0 auto;
-  padding: 48px 32px;
+  padding: 24px;
   overflow-y: auto;
   color: var(--dsw-alias-label-primary);
 }
-.documents-page__header,
+.documents-page__header {
+  margin-bottom: 24px;
+}
 .documents-page__filters {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
   min-width: 0;
-}
-.documents-page__header {
-  justify-content: space-between;
-  margin-bottom: 24px;
-}
-.documents-page h1 {
-  margin: 0;
-  font-size: 32px;
-  line-height: 40px;
-  font-weight: 500;
-  letter-spacing: -0.03em;
-}
-.documents-page__filters {
-  justify-content: space-between;
   flex-wrap: wrap;
   margin-bottom: 32px;
 }
@@ -47,16 +36,13 @@
   cursor: pointer;
   transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out);
 }
-.documents-page__tabs button[aria-pressed='true'],
 .documents-page__tabs button:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
-.documents-page__tabs button:focus-visible,
-.document-template:focus-visible,
-.document-card:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+.documents-page__tabs button[aria-pressed='true'] {
+  background: var(--dsw-alias-interactive-bg-active);
+  color: var(--dsw-alias-label-primary);
 }
 .documents-page__create {
   margin-bottom: 32px;
@@ -66,19 +52,13 @@
   color: var(--dsw-alias-label-secondary);
   margin-bottom: 12px;
 }
-.documents-page__header p {
-  margin: 8px 0 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 14px;
-  line-height: 22px;
-}
 .document-template {
   display: flex;
   align-items: center;
   gap: 16px;
   width: min(280px, 100%);
   border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 16px;
   background: var(--dsw-alias-bg-layer-1);
   color: inherit;
@@ -136,8 +116,8 @@
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 14px;
   color: inherit;
   text-decoration: none;
   transition:
@@ -211,10 +191,7 @@
 }
 @media (max-width: 40rem) {
   .documents-page {
-    padding: 24px 16px;
-  }
-  .documents-page__header {
-    flex-wrap: wrap;
+    padding: 16px;
   }
   .documents-page__filters > input {
     max-width: none;

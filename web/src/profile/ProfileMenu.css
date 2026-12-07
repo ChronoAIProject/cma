@@ -48,18 +48,15 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.profile__trigger:active {
+.profile__trigger:active,
+.profile__trigger[aria-expanded='true'] {
   background: var(--dsw-alias-interactive-bg-active);
 }
 
-/* Open is a state of the row, not a shadow under it. */
-.profile__trigger[aria-expanded='true'] {
-  background: var(--dsw-alias-button-ghost-active-fill);
-}
-
-.profile__trigger:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+[data-match-anchor]:has(> [role='menu'][aria-label='Account']) {
+  min-width: min(max(218px, var(--trigger-width, 0px)), 100vw - 24px);
+  max-width: min(360px, 100vw - 24px);
+  border-color: var(--dsw-alias-border-l1);
 }
 
 .profile__face {

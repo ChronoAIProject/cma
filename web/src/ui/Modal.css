@@ -189,9 +189,17 @@
   padding: 16px;
 }
 .react-aria-ModalOverlay .usage-dialog {
-  width: min(960px, calc(100vw - 32px));
+  width: min(1184px, calc(100vw - 32px));
   max-width: calc(100vw - 32px);
   max-height: calc(100dvh - 32px);
+  background: var(--dsw-alias-bg-layer-1);
+  border-color: var(--dsw-alias-border-l1);
+  border-radius: 14px;
+}
+.usage-dialog .modal__title {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.75rem;
 }
 .usage-dialog .modal__content {
   min-height: 0;
@@ -213,11 +221,19 @@
     max-width: 100vw;
     height: 100dvh;
     max-height: 100dvh;
+    border-inline: 0;
     border-radius: 0;
     overflow: hidden;
   }
   .usage-dialog .modal__content {
     flex: 1;
+  }
+  .usage-dialog .modal__header,
+  .usage-dialog .modal__description {
+    padding-inline: var(--space-4);
+  }
+  .usage-dialog .modal__body {
+    padding-inline: var(--space-4) calc(var(--space-4) - var(--cma-scrollbar-width));
   }
 }
 
