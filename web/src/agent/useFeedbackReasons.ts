@@ -5,7 +5,7 @@ import { useConcurrentCommands } from '../data/command';
 import { useQuerySession } from '../data/queryIdentity';
 import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import type { FeedbackDetails } from '../api/feedbackTypes';
-import { FeedbackReasonsError } from '../api/rest/feedbackReasons';
+import { ApiError } from '@cma/client';
 import {
   feedbackAuthority,
   reasonDraft,
@@ -112,7 +112,7 @@ export function useFeedbackReasons(
     }
     function fail(message: string, request: Request, cause: unknown) {
       if (!valid(message, request)) return;
-      if (cause instanceof FeedbackReasonsError && [401, 403, 404].includes(cause.status)) {
+      if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
         feedbackAuthority(viewer, false);
         for (const messageId of requests.current.keys()) cancel(messageId);
         pendingReads.current.clear();
@@ -123,12 +123,12 @@ export function useFeedbackReasons(
         ...row,
         busy: undefined,
         error:
-          cause instanceof FeedbackReasonsError && cause.status === 409
-            ? cause.message
+          cause instanceof ApiError && cause.status === 409
+            ? 'Feedback changed. Reload feedback before saving this draft.'
             : row.busy === 'read'
               ? 'Reasons could not be loaded. Reload feedback.'
               : 'Reasons could not be confirmed. Retry the same reasons.',
-        conflict: cause instanceof FeedbackReasonsError && cause.status === 409,
+        conflict: cause instanceof ApiError && cause.status === 409,
       }));
     }
     function open(message: string, load = true, reveal = true) {
@@ -156,7 +156,8 @@ export function useFeedbackReasons(
       void operation.result
         .then((details) => {
           if (!valid(message, request)) return;
-          if (details.viewer_id !== viewer) throw new FeedbackReasonsError(403);
+          if (details.viewer_id !== viewer)
+            throw new ApiError(403, 'Feedback is unavailable for this account.');
           pendingReads.current.delete(message);
           const retained = reasonDraft(agent, viewer!, message);
           const confirmed =
@@ -251,7 +252,8 @@ export function useFeedbackReasons(
         void request.result
           .then((details) => {
             if (!valid(message, request)) return;
-            if (details.viewer_id !== viewer) throw new FeedbackReasonsError(403);
+            if (details.viewer_id !== viewer)
+              throw new ApiError(403, 'Feedback is unavailable for this account.');
             retainReasonDraft(agent, viewer!, message, undefined);
             update(message, (previous) => ({
               ...previous,

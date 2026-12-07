@@ -275,7 +275,11 @@ it('requires a successful refresh before another vote after a foreground read fa
   await waitFor(() => expect(helpful).toHaveAttribute('aria-pressed', 'true'));
 
   fireEvent(window, new Event('focus'));
-  expect(await first.findByText('Could not refresh votes')).toBeVisible();
+  expect(
+    await first.findByText(
+      'Message feedback could not be confirmed. Retry to check or save your vote.',
+    ),
+  ).toBeVisible();
   expect(helpful).toBeDisabled();
   expect(helpful).toHaveAttribute('aria-pressed', 'true');
   await userEvent.click(helpful);
@@ -285,7 +289,11 @@ it('requires a successful refresh before another vote after a foreground read fa
   expect(helpful).toHaveAttribute('aria-pressed', 'false');
 });
 
-it.each([401, 403, 404])('clears the previous vote after a %i refresh response', async (status) => {
+it.each([
+  [401, 'Message feedback is unavailable for this account.'],
+  [403, 'Message feedback is unavailable for this account.'],
+  [404, 'Message feedback could not be confirmed. Retry to check or save your vote.'],
+] as const)('clears the previous vote after a %i refresh response', async (status, message) => {
   const read = vi
     .fn()
     .mockResolvedValueOnce([{ message_id: 'event:12', vote: 'up' }])
@@ -296,7 +304,7 @@ it.each([401, 403, 404])('clears the previous vote after a %i refresh response',
   await waitFor(() => expect(helpful).toHaveAttribute('aria-pressed', 'true'));
 
   fireEvent(window, new Event('focus'));
-  expect(await first.findByText('Could not refresh votes')).toBeVisible();
+  expect(await first.findByText(message)).toBeVisible();
   expect(helpful).toBeDisabled();
   expect(helpful).toHaveAttribute('aria-pressed', 'false');
 });

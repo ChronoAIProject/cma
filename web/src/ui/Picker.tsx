@@ -165,6 +165,7 @@ export function Picker<Value extends string>({
     >
       <SelectButton
         ref={trigger}
+        data-wrap-labels={wrapOptionLabels || undefined}
         id={field ? field.id : id}
         aria-describedby={field ? field['aria-describedby'] : describedBy}
         render={(domProps) => (

@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
-import { ProtocolError } from '../index.js';
-import { createRestWebClient } from '../../api/rest';
-import { transport } from './resource-fixtures.js';
+import { ProtocolError } from '@cma/client';
+import { createRestWebClient } from './rest';
+import { transport } from '../api-client/tests/resource-fixtures.js';
 
 const ready = {
   status: 'ready',

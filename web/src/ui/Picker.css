@@ -22,6 +22,11 @@
   max-width: 100%;
 }
 
+.picker__anchor[data-wrap-labels] {
+  height: auto;
+  padding-block: var(--space-2);
+}
+
 /* The value truncates; the caret never does. */
 .picker__value {
   overflow: hidden;
@@ -97,7 +102,8 @@
   white-space: nowrap;
 }
 
-.picker__list[data-wrap-labels] .picker__option-label {
+.picker__list[data-wrap-labels] .picker__option-label,
+.picker__anchor[data-wrap-labels] .picker__value {
   white-space: normal;
   overflow-wrap: anywhere;
 }
