@@ -8,7 +8,7 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::AgentSlot;
 
 use super::agent::receipts::SlotBinding;
-use super::agent::slot_v4::{ConfirmedBatchReopen, PublishedBatchReopen};
+use super::agent::slot_v4::{ConfirmedDormantBatchReopen, PublishedBatchReopen};
 use super::agent_process::SlotSpawnMode;
 use super::workspace_reconciliation::verified_writer_worktree;
 use super::Supervisor;
@@ -62,6 +62,7 @@ impl Supervisor {
                 Err(refusal) => return Ok(Err(refusal)),
             };
             let live = self.agents.read().await;
+            let dormant = self.dormant_slots.read().await;
             let protected_paths = agents
                 .iter()
                 .flat_map(|agent| [&agent.cwd, &agent.home])
@@ -69,8 +70,14 @@ impl Supervisor {
                     live.values()
                         .flat_map(|process| [&process.launch.cwd, &process.launch.home]),
                 )
+                .chain(
+                    dormant
+                        .values()
+                        .flat_map(|slot| [&slot.resources.worktree_path, &slot.resources.home]),
+                )
                 .map(PathBuf::from)
                 .collect::<Vec<_>>();
+            drop(dormant);
             drop(live);
             let config = self.config.clone();
             let operation = rt_op_id.clone();
@@ -109,6 +116,18 @@ impl Supervisor {
             self.reopen_batch_slot(permit, &rt_op_id, agent, fault, spawn_mode)
         }))
         .await;
+        let (live_count, other_dormant_count) = {
+            let live = self.agents.read().await;
+            let dormant = self.dormant_slots.read().await;
+            (
+                live.len(),
+                dormant
+                    .values()
+                    .filter(|slot| slot.rt_op_id != rt_op_id)
+                    .count(),
+            )
+        };
+        let mut batch_cwds = HashSet::with_capacity(outcomes.len());
         let mut results = Vec::with_capacity(outcomes.len());
         let mut pending_publish = Vec::with_capacity(outcomes.len());
         // All in-flight slots settle before deciding the batch outcome, so a
@@ -116,8 +135,35 @@ impl Supervisor {
         for (index, outcome) in outcomes.into_iter().enumerate() {
             match outcome? {
                 Ok(Ok(confirmed)) => {
-                    pending_publish.push((index, confirmed));
-                    results.push(None);
+                    let over_capacity = live_count + other_dormant_count + pending_publish.len()
+                        >= super::MAX_AGENT_SLOTS;
+                    let duplicate_cwd =
+                        !batch_cwds.insert(confirmed.dormant.resources.worktree_path.clone());
+                    if over_capacity || duplicate_cwd {
+                        let agent_id = confirmed.dormant.agent_id.clone();
+                        if confirmed.writer_claimed {
+                            if let Some(binding) = SlotBinding::read(&self.config, &agent_id)? {
+                                if let Err(refusal) =
+                                    self.clear_unspawned_writer(permit, &binding).await?
+                                {
+                                    return Ok(Err(refusal));
+                                }
+                            }
+                        }
+                        let code = if over_capacity {
+                            "agent_capacity_reached"
+                        } else {
+                            "worktree_agent_exists"
+                        };
+                        results.push(Some(AgentReopenOutcome::AgentFault(AgentFault {
+                            agent_id,
+                            code: code.into(),
+                            detail: "the retained conversation could not be reopened".into(),
+                        })));
+                    } else {
+                        pending_publish.push((index, confirmed));
+                        results.push(None);
+                    }
                 }
                 Ok(Err(fault)) => results.push(Some(AgentReopenOutcome::AgentFault(fault))),
                 Err(refusal) => return Ok(Err(refusal)),
@@ -169,21 +215,21 @@ impl Supervisor {
         agent: ReopenAgent,
         prior_fault: Option<RuntimeError>,
         spawn_mode: SlotSpawnMode,
-    ) -> Fenced<std::result::Result<ConfirmedBatchReopen, AgentFault>> {
+    ) -> Fenced<std::result::Result<ConfirmedDormantBatchReopen, AgentFault>> {
         let agent_id = agent.agent_id.clone();
         let conversation_id = agent.conversation_id.clone();
         let prior_failed = prior_fault.is_some();
         let result = match prior_fault {
             Some(error) => Err(error),
             None => {
-                self.reopen_slot_unpub(permit, operation, agent, spawn_mode)
+                self.prepare_dormant_batch_slot(permit, operation, agent, spawn_mode)
                     .await
             }
         };
         match result {
             Ok(Ok(confirmed))
-                if confirmed.agent_id == agent_id
-                    && confirmed.conversation_id == conversation_id =>
+                if confirmed.dormant.agent_id == agent_id
+                    && confirmed.dormant.conversation_id == conversation_id =>
             {
                 Ok(Ok(Ok(confirmed)))
             }

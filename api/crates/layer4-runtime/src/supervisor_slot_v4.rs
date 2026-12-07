@@ -19,7 +19,7 @@ use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 mod open_notice;
 #[path = "supervisor_slot_reopen.rs"]
 mod reopen;
-pub(in crate::supervisor) use reopen::{ConfirmedBatchReopen, PublishedBatchReopen};
+pub(in crate::supervisor) use reopen::{ConfirmedDormantBatchReopen, PublishedBatchReopen};
 
 pub(in crate::supervisor) const OPEN_TIMEOUT: Duration = Duration::from_secs(55);
 const REOPEN_TIMEOUT: Duration = Duration::from_secs(40);
@@ -69,6 +69,35 @@ impl SlotProcess {
                 .lock()
                 .expect("slot publication lock poisoned")
                 .is_some()
+    }
+
+    pub(in crate::supervisor) fn is_sealed(&self) -> bool {
+        self.sealed.load(Ordering::Acquire)
+    }
+
+    pub(in crate::supervisor) fn bind_dormant_conversation(
+        &self,
+        conversation: ConversationId,
+    ) -> Result<()> {
+        self.confirmed
+            .set(conversation.clone())
+            .map_err(|_| invalid_slot_record())?;
+        self.bridge.retained_output.bind_conversation(conversation);
+        Ok(())
+    }
+
+    /// Seal an unconfirmed slot and issue an immediate non-blocking SIGKILL
+    /// without waiting for grace periods, `/proc` scans, or ledger writes.
+    pub(in crate::supervisor) fn seal_and_kill_nonblocking(&self) {
+        self.sealed.store(true, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        match &self.custody {
+            SlotCustody::Verified(group) => group.kill_nonblocking(),
+            SlotCustody::Unconfirmed(Some(cgroup)) => {
+                let _ = cgroup.kill();
+            }
+            SlotCustody::Unconfirmed(None) => {}
+        }
     }
 
     pub(in crate::supervisor) fn publish_operation(&self, operation: String) {
@@ -247,6 +276,7 @@ impl Supervisor {
                 .ok_or_else(|| finality("live bridge has no verified v4 slot custody"))
         });
         let process = process.transpose()?;
+        let dormant = self.dormant_slots.read().await.get(slot).cloned();
         let writer = binding.as_ref().and_then(|binding| binding.writer.as_ref());
         if let Some(process) = process {
             if writer.is_none_or(|writer| {
@@ -295,6 +325,10 @@ impl Supervisor {
             active.remove(slot);
             drop(active);
             self.browsers.lock().await.remove(slot);
+        } else if let Some(dormant) = dormant {
+            return self
+                .stop_dormant_slot(permit, slot, &mut binding, dormant)
+                .await;
         } else if let Some(writer) = writer {
             let _worktree = self.worktree_gate.lock().await;
             let _spawn = self.spawn_slot_gate.lock().await;
@@ -306,23 +340,6 @@ impl Supervisor {
             }
         }
         Ok(Ok(()))
-    }
-
-    pub(in crate::supervisor) fn require_prior_writer_absence(&self, boot: &str) -> Result<()> {
-        if boot == self.boot_id {
-            return Err(finality("known slot writer has no in-memory custody"));
-        }
-        self.writer_boundary.require_no_writers().map_err(finality)
-    }
-
-    pub(in crate::supervisor) async fn check_slot_publication(
-        &self,
-        permit: &MutationPermit,
-    ) -> Fenced<()> {
-        self.mutations
-            .mutation_ledger()?
-            .publish_mutation(permit, || Ok(()))
-            .await
     }
 
     pub(in crate::supervisor) async fn spawn_and_confirm_slot_process(
@@ -344,18 +361,33 @@ impl Supervisor {
         let (process, spawn_ms) = match prior {
             Some(prior)
                 if prior.launch.operation_id == operation
-                    && !matches!(spawn_mode, SlotSpawnMode::FreshHome(_)) =>
+                    && !matches!(spawn_mode, SlotSpawnMode::FreshHome(_))
+                    && prior.accepting_attachments() =>
             {
                 (prior, 0)
             }
-            Some(_) => return Err(invalid_slot_record()),
-            None => match self
-                .spawn_and_register_slot_process(permit, operation, resources, plan, spawn_mode)
-                .await?
-            {
-                Ok(process) => (process, elapsed_ms(spawn_started)),
-                Err(refusal) => return Ok(Err(refusal)),
-            },
+            Some(prior) if prior.accepting_attachments() => return Err(invalid_slot_record()),
+            prior => {
+                let next_mode = if prior.is_some() {
+                    if let Err(refusal) = self.stop_owned_slot(permit, &resources.agent_id).await? {
+                        return Ok(Err(refusal));
+                    }
+                    if matches!(spawn_mode, SlotSpawnMode::PreclaimedWriter) {
+                        SlotSpawnMode::ClaimWriter
+                    } else {
+                        spawn_mode
+                    }
+                } else {
+                    spawn_mode
+                };
+                match self
+                    .spawn_and_register_slot_process(permit, operation, resources, plan, next_mode)
+                    .await?
+                {
+                    Ok(process) => (process, elapsed_ms(spawn_started)),
+                    Err(refusal) => return Ok(Err(refusal)),
+                }
+            }
         };
         if conversation.is_none() {
             let _ = process.opening.set(permit.clone());
@@ -378,33 +410,6 @@ impl Supervisor {
         )))
     }
 
-    pub(in crate::supervisor) async fn confirm_slot_process(
-        &self,
-        permit: &MutationPermit,
-        operation: &str,
-        resources: &PreparedAgentResources,
-        plan: AgentProcessPlan,
-        conversation: Option<&ConversationId>,
-        spawn_mode: SlotSpawnMode,
-    ) -> Fenced<(ConversationId, u64, u64)> {
-        let (process, confirmed, spawn_ms, verify_ms) = match self
-            .spawn_and_confirm_slot_process(
-                permit,
-                operation,
-                resources,
-                plan,
-                conversation,
-                spawn_mode,
-            )
-            .await?
-        {
-            Ok(confirmed) => confirmed,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        self.publish_confirmed_conversation(permit, process, confirmed, spawn_ms, verify_ms)
-            .await
-    }
-
     pub(in crate::supervisor) async fn publish_confirmed_conversation(
         &self,
         permit: &MutationPermit,
@@ -421,20 +426,6 @@ impl Supervisor {
                 Ok((confirmed, spawn_ms, verify_ms))
             })
             .await
-    }
-
-    pub(crate) async fn slot_attachment_launch_key(
-        &self,
-        slot: &AgentSlot,
-        operation: &str,
-    ) -> Option<String> {
-        self.agents
-            .read()
-            .await
-            .get(slot)?
-            .slot
-            .as_ref()?
-            .attachment_launch_key(operation)
     }
 }
 

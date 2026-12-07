@@ -48,7 +48,70 @@ pub(crate) fn capture_named(agent_home: &Path, expected: &str) -> Result<Convers
 }
 
 pub(crate) fn verify_named(agent_home: &Path, expected: &str) -> Result<()> {
-    named_file(agent_home, expected).map(|_| ())
+    let path = named_file(agent_home, expected)?;
+    verify_jsonl_integrity(&path, expected)
+}
+
+fn verify_jsonl_integrity(path: &Path, expected: &str) -> Result<()> {
+    let metadata = std::fs::metadata(path).map_err(capture_io("inspect conversation"))?;
+    if metadata.len() > MAX_ARCHIVE_BYTES {
+        return Err(RuntimeError::rejected(
+            "conversation_too_large",
+            format!("conversation exceeds {MAX_ARCHIVE_BYTES} bytes"),
+        ));
+    }
+    let file = std::fs::File::open(path).map_err(capture_io("open conversation"))?;
+    let mut reader = std::io::BufReader::new(file.take(MAX_ARCHIVE_BYTES + 1));
+    let mut line = Vec::new();
+    let mut total_bytes = 0_u64;
+    let mut verified_header = false;
+    loop {
+        line.clear();
+        let read = reader
+            .read_until(b'\n', &mut line)
+            .map_err(capture_io("read conversation"))?;
+        if read == 0 {
+            break;
+        }
+        total_bytes = total_bytes.saturating_add(read as u64);
+        if total_bytes > MAX_ARCHIVE_BYTES {
+            return Err(RuntimeError::rejected(
+                "conversation_too_large",
+                format!("conversation exceeds {MAX_ARCHIVE_BYTES} bytes"),
+            ));
+        }
+        let text = std::str::from_utf8(&line)
+            .map_err(|_| corrupt_conversation("conversation contains invalid UTF-8"))?;
+        let trimmed = text.trim();
+        if !verified_header {
+            if line.len() as u64 > MAX_OPENING_BYTES {
+                return Err(corrupt_conversation("conversation header exceeds limit"));
+            }
+            let value: serde_json::Value = serde_json::from_str(trimmed)
+                .map_err(|_| corrupt_conversation("conversation header is not valid JSON"))?;
+            let header_id = value
+                .get("payload")
+                .and_then(|payload| payload.get("id"))
+                .and_then(serde_json::Value::as_str);
+            if header_id != Some(expected) {
+                return Err(corrupt_conversation(
+                    "conversation header does not match admitted identity",
+                ));
+            }
+            verified_header = true;
+        } else if !trimmed.is_empty() {
+            serde_json::from_str::<serde_json::Value>(trimmed)
+                .map_err(|_| corrupt_conversation("conversation contains malformed JSON line"))?;
+        }
+    }
+    if !verified_header {
+        return Err(corrupt_conversation("conversation file is empty"));
+    }
+    Ok(())
+}
+
+fn corrupt_conversation(detail: &'static str) -> RuntimeError {
+    RuntimeError::rejected("conversation_corrupt", detail)
 }
 
 /// If startup deferred flushing an empty conversation, wait briefly for the
@@ -302,6 +365,47 @@ mod tests {
             verify_named(&root, "conversation-7").unwrap_err().code,
             "conversation_ambiguous"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verify_named_rejects_corrupt_jsonl_lines_and_allows_valid_multiline() {
+        let root = std::env::temp_dir().join(format!("cma-conversation-{}", uuid::Uuid::new_v4()));
+        let sessions = root.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let file = sessions.join("rollout.jsonl");
+
+        std::fs::write(
+            &file,
+            b"{\"payload\":{\"id\":\"conv-1\"}}\n\n{\"event\":\"answer\"}\n",
+        )
+        .unwrap();
+        verify_named(&root, "conv-1").unwrap();
+
+        std::fs::write(&file, b"{CORRUPT_JSON\n").unwrap();
+        let err = verify_named(&root, "conv-1").unwrap_err();
+        assert_eq!(err.code, "conversation_not_found");
+        assert!(!err.retryable);
+
+        std::fs::write(&file, b"{\"payload\":{\"id\":\"conv-1\"}}\n{CORRUPT_JSON\n").unwrap();
+        let err = verify_named(&root, "conv-1").unwrap_err();
+        assert_eq!(err.code, "conversation_corrupt");
+        assert!(!err.retryable);
+
+        std::fs::write(
+            &file,
+            b"{\"payload\":{\"id\":\"conv-1\"}}\n{\"event\":\"partial",
+        )
+        .unwrap();
+        let err = verify_named(&root, "conv-1").unwrap_err();
+        assert_eq!(err.code, "conversation_corrupt");
+        assert!(!err.retryable);
+
+        std::fs::write(&file, b"{\"payload\":{\"id\":\"conv-1\"}}\n\xff\xfe\n").unwrap();
+        let err = verify_named(&root, "conv-1").unwrap_err();
+        assert_eq!(err.code, "conversation_corrupt");
+        assert!(!err.retryable);
+
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -221,3 +221,100 @@ async fn superseded_inflight_mutation_aborts_promptly_to_unblock_takeover_confir
     drop(supervisor);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn superseded_unconfirmed_slot_seals_and_kills_without_blocking_takeover_confirm() {
+    use crate::bridge::Bridge;
+    use crate::supervisor::agent::slot_v4::{SlotCustody, SlotProcess};
+    use crate::writer_process::slot_process_group::SlotProcessGroup;
+    use layer3_adapter::{AgentLaunch, AgentSlot};
+    use std::collections::BTreeMap;
+
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("cma-superseded-slot-{}", uuid::Uuid::new_v4()));
+    let supervisor = Arc::new(
+        Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+            .await
+            .unwrap(),
+    );
+    let original = confirmed_owner(&supervisor, 1).await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let mutation = fixture_mutation();
+    let op_id = mutation.rt_op_id.clone();
+
+    let slot = AgentSlot::new("agent");
+    let workdir = root.join("home");
+    std::fs::create_dir_all(&workdir).unwrap();
+    let launch = AgentLaunch {
+        operation_id: op_id.clone(),
+        request_sha256: "a".repeat(64),
+        agent_id: slot.clone(),
+        cwd: workdir.to_string_lossy().into_owned(),
+        home: workdir.to_string_lossy().into_owned(),
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "trap '' TERM; sleep 30".into()],
+        env: BTreeMap::new(),
+    };
+    let bridge = Arc::new(
+        Bridge::start_contained_in(&launch, &workdir, &BTreeMap::new(), true, None).unwrap(),
+    );
+    let custody = match bridge
+        .writer_session_identity()
+        .map(|identity| SlotProcessGroup::capture(identity, None))
+    {
+        Some(Ok(group)) => SlotCustody::Verified(group),
+        _ => SlotCustody::Unconfirmed(None),
+    };
+    let process = Arc::new(SlotProcess::new(launch, Arc::clone(&bridge), custody));
+    supervisor
+        .register_slot_process(&slot, Arc::clone(&process))
+        .await;
+
+    let stalled_supervisor = Arc::clone(&supervisor);
+    let stalled_mutation = mutation.clone();
+    let stalled_entered = Arc::clone(&entered);
+    let stalled = tokio::spawn(async move {
+        stalled_supervisor
+            .dispatch_mutation(
+                1,
+                stalled_mutation,
+                stalled_entered,
+                Some(&original),
+                |_supervisor, _permit, started, entered| {
+                    Box::pin(async move {
+                        assert!(!started);
+                        entered.notify_one();
+                        std::future::pending::<Fenced<serde_json::Value>>().await
+                    })
+                },
+            )
+            .await
+    });
+    entered.notified().await;
+
+    // Takeover confirmation must unblock immediately via non-blocking seal + SIGKILL
+    // even when the unconfirmed child traps SIGTERM.
+    let started_confirm = std::time::Instant::now();
+    let _current = tokio::time::timeout(Duration::from_secs(2), confirmed_owner(&supervisor, 2))
+        .await
+        .expect("takeover confirmation must not block on superseded slot cleanup");
+    assert!(
+        started_confirm.elapsed() < Duration::from_millis(500),
+        "takeover confirm waited {:?}",
+        started_confirm.elapsed()
+    );
+    let aborted = stalled.await.unwrap().unwrap_err();
+    assert_eq!(aborted.code, "manager_ownership_stale");
+    assert!(process.is_sealed());
+    assert!(!process.accepting_attachments());
+    tokio::time::timeout(Duration::from_secs(2), bridge.wait_reaped())
+        .await
+        .expect("SIGKILLed unconfirmed slot must be reaped promptly")
+        .unwrap();
+
+    drop(supervisor);
+    std::fs::remove_dir_all(root).unwrap();
+}

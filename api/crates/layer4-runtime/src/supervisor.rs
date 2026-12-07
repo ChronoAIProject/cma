@@ -35,6 +35,8 @@ mod batch_v4;
 mod bootstrap_v4;
 #[path = "supervisor_browser.rs"]
 mod browser;
+#[path = "supervisor_dormant_slot.rs"]
+mod dormant_slot;
 #[path = "supervisor_execute.rs"]
 mod execute;
 pub(crate) use execute::{mark_mutation_replayed, scope_mutation_replay, MutationObservation};
@@ -111,6 +113,7 @@ pub(crate) struct Supervisor {
     spawn_slot_gate: Arc<Mutex<()>>,
     credential: CredentialHolder,
     agents: RwLock<BTreeMap<AgentSlot, AgentProcess>>,
+    dormant_slots: RwLock<BTreeMap<AgentSlot, Arc<dormant_slot::DormantReopenSlot>>>,
     browsers: Mutex<BTreeMap<AgentSlot, crate::browser::Browser>>,
     resources: crate::resources::Sampler,
     writer_boundary: SupervisorBoundary,

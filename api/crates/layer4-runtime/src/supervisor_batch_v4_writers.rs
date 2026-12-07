@@ -55,17 +55,37 @@ impl Supervisor {
         let _worktree = self.worktree_gate.lock().await;
         let _spawn = self.spawn_slot_gate.lock().await;
         let live = self.agents.read().await;
-        let mut claimed_slots = live.len();
+        let dormant = self.dormant_slots.read().await;
+        let mut claimed_slots = live.len()
+            + dormant
+                .values()
+                .filter(|slot| slot.rt_op_id != operation)
+                .count();
         let mut claimed_cwds: HashSet<String> = live
             .values()
             .map(|process| process.launch.cwd.clone())
+            .chain(
+                dormant
+                    .values()
+                    .filter(|slot| slot.rt_op_id != operation)
+                    .map(|slot| slot.resources.worktree_path.clone()),
+            )
             .collect();
         let mut updates = Vec::with_capacity(valid.len());
+        let mut already_claimed = HashSet::new();
         for (agent, binding, prior_writer) in valid {
+            let dormant_conflict = dormant
+                .get(&agent.agent_id)
+                .is_some_and(|slot| slot.rt_op_id != operation);
+            let same_op_writer = binding
+                .writer
+                .as_ref()
+                .is_some_and(|writer| writer.boot == self.boot_id && writer.operation == operation);
             let can_claim = !live.contains_key(&agent.agent_id)
+                && !dormant_conflict
                 && claimed_slots < super::super::MAX_AGENT_SLOTS
                 && !claimed_cwds.contains(&agent.cwd)
-                && (binding.writer.is_none() || prior_writer)
+                && (binding.writer.is_none() || prior_writer || same_op_writer)
                 && Path::new(&agent.cwd).join(".git").is_file()
                 && crate::conversation::verify_named(
                     Path::new(&agent.home),
@@ -76,14 +96,19 @@ impl Supervisor {
             if can_claim {
                 claimed_slots += 1;
                 claimed_cwds.insert(agent.cwd.clone());
-                updates.push((binding, true, prior_writer));
+                if same_op_writer {
+                    already_claimed.insert(agent.agent_id.clone());
+                } else {
+                    updates.push((binding, true, prior_writer));
+                }
             } else if prior_writer {
                 updates.push((binding, false, true));
             }
         }
+        drop(dormant);
         drop(live);
         if updates.is_empty() {
-            return Ok(Ok((faults, HashSet::new())));
+            return Ok(Ok((faults, already_claimed)));
         }
         let writer = SlotWriter {
             boot: self.boot_id.clone(),
@@ -123,10 +148,11 @@ impl Supervisor {
                         faults.insert(slot, error);
                     }
                 }
-                let claimed = claim_slots
+                let mut claimed: HashSet<AgentSlot> = claim_slots
                     .into_iter()
                     .filter(|slot| written.contains(slot))
                     .collect();
+                claimed.extend(already_claimed);
                 Ok((faults, claimed))
             })
             .await
@@ -145,15 +171,30 @@ impl Supervisor {
         let _worktree = self.worktree_gate.lock().await;
         let _spawn = self.spawn_slot_gate.lock().await;
         let live = self.agents.read().await;
-        let mut claimed_slots = live.len();
+        let dormant = self.dormant_slots.read().await;
+        let mut claimed_slots = live.len()
+            + dormant
+                .values()
+                .filter(|slot| slot.rt_op_id != operation)
+                .count();
         let mut claimed_cwds: HashSet<String> = live
             .values()
             .map(|process| process.launch.cwd.clone())
+            .chain(
+                dormant
+                    .values()
+                    .filter(|slot| slot.rt_op_id != operation)
+                    .map(|slot| slot.resources.worktree_path.clone()),
+            )
             .collect();
         let mut candidates = Vec::with_capacity(agents.len());
         for agent in agents {
+            let dormant_conflict = dormant
+                .get(&agent.agent_id)
+                .is_some_and(|slot| slot.rt_op_id != operation);
             if prior_faults.contains_key(&agent.agent_id)
                 || live.contains_key(&agent.agent_id)
+                || dormant_conflict
                 || claimed_slots >= super::super::MAX_AGENT_SLOTS
                 || claimed_cwds.contains(&agent.cwd)
             {
@@ -178,6 +219,7 @@ impl Supervisor {
             claimed_cwds.insert(agent.cwd.clone());
             candidates.push(binding);
         }
+        drop(dormant);
         drop(live);
         if candidates.len() <= 1 {
             return Ok(Ok(HashSet::new()));

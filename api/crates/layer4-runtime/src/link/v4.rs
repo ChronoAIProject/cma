@@ -2,12 +2,12 @@ use std::sync::Arc;
 
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
-    http::HeaderMap,
+    http::{header, HeaderMap},
     response::{IntoResponse, Response},
     routing::post,
     Json, Router,
 };
-use layer3_adapter::wire::{v4::*, FencedRequest};
+use layer3_adapter::wire::{v4::*, FencedReceipt, FencedRequest};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
@@ -258,6 +258,14 @@ async fn purge(
     direct(supervisor, headers, request, target, fingerprint, action).await
 }
 
+#[derive(Serialize)]
+struct RestoreAndReopenBatchWithStatus {
+    #[serde(flatten)]
+    fenced: FencedReceipt<RestoreAndReopenBatchReceipt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runtime_status: Option<layer3_adapter::RuntimeStatus>,
+}
+
 async fn reopen_batch(
     State(supervisor): State<Arc<Supervisor>>,
     headers: HeaderMap,
@@ -270,9 +278,13 @@ async fn reopen_batch(
         &payload.pending_dir_tombstones,
         &payload.agents,
     ));
-    direct(
-        supervisor,
-        headers,
+    let include_status = super::runtime_status::accepts_media_type(
+        &headers,
+        super::runtime_status::RESTORE_BATCH_WITH_STATUS_MEDIA_TYPE,
+    );
+    let result = dispatch(
+        Arc::clone(&supervisor),
+        headers.clone(),
         request,
         Target::Sandbox,
         fingerprint,
@@ -283,7 +295,28 @@ async fn reopen_batch(
             restore_and_reopen_batch_effect
         ),
     )
-    .await
+    .await;
+    if include_status {
+        if let Ok(Ok(fenced)) = result {
+            let mut status = match supervisor.current_runtime_status().await {
+                Ok(status) => status,
+                Err(error) => return super::runtime_failure(error),
+            };
+            super::runtime_status::apply_capability_headers(&supervisor, &headers, &mut status);
+            return (
+                [(
+                    header::CONTENT_TYPE,
+                    super::runtime_status::RESTORE_BATCH_WITH_STATUS_MEDIA_TYPE,
+                )],
+                Json(RestoreAndReopenBatchWithStatus {
+                    fenced,
+                    runtime_status: Some(status),
+                }),
+            )
+                .into_response();
+        }
+    }
+    respond(result, std::convert::identity)
 }
 
 pub(super) async fn control(

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use layer3_adapter::AgentLaunch;
+use layer3_adapter::{AgentLaunch, AgentSlot};
 
 use super::{AgentProcess, Supervisor, MAX_AGENT_SLOTS};
 use crate::failure::{Result, RuntimeError};
@@ -74,7 +74,10 @@ impl Supervisor {
         use crate::workspace_source::trash::atomic_move_to_trash;
         use receipts::{invalid_slot_record, owned_if_present, DirectoryIdentity, SlotBinding};
 
-        if binding.writer.is_some() || self.agents.read().await.contains_key(&binding.slot) {
+        if binding.writer.is_some()
+            || self.agents.read().await.contains_key(&binding.slot)
+            || self.dormant_slots.read().await.contains_key(&binding.slot)
+        {
             return Err(invalid_slot_record());
         }
         let _worktree = self.worktree_gate.lock().await;
@@ -183,22 +186,42 @@ impl Supervisor {
         launch: &AgentLaunch,
         home_published: bool,
         worktree_published: bool,
+        excluding_dormant: Option<&AgentSlot>,
     ) -> Result<()> {
         safe_component(launch.agent_id.as_str(), "agent id")?;
-        let agents = self.agents.read().await;
-        if agents.contains_key(&launch.agent_id) {
-            return Err(RuntimeError::rejected(
-                "agent_already_open",
-                "agent slot already has a process",
-            ));
+        {
+            let agents = self.agents.read().await;
+            let dormant = self.dormant_slots.read().await;
+            let dormant_conflict = excluding_dormant != Some(&launch.agent_id)
+                && dormant.contains_key(&launch.agent_id);
+            if agents.contains_key(&launch.agent_id) || dormant_conflict {
+                return Err(RuntimeError::rejected(
+                    "agent_already_open",
+                    "agent slot already has a process",
+                ));
+            }
+            let occupied = agents.len()
+                + dormant
+                    .keys()
+                    .filter(|slot| Some(*slot) != excluding_dormant)
+                    .count();
+            if occupied >= MAX_AGENT_SLOTS {
+                return Err(RuntimeError::rejected(
+                    "agent_capacity_reached",
+                    format!("runtime already has its maximum {MAX_AGENT_SLOTS} agent slots"),
+                ));
+            }
+            if agents.values().any(|agent| agent.launch.cwd == launch.cwd)
+                || dormant.iter().any(|(id, slot)| {
+                    Some(id) != excluding_dormant && slot.resources.worktree_path == launch.cwd
+                })
+            {
+                return Err(RuntimeError::rejected(
+                    "worktree_agent_exists",
+                    "worktree already has an agent process",
+                ));
+            }
         }
-        if agents.len() >= MAX_AGENT_SLOTS {
-            return Err(RuntimeError::rejected(
-                "agent_capacity_reached",
-                format!("runtime already has its maximum {MAX_AGENT_SLOTS} agent slots"),
-            ));
-        }
-        drop(agents);
         let expected_home = self.config.agent_home(launch.agent_id.as_str());
         if Path::new(&launch.home) != expected_home
             || (home_published && !path_is_directory(&expected_home))
@@ -215,18 +238,6 @@ impl Supervisor {
             return Err(RuntimeError::rejected(
                 "agent_worktree_invalid",
                 "agent launch cwd is not a prepared worktree",
-            ));
-        }
-        if self
-            .agents
-            .read()
-            .await
-            .values()
-            .any(|agent| agent.launch.cwd == launch.cwd)
-        {
-            return Err(RuntimeError::rejected(
-                "worktree_agent_exists",
-                "worktree already has an agent process",
             ));
         }
         if self

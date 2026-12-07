@@ -154,6 +154,7 @@ impl Drop for Fixture {
 
 struct FakeHost {
     translator: Option<Translator>,
+    self_exe: Option<(PathBuf, FileIdentity)>,
     consulted: Cell<bool>,
     between: RefCell<Option<Box<dyn FnOnce()>>>,
 }
@@ -161,6 +162,7 @@ struct FakeHost {
 fn host(translator: Option<Translator>) -> FakeHost {
     FakeHost {
         translator,
+        self_exe: None,
         consulted: Cell::new(false),
         between: RefCell::new(None),
     }
@@ -179,6 +181,10 @@ impl Host for FakeHost {
         Ok(trusted
             .iter()
             .any(|(n, i)| path == n.as_bytes() && identity == library(*i)))
+    }
+
+    fn self_executable(&self) -> Result<Option<(PathBuf, FileIdentity)>, String> {
+        Ok(self.self_exe.clone())
     }
 
     fn before_revalidation(&self) {
@@ -494,6 +500,67 @@ fn maps_and_stat_fields_match_linux_encoding() {
     assert_eq!(start_time(&process).unwrap(), 4242);
     std::fs::write(process.join("stat"), "4242 (python3 S 0").unwrap();
     assert!(start_time(&process).is_err());
+}
+
+#[test]
+fn self_binary_sync_relay_is_exempt_only_with_exact_argv_and_identity() {
+    let fixture = Fixture::new();
+    let self_bin = fixture.root.join("layer4-runtime");
+    std::fs::write(&self_bin, b"supervisor-bin").unwrap();
+    let self_id = FileIdentity::of(&std::fs::metadata(&self_bin).unwrap());
+    let mut host = host(None);
+    host.self_exe = Some((self_bin.clone(), self_id));
+
+    for argv in [
+        args(&[layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM, "--relay"]),
+        args(&[
+            layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+            "--relay",
+            "9090",
+        ]),
+        args(&[
+            layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+            "--relay",
+            "--port",
+            "9090",
+        ]),
+        args(&[self_bin.to_str().unwrap(), "--relay", "9090"]),
+    ] {
+        let process = fixture.process(&self_bin, &argv, "");
+        assert_eq!(inspect(&process, &host), Ok(true), "{argv:?}");
+    }
+
+    for rejected in [
+        args(&[
+            layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+            "--relay",
+            "8080",
+        ]),
+        args(&[
+            layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+            "--relay",
+            "--port",
+            "8080",
+        ]),
+        args(&[layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM, "--serve"]),
+        args(&["/other/binary", "--relay", "9090"]),
+    ] {
+        let process = fixture.process(&self_bin, &rejected, "");
+        assert_eq!(inspect(&process, &host), Ok(false), "{rejected:?}");
+    }
+
+    let other_bin = fixture.root.join("impostor");
+    std::fs::write(&other_bin, b"other").unwrap();
+    let impostor = fixture.process(
+        &other_bin,
+        &args(&[
+            layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+            "--relay",
+            "9090",
+        ]),
+        "",
+    );
+    assert_eq!(inspect(&impostor, &host), Ok(false));
 }
 
 #[path = "writer_control_relay_ocf_tests.rs"]

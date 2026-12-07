@@ -208,8 +208,17 @@ impl Supervisor {
         let workspace = self.config.home.join(&request.name);
         let known = workspace_slot_bindings(&self.config, request)?;
         let live = self.agents.read().await;
-        for (slot, process) in live.iter() {
-            let in_workspace = Path::new(&process.launch.cwd).starts_with(&workspace);
+        let dormant = self.dormant_slots.read().await;
+        for (slot, cwd) in live
+            .iter()
+            .map(|(slot, process)| (slot, process.launch.cwd.as_str()))
+            .chain(
+                dormant
+                    .iter()
+                    .map(|(slot, slot_info)| (slot, slot_info.resources.worktree_path.as_str())),
+            )
+        {
+            let in_workspace = Path::new(cwd).starts_with(&workspace);
             match known.get(slot).copied() {
                 Some(true) if in_workspace && requested.contains(slot) => {}
                 Some(false)
@@ -219,6 +228,7 @@ impl Supervisor {
                 _ => return Err(lineage_error()),
             }
         }
+        drop(dormant);
         drop(live);
         let mut absent = BTreeSet::new();
         let ledger = self.mutations.mutation_ledger()?;

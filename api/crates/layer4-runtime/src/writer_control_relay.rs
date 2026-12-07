@@ -28,6 +28,10 @@ trait Host {
     fn translator(&self) -> Result<Option<Translator>, String>;
     /// Whether `path` is a root-owned, non-writable shared library with `identity`.
     fn trusted_library(&self, path: &[u8], identity: FileIdentity) -> Result<bool, String>;
+    /// The supervisor binary itself, used to exempt `layer4-runtime --relay`.
+    fn self_executable(&self) -> Result<Option<(std::path::PathBuf, FileIdentity)>, String> {
+        Ok(None)
+    }
     /// Runs after the first validated observation and before revalidation.
     fn before_revalidation(&self) {}
     /// Runs after reading an observation's evidence and before its closing start-time check.
@@ -54,6 +58,15 @@ impl Host for LiveHost {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(format!("inspect mapped library: {error}")),
         }
+    }
+
+    fn self_executable(&self) -> Result<Option<(std::path::PathBuf, FileIdentity)>, String> {
+        let exe = Path::new("/proc/self/exe");
+        let path = std::fs::read_link(exe)
+            .map_err(|error| format!("read supervisor executable link: {error}"))?;
+        let metadata = std::fs::metadata(exe)
+            .map_err(|error| format!("stat supervisor executable: {error}"))?;
+        Ok(Some((path, FileIdentity::of(&metadata))))
     }
 }
 
@@ -118,21 +131,38 @@ fn observe(
         Ok(command) => command,
         Err(error) => return check_vanished(process, &error, "inspect potential control relay"),
     };
-    let native = layer3_adapter::runtime_control_relay::matches_command_line(&command);
-    if !native && translated_command(&command).is_none() {
-        return Ok(Observed::Writer);
-    }
+    let python_native = layer3_adapter::runtime_control_relay::matches_command_line(&command);
+    let python_translated = translated_command(&command);
+    let (native, translated_prefix, expected, interpreter) =
+        if python_native || python_translated.is_some() {
+            let expected = std::fs::canonicalize(layer3_adapter::runtime_control_relay::PROGRAM)
+                .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
+            let pinned = std::fs::metadata(&expected)
+                .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
+            let interpreter = OwnedImage {
+                path: expected.as_os_str().as_bytes().to_vec(),
+                identity: FileIdentity::of(&pinned),
+            };
+            (python_native, python_translated, expected, interpreter)
+        } else {
+            let Some((expected, identity)) = host.self_executable()? else {
+                return Ok(Observed::Writer);
+            };
+            let expected_bytes = expected.as_os_str().as_bytes();
+            let self_native = matches_self_relay_command_line(&command, expected_bytes);
+            let self_translated = translated_self_relay_command(&command, expected_bytes);
+            if !self_native && self_translated.is_none() {
+                return Ok(Observed::Writer);
+            }
+            let interpreter = OwnedImage {
+                path: expected_bytes.to_vec(),
+                identity,
+            };
+            (self_native, self_translated, expected, interpreter)
+        };
     let executable = match std::fs::read_link(process.join("exe")) {
         Ok(executable) => executable,
         Err(error) => return check_vanished(process, &error, "inspect control relay executable"),
-    };
-    let expected = std::fs::canonicalize(layer3_adapter::runtime_control_relay::PROGRAM)
-        .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
-    let pinned = std::fs::metadata(&expected)
-        .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
-    let interpreter = OwnedImage {
-        path: expected.as_os_str().as_bytes().to_vec(),
-        identity: FileIdentity::of(&pinned),
     };
     let running = match std::fs::metadata(process.join("exe")) {
         Ok(running) => FileIdentity::of(&running),
@@ -148,7 +178,7 @@ fn observe(
         None
     } else {
         let candidate = Candidate {
-            command: &command,
+            translated_prefix,
             executable: Image {
                 path: &executable_bytes,
                 identity: running,
@@ -208,8 +238,37 @@ fn translated_command(command: &[u8]) -> Option<&[u8]> {
         .then_some(translator)
 }
 
+fn matches_self_relay_command_line(bytes: &[u8], expected_exe: &[u8]) -> bool {
+    let Some(body) = bytes.strip_suffix(&[0]) else {
+        return false;
+    };
+    let mut parts = body.split(|byte| *byte == 0);
+    let Some(argv0) = parts.next() else {
+        return false;
+    };
+    if argv0 != layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM.as_bytes() && argv0 != expected_exe {
+        return false;
+    }
+    if parts.next() != Some(b"--relay".as_slice()) {
+        return false;
+    }
+    match (parts.next(), parts.next(), parts.next()) {
+        (None, None, None)
+        | (Some(b"9090"), None, None)
+        | (Some(b"--port"), Some(b"9090"), None) => true,
+        _ => false,
+    }
+}
+
+fn translated_self_relay_command<'a>(command: &'a [u8], expected_exe: &[u8]) -> Option<&'a [u8]> {
+    let end = command.iter().position(|byte| *byte == 0)?;
+    let (translator, rest) = (&command[..end], &command[end + 1..]);
+    (!translator.is_empty() && matches_self_relay_command_line(rest, expected_exe))
+        .then_some(translator)
+}
+
 struct Candidate<'a> {
-    command: &'a [u8],
+    translated_prefix: Option<&'a [u8]>,
     executable: Image<'a>,
     interpreter: Image<'a>,
     native_command: bool,
@@ -229,7 +288,7 @@ fn observe_translated(
     let command_matches = match translator.mode {
         TranslatorMode::Prefixed => {
             !candidate.native_command
-                && translated_command(candidate.command) == Some(translator.path.as_slice())
+                && candidate.translated_prefix == Some(translator.path.as_slice())
         }
         TranslatorMode::PreservesArgv0 => candidate.native_command,
     };
