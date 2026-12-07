@@ -4,9 +4,7 @@ use crate::store::outbox_debts::{
 };
 use crate::store::sandbox_transactions::atomic_retire::RetirePrefetch;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{
-    preempt_with_fence, preempt_with_known_fence, GuardedWriteError, PreemptionOutcome,
-};
+use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::WorkspaceId;
@@ -259,7 +257,7 @@ fn close_agents_boxed<'a, 'session>(
     at: &'a str,
     lease: &'a Document,
     prefetched: Option<Vec<Document>>,
-) -> futures_util::future::BoxFuture<'a, Result<bool, ApplyError>> {
+) -> futures_util::future::BoxFuture<'a, Result<super::capture::ClosedAgents, ApplyError>> {
     Box::pin(super::capture::close_agents(
         store, scope, origin, at, lease, prefetched,
     ))
@@ -273,7 +271,13 @@ pub(super) async fn close_hierarchy(
     now_ms: i64,
     member: &str,
     mut prefetch: Option<&mut RetirePrefetch>,
-) -> Result<Vec<WorkspaceId>, ApplyError> {
+) -> Result<
+    (
+        Option<super::batch_close::DeferredLegacyAgents>,
+        Vec<WorkspaceId>,
+    ),
+    ApplyError,
+> {
     let lease = ActiveOpLease::successor(
         None,
         origin.op_id.clone(),
@@ -303,12 +307,19 @@ pub(super) async fn close_hierarchy(
     let removed_workspace_ids = scope
         .close_retirement_workspaces(store, origin, at, &lease, prefetched_children)
         .await?;
-    if closed_agents {
-        if let Some(prefetch) = prefetch {
-            prefetch.sandbox_usage = None;
+    let deferred_legacy_agents = match closed_agents {
+        super::capture::ClosedAgents::None => None,
+        super::capture::ClosedAgents::Scoped => {
+            if let Some(prefetch) = prefetch {
+                prefetch.sandbox_usage = None;
+            }
+            None
         }
-    }
-    Ok(removed_workspace_ids)
+        super::capture::ClosedAgents::DeferredLegacy(agents) => {
+            Some(super::batch_close::DeferredLegacyAgents { lease, agents })
+        }
+    };
+    Ok((deferred_legacy_agents, removed_workspace_ids))
 }
 
 pub(in crate::store) async fn close_workspaces_and_worktrees(
@@ -348,6 +359,8 @@ pub(in crate::store) async fn close_workspaces_and_worktrees(
                 rows
             }
         };
+        let mut updates = Vec::with_capacity(rows.len());
+        let mut fallback = Vec::new();
         for row in rows {
             let id = row.get_str("_id").map_err(child_error)?;
             let update = child_status_fields(&row, origin, "removed")?;
@@ -366,16 +379,33 @@ pub(in crate::store) async fn close_workspaces_and_worktrees(
             } else {
                 update
             };
-            preempt_row(collection, tx, &row, id, lease, doc! { "$set": fields }).await?;
+            if let Some(fence) = known_fence(&row) {
+                let (_, update_doc) =
+                    super::batch_close::build_preempt_update(id, fence, lease, fields)?;
+                updates.push(update_doc);
+            } else {
+                fallback.push((id.to_owned(), fields));
+            }
             if is_workspace {
                 removed_workspace_ids.push(WorkspaceId(id.into()));
             }
+        }
+        super::batch_close::run_ordered_updates(
+            store,
+            tx,
+            collection.name(),
+            updates,
+            "lifecycle.preempt",
+        )
+        .await?;
+        for (id, fields) in fallback {
+            preempt_resource(collection, tx, &id, lease, doc! { "$set": fields }).await?;
         }
     }
     Ok(removed_workspace_ids)
 }
 
-fn known_fence(row: &Document) -> Option<Option<u64>> {
+pub(super) fn known_fence(row: &Document) -> Option<Option<u64>> {
     match row.get("op_lease") {
         None | Some(Bson::Null) => Some(None),
         Some(Bson::Document(lease)) => match lease.get("op_fence") {
@@ -384,29 +414,6 @@ fn known_fence(row: &Document) -> Option<Option<u64>> {
             _ => None,
         },
         _ => None,
-    }
-}
-
-async fn preempt_row(
-    collection: &Collection<Document>,
-    tx: &mut ClientSession,
-    row: &Document,
-    id: &str,
-    lease: &Document,
-    mutation: Document,
-) -> Result<u64, ApplyError> {
-    let outcome = match known_fence(row) {
-        Some(fence) => preempt_with_known_fence(collection, tx, id, fence, lease.clone(), mutation)
-            .await
-            .map_err(|error| match error {
-                GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-                GuardedWriteError::Invalid(error) => child_error(error),
-            })?,
-        None => return preempt_resource(collection, tx, id, lease, mutation).await,
-    };
-    match outcome {
-        PreemptionOutcome::Applied { fence } => Ok(fence),
-        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     }
 }
 

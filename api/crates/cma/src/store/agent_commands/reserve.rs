@@ -1,5 +1,4 @@
 use crate::store::agent_log_telemetry::ScanCaller;
-use crate::store::work_claim_authority::without_ledger_maintenance;
 use layer2_core::sandbox::agent_io::{
     validate_command_reservation, AgentCommand, CommandLedgerError, CommandReservation,
     CommandReservationResult,
@@ -223,8 +222,6 @@ async fn apply_reservation(
     )
     .await
     .map_err(map_integrity_error)?;
-    let parent_revision =
-        signed(parent.revision, "Sandbox revision").map_err(|_| CommandLedgerError::Corrupt)?;
     let agent_fence =
         super::super::agent_capacity_recovery::source::envelope_filter(&agent, &agent_row)
             .map_err(|_| CommandLedgerError::Corrupt)?;
@@ -243,25 +240,20 @@ async fn apply_reservation(
         agent.revision,
         parent.revision,
     )?;
-    let result = store
-        .sandboxes
-        .update_one(
-            crate::store::work_schema::query(without_ledger_maintenance(doc! {
-                "_id": parent.id.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "revision": parent_revision,
-            })),
-            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
-        )
-        .session(&mut *session)
-        .await;
-    require_admission_fence(
-        result,
-        "sandbox_write_fence",
+    fences::fence_reservation_parent(
+        store,
+        session,
         request,
-        agent.revision,
-        parent.revision,
-    )?;
+        fences::ParentFenceContext {
+            agent: &agent,
+            parent: &parent,
+            parent_row: &parent_row,
+            policy_row: policy_row.as_ref(),
+            pending_startup,
+            sandbox_fence,
+        },
+    )
+    .await?;
 
     let waiting = match &prefetched {
         Some(snap) => snap.waiting,

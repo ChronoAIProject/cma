@@ -189,14 +189,23 @@ pub(super) async fn list(
         )
         .await
         .map_err(HierarchyProblem::sandbox_read)?;
-    let subjects: Vec<_> = page
-        .items
-        .iter()
-        .map(|row| row.sandbox.owner.clone())
-        .collect();
-    let names = super::public_names::resolve(&state.users, &subjects).await;
+    if page.items.is_empty() {
+        return Ok(Json(AccessibleSandboxPageView {
+            items: Vec::new(),
+            next: page.next,
+        }));
+    }
+    let mut subjects = Vec::new();
+    for row in &page.items {
+        if !subjects.contains(&row.sandbox.owner) {
+            subjects.push(row.sandbox.owner.clone());
+        }
+    }
     let listed: Vec<_> = page.items.iter().map(|row| &row.sandbox).collect();
-    let colors = super::sandbox_colors::colors(&state, &caller.subject, &listed).await;
+    let (names, colors) = tokio::join!(
+        super::public_names::resolve(&state.users, &subjects),
+        super::sandbox_colors::colors(&state, &caller.subject, &listed),
+    );
     Ok(Json(AccessibleSandboxPageView {
         items: page
             .items

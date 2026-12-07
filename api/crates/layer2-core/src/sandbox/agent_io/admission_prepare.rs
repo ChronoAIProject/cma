@@ -75,8 +75,16 @@ impl AgentCommandService {
             },
         ))
         .await??;
-        self.prepare_validated(authorized, validated, context, credential, source, true)
-            .await
+        let fence_after_authority_success = self.require_model_credit(&validated.command).is_err();
+        self.prepare_validated(
+            authorized,
+            validated,
+            context,
+            credential,
+            source,
+            fence_after_authority_success,
+        )
+        .await
     }
 
     pub(in crate::sandbox::agent_io) async fn prepare_authorized(

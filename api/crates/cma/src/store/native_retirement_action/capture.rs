@@ -18,7 +18,7 @@ mod credential_authority;
 mod detached_home;
 mod mint;
 
-pub(super) use close_agents::close_agents;
+pub(super) use close_agents::{close_agents, ClosedAgents};
 
 use crate::store::outbox_debts::{
     CredentialTarget, DebtRef, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef, HomeReleaseTarget,
@@ -40,6 +40,7 @@ pub(in crate::store) struct RetirementInventory {
     pub prior_channel: Vec<DebtRef>,
     pub prior_home: Vec<DebtRef>,
     pub removed_workspace_ids: Vec<WorkspaceId>,
+    pub(in crate::store) deferred_legacy_agents: Option<super::batch_close::DeferredLegacyAgents>,
 }
 
 struct DebtPlan<'a> {

@@ -11,6 +11,8 @@ use crate::store::sandbox_credentials::{
 };
 use crate::store::sandbox_transactions::{ApplyError, MongoSandboxStore};
 
+pub(in crate::store) const PREFETCH_AGENT_LIMIT: usize = 64;
+
 pub(in crate::store) struct RetirePrefetch {
     pub outbox_debts: Vec<Document>,
     pub issuance: Option<Document>,
@@ -100,7 +102,7 @@ fn build_pipeline(store: &MongoSandboxStore, sandbox_id: &str, owner: &str) -> V
         vec![
             doc! { "$match": { "sandbox_id": sandbox_id, "status": { "$ne": "deleted" } } },
             doc! { "$sort": { "_id": 1 } },
-            doc! { "$limit": 16_i64 },
+            doc! { "$limit": PREFETCH_AGENT_LIMIT as i64 },
         ],
         "agents",
     );

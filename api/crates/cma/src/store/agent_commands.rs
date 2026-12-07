@@ -11,6 +11,7 @@ use mongodb::bson::doc;
 use super::sandbox_mongo::MongoSandboxStore;
 
 pub(super) mod audit;
+pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
 pub(super) mod command_review;
 mod indexes;

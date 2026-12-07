@@ -60,6 +60,81 @@ pub(super) fn require_admission_fence(
     Err(CommandLedgerError::Conflict.into())
 }
 
+pub(super) struct ParentFenceContext<'a> {
+    pub(super) agent: &'a layer2_core::sandbox::Agent,
+    pub(super) parent: &'a Sandbox,
+    pub(super) parent_row: &'a Document,
+    pub(super) policy_row: Option<&'a Document>,
+    pub(super) pending_startup: bool,
+    pub(super) sandbox_fence: Option<u64>,
+}
+
+pub(super) async fn fence_reservation_parent(
+    store: &crate::store::sandbox_mongo::MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    request: &CommandReservation,
+    ctx: ParentFenceContext<'_>,
+) -> Result<(), ApplyError> {
+    let need_write = ctx.pending_startup
+        || ctx.sandbox_fence.is_some()
+        || ctx.parent.status != layer2_core::sandbox::SandboxStatus::Active
+        || ctx.parent.in_flight_operation().is_some()
+        || ctx.parent.lifecycle.pending_followup_update.is_some()
+        || !matches!(
+            ctx.agent.status,
+            layer2_core::sandbox::AgentStatus::Ready
+                | layer2_core::sandbox::AgentStatus::Working
+                | layer2_core::sandbox::AgentStatus::WaitingApproval
+        )
+        || ctx.policy_row.is_some()
+        || request.envelope.actor.ordinary_subject() != Some(&ctx.parent.owner);
+    if need_write {
+        let parent_revision =
+            crate::store::sandbox_mongo::signed(ctx.parent.revision, "Sandbox revision")
+                .map_err(|_| CommandLedgerError::Corrupt)?;
+        let filter = crate::store::work_schema::query(
+            crate::store::work_claim_authority::without_ledger_maintenance(mongodb::bson::doc! {
+                "_id": ctx.parent.id.as_str(),
+                "document_schema_version": crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
+                "revision": parent_revision,
+            }),
+        );
+        let result = store
+            .sandboxes
+            .update_one(
+                filter,
+                mongodb::bson::doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
+            )
+            .session(&mut *session)
+            .await;
+        return require_admission_fence(
+            result,
+            "sandbox_write_fence",
+            request,
+            ctx.agent.revision,
+            ctx.parent.revision,
+        );
+    }
+    if crate::store::sandbox_mongo::require_version(ctx.parent_row).is_err()
+        || crate::store::work_schema::require(ctx.parent_row).is_err()
+        || ctx
+            .parent_row
+            .contains_key(crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD)
+    {
+        tracing::info!(
+            agent_hash = %request.admission_agent_hash(),
+            condition = "sandbox_read_fence",
+            expected_agent_revision = request.expected_agent_revision,
+            observed_agent_revision = ctx.agent.revision,
+            expected_sandbox_revision = request.parent.expected_revision,
+            observed_sandbox_revision = ctx.parent.revision,
+            "Command admission sandbox state refused"
+        );
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(in crate::store::agent_commands) async fn exercise_retained_sandbox_fences() {
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
