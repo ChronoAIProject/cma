@@ -359,6 +359,7 @@ struct MockBuffer {
     reservation_queries: Mutex<usize>,
     synced_targets: Mutex<Vec<usize>>,
     advance_calls: Mutex<usize>,
+    advance_progress: Mutex<bool>,
     on_list_slots: Hook,
     on_advance: Hook,
     on_reserve: Hook,
@@ -372,6 +373,7 @@ impl MockBuffer {
             reservation_queries: Mutex::new(0),
             synced_targets: Mutex::new(Vec::new()),
             advance_calls: Mutex::new(0),
+            advance_progress: Mutex::new(false),
             on_list_slots: Mutex::new(None),
             on_advance: Mutex::new(None),
             on_reserve: Mutex::new(None),
@@ -587,7 +589,7 @@ impl PreparedBufferPort for MockBuffer {
         if let Some(hook) = self.on_advance.lock().unwrap().as_mut() {
             hook();
         }
-        Ok(false)
+        Ok(*self.advance_progress.lock().unwrap())
     }
 }
 
@@ -1466,4 +1468,107 @@ async fn shutdown_stops_reconcile_once_and_spawn_exits_promptly_after_watch_clos
         .await
         .expect("worker must exit promptly on shutdown after reflector watch closes")
         .unwrap();
+}
+
+#[tokio::test]
+async fn retiring_slots_self_notify_prepared_buffer_and_cutover_wakes_outbox_while_idle_stays_silent(
+) {
+    // 1. Cutover marks old-image slot Retiring -> wakes Outbox and self-notifies PreparedBuffer.
+    let (_router, routing, wake) = test_routing("member-a");
+    let prepared_notify = wake.lane_notify(WorkKind::PreparedBuffer);
+    let outbox_notify = wake.lane_notify(WorkKind::Outbox);
+    let store = Arc::new(MockStore::new(vec![lane_doc(
+        "example.invalid/agent:v2",
+        "pool-agent-v2",
+    )]));
+    let adapter = Arc::new(MockAdapter::new(Some(cached_pool(
+        "pool-agent-v2",
+        "example.invalid/agent:v2",
+    ))));
+    let buffer = Arc::new(MockBuffer::new(vec![
+        PreparedSlotSummary {
+            sandbox_id: SandboxId("prep-old-v1".into()),
+            state: WarmSandboxState::Ready,
+            image: "example.invalid/agent:v1".into(),
+            pool_id: Some("pool-agent-v1".into()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
+        },
+        PreparedSlotSummary {
+            sandbox_id: SandboxId("prep-new-v2".into()),
+            state: WarmSandboxState::Ready,
+            image: "example.invalid/agent:v2".into(),
+            pool_id: Some("pool-agent-v2".into()),
+            template_name: Some("tpl-agent".into()),
+            pool_uid: Some("uid-agent".into()),
+            template_uid: Some("tuid-agent".into()),
+        },
+    ]));
+    *buffer.advance_progress.lock().unwrap() = true;
+    let worker = NativePreparedWorkerV2::new(
+        store,
+        adapter,
+        buffer.clone(),
+        routing,
+        wake,
+        PreparedBufferTargets {
+            agent: 1,
+            machine: 0,
+        },
+    );
+
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::ReleaseCutover,
+            &[WarmPoolLane::Agent.shard_id()],
+            15_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.drained_for_cutover, 1);
+    assert!(
+        outbox_notify.notified().now_or_never().is_some(),
+        "cutover retirement must wake Outbox immediately for home_storage_release debt"
+    );
+    assert!(
+        prepared_notify.notified().now_or_never().is_some(),
+        "retiring slot advancement must self-notify PreparedBuffer without waiting 30s"
+    );
+
+    // 2. Subsequent pass with the slot already Retiring and no live surplus still self-notifies
+    //    when advance_lane makes progress so multi-step retirement finishes without safety-tick stalls.
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::Consumption,
+            &[WarmPoolLane::Agent.shard_id()],
+            16_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.drained_for_cutover, 0);
+    assert!(
+        prepared_notify.notified().now_or_never().is_some(),
+        "already-Retiring slot advancing a cleanup step must self-notify PreparedBuffer"
+    );
+
+    // 3. Steady state with 0 retiring slots and target satisfied must NEVER self-notify.
+    buffer
+        .slots
+        .lock()
+        .unwrap()
+        .retain(|s| s.state != WarmSandboxState::Retiring);
+    let summary = worker
+        .reconcile_once(
+            PreparedPassCause::SafetyTick,
+            &[WarmPoolLane::Agent.shard_id()],
+            17_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.drained_for_cutover, 0);
+    assert!(
+        prepared_notify.notified().now_or_never().is_none(),
+        "idle steady state with 0 retiring slots must not self-notify PreparedBuffer"
+    );
 }

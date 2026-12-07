@@ -99,8 +99,15 @@ impl PreparedReservationRunner {
                 result = &mut operation => break result,
             }
         };
+        let failed = result.is_err();
         let (next, proof, delay) =
             super::complete_step(&claim.record, claim.workspace_proof.as_ref(), result);
+        if failed
+            && next.state == WarmSandboxState::Retiring
+            && claim.record.state != WarmSandboxState::Ready
+        {
+            preparation::release_idle_transport(self.adapter.as_ref(), &next).await;
+        }
         store
             .finish_native_prepared_work_with_proof(
                 &claim,

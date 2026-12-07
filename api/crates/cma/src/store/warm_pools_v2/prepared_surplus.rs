@@ -189,36 +189,29 @@ async fn fence_four_records_in_session(
     Ok(())
 }
 
+fn identity_fields(identity: &PreparedPoolIdentity) -> [(&'static str, Option<&str>); 4] {
+    [
+        (POOL_ID_FIELD, identity.pool_id.as_deref()),
+        (TEMPLATE_NAME_FIELD, identity.template_name.as_deref()),
+        (POOL_UID_FIELD, identity.pool_uid.as_deref()),
+        (TEMPLATE_UID_FIELD, identity.template_uid.as_deref()),
+    ]
+}
+
 fn same_image_mismatch_clause(identity: &PreparedPoolIdentity) -> Option<Document> {
-    let mut clauses = Vec::new();
-    if let Some(pid) = identity.pool_id.as_deref() {
-        clauses.push(doc! { POOL_ID_FIELD: { "$ne": pid } });
-    }
-    if let Some(tn) = identity.template_name.as_deref() {
-        clauses.push(doc! { TEMPLATE_NAME_FIELD: { "$ne": tn } });
-    }
-    if let Some(puid) = identity.pool_uid.as_deref() {
-        clauses.push(doc! { POOL_UID_FIELD: { "$ne": puid } });
-    }
-    if let Some(tuid) = identity.template_uid.as_deref() {
-        clauses.push(doc! { TEMPLATE_UID_FIELD: { "$ne": tuid } });
-    }
+    let clauses: Vec<Document> = identity_fields(identity)
+        .into_iter()
+        .filter_map(|(field, value)| value.map(|v| doc! { field: { "$ne": v } }))
+        .collect();
     (!clauses.is_empty()).then(|| doc! { "$or": clauses })
 }
 
 fn matching_fields(active_image: &str, identity: &PreparedPoolIdentity, filter: &mut Document) {
     filter.insert("record.plan.warm.runtime_version", active_image);
-    if let Some(pid) = identity.pool_id.as_deref() {
-        filter.insert(POOL_ID_FIELD, pid);
-    }
-    if let Some(tn) = identity.template_name.as_deref() {
-        filter.insert(TEMPLATE_NAME_FIELD, tn);
-    }
-    if let Some(puid) = identity.pool_uid.as_deref() {
-        filter.insert(POOL_UID_FIELD, puid);
-    }
-    if let Some(tuid) = identity.template_uid.as_deref() {
-        filter.insert(TEMPLATE_UID_FIELD, tuid);
+    for (field, value) in identity_fields(identity) {
+        if let Some(value) = value {
+            filter.insert(field, value);
+        }
     }
 }
 
@@ -243,6 +236,7 @@ struct ReadyCandidate {
     id: String,
     revision: i64,
     lease_token: Bson,
+    home: Option<layer2_core::sandbox::SandboxHome>,
 }
 
 fn eligible_ready_candidate(row: &Document, at: &str) -> Option<ReadyCandidate> {
@@ -265,12 +259,11 @@ fn eligible_ready_candidate(row: &Document, at: &str) -> Option<ReadyCandidate> 
     if layer2_core::seconds_from_rfc3339(lease_until).is_none() || lease_until > at {
         return None;
     }
-    let id = row.get_str("_id").ok()?.to_owned();
-    let lease_token = row.get("lease_token").cloned().unwrap_or(Bson::Null);
     Some(ReadyCandidate {
-        id,
+        id: row.get_str("_id").ok()?.to_owned(),
         revision,
-        lease_token,
+        lease_token: row.get("lease_token").cloned().unwrap_or(Bson::Null),
+        home: crate::store::outbox_debts::prepared_home_from_doc(row),
     })
 }
 
@@ -317,6 +310,13 @@ async fn mark_candidate_retiring_cas(
         .await?;
     if result.matched_count != 1 {
         return Err(WarmPoolV2StoreError::Conflict("surplus_cas_lost"));
+    }
+    if let Some(home) = candidate.home.as_ref() {
+        let sandbox_id = layer2_core::SandboxId(candidate.id.clone());
+        port.pools()
+            .outbox
+            .upsert_prepared_home_release(session, &sandbox_id, home, now_ms)
+            .await?;
     }
     Ok(())
 }
@@ -366,7 +366,8 @@ where
                         .find(base_query.clone())
                         .session(&mut *session)
                         .await?;
-                    let mut rows: Vec<Document> = cursor.stream(&mut *session).try_collect().await?;
+                    let mut rows: Vec<Document> =
+                        cursor.stream(&mut *session).try_collect().await?;
                     let candidates = select(&mut rows, at);
                     let mut retired = 0_usize;
                     for candidate in &candidates {

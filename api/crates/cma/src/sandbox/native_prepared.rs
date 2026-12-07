@@ -27,6 +27,7 @@ use crate::store::native_prepared::NativePreparedWorkspaceProof;
 pub(super) use completion::complete_step;
 pub(crate) use hierarchy::prepared_worktree_branch;
 pub(super) use hierarchy::{prepared_create_request, verify_prepared_create_receipt};
+pub(super) use retirement::release_idle_transport;
 pub(crate) use retirement::retire_step;
 pub(crate) use worker::PreparedReservationRunner;
 
@@ -117,6 +118,13 @@ async fn prepare_claim(
     .await?;
     if next.state == WarmSandboxState::Retiring {
         workspace_proof = None;
+    }
+    if matches!(
+        next.state,
+        WarmSandboxState::Ready | WarmSandboxState::Retiring
+    ) && record.state != WarmSandboxState::Ready
+    {
+        release_idle_transport(adapter, &next).await;
     }
     if let Some(proof) = &workspace_proof {
         proof

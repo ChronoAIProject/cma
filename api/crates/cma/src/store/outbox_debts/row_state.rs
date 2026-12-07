@@ -2,6 +2,36 @@ pub(super) use super::home_state::validate_reservation_finality;
 use super::home_state::{validate_home, validate_home_reservation};
 use super::*;
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum GuardResolution {
+    GuardClearedOnSuccess,
+    RollbackActivated,
+    DispatchNeverReserved {
+        retirement: Option<RetireLink>,
+    },
+    TransferredTo {
+        retirement: RetireLink,
+        successor_key: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RetireLink {
+    pub op_id: String,
+    pub fence: u64,
+}
+
+impl From<&Origin> for RetireLink {
+    fn from(origin: &Origin) -> Self {
+        Self {
+            op_id: origin.op_id.clone(),
+            fence: origin.op_fence,
+        }
+    }
+}
+
 fn targets<T: serde::de::DeserializeOwned>(payload: &Document) -> Result<Vec<T>, WriterError> {
     if payload.len() != 1 {
         return Err(WriterError::Invalid("debt targets"));

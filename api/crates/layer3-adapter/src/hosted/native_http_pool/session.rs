@@ -449,4 +449,34 @@ impl ProviderHostedControlTransport {
             notified.await;
         }
     }
+
+    /// Evict idle cached `native_http` slots for `handle`, closing their pooled
+    /// Kubernetes exec/port-forward streams without touching bindings, active
+    /// attachments, or remote runtime state.
+    pub(in crate::hosted::provider_transport) async fn release_idle_native_http(
+        &self,
+        handle: &crate::RuntimeHandle,
+    ) {
+        let evicted: Vec<Arc<NativeHttpSlot>> = {
+            let mut state = self.state.lock().await;
+            let keys: Vec<_> = state
+                .native_http
+                .iter()
+                .filter(|((runtime, _), slot)| runtime == handle && !busy_slot(slot))
+                .map(|(key, _)| key.clone())
+                .collect();
+            keys.into_iter()
+                .filter_map(|key| {
+                    let slot = state.native_http.remove(&key)?;
+                    slot.mark_removed();
+                    slot.cancel();
+                    Some(slot)
+                })
+                .collect()
+        };
+        if !evicted.is_empty() {
+            drop(evicted);
+            self.native_sessions.notify_waiters();
+        }
+    }
 }

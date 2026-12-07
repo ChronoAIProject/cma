@@ -428,3 +428,92 @@ async fn native_prepared_rejects_custom_setup_before_allocating_capacity() {
     assert!(pools.calls.lock().unwrap().is_empty());
     assert!(harness.actions.snapshot().is_empty());
 }
+
+#[tokio::test]
+async fn native_prepared_releases_idle_transport_only_on_ready_verify_and_retire() {
+    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let pools = pools(&harness, &[]);
+    let mut record = reservation(&harness).await;
+    for _ in 0..20 {
+        record = advance(&harness, &pools, &record).await.unwrap();
+        if record.state == WarmSandboxState::Ready {
+            break;
+        }
+        assert!(
+            pools.released_idle_handles.lock().unwrap().is_empty(),
+            "bootstrap steps must retain pooled transport reuse until Ready"
+        );
+    }
+    assert_eq!(record.state, WarmSandboxState::Ready);
+    let handle = RuntimeHandle::new(&record.runtime.as_ref().unwrap().runtime_id);
+    assert_eq!(
+        *pools.released_idle_handles.lock().unwrap(),
+        vec![handle.clone()],
+        "transition to Ready must evict idle transport immediately"
+    );
+
+    // ready::verify on a healthy Ready slot evicts its idle probe transport.
+    let verified = advance(&harness, &pools, &record).await.unwrap();
+    assert_eq!(verified.state, WarmSandboxState::Ready);
+    assert_eq!(pools.released_idle_handles.lock().unwrap().len(), 2);
+
+    // ready::verify detecting restart transitions to Retiring and evicts idle transport.
+    harness
+        .backend
+        .restart_persistent_process(&handle)
+        .await
+        .unwrap();
+    let retiring = advance(&harness, &pools, &verified).await.unwrap();
+    assert_eq!(retiring.state, WarmSandboxState::Retiring);
+    assert_eq!(pools.released_idle_handles.lock().unwrap().len(), 3);
+
+    // retire_step evicts any idle transport on the retiring runtime.
+    let _ = retire_step(adapter(&harness, pools.clone()).as_ref(), &retiring)
+        .await
+        .unwrap();
+    assert_eq!(pools.released_idle_handles.lock().unwrap().len(), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn native_prepared_retire_step_polls_transient_gc_without_30s_stall() {
+    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let pools = pools(&harness, &[]);
+    let mut record = reservation(&harness).await;
+    while record
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .is_none()
+    {
+        record = advance(&harness, &pools, &record).await.unwrap();
+    }
+    record.state = WarmSandboxState::Retiring;
+    record = persist(&harness, record).await;
+    pools.fail_next("cleanup");
+    pools.fail_next("cleanup");
+    pools.fail_next("remove");
+
+    let started = tokio::time::Instant::now();
+    for _ in 0..10 {
+        record = persist(
+            &harness,
+            retire_step(adapter(&harness, pools.clone()).as_ref(), &record)
+                .await
+                .unwrap(),
+        )
+        .await;
+        if record.state == WarmSandboxState::Retired {
+            break;
+        }
+    }
+    let elapsed = started.elapsed();
+    assert_eq!(record.state, WarmSandboxState::Retired);
+    assert!(record.home.as_ref().unwrap().released);
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "foreground GC transient unavailability should resolve via bounded poll, not 30s stall (elapsed={elapsed:?})"
+    );
+    let calls = pools.calls();
+    assert_eq!(calls.iter().filter(|c| **c == "cleanup").count(), 3);
+    assert_eq!(calls.iter().filter(|c| **c == "remove").count(), 2);
+}

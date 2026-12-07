@@ -289,36 +289,6 @@ pub(crate) struct OutboxInventory {
     pub oldest_created_at_ms: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum GuardResolution {
-    GuardClearedOnSuccess,
-    RollbackActivated,
-    DispatchNeverReserved {
-        retirement: Option<RetireLink>,
-    },
-    TransferredTo {
-        retirement: RetireLink,
-        successor_key: String,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct RetireLink {
-    pub op_id: String,
-    pub fence: u64,
-}
-
-impl From<&Origin> for RetireLink {
-    fn from(origin: &Origin) -> Self {
-        Self {
-            op_id: origin.op_id.clone(),
-            fence: origin.op_fence,
-        }
-    }
-}
-
 impl SettlementGate {
     pub fn is_closed(&self) -> bool {
         self.missing.is_empty() && self.unresolved.is_empty()
@@ -345,6 +315,7 @@ pub(crate) enum WriterError {
 pub(crate) struct OutboxDebtStore {
     rows: Collection<Document>,
     sandboxes: Collection<Document>,
+    native_prepared: Collection<Document>,
     owner_admissions: Collection<Document>,
     workspaces: Collection<Document>,
     agents: Collection<Document>,
@@ -365,6 +336,7 @@ impl OutboxDebtStore {
         Self {
             rows: majority_collection(database, OUTBOX_DEBTS),
             sandboxes: majority_collection(database, "sandboxes"),
+            native_prepared: majority_collection(database, super::native_prepared::COLLECTION),
             owner_admissions: majority_collection(database, "sandbox_admissions"),
             workspaces: majority_collection(database, "workspaces"),
             agents: majority_collection(database, "agents"),
@@ -468,14 +440,15 @@ mod home_state;
 use layer2_core::sandbox::RetirementAuthorityVersion;
 mod identity;
 mod pool_claim_guard;
+mod prepared_home;
 mod quota;
 mod reauthorization;
 mod row_state;
+use row_state::{GuardResolution, RetireLink};
 mod settlement;
 mod stored_identity;
 mod worker;
 mod writer;
-
 pub(crate) use authority::{ChannelRouteStore, CleanupCheckpoint, HomeAllocationFence};
 use fields::{
     decode, encode, integer, optional_document, optional_integer, same_identity, status, string,
@@ -485,14 +458,17 @@ pub(crate) use home_state::{
 };
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
-pub(crate) use pool_claim_guard::{PoolClaimCleanupPayload, PoolClaimSettlement, RollbackClaimGuardState, POOL_CLAIM_ADOPTED_EVIDENCE};
+pub(crate) use pool_claim_guard::{
+    PoolClaimCleanupPayload, PoolClaimSettlement, RollbackClaimGuardState,
+    POOL_CLAIM_ADOPTED_EVIDENCE,
+};
+pub(crate) use prepared_home::{prepared_home_from_doc, prepared_home_release_intent};
 pub(super) use stored_identity::verify_stored_identity;
 pub(super) use worker::decode_migrated_credential;
 mod credential_authority;
 pub(crate) use credential_authority::*;
 mod late_mint_watch;
 pub(crate) use late_mint_watch::*;
-
 fn signed(value: u64) -> Result<i64, WriterError> {
     i64::try_from(value).map_err(|_| WriterError::Invalid("BSON integer range"))
 }

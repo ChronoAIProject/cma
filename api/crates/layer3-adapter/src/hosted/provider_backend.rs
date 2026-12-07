@@ -393,6 +393,10 @@ impl HostedBackend for ProviderHostedBackend {
         }
         Ok(())
     }
+
+    async fn release_idle_transport(&self, handle: &RuntimeHandle) {
+        self.transport.release_idle_transport(handle).await;
+    }
 }
 
 #[async_trait::async_trait]

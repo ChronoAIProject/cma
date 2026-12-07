@@ -39,6 +39,9 @@ impl OutboxDebtStore {
         sandbox_id: &str,
         owner: &SubjectId,
     ) -> Result<HomeAllocationFence, WriterError> {
+        if owner.as_str() == layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID {
+            return self.prepared_home_allocation_fence(sandbox_id).await;
+        }
         let Some(row) = self
             .sandboxes
             .find_one(doc! {"_id": sandbox_id, "owner": owner.as_str()})
