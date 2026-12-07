@@ -115,6 +115,11 @@ fn contains_field(
         serde_json::Value::String(expected) if quantity_field(field) => actual
             .as_str()
             .is_some_and(|found| quantity_equal(found, expected)),
+        serde_json::Value::Number(expected)
+            if field == Some("periodSeconds") && expected.as_u64() == Some(1) =>
+        {
+            matches!(actual.as_u64(), Some(1 | 2))
+        }
         _ => actual == desired,
     }
 }

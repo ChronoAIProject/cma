@@ -111,7 +111,7 @@ async fn readiness_deadline_stops_pending_observation_without_a_second_read() {
     object["status"]["conditions"][0]["status"] = json!("False");
     let reads = Observations::new(vec![(200, object)], vec![(200, pods)]);
     assert!(matches!(
-        reads.client.wait_ready(&handle, Duration::from_millis(20)).await,
+        reads.client.wait_ready(&handle, Duration::from_millis(5)).await,
         Err(AdapterError::Unavailable(detail)) if detail == "Sandbox readiness is still pending"
     ));
     assert_eq!(reads.calls.lock().unwrap().len(), 2);

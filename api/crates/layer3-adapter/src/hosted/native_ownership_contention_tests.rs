@@ -359,7 +359,7 @@ async fn late_old_incarnation_invalidation_preserves_new_pod_slots() {
         .discard_native_incarnation(&old_endpoint, &old_slot)
         .await;
     assert!(!*new_slot.cancellation().borrow());
-    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 2);
+    assert_eq!(fixture.transport.state.lock().await.native_http.len(), 1);
     assert!(authority.is_current());
     fixture
         .transport

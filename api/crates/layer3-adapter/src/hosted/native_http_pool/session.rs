@@ -261,20 +261,54 @@ impl ProviderHostedControlTransport {
                     ));
                 }
             }
-            let reuse_attempt = state
+            let mut stolen_key = None;
+            let reuse_attempt = match state
                 .native_http
                 .get(&key)
                 .filter(|slot| slot.identity == *expected && slot.binding == *binding)
-                .map(|existing| {
-                    self.native_sessions.try_admit_reused_pooled(
-                        existing,
-                        class,
-                        configured_reserve,
-                    )
-                });
+            {
+                Some(existing) => Some(self.native_sessions.try_admit_reused_pooled(
+                    existing,
+                    class,
+                    configured_reserve,
+                )),
+                None if lane.shares_idle_connection() => {
+                    state.native_http.iter().find_map(|(other_key, sibling)| {
+                        let (runtime, other) = other_key;
+                        (runtime == handle
+                            && *other != lane
+                            && other.shares_idle_connection()
+                            && sibling.identity == *expected
+                            && sibling.binding == *binding
+                            && sibling.reusable_for(lane)
+                            && !busy_slot(sibling)
+                            && sibling.has_idle_live_connection())
+                        .then(|| {
+                            stolen_key = Some(other_key.clone());
+                            self.native_sessions.try_admit_reused_pooled(
+                                sibling,
+                                class,
+                                configured_reserve,
+                            )
+                        })
+                    })
+                }
+                None => None,
+            };
             if let Some(attempt) = reuse_attempt {
                 match attempt {
-                    PooledReuseAttempt::Claimed(slot) => return Ok(slot),
+                    PooledReuseAttempt::Claimed(slot) => {
+                        if let Some(old_key) = stolen_key {
+                            slot.cancel_idle_timer();
+                            state.native_http.remove(&old_key);
+                            slot.set_lane(lane);
+                            if let Some(stale) = state.native_http.insert(key, slot.clone()) {
+                                stale.mark_removed();
+                                stale.cancel();
+                            }
+                        }
+                        return Ok(slot);
+                    }
                     PooledReuseAttempt::ReserveRefused => {
                         telemetry.refused(lane, class, Refusal::Reserve);
                         return Err(

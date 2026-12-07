@@ -171,7 +171,7 @@ async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_read
         stop_agent(&fixture).await.unwrap(),
         HostedMutationReceipt::Stop(_)
     ));
-    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 6);
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 3);
     assert_eq!(
         fixture
             .transport
@@ -180,8 +180,8 @@ async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_read
             .unwrap(),
         b"{\"history\":[]}"
     );
-    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 6);
-    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
     let endpoint = fixture.endpoint().await;
     let mut socket = fixture
         .transport
@@ -193,7 +193,7 @@ async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_read
         socket.next().await.unwrap().unwrap(),
         Message::Binary(vec![1, 2, 3])
     );
-    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
     drop(socket);
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;

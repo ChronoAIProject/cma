@@ -3,7 +3,7 @@ use std::time::Duration;
 
 pub(super) fn refresh_delay(elapsed: Duration) -> Duration {
     if elapsed < Duration::from_secs(5) {
-        Duration::from_millis(75)
+        Duration::from_millis(20)
     } else if elapsed < Duration::from_secs(30) {
         Duration::from_millis(250)
     } else {
@@ -18,7 +18,7 @@ mod tests {
     #[test]
     fn prompt_observation_covers_normal_teardown_and_volume_reattachment() {
         for elapsed in [Duration::ZERO, Duration::from_millis(4_999)] {
-            assert_eq!(refresh_delay(elapsed), Duration::from_millis(75));
+            assert_eq!(refresh_delay(elapsed), Duration::from_millis(20));
         }
         for elapsed in [
             Duration::from_secs(5),
