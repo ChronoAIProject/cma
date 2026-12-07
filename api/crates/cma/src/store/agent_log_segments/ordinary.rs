@@ -4,7 +4,7 @@ use super::{
     corrupt,
     projection::{self, EvidenceRecord},
     read_format,
-    reads::{read_head_with_prefetched, visit_range_with_agent, PrefetchedHead},
+    reads::{read_head_with_prefetched, visit_range_with_agent, PrefetchedHead, PrefetchedTail},
     visit_range, Head, LogRange,
 };
 use crate::store::{
@@ -14,7 +14,7 @@ use layer2_core::sandbox::{
     agent_io::AnswerContext, Agent, AgentLogEntry, AgentLogKind, AgentLogProjectionState,
 };
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Document, RawDocumentBuf},
     ClientSession,
 };
 
@@ -25,6 +25,11 @@ pub(in crate::store) struct PrefetchedSource {
     pub projection: Option<Document>,
     pub corrupt_audit: Option<Document>,
     pub active_proof: Option<Option<Document>>,
+    pub unexpected_seal: Option<Option<Document>>,
+    pub prev_seal: Option<Option<Document>>,
+    pub creation: Option<Option<Document>>,
+    pub outside: Option<bool>,
+    pub tail_witness: Option<Option<RawDocumentBuf>>,
 }
 
 pub(in crate::store) async fn source(
@@ -49,16 +54,33 @@ pub(in crate::store) async fn source_with_prefetched(
     if read_format(row)?.is_none() {
         return Ok(None);
     }
-    let (prefetched_head, prefetched_projection, prefetched_active_proof) = match prefetched {
+    let (prefetched_head, prefetched_projection, prefetched_tail) = match prefetched {
         Some(prefetched) => (
             Some(PrefetchedHead {
                 head: prefetched.head,
                 corrupt_audit: prefetched.corrupt_audit,
+                unexpected_seal: prefetched.unexpected_seal,
+                creation: prefetched.creation,
+                outside: prefetched.outside,
             }),
             Some(prefetched.projection),
-            prefetched.active_proof,
+            PrefetchedTail {
+                active_proof: prefetched.active_proof,
+                prev_seal: prefetched.prev_seal,
+                witness: prefetched.tail_witness,
+                source_keys_proved: true,
+            },
         ),
-        None => (None, None, None),
+        None => (
+            None,
+            None,
+            PrefetchedTail {
+                active_proof: None,
+                prev_seal: None,
+                witness: None,
+                source_keys_proved: true,
+            },
+        ),
     };
     let head = read_head_with_prefetched(store, row, session, false, prefetched_head).await?;
     let state = match prefetched_projection {
@@ -71,7 +93,7 @@ pub(in crate::store) async fn source_with_prefetched(
         store,
         &head,
         row,
-        prefetched_active_proof,
+        prefetched_tail,
         LogRange {
             after: head.last_seq as u64,
             through: head.last_seq as u64,

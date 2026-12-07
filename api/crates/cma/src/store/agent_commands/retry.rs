@@ -1,13 +1,13 @@
 //! Give competing command admissions time to commit without extending authority.
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::transaction_terminal::{GuardedTerminal as _, KillOnDrop};
 use layer2_core::sandbox::agent_io::{
     CommandLedgerError, CommandReservation, CommandReservationResult,
 };
 
 use super::super::member_write_diagnostics::driver_code;
 use super::super::sandbox_mongo::{
-    abort_with_acknowledgment, commit_transaction, is_confirmed_body_retry, start_transaction,
-    CommitOutcome, MongoSandboxStore,
+    abort_with_acknowledgment, commit_transaction, is_confirmed_body_retry,
+    start_read_first_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
 };
 use super::{reserve, ApplyError};
 
@@ -73,9 +73,19 @@ pub(super) async fn reserve_command(
             .start_session()
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
-        start_transaction(&mut session)
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let read_first = request.binding.is_none();
+        if read_first {
+            start_read_first_transaction(&mut session)
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?;
+        } else {
+            start_transaction(&mut session)
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?;
+        }
+        // Without a separate barrier command, a cancelled first read can still
+        // open the server transaction before the driver marks it started.
+        let cleanup = read_first.then(|| KillOnDrop::arm(&session));
         let reservation = match sandbox_fence {
             Some(fence) => {
                 reserve::apply_at_sandbox_fence(store, request, fence, &mut session).await
@@ -89,19 +99,27 @@ pub(super) async fn reserve_command(
                     && request.binding.is_none()
                     && request.envelope.continuation.is_none()
                 {
-                    abort_with_acknowledgment(&mut session)
-                        .await
-                        .map_err(|_| CommandLedgerError::Unavailable)?;
+                    let aborted = abort_with_acknowledgment(&mut session).await;
+                    if let Some(cleanup) = cleanup {
+                        cleanup.disarm();
+                    }
+                    aborted.map_err(|_| CommandLedgerError::Unavailable)?;
                     tracing::info!(agent_hash = %request.admission_agent_hash(),
                         transaction_disposition = "precommit_abort_acknowledged",
                         "Command admission transaction refused");
                     return Err(CommandLedgerError::KnownAborted);
                 }
                 let _ = session.abort_guarded().await;
+                if let Some(cleanup) = cleanup {
+                    cleanup.disarm();
+                }
                 return Err(error);
             }
             Err(ApplyError::Driver(error)) => {
                 let _ = session.abort_guarded().await;
+                if let Some(cleanup) = cleanup {
+                    cleanup.disarm();
+                }
                 if is_confirmed_body_retry(&error) {
                     transient_abort = true;
                     tracing::info!(agent_hash = %request.admission_agent_hash(),
@@ -115,7 +133,13 @@ pub(super) async fn reserve_command(
         };
         if let Err(error) = request.require_current_authority() {
             let _ = session.abort_guarded().await;
+            if let Some(cleanup) = cleanup {
+                cleanup.disarm();
+            }
             return Err(error);
+        }
+        if let Some(cleanup) = cleanup {
+            cleanup.disarm();
         }
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {

@@ -24,11 +24,11 @@ use super::MongoCheckpointObjectStore;
 
 #[path = "sandbox_mongo_transactions.rs"]
 mod transactions;
-pub(super) use transactions::commit_checkpoint;
 pub(super) use transactions::{
-    abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
-    is_transaction_write_conflict, start_transaction_with_phase, transient_retry_delay,
-    PrecommitRefusal, TransactionStartError, WorkFenceAbort,
+    abort_with_acknowledgment, commit_checkpoint, commit_transaction_with_refusal,
+    confirm_precommit_abort, is_transaction_write_conflict, start_read_first_transaction,
+    start_transaction_with_phase, transient_retry_delay, PrecommitRefusal, TransactionStartError,
+    WorkFenceAbort,
 };
 pub(crate) use transactions::{
     commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
@@ -95,6 +95,7 @@ pub struct MongoSandboxStore {
     pub(super) agent_connection_observations:
         Option<std::sync::Arc<super::agent_connection_observations::Observations>>,
     pub(super) segment_logs: super::agent_log_segments::SegmentCollections,
+    pub(super) source_keys_index_verified: Arc<std::sync::atomic::AtomicBool>,
     pub(super) global_sandbox_limit: u16,
     pub(super) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
     #[cfg(test)]

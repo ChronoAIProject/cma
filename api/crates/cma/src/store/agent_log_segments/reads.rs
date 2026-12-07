@@ -47,6 +47,13 @@ pub(super) use metadata::{
 };
 use metadata::{containing_from, read_head_from, seal_at_from, validate_unsealed_creation};
 
+pub(super) struct PrefetchedTail {
+    pub active_proof: Option<Option<Document>>,
+    pub prev_seal: Option<Option<Document>>,
+    pub witness: Option<Option<RawDocumentBuf>>,
+    pub source_keys_proved: bool,
+}
+
 /// Validate all requested rows even when the caller has filled its projected
 /// byte budget. Corruption in an undelivered source row must not be truncation.
 pub(in crate::store) async fn visit_range<F>(
@@ -87,11 +94,15 @@ where
         };
     visit_range_from(
         &database(store),
+        Some(store),
         head,
         range,
         session,
         snapshot,
         leaves.as_ref(),
+        None,
+        None,
+        false,
         visit,
     )
     .await
@@ -102,7 +113,7 @@ pub(super) async fn visit_range_with_agent<F>(
     store: &MongoSandboxStore,
     head: &Head,
     agent_row: &Document,
-    prefetched_active_proof: Option<Option<Document>>,
+    prefetched: PrefetchedTail,
     range: LogRange,
     session: &mut ClientSession,
     snapshot: bool,
@@ -124,7 +135,7 @@ where
         {
             return Err(corrupt().into());
         }
-        match prefetched_active_proof {
+        match prefetched.active_proof {
             Some(row) => super::active_proof::decode_optional(row, head, agent.revision)?,
             None => {
                 super::active_proof::read(store, head, agent.revision, session, snapshot).await?
@@ -135,23 +146,32 @@ where
     };
     visit_range_from(
         &database(store),
+        Some(store),
         head,
         range,
         session,
         snapshot,
         leaves.as_ref(),
+        prefetched.prev_seal,
+        prefetched.witness,
+        prefetched.source_keys_proved,
         visit,
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn visit_range_from<F>(
     db: &Database,
+    store: Option<&MongoSandboxStore>,
     head: &Head,
     range: LogRange,
     session: &mut ClientSession,
     snapshot: bool,
     active_leaves: Option<&Binary>,
+    prefetched_prev_seal: Option<Option<Document>>,
+    prefetched_witness: Option<Option<RawDocumentBuf>>,
+    source_keys_proved: bool,
     mut visit: F,
 ) -> Result<()>
 where
@@ -164,7 +184,17 @@ where
     }
     let end = after + (through - after).min(i64::from(range.limit));
     // A retained head can outlive source writes in the same transaction.
-    super::source_keys::prove(db, head, session, snapshot).await?;
+    if !source_keys_proved {
+        match store {
+            Some(store) => {
+                super::source_keys::prove_for_store(store, head, session, snapshot, None, None)
+                    .await?;
+            }
+            None => {
+                super::source_keys::prove(db, head, session, snapshot).await?;
+            }
+        }
+    }
     let mut next = after + 1;
     while next <= end && next < head.active_start_seq {
         let seal = containing_from(db, head, next, session, snapshot, None).await?;
@@ -183,9 +213,22 @@ where
     }
     if next <= end || after == end {
         if head.active_ordinal > 0 {
-            seal_at_from(db, head, head.active_ordinal - 1, session, snapshot, None)
-                .await?
-                .precedes(head)?;
+            let previous = match prefetched_prev_seal {
+                Some(row) => {
+                    let seal = Seal::read(row.ok_or_else(corrupt)?)?;
+                    if seal.agent_id != head.agent_id
+                        || seal.incarnation != head.incarnation
+                        || seal.ordinal != head.active_ordinal - 1
+                    {
+                        return Err(corrupt().into());
+                    }
+                    seal
+                }
+                None => {
+                    seal_at_from(db, head, head.active_ordinal - 1, session, snapshot, None).await?
+                }
+            };
+            previous.precedes(head)?;
         }
         let mut selected = |entry: AgentLogEntry| {
             if entry.seq > after as u64 && entry.seq <= end as u64 {
@@ -195,6 +238,13 @@ where
         };
         if let Some(leaves) = active_leaves {
             if head.active_count > 0 {
+                if next > end {
+                    if let Some(Some(raw)) = prefetched_witness {
+                        if verify_tail_witness(head, leaves, &raw).is_ok() {
+                            return Ok(());
+                        }
+                    }
+                }
                 // An empty page still witnesses the current original tail row.
                 let selected_range = if next <= end {
                     next..=end
@@ -232,6 +282,30 @@ where
             return Err(corrupt().into());
         }
     }
+    Ok(())
+}
+
+fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -> Result<()> {
+    let entry = read_entry(&Document::try_from(raw).map_err(|_| corrupt())?)?;
+    if entry.agent_id != AgentId(head.agent_id.clone())
+        || i64::try_from(entry.seq).ok() != Some(head.last_seq)
+    {
+        return Err(SandboxStoreError::SequenceConflict.into());
+    }
+    if (head.last_seq == 1) != matches!(entry.kind, AgentLogKind::Created { .. }) {
+        return Err(corrupt().into());
+    }
+    let size = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
+    if size > 16 * 1024 * 1024 || size > MAX_BYTES {
+        return Err(corrupt().into());
+    }
+    let actual = digest::leaf(
+        &head.agent_id,
+        &head.incarnation,
+        head.last_seq,
+        raw.as_bytes(),
+    );
+    digest::check_leaf(leaves, head.last_seq - head.active_start_seq, &actual)?;
     Ok(())
 }
 
@@ -333,6 +407,7 @@ pub(in crate::store) async fn retained_turn(
         let mut entry = None;
         visit_range_from(
             db,
+            None,
             &head,
             LogRange {
                 after: turn - 1,
@@ -342,6 +417,9 @@ pub(in crate::store) async fn retained_turn(
             session,
             true,
             None,
+            None,
+            None,
+            true,
             |row| {
                 entry = Some(row);
                 Ok(())

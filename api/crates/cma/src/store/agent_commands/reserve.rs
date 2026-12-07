@@ -12,14 +12,15 @@ use super::super::agent_log_integrity::{
     integrity_document, trusted_summary, SemanticCheckpoint, TransactionLogError,
 };
 use super::super::agents::read_agent;
-use super::super::sandbox_mongo::{
-    require_version, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-};
+use super::super::sandbox_mongo::{require_version, signed, MongoSandboxStore};
 use super::{records, ApplyError};
+use bulk_write::{OrderWrite, ReservationWrites};
 use fences::{read_reservation_parent, require_admission_fence};
 
+mod bulk_write;
 pub(super) mod fences;
 mod snapshot;
+mod snapshot_stages;
 
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,
@@ -225,24 +226,7 @@ async fn apply_reservation(
     let agent_fence =
         super::super::agent_capacity_recovery::source::envelope_filter(&agent, &agent_row)
             .map_err(|_| CommandLedgerError::Corrupt)?;
-    let result = store
-        .agents
-        .update_one(
-            agent_fence,
-            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
-        )
-        .session(&mut *session)
-        .await;
-    require_admission_fence(
-        result,
-        "agent_write_fence",
-        request,
-        agent.revision,
-        parent.revision,
-    )?;
-    fences::fence_reservation_parent(
-        store,
-        session,
+    let parent_fence = fences::prepare_parent_fence(
         request,
         fences::ParentFenceContext {
             agent: &agent,
@@ -252,8 +236,7 @@ async fn apply_reservation(
             pending_startup,
             sandbox_fence,
         },
-    )
-    .await?;
+    )?;
 
     let waiting = match &prefetched {
         Some(snap) => snap.waiting,
@@ -408,7 +391,7 @@ async fn apply_reservation(
                 .await?
         }
     };
-    let order = match previous {
+    let (order, order_write) = match previous {
         Some(previous) => {
             require_version(&previous).map_err(|_| CommandLedgerError::Corrupt)?;
             let previous_order = previous
@@ -420,27 +403,15 @@ async fn apply_reservation(
             let order = previous_order
                 .checked_add(1)
                 .ok_or(CommandLedgerError::Corrupt)?;
-            let updated = store
-                .agent_command_orders
-                .update_one(
-                    doc! { "_id": agent.id.as_str(), "last_order": previous_order },
-                    doc! { "$set": { "last_order": order } },
-                )
-                .session(&mut *session)
-                .await;
-            require_admission_fence(
-                updated,
-                "command_order_fence",
-                request,
-                agent.revision,
-                parent.revision,
-            )?;
-            order
+            (
+                order,
+                OrderWrite::Update {
+                    previous_order,
+                    order,
+                },
+            )
         }
-        None => {
-            store.agent_command_orders.insert_one(doc! { "_id": agent.id.as_str(), "document_schema_version": DOCUMENT_SCHEMA_VERSION, "last_order": 1_i64 }).session(&mut *session).await?;
-            1
-        }
+        None => (1, OrderWrite::Insert),
     };
     let target_turn = (!matches!(
         request.envelope.command,
@@ -449,14 +420,17 @@ async fn apply_reservation(
     .then_some(agent.conversation.active_turn)
     .flatten();
     let record = request.record(order as u64, agent.conversation.last_seq, target_turn)?;
-    if let Some(evidence) = &request.admission_audit {
-        let audit = layer2_core::sandbox::agent_io::CommandAuthorizationAudit::new(
-            &record,
-            layer2_core::sandbox::agent_io::CommandAuthorizationEffect::Admission,
-            vec![evidence.clone()],
-        )?;
-        super::audit::append(store, &audit, session).await?;
-    }
+    let audit_doc = match &request.admission_audit {
+        Some(evidence) => {
+            let audit = layer2_core::sandbox::agent_io::CommandAuthorizationAudit::new(
+                &record,
+                layer2_core::sandbox::agent_io::CommandAuthorizationEffect::Admission,
+                vec![evidence.clone()],
+            )?;
+            Some(super::audit::document(&audit)?)
+        }
+        None => None,
+    };
     let document = super::binding::admission_document(
         store,
         &agent_row,
@@ -466,11 +440,22 @@ async fn apply_reservation(
         session,
     )
     .await?;
-    store
-        .agent_commands
-        .insert_one(document)
-        .session(session)
-        .await?;
+    bulk_write::commit_writes(
+        store,
+        ReservationWrites {
+            agent_id: agent.id.as_str(),
+            agent_fence,
+            parent_fence,
+            order_write,
+            audit_doc,
+            command_doc: document,
+            request,
+            agent_revision: agent.revision,
+            parent_revision: parent.revision,
+        },
+        session,
+    )
+    .await?;
     Ok(CommandReservationResult::Created(Box::new(record)))
 }
 

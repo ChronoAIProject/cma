@@ -23,6 +23,7 @@ impl MongoSandboxStore {
             empty_discovery: Default::default(),
             agent_connection_observations: None,
             segment_logs: store::agent_log_segments::SegmentCollections::new(&database),
+            source_keys_index_verified: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             global_sandbox_limit: 0,
             public_owner_sandbox_limit: None,
             #[cfg(test)]
