@@ -682,8 +682,9 @@ async fn native_pause_with_home_proves_graph_once_per_phase_and_gracefully_delet
         .unwrap();
     assert_eq!(fixture.state.lock().unwrap().calls.len(), 3);
 
-    // Phase 2: suspend_with_permit_and_home proves graph once (3 GETs), patches Sandbox,
-    // reads owned Pod, and issues a UID-preconditioned graceful DELETE (no gracePeriodSeconds: 0).
+    // Phase 2: suspend_with_permit_and_home consumes the Phase 1 handoff (0 graph GETs),
+    // CAS-patches Sandbox with (uid, resourceVersion), reads owned Pod, and issues a
+    // UID-preconditioned graceful DELETE (no gracePeriodSeconds: 0).
     fixture.state.lock().unwrap().calls.clear();
     runtime
         .suspend_with_permit_and_home(&handle, &request, Some(&home), &permit)
@@ -691,7 +692,7 @@ async fn native_pause_with_home_proves_graph_once_per_phase_and_gracefully_delet
         .unwrap();
     {
         let state = fixture.state.lock().unwrap();
-        assert_eq!(state.calls.len(), 6);
+        assert_eq!(state.calls.len(), 3);
         let delete = state
             .calls
             .iter()
@@ -702,7 +703,24 @@ async fn native_pause_with_home_proves_graph_once_per_phase_and_gracefully_delet
         assert!(!state.rows.contains_key(pod_path));
     }
 
-    // Phase 3: verify_suspended_with_home proves graph once (3 GETs) + observes Pod absence (1 GET).
+    // Phase 3: verify_suspended_with_home consumes the Phase 2 patched Sandbox handoff
+    // (0 graph GETs) and directly observes Pod absence (1 GET).
+    fixture.state.lock().unwrap().calls.clear();
+    runtime
+        .verify_suspended_with_home(&handle, &request, Some(&home))
+        .await
+        .unwrap();
+    assert_eq!(fixture.state.lock().unwrap().calls.len(), 1);
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .all(|(call, _)| call.starts_with("GET ")));
+
+    // A restarted client (or second verify after the single-use handoff is consumed)
+    // falls back to a full Claim/Sandbox/PVC graph proof + Pod absence read (4 GETs).
     fixture.state.lock().unwrap().calls.clear();
     runtime
         .verify_suspended_with_home(&handle, &request, Some(&home))
@@ -716,4 +734,34 @@ async fn native_pause_with_home_proves_graph_once_per_phase_and_gracefully_delet
         .calls
         .iter()
         .all(|(call, _)| call.starts_with("GET ")));
+}
+
+#[tokio::test]
+async fn native_pause_prepared_handoff_invalidates_on_fence_and_rejects_stale_permit() {
+    let fixture = Fixture::new().await;
+    let claim = assigned_spec(&fixture, &spec()).await;
+    let home = adopted(&fixture, &claim).await;
+    let runtime = super::runtime_tests::client(&fixture, true);
+    let request = super::runtime_tests::request(&home, 1);
+    let handle = runtime
+        .admit_pool_runtime(&claim, &home, &request)
+        .await
+        .unwrap();
+    let permit = runtime
+        .prepare_transition_with_home(
+            &handle,
+            &request,
+            Some(&home),
+            &"b".repeat(64),
+            crate::RuntimeTransitionAction::Suspend,
+        )
+        .await
+        .unwrap();
+    runtime.fence_transition(&handle, &permit).await.unwrap();
+    assert!(matches!(
+        runtime
+            .suspend_with_permit_and_home(&handle, &request, Some(&home), &permit)
+            .await,
+        Err(crate::AdapterError::Rejected(_))
+    ));
 }

@@ -147,6 +147,7 @@ impl AgentWorker {
                             "consumed Agent inspection park was not retired".into(),
                         ));
                     }
+                    self.clear_on_demand_attachment(&target.agent_id);
                     if installed {
                         self.wake_command_scheduler(&target.agent_id);
                     }

@@ -19,6 +19,7 @@ impl AgentSandboxClient {
         request: &ProviderSandboxRequest,
         home: Option<&HomeVolumeAttachment>,
     ) -> Result<()> {
+        self.suspend_handoff.invalidate(runtime);
         self.verify_suspended_with_home(runtime, request, home)
             .await?;
         let (name, uid) = parse_handle(runtime)?;

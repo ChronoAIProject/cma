@@ -2,7 +2,6 @@ use super::*;
 
 #[path = "provider_transport_impl/desktop_connection.rs"]
 mod desktop_connection;
-use desktop_connection::TungsteniteDesktopConnection;
 
 #[async_trait::async_trait]
 impl super::super::HostedControlTransport for super::ProviderHostedControlTransport {
@@ -206,47 +205,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         &self,
         handle: &RuntimeHandle,
     ) -> crate::Result<crate::DesktopConnectionHandle> {
-        let endpoint = self.endpoint(handle).await?;
-        let stream = match &self.client {
-            RuntimeDiscovery::AgentSandbox(_) => Some(
-                self.native_stream(&endpoint, RuntimeStreamKind::Desktop)
-                    .await?,
-            ),
-            RuntimeDiscovery::Provider(_) => None,
-        };
-        let mut request = endpoint
-            .desktop()?
-            .as_str()
-            .into_client_request()
-            .map_err(|_| AdapterError::Rejected("runtime desktop request is invalid".into()))?;
-        let (name, token) = self.auth_header(&endpoint);
-        let mut header = http::HeaderValue::from_str(token)
-            .map_err(|_| AdapterError::Rejected("runtime token is not a valid header".into()))?;
-        header.set_sensitive(true);
-        request.headers_mut().insert(name, header);
-        let config = WebSocketConfig {
-            max_message_size: Some(8 * 1024 * 1024),
-            max_frame_size: Some(8 * 1024 * 1024),
-            ..WebSocketConfig::default()
-        };
-        let connected = async {
-            let connection: crate::DesktopConnectionHandle = if let Some(stream) = stream {
-                let (socket, _) =
-                    tokio_tungstenite::client_async_with_config(request, stream, Some(config))
-                        .await?;
-                Box::new(TungsteniteDesktopConnection { socket })
-            } else {
-                let (socket, _) =
-                    tokio_tungstenite::connect_async_with_config(request, Some(config), false)
-                        .await?;
-                Box::new(TungsteniteDesktopConnection { socket })
-            };
-            Ok::<_, tokio_tungstenite::tungstenite::Error>(connection)
-        };
-        tokio::time::timeout(CONNECT_DEADLINE, connected)
-            .await
-            .map_err(|_| AdapterError::Unavailable("runtime desktop connection timed out".into()))?
-            .map_err(|_| AdapterError::Unavailable("runtime desktop WebSocket failed".into()))
+        desktop_connection::open_desktop_connection(self, handle).await
     }
 
     async fn inspect_native_status(
@@ -387,68 +346,101 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         use super::super::hosted_control_transport::observe_attachment_stream;
 
         let key = (handle.clone(), slot.clone());
-        let epochs = self.open_epochs(&key).await;
-        let (identity, pinned_stream) = self
-            .attachment_identity(&key, authority_fence, conversation_id)
-            .await?;
-        let endpoint = self.endpoint(handle).await?;
-        let ownership = self.acquire_receiver_lease(&endpoint, None).await?;
-        let url = match &identity {
-            Some(identity) => endpoint.conversation_for_receipt(identity)?,
-            None => endpoint.conversation(slot.as_str())?,
-        };
-        let socket = self
-            .exchange_on_receiver(
-                &endpoint,
-                ownership.as_ref().map(ownership::AcquiredLease::as_lease),
-                ownership.as_ref().map(|_| slot),
-                || async {
-                    self.check_direct_mutation_receiver(&endpoint).await?;
-                    self.connect_url(&endpoint, slot, url, None, RuntimeWorkloadClass::Continuity)
-                        .await
-                },
+        let (epochs, (_opening_guard, mut retired)) = {
+            let mut state = self.state.lock().await;
+            let epochs = (
+                state.runtime_epochs.get(&key.0).copied().unwrap_or(0),
+                state.slot_epochs.get(&key).copied().unwrap_or(0),
+            );
+            (
+                epochs,
+                native_transport::ephemeral::register_opening_attachment(&mut state, handle),
             )
-            .await?;
-        let subscription = match (&self.subscriptions, settings.own_credential) {
-            (Some(source), true) => Some(super::super::subscriptions::HostedSubscriptionBinding {
-                source: source.clone(),
-                sandbox_id: self.binding(handle).await?.sandbox_id,
-                runtime: handle.clone(),
-                agent: slot.clone(),
-            }),
-            _ => None,
         };
-        self.pin_output_policy(&mut settings);
-        let prompt = settings.recovered_prompt.take();
-        let trace_identity = identity
-            .as_ref()
-            .map_or(conversation_id, |value| value.rt_op_id.as_str());
-        let opening = super::super::startup_timing::with_operation(
-            trace_identity,
-            authority_fence,
-            Bridge::open_with_relay_policy(
-                socket,
-                slot.as_str(),
-                cwd.to_owned(),
-                (settings, subscription, (self.bounded_update_relay, None)),
-                Some(conversation_id.to_owned()),
-                prompt,
-                updates,
-            ),
-        );
-        let opened = if let (Some(identity), Some(stream)) = (identity.clone(), pinned_stream) {
-            observe_attachment_stream(identity, stream, opening).await?
-        } else {
-            opening.await?
+        let open_phase = async {
+            let (identity, pinned_stream) = self
+                .attachment_identity(&key, authority_fence, conversation_id)
+                .await?;
+            let endpoint = self.endpoint(handle).await?;
+            let ownership = self.acquire_receiver_lease(&endpoint, None).await?;
+            let url = match &identity {
+                Some(identity) => endpoint.conversation_for_receipt(identity)?,
+                None => endpoint.conversation(slot.as_str())?,
+            };
+            let socket = self
+                .exchange_on_receiver(
+                    &endpoint,
+                    ownership.as_ref().map(ownership::AcquiredLease::as_lease),
+                    ownership.as_ref().map(|_| slot),
+                    || async {
+                        self.check_direct_mutation_receiver(&endpoint).await?;
+                        self.connect_url(
+                            &endpoint,
+                            slot,
+                            url,
+                            None,
+                            RuntimeWorkloadClass::Continuity,
+                        )
+                        .await
+                    },
+                )
+                .await?;
+            let subscription = match (&self.subscriptions, settings.own_credential) {
+                (Some(source), true) => {
+                    Some(super::super::subscriptions::HostedSubscriptionBinding {
+                        source: source.clone(),
+                        sandbox_id: self.binding(handle).await?.sandbox_id,
+                        runtime: handle.clone(),
+                        agent: slot.clone(),
+                    })
+                }
+                _ => None,
+            };
+            self.pin_output_policy(&mut settings);
+            let prompt = settings.recovered_prompt.take();
+            let trace_identity = identity
+                .as_ref()
+                .map_or(conversation_id, |value| value.rt_op_id.as_str());
+            let opening = super::super::startup_timing::with_operation(
+                trace_identity,
+                authority_fence,
+                Bridge::open_with_relay_policy(
+                    socket,
+                    slot.as_str(),
+                    cwd.to_owned(),
+                    (settings, subscription, (self.bounded_update_relay, None)),
+                    Some(conversation_id.to_owned()),
+                    prompt,
+                    updates,
+                ),
+            );
+            let opened = if let (Some(identity), Some(stream)) = (identity.clone(), pinned_stream) {
+                observe_attachment_stream(identity, stream, opening).await?
+            } else {
+                opening.await?
+            };
+            Ok::<_, AdapterError>((endpoint, ownership, opened))
         };
-        let selected_receiver = match &ownership {
-            Some(lease) => {
-                lease
-                    .as_lease()
-                    .check_control(self, &endpoint, Some(slot))
-                    .await
+        let retired_error =
+            || AdapterError::Unavailable("agent link was closed or retired while opening".into());
+        let (endpoint, ownership, opened) = tokio::select! { biased;
+            _ = retired.wait_for(|cancelled| *cancelled) => return Err(retired_error()),
+            result = open_phase => result?,
+        };
+        let receiver_check = async {
+            match &ownership {
+                Some(lease) => {
+                    lease
+                        .as_lease()
+                        .check_control(self, &endpoint, Some(slot))
+                        .await
+                }
+                None => self.check_direct_mutation_receiver(&endpoint).await,
             }
-            None => self.check_direct_mutation_receiver(&endpoint).await,
+        };
+        let selected_receiver = tokio::select! { biased;
+            _ = retired.wait_for(|cancelled| *cancelled) => Err(retired_error()),
+            result = receiver_check => result,
         };
         let exact_attachment = selected_receiver.and_then(|()| {
             if opened.channel.conversation_id.as_deref() == Some(conversation_id) {

@@ -256,9 +256,9 @@ impl AgentWorker {
     ) -> bool {
         // Discovery proves recovery ineligibility for this observation. Only a
         // matching attachment can still need maintenance.
-        self.config.skip_ineligible_reconciliation
-            && !candidate.recovery_eligible
-            && !self.dependencies.registry.target_is_attached(target)
+        !self.dependencies.registry.target_is_attached(target)
+            && ((self.config.skip_ineligible_reconciliation && !candidate.recovery_eligible)
+                || self.defer_idle_ready(candidate))
     }
 
     async fn reconcile_candidate_with_ownership(
@@ -338,6 +338,7 @@ impl AgentWorker {
                 .owned_target_is_recording(target, &authority.token)
         });
         if attached {
+            self.clear_on_demand_attachment(&candidate.agent_id);
             self.complete_attached_retirement(connection_scope.0, target)
                 .await?;
             // The scan already validated this monotonic applied revision.
@@ -430,7 +431,7 @@ impl AgentWorker {
         // The same sweep already validated the entire Agent. A paused,
         // stopping or already scheduled candidate cannot be recovered
         // by this observation. Changes remain visible on the next sweep.
-        if !candidate.recovery_eligible {
+        if !candidate.recovery_eligible || self.defer_idle_ready(&candidate) {
             counts.recovery_deferred += 1;
             return Ok(());
         }

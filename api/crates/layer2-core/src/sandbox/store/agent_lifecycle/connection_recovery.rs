@@ -14,6 +14,9 @@ pub struct AgentConnectionRecoveryCandidate {
     /// A validated discovery observation may skip a no-op recovery read. This
     /// is not write authority: eligible recovery still rereads and fences state.
     pub recovery_eligible: bool,
+    /// Whether the Agent has active work (`Working`/`WaitingApproval`, active
+    /// turn, or unsettled first message) requiring eager background attachment.
+    pub active_work: bool,
     /// Monotonic applied revision from the same validated Agent observation.
     /// This can skip completed maintenance, never authorize a new write.
     pub managed_guidance_revision: u64,
@@ -40,6 +43,7 @@ impl AgentConnectionRecoveryCandidate {
             runtime_generation,
             revision: agent.revision,
             recovery_eligible: can_reattach(agent),
+            active_work: needs_eager_attachment(agent),
             managed_guidance_revision: agent.conversation.managed_guidance_revision,
             managed_context_eligible: crate::sandbox::agent_live_skills::idle(agent)
                 && agent.settings().validate().is_ok(),
@@ -57,4 +61,14 @@ fn can_reattach(agent: &Agent) -> bool {
                 && lease.phase == OpExecPhase::Executing
                 && lease.op_fence == agent.operation_fence()
         })
+}
+
+fn needs_eager_attachment(agent: &Agent) -> bool {
+    !matches!(agent.status, AgentStatus::Ready)
+        || agent.conversation.active_turn.is_some()
+        || agent
+            .conversation
+            .first_message
+            .as_ref()
+            .is_some_and(|first| !first.is_terminal())
 }

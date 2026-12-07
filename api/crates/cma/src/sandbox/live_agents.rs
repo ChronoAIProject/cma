@@ -23,6 +23,7 @@ mod recovery_output_tests;
 mod updates;
 pub(crate) use recovery::{
     DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity, LiveAgentConnectionLossHandler,
+    OnDemandAttachments,
 };
 #[cfg(not(test))]
 use updates::spawn_update_task;

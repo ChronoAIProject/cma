@@ -394,3 +394,84 @@ fn serve_endpoint(
         }
     })
 }
+
+#[tokio::test]
+async fn retire_cancels_inflight_attach_agent_immediately() {
+    let provider = listener().await;
+    let provider_addr = provider.local_addr().unwrap();
+    let runtime = listener().await;
+    let runtime_addr = runtime.local_addr().unwrap();
+    let provider_task = serve_endpoint(
+        provider,
+        serde_json::json!({ "endpoint": format!("{runtime_addr}/proxy/3001") }),
+        1,
+    );
+    let init_received = Arc::new(tokio::sync::Notify::new());
+    let init_seen = Arc::clone(&init_received);
+    let runtime_task = tokio::spawn(async move {
+        let (stream, _) = runtime.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        socket
+            .send(Message::Text(
+                serde_json::json!({
+                    "t": "ready",
+                    "wireVersion": 1,
+                    "lanes": ["ctl", "conv"],
+                    "agentId": "agent-1",
+                    "outputAcknowledgement": {
+                        "version": 1,
+                        "streamId": uuid::Uuid::from_u128(1),
+                    }
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+        let initialize = receive_websocket_json(&mut socket).await;
+        assert_eq!(initialize["method"], "initialize");
+        init_seen.notify_one();
+        // Hold the socket open without replying to `initialize` until client drops it.
+        while let Some(Ok(_)) = socket.next().await {}
+    });
+
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        format!("http://{provider_addr}"),
+        "provider-secret",
+    ))
+    .unwrap();
+    let handle = RuntimeHandle::new("runtime-1");
+    transport
+        .bind_runtime(&handle, "logical-sandbox")
+        .await
+        .unwrap();
+    let (updates, _received) = tokio::sync::mpsc::channel(8);
+    let attach_transport = transport.clone();
+    let attach_handle = handle.clone();
+    let attach_task = tokio::spawn(async move {
+        attach_transport
+            .attach_agent(
+                &attach_handle,
+                &AgentSlot::new("agent-1"),
+                7,
+                "conversation-1",
+                "/home/workspace/.worktrees/worktree",
+                open::attachment_settings(),
+                updates,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), init_received.notified())
+        .await
+        .expect("runtime received ACP initialize");
+    transport.retire(&handle).await.unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(2), attach_task)
+        .await
+        .expect("retire cancels in-flight attach_agent immediately")
+        .unwrap();
+    assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+    provider_task.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), runtime_task)
+        .await
+        .expect("runtime socket closes when cancelled")
+        .unwrap();
+}

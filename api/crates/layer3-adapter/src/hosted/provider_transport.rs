@@ -82,6 +82,8 @@ struct TransportState {
     native_http:
         BTreeMap<(RuntimeHandle, native_pool::NativeHttpLane), Arc<native_pool::NativeHttpSlot>>,
     native_ephemeral: BTreeMap<RuntimeHandle, Vec<native_transport::ephemeral::EphemeralFence>>,
+    opening_attachments:
+        BTreeMap<RuntimeHandle, Vec<std::sync::Weak<tokio::sync::watch::Sender<bool>>>>,
     open_control_active: Arc<std::sync::Mutex<std::collections::BTreeSet<RuntimeHandle>>>,
     ownership_renewals: Arc<std::sync::Mutex<BTreeMap<RuntimeHandle, usize>>>,
     receiver_leases: BTreeMap<(String, String), ownership::ParkedReceiverLease>,
