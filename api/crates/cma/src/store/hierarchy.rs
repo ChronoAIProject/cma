@@ -209,7 +209,8 @@ impl HierarchyReadStore for MongoSandboxStore {
         status: Option<SandboxStatus>,
         exclude_retired: bool,
         page: &PageRequest,
-    ) -> Result<Option<Page<layer2_core::sandbox::SandboxDetailRecord>>, SandboxStoreError> {
+    ) -> Result<Option<Page<layer2_core::sandbox::SandboxSummaryLineageRecord>>, SandboxStoreError>
+    {
         snapshot::list_owner_details_page(self, owner, status, exclude_retired, page).await
     }
 

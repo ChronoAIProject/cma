@@ -81,7 +81,7 @@ impl HierarchyReadService {
             let selected: Vec<Sandbox> = detail_page
                 .items
                 .iter()
-                .map(|record| record.sandbox().clone())
+                .map(|record| record.sandbox.clone())
                 .collect();
             if let Err(error) =
                 validate_personal_page(caller, query, selected.iter(), detail_page.next.as_deref())
@@ -103,13 +103,7 @@ impl HierarchyReadService {
             let projected = detail_page
                 .items
                 .into_iter()
-                .map(|record| {
-                    let view = sandbox_view(record)?;
-                    Ok(SandboxHierarchySummary {
-                        sandbox: view.sandbox,
-                        counts: view.counts,
-                    })
-                })
+                .map(sandbox_summary)
                 .collect::<Result<Vec<_>, HierarchyReadError>>();
             tokio::time::timeout(
                 Duration::from_secs(15),

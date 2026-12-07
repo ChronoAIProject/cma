@@ -5,14 +5,17 @@ use std::time::Duration;
 use layer2_core::ids::{SandboxId, SubjectId};
 use layer2_core::sandbox::store::{Page, PageRequest, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{
-    Sandbox, SandboxAgentLineage, SandboxDetailRecord, SandboxStatus, Workspace, Worktree,
+    Sandbox, SandboxAgentLineage, SandboxDetailRecord, SandboxStatus, SandboxSummaryLineageRecord,
+    SandboxWorkspaceLineage, SandboxWorktreeLineage, Workspace, Worktree,
 };
 use mongodb::bson::{Bson, Document};
 use mongodb::error::ErrorKind;
 
 use super::agent_projection::{AgentReader as _, Projected};
 use super::*;
-use crate::store::sandbox_mongo::RESOURCE_POLICIES;
+use crate::store::sandbox_mongo::{
+    i64_field_matches, require_version, signed, string_field_matches, RESOURCE_POLICIES,
+};
 
 // Leave more than the fixed envelope overhead under Mongo's per-document limit.
 const ENVELOPE_SAFE_BYTES: i32 = 16 * 1024 * 1024 - 256;
@@ -260,8 +263,8 @@ fn assemble_results(
     results
 }
 
-/// Select a bounded page of personal Sandboxes and their projected hierarchy
-/// children in one snapshot aggregate. Returns `Ok(None)` only when a joined
+/// Select a bounded page of personal Sandboxes and minimal child lineage
+/// projections in one snapshot aggregate. Returns `Ok(None)` only when a joined
 /// row exceeds Mongo's 16 MiB BSON ceiling so the caller can fall back to the
 /// unjoined root + `$unionWith` detail path.
 pub(super) async fn list_owner_details_once(
@@ -271,7 +274,7 @@ pub(super) async fn list_owner_details_once(
     exclude_retired: bool,
     page: &PageRequest,
     session: &mut ClientSession,
-) -> Result<Option<Page<SandboxDetailRecord>>, Error> {
+) -> Result<Option<Page<SandboxSummaryLineageRecord>>, Error> {
     if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
         return Err(SandboxStoreError::InvalidPage.into());
     }
@@ -283,9 +286,9 @@ pub(super) async fn list_owner_details_once(
     ));
     let mut agent_lookup = doc! {
         "from": store.agents.name(),
-        "localField": "sandbox._id",
+        "localField": "_id",
         "foreignField": "sandbox_id",
-        "as": "agents",
+        "as": "inventory_agents",
     };
     if let Some(projection) = Projected::projection() {
         agent_lookup.insert("pipeline", vec![doc! { "$project": projection }]);
@@ -301,19 +304,19 @@ pub(super) async fn list_owner_details_once(
         } },
         doc! { "$match": { "inventory_policy.owner_kind": { "$ne": "organization" } } },
         doc! { "$limit": i64::from(page.limit) + 1 },
-        doc! { "$project": { "_id": 0, "sandbox": "$$ROOT", "inventory_policy": "$inventory_policy" } },
-        doc! { "$unset": "sandbox.inventory_policy" },
         doc! { "$lookup": {
             "from": store.workspaces.name(),
-            "localField": "sandbox._id",
+            "localField": "_id",
             "foreignField": "sandbox_id",
-            "as": "workspaces",
+            "pipeline": [doc! { "$project": workspace_lineage_projection() }],
+            "as": "inventory_workspaces",
         } },
         doc! { "$lookup": {
             "from": store.worktrees.name(),
-            "localField": "sandbox._id",
+            "localField": "_id",
             "foreignField": "sandbox_id",
-            "as": "worktrees",
+            "pipeline": [doc! { "$project": worktree_lineage_projection() }],
+            "as": "inventory_worktrees",
         } },
         doc! { "$lookup": agent_lookup },
     ];
@@ -337,23 +340,17 @@ pub(super) async fn list_owner_details_once(
             Err(error) => return Err(error.into()),
         }
         let mut row = cursor.deserialize_current()?;
-        let Some(Bson::Document(sandbox_doc)) = row.remove("sandbox") else {
-            return Err(corrupt_row().into());
-        };
-        let sandbox = read_sandbox(&sandbox_doc)?;
+        let sandbox = read_sandbox(&row)?;
         super::super::validate_inventory_policy(&row, &sandbox)?;
-        let mut workspaces = decode_docs(&mut row, "workspaces", read_workspace)?;
-        workspaces.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
-        let mut worktrees = decode_docs(&mut row, "worktrees", read_worktree)?;
-        worktrees.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
-        let mut agents = decode_docs(&mut row, "agents", Projected::read)?;
-        agents.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
-        items.push(SandboxDetailRecord::Projected(SandboxHierarchyRecord {
+        let workspaces = decode_docs(&mut row, "inventory_workspaces", read_workspace_lineage)?;
+        let worktrees = decode_docs(&mut row, "inventory_worktrees", read_worktree_lineage)?;
+        let agents = decode_docs(&mut row, "inventory_agents", Projected::read)?;
+        items.push(SandboxSummaryLineageRecord {
             sandbox,
             workspaces,
             worktrees,
             agents,
-        }));
+        });
     }
     let has_more = items.len() > usize::from(page.limit);
     if has_more {
@@ -363,11 +360,63 @@ pub(super) async fn list_owner_details_once(
         items
             .last()
             .expect("a bounded page has a last sandbox")
-            .sandbox()
+            .sandbox
             .id
             .to_string()
     });
     Ok(Some(Page { items, next }))
+}
+
+fn workspace_lineage_projection() -> Document {
+    doc! {
+        "_id": 1, "document_schema_version": 1,
+        "sandbox_id": 1, "owner": 1, "revision": 1,
+        "record.id": 1, "record.sandbox_id": 1, "record.owner": 1, "record.revision": 1,
+    }
+}
+
+fn worktree_lineage_projection() -> Document {
+    doc! {
+        "_id": 1, "document_schema_version": 1,
+        "workspace_id": 1, "sandbox_id": 1, "owner": 1, "revision": 1,
+        "record.id": 1, "record.workspace_id": 1, "record.sandbox_id": 1,
+        "record.owner": 1, "record.revision": 1, "record.agent_id": 1,
+    }
+}
+
+fn read_workspace_lineage(
+    document: &Document,
+) -> Result<SandboxWorkspaceLineage, SandboxStoreError> {
+    crate::store::work_schema::require(document).map_err(SandboxStoreError::Corrupt)?;
+    let record = document.get_document("record").map_err(|_| corrupt_row())?;
+    let workspace: SandboxWorkspaceLineage =
+        mongodb::bson::deserialize_from_document(record.clone()).map_err(|_| corrupt_row())?;
+    let revision = signed(workspace.revision, "workspace revision").map_err(|_| corrupt_row())?;
+    if !string_field_matches(document, "_id", workspace.id.as_str())
+        || !string_field_matches(document, "sandbox_id", workspace.sandbox_id.as_str())
+        || !string_field_matches(document, "owner", workspace.owner.as_str())
+        || !i64_field_matches(document, "revision", revision)
+    {
+        return Err(corrupt_row());
+    }
+    Ok(workspace)
+}
+
+fn read_worktree_lineage(document: &Document) -> Result<SandboxWorktreeLineage, SandboxStoreError> {
+    require_version(document).map_err(SandboxStoreError::Corrupt)?;
+    let record = document.get_document("record").map_err(|_| corrupt_row())?;
+    let worktree: SandboxWorktreeLineage =
+        mongodb::bson::deserialize_from_document(record.clone()).map_err(|_| corrupt_row())?;
+    let revision = signed(worktree.revision, "worktree revision").map_err(|_| corrupt_row())?;
+    if !string_field_matches(document, "_id", worktree.id.as_str())
+        || !string_field_matches(document, "workspace_id", worktree.workspace_id.as_str())
+        || !string_field_matches(document, "sandbox_id", worktree.sandbox_id.as_str())
+        || !string_field_matches(document, "owner", worktree.owner.as_str())
+        || !i64_field_matches(document, "revision", revision)
+    {
+        return Err(corrupt_row());
+    }
+    Ok(worktree)
 }
 
 fn decode_docs<T>(

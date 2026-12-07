@@ -142,7 +142,7 @@ pub(super) async fn list_owner_details_page(
     exclude_retired: bool,
     page: &layer2_core::sandbox::store::PageRequest,
 ) -> Result<
-    Option<layer2_core::sandbox::store::Page<layer2_core::sandbox::SandboxDetailRecord>>,
+    Option<layer2_core::sandbox::store::Page<layer2_core::sandbox::SandboxSummaryLineageRecord>>,
     SandboxStoreError,
 > {
     if page.limit == 0 || page.limit > layer2_core::sandbox::store::MAX_PAGE_SIZE {
