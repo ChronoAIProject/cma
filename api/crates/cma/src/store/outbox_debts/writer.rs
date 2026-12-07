@@ -12,7 +12,7 @@ impl From<GuardedWriteError> for WriterError {
 }
 
 impl PendingIntent {
-    fn immutable_payload(
+    pub(super) fn immutable_payload(
         &self,
         origin: &Origin,
     ) -> Result<(CompensationDebtKind, Document), WriterError> {

@@ -135,6 +135,47 @@ pub(super) async fn read_batch(
     ))
 }
 
+pub(super) async fn list_owner_details_page(
+    store: &MongoSandboxStore,
+    owner: &layer2_core::ids::SubjectId,
+    status: Option<layer2_core::sandbox::SandboxStatus>,
+    exclude_retired: bool,
+    page: &layer2_core::sandbox::store::PageRequest,
+) -> Result<
+    Option<layer2_core::sandbox::store::Page<layer2_core::sandbox::SandboxDetailRecord>>,
+    SandboxStoreError,
+> {
+    if page.limit == 0 || page.limit > layer2_core::sandbox::store::MAX_PAGE_SIZE {
+        return Err(SandboxStoreError::InvalidPage);
+    }
+    for _ in 0..TRANSACTION_ATTEMPTS {
+        let mut session = store
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(super::unavailable)?;
+        match batch_page::list_owner_details_once(
+            store,
+            owner,
+            status,
+            exclude_retired,
+            page,
+            &mut session,
+        )
+        .await
+        {
+            Ok(value) => return Ok(value),
+            Err(Error::Domain(error)) => return Err(error),
+            Err(Error::Driver(error)) if is_transient(&error) => continue,
+            Err(Error::Driver(error)) => return Err(super::unavailable(error)),
+        }
+    }
+    Err(SandboxStoreError::Unavailable(
+        "hierarchy snapshot retry budget exhausted".into(),
+    ))
+}
+
 async fn read_in_snapshot(
     store: &MongoSandboxStore,
     target: &Target<'_>,

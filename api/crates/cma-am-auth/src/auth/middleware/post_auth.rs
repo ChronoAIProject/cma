@@ -23,6 +23,7 @@ pub(super) struct PostAuthInput {
     matched_path: Option<String>,
     audit_actor: Option<VerifiedActor>,
     owner_session: bool,
+    personal_sandbox_list: bool,
 }
 
 impl PostAuthInput {
@@ -33,15 +34,20 @@ impl PostAuthInput {
         owner_session: bool,
         verified_proxy: bool,
     ) -> Self {
+        let matched_path = request
+            .extensions()
+            .get::<MatchedPath>()
+            .map(|path| path.as_str().to_owned());
+        let personal_sandbox_list = request.method() == Method::GET
+            && matched_path.as_deref() == Some("/api/v1/sandboxes")
+            && super::is_personal_inventory(request);
         Self {
             method: request.method().clone(),
             path: request.uri().path().to_owned(),
-            matched_path: request
-                .extensions()
-                .get::<MatchedPath>()
-                .map(|path| path.as_str().to_owned()),
+            matched_path,
             audit_actor: verified_audit_actor(auth, request, resolved, verified_proxy),
             owner_session,
+            personal_sandbox_list,
         }
     }
 }
@@ -57,6 +63,7 @@ pub(super) async fn verify(
         matched_path,
         audit_actor,
         owner_session,
+        personal_sandbox_list,
     } = input;
     let matched_path = matched_path.as_deref();
     // Standing, ingress audit binding, and read-only immutable API custody
@@ -69,6 +76,7 @@ pub(super) async fn verify(
             matched_path,
             &resolved.subject,
             owner_session,
+            personal_sandbox_list,
         ),
         async {
             match audit_actor {

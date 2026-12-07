@@ -110,6 +110,7 @@ pub(super) async fn compose(
     let adapter = adapters.owned;
     let auth = credentials::authentication(config, &stores, &users, &activity, settings.clone())?
         .with_account_standing(standing.clone())
+        .with_deferred_personal_sandbox_list_standing(true)
         .with_account_deletion_enabled(config.account_deletion_enabled)
         .with_creation_outcomes_enabled(creation_outcomes.is_some())
         .with_privacy_export_enabled(config.features.privacy_export_enabled);

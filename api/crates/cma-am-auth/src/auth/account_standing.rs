@@ -174,6 +174,9 @@ impl AccountStanding for ErasingSnapshot {
     async fn authoritative(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
         self.point_read(subject).await
     }
+    fn cached_denial(&self, subject: &SubjectId) -> bool {
+        ErasingSnapshot::cached_denial(self, &subject_hash(subject))
+    }
     fn insert_local(&self, hash: &str) {
         let mut state = self.state.write().expect("standing snapshot lock");
         state.generation = state
@@ -204,6 +207,18 @@ impl AuthState {
         Arc::get_mut(&mut self)
             .expect("standing configured before sharing auth")
             .standing = standing;
+        self
+    }
+    /// Skip the redundant opening linearizable standing read for read-only
+    /// personal `GET /api/v1/sandboxes` when the router enforces the stricter
+    /// final release-fence standing check before returning any response.
+    pub fn with_deferred_personal_sandbox_list_standing(
+        mut self: Arc<Self>,
+        enabled: bool,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("standing deferral configured before sharing auth")
+            .defer_personal_sandbox_list_standing = enabled;
         self
     }
     pub fn with_account_deletion_enabled(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
@@ -253,7 +268,14 @@ impl AuthState {
         matched_path: Option<&str>,
         subject: &SubjectId,
         owner_session: bool,
+        personal_sandbox_list: bool,
     ) -> Result<Option<OpeningAccountStanding>, Response> {
+        if self.defer_personal_sandbox_list_standing && personal_sandbox_list {
+            if self.standing.cached_denial(subject) {
+                return Err(deletion_problem());
+            }
+            return Ok(None);
+        }
         let reuse_opening = matches!(
             (method, matched_path),
             (

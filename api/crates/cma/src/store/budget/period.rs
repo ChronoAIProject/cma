@@ -35,13 +35,25 @@ pub(super) async fn fenced_snapshot(
     owner: &SubjectId,
     session: &mut ClientSession,
 ) -> Result<PolicySnapshot, ApplyError> {
-    let document = store
-        .budget_settings
-        .find_one(doc! {"_id": "platform"})
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or_else(|| domain(BudgetError::Unavailable))?;
+    fenced_snapshot_with_document(store, owner, None, session).await
+}
+
+pub(super) async fn fenced_snapshot_with_document(
+    store: &MongoSandboxStore,
+    owner: &SubjectId,
+    prefetched: Option<Document>,
+    session: &mut ClientSession,
+) -> Result<PolicySnapshot, ApplyError> {
+    let document = match prefetched {
+        Some(document) => document,
+        None => store
+            .budget_settings
+            .find_one(doc! {"_id": "platform"})
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or_else(|| domain(BudgetError::Unavailable))?,
+    };
     let snapshot = snapshot(&document, Some(owner)).map_err(domain)?;
     store.note_platform_enabled(snapshot.platform.is_some());
     let has_session_ceiling = matches!(
@@ -264,6 +276,7 @@ pub(crate) async fn require_open_with(
     require_open_read(settings, rows, now, cause, false, session).await
 }
 
+#[cfg(test)]
 async fn require_open_read(
     settings: &Collection<Document>,
     rows: &Collection<Document>,
@@ -340,15 +353,21 @@ pub(in crate::store) async fn require_open(
     cause: AdmissionCause,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    require_open_read(
+    let Some(snapshot) = read_snapshot(&store.budget_settings, None, session).await? else {
+        store.note_platform_enabled(false);
+        return Ok(());
+    };
+    store.note_platform_enabled(snapshot.platform.is_some());
+    require_snapshot_spend_open(
         &store.budget_settings,
         &store.model_budget,
+        &snapshot,
         now,
-        cause,
         store.platform_counter_shards,
         session,
     )
-    .await
+    .await?;
+    require_operator_open(&snapshot, cause)
 }
 
 /// Count-bearing admissions use the same protected document for every cap.

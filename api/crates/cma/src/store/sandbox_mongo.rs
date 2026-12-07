@@ -353,6 +353,7 @@ impl MongoSandboxStore {
         let mut store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
         store.startup_document_containment = startup_document_containment;
         super::budget::initialize_settings(&database, initial_settings).await?;
+        store.seed_platform_enabled_hint().await;
         store.prepare_indexes().await?;
         super::sandbox_usage::interval_index::ensure(&database).await?;
         tracing::info!(database = name, "sandbox-model Mongo store ready");
@@ -374,6 +375,7 @@ impl MongoSandboxStore {
         let bindings = super::bindings::BindingCollections::open(&database, observer).await?;
         let mut store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
         store.startup_document_containment = startup_document_containment;
+        store.seed_platform_enabled_hint().await;
         Ok(store)
     }
 

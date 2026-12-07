@@ -296,6 +296,7 @@ pub(in crate::store) async fn finish_seal(
                 &now,
                 &deferred.lease,
                 deferred.agents,
+                prefetch.unfinished_commands,
             )
             .await?
         }
