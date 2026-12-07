@@ -294,11 +294,11 @@ impl SandboxWorker {
         let allocate = crate::sandbox::home_native::COLD_CREATE_ALLOCATION
             .scope((), self.bind_cold_runtime(store, ctx, parent.clone()));
         let (bound, material) = tokio::join!(allocate, mint);
-        bound?;
+        let freshly_bound = bound?;
         let material = material?;
         timing.completed("cold_runtime_and_credential_ready");
         let (parent, credential, bootstrap) = self
-            .execute_cold_bootstrap(store, ctx, plan, material)
+            .execute_cold_bootstrap_with_bound(store, ctx, plan, material, freshly_bound)
             .await?;
         timing.completed("cold_bootstrap_confirmed");
         Ok(ColdCreateReceipt {
