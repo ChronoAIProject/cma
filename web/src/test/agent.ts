@@ -3,6 +3,20 @@ import type { CmaWebClient } from '../api/client';
 import { testClient } from './client';
 import { sandboxFixture, workspaceFixture } from './hierarchy';
 
+type AgentDeliverables = NonNullable<CmaWebClient['deliverables']>;
+
+export function agentDeliverables(overrides: Partial<AgentDeliverables>): AgentDeliverables {
+  const unexpected = async () => {
+    throw new Error('Unexpected deliverable request');
+  };
+  return {
+    answerDeliverables: unexpected,
+    readAnswerDeliverable: unexpected,
+    downloadAnswerDeliverable: unexpected,
+    ...overrides,
+  };
+}
+
 export function agentClient(overrides: Partial<CmaWebClient> = {}): CmaWebClient {
   return testClient({
     listSandboxes: async () => ({ items: [sandboxFixture()] }),
