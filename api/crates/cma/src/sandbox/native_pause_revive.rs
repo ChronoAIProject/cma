@@ -179,12 +179,13 @@ impl SandboxWorker {
             .require_lifecycle_restore(sandbox)
             .await
             .map_err(|_| PhaseBError::Fatal)?;
-        let now_ms = store
+        let clock_started = tokio::time::Instant::now();
+        let initial_now_ms = store
             .sandbox_phases("reviving")
             .server_time_ms()
             .await
             .map_err(|_| retry())?;
-        let now = u64::try_from(now_ms)
+        let now = u64::try_from(initial_now_ms)
             .ok()
             .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
             .ok_or(PhaseBError::Fatal)?;
@@ -301,30 +302,20 @@ impl SandboxWorker {
                 },
             ));
         }
-        // Restore provenance, credential issuance and the boot can outlast
-        // the expiry read with the inputs while renewal keeps custody live.
-        // Sample the clock first, then re-read the same custody behind the
-        // server's `$$NOW` guard: custody found live after the sample was
-        // live at it, even if renewal extended it in between. Only a lease
-        // that really expired loses custody.
-        let now_ms = store
-            .sandbox_phases("reviving")
-            .server_time_ms()
-            .await
-            .map_err(|_| retry())?;
-        let lease = store
-            .read_retained_revive_lease(ctx)
-            .await
-            .map_err(|_| retry())?
-            .filter(|lease| lease.renews(&inputs.lease))
-            .ok_or(PhaseBError::CustodyLost)?;
-        if now_ms >= lease.lease_until_ms {
-            return Err(PhaseBError::CustodyLost);
-        }
+        let custody_lease = crate::sandbox::receiver_incarnation::verify_bound_revive_custody(
+            store,
+            ctx,
+            &inputs.lease,
+            initial_now_ms,
+            clock_started,
+        )
+        .await
+        .map_err(|_| retry())?
+        .ok_or(PhaseBError::CustodyLost)?;
         let batch = RetainedReopenBatch::new(
             ReopenAuthority {
-                lease: &lease,
-                originating_fence: lease.originating_fence(),
+                lease: &custody_lease.lease,
+                originating_fence: custody_lease.lease.originating_fence(),
                 owner_epoch: ctx.owner_epoch,
                 runtime: RuntimeIdentity {
                     sandbox_id: observed.sandbox_id.clone(),
@@ -333,7 +324,7 @@ impl SandboxWorker {
                     boot_id: observed.boot_id.clone(),
                 },
                 attempt: ReopenAttempt::Revive,
-                now_ms,
+                now_ms: custody_lease.now_ms,
             },
             credential,
             inputs.tombstones,

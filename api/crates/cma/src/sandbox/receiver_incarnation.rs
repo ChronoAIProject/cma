@@ -1,9 +1,15 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::receiver_incarnation::ReceiverIncarnation;
 use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::{AdapterError, RuntimeHandle, RuntimeStatus, SandboxAdapter};
+
+pub(super) struct VerifiedReviveCustody {
+    pub(super) now_ms: i64,
+    pub(super) lease: ActiveOpLease,
+}
 
 /// Take the ownership watermark from the authenticated, verified replacement.
 /// Placement and Mongo custody still have to match at the bind and challenge.
@@ -53,8 +59,46 @@ pub(super) async fn bind_verified_receiver(
     let mut expected = ctx.clone();
     expected.owner_epoch = owner.epoch;
     expected.lease.lease_until_ms = current.lease.lease_until_ms;
-    if current != expected {
+    if current != expected || current.lease.lease_until_ms < ctx.lease.lease_until_ms {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(current)
+}
+
+/// Confirm retained Revive custody from the already-bound `OperationContext`
+/// using a monotonic upper bound on the Mongo server clock. Falls back to a
+/// live server-clock and lease read only if that conservative bound reaches
+/// lease expiry or the hard deadline.
+pub(super) async fn verify_bound_revive_custody(
+    store: &MongoSandboxStore,
+    bound: &OperationContext,
+    initial_lease: &ActiveOpLease,
+    clock_sample_ms: i64,
+    clock_started: tokio::time::Instant,
+) -> Result<Option<VerifiedReviveCustody>, SandboxStoreError> {
+    if !bound.lease.renews(initial_lease) {
+        return Ok(None);
+    }
+    let elapsed_ms = i64::try_from(clock_started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    let estimated_now_ms = clock_sample_ms.saturating_add(elapsed_ms);
+    if estimated_now_ms < bound.lease.lease_until_ms
+        && estimated_now_ms < bound.lease.deadline_at_ms
+    {
+        return Ok(Some(VerifiedReviveCustody {
+            now_ms: estimated_now_ms,
+            lease: bound.lease.clone(),
+        }));
+    }
+    let now_ms = store.sandbox_phases("reviving").server_time_ms().await?;
+    let Some(lease) = store
+        .read_retained_revive_lease(bound)
+        .await?
+        .filter(|lease| lease.renews(initial_lease))
+    else {
+        return Ok(None);
+    };
+    if now_ms >= lease.lease_until_ms {
+        return Ok(None);
+    }
+    Ok(Some(VerifiedReviveCustody { now_ms, lease }))
 }

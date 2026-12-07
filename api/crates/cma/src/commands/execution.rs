@@ -63,15 +63,6 @@ fn inspect_lineage_target(
     sandbox: &Sandbox,
     command: &AdmittedAgentCommand,
 ) -> Result<(), CommandReadiness> {
-    check_lineage_target(agent, sandbox, command, true)
-}
-
-pub(super) fn check_lineage_target(
-    agent: &Agent,
-    sandbox: &Sandbox,
-    command: &AdmittedAgentCommand,
-    log_not_ready: bool,
-) -> Result<(), CommandReadiness> {
     if !agent.status.is_live()
         || command.predates_owner_restart(agent)
         || agent.requested_stop_reason.is_some()
@@ -84,8 +75,19 @@ pub(super) fn check_lineage_target(
             CommandFailureCode::AgentUnavailable,
         ));
     }
-    if log_not_ready
-        && agent.status != AgentStatus::Ready
+    // A queued message targeting a paused Sandbox + paused Agent cannot claim
+    // the lane before revival is scheduled; jump straight to `prepare_queued`.
+    if sandbox.status == SandboxStatus::Paused
+        && agent.status == AgentStatus::Paused
+        && matches!(
+            command.receipt.envelope.command,
+            AgentCommand::Message { .. }
+        )
+        && !command.receipt.envelope.has_startup_command_authority()
+    {
+        return Err(CommandReadiness::NeedsPreparation);
+    }
+    if agent.status != AgentStatus::Ready
         && matches!(
             command.receipt.envelope.command,
             AgentCommand::Message { .. }
