@@ -75,7 +75,10 @@ impl RevisionRefresh {
             }
             AgentCommand::Interrupt
                 if agent.conversation.active_turn.is_some()
-                    && matches!(agent.status, AgentStatus::Working | AgentStatus::WaitingApproval)
+                    && matches!(
+                        agent.status,
+                        AgentStatus::Working | AgentStatus::WaitingApproval
+                    )
                     && agent.capabilities.supports(RuntimeCapability::Interrupt) =>
             {
                 Self::RetainedControl(AgentOperationKind::Interrupt)
@@ -189,7 +192,11 @@ fn retained_target_mismatches(
     let (conversation, updated) = (&agent.conversation, &updated_agent.conversation);
     let metadata_changed = updated.observations.metadata != conversation.observations.metadata;
     if conversation.last_seq <= updated.last_seq && metadata_changed {
-        comparable_agent.conversation.observations.metadata.clone_from(&conversation.observations.metadata);
+        comparable_agent
+            .conversation
+            .observations
+            .metadata
+            .clone_from(&conversation.observations.metadata);
     }
     if conversation.active_turn == updated.active_turn && conversation.last_seq <= updated.last_seq
     {
@@ -207,22 +214,44 @@ fn retained_target_mismatches(
         {
             comparable_agent.conversation.last_seq = conversation.last_seq;
         }
+        if conversation.active_turn.is_some() {
+            comparable_agent
+                .conversation
+                .turn_timeout
+                .clone_from(&conversation.turn_timeout);
+        }
         if usage_advanced {
-            comparable_agent.conversation.observations.usage.clone_from(&conversation.observations.usage);
+            comparable_agent
+                .conversation
+                .observations
+                .usage
+                .clone_from(&conversation.observations.usage);
         }
         if operation_advanced {
-            comparable_agent.conversation.operation.clone_from(&conversation.operation);
+            comparable_agent
+                .conversation
+                .operation
+                .clone_from(&conversation.operation);
             if updated.managed_guidance_revision >= conversation.managed_guidance_revision {
                 comparable_agent.conversation.managed_guidance_revision =
                     conversation.managed_guidance_revision;
             }
         }
         if first_message_advanced {
-            comparable_agent.conversation.first_message.clone_from(&conversation.first_message);
+            comparable_agent
+                .conversation
+                .first_message
+                .clone_from(&conversation.first_message);
         }
         if control == Some(AgentOperationKind::Interrupt)
-            && matches!(agent.status, AgentStatus::Working | AgentStatus::WaitingApproval)
-            && matches!(updated_agent.status, AgentStatus::Working | AgentStatus::WaitingApproval)
+            && matches!(
+                agent.status,
+                AgentStatus::Working | AgentStatus::WaitingApproval
+            )
+            && matches!(
+                updated_agent.status,
+                AgentStatus::Working | AgentStatus::WaitingApproval
+            )
         {
             comparable_agent.status = agent.status;
         }
@@ -232,7 +261,9 @@ fn retained_target_mismatches(
             AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
         )
         && updated.last_seq > conversation.last_seq
-        && updated.active_turn.is_none_or(|turn| turn <= updated.last_seq)
+        && updated
+            .active_turn
+            .is_none_or(|turn| turn <= updated.last_seq)
         && updated.managed_guidance_revision >= conversation.managed_guidance_revision
         && operation_progress(conversation, updated, true)
         && first_message_progress(conversation, updated, true)
@@ -242,20 +273,38 @@ fn retained_target_mismatches(
     {
         comparable_agent.status = agent.status;
         comparable_agent.conversation.active_turn = conversation.active_turn;
+        comparable_agent
+            .conversation
+            .turn_timeout
+            .clone_from(&conversation.turn_timeout);
         comparable_agent.conversation.last_seq = conversation.last_seq;
-        comparable_agent.conversation.operation.clone_from(&conversation.operation);
-        comparable_agent.conversation.first_message.clone_from(&conversation.first_message);
+        comparable_agent
+            .conversation
+            .operation
+            .clone_from(&conversation.operation);
+        comparable_agent
+            .conversation
+            .first_message
+            .clone_from(&conversation.first_message);
         comparable_agent.conversation.managed_guidance_revision =
             conversation.managed_guidance_revision;
         if monotonic_usage_totals(conversation, updated) {
-            comparable_agent.conversation.observations.usage.clone_from(&conversation.observations.usage);
+            comparable_agent
+                .conversation
+                .observations
+                .usage
+                .clone_from(&conversation.observations.usage);
         }
     }
     let mut comparable_sandbox = next.sandbox.clone();
     comparable_sandbox.revision = previous.sandbox.revision;
-    comparable_sandbox.updated_at.clone_from(&previous.sandbox.updated_at);
+    comparable_sandbox
+        .updated_at
+        .clone_from(&previous.sandbox.updated_at);
     if next.sandbox.status == SandboxStatus::Active {
-        comparable_sandbox.last_activity_at.clone_from(&previous.sandbox.last_activity_at);
+        comparable_sandbox
+            .last_activity_at
+            .clone_from(&previous.sandbox.last_activity_at);
     }
     if &comparable_agent != agent {
         record_agent_fields(&mut fields, agent, &comparable_agent);
@@ -286,19 +335,28 @@ fn monotonic_usage_totals(previous: &ConversationState, updated: &ConversationSt
 fn monotonic_usage(previous: &ConversationState, updated: &ConversationState) -> bool {
     let previous_usage = previous.observations.usage.as_ref();
     monotonic_usage_totals(previous, updated)
-        && updated.observations.usage.as_ref().is_some_and(|usage| {
-            match previous.active_turn {
-                Some(seq) => usage.current_turn.as_ref().is_some_and(|t| t.turn_sequence == seq),
+        && updated
+            .observations
+            .usage
+            .as_ref()
+            .is_some_and(|usage| match previous.active_turn {
+                Some(seq) => usage
+                    .current_turn
+                    .as_ref()
+                    .is_some_and(|t| t.turn_sequence == seq),
                 None => {
                     previous_usage != Some(usage)
                         && previous_usage.and_then(|p| p.current_turn.as_ref())
                             == usage.current_turn.as_ref()
                 }
-            }
-        })
+            })
 }
 
-fn operation_progress(previous: &ConversationState, next: &ConversationState, allow_turn: bool) -> bool {
+fn operation_progress(
+    previous: &ConversationState,
+    next: &ConversationState,
+    allow_turn: bool,
+) -> bool {
     if previous.operation == next.operation {
         return true;
     }
@@ -311,7 +369,9 @@ fn operation_progress(previous: &ConversationState, next: &ConversationState, al
         return false;
     }
     match previous.operation.as_ref() {
-        Some(prev) if prev.sequence == observed.sequence => advances_operation_delivery(prev, observed),
+        Some(prev) if prev.sequence == observed.sequence => {
+            advances_operation_delivery(prev, observed)
+        }
         Some(prev) if observed.sequence > prev.sequence => {
             allow_turn
                 || previous.active_turn == Some(observed.turn_sequence)
@@ -326,7 +386,10 @@ fn operation_progress(previous: &ConversationState, next: &ConversationState, al
     }
 }
 
-fn advances_operation_delivery(previous: &AgentOperationRecord, next: &AgentOperationRecord) -> bool {
+fn advances_operation_delivery(
+    previous: &AgentOperationRecord,
+    next: &AgentOperationRecord,
+) -> bool {
     if previous.sequence != next.sequence
         || previous.runtime_generation != next.runtime_generation
         || previous.turn_sequence != next.turn_sequence
@@ -338,16 +401,25 @@ fn advances_operation_delivery(previous: &AgentOperationRecord, next: &AgentOper
     let mut expected = previous.clone();
     match (previous.state, next.state) {
         (AgentOperationDelivery::DispatchFenced, AgentOperationDelivery::WriteConfirmed) => {
-            next.write_confirmed_at.as_ref().is_some_and(|at| expected.mark_write_confirmed(at.clone()).is_ok())
+            next.write_confirmed_at
+                .as_ref()
+                .is_some_and(|at| expected.mark_write_confirmed(at.clone()).is_ok())
                 && &expected == next
         }
         (AgentOperationDelivery::DispatchFenced, AgentOperationDelivery::ExecutionObserved) => {
-            next.write_confirmed_at.as_ref().is_none_or(|at| expected.mark_write_confirmed(at.clone()).is_ok())
-                && next.execution_observed_at.as_ref().is_some_and(|at| expected.mark_execution_observed(at.clone()).is_ok())
+            next.write_confirmed_at
+                .as_ref()
+                .is_none_or(|at| expected.mark_write_confirmed(at.clone()).is_ok())
+                && next
+                    .execution_observed_at
+                    .as_ref()
+                    .is_some_and(|at| expected.mark_execution_observed(at.clone()).is_ok())
                 && &expected == next
         }
         (AgentOperationDelivery::WriteConfirmed, AgentOperationDelivery::ExecutionObserved) => {
-            next.execution_observed_at.as_ref().is_some_and(|at| expected.mark_execution_observed(at.clone()).is_ok())
+            next.execution_observed_at
+                .as_ref()
+                .is_some_and(|at| expected.mark_execution_observed(at.clone()).is_ok())
                 && &expected == next
         }
         _ => false,
@@ -395,9 +467,10 @@ fn advances_first_message(
     {
         return false;
     }
-    let (Some(prev_rank), Some(next_rank)) =
-        (first_message_rank(previous.state), first_message_rank(next.state))
-    else {
+    let (Some(prev_rank), Some(next_rank)) = (
+        first_message_rank(previous.state),
+        first_message_rank(next.state),
+    ) else {
         return false;
     };
     if next_rank <= prev_rank {
