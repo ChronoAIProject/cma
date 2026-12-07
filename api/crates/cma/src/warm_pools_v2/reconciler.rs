@@ -453,7 +453,5 @@ pub(crate) fn needs_converge(
 ) -> bool {
     record.target.op_lease.is_some()
         || record.binding.is_none()
-        || observation.is_none_or(|observed| {
-            !observed.observed || observed.desired_replicas != target_replicas
-        })
+        || observation.is_none_or(|observed| observed.desired_replicas != target_replicas)
 }

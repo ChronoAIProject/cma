@@ -5,27 +5,26 @@
 //! - Monotonically fenced (`cma/pool-op-fence`) + UID/RV CAS-guarded `reconcile_pool_target_v2`.
 //! - Single-pass `claim_and_adopt_once` and physical-quiescence
 //!   `delete_aborted_claim_and_confirm_absent`.
-//! - O(1) 0-LIST `retire_pool_v2` (Foreground DELETE Pool -> Template; one GET per DELETE while
-//!   the Watch cache answers every other pass; never deletes any deployment-scoped static
-//!   `cma-netpol-*` `NetworkPolicy`).
+//! - O(1) 0-LIST `retire_pool_v2` (Foreground DELETE Pool -> Template; 0 GETs for cached Pool
+//!   DELETE and 1 GET for Template DELETE while the Watch cache answers every other pass; never
+//!   deletes any deployment-scoped static `cma-netpol-*` `NetworkPolicy`).
 use std::sync::Arc;
 
-use kube::api::{Patch, PatchParams, PostParams};
+use kube::api::{DeleteParams, PostParams, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
-use serde_json::json;
 use tokio::sync::Notify;
 
 use super::reflector_cache::{CachedPoolView, PoolReflectorCache};
 use super::v2_claim::{
     AbortedClaimAbsence, AbortedClaimCheckpoint, DetachedHomeAuthority, V2ClaimRequest,
 };
-use super::v2_cleanup::foreground_delete_params;
 use super::v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 use super::{
-    api_error, management, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools,
+    api_error, management, model, rejected, AgentSandboxConfig, AgentSandboxPools,
     NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result,
 };
-use crate::AdapterError;
+
+mod ops;
 
 /// Monotonic fencing metadata propagated from `WarmPoolTarget.op_lease` (`WP-0`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +173,15 @@ impl NativePoolControlV2 for AgentSandboxPools {
         }
 
         let desired_template = model::template_v2(&target_config, &req.spec)?;
+        if let Some((template, pool)) = self
+            .try_cached_drain_v2(&target_config, req, &desired_template, trace)
+            .await?
+        {
+            return management::status(
+                management::binding(&target_config, &req.spec, &template, &pool)?,
+                &pool,
+            );
+        }
         let template_name = desired_template.name_any();
         let template = match self
             .templates
@@ -181,10 +189,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
             .await
             .map_err(api_error)?
         {
-            Some(existing) => {
-                model::verify(&existing, &desired_template)?;
-                existing
-            }
+            Some(existing) => existing,
             None => {
                 trace.create_sent(ProviderWrite::TemplateCreate);
                 let created = self
@@ -193,25 +198,17 @@ impl NativePoolControlV2 for AgentSandboxPools {
                     .await;
                 trace.create_answered(ProviderWrite::TemplateCreate, &created);
                 match created {
-                    Ok(created) => {
-                        model::verify(&created, &desired_template)?;
-                        created
-                    }
-                    Err(error) => match self
+                    Ok(created) => created,
+                    Err(error) => self
                         .templates
                         .get_opt(&template_name)
                         .await
                         .map_err(api_error)?
-                    {
-                        Some(existing) => {
-                            model::verify(&existing, &desired_template)?;
-                            existing
-                        }
-                        None => return Err(api_error(error)),
-                    },
+                        .ok_or_else(|| api_error(error))?,
                 }
             }
         };
+        model::verify(&template, &desired_template)?;
 
         let desired_pool = model::pool_with_fence(
             &target_config,
@@ -222,6 +219,17 @@ impl NativePoolControlV2 for AgentSandboxPools {
         )?;
         let pool_name = desired_pool.name_any();
         let pool = match self.pools.get_opt(&pool_name).await.map_err(api_error)? {
+            Some(existing) => {
+                self.verify_existing_pool_or_patch(
+                    &target_config,
+                    req,
+                    &template,
+                    existing,
+                    &desired_pool,
+                    trace,
+                )
+                .await?
+            }
             None => {
                 trace.create_sent(ProviderWrite::PoolCreate);
                 let created = self
@@ -237,32 +245,24 @@ impl NativePoolControlV2 for AgentSandboxPools {
                         });
                         created
                     }
-                    Err(error) => match self.pools.get_opt(&pool_name).await.map_err(api_error)? {
-                        Some(existing) => {
-                            self.verify_existing_pool_or_patch(
-                                &target_config,
-                                req,
-                                &template,
-                                existing,
-                                &desired_pool,
-                                trace,
-                            )
-                            .await?
-                        }
-                        None => return Err(api_error(error)),
-                    },
+                    Err(error) => {
+                        let existing = self
+                            .pools
+                            .get_opt(&pool_name)
+                            .await
+                            .map_err(api_error)?
+                            .ok_or_else(|| api_error(error))?;
+                        self.verify_existing_pool_or_patch(
+                            &target_config,
+                            req,
+                            &template,
+                            existing,
+                            &desired_pool,
+                            trace,
+                        )
+                        .await?
+                    }
                 }
-            }
-            Some(existing) => {
-                self.verify_existing_pool_or_patch(
-                    &target_config,
-                    req,
-                    &template,
-                    existing,
-                    &desired_pool,
-                    trace,
-                )
-                .await?
             }
         };
 
@@ -302,91 +302,78 @@ impl NativePoolControlV2 for AgentSandboxPools {
         }
         let pool_name = model::pool_name(config_sha256);
         let template_name = model::template_name(config_sha256);
-        // A synced Watch cache answers each pass that has nothing to write, so a retirement
-        // costs one GET before each DELETE. Only an observed removal skips a GET.
+        // A synced Watch cache supplies verified pool UID/RV for 0-GET Foreground DELETE and
+        // answers every pass with nothing to write; Template DELETE still confirms via 1 GET.
         let cache = self.reflector.as_deref().filter(|cache| cache.is_synced());
 
         // Step 1: Delete SandboxWarmPool with Foreground propagation (0 LISTs).
-        if !cache.is_some_and(|cache| cache.saw_pool_removed(&pool_name, expected_pool_uid)) {
-            let cached_deleting = cache
-                .and_then(|cache| cache.get_pool(config_sha256))
-                .is_some_and(|view| {
-                    view.deleting
-                        && expected_pool_uid.is_none_or(|uid| view.status.binding.uid == uid)
-                });
-            if cached_deleting {
-                return Ok(PoolRemovalStatus::PendingPoolDeletion);
-            }
-            if let Some(pool) = self.pools.get_opt(&pool_name).await.map_err(api_error)? {
-                self.verify_retirement_ownership(
-                    &pool,
-                    expected_pool_uid,
-                    "SandboxWarmPool",
-                    config_sha256,
-                )?;
-                if pool.metadata.deletion_timestamp.is_none() {
-                    let params = foreground_delete_params(&pool)?;
-                    match self.pools.delete(&pool_name, &params).await {
-                        Ok(_) => return Ok(PoolRemovalStatus::PendingPoolDeletion),
-                        Err(kube::Error::Api(err)) if err.code == 404 => {}
-                        Err(kube::Error::Api(err)) if err.code == 412 => {
-                            return Err(unavailable(
-                                "Kubernetes precondition failed deleting SandboxWarmPool; retry",
-                            ));
-                        }
-                        Err(err) => return Err(api_error(err)),
-                    }
-                } else {
+        if !cache.is_some_and(|c| c.saw_pool_removed(&pool_name, expected_pool_uid)) {
+            let mut absent = false;
+            if let Some(view) = cache.and_then(|c| c.get_pool(config_sha256)) {
+                let uid_ok = expected_pool_uid.is_none_or(|uid| view.status.binding.uid == uid);
+                if uid_ok && view.deleting {
                     return Ok(PoolRemovalStatus::PendingPoolDeletion);
                 }
+                if uid_ok
+                    && !view.status.binding.uid.is_empty()
+                    && !view.pool_resource_version.is_empty()
+                {
+                    let params = DeleteParams {
+                        propagation_policy: Some(PropagationPolicy::Foreground),
+                        preconditions: Some(Preconditions {
+                            uid: Some(view.status.binding.uid),
+                            resource_version: Some(view.pool_resource_version),
+                        }),
+                        ..DeleteParams::default()
+                    };
+                    match self.pools.delete(&pool_name, &params).await {
+                        Ok(_) => return Ok(PoolRemovalStatus::PendingPoolDeletion),
+                        Err(kube::Error::Api(err)) if err.code == 404 => absent = true,
+                        Err(kube::Error::Api(err)) if matches!(err.code, 409 | 412) => {}
+                        Err(err) => return Err(api_error(err)),
+                    }
+                }
+            }
+            if !absent
+                && self
+                    .retire_def(
+                        &self.pools,
+                        &pool_name,
+                        expected_pool_uid,
+                        "SandboxWarmPool",
+                        config_sha256,
+                    )
+                    .await?
+            {
+                return Ok(PoolRemovalStatus::PendingPoolDeletion);
             }
         }
 
         // Step 2: Once Pool is 404, delete SandboxTemplate with Foreground propagation (0 LISTs).
         // Static cma-netpol-* NetworkPolicy is NEVER deleted here.
-        if !cache
-            .is_some_and(|cache| cache.saw_template_removed(&template_name, expected_template_uid))
-        {
-            if cache.is_some_and(|cache| {
-                cache.is_template_deleting(&template_name, expected_template_uid)
-            }) {
+        if !cache.is_some_and(|c| c.saw_template_removed(&template_name, expected_template_uid)) {
+            if cache.is_some_and(|c| c.is_template_deleting(&template_name, expected_template_uid))
+            {
                 return Ok(PoolRemovalStatus::PendingTemplateDeletion);
             }
-            if let Some(template) = self
-                .templates
-                .get_opt(&template_name)
-                .await
-                .map_err(api_error)?
-            {
-                self.verify_retirement_ownership(
-                    &template,
+            if self
+                .retire_def(
+                    &self.templates,
+                    &template_name,
                     expected_template_uid,
                     "SandboxTemplate",
                     config_sha256,
-                )?;
-                if template.metadata.deletion_timestamp.is_none() {
-                    let params = foreground_delete_params(&template)?;
-                    match self.templates.delete(&template_name, &params).await {
-                        Ok(_) => return Ok(PoolRemovalStatus::PendingTemplateDeletion),
-                        Err(kube::Error::Api(err)) if err.code == 404 => {}
-                        Err(kube::Error::Api(err)) if err.code == 412 => {
-                            return Err(unavailable(
-                                "Kubernetes precondition failed deleting SandboxTemplate; retry",
-                            ));
-                        }
-                        Err(err) => return Err(api_error(err)),
-                    }
-                } else {
-                    return Ok(PoolRemovalStatus::PendingTemplateDeletion);
-                }
+                )
+                .await?
+            {
+                return Ok(PoolRemovalStatus::PendingTemplateDeletion);
             }
         }
 
         // If the Watch cache lags, confirm deletion with at most two direct GETs and no LIST.
-        let cache_lags = cache.is_some_and(|cache| {
-            !cache.is_pool_absent(&pool_name) || !cache.is_template_absent(&template_name)
-        });
-        if cache_lags {
+        if cache
+            .is_some_and(|c| !c.is_pool_absent(&pool_name) || !c.is_template_absent(&template_name))
+        {
             let (pool_check, template_check) = tokio::join!(
                 self.pools.get_opt(&pool_name),
                 self.templates.get_opt(&template_name),
@@ -400,92 +387,5 @@ impl NativePoolControlV2 for AgentSandboxPools {
         }
 
         Ok(PoolRemovalStatus::Removed)
-    }
-}
-
-impl AgentSandboxPools {
-    async fn verify_existing_pool_or_patch(
-        &self,
-        target_config: &AgentSandboxConfig,
-        req: &PoolReconcileSpec,
-        template: &kube::api::DynamicObject,
-        actual: kube::api::DynamicObject,
-        desired_pool: &kube::api::DynamicObject,
-        trace: &mut PoolReconcileTrace,
-    ) -> Result<kube::api::DynamicObject> {
-        let op_fence = req.fence.op_fence;
-        let target_replicas = req.target_replicas;
-        if actual.metadata.deletion_timestamp.is_some() {
-            trace.pool = Some(PoolWriteDecision::RefusedDeleting {
-                pool_uid: actual.uid(),
-            });
-            return Err(AdapterError::NativePoolTargetSuperseded);
-        }
-        let existing_fence = actual
-            .annotations()
-            .get(model::POOL_OP_FENCE_ANNOTATION)
-            .map(|raw| {
-                raw.parse::<u64>()
-                    .map_err(|_| AdapterError::NativePoolConfigurationDrift)
-            })
-            .transpose()?;
-        // Refuse a stale operation fence before issuing any Kubernetes writes.
-        if let Some(observed_fence) = existing_fence.filter(|current| *current > op_fence) {
-            trace.pool = Some(PoolWriteDecision::RefusedStaleFence {
-                pool_uid: actual.uid(),
-                held_fence: op_fence,
-                observed_fence,
-            });
-            return Err(AdapterError::NativePoolTargetSuperseded);
-        }
-        let existing_replicas = management::target(&actual)?;
-        let baseline = model::pool(target_config, &req.spec, template, existing_replicas)?;
-        model::verify(&actual, &baseline)?;
-
-        if existing_fence == Some(op_fence) && existing_replicas == target_replicas {
-            trace.pool = Some(PoolWriteDecision::Unchanged {
-                pool_uid: actual.uid(),
-            });
-            return Ok(actual);
-        }
-
-        let patch = json!({
-            "metadata": {
-                "uid": actual.uid(),
-                "resourceVersion": actual.resource_version(),
-                "annotations": {
-                    model::POOL_OP_FENCE_ANNOTATION: op_fence.to_string(),
-                }
-            },
-            "spec": {
-                "replicas": target_replicas,
-            }
-        });
-        trace.writes_attempted.push(ProviderWrite::PoolPatch);
-        let updated = match self
-            .pools
-            .patch(
-                &actual.name_any(),
-                &PatchParams::default(),
-                &Patch::Merge(patch),
-            )
-            .await
-        {
-            Ok(updated) => updated,
-            Err(kube::Error::Api(err)) if err.code == 412 => {
-                return Err(unavailable(
-                    "Kubernetes precondition failed patching SandboxWarmPool; retry",
-                ));
-            }
-            Err(err) => return Err(api_error(err)),
-        };
-        if updated.uid() != actual.uid() {
-            return Err(AdapterError::NativePoolBindingUidMismatch);
-        }
-        model::verify(&updated, desired_pool)?;
-        trace.pool = Some(PoolWriteDecision::Written {
-            pool_uid: updated.uid(),
-        });
-        Ok(updated)
     }
 }
