@@ -151,7 +151,9 @@ for (const theme of ['light', 'dark']) {
       await capture('menu');
       await page.keyboard.press('Escape');
       const toolbar = page.locator('.task-home__toolbar');
+      const composer = page.locator('.task-home__composer');
       const before = await toolbar.boundingBox();
+      const beforeOffset = before!.y - (await composer.boundingBox())!.y;
       if (width > 600) {
         expect((await toolbar.getByRole('button').nth(0).boundingBox())!.y).toBe(
           (await toolbar.getByRole('button').nth(1).boundingBox())!.y,
@@ -173,7 +175,9 @@ for (const theme of ['light', 'dark']) {
       await expect(repository).toHaveCount(0);
       if (width > 600) {
         expect((await toolbar.boundingBox())!.height).toBe(before!.height);
-        expect((await toolbar.boundingBox())!.y).toBe(before!.y);
+        expect((await toolbar.boundingBox())!.y - (await composer.boundingBox())!.y).toBe(
+          beforeOffset,
+        );
         expect((await toolbar.getByRole('button').nth(0).boundingBox())!.y).toBe(
           (await toolbar.getByRole('button').nth(1).boundingBox())!.y,
         );

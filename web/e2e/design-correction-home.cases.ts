@@ -388,7 +388,7 @@ export function registerDesignCorrectionHomeCases() {
         await expect(page.locator('.task-home__composer')).toHaveCSS('border-radius', '18px');
         await expect(page.locator('.task-home__composer')).toHaveCSS(
           'border-color',
-          theme === 'dark' ? 'rgb(34, 45, 37)' : 'rgb(227, 233, 223)',
+          theme === 'dark' ? 'rgb(52, 67, 57)' : 'rgb(216, 225, 212)',
         );
         await expect(page.locator('.task-home__panel')).toHaveCSS(
           'background-color',
@@ -408,10 +408,10 @@ export function registerDesignCorrectionHomeCases() {
           theme === 'dark' ? 'rgb(200, 243, 76)' : 'rgb(8, 99, 67)',
         );
 
-        await expect(input).toHaveCSS('min-height', '96px');
+        await expect(input).toHaveCSS('min-height', width === 1440 ? '96px' : '84px');
         await expect(
           page.getByRole('heading', { name: /^Good (morning|afternoon|evening)\.$/ }),
-        ).toHaveCSS('font-size', width === 1440 ? '36px' : '28px');
+        ).toHaveCSS('font-size', width === 1440 ? '32px' : '26px');
         await input.fill('Research a topic while retaining this independent task draft.');
         await selectHomeTemplate(page, 'Research a topic');
         await expect(page.getByLabel('Topic', { exact: true })).toBeFocused();
