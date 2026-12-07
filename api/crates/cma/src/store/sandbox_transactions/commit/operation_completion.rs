@@ -1,3 +1,4 @@
+use super::super::atomic_retire::guard_error;
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceEvidence, QuiescenceProof, RollbackCause,
@@ -9,8 +10,9 @@ use crate::store::outbox_debts::{
 };
 #[cfg(test)]
 use crate::store::transaction_terminal::GuardedTerminal;
+use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{self, Document};
@@ -189,7 +191,7 @@ impl MongoSandboxPhases<'_> {
                     "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
                 },
             ]};
-            match transition_with_fence_where(
+            let applied = transition_with_fence_where(
                 collection,
                 &mut session,
                 ctx.resource_id(),
@@ -198,9 +200,9 @@ impl MongoSandboxPhases<'_> {
                 predicate,
                 doc! { "$set": { "mint_dispatch_guard_key": &guard.debt_key } },
             )
-            .await
-            .map_err(unavailable)?
-            {
+            .await;
+            record_cas(CasWorker::Sandbox, CasOutcome::from_guarded(&applied));
+            match applied.map_err(unavailable)? {
                 TransitionOutcome::Applied => {}
                 TransitionOutcome::StaleFence => return Ok(Confirmed::StaleFence),
                 TransitionOutcome::Superseded => return Ok(Confirmed::Superseded),
@@ -360,7 +362,7 @@ impl MongoSandboxPhases<'_> {
         let collection = &self.store.sandboxes;
         match check_fence(collection, session, &write.resource_id, write.fence)
             .await
-            .map_err(guarded_error)?
+            .map_err(guard_error)?
         {
             FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
             FenceCheck::Superseded => return Ok(Confirmed::Superseded),
@@ -375,8 +377,9 @@ impl MongoSandboxPhases<'_> {
             write.predicate.clone(),
             write.mutation.clone(),
         )
-        .await
-        .map_err(guarded_error)?;
+        .await;
+        record_cas(CasWorker::Sandbox, CasOutcome::from_guarded(&apply));
+        let apply = apply.map_err(guard_error)?;
         if apply == TransitionOutcome::Superseded
             && collection
                 .find_one(write.replay.clone())
@@ -456,15 +459,6 @@ impl MongoSandboxPhases<'_> {
         };
         self.store.sandbox_admitted.notify_one();
         Ok(result)
-    }
-}
-
-fn guarded_error(error: GuardedWriteError) -> ApplyError {
-    match error {
-        GuardedWriteError::Invalid(message) => {
-            ApplyError::Domain(SandboxStoreError::Corrupt(message))
-        }
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
     }
 }
 
