@@ -13,7 +13,7 @@ impl HostedAdapter {
         adoption: &RuntimeAdoptionRequest,
         home: &crate::HomeVolumeAttachment,
         request: &crate::provider::ProviderSandboxRequest,
-        boot_id: &str,
+        boot_id: Option<&str>,
         authority: &dyn crate::RetainedRuntimeAuthority,
     ) -> crate::Result<()> {
         use super::{runtime_lifecycle::supersedes, RuntimeState};

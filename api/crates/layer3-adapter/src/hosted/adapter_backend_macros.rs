@@ -151,7 +151,7 @@ macro_rules! hosted_backend {
     };
 }
 
-pub(super) use hosted_backend;
+pub(in crate::hosted) use hosted_backend;
 
 macro_rules! native_hosted_backend {
     ($($methods:tt)*) => {
@@ -284,7 +284,7 @@ macro_rules! native_hosted_backend {
     };
 }
 
-pub(super) use native_hosted_backend;
+pub(in crate::hosted) use native_hosted_backend;
 
 macro_rules! routing_hosted_backend {
     ($($methods:tt)*) => {
@@ -405,4 +405,4 @@ macro_rules! routing_hosted_backend {
     };
 }
 
-pub(super) use routing_hosted_backend;
+pub(in crate::hosted) use routing_hosted_backend;

@@ -105,7 +105,7 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        boot_id: &str,
+        boot_id: Option<&str>,
     ) -> Result<NativeRuntimeHydration> {
         let member = self
             .client
@@ -149,14 +149,16 @@ impl AgentSandboxBackend {
                 "bound Sandbox receiver changed".into(),
             ));
         }
-        let status = RuntimeStatusRequest {
-            sandbox_id: observed.sandbox_id,
-            generation: observed.generation,
-            home_identity: home.identity()?,
-        };
-        self.transport
-            .prove_native_runtime_boot(handle, proof.pod(), digest, &status, boot_id)
-            .await?;
+        if let Some(boot_id) = boot_id {
+            let status = RuntimeStatusRequest {
+                sandbox_id: observed.sandbox_id,
+                generation: observed.generation,
+                home_identity: home.identity()?,
+            };
+            self.transport
+                .prove_native_runtime_boot(handle, proof.pod(), digest, &status, boot_id)
+                .await?;
+        }
         Ok(NativeRuntimeHydration {
             request,
             pod: proof.pod().clone(),
