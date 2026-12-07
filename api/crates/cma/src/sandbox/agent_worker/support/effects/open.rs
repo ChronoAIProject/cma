@@ -17,11 +17,11 @@ use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPers
 use crate::sandbox::agent_worker::{
     inspection_park, ledger_telemetry, startup_timing::StartupTiming, support::adapter_failure,
 };
-use crate::sandbox::runtime_attachment::{
-    direct_open_runtime, needs_fresh_open_inspection, open_agent_once,
-};
+use crate::sandbox::runtime_attachment::{needs_fresh_open_inspection, open_agent_once};
 use crate::store::startup_open::{StartupSkillFailure, StartupWorktreeRefusal, INVALID_SKILL_PIN};
 use layer2_core::sandbox::AgentEffect;
+
+mod direct;
 
 impl From<PhaseBError> for AgentOpenError {
     fn from(error: PhaseBError) -> Self {
@@ -235,11 +235,8 @@ impl AgentOperationClaim {
         let takeover = self.context.lease.op_fence > self.context.lease.originating_fence();
         let mut direct_reply = None;
         if !own_credentials && self.context.lease.phase == OpExecPhase::Executing {
-            let store = worker.dependencies.store.as_ref();
-            if let Some(runtime) = direct_open_runtime(
-                adapter,
-                &worker.config.deployment_id,
-                store,
+            if let Some(runtime) = direct::resolve_direct_open_runtime(
+                worker,
                 &startup.sandbox,
                 (
                     self.context.runtime_generation,
@@ -250,6 +247,9 @@ impl AgentOperationClaim {
             )
             .await
             {
+                if !scope_is_current() {
+                    return Err(AgentOpenError::Superseded);
+                }
                 let ok = !takeover
                     || worker
                         .confirm_inspection(&startup.agent, &startup.sandbox, &self.context.lease)
