@@ -29,8 +29,8 @@ import { Modal } from '../ui/Modal';
 import { PageHeader } from '../ui/PageHeader';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
-import { emptyState, searchStatusMessage, type DocumentScope } from './documentRegistryMessages';
-import { readLibraryFilters, rememberLibraryFilters } from './libraryHistory';
+import { emptyState, searchStatusMessage } from './documentRegistryMessages';
+import { replaceLibraryFilters, useLibraryFilters } from './libraryHistory';
 export function DocumentRegistry({
   client,
   viewer,
@@ -42,9 +42,7 @@ export function DocumentRegistry({
   readonly canCreate: boolean;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [initialFilters] = useState(() => readLibraryFilters(viewer));
-  const [scope, setScope] = useState<DocumentScope>(initialFilters.scope);
-  const [query, setQuery] = useState(initialFilters.query);
+  const { scope, query } = useLibraryFilters(viewer);
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
@@ -76,6 +74,13 @@ export function DocumentRegistry({
   const refused = documentWriteRefused(recovery?.status);
   const mutation = useDocumentRequest(client, viewer);
   const runCreate = useDocumentCommand<DocumentView>();
+  const resetList = () => {
+    setCursor(undefined);
+    setNext(null);
+    setItems([]);
+    setLoading(true);
+    setError(undefined);
+  };
   const settledQuery = useDocumentSearch(normalizedQuery);
   const list = useDocumentQuery(
     client,
@@ -85,16 +90,13 @@ export function DocumentRegistry({
       : undefined,
     viewer,
   );
-  const [listGeneration, setListGeneration] = useState(list.generation);
-  if (listGeneration !== list.generation) {
-    setListGeneration(list.generation);
-    setCursor(undefined);
-    setItems([]);
-    setNext(null);
-    setError(undefined);
-    setLoading(true);
+  const listIdentity = JSON.stringify([list.generation, scope, normalizedQuery]);
+  const [previousList, setPreviousList] = useState(listIdentity);
+  if (previousList !== listIdentity) {
+    setPreviousList(listIdentity);
+    resetList();
   }
-  const items = list.enabled && listGeneration === list.generation ? retainedItems : [];
+  const items = list.enabled && previousList === listIdentity ? retainedItems : [];
   const { data: page, error: listError, pending: listPending } = list;
   const [lastRead, setLastRead] = useState({ cursor, listError, listPending, page });
   if (
@@ -128,17 +130,7 @@ export function DocumentRegistry({
         status: listError instanceof DocumentError ? listError.status : undefined,
       });
   }, [listError]);
-  const resetList = () => {
-    setCursor(undefined);
-    setNext(null);
-    setItems([]);
-    setLoading(true);
-    setError(undefined);
-  };
-  const openDocument = (documentId: string) => {
-    rememberLibraryFilters(viewer, { scope, query });
-    onNavigate({ kind: 'document', documentId });
-  };
+  const openDocument = (documentId: string) => onNavigate({ kind: 'document', documentId });
   const createDocument = async () => {
     if (
       mutation.pending() ||
@@ -245,11 +237,9 @@ export function DocumentRegistry({
               key={value}
               type="button"
               aria-pressed={scope === value}
-              onClick={() => {
-                if (scope === value) return;
-                setScope(value);
-                resetList();
-              }}
+              onClick={() =>
+                scope !== value && replaceLibraryFilters(viewer, { scope: value, query })
+              }
             >
               {{ all: 'All', owned: 'Yours', shared: 'Shared with you' }[value]}
             </button>
@@ -262,11 +252,7 @@ export function DocumentRegistry({
           type="search"
           value={query}
           maxLength={160}
-          onChange={(event) => {
-            const value = event.target.value;
-            setQuery(value);
-            if (value.trim() !== normalizedQuery) resetList();
-          }}
+          onChange={(event) => replaceLibraryFilters(viewer, { scope, query: event.target.value })}
         />
       </div>
       {canCreate && !intent && !recoveryError ? (
@@ -335,10 +321,7 @@ export function DocumentRegistry({
             <Button
               size="sm"
               ref={itemRef('clear')}
-              onClick={() => {
-                setQuery('');
-                resetList();
-              }}
+              onClick={() => replaceLibraryFilters(viewer, { scope, query: '' })}
             >
               Clear search
             </Button>

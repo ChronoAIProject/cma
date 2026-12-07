@@ -68,7 +68,10 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => {
+  window.history.replaceState(null, '', '/artifacts');
+  vi.useFakeTimers();
+});
 afterEach(() => vi.useRealTimers());
 
 it('keeps the polite live region mounted and announces zero, one, multiple, cleared, and repeated searches without moving focus', async () => {
