@@ -1,6 +1,7 @@
-import { Mark, Node, createInlineMarkdownSpec, type Extensions } from '@tiptap/core';
+import { Mark, Node, createInlineMarkdownSpec, generateHTML, type Extensions } from '@tiptap/core';
 import { Markdown } from '@tiptap/markdown';
 import { TableKit } from '@tiptap/extension-table';
+import { OrderedList } from '@tiptap/extension-list';
 import Image from '@tiptap/extension-image';
 import Paragraph from '@tiptap/extension-paragraph';
 import TaskList from '@tiptap/extension-task-list';
@@ -134,7 +135,16 @@ export function documentExtensions(): Extensions {
       codeBlock: false,
       heading: { HTMLAttributes: { tabindex: '-1' } },
       link: false,
+      orderedList: false,
       paragraph: false,
+    }),
+    OrderedList.extend({
+      renderMarkdown(node, helpers, context) {
+        if (node.attrs?.start !== 0) return this.parent!(node, helpers, context);
+        // The Markdown codec normalizes zero to one. The HTML reader preserves start.
+        const html = generateHTML({ type: 'doc', content: [node] }, extensions);
+        return html.replaceAll('\n', '&#10;');
+      },
     }),
     DocumentParagraph,
     DocumentCodeBlock,
