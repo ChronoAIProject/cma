@@ -106,10 +106,10 @@ impl HierarchyReadService {
                 records
             }
             None => {
-                let reads = selected.iter().map(|sandbox| async move {
+                let reads = ids.into_iter().map(|id| async move {
                     tokio::time::timeout(
                         Duration::from_secs(15),
-                        self.store.read_sandbox_detail(&sandbox.id),
+                        self.store.read_sandbox_detail(&id),
                     )
                     .await
                     .map_err(|_| {
