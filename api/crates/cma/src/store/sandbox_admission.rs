@@ -211,18 +211,13 @@ where
             SandboxStoreError::GlobalCapacityReached,
         ));
     }
-    let protected =
-        super::settings_barrier::acquire(&store.budget_settings, store.initial_settings, session)
-            .await
-            .map_err(|error| match error {
-                super::settings_barrier::Error::Driver(error) if is_duplicate_key(&error) => {
-                    AdmissionError::Retry(error)
-                }
-                super::settings_barrier::Error::Driver(error) => AdmissionError::Driver(error),
-                super::settings_barrier::Error::Unreadable => AdmissionError::Domain(
-                    SandboxStoreError::Budget(layer2_core::budget::BudgetError::Unavailable),
-                ),
-            })?;
+    let protected = super::settings_barrier::read_or_bootstrap(
+        &store.budget_settings,
+        store.initial_settings,
+        session,
+    )
+    .await
+    .map_err(settings_barrier_error)?;
     let mut live_limit = admission.live_limit.min(
         admission
             .limit_class
@@ -416,11 +411,29 @@ where
             )
             .await?;
     }
+    // Take the shared settings fence at the tail of the transaction so early
+    // refusals never contend on `platform_settings` and successful admissions
+    // hold the singleton lock only across commit.
+    super::settings_barrier::increment(&store.budget_settings, "admission_policy_fence", session)
+        .await
+        .map_err(settings_barrier_error)?;
     Ok(AdmissionReceipt::Created {
         sandbox,
         event,
         prepared_outcome,
     })
+}
+
+fn settings_barrier_error(error: super::settings_barrier::Error) -> AdmissionError {
+    match error {
+        super::settings_barrier::Error::Driver(error) if is_duplicate_key(&error) => {
+            AdmissionError::Retry(error)
+        }
+        super::settings_barrier::Error::Driver(error) => AdmissionError::Driver(error),
+        super::settings_barrier::Error::Unreadable => AdmissionError::Domain(
+            SandboxStoreError::Budget(layer2_core::budget::BudgetError::Unavailable),
+        ),
+    }
 }
 
 fn classify_insert(error: mongodb::error::Error) -> AdmissionError {

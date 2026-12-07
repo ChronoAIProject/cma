@@ -71,6 +71,15 @@ impl ResourceAccessStore for MongoSandboxStore {
         startup_command::is_current(self, envelope).await
     }
 
+    async fn personal_sandbox_page_fence(
+        &self,
+        sandboxes: &[layer2_core::sandbox::Sandbox],
+    ) -> Result<Option<Vec<ResourceAccessSnapshot>>, ResourceAccessStoreError> {
+        personal_inventory::sandbox_fence::fence(self, sandboxes)
+            .await
+            .map(Some)
+    }
+
     async fn personal_agent_inventory_fence(
         &self,
         agents: &[layer2_core::sandbox::Agent],

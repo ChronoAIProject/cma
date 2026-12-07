@@ -28,7 +28,7 @@ mod inventory;
 mod inventory_tests;
 
 const HEADER_BUDGET: Duration = Duration::from_millis(1500);
-const BOUNDED_REQUESTS: usize = 64;
+const BOUNDED_REQUESTS: usize = 128;
 const GENERATION_REQUESTS: u32 = 65_536;
 
 #[derive(Clone)]

@@ -119,6 +119,16 @@ pub trait HierarchyReadStore: Send + Sync {
             .map(|record| record.map(SandboxDetailRecord::Complete))
     }
 
+    /// Read projected detail records for a bounded page of Sandboxes under one
+    /// consistent snapshot. `None` retains the per-Sandbox detail path; errors
+    /// never select fallback.
+    async fn read_sandbox_details_batch(
+        &self,
+        _ids: &[SandboxId],
+    ) -> Result<Option<Vec<Option<SandboxDetailRecord>>>, SandboxStoreError> {
+        Ok(None)
+    }
+
     async fn read_workspace_hierarchy(
         &self,
         id: &WorkspaceId,
