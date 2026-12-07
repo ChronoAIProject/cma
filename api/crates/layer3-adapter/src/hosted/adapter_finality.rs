@@ -112,7 +112,12 @@ impl crate::RuntimeRetirement for HostedAdapter {
         self.suspend_exact(request, false).await?;
         let rendered = self.retained_request(request, request.generation)?;
         self.backend
-            .verify_suspended(&request.handle, &rendered, true)
+            .verify_suspended_with_home(
+                &request.handle,
+                &rendered,
+                request.spec.home_volume.as_deref(),
+                true,
+            )
             .await
     }
     async fn retire_suspended(&self, request: &crate::RuntimeAdoptionRequest) -> crate::Result<()> {

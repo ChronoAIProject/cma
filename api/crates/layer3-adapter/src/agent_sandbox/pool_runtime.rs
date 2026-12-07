@@ -405,7 +405,13 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
         expected: &PodBinding,
         request: &ProviderSandboxRequest,
-    ) -> Result<Option<(RuntimeBootstrapReceipt, Option<RuntimeBootstrapRequest>)>> {
+    ) -> Result<
+        Option<(
+            RuntimeBootstrapReceipt,
+            Option<RuntimeBootstrapRequest>,
+            Option<HomeVolumeAttachment>,
+        )>,
+    > {
         let object = self
             .get(runtime)
             .await?
@@ -453,19 +459,25 @@ impl AgentSandboxClient {
             staging_startup_failure,
             staging_startup_confirmed: false,
         };
-        let receipt = if origin.claim.request.home.policy.is_native_vct() {
-            self.assign_native_runtime(runtime, expected, request, &bootstrap, &origin)
-                .await?
+        let (receipt, native_home) = if origin.claim.request.home.policy.is_native_vct() {
+            let home = super::native_assignment::native_home_coordinates(&origin)?;
+            let receipt = self
+                .assign_native_runtime(runtime, expected, request, &bootstrap, &origin, &home)
+                .await?;
+            (receipt, Some(home))
         } else {
             self.validate_request(runtime, request)
                 .await?
                 .ok_or_else(|| unavailable("native Sandbox disappeared before assignment"))?;
-            self.assign_runtime(runtime, expected, &bootstrap).await?
+            (
+                self.assign_runtime(runtime, expected, &bootstrap).await?,
+                None,
+            )
         };
         let confirmation = bootstrap
             .staging_startup_failure
             .is_some()
             .then_some(bootstrap);
-        Ok(Some((receipt, confirmation)))
+        Ok(Some((receipt, confirmation, native_home)))
     }
 }

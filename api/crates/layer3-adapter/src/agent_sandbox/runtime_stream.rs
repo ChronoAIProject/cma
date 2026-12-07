@@ -121,7 +121,7 @@ impl AgentSandboxClient {
         if !super::model::owned_pod(&pod, &self.config, name, uid) {
             return Err(unresolved());
         }
-        let binding = super::model::pod_binding(&member, &pod)?;
+        let binding = super::model::runtime_pod_binding(&member, &pod)?;
         let after = self.get(runtime).await?.ok_or_else(unresolved)?;
         if after != member {
             return Err(unresolved());

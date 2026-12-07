@@ -9,7 +9,18 @@ impl AgentSandboxClient {
         runtime: &RuntimeHandle,
         request: &ProviderSandboxRequest,
     ) -> Result<()> {
-        self.verify_suspended(runtime, request).await?;
+        self.verify_retirement_suspension_with_home(runtime, request, None)
+            .await
+    }
+
+    pub(crate) async fn verify_retirement_suspension_with_home(
+        &self,
+        runtime: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: Option<&HomeVolumeAttachment>,
+    ) -> Result<()> {
+        self.verify_suspended_with_home(runtime, request, home)
+            .await?;
         let (name, uid) = parse_handle(runtime)?;
         self.pools.prove_member_pods_absent(name, uid).await
     }

@@ -184,28 +184,96 @@ async fn suspension_retains_crd_and_pvc_and_waits_for_terminating_pods() {
     let mut suspended = object.clone();
     suspended["spec"]["operatingMode"] = json!("Suspended");
     let pod = json!({"apiVersion":"v1","kind":"Pod","metadata":{"name":name,"deletionTimestamp":"2026-10-13T00:00:00Z","ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":name,"uid":"original-crd"}]}});
-    let fixture = Fixture::start(vec![
-        (200, pvc),
-        (200, object),
-        (200, suspended.clone()),
-        (200, suspended.clone()),
-        (200, pod),
-        (200, suspended),
-        (404, missing()),
-    ])
-    .await;
+    let fixture = Fixture::start_routed(
+        vec![(200, pvc)],
+        vec![(200, object), (200, suspended.clone()), (200, suspended)],
+        vec![(200, pod), (404, missing())],
+    );
     fixture.client.suspend(&handle, &request).await.unwrap();
     let calls = fixture.calls.lock().unwrap();
-    assert_eq!(calls.len(), 7);
+    assert_eq!(calls.len(), 6);
     assert_eq!(calls[2].1["metadata"]["uid"], "original-crd");
     assert_eq!(calls[2].1["metadata"]["resourceVersion"], "7");
     assert_eq!(calls[2].1["spec"], json!({"operatingMode":"Suspended"}));
-    assert!(calls[4].0.contains(&format!("/pods/{name}")));
-    assert!(!calls[4].0.contains("labelSelector="));
-    assert!(!calls[4].0.contains("cma%2Fruntime-name"));
+    assert!(calls
+        .iter()
+        .any(|(line, _)| line.starts_with("GET ") && line.contains(&format!("/pods/{name}"))));
+    assert!(calls
+        .iter()
+        .all(|(line, _)| !line.contains("labelSelector=") && !line.contains("cma%2Fruntime-name")));
     assert!(calls
         .iter()
         .all(|(line, _)| !line.starts_with("DELETE ") && !line.starts_with("POST ")));
+}
+
+#[tokio::test]
+async fn suspend_with_permit_issues_uid_preconditioned_graceful_pod_delete_and_ignores_races() {
+    for delete_status in [200, 404, 409, 412] {
+        let (request, object, pvc) = retained(2, None);
+        let handle = runtime(&object);
+        let name = object["metadata"]["name"].as_str().unwrap().to_owned();
+        let mut suspended = object.clone();
+        suspended["spec"]["operatingMode"] = json!("Suspended");
+        let pod = json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": name,
+                "namespace": "cma-test",
+                "uid": "live-pod-uid",
+                "labels": {
+                    OWNER_LABEL: "cma-test",
+                    pods::TRACKING_LABEL: pods::name_hash(&name),
+                },
+                "ownerReferences": [{
+                    "apiVersion": "agents.x-k8s.io/v1beta1",
+                    "kind": "Sandbox",
+                    "name": name,
+                    "uid": "original-crd",
+                    "controller": true,
+                }],
+            },
+        });
+        let delete_reply = if delete_status == 200 {
+            pod.clone()
+        } else {
+            json!({
+                "apiVersion": "v1",
+                "kind": "Status",
+                "status": "Failure",
+                "reason": "Race",
+                "code": delete_status,
+                "message": "race",
+            })
+        };
+        let permit = RuntimeTransitionPermit {
+            runtime: handle.clone(),
+            generation: 2,
+            controller_uid: "original-crd".into(),
+            resource_version: "7".into(),
+            operation_id: "b".repeat(64),
+            action: RuntimeTransitionAction::Suspend,
+        };
+        let fixture = Fixture::start_routed(
+            vec![(200, pvc)],
+            vec![(200, object), (200, suspended)],
+            vec![(200, pod), (delete_status, delete_reply)],
+        );
+        fixture
+            .client
+            .suspend_with_permit(&handle, &request, &permit)
+            .await
+            .unwrap();
+        let calls = fixture.calls.lock().unwrap();
+        let deletes: Vec<_> = calls
+            .iter()
+            .filter(|(line, _)| line.starts_with("DELETE "))
+            .collect();
+        assert_eq!(deletes.len(), 1, "status={delete_status}");
+        assert!(deletes[0].0.contains(&format!("/pods/{name}")));
+        assert_eq!(deletes[0].1["preconditions"]["uid"], "live-pod-uid");
+        assert!(deletes[0].1["gracePeriodSeconds"].is_null());
+    }
 }
 
 #[tokio::test]
@@ -269,12 +337,11 @@ async fn suspended_observation_requires_valid_pod_read_and_mutations_require_a_v
     object["spec"]["operatingMode"] = json!("Suspended");
     let failed = json!({"apiVersion":"v1","kind":"Status","status":"Failure",
         "reason":"InternalError","code":500,"message":"synthetic pod read failure"});
-    let fixture = Fixture::start(vec![
-        (200, pvc.clone()),
-        (200, object.clone()),
-        (500, failed),
-    ])
-    .await;
+    let fixture = Fixture::start_routed(
+        vec![(200, pvc.clone())],
+        vec![(200, object.clone())],
+        vec![(500, failed)],
+    );
     assert!(matches!(
         fixture.client.verify_suspended(&handle, &request).await,
         Err(AdapterError::Unavailable(_))

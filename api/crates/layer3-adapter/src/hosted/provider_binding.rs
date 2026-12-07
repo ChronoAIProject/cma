@@ -278,9 +278,7 @@ impl ProviderHostedControlTransport {
             (links, evicted_leases)
         };
         drop(evicted_leases);
-        for link in links {
-            link.stop().await;
-        }
+        futures_util::future::join_all(links.into_iter().map(|link| link.stop())).await;
         Ok(())
     }
 }

@@ -6,6 +6,22 @@ use crate::{
     HomeVolumeAttachment, HomeVolumeReceipt,
 };
 
+pub(super) fn native_home_coordinates(
+    origin: &NativePoolHomeOrigin,
+) -> Result<HomeVolumeAttachment> {
+    let home_request = origin.claim.request.home.clone();
+    Ok(HomeVolumeAttachment {
+        receipt: HomeVolumeReceipt {
+            native_authority: Some(Box::new(origin.clone())),
+            volume_id: home_request.volume_id.clone(),
+            request_sha256: home_request.computed_sha256(),
+            storage_reference: origin.storage_reference()?,
+            storage_generation: origin.pvc_uid.clone(),
+        },
+        request: home_request,
+    })
+}
+
 impl AgentSandboxClient {
     pub(super) async fn assign_native_runtime(
         &self,
@@ -14,20 +30,8 @@ impl AgentSandboxClient {
         request: &ProviderSandboxRequest,
         bootstrap: &RuntimeBootstrapRequest,
         origin: &NativePoolHomeOrigin,
+        home: &HomeVolumeAttachment,
     ) -> Result<RuntimeBootstrapReceipt> {
-        // Reconstruct only the recorded identity. This is not an authority
-        // proof: both dispatch boundaries read and validate its live UID graph.
-        let home_request = origin.claim.request.home.clone();
-        let home = HomeVolumeAttachment {
-            receipt: HomeVolumeReceipt {
-                native_authority: Some(Box::new(origin.clone())),
-                volume_id: home_request.volume_id.clone(),
-                request_sha256: home_request.computed_sha256(),
-                storage_reference: origin.storage_reference()?,
-                storage_generation: origin.pvc_uid.clone(),
-            },
-            request: home_request,
-        };
         tokio::time::timeout(assignment::ASSIGN_TIMEOUT, async {
             let mut timing = super::provision_timing::ProvisionTiming::new();
             // Each proof reads Claim, Sandbox, PVC and Pod inventory concurrently.
@@ -37,7 +41,7 @@ impl AgentSandboxClient {
                     .verify_explicit_template_policy(&origin.claim.request.pool),
                 async {
                     self.validate_assignment(runtime, expected, bootstrap)?;
-                    self.native_runtime_proof(runtime, request, &home).await
+                    self.native_runtime_proof(runtime, request, home).await
                 },
             );
             // Original admissions preserve policy error precedence. A proven
@@ -55,7 +59,7 @@ impl AgentSandboxClient {
                     return Err(error);
                 }
             };
-            self.complete_native_runtime_policy(&home, before.member(), policy)?;
+            self.complete_native_runtime_policy(home, before.member(), policy)?;
             if before.pod() != expected {
                 return Err(rejected("Sandbox Pod changed before runtime assignment"));
             }
@@ -64,7 +68,7 @@ impl AgentSandboxClient {
                 .deliver_assignment(&expected.pod_name, bootstrap)
                 .await?;
             timing.completed("assignment_delivery");
-            let after = self.native_runtime_proof(runtime, request, &home).await?;
+            let after = self.native_runtime_proof(runtime, request, home).await?;
             if after.pod() != expected
                 || before.member().annotations() != after.member().annotations()
                 || before.member().data["spec"] != after.member().data["spec"]

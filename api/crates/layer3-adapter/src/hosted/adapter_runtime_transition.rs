@@ -66,6 +66,58 @@ impl HostedAdapter {
             .await
     }
 
+    pub(super) async fn verify_transition_home<'a>(
+        &self,
+        request: &'a RuntimeAdoptionRequest,
+    ) -> crate::Result<Option<&'a crate::HomeVolumeAttachment>> {
+        let Some(home) = request.spec.home_volume.as_deref() else {
+            return Ok(None);
+        };
+        if home.request.policy.is_native_vct()
+            && self
+                .backend
+                .verifies_native_home_in_transitions(&request.handle)
+        {
+            home.validate_for(&request.spec.sandbox_id)?;
+            self.verify_adoption_home_route(request)?;
+            let homes = self.home_volumes.as_ref().ok_or_else(|| {
+                AdapterError::Unsupported("durable home storage is not configured".into())
+            })?;
+            if home
+                .request
+                .scope
+                .as_ref()
+                .is_none_or(|scope| !homes.accepts_scope(scope))
+            {
+                return Err(AdapterError::Rejected(
+                    "native home belongs to another authority".into(),
+                ));
+            }
+            return Ok(Some(home));
+        }
+        self.verify_spec_home(&request.spec).await?;
+        self.verify_adoption_home_route(request)?;
+        Ok(Some(home))
+    }
+
+    pub(super) async fn verify_post_suspend_home(
+        &self,
+        request: &RuntimeAdoptionRequest,
+    ) -> crate::Result<()> {
+        if request
+            .spec
+            .home_volume
+            .as_deref()
+            .is_some_and(|home| home.request.policy.is_native_vct())
+            && self
+                .backend
+                .verifies_native_home_in_transitions(&request.handle)
+        {
+            return Ok(());
+        }
+        self.verify_spec_home(&request.spec).await
+    }
+
     pub(in crate::hosted) async fn prepare_transition_exact(
         &self,
         request: &RuntimeAdoptionRequest,
@@ -78,11 +130,16 @@ impl HostedAdapter {
             ));
         }
         let rendered = self.retained_request(request, request.generation)?;
-        self.verify_spec_home(&request.spec).await?;
-        self.verify_adoption_home_route(request)?;
+        let home = self.verify_transition_home(request).await?;
         let permit = self
             .backend
-            .prepare_runtime_transition(&request.handle, &rendered, operation_id, action)
+            .prepare_runtime_transition_with_home(
+                &request.handle,
+                &rendered,
+                home,
+                operation_id,
+                action,
+            )
             .await?;
         validate_transition_permit(request, &permit, Some(action))?;
         if permit.operation_id != operation_id {
@@ -100,10 +157,9 @@ impl HostedAdapter {
     ) -> crate::Result<()> {
         validate_transition_permit(request, permit, Some(RuntimeTransitionAction::Suspend))?;
         let rendered = self.retained_request(request, request.generation)?;
-        self.verify_spec_home(&request.spec).await?;
-        self.verify_adoption_home_route(request)?;
+        let home = self.verify_transition_home(request).await?;
         self.backend
-            .suspend_with_permit(&request.handle, &rendered, permit)
+            .suspend_with_permit_and_home(&request.handle, &rendered, home, permit)
             .await?;
         self.states.lock().await.remove(&request.handle);
         Ok(())
@@ -235,8 +291,7 @@ impl HostedAdapter {
             .await?;
         let previous_identity = provider_request_identity(&previous)?;
         let next_identity = provider_request_identity(&next)?;
-        self.verify_spec_home(&request.spec).await?;
-        self.verify_adoption_home_route(request)?;
+        let _ = self.verify_transition_home(request).await?;
         {
             let mut states = self.states.lock().await;
             if let Some(state) = states.get(&request.handle) {

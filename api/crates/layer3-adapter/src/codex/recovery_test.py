@@ -530,6 +530,7 @@ class Proc(unittest.TestCase):
     def test_only_exact_supervisor_relay_source_and_argv_are_allowed(self):
         source = (SOURCE.parent / "runtime_control_relay.py").read_bytes()
         self.assertEqual(m.sha(source), m.RELAY_SOURCE)
+        self.assertIn("50b1c236010050ec957ecec7ce6b52cc79edb58e2eaafefd3da7b9043b213032", m.RELAY_SOURCES)
         self.assertIn("e595835b6314ff0770fdf97817d6920295ea384a5ac3bfdd0476b90c81b79a4f", m.RELAY_SOURCES)
         argv = [b"/usr/bin/python3", b"-I", b"-u", b"-c", source]
         self.assertTrue(m.relay_command(b"\0".join(argv) + b"\0"))

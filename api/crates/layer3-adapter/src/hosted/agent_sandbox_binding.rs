@@ -11,6 +11,7 @@ pub(super) struct Assignment {
     pub(super) pod: PodBinding,
     pub(super) request: ProviderSandboxRequest,
     pub(super) request_sha256: String,
+    pub(super) native_home: Option<HomeVolumeAttachment>,
     pub(super) file_read: tokio::sync::Mutex<super::file_read::FileReadBinding>,
 }
 
@@ -37,6 +38,7 @@ impl Assignment {
             pod: pod.clone(),
             request: request.clone(),
             request_sha256: crate::provider_request_digest(request)?,
+            native_home: None,
             file_read: Default::default(),
         }))
     }
@@ -305,7 +307,7 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         timeout: Duration,
     ) -> Result<PodBinding> {
-        self.wait_ready_with_breaker_for_target(handle, timeout, None)
+        self.wait_ready_with_breaker_for_target(handle, timeout, None, None)
             .await
     }
 
@@ -314,10 +316,11 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         timeout: Duration,
         target: Option<&crate::agent_sandbox::TargetStartupExpectation>,
+        resumed_generation: Option<u64>,
     ) -> Result<PodBinding> {
         match self
             .client
-            .wait_ready_outcome_for_target(handle, timeout, target)
+            .wait_ready_outcome_for_target_generation(handle, timeout, target, resumed_generation)
             .await?
         {
             crate::agent_sandbox::WaitReadyOutcome::Ready(pod) => Ok(pod),
@@ -427,7 +430,7 @@ impl AgentSandboxBackend {
             self.client.assign_pool_runtime(handle, pod, request),
         )
         .await?;
-        if let Some((receipt, confirmation)) = assigned {
+        if let Some((receipt, confirmation, native_home)) = assigned {
             if let (Some(incarnation), Some(identity)) = (incarnation, identity) {
                 self.startup_breaker.delivered(
                     handle,
@@ -437,7 +440,8 @@ impl AgentSandboxBackend {
                     std::time::SystemTime::now(),
                 );
             }
-            if let Some(candidate) = Assignment::for_request(pod, request)? {
+            if let Some(mut candidate) = Assignment::for_request(pod, request)? {
+                candidate.native_home = native_home;
                 let mut assignments = self.assignments.lock().unwrap();
                 if assignments.len() >= MAX_ASSIGNMENTS {
                     assignments.pop_first();

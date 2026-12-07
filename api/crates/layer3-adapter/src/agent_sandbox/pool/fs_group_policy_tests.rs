@@ -11,7 +11,7 @@ use serde_json::json;
 const PRESERVE: Option<NativeFsGroupChangePolicy> = Some(NativeFsGroupChangePolicy::OnRootMismatch);
 
 fn spec(mode: HomeVolumeMode) -> NativePoolSpec {
-        let mut spec = tests::spec();
+    let mut spec = tests::spec();
     spec.home.mode = mode;
     spec.home.template_name.clear();
     spec.home.template_generation.clear();
@@ -275,7 +275,9 @@ async fn both_home_layouts_resume_with_original_policy_template_and_pvc_after_de
                 template
             );
             let state = fixture.state.lock().unwrap();
-            assert_eq!(state.rows[MEMBER]["spec"], member);
+            let mut expected_member = member;
+            expected_member["podTemplate"]["spec"]["initContainers"] = json!([]);
+            assert_eq!(state.rows[MEMBER]["spec"], expected_member);
             assert_eq!(state.rows[VOLUME], volume);
             assert!(state
                 .calls

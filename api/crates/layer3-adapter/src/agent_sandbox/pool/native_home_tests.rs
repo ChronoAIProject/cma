@@ -310,7 +310,9 @@ async fn native_runtime_keeps_vct_initializer_and_same_disk_through_pause_resume
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(fixture.state.lock().unwrap().rows[MEMBER]["spec"], original);
+    let mut expected = original;
+    expected["podTemplate"]["spec"]["initContainers"] = json!([]);
+    assert_eq!(fixture.state.lock().unwrap().rows[MEMBER]["spec"], expected);
     assert_eq!(
         fixture.state.lock().unwrap().rows[VOLUME]["metadata"]["uid"],
         "pvc-uid"
@@ -557,4 +559,161 @@ async fn wpv2_zero_list_mode_fails_closed_without_issuing_forbidden_lists() {
     assert!(!calls.is_empty());
     assert!(calls.iter().all(|(call, _)| call.starts_with("GET ")));
     no_storage_effects(&fixture);
+}
+
+#[tokio::test]
+async fn resumed_native_vct_rolling_upgrade_accepts_canonical_init_and_rejects_drift() {
+    let fixture = Fixture::new().await;
+    let claim = assigned_spec(&fixture, &spec()).await;
+    let home = adopted(&fixture, &claim).await;
+    let original_init = fixture.state.lock().unwrap().rows[MEMBER]["spec"]["podTemplate"]["spec"]
+        ["initContainers"]
+        .clone();
+    assert!(!original_init.as_array().unwrap().is_empty());
+
+    let runtime = super::runtime_tests::client(&fixture, true);
+    let first = super::runtime_tests::request(&home, 1);
+    let handle = runtime
+        .admit_pool_runtime(&claim, &home, &first)
+        .await
+        .unwrap();
+    runtime.suspend(&handle, &first).await.unwrap();
+    let second = super::runtime_tests::request(&home, 2);
+    runtime.resume(&handle, &first, &second).await.unwrap();
+    assert_eq!(
+        fixture.state.lock().unwrap().rows[MEMBER]["spec"]["podTemplate"]["spec"]["initContainers"],
+        json!([])
+    );
+
+    // Op 8 replace_image works cleanly on empty initContainers: [].
+    let mut empty_spec = fixture.state.lock().unwrap().rows[MEMBER]["spec"].clone();
+    let upgraded_image = format!("registry.example/runtime@sha256:{}", "d".repeat(64));
+    super::runtime_upgrade::replace_image(&mut empty_spec, &upgraded_image).unwrap();
+    assert_eq!(
+        empty_spec["podTemplate"]["spec"]["containers"][0]["image"],
+        json!(upgraded_image)
+    );
+    assert_eq!(
+        empty_spec["podTemplate"]["spec"]["initContainers"],
+        json!([])
+    );
+
+    // Pre-rollout gen >= 2 Sandbox carrying exact canonical initialize-home + digest is accepted.
+    {
+        let mut state = fixture.state.lock().unwrap();
+        let member = state.rows.get_mut(MEMBER).unwrap();
+        member["spec"]["podTemplate"]["spec"]["initContainers"] = original_init.clone();
+        let digest = crate::agent_sandbox::model::spec_digest(&member["spec"]).unwrap();
+        member["metadata"]["annotations"]["cma/agent-sandbox-spec"] = json!(digest);
+    }
+    runtime
+        .validate_request(&handle, &second)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Tampered initContainer image on a resumed member must still fail closed.
+    {
+        let mut state = fixture.state.lock().unwrap();
+        let member = state.rows.get_mut(MEMBER).unwrap();
+        member["spec"]["podTemplate"]["spec"]["initContainers"][0]["image"] = json!(format!(
+            "registry.example/runtime@sha256:{}",
+            "e".repeat(64)
+        ));
+        let digest = crate::agent_sandbox::model::spec_digest(&member["spec"]).unwrap();
+        member["metadata"]["annotations"]["cma/agent-sandbox-spec"] = json!(digest);
+    }
+    assert!(runtime.validate_request(&handle, &second).await.is_err());
+}
+
+#[tokio::test]
+async fn native_pause_with_home_proves_graph_once_per_phase_and_gracefully_deletes_pod() {
+    let fixture = Fixture::new().await;
+    let claim = assigned_spec(&fixture, &spec()).await;
+    let home = adopted(&fixture, &claim).await;
+    let runtime = super::runtime_tests::client(&fixture, true);
+    let request = super::runtime_tests::request(&home, 1);
+    let handle = runtime
+        .admit_pool_runtime(&claim, &home, &request)
+        .await
+        .unwrap();
+    let pod_path = "/api/v1/namespaces/cma-test/pods/warm-member";
+    fixture.state.lock().unwrap().rows.insert(
+        pod_path.into(),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "warm-member",
+                "namespace": "cma-test",
+                "uid": "live-pod-uid",
+                "resourceVersion": "5",
+                "labels": {
+                    crate::agent_sandbox::OWNER_LABEL: "cma-test",
+                    crate::agent_sandbox::pods::TRACKING_LABEL: crate::agent_sandbox::pods::name_hash("warm-member"),
+                },
+                "ownerReferences": [{
+                    "apiVersion": "agents.x-k8s.io/v1beta1",
+                    "kind": "Sandbox",
+                    "name": "warm-member",
+                    "uid": "member-uid",
+                    "controller": true,
+                }],
+            },
+            "status": {
+                "phase": "Running",
+                "podIP": "10.0.0.7",
+                "conditions": [{ "type": "Ready", "status": "True" }],
+            },
+        }),
+    );
+
+    // Phase 1: prepare_transition_with_home uses 1 concurrent Claim/Sandbox/PVC round (3 GETs).
+    fixture.state.lock().unwrap().calls.clear();
+    let permit = runtime
+        .prepare_transition_with_home(
+            &handle,
+            &request,
+            Some(&home),
+            &"a".repeat(64),
+            crate::RuntimeTransitionAction::Suspend,
+        )
+        .await
+        .unwrap();
+    assert_eq!(fixture.state.lock().unwrap().calls.len(), 3);
+
+    // Phase 2: suspend_with_permit_and_home proves graph once (3 GETs), patches Sandbox,
+    // reads owned Pod, and issues a UID-preconditioned graceful DELETE (no gracePeriodSeconds: 0).
+    fixture.state.lock().unwrap().calls.clear();
+    runtime
+        .suspend_with_permit_and_home(&handle, &request, Some(&home), &permit)
+        .await
+        .unwrap();
+    {
+        let state = fixture.state.lock().unwrap();
+        assert_eq!(state.calls.len(), 6);
+        let delete = state
+            .calls
+            .iter()
+            .find(|(call, _)| call == &format!("DELETE {pod_path}"))
+            .expect("expected graceful Pod DELETE");
+        assert_eq!(delete.1["preconditions"]["uid"], "live-pod-uid");
+        assert!(delete.1["gracePeriodSeconds"].is_null());
+        assert!(!state.rows.contains_key(pod_path));
+    }
+
+    // Phase 3: verify_suspended_with_home proves graph once (3 GETs) + observes Pod absence (1 GET).
+    fixture.state.lock().unwrap().calls.clear();
+    runtime
+        .verify_suspended_with_home(&handle, &request, Some(&home))
+        .await
+        .unwrap();
+    assert_eq!(fixture.state.lock().unwrap().calls.len(), 4);
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .all(|(call, _)| call.starts_with("GET ")));
 }

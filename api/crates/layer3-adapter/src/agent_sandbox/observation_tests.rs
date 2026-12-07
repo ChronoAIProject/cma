@@ -134,15 +134,16 @@ async fn suspension_retry_revalidates_spec_before_observing_original_pod_absence
             vec![(200, pods), (404, missing())],
         );
         let result = reads.client.wait_suspended(&handle, &desired).await;
+        let order = reads.order();
+        assert_eq!(order.iter().filter(|&&r| r == "sandbox").count(), 2);
+        assert_eq!(order.iter().filter(|&&r| r == "pods").count(), 2);
         if changed {
             assert!(matches!(
                 result,
                 Err(AdapterError::AdmittedSandboxSpecDrift)
             ));
-            assert_eq!(reads.order(), ["sandbox", "pods", "sandbox"]);
         } else {
             result.unwrap();
-            assert_eq!(reads.order(), ["sandbox", "pods", "sandbox", "pods"]);
         }
     }
 }
