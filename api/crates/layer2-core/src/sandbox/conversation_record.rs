@@ -238,7 +238,9 @@ impl DurableAgentUpdateRecorder {
                         "uncertain update receipt is no longer the current checkpoint".into(),
                     ));
                 }
-                if turn_changed || last_seq < pending.after_seq {
+                if (pending.active_turn.is_some() && turn_changed)
+                    || last_seq < pending.after_seq
+                {
                     return Err(AgentConversationError::InvalidState(
                         "unpublished update cannot follow a different turn or an older log head",
                     ));
@@ -424,14 +426,14 @@ impl DurableAgentUpdateRecorder {
                         committed: source.cloned(),
                     });
                 }
+                Err(SandboxStoreError::Conflict) => {}
                 Err(SandboxStoreError::SequenceConflict) => {
                     return Err(AgentConversationError::Corrupt(
                         "agent log sequence is inconsistent".into(),
                     ));
                 }
                 Err(
-                    error @ (SandboxStoreError::Conflict
-                    | SandboxStoreError::AgentMessageUpdateUnpublished(_)
+                    error @ (SandboxStoreError::AgentMessageUpdateUnpublished(_)
                     | SandboxStoreError::Unavailable(_)),
                 ) => {
                     let pending = assembly.pending_update.get_or_insert_with(|| {
@@ -449,9 +451,7 @@ impl DurableAgentUpdateRecorder {
                         pending.after_seq = current.conversation.last_seq;
                         pending.may_have_committed = true;
                     }
-                    if error != SandboxStoreError::Conflict {
-                        return Err(store_error(error));
-                    }
+                    return Err(store_error(error));
                 }
                 Err(error) => return Err(store_error(error)),
             }
