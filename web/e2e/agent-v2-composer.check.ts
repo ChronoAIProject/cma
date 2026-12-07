@@ -99,6 +99,35 @@ for (const theme of ['light', 'dark']) {
         });
         await field.fill('');
       }
+      for (const viewport of [
+        { width: 390, height: 844 },
+        { width: 195, height: 422 },
+      ]) {
+        await page.setViewportSize(viewport);
+        await field.focus();
+        await expect(page.getByRole('button', { name: 'More Agent actions' })).toBeInViewport({
+          ratio: 1,
+        });
+        let previousRow = 0;
+        for (const name of [
+          'Attach files',
+          /^Agent settings:/,
+          /^Steering mode:/,
+          'Stop response',
+        ]) {
+          await page.keyboard.press('Tab');
+          const control = page.getByRole('button', { name });
+          await expect(control).toBeFocused();
+          await expect(control).toBeInViewport({ ratio: 1 });
+          const row = await control.evaluate((element) => {
+            const bounds = element.getBoundingClientRect();
+            const scroller = element.closest('.agent-surface__input');
+            return bounds.top + bounds.height / 2 + (scroller?.scrollTop ?? 0);
+          });
+          expect(row).toBeGreaterThanOrEqual(previousRow);
+          previousRow = row;
+        }
+      }
       await page.setViewportSize({ width: 390, height: 844 });
       await field.fill('Continue with this after the active response');
       await expect(queue).toBeEnabled();

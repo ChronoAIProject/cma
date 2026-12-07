@@ -72,7 +72,8 @@
   white-space: nowrap;
 }
 .agent-toolbar__actions {
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
 }
 .agent-toolbar__heading {
   min-width: 0;
@@ -122,7 +123,7 @@
     gap: 0 4px;
   }
   .agent-toolbar__identity {
-    flex-basis: 0;
+    flex-basis: min(10rem, 100%);
   }
   .agent-toolbar__identity > button,
   .agent-toolbar__actions button,
@@ -133,6 +134,14 @@
   .agent-toolbar__status {
     order: 1;
     flex-basis: 100%;
+  }
+}
+@container agent-conversation (max-width: 16rem) {
+  .agent-toolbar {
+    padding-inline: 8px;
+  }
+  .agent-toolbar__actions {
+    column-gap: 1px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

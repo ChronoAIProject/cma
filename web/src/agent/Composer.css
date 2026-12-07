@@ -82,54 +82,40 @@
 }
 
 .agent-composer textarea:focus-visible {
-  box-shadow: var(--focus-ring);
+  border-radius: 17px 17px 0 0;
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -4px;
+  box-shadow: none;
 }
 
 .agent-composer textarea::placeholder {
   color: var(--dsw-alias-label-caption);
 }
 
-/*
- * Grid areas rather than source order, so a narrow row can wrap into two
- * lines while Send stays at the far end. Absent controls leave their auto
- * track empty.
- */
+/* Wrap in source order so keyboard focus follows the controls across rows. */
 .agent-composer__controls {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
-  grid-template-areas:
-    'stop-scope stop-scope stop-scope stop-scope stop-scope'
-    'attach settings usage steering send'
-    'settings-panel settings-panel settings-panel settings-panel settings-panel'
-    'status status status status status';
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  column-gap: 4px;
+  gap: 4px;
   min-width: 0;
   padding: 0 8px 8px;
 }
 
-.agent-composer__attach {
-  grid-area: attach;
-  display: inline-flex;
-}
-
-/* The settings place their own pieces in this grid (ComposerSettings.css). */
 .agent-composer__settings {
   display: contents;
 }
 
-.agent-composer__steering {
-  grid-area: steering;
-}
-
 .agent-composer__actions {
-  grid-area: send;
   display: flex;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
+  margin-inline-start: auto;
 }
 
 .agent-composer .agent-composer__submit {
+  flex: none;
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -217,14 +203,11 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
 
-  .agent-composer__controls {
-    grid-template-areas:
-      'settings settings settings settings settings'
-      'stop-scope stop-scope stop-scope stop-scope stop-scope'
-      'attach . usage steering send'
-      'settings-panel settings-panel settings-panel settings-panel settings-panel'
-      'status status status status status';
+@container agent-conversation (max-width: 16rem) {
+  .agent-composer textarea:placeholder-shown {
+    min-height: 7rem;
   }
 }
 
@@ -257,11 +240,12 @@
 }
 
 .agent-composer__stop-hint {
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .agent-composer__stop-scope {
-  grid-area: stop-scope;
-  justify-self: end;
-  padding-block-end: 4px;
+  order: -1;
+  flex-basis: 100%;
+  text-align: end;
 }

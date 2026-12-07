@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { assert, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 function sheet(name: string): CSSRuleList {
   const element = document.createElement('style');
@@ -51,36 +51,10 @@ describe('conversation geometry with readable labels', () => {
     expect(
       declaration(rules, '.agent-composer textarea::placeholder').getPropertyValue('color'),
     ).toBe('var(--dsw-alias-label-caption)');
-    const stopScope = "'stop-scope stop-scope stop-scope stop-scope stop-scope'";
-    const settingsPanel =
-      "'settings-panel settings-panel settings-panel settings-panel settings-panel'";
-    const status = "'status status status status status'";
-    expect(
-      declaration(rules, '.agent-composer__controls')
-        .getPropertyValue('grid-template-areas')
-        .replace(/\s+/g, ' '),
-    ).toBe([stopScope, "'attach settings usage steering send'", settingsPanel, status].join(' '));
-
-    const narrow = Array.from(rules)
-      .filter((rule) => rule instanceof CSSContainerRule)
-      .find((rule) => rule.conditionText === 'agent-conversation (max-width: 30rem)');
-    assert.isDefined(narrow, 'narrow conversation container rule');
-    expect(
-      declaration(narrow.cssRules, '.agent-composer__controls')
-        .getPropertyValue('grid-template-areas')
-        .replace(/\s+/g, ' '),
-    ).toBe(
-      [
-        "'settings settings settings settings settings'",
-        stopScope,
-        "'attach . usage steering send'",
-        settingsPanel,
-        status,
-      ].join(' '),
-    );
-    expect(declaration(rules, '.agent-composer__stop-scope').getPropertyValue('grid-area')).toBe(
-      'stop-scope',
-    );
+    const controls = declaration(rules, '.agent-composer__controls');
+    expect(controls.getPropertyValue('display')).toBe('flex');
+    expect(controls.getPropertyValue('flex-wrap')).toBe('wrap');
+    expect(declaration(rules, '.agent-composer__stop-scope').getPropertyValue('order')).toBe('-1');
   });
 
   it('uses 34px action circles with 44px mobile targets and a neutral empty state', () => {
