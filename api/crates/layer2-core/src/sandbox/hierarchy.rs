@@ -7,13 +7,16 @@ use crate::resource_access::{ResourceAccessError, ResourceAccessService};
 use crate::{AgentId, Caller, Capability, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 
 mod agent_lineage;
-pub use agent_lineage::{SandboxAgentLineage, SandboxDetailRecord};
+pub use agent_lineage::{
+    SandboxAgentLineage, SandboxDetailRecord, SandboxSummaryLineageRecord, SandboxWorkspaceLineage,
+    SandboxWorktreeLineage,
+};
 mod authorized;
 mod timing;
 pub use timing::{SandboxDetailPhase, SandboxDetailTimer};
 mod inventory;
 mod projection;
-use projection::{sandbox_view, workspace_view};
+use projection::{sandbox_summary, sandbox_view, workspace_view};
 mod shared;
 pub use shared::*;
 
@@ -129,7 +132,7 @@ pub trait HierarchyReadStore: Send + Sync {
         Ok(None)
     }
 
-    /// Select a bounded page of personal Sandboxes with their projected detail
+    /// Select a bounded page of personal Sandboxes with minimal child lineage
     /// records under one consistent snapshot. `None` retains the separate root
     /// listing and detail-batch path; errors never select fallback.
     async fn list_owner_sandbox_details_page(
@@ -138,7 +141,7 @@ pub trait HierarchyReadStore: Send + Sync {
         _status: Option<SandboxStatus>,
         _exclude_retired: bool,
         _page: &PageRequest,
-    ) -> Result<Option<Page<SandboxDetailRecord>>, SandboxStoreError> {
+    ) -> Result<Option<Page<SandboxSummaryLineageRecord>>, SandboxStoreError> {
         Ok(None)
     }
 

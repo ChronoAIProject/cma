@@ -264,11 +264,17 @@ impl ResourceAccessService {
                 sandbox_id: sandbox.id.clone(),
             })
             .collect();
-        let (snapshots, standing, active) = tokio::join!(
+        let (fences, standing, active) = tokio::join!(
             async {
                 match self.store.personal_sandbox_page_fence(sandboxes).await? {
-                    Some(snapshots) => Ok(snapshots),
-                    None => self.store.resource_access_snapshots(&targets).await,
+                    Some(fences) => Ok(fences),
+                    None => self
+                        .store
+                        .resource_access_snapshots(&targets)
+                        .await?
+                        .into_iter()
+                        .map(PersonalSandboxFence::from_snapshot)
+                        .collect(),
                 }
             },
             self.require_account_available(&caller.subject, false),
@@ -283,19 +289,19 @@ impl ResourceAccessService {
                 }
             },
         );
-        let snapshots = snapshots?;
+        let fences = fences?;
         standing?;
         active?;
-        if snapshots.len() != sandboxes.len() {
+        if fences.len() != sandboxes.len() {
             return Err(ResourceAccessStoreError::Conflict.into());
         }
-        for ((selected, target), snapshot) in sandboxes.iter().zip(&targets).zip(&snapshots) {
-            let scope = snapshot.scope(target)?;
+        for ((selected, target), fence) in sandboxes.iter().zip(&targets).zip(&fences) {
+            let scope = fence.scope(target)?;
             let ResourceOwner::Person { subject } = scope.owner else {
                 return Err(AccessError::NotFound.into());
             };
             AccessDecision::personal(caller, &subject).require(ResourceCapability::ViewDetails)?;
-            let current = &snapshot.lineage.sandbox;
+            let current = &fence.sandbox;
             if current.id != selected.id
                 || current.owner != selected.owner
                 || current.created_at != selected.created_at
