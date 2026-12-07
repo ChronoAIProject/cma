@@ -252,6 +252,7 @@ impl WarmPoolRegistry {
         } = checkpoint;
         let arrived = Instant::now();
         let reached_at_ms = epoch_ms();
+        let reached_mono_ms = mono_ms(arrived);
         let hold_ms = duration_ms(hold);
         let arrival = WarmPoolArrival {
             point,
@@ -268,7 +269,7 @@ impl WarmPoolRegistry {
                 .collect(),
             hold_ms,
             reached_at_ms,
-            reached_mono_ms: mono_ms(arrived),
+            reached_mono_ms,
             release_at_ms: reached_at_ms.saturating_add(hold_ms),
         };
         if reached.send(arrival).is_err() {
@@ -308,11 +309,12 @@ impl WarmPoolRegistry {
             }
         };
         let resumed_at = Instant::now();
+        let resumed_mono_ms = mono_ms(resumed_at);
         let _ = resumed.send(WarmPoolResume {
             cause,
             resumed_at_ms: epoch_ms(),
-            resumed_mono_ms: mono_ms(resumed_at),
-            held_ms: duration_ms(resumed_at.saturating_duration_since(arrived)),
+            resumed_mono_ms,
+            held_ms: resumed_mono_ms.saturating_sub(reached_mono_ms),
         });
         Some(hold_id)
     }

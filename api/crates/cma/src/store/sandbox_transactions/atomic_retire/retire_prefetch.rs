@@ -71,7 +71,13 @@ pub(super) async fn load_for_seal(
     sandbox_id: &SandboxId,
     owner: &SubjectId,
 ) -> Result<Option<(Parent, RetirePrefetch)>, ApplyError> {
-    let pipeline = build_pipeline(store, sandbox_id.as_str(), owner.as_str());
+    let include_segmented = store.segment_logs.observed();
+    let pipeline = build_pipeline(
+        store,
+        sandbox_id.as_str(),
+        owner.as_str(),
+        include_segmented,
+    );
     let mut cursor = store
         .sandboxes
         .aggregate(pipeline)
@@ -93,30 +99,30 @@ pub(super) async fn load_for_seal(
     let unfinished_commands = (all_agents_loaded
         && unfinished.len() < PREFETCH_UNFINISHED_COMMANDS_LIMIT)
         .then_some(unfinished);
-    let log_heads = take_docs(&mut batch, "log_heads")?;
-    let log_projections = take_docs(&mut batch, "log_projections")?;
-    let log_corrupt_audits = take_docs(&mut batch, "log_corrupt_audits")?;
-    let log_segments_any = take_docs(&mut batch, "log_segments_any")?;
-    let log_creations = take_docs(&mut batch, "log_creations")?;
-    let log_active_proofs = if store.active_log_proofs {
-        Some(take_docs(&mut batch, "log_active_proofs")?)
+    let segmented = if include_segmented && all_agents_loaded {
+        let log_heads = take_docs(&mut batch, "log_heads")?;
+        let log_projections = take_docs(&mut batch, "log_projections")?;
+        let log_corrupt_audits = take_docs(&mut batch, "log_corrupt_audits")?;
+        let log_segments_any = take_docs(&mut batch, "log_segments_any")?;
+        let log_creations = take_docs(&mut batch, "log_creations")?;
+        let log_active_proofs = if store.active_log_proofs {
+            Some(take_docs(&mut batch, "log_active_proofs")?)
+        } else {
+            None
+        };
+        Some(SegmentedAgentPrefetch {
+            heads: index_by_field(log_heads, "_id")?,
+            projections: index_by_field(log_projections, "_id")?,
+            corrupt_audits: group_by_field(log_corrupt_audits, "agent_id")?,
+            segments_empty: log_segments_any.is_empty(),
+            creations: index_by_field(log_creations, "agent_id")?,
+            active_proofs: log_active_proofs
+                .map(|rows| index_by_field(rows, "_id"))
+                .transpose()?,
+        })
     } else {
         None
     };
-    let segmented = all_agents_loaded
-        .then(|| -> Result<SegmentedAgentPrefetch, ApplyError> {
-            Ok(SegmentedAgentPrefetch {
-                heads: index_by_field(log_heads, "_id")?,
-                projections: index_by_field(log_projections, "_id")?,
-                corrupt_audits: group_by_field(log_corrupt_audits, "agent_id")?,
-                segments_empty: log_segments_any.is_empty(),
-                creations: index_by_field(log_creations, "agent_id")?,
-                active_proofs: log_active_proofs
-                    .map(|rows| index_by_field(rows, "_id"))
-                    .transpose()?,
-            })
-        })
-        .transpose()?;
     let prefetch = RetirePrefetch {
         outbox_debts: take_docs(&mut batch, "outbox_debts")?,
         issuance: take_first_doc(&mut batch, "issuance")?,
@@ -133,7 +139,12 @@ pub(super) async fn load_for_seal(
     Ok(Some((parent, prefetch)))
 }
 
-fn build_pipeline(store: &MongoSandboxStore, sandbox_id: &str, owner: &str) -> Vec<Document> {
+fn build_pipeline(
+    store: &MongoSandboxStore,
+    sandbox_id: &str,
+    owner: &str,
+    include_segmented: bool,
+) -> Vec<Document> {
     let mut pipeline = vec![
         doc! { "$match": { "_id": sandbox_id, "owner": owner } },
         doc! { "$replaceWith": { "sandbox": "$$ROOT" } },
@@ -192,54 +203,56 @@ fn build_pipeline(store: &MongoSandboxStore, sandbox_id: &str, owner: &str) -> V
         ],
         "as": "unfinished_commands",
     } });
-    pipeline.push(doc! { "$lookup": {
-        "from": agent_log_segments::HEADS,
-        "localField": "agents._id",
-        "foreignField": "_id",
-        "as": "log_heads",
-    } });
-    pipeline.push(doc! { "$lookup": {
-        "from": agent_log_segments::PROJECTIONS,
-        "localField": "agents._id",
-        "foreignField": "_id",
-        "as": "log_projections",
-    } });
-    pipeline.push(doc! { "$lookup": {
-        "from": agent_log_segments::AUDITS,
-        "localField": "agents._id",
-        "foreignField": "agent_id",
-        "pipeline": [
-            { "$match": { "status": "corrupt" } },
-            { "$project": { "_id": 1, "agent_id": 1, "incarnation": 1 } },
-        ],
-        "as": "log_corrupt_audits",
-    } });
-    pipeline.push(doc! { "$lookup": {
-        "from": agent_log_segments::SEGMENTS,
-        "localField": "agents._id",
-        "foreignField": "agent_id",
-        "pipeline": [
-            { "$project": { "_id": 1 } },
-            { "$limit": 1_i64 },
-        ],
-        "as": "log_segments_any",
-    } });
-    pipeline.push(doc! { "$lookup": {
-        "from": store.agent_log.name(),
-        "localField": "agents._id",
-        "foreignField": "agent_id",
-        "pipeline": [
-            { "$match": { "seq": 1_i64 } },
-        ],
-        "as": "log_creations",
-    } });
-    if store.active_log_proofs {
+    if include_segmented {
         pipeline.push(doc! { "$lookup": {
-            "from": agent_log_segments::active_proof::COLLECTION,
+            "from": agent_log_segments::HEADS,
             "localField": "agents._id",
             "foreignField": "_id",
-            "as": "log_active_proofs",
+            "as": "log_heads",
         } });
+        pipeline.push(doc! { "$lookup": {
+            "from": agent_log_segments::PROJECTIONS,
+            "localField": "agents._id",
+            "foreignField": "_id",
+            "as": "log_projections",
+        } });
+        pipeline.push(doc! { "$lookup": {
+            "from": agent_log_segments::AUDITS,
+            "localField": "agents._id",
+            "foreignField": "agent_id",
+            "pipeline": [
+                { "$match": { "status": "corrupt" } },
+                { "$project": { "_id": 1, "agent_id": 1, "incarnation": 1 } },
+            ],
+            "as": "log_corrupt_audits",
+        } });
+        pipeline.push(doc! { "$lookup": {
+            "from": agent_log_segments::SEGMENTS,
+            "localField": "agents._id",
+            "foreignField": "agent_id",
+            "pipeline": [
+                { "$project": { "_id": 1 } },
+                { "$limit": 1_i64 },
+            ],
+            "as": "log_segments_any",
+        } });
+        pipeline.push(doc! { "$lookup": {
+            "from": store.agent_log.name(),
+            "localField": "agents._id",
+            "foreignField": "agent_id",
+            "pipeline": [
+                { "$match": { "seq": 1_i64 } },
+            ],
+            "as": "log_creations",
+        } });
+        if store.active_log_proofs {
+            pipeline.push(doc! { "$lookup": {
+                "from": agent_log_segments::active_proof::COLLECTION,
+                "localField": "agents._id",
+                "foreignField": "_id",
+                "as": "log_active_proofs",
+            } });
+        }
     }
     lookup(
         &mut pipeline,

@@ -54,6 +54,7 @@ pub(in crate::store) async fn source_with_prefetched(
     if read_format(row)?.is_none() {
         return Ok(None);
     }
+    store.segment_logs.note_observed();
     let (prefetched_head, prefetched_projection, prefetched_tail) = match prefetched {
         Some(prefetched) => (
             Some(PrefetchedHead {
