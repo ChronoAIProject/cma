@@ -61,10 +61,23 @@ impl Host for LiveHost {
     }
 
     fn self_executable(&self) -> Result<Option<(std::path::PathBuf, FileIdentity)>, String> {
-        let exe = Path::new("/proc/self/exe");
-        let path = std::fs::read_link(exe)
-            .map_err(|error| format!("read supervisor executable link: {error}"))?;
-        let metadata = std::fs::metadata(exe)
+        // Under binfmt_misc (e.g. Rosetta), `/proc/self/exe` points to the
+        // translator rather than the supervisor binary itself. Resolve the
+        // pinned supervisor binary path first so translated self-relays go
+        // through full executable-map verification instead of matching the
+        // translator path directly.
+        let default_program = Path::new(layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM);
+        let path = match std::fs::canonicalize(default_program) {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::read_link(Path::new("/proc/self/exe"))
+                    .map_err(|err| format!("read supervisor executable link: {err}"))?
+            }
+            Err(error) => {
+                return Err(format!("canonicalize supervisor executable: {error}"));
+            }
+        };
+        let metadata = std::fs::metadata(&path)
             .map_err(|error| format!("stat supervisor executable: {error}"))?;
         Ok(Some((path, FileIdentity::of(&metadata))))
     }
@@ -131,35 +144,40 @@ fn observe(
         Ok(command) => command,
         Err(error) => return check_vanished(process, &error, "inspect potential control relay"),
     };
-    let python_native = layer3_adapter::runtime_control_relay::matches_command_line(&command);
-    let python_translated = translated_command(&command);
-    let (native, translated_prefix, expected, interpreter) =
-        if python_native || python_translated.is_some() {
-            let expected = std::fs::canonicalize(layer3_adapter::runtime_control_relay::PROGRAM)
-                .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
-            let pinned = std::fs::metadata(&expected)
-                .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
-            let interpreter = OwnedImage {
-                path: expected.as_os_str().as_bytes().to_vec(),
-                identity: FileIdentity::of(&pinned),
-            };
-            (python_native, python_translated, expected, interpreter)
-        } else {
-            let Some((expected, identity)) = host.self_executable()? else {
-                return Ok(Observed::Writer);
-            };
-            let expected_bytes = expected.as_os_str().as_bytes();
-            let self_native = matches_self_relay_command_line(&command, expected_bytes);
-            let self_translated = translated_self_relay_command(&command, expected_bytes);
-            if !self_native && self_translated.is_none() {
-                return Ok(Observed::Writer);
-            }
+    let self_match = if let Some((expected, identity)) = host.self_executable()? {
+        let expected_bytes = expected.as_os_str().as_bytes();
+        let self_native = matches_self_relay_command_line(&command, expected_bytes);
+        let self_translated = translated_self_relay_command(&command, expected_bytes);
+        if self_native || self_translated.is_some() {
             let interpreter = OwnedImage {
                 path: expected_bytes.to_vec(),
                 identity,
             };
-            (self_native, self_translated, expected, interpreter)
+            Some((self_native, self_translated, expected, interpreter))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let (native, translated_prefix, expected, interpreter) = if let Some(matched) = self_match {
+        matched
+    } else {
+        let python_native = layer3_adapter::runtime_control_relay::matches_command_line(&command);
+        let python_translated = translated_command(&command);
+        if !python_native && python_translated.is_none() {
+            return Ok(Observed::Writer);
+        }
+        let expected = std::fs::canonicalize(layer3_adapter::runtime_control_relay::PROGRAM)
+            .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
+        let pinned = std::fs::metadata(&expected)
+            .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
+        let interpreter = OwnedImage {
+            path: expected.as_os_str().as_bytes().to_vec(),
+            identity: FileIdentity::of(&pinned),
         };
+        (python_native, python_translated, expected, interpreter)
+    };
     let executable = match std::fs::read_link(process.join("exe")) {
         Ok(executable) => executable,
         Err(error) => return check_vanished(process, &error, "inspect control relay executable"),

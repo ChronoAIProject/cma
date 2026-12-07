@@ -563,5 +563,55 @@ fn self_binary_sync_relay_is_exempt_only_with_exact_argv_and_identity() {
     assert_eq!(inspect(&impostor, &host), Ok(false));
 }
 
+#[test]
+fn translated_self_binary_sync_relay_verifies_supervisor_maps() {
+    let fixture = Fixture::new();
+    let self_bin = fixture.root.join("layer4-runtime");
+    std::fs::write(&self_bin, b"supervisor-bin").unwrap();
+    let self_id = FileIdentity::of(&std::fs::metadata(&self_bin).unwrap());
+    let mut translator = fixture.translator.clone();
+    translator.mode = TranslatorMode::PreservesArgv0;
+    let mut host = host(Some(translator.clone()));
+    host.self_exe = Some((self_bin.clone(), self_id));
+
+    let valid_maps = [
+        line(0x420000, "r-xp", self_id, &self_bin.display().to_string()),
+        line(0x7f0000000000, "r-xp", library(11), LIBC),
+        line(
+            BASE,
+            "r-xp",
+            translator.identity,
+            &String::from_utf8(translator.path.clone()).unwrap(),
+        ),
+        unbacked(CACHE, "rwxp", ""),
+        unbacked((0xffffb7ff0000, 0xffffb7ff1000), "r-xp", "[vdso]"),
+    ]
+    .concat();
+    let argv = args(&[
+        layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+        "--relay",
+        "9090",
+    ]);
+    let translated_valid = fixture.process(&fixture.translator_path, &argv, &valid_maps);
+    assert_eq!(inspect(&translated_valid, &host), Ok(true));
+
+    // A spoofed binary running under the same translator with the same argv
+    // must still be rejected as a writer.
+    let other_bin = fixture.root.join("impostor");
+    std::fs::write(&other_bin, b"other").unwrap();
+    let other_id = FileIdentity::of(&std::fs::metadata(&other_bin).unwrap());
+    let spoofed_maps = valid_maps
+        .replace(
+            &self_bin.display().to_string(),
+            &other_bin.display().to_string(),
+        )
+        .replace(
+            &format!("{} ", self_id.inode),
+            &format!("{} ", other_id.inode),
+        );
+    let translated_impostor = fixture.process(&fixture.translator_path, &argv, &spoofed_maps);
+    assert_eq!(inspect(&translated_impostor, &host), Ok(false));
+}
+
 #[path = "writer_control_relay_ocf_tests.rs"]
 mod ocf_tests;
