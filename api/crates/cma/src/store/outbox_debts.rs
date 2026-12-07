@@ -467,6 +467,8 @@ pub(super) use stored_identity::verify_stored_identity;
 pub(super) use worker::decode_migrated_credential;
 mod credential_authority;
 pub(crate) use credential_authority::*;
+mod retire_plan;
+pub(in crate::store) use retire_plan::DebtWriteOp;
 mod late_mint_watch;
 pub(crate) use late_mint_watch::*;
 fn signed(value: u64) -> Result<i64, WriterError> {

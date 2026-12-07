@@ -1,15 +1,19 @@
-use super::super::batch_close::DeferredLegacyAgent;
+use super::super::batch_close::{DeferredAgentsBatch, DeferredLegacyAgent, OwnedAgentSettlement};
+use super::super::bulk_batch::RetirementWriteBatch;
 use super::MongoSandboxStore;
 use crate::store::outbox_debts::Origin;
-use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::PREFETCH_AGENT_LIMIT;
+use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
+    SegmentedAgentPrefetch, PREFETCH_AGENT_LIMIT,
+};
 use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
+use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use mongodb::bson::{doc, Document};
 
 pub(in crate::store::native_retirement_action) enum ClosedAgents {
     None,
-    Scoped,
-    DeferredLegacy(Vec<DeferredLegacyAgent>),
+    Deferred(DeferredAgentsBatch),
+    Paged { deleted_agent_ids: Vec<AgentId> },
 }
 
 pub(in crate::store::native_retirement_action) async fn close_agents(
@@ -19,11 +23,11 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
     at: &str,
     lease: &Document,
     mut prefetched: Option<Vec<Document>>,
+    mut segmented_prefetch: Option<SegmentedAgentPrefetch>,
 ) -> Result<ClosedAgents, RetirementApplyError> {
-    use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget};
     use crate::store::agent_log_integrity::TransactionLogError;
     use crate::store::agent_log_segments::{
-        conversation::{publish_retirement, RetirementPublication},
+        conversation::{plan_retirement, RetirementPublication},
         read_format,
     };
     use crate::store::agents::read_agent;
@@ -33,42 +37,74 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
             if rows.is_empty() {
                 return Ok(ClosedAgents::None);
             }
-            let mut has_segmented = false;
-            for row in &rows {
-                if read_format(row)
-                    .map_err(RetirementApplyError::Domain)?
-                    .is_some()
-                {
-                    has_segmented = true;
-                    break;
+            let mut legacy = Vec::new();
+            let mut segmented_writes = RetirementWriteBatch::with_capacity(rows.len() * 6);
+            let mut segmented_settlements = Vec::new();
+            let mut deleted_agent_ids = Vec::with_capacity(rows.len());
+            for row in rows {
+                let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
+                crate::store::native_retirement_action::transaction::child_status_fields(
+                    &row, origin, "deleted",
+                )?;
+                if !retirement_debt_is_local(&current) {
+                    return Err(RetirementApplyError::Domain(SandboxStoreError::Conflict));
                 }
-            }
-            if !has_segmented {
-                let mut deferred = Vec::with_capacity(rows.len());
-                for row in rows {
-                    let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
-                    crate::store::native_retirement_action::transaction::child_status_fields(
-                        &row, origin, "deleted",
-                    )?;
-                    if !retirement_debt_is_local(&current) {
-                        return Err(RetirementApplyError::Domain(SandboxStoreError::Conflict));
-                    }
-                    let (mut next, mut logs) =
-                        crate::sandbox::native_retire::terminal_agent(&current, at)
-                            .map_err(RetirementApplyError::Domain)?;
-                    crate::store::agent_conversation_store::checkpoint::finish_published_text(
-                        &row, &current, &mut next, &mut logs,
+                let (mut next, mut logs) =
+                    crate::sandbox::native_retire::terminal_agent(&current, at)
+                        .map_err(RetirementApplyError::Domain)?;
+                crate::store::agent_conversation_store::checkpoint::finish_published_text(
+                    &row, &current, &mut next, &mut logs,
+                )
+                .map_err(RetirementApplyError::Domain)?;
+                deleted_agent_ids.push(current.id.clone());
+                if let Some((incarnation, _)) =
+                    read_format(&row).map_err(RetirementApplyError::Domain)?
+                {
+                    let prefetched_for_agent = segmented_prefetch
+                        .as_mut()
+                        .map(|cache| cache.take_for_agent(current.id.as_str(), incarnation));
+                    let retirement = RetirementPublication {
+                        current: &current,
+                        next: &next,
+                        logs: &logs,
+                        lease: lease.clone(),
+                    };
+                    let (fence, event_cursor) = plan_retirement(
+                        store,
+                        scope,
+                        retirement,
+                        &row,
+                        prefetched_for_agent,
+                        true,
+                        &mut segmented_writes,
                     )
-                    .map_err(RetirementApplyError::Domain)?;
-                    deferred.push(DeferredLegacyAgent {
+                    .await
+                    .map_err(|error| match error {
+                        TransactionLogError::Driver(error) => RetirementApplyError::Driver(error),
+                        TransactionLogError::Domain(error) => RetirementApplyError::Domain(error),
+                    })?;
+                    segmented_settlements.push(OwnedAgentSettlement {
+                        previous_agent: current,
+                        op_id: origin.op_id.clone(),
+                        op_fence: fence,
+                        event_cursor,
+                    });
+                } else {
+                    legacy.push(DeferredLegacyAgent {
                         row,
                         current,
                         next,
                         logs,
                     });
                 }
-                return Ok(ClosedAgents::DeferredLegacy(deferred));
             }
+            return Ok(ClosedAgents::Deferred(DeferredAgentsBatch {
+                lease: lease.clone(),
+                legacy,
+                segmented_writes,
+                segmented_settlements,
+                deleted_agent_ids,
+            }));
         }
         prefetched = Some(rows);
     }
@@ -77,7 +113,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
     let filter = doc! {
         "sandbox_id": origin.sandbox_id.as_str(), "status": {"$ne": "deleted"},
     };
-    let mut closed_any = false;
+    let mut deleted_agent_ids = Vec::new();
     loop {
         let rows = match prefetched.take() {
             Some(rows) => rows,
@@ -87,9 +123,9 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
                 .map_err(RetirementApplyError::Driver)?,
         };
         let last_page = rows.len() < PAGE_SIZE as usize;
-        if !rows.is_empty() {
-            closed_any = true;
-        }
+        let mut page_batch = RetirementWriteBatch::with_capacity(rows.len() * 6);
+        let mut page_settlements = Vec::with_capacity(rows.len());
+        let mut page_legacy = Vec::new();
         for row in rows {
             let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
             crate::store::native_retirement_action::transaction::child_status_fields(
@@ -104,46 +140,71 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
                 &row, &current, &mut next, &mut logs,
             )
             .map_err(RetirementApplyError::Domain)?;
+            deleted_agent_ids.push(current.id.clone());
+            if read_format(&row)
+                .map_err(RetirementApplyError::Domain)?
+                .is_some()
+            {
+                let retirement = RetirementPublication {
+                    current: &current,
+                    next: &next,
+                    logs: &logs,
+                    lease: lease.clone(),
+                };
+                let (fence, event_cursor) =
+                    plan_retirement(store, scope, retirement, &row, None, true, &mut page_batch)
+                        .await
+                        .map_err(|error| match error {
+                            TransactionLogError::Driver(error) => {
+                                RetirementApplyError::Driver(error)
+                            }
+                            TransactionLogError::Domain(error) => {
+                                RetirementApplyError::Domain(error)
+                            }
+                        })?;
+                page_settlements.push(OwnedAgentSettlement {
+                    previous_agent: current,
+                    op_id: origin.op_id.clone(),
+                    op_fence: fence,
+                    event_cursor,
+                });
+            } else {
+                page_legacy.push((row, current, next, logs));
+            }
+        }
+        if !page_batch.is_empty() {
+            scope.execute_retirement_batch(store, page_batch).await?;
+        }
+        for (row, current, next, logs) in page_legacy {
             let retirement = RetirementPublication {
                 current: &current,
                 next: &next,
                 logs: &logs,
                 lease: lease.clone(),
             };
-            let (fence, event_cursor) = if read_format(&row)
-                .map_err(RetirementApplyError::Domain)?
-                .is_some()
-            {
-                publish_retirement(store, scope, retirement)
-                    .await
-                    .map_err(|error| match error {
-                        TransactionLogError::Driver(error) => RetirementApplyError::Driver(error),
-                        TransactionLogError::Domain(error) => RetirementApplyError::Domain(error),
-                    })?
-            } else {
-                scope
-                    .publish_legacy_retirement(store, &row, retirement)
-                    .await?
-            };
+            let (fence, event_cursor) = scope
+                .publish_legacy_retirement(store, &row, retirement)
+                .await?;
             scope
-                .settle_retired_agent(
-                    store,
-                    CommandSettlementTarget {
-                        previous_agent: &current,
-                        op_id: &origin.op_id,
-                        op_fence: fence,
-                    },
-                    CommandCutoff { event_cursor, at },
-                    &next,
-                    lease,
-                )
+                .record_agent_retirement_settlement(store, &next, lease, fence)
+                .await?;
+            page_settlements.push(OwnedAgentSettlement {
+                previous_agent: current,
+                op_id: origin.op_id.clone(),
+                op_fence: fence,
+                event_cursor,
+            });
+        }
+        if !page_settlements.is_empty() {
+            scope
+                .settle_retired_agents_batch(store, &page_settlements, at)
                 .await?;
         }
         if last_page {
-            return Ok(if closed_any {
-                ClosedAgents::Scoped
-            } else {
+            return Ok(if deleted_agent_ids.is_empty() {
                 ClosedAgents::None
+            } else {
+                ClosedAgents::Paged { deleted_agent_ids }
             });
         }
     }

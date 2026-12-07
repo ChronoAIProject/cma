@@ -8,8 +8,9 @@ use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
 pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::retirement_origin_fence;
 #[cfg(test)]
 use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
-use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction_with_sandbox;
-use crate::store::sandbox_transactions::ApplyError;
+use crate::store::sandbox_transactions::{
+    atomic_retire::seal_in_transaction_with_sandbox, ApplyError,
+};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
@@ -30,6 +31,7 @@ use super::sandbox_mongo::{
 pub(super) const FIELD: &str = "native_retirement_action_v1";
 pub(in crate::store) const REVIEWED_RECEIPT_FIELD: &str = "reviewed_retirement_v1";
 pub(in crate::store) mod batch_close;
+pub(in crate::store) mod bulk_batch;
 pub(crate) mod capture;
 mod child_write;
 mod parent_write;
@@ -41,7 +43,7 @@ pub(in crate::store) use child_write::settle_retired_agent as record_agent_retir
 pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
 pub(in crate::store) use terminal_log::publish_legacy_agent_retirement;
 use transaction::unavailable;
-pub(in crate::store) use transaction::{close_workspaces_and_worktrees, slot_release_origin};
+pub(in crate::store) use transaction::{plan_workspaces_and_worktrees, slot_release_origin};
 use transaction::{RetirementAttemptError, RetirementTransactionStart};
 /// Reserve past occupied U4 identities and retain each reservation in the seal.
 pub(in crate::store) async fn advance_past_migrated_debt(
@@ -126,11 +128,13 @@ pub(in crate::store) async fn seal_children_and_inventory(
     let mut inventory = scope
         .capture_retirement_inventory(store, previous, origin, Some(prefetch))
         .await?;
-    let (deferred_legacy_agents, removed_workspace_ids) =
+    let closed =
         transaction::close_hierarchy(store, scope, origin, at, now_ms, member, Some(prefetch))
             .await?;
-    inventory.deferred_legacy_agents = deferred_legacy_agents;
-    inventory.removed_workspace_ids = removed_workspace_ids;
+    inventory.deferred_agents = closed.deferred_agents;
+    inventory.pre_closed_agent_ids = closed.pre_closed_agent_ids;
+    inventory.workspace_writes = closed.workspace_writes;
+    inventory.removed_workspace_ids = closed.removed_workspace_ids;
     inventory.channels = scope
         .disable_retirement_triggers(store, origin, Some(std::mem::take(&mut prefetch.bindings)))
         .await?;
@@ -348,26 +352,20 @@ pub(in crate::store) fn settled_home_fields(
 }
 
 #[cfg(test)]
-fn seal_in_transaction_boxed<'a, 'session>(
+fn seal_in_transaction_boxed<'a, 's>(
     store: &'a MongoSandboxStore,
-    scope: &'a mut TransactionScope<'session>,
+    scope: &'a mut TransactionScope<'s>,
     request: &'a RetireRequest<'a>,
-) -> futures_util::future::BoxFuture<
-    'a,
-    Result<RetirementOutcome, crate::store::sandbox_transactions::ApplyError>,
-> {
+) -> futures_util::future::BoxFuture<'a, Result<RetirementOutcome, ApplyError>> {
     Box::pin(seal_in_transaction(store, scope, request))
 }
 
-fn seal_in_transaction_with_sandbox_boxed<'a, 'session>(
+fn seal_in_transaction_with_sandbox_boxed<'a, 's>(
     store: &'a MongoSandboxStore,
-    scope: &'a mut TransactionScope<'session>,
+    scope: &'a mut TransactionScope<'s>,
     request: &'a RetireRequest<'a>,
     reject_retained_transition: bool,
-) -> futures_util::future::BoxFuture<
-    'a,
-    Result<(RetirementOutcome, Sandbox), crate::store::sandbox_transactions::ApplyError>,
-> {
+) -> futures_util::future::BoxFuture<'a, Result<(RetirementOutcome, Sandbox), ApplyError>> {
     Box::pin(seal_in_transaction_with_sandbox(
         store,
         scope,
@@ -401,7 +399,7 @@ impl MongoSandboxStore {
                         member: &member,
                         now_ms,
                     };
-                    let mut scope = TransactionScope::start(tx)
+                    let mut scope = TransactionScope::start_retirement(tx)
                         .await
                         .map_err(RetirementAttemptError::Start)?;
                     seal_in_transaction_boxed(&write_store, &mut scope, &request)
@@ -468,7 +466,7 @@ impl MongoSandboxStore {
                         member: &tx_member,
                         now_ms,
                     };
-                    let mut scope = TransactionScope::start(tx)
+                    let mut scope = TransactionScope::start_retirement(tx)
                         .await
                         .map_err(RetirementAttemptError::Start)?;
                     seal_in_transaction_with_sandbox_boxed(

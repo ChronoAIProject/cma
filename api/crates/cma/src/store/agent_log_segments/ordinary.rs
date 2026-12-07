@@ -62,6 +62,7 @@ pub(in crate::store) async fn source_with_prefetched(
                 unexpected_seal: prefetched.unexpected_seal,
                 creation: prefetched.creation,
                 outside: prefetched.outside,
+                segments_empty: false,
             }),
             Some(prefetched.projection),
             PrefetchedTail {

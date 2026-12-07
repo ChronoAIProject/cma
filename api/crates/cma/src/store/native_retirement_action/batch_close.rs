@@ -5,10 +5,13 @@ use std::collections::HashMap;
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus};
-use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
+use mongodb::bson::{doc, Document, RawDocumentBuf};
 use mongodb::ClientSession;
 use sha2::{Digest, Sha256};
 
+use super::bulk_batch::{
+    raw_doc_to_exact_document, RetirementWriteBatch, WriteCheck, WriteErrorClass,
+};
 use super::child_write::settle_retired_agent as record_agent_retirement_settlement;
 use super::terminal_log::prepare_legacy_terminal_log;
 use super::transaction::{child_error, known_fence, preempt_resource};
@@ -23,8 +26,6 @@ use crate::store::outbox_debts::Origin;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 
-const UPDATE_BATCH_SIZE: usize = 64;
-const INSERT_BATCH_SIZE: usize = 256;
 const HASH_BYTES: usize = 32;
 const PHYSICAL_AGENT_LOG_ENTRIES: u64 = NORMAL_AGENT_LOG_ENTRIES + 64 + 64;
 const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
@@ -37,17 +38,27 @@ pub(in crate::store) struct DeferredLegacyAgent {
     pub logs: Vec<AgentLogEntry>,
 }
 
-pub(in crate::store) struct DeferredLegacyAgents {
-    pub lease: Document,
-    pub agents: Vec<DeferredLegacyAgent>,
+pub(in crate::store) struct OwnedAgentSettlement {
+    pub previous_agent: Agent,
+    pub op_id: String,
+    pub op_fence: u64,
+    pub event_cursor: u64,
 }
 
-pub(super) fn build_preempt_update(
+pub(in crate::store) struct DeferredAgentsBatch {
+    pub lease: Document,
+    pub legacy: Vec<DeferredLegacyAgent>,
+    pub segmented_writes: RetirementWriteBatch,
+    pub segmented_settlements: Vec<OwnedAgentSettlement>,
+    pub deleted_agent_ids: Vec<AgentId>,
+}
+
+pub(super) fn build_preempt_filter_and_set(
     id: &str,
     current_fence: Option<u64>,
     lease: &Document,
     mut set_fields: Document,
-) -> Result<(u64, Document), ApplyError> {
+) -> Result<(u64, Document, Document), ApplyError> {
     let current = current_fence
         .map(|fence| signed(fence, "op_fence"))
         .transpose()
@@ -65,78 +76,23 @@ pub(super) fn build_preempt_update(
         "op_lease.op_fence": current,
         "status": { "$nin": TERMINAL_STATUSES },
     };
-    Ok((
-        next_fence,
-        doc! {
-            "q": filter,
-            "u": { "$set": set_fields },
-            "upsert": false,
-            "multi": false,
-        },
-    ))
+    Ok((next_fence, filter, doc! { "$set": set_fields }))
 }
 
-/// Execute ordered single-collection updates in bounded batches inside the
-/// active transaction using the collection-scoped `update` command.
-pub(super) async fn run_ordered_updates(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    collection_name: &str,
-    updates: Vec<Document>,
-    comment: &str,
-) -> Result<(), ApplyError> {
-    if updates.is_empty() {
-        return Ok(());
-    }
-    let database = store.client.database(&store.sandboxes.namespace().db);
-    let mut iter = updates.into_iter();
-    loop {
-        let chunk: Vec<Document> = iter.by_ref().take(UPDATE_BATCH_SIZE).collect();
-        if chunk.is_empty() {
-            break;
-        }
-        let expected = chunk.len() as i64;
-        let reply = database
-            .run_command(doc! {
-                "update": collection_name,
-                "updates": chunk,
-                "ordered": true,
-                "comment": comment,
-            })
-            .session(&mut *tx)
-            .await
-            .map_err(ApplyError::Driver)?;
-        let matched = match reply.get("n") {
-            Some(Bson::Int32(n)) => i64::from(*n),
-            Some(Bson::Int64(n)) => *n,
-            _ => -1,
-        };
-        let no_errors = match reply.get("writeErrors") {
-            None => true,
-            Some(Bson::Array(errors)) => errors.is_empty(),
-            _ => false,
-        };
-        if matched != expected || !no_errors || reply.contains_key("writeConcernError") {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
-    }
-    Ok(())
-}
-
-/// Close a validated cohort of legacy Agents in set-based batches within the
-/// caller's retirement transaction, returning deleted Agent IDs in `_id` order.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::store) async fn close_legacy_agents_batch(
+/// Plan a validated cohort of legacy Agents into the caller's ordered
+/// multi-collection `RetirementWriteBatch`, running at most one bounded
+/// `agent_log` tail verification read across the cohort.
+pub(in crate::store) async fn plan_legacy_agents_batch(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     origin: &Origin,
-    at: &str,
     lease: &Document,
     agents: Vec<DeferredLegacyAgent>,
-    prefetched_unfinished_commands: Option<Vec<Document>>,
-) -> Result<Vec<AgentId>, ApplyError> {
+    batch: &mut RetirementWriteBatch,
+    settlements: &mut Vec<OwnedAgentSettlement>,
+) -> Result<(), ApplyError> {
     if agents.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let op_id = lease.get_str("op_id").map_err(child_error)?;
     if op_id.is_empty() || op_id != origin.op_id {
@@ -252,7 +208,6 @@ pub(in crate::store) async fn close_legacy_agents_batch(
         }
     }
 
-    let mut agent_updates = Vec::with_capacity(agents.len());
     let mut fallback_agents = Vec::new();
     let mut all_raw_logs = Vec::with_capacity(agents.len());
     let mut fences = vec![0_u64; agents.len()];
@@ -324,23 +279,26 @@ pub(in crate::store) async fn close_legacy_agents_batch(
                     "observation_generation": revision,
                 },
             );
-            let (fence, update) =
-                build_preempt_update(item.current.id.as_str(), current_fence, lease, fields)?;
+            let (fence, filter, update) = build_preempt_filter_and_set(
+                item.current.id.as_str(),
+                current_fence,
+                lease,
+                fields,
+            )?;
             fences[idx] = fence;
-            agent_updates.push(update);
+            batch.push_update_one(
+                store.agents.namespace(),
+                filter,
+                update,
+                false,
+                WriteCheck::MatchedOne,
+                WriteErrorClass::Default,
+            );
         } else {
             fallback_agents.push((idx, fields));
         }
     }
 
-    run_ordered_updates(
-        store,
-        tx,
-        store.agents.name(),
-        agent_updates,
-        "lifecycle.preempt",
-    )
-    .await?;
     for (idx, fields) in fallback_agents {
         let item = &agents[idx];
         let fence = preempt_resource(
@@ -355,43 +313,52 @@ pub(in crate::store) async fn close_legacy_agents_batch(
         fences[idx] = fence;
     }
 
-    if !all_raw_logs.is_empty() {
-        let log_collection = store.agent_log.clone_with_type::<RawDocumentBuf>();
-        let mut iter = all_raw_logs.into_iter();
-        loop {
-            let chunk: Vec<RawDocumentBuf> = iter.by_ref().take(INSERT_BATCH_SIZE).collect();
-            if chunk.is_empty() {
-                break;
-            }
-            log_collection
-                .insert_many(chunk)
-                .ordered(true)
-                .session(&mut *tx)
-                .await
-                .map_err(ApplyError::Driver)?;
-        }
+    for raw in &all_raw_logs {
+        batch.push_insert(
+            store.agent_log.namespace(),
+            raw_doc_to_exact_document(raw)?,
+            WriteErrorClass::Default,
+        );
     }
 
-    let settlements: Vec<RetiredAgentSettlement<'_>> = agents
-        .iter()
-        .zip(&fences)
-        .map(|(item, &op_fence)| RetiredAgentSettlement {
-            previous_agent: &item.current,
-            op_id: &origin.op_id,
+    for (item, op_fence) in agents.into_iter().zip(fences) {
+        settlements.push(OwnedAgentSettlement {
+            previous_agent: item.current,
+            op_id: origin.op_id.clone(),
             op_fence,
             event_cursor: item.next.conversation.last_seq,
+        });
+    }
+    Ok(())
+}
+
+pub(in crate::store) async fn settle_owned_agents(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    settlements: &[OwnedAgentSettlement],
+    at: &str,
+    prefetched_unfinished_commands: Option<Vec<Document>>,
+) -> Result<(), ApplyError> {
+    if settlements.is_empty() {
+        return Ok(());
+    }
+    let borrowed: Vec<RetiredAgentSettlement<'_>> = settlements
+        .iter()
+        .map(|item| RetiredAgentSettlement {
+            previous_agent: &item.previous_agent,
+            op_id: &item.op_id,
+            op_fence: item.op_fence,
+            event_cursor: item.event_cursor,
         })
         .collect();
-    settle_retired_agents(store, tx, &settlements, at, prefetched_unfinished_commands)
+    settle_retired_agents(store, tx, &borrowed, at, prefetched_unfinished_commands)
         .await
         .map_err(|error| match error {
             CommandError::Driver(error) => ApplyError::Driver(error),
             CommandError::Domain(error) => {
                 ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
             }
-        })?;
-
-    Ok(agents.into_iter().map(|item| item.current.id).collect())
+        })
 }
 
 struct FastDeleteAppend {

@@ -17,6 +17,7 @@ mod close_agents;
 mod credential_authority;
 mod detached_home;
 mod mint;
+mod plan_debts;
 
 pub(super) use close_agents::{close_agents, ClosedAgents};
 
@@ -40,7 +41,9 @@ pub(in crate::store) struct RetirementInventory {
     pub prior_channel: Vec<DebtRef>,
     pub prior_home: Vec<DebtRef>,
     pub removed_workspace_ids: Vec<WorkspaceId>,
-    pub(in crate::store) deferred_legacy_agents: Option<super::batch_close::DeferredLegacyAgents>,
+    pub(in crate::store) pre_closed_agent_ids: Vec<layer2_core::AgentId>,
+    pub(in crate::store) deferred_agents: Option<super::batch_close::DeferredAgentsBatch>,
+    pub(in crate::store) workspace_writes: super::bulk_batch::RetirementWriteBatch,
 }
 
 struct DebtPlan<'a> {

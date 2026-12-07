@@ -1,15 +1,15 @@
 //! Child retirement writes in the transaction that owns the parent seal.
 use super::TransactionScope;
 use crate::store::{
-    agent_commands::{
-        records::{CommandCutoff, CommandSettlementTarget, Interrupted},
-        ApplyError as CommandError,
-    },
     agent_log_segments::conversation::RetirementPublication,
+    native_retirement_action::{
+        batch_close::{settle_owned_agents, OwnedAgentSettlement},
+        bulk_batch::RetirementWriteBatch,
+    },
     sandbox_transactions::ApplyError,
     MongoSandboxStore,
 };
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, SandboxEventKind};
+use layer2_core::sandbox::Agent;
 use mongodb::bson::Document;
 
 impl TransactionScope<'_> {
@@ -28,30 +28,13 @@ impl TransactionScope<'_> {
         .await
     }
 
-    /// Settle commands and child custody before publishing the Sandbox event.
-    pub(in crate::store) async fn settle_retired_agent(
+    pub(in crate::store) async fn record_agent_retirement_settlement(
         &mut self,
         store: &MongoSandboxStore,
-        target: CommandSettlementTarget<'_>,
-        cutoff: CommandCutoff<'_>,
         next: &Agent,
         lease: &Document,
+        fence: u64,
     ) -> Result<(), ApplyError> {
-        let agent = target.previous_agent;
-        let fence = target.op_fence;
-        let at = cutoff.at;
-        if next.id != agent.id || next.conversation.last_seq != cutoff.event_cursor {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
-        store
-            .settle_unfinished(self.session, target, cutoff, Interrupted)
-            .await
-            .map_err(|error| match error {
-                CommandError::Driver(error) => ApplyError::Driver(error),
-                CommandError::Domain(error) => {
-                    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
-                }
-            })?;
         crate::store::native_retirement_action::record_agent_retirement_settlement(
             store,
             self.session,
@@ -59,17 +42,23 @@ impl TransactionScope<'_> {
             lease,
             fence,
         )
-        .await?;
-        crate::store::sandbox_events::append_in_transaction(
-            store,
-            self.session,
-            &agent.sandbox_id,
-            at.into(),
-            SandboxEventKind::AgentDeleted {
-                agent_id: agent.id.clone(),
-            },
-        )
-        .await?;
-        Ok(())
+        .await
+    }
+
+    pub(in crate::store) async fn execute_retirement_batch(
+        &mut self,
+        store: &MongoSandboxStore,
+        batch: RetirementWriteBatch,
+    ) -> Result<(), ApplyError> {
+        batch.execute(&store.client, self.session).await
+    }
+
+    pub(in crate::store) async fn settle_retired_agents_batch(
+        &mut self,
+        store: &MongoSandboxStore,
+        settlements: &[OwnedAgentSettlement],
+        at: &str,
+    ) -> Result<(), ApplyError> {
+        settle_owned_agents(store, self.session, settlements, at, None).await
     }
 }
