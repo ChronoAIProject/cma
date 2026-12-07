@@ -199,10 +199,9 @@ export function AgentHeader({
         <AgentMascot visual={visual} size={32} decorative />
         <span className="agent-toolbar__pill" data-tone={tone}>
           {toneDot(tone)}
-          {visual.label}
+          <span>{visual.label}</span>
           {now >= startedAt ? (
             <time dateTime={`PT${Math.floor((now - startedAt) / 1000)}S`}>
-              {' '}
               {elapsedTime(now - startedAt)}
             </time>
           ) : null}
