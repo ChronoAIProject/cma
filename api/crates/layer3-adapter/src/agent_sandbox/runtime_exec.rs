@@ -58,7 +58,7 @@ pub(super) async fn open(
         .pods
         .exec(
             &expected.pod_name,
-            crate::runtime_control_relay::command(),
+            crate::runtime_control_relay::native_command(),
             &parameters,
         )
         .await

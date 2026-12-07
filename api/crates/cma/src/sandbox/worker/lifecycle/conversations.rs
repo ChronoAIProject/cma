@@ -91,7 +91,14 @@ impl RetainedReopenBatch {
 
         // A stable handle may route to a different process while a response
         // is in flight. Observation completes before the publication session.
-        let observed = adapter.runtime_status(runtime).await?;
+        let fetched;
+        let observed = match response.runtime_status.as_ref() {
+            Some(status) => status,
+            None => {
+                fetched = adapter.runtime_status(runtime).await?;
+                &fetched
+            }
+        };
         observed.validate_for(&RuntimeStatusRequest {
             sandbox_id: receiver.sandbox_id.clone(),
             generation: receiver.generation,

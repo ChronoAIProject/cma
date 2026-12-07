@@ -59,6 +59,38 @@ impl SandboxReconciler {
                 "bound provider runtime generation disagrees with durable authority",
             ));
         }
+        let can_hydrate = sandbox.status == SandboxStatus::Active
+            && binding.runtime_id.starts_with("agent-sandbox:")
+            && binding.provision_generation == Some(observation.generation)
+            && binding.valid_boot_id()
+            && sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .is_some_and(|h| h.request.policy.is_native_vct());
+        if can_hydrate
+            && measure(
+                Stage::Adoption,
+                crate::sandbox::runtime_attachment::hydrate_bound_runtime(
+                    self.adapter.as_ref(),
+                    &self.deployment_id,
+                    self.store.as_ref(),
+                    sandbox,
+                    binding,
+                    false,
+                ),
+                adapter_outcome,
+            )
+            .await
+            .is_ok()
+        {
+            if let Some(published) = self
+                .publish_adoption(sandbox, observation, now, true)
+                .await?
+            {
+                return Ok(published);
+            }
+        }
         let request = RuntimeAdoptionRequest::new(
             observation.generation,
             observation.handle.clone(),
@@ -81,7 +113,10 @@ impl SandboxReconciler {
         if adopted != *observation {
             return Ok(false);
         }
-        self.publish_adoption(sandbox, observation, now).await
+        Ok(self
+            .publish_adoption(sandbox, observation, now, false)
+            .await?
+            .unwrap_or(false))
     }
 
     async fn publish_adoption(
@@ -89,7 +124,8 @@ impl SandboxReconciler {
         sandbox: &Sandbox,
         observation: &RuntimeObservation,
         now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
+        fallback_on_unavailable: bool,
+    ) -> Result<Option<bool>, SandboxStoreError> {
         let binding = sandbox
             .runtime
             .as_ref()
@@ -109,6 +145,15 @@ impl SandboxReconciler {
                 async {
                     self.check_current_sandbox(&sandbox.id)?;
                     let status = self.adapter.runtime_status(&observation.handle).await;
+                    if fallback_on_unavailable
+                        && matches!(
+                            status,
+                            Err(layer3_adapter::AdapterError::Unavailable(_)
+                                | layer3_adapter::AdapterError::AccessRevoked)
+                        )
+                    {
+                        return Ok(None);
+                    }
                     let status = self.binding_result(sandbox, status).await?;
                     if !next
                         .runtime_process_matches(&status)
@@ -118,21 +163,24 @@ impl SandboxReconciler {
                             SandboxStatus::Active | SandboxStatus::Pausing
                         ) && (!status.installation_ready || !status.credential_ready))
                     {
-                        return Ok(false);
+                        return Ok(Some(false));
                     }
                     let expected = next.runtime.clone().expect("adopted runtime is bound");
                     next.record_runtime_boot(&expected, &status, rfc3339_at(now))
                         .map_err(|error| corrupt(&error.to_string()))?;
-                    Ok(true)
+                    Ok(Some(true))
                 },
                 |result| match result {
-                    Ok(false) => Outcome::Refused,
+                    Ok(None) => Outcome::Unavailable,
+                    Ok(Some(false)) => Outcome::Refused,
                     _ => diagnostics::store_outcome(result),
                 },
             )
             .await?;
-            if !accepted {
-                return Ok(false);
+            match accepted {
+                None => return Ok(None),
+                Some(false) => return Ok(Some(false)),
+                Some(true) => {}
             }
         }
 
@@ -162,7 +210,7 @@ impl SandboxReconciler {
             )
             .await?;
         }
-        Ok(true)
+        Ok(Some(true))
     }
 
     pub(crate) fn with_runtime_loss_bounded_proof(mut self, enabled: bool) -> Self {
@@ -299,18 +347,14 @@ mod retained_fixture_entry {
             ))
         }
 
-        /// General/reused callers without exclusive ownership keep the old serial path.
         #[cfg(test)]
         pub(crate) async fn initialize(&self, now: SystemTime) -> Result<(), SandboxStoreError> {
             self.initialize_with_exclusion(now, false, &|| false).await
         }
-
-        /// Whether a binding hold currently protects this Sandbox.
         #[cfg(test)]
         pub(crate) fn binding_held(&self, id: &str) -> bool {
             self.binding_holds.contains(id)
         }
-
         #[cfg(test)]
         pub(crate) async fn initialize_before_workers(
             &self,
@@ -318,29 +362,22 @@ mod retained_fixture_entry {
         ) -> Result<(), SandboxStoreError> {
             self.initialize_with_exclusion(now, true, &|| false).await
         }
-
         pub(crate) fn startup_binding_schedule(
             &self,
-            authority: &std::collections::BTreeMap<
-                layer2_core::SandboxId,
-                layer2_core::sandbox::Sandbox,
-            >,
-            inventory: &[layer3_adapter::RuntimeObservation],
+            authority: &std::collections::BTreeMap<SandboxId, Sandbox>,
+            inventory: &[RuntimeObservation],
             exclusive: bool,
         ) -> (usize, &'static str) {
-            if exclusive {
-                match startup::targets::independent(authority.values(), inventory) {
-                    Ok(handles) => match self.adapter.startup_binding_headroom(&handles) {
-                        Some(headroom) if headroom >= authority.len() => {
-                            (BINDING_CONCURRENCY, "none")
-                        }
-                        Some(_) => (1, "capacity_limited"),
-                        None => (1, "capacity_unknown"),
-                    },
-                    Err(reason) => (1, reason),
-                }
-            } else {
-                (1, "nonexclusive_context")
+            if !exclusive {
+                return (1, "nonexclusive_context");
+            }
+            match startup::targets::independent(authority.values(), inventory) {
+                Ok(h) => match self.adapter.startup_binding_headroom(&h) {
+                    Some(n) if n >= authority.len() => (BINDING_CONCURRENCY, "none"),
+                    Some(_) => (1, "capacity_limited"),
+                    None => (1, "capacity_unknown"),
+                },
+                Err(reason) => (1, reason),
             }
         }
 
@@ -380,19 +417,11 @@ mod retained_fixture_entry {
                 "ok"
             };
             tracing::info!(
-                target: "cma_startup",
-                parent: None,
-                phase = "binding_reconciliation",
-                configured_concurrency = BINDING_CONCURRENCY,
-                effective_concurrency = limit,
-                fallback,
-                binding_count = authority.len(),
-                started = report.started,
-                settled = report.settled,
-                deferred = report.deferred,
-                active_peak = report.peak,
-                outcome,
-                "API startup binding batch settled"
+                target: "cma_startup", parent: None, phase = "binding_reconciliation",
+                configured_concurrency = BINDING_CONCURRENCY, effective_concurrency = limit,
+                fallback, binding_count = authority.len(), started = report.started,
+                settled = report.settled, deferred = report.deferred, active_peak = report.peak,
+                outcome, "API startup binding batch settled"
             );
             phase.finish(outcome, Some(report.settled));
             if let Some(error) = report.error {
@@ -402,12 +431,8 @@ mod retained_fixture_entry {
                 return Ok(());
             }
             if report.deferred > 0 {
-                // Startup cleanup does not consult binding holds. Leave every
-                // cleanup phase to the fresh, hold-aware background sweep when
-                // even one binding remains unresolved; a conflict grants no
-                // authority to reclaim its runtime, native Claim or home.
-                tracing::warn!(target: "cma_startup", parent: None,
-                    deferred_bindings = report.deferred,
+                // Startup cleanup does not consult binding holds; defer to background sweep.
+                tracing::warn!(target: "cma_startup", parent: None, deferred_bindings = report.deferred,
                     "API startup cleanup deferred until held bindings reconcile");
                 return Ok(());
             }

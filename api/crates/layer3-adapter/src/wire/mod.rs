@@ -80,6 +80,8 @@ impl<T> FencedRequest<T> {
 pub struct FencedReceipt<T> {
     pub authority_fence: u64,
     pub receipt: T,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_status: Option<crate::RuntimeStatus>,
 }
 
 impl<T> FencedReceipt<T> {
@@ -87,7 +89,13 @@ impl<T> FencedReceipt<T> {
         Self {
             authority_fence,
             receipt,
+            runtime_status: None,
         }
+    }
+
+    pub fn with_runtime_status(mut self, status: crate::RuntimeStatus) -> Self {
+        self.runtime_status = Some(status);
+        self
     }
 }
 

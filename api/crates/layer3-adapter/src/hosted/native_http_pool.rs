@@ -26,15 +26,17 @@ pub(super) enum NativeHttpLane {
 }
 
 impl NativeHttpLane {
-    /// `Control`/`Status` share idle streams and `Ownership` may adopt theirs,
-    /// but other lanes never steal a warm `Ownership` stream needed for renewals.
-    pub(super) fn can_borrow_idle_connection_from(self, other: Self) -> bool {
-        matches!(
-            (self, other),
+    /// `Control`/`Status` share idle streams and `Ownership` may adopt theirs.
+    /// `Control`/`Status` may reuse an idle `Ownership` stream only when no
+    /// periodic ownership renewal loop is active for that runtime.
+    pub(super) fn can_borrow_idle_connection_from(self, other: Self, renewal_active: bool) -> bool {
+        match (self, other) {
             (Self::Control, Self::Status)
-                | (Self::Status, Self::Control)
-                | (Self::Ownership, Self::Status | Self::Control)
-        )
+            | (Self::Status, Self::Control)
+            | (Self::Ownership, Self::Status | Self::Control) => true,
+            (Self::Control | Self::Status, Self::Ownership) => !renewal_active,
+            _ => false,
+        }
     }
 }
 
@@ -151,17 +153,15 @@ impl NativeHttpSlot {
     }
 
     pub(super) fn reusable_for(&self, lane: NativeHttpLane) -> bool {
-        (lane == NativeHttpLane::Ownership
-            || (self.identity.request_sha256.is_some() && self.identity.sandbox_id.is_some()))
-            && self
-                .binding
-                .runtime_container_id
-                .as_deref()
-                .is_some_and(|id| !id.is_empty())
-            && self
-                .binding
-                .runtime_restart_count
-                .is_some_and(|count| count >= 0)
+        let bound = self.identity.request_sha256.is_some() && self.identity.sandbox_id.is_some();
+        let has_cid = self
+            .binding
+            .runtime_container_id
+            .as_deref()
+            .is_some_and(|s| !s.is_empty());
+        (lane == NativeHttpLane::Ownership || bound)
+            && has_cid
+            && self.binding.runtime_restart_count.is_some_and(|c| c >= 0)
     }
 
     fn reusable(&self) -> bool {
@@ -170,11 +170,11 @@ impl NativeHttpSlot {
 
     pub(super) fn has_idle_live_connection(&self) -> bool {
         !self.is_checked_out()
-            && self.connection.try_lock().ok().is_some_and(|guard| {
-                guard
-                    .as_ref()
-                    .is_some_and(|connection| !connection.sender.is_closed())
-            })
+            && self
+                .connection
+                .try_lock()
+                .ok()
+                .is_some_and(|g| g.as_ref().is_some_and(|c| !c.sender.is_closed()))
     }
 }
 
@@ -283,6 +283,7 @@ impl ProviderHostedControlTransport {
         let identity = identity(&state, handle);
         // This is only a routing hint. The exclusive checkout freshly observes
         // and compares the complete Pod incarnation before every reused send.
+        let renewal_active = state.has_ownership_renewal(handle);
         let hint = state
             .native_http
             .get(&(handle.clone(), lane))
@@ -293,7 +294,7 @@ impl ProviderHostedControlTransport {
                     .iter()
                     .find_map(|((runtime, other), slot)| {
                         (runtime == handle
-                            && lane.can_borrow_idle_connection_from(*other)
+                            && lane.can_borrow_idle_connection_from(*other, renewal_active)
                             && slot.identity == identity
                             && slot.reusable_for(lane)
                             && !busy_slot(slot)

@@ -19,6 +19,7 @@ fn status() -> RuntimeStatus {
         credential_ready: true,
         restore_pending: false,
         agent_processes: 1,
+        owner_watermark: None,
     }
 }
 

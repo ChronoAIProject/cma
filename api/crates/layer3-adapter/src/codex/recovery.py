@@ -61,9 +61,17 @@ RUNTIME_PATH = "/usr/local/bin/layer4-runtime"
 DESKTOP_GUARDIAN = b"--desktop-generation-guardian"
 
 
+def native_relay_argv(argv):
+    return argv == [RUNTIME_PATH.encode(), b"--relay", b"9090"]
+
+
+def python_relay_argv(argv):
+    return len(argv) == 5 and argv[:4] == [b"/usr/bin/python3", b"-I", b"-u", b"-c"] and sha(argv[4]) in RELAY_SOURCES
+
+
 def relay_command(command):
     argv = command.rstrip(b"\0").split(b"\0")
-    return len(argv) == 5 and argv[:4] == [b"/usr/bin/python3", b"-I", b"-u", b"-c"] and sha(argv[4]) in RELAY_SOURCES
+    return native_relay_argv(argv) or python_relay_argv(argv)
 
 
 def services(processes):
@@ -73,9 +81,14 @@ def services(processes):
         if pid == os.getpid() or item["ppid"] != 0:
             continue
         try:
-            if not relay_command(read(f"{PROC}/{pid}/cmdline", 32768, True)):
+            argv = read(f"{PROC}/{pid}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
+            if native_relay_argv(argv):
+                expected_exe = os.path.realpath(RUNTIME_PATH)
+            elif python_relay_argv(argv):
+                expected_exe = os.path.realpath("/usr/bin/python3")
+            else:
                 continue
-            require(os.readlink(f"{PROC}/{pid}/exe") == os.path.realpath("/usr/bin/python3"),
+            require(os.readlink(f"{PROC}/{pid}/exe") == expected_exe,
                     "relay_executable_mismatch")
             require(b"CODEX_HOME" not in environment(pid), "relay_agent_scope")
             require(not any(p["ppid"] == pid for p in processes.values()), "relay_child_process")

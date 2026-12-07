@@ -38,16 +38,7 @@ pub(super) async fn serve_relay(
             .filter(|(k, _)| k == "command")
             .map(|(_, v)| v.into_owned())
             .collect();
-        assert_eq!(
-            command,
-            [
-                "/usr/bin/python3",
-                "-I",
-                "-u",
-                "-c",
-                crate::runtime_control_relay::SCRIPT
-            ]
-        );
+        assert_eq!(command, crate::runtime_control_relay::native_command());
         response.headers_mut().insert(
             "sec-websocket-protocol",
             "v5.channel.k8s.io".parse().unwrap(),

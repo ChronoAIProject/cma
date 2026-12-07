@@ -262,6 +262,7 @@ impl ProviderHostedControlTransport {
                 }
             }
             let mut stolen_key = None;
+            let renewal_active = state.has_ownership_renewal(handle);
             let reuse_attempt = match state
                 .native_http
                 .get(&key)
@@ -275,7 +276,7 @@ impl ProviderHostedControlTransport {
                 None => state.native_http.iter().find_map(|(other_key, sibling)| {
                     let (runtime, other) = other_key;
                     (runtime == handle
-                        && lane.can_borrow_idle_connection_from(*other)
+                        && lane.can_borrow_idle_connection_from(*other, renewal_active)
                         && sibling.identity == *expected
                         && sibling.binding == *binding
                         && sibling.reusable_for(lane)

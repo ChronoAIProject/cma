@@ -13,7 +13,9 @@ use serde::{de::DeserializeOwned, Serialize};
 mod cache;
 #[path = "provider_ownership/sandbox.rs"]
 mod sandbox;
-pub(super) use cache::{AcquiredLease, ParkedReceiverLease};
+pub(super) use cache::{
+    attempt_deadline, negotiation_budget_expired, AcquiredLease, ParkedReceiverLease,
+};
 
 const INITIAL_NEGOTIATION_DEADLINE: Duration = Duration::from_secs(6);
 const NEGOTIATION_DEADLINE: Duration = Duration::from_secs(3);
@@ -24,6 +26,7 @@ pub(super) struct ReceiverLease {
     id: u64,
     cache_key: (String, String),
     renewal: tokio::task::JoinHandle<()>,
+    _renewal_guard: Option<cache::OwnershipRenewalGuard>,
     authority: Arc<dyn TransportAuthority>,
     owner: TransportOwner,
     endpoint: RuntimeEndpoint,
@@ -194,10 +197,20 @@ impl ProviderHostedControlTransport {
                 }
             }
         });
+        let renewal_guard = match lease_endpoint.native_binding() {
+            Some((handle, _)) => Some(
+                self.state
+                    .lock()
+                    .await
+                    .track_ownership_renewal(handle.clone()),
+            ),
+            None => None,
+        };
         Ok(Some(ReceiverLease {
             id: lease_id,
             cache_key,
             renewal,
+            _renewal_guard: renewal_guard,
             authority: lease_authority,
             owner: lease_owner,
             endpoint: lease_endpoint,
@@ -470,31 +483,15 @@ struct ReceiverFence {
     authority: std::sync::Weak<dyn TransportAuthority>,
 }
 
-#[path = "provider_ownership_settlement.rs"]
-mod settlement;
-
-fn attempt_deadline(window: Option<tokio::time::Instant>) -> crate::Result<tokio::time::Instant> {
-    let now = tokio::time::Instant::now();
-    match window {
-        Some(deadline) if deadline <= now => Err(negotiation_budget_expired()),
-        Some(deadline) => Ok(deadline.min(now + NEGOTIATION_DEADLINE)),
-        None => Ok(now + INITIAL_NEGOTIATION_DEADLINE),
-    }
-}
-
-fn negotiation_budget_expired() -> crate::AdapterError {
-    crate::AdapterError::Unavailable("file read receiver negotiation budget expired".into())
-}
-
 #[path = "provider_ownership_attempt.rs"]
 mod attempt;
-
+#[path = "provider_ownership_retirement.rs"]
+mod retirement;
+#[path = "provider_ownership_settlement.rs"]
+mod settlement;
 #[cfg(test)]
 #[path = "provider_ownership_settlement_tests.rs"]
 mod settlement_tests;
 #[cfg(test)]
 #[path = "provider_ownership_revocation_tests.rs"]
 mod tests;
-
-#[path = "provider_ownership_retirement.rs"]
-mod retirement;
