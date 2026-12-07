@@ -127,6 +127,24 @@ it('keeps required Agent identity visible while optional expert controls stay co
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+it('omits blank service scope rows from the channel review', () => {
+  render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
+  const review = within(screen.getByRole('group', { name: 'Review' }));
+  const scope = review.getByText('Service scope').nextElementSibling;
+  const first = screen.getByLabelText('Service scope 1');
+  const second = screen.getByLabelText('Service scope 2');
+  fireEvent.change(first, { target: { value: '' } });
+  fireEvent.change(second, { target: { value: '' } });
+  expect(scope).toHaveTextContent(/^No services selected$/);
+
+  fireEvent.change(second, { target: { value: 'second-service' } });
+  expect(scope).toHaveTextContent(/^second-service$/);
+  fireEvent.change(first, { target: { value: 'first-service' } });
+  expect(scope).toHaveTextContent(/^first-service, second-service$/);
+  fireEvent.change(second, { target: { value: '   ' } });
+  expect(scope).toHaveTextContent(/^first-service$/);
+});
+
 it('reveals a newly added required expert field and preserves the draft across disclosure changes', () => {
   render(<ChannelEditor ownerSubject="local-owner" onDone={vi.fn()} denied={vi.fn()} />);
   const details = screen.getByText('Advanced Agent tools and environment').closest('details')!;
