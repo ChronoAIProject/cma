@@ -98,7 +98,46 @@ pub(super) struct SentNativeHttp {
     pub(super) desktop_state: Option<&'static str>,
 }
 
+struct OpenControlGuard {
+    active: Arc<std::sync::Mutex<std::collections::BTreeSet<RuntimeHandle>>>,
+    handle: RuntimeHandle,
+}
+impl Drop for OpenControlGuard {
+    fn drop(&mut self) {
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.handle);
+    }
+}
+
 impl ProviderHostedControlTransport {
+    async fn try_claim_warm_control_for_open(
+        &self,
+        endpoint: &RuntimeEndpoint,
+    ) -> Option<OpenControlGuard> {
+        let (handle, _) = endpoint.native_binding()?;
+        let state = self.state.lock().await;
+        if !native_pool::state_matches_endpoint(&state, endpoint) {
+            return None;
+        }
+        let slot = state
+            .native_http
+            .get(&(handle.clone(), NativeHttpLane::Control))?;
+        if slot.is_checked_out() {
+            return None;
+        }
+        let active = state.open_control_active.clone();
+        let inserted = active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(handle.clone());
+        inserted.then(|| OpenControlGuard {
+            active,
+            handle: handle.clone(),
+        })
+    }
+
     pub(in crate::hosted::provider_transport) async fn native_mutation_http(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -109,6 +148,20 @@ impl ProviderHostedControlTransport {
         ephemeral: bool,
     ) -> crate::Result<(http::StatusCode, Vec<u8>)> {
         if ephemeral {
+            if let Some(_guard) = self.try_claim_warm_control_for_open(endpoint).await {
+                let reply = self
+                    .native_http_for(
+                        endpoint,
+                        http::Method::POST,
+                        url,
+                        body,
+                        limit,
+                        (NativeHttpLane::Control, policy.1),
+                    )
+                    .await?;
+                let status = reply.status;
+                return Ok((status, reply.recycle().await?));
+            }
             return self
                 .native_http_ephemeral(endpoint, http::Method::POST, url, body, limit, policy.1)
                 .await;
