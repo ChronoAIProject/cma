@@ -1,8 +1,9 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { Fragment, useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { isServiceDenial, useServiceSession } from '../data/services/adapter';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { DocumentTitleScope, useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Denied, Service, ServiceSession } from './client';
 export function ServicePage({
   service,
@@ -40,8 +41,7 @@ export function ServicePage({
   }
   const [revision, setRevision] = useState(0);
   const name = 'Event Gateway';
-  const signedOutOfGateway =
-    service === 'event-gateway' && state.anonymous === true && state.refusedFor === scope;
+  const signedOutOfGateway = state.anonymous === true && state.refusedFor === scope;
   const observed = useServiceSession(service, viewer, scope, revision, signedOutOfGateway);
   // A callback from the previous account can outlive its request.
   const denied = useCallback<Denied>(
@@ -81,6 +81,7 @@ export function ServicePage({
     }
   }
   const withheld = !observed.ready || state.confirmedFor !== scope;
+  useDocumentTitle(name, withheld ? 'task' : 'inherit');
   const notice = state.error ? (
     <Alert
       tone="error"
@@ -101,17 +102,10 @@ export function ServicePage({
   const status = (
     <>
       {notice}
-      {state.anonymous && state.refusedFor === scope ? (
+      {signedOutOfGateway ? (
         <section className="service-panel">
           <p>Sign in with NyxID to open {name}.</p>
-          <a
-            className="service-link"
-            href={
-              service === 'event-gateway'
-                ? '/auth/login?return_to=%2Fevent-gateway'
-                : `/api/${service}/auth/login`
-            }
-          >
+          <a className="service-link" href="/auth/login?return_to=%2Fevent-gateway">
             Sign in with NyxID
           </a>
         </section>
@@ -151,8 +145,9 @@ export function ServicePage({
       <>
         {withheld ? statusView : null}
         <div className="service-page__session" hidden={withheld} inert={withheld || undefined}>
-          <Fragment
+          <DocumentTitleScope
             key={JSON.stringify([state.session.subject, [...state.session.permissions].sort()])}
+            visible={!withheld}
           >
             {renderStatus ? (
               content
@@ -162,7 +157,7 @@ export function ServicePage({
                 {content}
               </main>
             )}
-          </Fragment>
+          </DocumentTitleScope>
         </div>
       </>
     );
