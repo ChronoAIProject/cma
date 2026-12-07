@@ -178,36 +178,48 @@ pub(super) async fn list(
             next: stored.next,
         }));
     }
-    let page = state
-        .hierarchy
-        .list_sandboxes_with_opening_standing(
+    if !caller.authorization.allows(Capability::UseOwnSandboxes) {
+        return Err(HierarchyProblem::Forbidden);
+    }
+    let query = OwnerSandboxQuery {
+        exclude_retired: params.exclude_retired,
+        status: params.status,
+        page,
+    };
+    // Every returned row in a personal page is owned by `caller.subject`.
+    // Overlap read-only display-name and colour-palette lookups with the
+    // fenced inventory read; any missing colours are still assigned post-fence.
+    let (page, names, prefetched_colors) = tokio::join!(
+        state.hierarchy.list_sandboxes_with_opening_standing(
             &caller,
-            &OwnerSandboxQuery {
-                exclude_retired: params.exclude_retired,
-                status: params.status,
-                page,
-            },
+            &query,
             opening.as_ref().map(|Extension(proof)| proof),
-        )
-        .await
-        .map_err(HierarchyProblem::sandbox_read)?;
+        ),
+        super::public_names::resolve(&state.users, std::slice::from_ref(&caller.subject)),
+        async {
+            match &state.colors {
+                Some(service) => Some(service.prefetch_owner_colors(&caller.subject).await),
+                None => None,
+            }
+        },
+    );
+    let page = page.map_err(HierarchyProblem::sandbox_read)?;
     if page.items.is_empty() {
         return Ok(Json(AccessibleSandboxPageView {
             items: Vec::new(),
             next: page.next,
         }));
     }
-    let mut subjects = Vec::new();
-    for row in &page.items {
-        if !subjects.contains(&row.sandbox.owner) {
-            subjects.push(row.sandbox.owner.clone());
-        }
-    }
     let listed: Vec<_> = page.items.iter().map(|row| &row.sandbox).collect();
-    let (names, colors) = tokio::join!(
-        super::public_names::resolve(&state.users, &subjects),
-        super::sandbox_colors::colors(&state, &caller.subject, &listed),
-    );
+    let colors: std::collections::BTreeMap<String, String> = match &state.colors {
+        Some(service) => service
+            .colors_with_prefetched(&caller.subject, &listed, prefetched_colors)
+            .await
+            .into_iter()
+            .map(|(sandbox, color)| (sandbox.to_string(), color.to_string()))
+            .collect(),
+        None => std::collections::BTreeMap::new(),
+    };
     Ok(Json(AccessibleSandboxPageView {
         items: page
             .items

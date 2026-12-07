@@ -17,6 +17,9 @@ use crate::store::sandbox_mongo::{
     i64_field_matches, require_version, signed, string_field_matches, RESOURCE_POLICIES,
 };
 
+#[path = "summary_sandbox.rs"]
+mod summary_sandbox;
+
 // Leave more than the fixed envelope overhead under Mongo's per-document limit.
 const ENVELOPE_SAFE_BYTES: i32 = 16 * 1024 * 1024 - 256;
 
@@ -300,10 +303,12 @@ pub(super) async fn list_owner_details_once(
             "from": RESOURCE_POLICIES,
             "localField": "_id",
             "foreignField": "_id",
+            "pipeline": [doc! { "$project": summary_sandbox::inventory_policy_projection() }],
             "as": "inventory_policy",
         } },
         doc! { "$match": { "inventory_policy.owner_kind": { "$ne": "organization" } } },
         doc! { "$limit": i64::from(page.limit) + 1 },
+        summary_sandbox::root_projection_stage(),
         doc! { "$lookup": {
             "from": store.workspaces.name(),
             "localField": "_id",
@@ -340,7 +345,7 @@ pub(super) async fn list_owner_details_once(
             Err(error) => return Err(error.into()),
         }
         let mut row = cursor.deserialize_current()?;
-        let sandbox = read_sandbox(&row)?;
+        let sandbox = summary_sandbox::read_summary_sandbox(&mut row)?;
         super::super::validate_inventory_policy(&row, &sandbox)?;
         let workspaces = decode_docs(&mut row, "inventory_workspaces", read_workspace_lineage)?;
         let worktrees = decode_docs(&mut row, "inventory_worktrees", read_worktree_lineage)?;
