@@ -282,6 +282,102 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+#[cfg(unix)]
+const BUILTIN_MACHINE_ID_SCRIPT: &[u8] = include_bytes!("../image/initialize-machine-id.py");
+#[cfg(unix)]
+const MACHINE_ID_STATE: &str = "/dev/shm/cma-machine-id";
+
+/// Run the built-in machine-id initializer in-process when the image installs
+/// our exact script, avoiding a cold Python interpreter fork before readiness.
+#[cfg(unix)]
+pub(crate) fn try_initialize_builtin_machine_id(initializer: &Path) -> Result<bool, String> {
+    let Ok(bytes) = fs::read(initializer) else {
+        return Ok(false);
+    };
+    if bytes != BUILTIN_MACHINE_ID_SCRIPT {
+        return Ok(false);
+    }
+    initialize_machine_id_dir(Path::new(MACHINE_ID_STATE))
+        .map(|()| true)
+        .map_err(|_| "runtime image initialization failed".into())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn try_initialize_builtin_machine_id(_initializer: &Path) -> Result<bool, String> {
+    Ok(false)
+}
+
+#[cfg(unix)]
+fn initialize_machine_id_dir(directory: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{
+        DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
+    };
+
+    let mut dir_builder = fs::DirBuilder::new();
+    dir_builder.mode(0o700);
+    match dir_builder.create(directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let dir_file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(directory)?;
+    let parent = dir_file.metadata()?;
+    let euid = unsafe { libc::geteuid() };
+    let parent_mode = parent.mode() & 0o7777;
+    if parent.uid() != euid || !matches!(parent_mode, 0o700 | 0o711) {
+        return Err(invalid("invalid identity directory"));
+    }
+    // Other local users can read the standard ID without listing the directory.
+    dir_file.set_permissions(fs::Permissions::from_mode(0o711))?;
+    drop(dir_file);
+
+    let target = directory.join("machine-id");
+    let temp = directory.join(format!(".machine-id-{}.tmp", uuid::Uuid::new_v4().simple()));
+    let payload = format!("{}\n", uuid::Uuid::new_v4().simple());
+    let stage = (|| -> io::Result<()> {
+        let mut candidate = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&temp)?;
+        candidate.write_all(payload.as_bytes())?;
+        candidate.flush()?;
+        candidate.set_permissions(fs::Permissions::from_mode(0o444))?;
+        match fs::hard_link(&temp, &target) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(error) => Err(error),
+        }
+    })();
+    let _ = fs::remove_file(&temp);
+    stage?;
+
+    let identity = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(&target)?;
+    let info = identity.metadata()?;
+    if !info.is_file() || info.uid() != euid || (info.mode() & 0o7777) != 0o444 {
+        return Err(invalid("invalid identity file"));
+    }
+    let mut raw = Vec::with_capacity(34);
+    identity.take(34).read_to_end(&mut raw)?;
+    if raw.len() != 33
+        || raw[32] != b'\n'
+        || !raw[..32]
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+        || raw[..32].iter().all(|&byte| byte == b'0')
+    {
+        return Err(invalid("invalid identity format"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "home_initializer_tests.rs"]
 mod tests;

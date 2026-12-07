@@ -75,53 +75,146 @@ mod writer_control_relay;
 mod writer_fence;
 mod writer_process;
 
-#[tokio::main]
-async fn main() {
-    tracing_subscriber::fmt()
+const SANDBOX_INITIALIZER_PATH: &str = "/usr/local/libexec/cma/initialize-sandbox";
+
+fn init_tracing() {
+    let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
-        .init();
-    if let Err(error) = run().await {
-        tracing::error!(%error, "runtime supervisor stopped");
-        std::process::exit(2);
-    }
+        .try_init();
 }
 
-async fn run() -> Result<(), String> {
-    run_arguments(std::env::args_os().skip(1).collect()).await
+fn exit_with_error(error: impl std::fmt::Display) -> ! {
+    init_tracing();
+    tracing::error!(%error, "runtime supervisor stopped");
+    std::process::exit(2);
 }
 
-#[cfg(test)]
-thread_local! { static TRAP_SERVING_STARTUP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-
-async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String> {
+fn try_run_sync_command(arguments: &[std::ffi::OsString]) -> Option<Result<(), String>> {
     if arguments.len() == 1 && arguments[0] == "--print-build-info" {
-        let version = option_env!("CHRONO_BUILD").ok_or("Runtime build version is missing")?;
-        let source_sha = option_env!("CHRONO_BUILD_SHA").ok_or("Runtime source SHA is missing")?;
+        let Some(version) = option_env!("CHRONO_BUILD") else {
+            return Some(Err("Runtime build version is missing".into()));
+        };
+        let Some(source_sha) = option_env!("CHRONO_BUILD_SHA") else {
+            return Some(Err("Runtime source SHA is missing".into()));
+        };
         println!(
             "{}",
             serde_json::json!({"version": version, "source_sha": source_sha})
         );
-        return Ok(());
+        return Some(Ok(()));
     }
     if arguments
         .first()
         .is_some_and(|arg| arg == "--inspect-restored-home")
     {
-        return home_restore_inspection::run(&arguments[1..]);
-    }
-    #[cfg(target_os = "linux")]
-    if arguments.len() == 1 && arguments[0] == desktop_process::guardian::COMMAND {
-        return desktop_process::guardian::run().await;
+        return Some(home_restore_inspection::run(&arguments[1..]));
     }
     if arguments
         .first()
         .is_some_and(|arg| arg == "--cutover-ledger-v1")
     {
-        return ledger_import::cutover_command()
-            .map_err(|error| format!("{}: {error}", error.code));
+        return Some(
+            ledger_import::cutover_command().map_err(|error| format!("{}: {error}", error.code)),
+        );
+    }
+    if arguments.len() == 2
+        && (arguments[0] == "--initialize-home" || arguments[0] == "--initialize-home-tree")
+    {
+        let initialize = if arguments[0] == "--initialize-home-tree" {
+            home_initializer::initialize_home_tree
+        } else {
+            home_initializer::initialize
+        };
+        return Some(
+            initialize(
+                std::path::Path::new(&arguments[1]),
+                std::path::Path::new("/usr/share/cma-runtime-home"),
+            )
+            .map_err(|error| format!("initialize persistent home: {error}")),
+        );
+    }
+    None
+}
+
+fn main() {
+    let arguments: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(result) = try_run_sync_command(&arguments) {
+        result.unwrap_or_else(|error| exit_with_error(error));
+        return;
+    }
+    if arguments.len() == 1 && arguments[0] == "--assign-runtime" {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap_or_else(|error| exit_with_error(error))
+            .block_on(pool_bootstrap::assign_from_stdio())
+            .unwrap_or_else(|error| exit_with_error(error));
+        return;
+    }
+    // Initialize machine-id and bind the bootstrap socket before Tokio/tracing
+    // so kubelet's first readiness probe succeeds immediately.
+    let waiting = publication_qualification::requested(&arguments)
+        || (arguments.len() == 1 && arguments[0] == "--wait-for-assignment");
+    let (preinit_done, prebound) = if waiting {
+        prebind_for_assignment().unwrap_or_else(|error| exit_with_error(error))
+    } else {
+        (false, None)
+    };
+    init_tracing();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap_or_else(|error| exit_with_error(error))
+        .block_on(run_arguments_with_prebound(
+            arguments,
+            preinit_done,
+            prebound,
+        ))
+        .unwrap_or_else(|error| exit_with_error(error));
+}
+
+type PreboundAssignment = (bool, Option<pool_bootstrap::BoundAssignmentSocket>);
+
+fn prebind_for_assignment() -> Result<PreboundAssignment, String> {
+    require_serving_contract(layer3_adapter::RUNTIME_CONTRACT_VERSION)
+        .map_err(|error| error.diagnostic())?;
+    let initializer = std::path::Path::new(SANDBOX_INITIALIZER_PATH);
+    let mut preinit_done = false;
+    if initializer
+        .try_exists()
+        .map_err(|_| "inspect runtime image initializer")?
+    {
+        if !home_initializer::try_initialize_builtin_machine_id(initializer)? {
+            return Ok((false, None));
+        }
+        preinit_done = true;
+    }
+    let bound = pool_bootstrap::bind_assignment_socket()?;
+    Ok((preinit_done, Some(bound)))
+}
+
+#[cfg(test)]
+thread_local! { static TRAP_SERVING_STARTUP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+#[cfg(test)]
+async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String> {
+    run_arguments_with_prebound(arguments, false, None).await
+}
+
+async fn run_arguments_with_prebound(
+    arguments: Vec<std::ffi::OsString>,
+    preinit_done: bool,
+    prebound: Option<pool_bootstrap::BoundAssignmentSocket>,
+) -> Result<(), String> {
+    if let Some(result) = try_run_sync_command(&arguments) {
+        return result;
+    }
+    #[cfg(target_os = "linux")]
+    if arguments.len() == 1 && arguments[0] == desktop_process::guardian::COMMAND {
+        return desktop_process::guardian::run().await;
     }
     if arguments
         .first()
@@ -194,20 +287,6 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
             .await
             .map_err(|error| error.to_string());
     }
-    if arguments.len() == 2
-        && (arguments[0] == "--initialize-home" || arguments[0] == "--initialize-home-tree")
-    {
-        let initialize = if arguments[0] == "--initialize-home-tree" {
-            home_initializer::initialize_home_tree
-        } else {
-            home_initializer::initialize
-        };
-        return initialize(
-            std::path::Path::new(&arguments[1]),
-            std::path::Path::new("/usr/share/cma-runtime-home"),
-        )
-        .map_err(|error| format!("initialize persistent home: {error}"));
-    }
     if arguments.len() == 1 && arguments[0] == "--assign-runtime" {
         return pool_bootstrap::assign_from_stdio().await;
     }
@@ -242,28 +321,34 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
     };
     // Native pools invoke this binary directly. Initialize image-specific
     // identity or trust before advertising readiness, never while seeding a reusable home.
-    let initializer = std::path::Path::new("/usr/local/libexec/cma/initialize-sandbox");
-    if initializer
-        .try_exists()
-        .map_err(|_| "inspect runtime image initializer")?
-    {
-        let mut child = tokio::process::Command::new(initializer)
-            .env_clear()
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| "start runtime image initializer")?;
-        let status = tokio::select! {
-            status = child.wait() => Some(status.map_err(|_| "wait for runtime image initializer")?),
-            () = shutdown.wait() => None,
-        };
-        let Some(status) = status else {
-            let _ = child.kill().await;
-            return Ok(());
-        };
-        if !status.success() {
-            return Err("runtime image initialization failed".into());
-        }
+    if preinit_done {
         tracing::info!("runtime image initialization completed");
+    } else {
+        let initializer = std::path::Path::new(SANDBOX_INITIALIZER_PATH);
+        if initializer
+            .try_exists()
+            .map_err(|_| "inspect runtime image initializer")?
+        {
+            if !home_initializer::try_initialize_builtin_machine_id(initializer)? {
+                let mut child = tokio::process::Command::new(initializer)
+                    .env_clear()
+                    .kill_on_drop(true)
+                    .spawn()
+                    .map_err(|_| "start runtime image initializer")?;
+                let status = tokio::select! {
+                    status = child.wait() => Some(status.map_err(|_| "wait for runtime image initializer")?),
+                    () = shutdown.wait() => None,
+                };
+                let Some(status) = status else {
+                    let _ = child.kill().await;
+                    return Ok(());
+                };
+                if !status.success() {
+                    return Err("runtime image initialization failed".into());
+                }
+            }
+            tracing::info!("runtime image initialization completed");
+        }
     }
     if qualification {
         publication_qualification::arm();
@@ -271,7 +356,8 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
     let (mut config, control_auth, _assignment_server) = if let Some((config, auth)) = standalone {
         (config, auth, None)
     } else {
-        let (assigned, server) = pool_bootstrap::wait_for_assignment(&mut shutdown).await?;
+        let (assigned, server) =
+            pool_bootstrap::wait_for_assignment(&mut shutdown, prebound).await?;
         if let Some((fault, confirmed)) = assigned.startup_failure {
             tokio::select! {
                 result = pool_bootstrap::apply_staging_startup_failure(&server, fault, confirmed) => {

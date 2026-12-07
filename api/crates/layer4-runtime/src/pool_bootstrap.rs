@@ -1,14 +1,14 @@
 //! Native pool Pods have no network listener or tenant identity until assigned.
 //! Kubernetes exec forwards the assignment through stdin to this local socket.
 use std::collections::BTreeMap;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use layer3_adapter::runtime_bootstrap::{
-    valid_pod_uid, RuntimeBootstrapReceipt, RuntimeBootstrapRequest, StagingStartupFailure,
-    MAX_RUNTIME_BOOTSTRAP_BYTES, RUNTIME_BOOTSTRAP_SOCKET,
+    RuntimeBootstrapReceipt, RuntimeBootstrapRequest, StagingStartupFailure,
+    MAX_RUNTIME_BOOTSTRAP_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -17,6 +17,14 @@ use tokio::sync::{oneshot, Mutex};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::{config::RuntimeConfig, control_auth::ControlAuth};
+
+#[path = "pool_bootstrap_socket.rs"]
+mod socket;
+
+#[cfg(test)]
+use socket::bind_socket;
+use socket::socket_path;
+pub(crate) use socket::{bind_assignment_socket, BoundAssignmentSocket};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 8;
@@ -59,32 +67,34 @@ struct Admission {
 }
 
 impl AssignmentServer {
+    #[cfg(test)]
     async fn start(
         path: PathBuf,
         pod_uid: String,
         base: BTreeMap<String, String>,
     ) -> Result<(Self, oneshot::Receiver<AssignedRuntime>), String> {
-        if !valid_pod_uid(&pod_uid)
-            || !path.is_absolute()
-            || path.components().any(|p| {
-                matches!(
-                    p,
-                    std::path::Component::ParentDir | std::path::Component::CurDir
-                )
-            })
-            || base.contains_key("CHRONO_RUNTIME_CONTROL_TOKEN")
-            || base.contains_key("CHRONO_SANDBOX_ID")
-        {
-            return Err("invalid unassigned runtime configuration".into());
-        }
-        prepare_socket(&path).await?;
-        let listener =
-            UnixListener::bind(&path).map_err(|_| "cannot bind runtime assignment socket")?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|_| "cannot protect runtime assignment socket")?;
-        let inode = std::fs::symlink_metadata(&path)
-            .map_err(|_| "cannot inspect runtime assignment socket")?
-            .ino();
+        Self::from_bound(bind_socket(path, pod_uid, base)?)
+    }
+
+    fn from_bound(
+        bound: BoundAssignmentSocket,
+    ) -> Result<(Self, oneshot::Receiver<AssignedRuntime>), String> {
+        let socket::BoundParts {
+            listener: std_listener,
+            path,
+            inode,
+            pod_uid,
+            base,
+        } = bound.into_parts()?;
+        let listener = match UnixListener::from_std(std_listener) {
+            Ok(listener) => listener,
+            Err(_) => {
+                if std::fs::symlink_metadata(&path).is_ok_and(|m| m.ino() == inode) {
+                    let _ = std::fs::remove_file(&path);
+                }
+                return Err("cannot adopt runtime assignment socket".into());
+            }
+        };
         let (sender, receiver) = oneshot::channel();
         let admission = Arc::new(Mutex::new(Admission {
             receipt: None,
@@ -123,34 +133,6 @@ impl AssignmentServer {
             receiver,
         ))
     }
-}
-
-async fn prepare_socket(path: &Path) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or("invalid runtime assignment directory")?;
-    tokio::fs::create_dir_all(parent)
-        .await
-        .map_err(|_| "cannot prepare runtime assignment directory")?;
-    match tokio::fs::symlink_metadata(path).await {
-        Ok(metadata) => {
-            if !metadata.file_type().is_socket() || metadata.uid() != unsafe { libc::geteuid() } {
-                return Err("runtime assignment path is not an owned socket".into());
-            }
-            match UnixStream::connect(path).await {
-                Ok(_) => return Err("runtime assignment socket is already serving".into()),
-                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
-                    tokio::fs::remove_file(path)
-                        .await
-                        .map_err(|_| "cannot remove stale runtime assignment socket")?;
-                }
-                Err(_) => return Err("runtime assignment socket is unavailable".into()),
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err("cannot inspect runtime assignment path".into()),
-    }
-    Ok(())
 }
 
 async fn serve(
@@ -286,19 +268,15 @@ async fn accept(
     Ok(receipt)
 }
 
-fn socket_path() -> PathBuf {
-    std::env::var_os("CHRONO_RUNTIME_BOOTSTRAP_SOCKET")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(RUNTIME_BOOTSTRAP_SOCKET))
-}
-
 pub(crate) async fn wait_for_assignment(
     shutdown: &mut crate::ShutdownSignal,
+    prebound: Option<BoundAssignmentSocket>,
 ) -> Result<(AssignedRuntime, AssignmentServer), String> {
-    let pod_uid =
-        std::env::var("CHRONO_RUNTIME_POD_UID").map_err(|_| "runtime Pod UID is absent")?;
-    let (server, receiver) =
-        AssignmentServer::start(socket_path(), pod_uid, std::env::vars().collect()).await?;
+    let bound = match prebound {
+        Some(bound) => bound,
+        None => bind_assignment_socket()?,
+    };
+    let (server, receiver) = AssignmentServer::from_bound(bound)?;
     tokio::select! {
         runtime = receiver => runtime.map(|runtime| (runtime, server)).map_err(|_| "runtime assignment stopped".into()),
         () = shutdown.wait() => Err("runtime assignment interrupted".into()),
