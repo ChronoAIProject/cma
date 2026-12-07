@@ -1,10 +1,31 @@
 //! Claim discovery retains pages; malformed pages never advance the cursor.
 use super::{
-    claims, cleanup_inventory::PageCursor, model, rejected, AgentSandboxPools, NativePoolClaim,
-    NativePoolClaimRequest, Result, OWNER_LABEL,
+    claims, cleanup_inventory::PageCursor, model, rejected, AgentSandboxConfig, AgentSandboxPools,
+    NativePoolClaim, NativePoolClaimRequest, Result, OWNER_LABEL,
 };
 use crate::InventoryCursor;
-use kube::ResourceExt;
+use kube::{api::DynamicObject, ResourceExt};
+
+pub(super) fn parse_claim(
+    config: &AgentSandboxConfig,
+    claim: &DynamicObject,
+) -> Result<Option<NativePoolClaim>> {
+    if claim.labels().get(OWNER_LABEL) != Some(&config.deployment) {
+        return Ok(None);
+    }
+    let encoded = claim
+        .annotations()
+        .get("cma/pool-claim-request")
+        .filter(|v| v.len() <= 128 * 1024)
+        .ok_or_else(|| rejected("native claim has no allocation request"))?;
+    let request: NativePoolClaimRequest = serde_json::from_str(encoded)
+        .map_err(|_| rejected("native claim allocation request is invalid"))?;
+    let mut claim = claim.clone();
+    claim.metadata.deletion_timestamp = None;
+    let receipt = claims::receipt(&request, &claim)?;
+    claims::verify_claim(&claim, &model::claim_for_receipt(config, &receipt)?)?;
+    Ok(Some(receipt))
+}
 
 pub(super) struct Cursor {
     pools: AgentSandboxPools,
@@ -41,24 +62,9 @@ impl InventoryCursor<NativePoolClaim> for Cursor {
             .await?;
         let mut items = Vec::new();
         for claim in &page.items {
-            if claim.labels().get(OWNER_LABEL) != Some(&self.pools.config.deployment) {
-                continue;
+            if let Some(receipt) = parse_claim(&self.pools.config, claim)? {
+                items.push(receipt);
             }
-            let encoded = claim
-                .annotations()
-                .get("cma/pool-claim-request")
-                .filter(|v| v.len() <= 128 * 1024)
-                .ok_or_else(|| rejected("native claim has no allocation request"))?;
-            let request: NativePoolClaimRequest = serde_json::from_str(encoded)
-                .map_err(|_| rejected("native claim allocation request is invalid"))?;
-            let mut claim = claim.clone();
-            claim.metadata.deletion_timestamp = None;
-            let receipt = claims::receipt(&request, &claim)?;
-            claims::verify_claim(
-                &claim,
-                &model::claim_for_receipt(&self.pools.config, &receipt)?,
-            )?;
-            items.push(receipt);
         }
         let complete = self.pages.accept(&page)?;
         self.items.extend(items);

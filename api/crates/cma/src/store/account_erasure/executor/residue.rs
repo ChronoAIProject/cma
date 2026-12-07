@@ -71,9 +71,11 @@ pub(super) async fn run(
     );
     let mut physical =
         super::homes::observe(executor, &scope, &checkpoint.homes, &volume_ids).await?;
-    physical
-        .present
-        .extend(super::homes::native_census(executor, &scope).await?);
+    if !super::homes::zero_list_native(executor) {
+        physical
+            .present
+            .extend(super::homes::native_census(executor, &scope).await?);
+    }
     if !physical.unproven.is_empty() {
         // A Home whose exact absence cannot be proved is unknown, not clean.
         return Err(unavailable());

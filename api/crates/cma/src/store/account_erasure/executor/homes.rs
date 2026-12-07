@@ -73,6 +73,15 @@ pub(super) struct Physical {
     pub unproven: Vec<String>,
 }
 
+/// Whether Warm Pool v2 zero-LIST mode replaces legacy fleet inventories with
+/// the native Claim/Sandbox/Pod/PVC census plus exact native allocation checks.
+pub(super) fn zero_list_native(executor: &ErasureExecutor) -> bool {
+    executor
+        .adapter
+        .native_pools()
+        .is_some_and(|pools| pools.zero_list_enabled())
+}
+
 /// Observe every runtime and Home of the scope: the complete runtime census
 /// and each Sandbox's exact runtime read first, then the complete Home
 /// inventory matched by Sandbox as well as by known volume, then each retained
@@ -85,6 +94,23 @@ pub(super) async fn observe(
     volume_ids: &BTreeSet<String>,
 ) -> Result<Physical, ErasureFailure> {
     let mut physical = Physical::default();
+    if zero_list_native(executor) {
+        physical
+            .present
+            .extend(native_census(executor, sandboxes).await?);
+        if !physical.present.is_empty() {
+            return Ok(physical);
+        }
+        let volumes = executor.adapter.home_volumes().ok_or_else(unavailable)?;
+        for home in homes {
+            if !home.request.policy.is_native_vct()
+                || volumes.confirm_allocation_absent(home).await.is_err()
+            {
+                physical.unproven.push(home.request.volume_id.clone());
+            }
+        }
+        return Ok(physical);
+    }
     let census = executor
         .adapter
         .runtime_inventory()

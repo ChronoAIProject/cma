@@ -372,3 +372,23 @@ async fn exact_scoped_home_name_attributes_a_pvc_with_a_malformed_origin() {
         .unwrap()
         .contains(&"pvc:home-warm-member".to_owned()));
 }
+
+#[tokio::test]
+async fn zero_list_mode_keeps_sandbox_census_working_while_blocking_claim_inventory() {
+    let (fixture, claim, scope) = assigned().await;
+    let zero_list = fixture.client.clone().with_zero_list_mode(true);
+    assert!(matches!(
+        zero_list.inventory_claims().await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    let present = zero_list.sandbox_census(&scope).await.unwrap();
+    for resource in [
+        format!("claim:{}", claim.name),
+        "sandbox:warm-member".to_owned(),
+        "pvc:home-warm-member".to_owned(),
+    ] {
+        assert!(present.contains(&resource), "{resource} in {present:?}");
+    }
+    let foreign = BTreeSet::from(["sbx_foreign".to_owned()]);
+    assert!(zero_list.sandbox_census(&foreign).await.unwrap().is_empty());
+}
