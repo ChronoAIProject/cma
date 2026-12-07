@@ -235,6 +235,9 @@ impl AuthState {
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::none())
+                .http1_only()
+                .pool_max_idle_per_host(0)
+                .tcp_nodelay(true)
                 .build()
                 .expect("the rustls HTTP client builds"),
             metadata: RwLock::new(None),
@@ -302,7 +305,7 @@ impl AuthState {
         &self,
         headers: &HeaderMap,
     ) -> Result<Option<RequestAuth>, StoreError> {
-        self.resolve_request_with_proxy_inventory(headers, false, None, false)
+        self.resolve_request_with_proxy_inventory(headers, false, None, false, false)
             .await
     }
 
@@ -312,6 +315,7 @@ impl AuthState {
         personal_inventory: bool,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
         read_only: bool,
+        need_profile: bool,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if self.rejects_unverified_proxy_headers(headers) {
             return Ok(None);
@@ -369,7 +373,7 @@ impl AuthState {
                 let Some(token) = bearer::bearer_token(headers) else {
                     return Ok(None);
                 };
-                identity::request_for_bearer(self, token).await
+                identity::request_for_bearer_with_profile(self, token, need_profile).await
             }
         }
     }
@@ -429,5 +433,53 @@ mod tests {
             .unwrap(),
             "http://identity.internal:9090/oauth/token?audience=cma"
         );
+    }
+
+    #[tokio::test]
+    async fn provider_http_client_does_not_pin_idle_keep_alive_connections() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let seen = accepts.clone();
+        let server = tokio::spawn(async move {
+            let mut held_streams = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) =
+                    tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                        .await
+                        .expect("second request must open a fresh TCP connection")
+                        .unwrap();
+                seen.fetch_add(1, Ordering::SeqCst);
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 256];
+                while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let read = stream.read(&mut chunk).await.unwrap();
+                    assert!(read > 0);
+                    raw.extend_from_slice(&chunk[..read]);
+                }
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                    .await
+                    .unwrap();
+                held_streams.push(stream);
+            }
+        });
+        let auth = AuthState::in_memory(
+            AuthMode::Trusted {
+                subject: "developer".into(),
+            },
+            None,
+        );
+        let url = format!("http://{addr}/health");
+        for _ in 0..2 {
+            let response = auth.http.get(&url).send().await.unwrap();
+            assert_eq!(response.status(), reqwest::StatusCode::OK);
+            let _ = response.bytes().await.unwrap();
+        }
+        server.await.unwrap();
+        assert_eq!(accepts.load(Ordering::SeqCst), 2);
     }
 }

@@ -131,6 +131,22 @@ pub(super) async fn fetch_introspection(
 }
 
 impl IntrospectionResponse {
+    pub(super) fn subject(&self) -> Result<String, ProviderVerificationError> {
+        claims(
+            Endpoint::Introspection,
+            self.0
+                .get("sub")
+                .and_then(serde_json::Value::as_str)
+                .filter(|subject| !subject.trim().is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    ProviderVerificationError::Unavailable(
+                        "introspection response has no subject".into(),
+                    )
+                }),
+        )
+    }
+
     pub(super) fn require_subject(&self, expected: &str) -> Result<(), ProviderVerificationError> {
         if self
             .0

@@ -40,6 +40,27 @@ pub(super) async fn verify_detailed(
     expected_subject: Option<&str>,
     budget: Duration,
 ) -> Result<Arc<VerifiedSubject>, VerificationFailure> {
+    verify_detailed_with_profile(
+        auth,
+        metadata,
+        token,
+        expiry,
+        expected_subject,
+        budget,
+        true,
+    )
+    .await
+}
+
+pub(super) async fn verify_detailed_with_profile(
+    auth: &AuthState,
+    metadata: Option<&ProviderMetadata>,
+    token: &str,
+    expiry: Option<SystemTime>,
+    expected_subject: Option<&str>,
+    budget: Duration,
+    need_profile: bool,
+) -> Result<Arc<VerifiedSubject>, VerificationFailure> {
     // No queue of distinct-token verifications accumulates during an outage.
     // Local overload is not evidence of provider unavailability and cannot fall back.
     use super::verification_diagnostics::{record, Endpoint, Reason, Stage};
@@ -99,9 +120,16 @@ pub(super) async fn verify_detailed(
                         &discovered
                     }
                 };
-                identity::verify_subject_expected(auth, metadata, token, expected_subject, deadline)
-                    .await
-                    .map(|evidence| (evidence, metadata.clone()))
+                identity::verify_subject_expected(
+                    auth,
+                    metadata,
+                    token,
+                    expected_subject,
+                    deadline,
+                    need_profile,
+                )
+                .await
+                .map(|evidence| (evidence, metadata.clone()))
             }
             .await;
             match result {

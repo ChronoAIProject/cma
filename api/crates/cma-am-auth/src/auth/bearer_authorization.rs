@@ -63,7 +63,7 @@ async fn verify_with_timeout(
     credential: &str,
     timeout: Duration,
 ) -> Result<Arc<VerifiedSubject>, ProviderVerificationError> {
-    verify_optional_metadata(auth, Some(metadata), credential, timeout)
+    verify_optional_metadata(auth, Some(metadata), credential, timeout, false)
         .await
         .map_err(|failure| failure.error)
 }
@@ -78,6 +78,7 @@ pub(super) async fn verify_subject_detailed(
         Some(metadata),
         credential,
         PROVIDER_VERIFICATION_TIMEOUT,
+        false,
     )
     .await
 }
@@ -86,7 +87,17 @@ pub(super) async fn verify_request(
     auth: &AuthState,
     credential: &str,
 ) -> Result<Arc<VerifiedSubject>, ProviderVerificationError> {
-    verify_optional_metadata(auth, None, credential, PROVIDER_VERIFICATION_TIMEOUT)
+    verify_optional_metadata(auth, None, credential, PROVIDER_VERIFICATION_TIMEOUT, false)
+        .await
+        .inspect_err(VerificationFailure::record_local_cause)
+        .map_err(|failure| failure.error)
+}
+
+pub(super) async fn verify_request_with_profile(
+    auth: &AuthState,
+    credential: &str,
+) -> Result<Arc<VerifiedSubject>, ProviderVerificationError> {
+    verify_optional_metadata(auth, None, credential, PROVIDER_VERIFICATION_TIMEOUT, true)
         .await
         .inspect_err(VerificationFailure::record_local_cause)
         .map_err(|failure| failure.error)
@@ -97,15 +108,29 @@ async fn verify_optional_metadata(
     metadata: Option<&ProviderMetadata>,
     credential: &str,
     timeout: Duration,
+    need_profile: bool,
 ) -> Result<Arc<VerifiedSubject>, VerificationFailure> {
-    let key = SecretDigest::identify("independent-bearer-verification", credential);
+    let domain = if need_profile {
+        "independent-bearer-profile-verification"
+    } else {
+        "independent-bearer-verification"
+    };
+    let key = SecretDigest::identify(domain, credential);
     let flight = auth.bearer_verifications.acquire(&key).await;
     let led = std::sync::atomic::AtomicBool::new(false);
     let verified = match tokio::time::timeout(
         timeout,
         flight.get_or_init(|| {
             led.store(true, std::sync::atomic::Ordering::Relaxed);
-            super::identity_retry::verify_detailed(auth, metadata, credential, None, None, timeout)
+            super::identity_retry::verify_detailed_with_profile(
+                auth,
+                metadata,
+                credential,
+                None,
+                None,
+                timeout,
+                need_profile,
+            )
         }),
     )
     .await

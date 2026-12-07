@@ -1,6 +1,9 @@
 use serde_json::json;
 
-use super::{introspection_claim, permissions_claim, PermissionEvidence};
+use super::{
+    introspection_claim, permissions_claim, IntrospectionResponse, PermissionEvidence,
+    ProviderVerificationError,
+};
 
 #[test]
 fn permissions_require_a_complete_string_array() {
@@ -59,5 +62,30 @@ fn optional_introspection_subject_is_exactly_bound_to_userinfo() {
             "owner"
         ),
         Ok(PermissionEvidence::Active(vec![]))
+    );
+}
+
+#[test]
+fn introspection_only_verification_requires_non_empty_string_subject() {
+    for body in [
+        json!({"active": true, "permissions": []}),
+        json!({"active": true, "permissions": [], "sub": null}),
+        json!({"active": true, "permissions": [], "sub": 5}),
+        json!({"active": true, "permissions": [], "sub": ""}),
+        json!({"active": true, "permissions": [], "sub": "   "}),
+    ] {
+        assert!(
+            matches!(
+                IntrospectionResponse(body.clone()).subject(),
+                Err(ProviderVerificationError::Unavailable(_))
+            ),
+            "accepted {body}"
+        );
+    }
+    assert_eq!(
+        IntrospectionResponse(json!({"active": true, "permissions": [], "sub": "owner"}))
+            .subject()
+            .unwrap(),
+        "owner"
     );
 }
