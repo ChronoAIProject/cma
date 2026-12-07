@@ -18,6 +18,13 @@ const icons = {
   website: <IconGlobeOutline16 />,
   code: <IconCodeBracketsOutline16 />,
 };
+const descriptions = {
+  research: 'Sources and summary',
+  spreadsheet: 'CSV or sheet',
+  document: 'Brief or report',
+  website: 'Preview in Sandbox',
+  code: 'Repository and pull request',
+};
 
 export function TaskTemplates({
   onSelect,
@@ -93,9 +100,12 @@ export function TaskTemplates({
           placement="task-home__template"
           variant="outline"
           icon={icons[id]}
+          aria-label={name}
+          aria-description={descriptions[id]}
           onClick={() => onSelect(id)}
         >
           {name}
+          <small aria-hidden="true">{descriptions[id]}</small>
         </Button>
       ))}
     </div>

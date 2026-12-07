@@ -72,7 +72,8 @@ export function useRetainedOutputRead(
   const saved = useRef<{ scope: object; value: Reading } | undefined>(undefined);
   const [state, setState] = useState<{ scope: object; value: Reading }>();
   useEffect(() => {
-    const read = client?.readRetainedOutput;
+    const deliverables = client?.deliverables;
+    const read = deliverables?.retainedOutput;
     if (!read || !agentId || !viewerId || !turn || !enabled) return;
     let current =
       saved.current?.scope === scope ? saved.current.value : { content: '', loading: true };
@@ -88,7 +89,11 @@ export function useRetainedOutputRead(
       try {
         for (let pages = 0; pages < 33; pages += 1) {
           const cursor = current.next;
-          const page = await read(agentId, { availability: { available: true }, cursor, signal });
+          const page = await read.call(deliverables, agentId, {
+            availability: { available: true },
+            cursor,
+            signal,
+          });
           signal.throwIfAborted();
           current = append(current, page, agentId, turn);
           publish();

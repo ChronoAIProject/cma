@@ -414,7 +414,6 @@ it.each([
   ['alias-bg-sunken', '#f4f7f1', '#0c100d'],
   ['alias-bg-layer-3', '#e8efe3', '#1b251d'],
   ['specific-sidebar-fill', '#f2f5ee', '#0d110e'],
-  ['alias-workspace-success', '#5e6b60', '#8f9d8f'],
 ])('resolves workbench %s in both appearances', (suffix, light, dark) => {
   const palette = themes();
   expect(resolveToken(`dsw-${suffix}`, palette.light)).toBe(light);

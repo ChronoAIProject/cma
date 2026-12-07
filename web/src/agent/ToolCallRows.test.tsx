@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ToolCall } from './model';
 import { conversationFromTranscript, foldAgentEvent } from './conversation';
 import type { AgentEvent } from '../api/types';
-import { ToolCallGroup, ToolCallRow } from './ToolCallRows';
+import { ToolCallGroup, ToolCallLine, ToolCallRow } from './ToolCallRows';
 import type { ToolGroup } from './timeline';
 import { AgentComputerObservation } from './environment/observation';
 import { ComputerContext } from './environment/context';
@@ -26,27 +26,34 @@ const group = (items: readonly ToolCall[]): ToolGroup => ({
 
 describe('ToolCallRow', () => {
   it.each([
-    ['completed', undefined, 'Completed', '✓'],
-    ['failed', undefined, 'Failed', '!'],
-    ['in_progress', '1', 'In progress', '·'],
-    ['in_progress', undefined, 'Outcome not reported (last status: in_progress)', '·'],
-    ['cancelled', undefined, 'Cancelled', '■'],
-  ])(
-    'keeps the outcome accessible without repeating visible status text: %s',
-    (status, activeRunId, label, symbol) => {
-      render(<ToolCallRow tool={call('a', status)} activeRunId={activeRunId} />);
-      fireEvent.click(screen.getByRole('button', { name: /Ran 1 command/ }));
-      const row = screen.getByRole('article', { name: 'Tool call: Call a' });
-      expect(row.querySelector('.tool-call__outcome')).toHaveAttribute('aria-label', label);
-      expect(row.querySelector('.tool-call__outcome')).toHaveTextContent(symbol);
-      expect(row).not.toHaveTextContent('execute');
-      expect(row).not.toHaveTextContent('Completed');
-      if (status === 'failed') expect(row).toHaveTextContent('The operation failed.');
-      if (['completed', 'failed', 'cancelled'].includes(status))
-        expect(row.querySelector('.tool-call__duration')).toHaveTextContent('Duration unavailable');
-      else expect(row.querySelector('.tool-call__duration')).toBeNull();
-    },
-  );
+    ['completed', undefined, 'Completed', 'neutral'],
+    ['failed', undefined, 'Failed', 'error'],
+    ['in_progress', '1', 'In progress', 'ongoing'],
+    ['in_progress', undefined, 'Outcome not reported (last status: in_progress)', 'neutral'],
+    ['cancelled', undefined, 'Cancelled', 'neutral'],
+  ])('pairs a visible outcome with its status dot: %s', (status, activeRunId, label, dot) => {
+    render(<ToolCallRow tool={call('a', status)} activeRunId={activeRunId} />);
+    fireEvent.click(screen.getByRole('button', { name: /Ran 1 command/ }));
+    const row = screen.getByRole('article', { name: 'Tool call: Call a' });
+    expect(row.querySelector('.tool-call__outcome')).toHaveTextContent(label);
+    expect(row.querySelector('.statedot')).toHaveAttribute('data-state', dot);
+    expect(row).not.toHaveTextContent('execute');
+    if (status === 'failed') expect(row).toHaveTextContent('The operation failed.');
+    if (['completed', 'failed', 'cancelled'].includes(status))
+      expect(row.querySelector('.tool-call__duration')).toHaveTextContent('Duration unavailable');
+    else expect(row.querySelector('.tool-call__duration')).toBeNull();
+  });
+
+  it('shows the output tail on an active command before its details open', () => {
+    const stdout = 'old data '.repeat(300) + 'latest';
+    const tool = call('a', 'in_progress', { output: { text: stdout, truncated: true } });
+    const view = render(<ToolCallLine tool={tool} activeRunId="1" />);
+    const tail = screen.getByLabelText('Latest recorded output');
+    expect(tail.textContent).toBe(stdout.slice(-2000));
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    view.rerender(<ToolCallLine tool={{ ...tool, status: 'completed' }} />);
+    expect(screen.queryByLabelText('Latest recorded output')).toBeNull();
+  });
 
   it('expands the entire literal and recorded diff, keeping output bounds visible', () => {
     render(

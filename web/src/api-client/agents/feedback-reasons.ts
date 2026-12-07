@@ -2,16 +2,18 @@ import type { ResolvedConfig } from '../config.js';
 import type { OperationOptions } from '../http.js';
 import { ProtocolError } from '../errors.js';
 import { array, enumeration, integer, nullable, object, text, type Output } from '../schema.js';
-import { input, read, segment } from '../resources.js';
+import { input, segment } from '../resources.js';
+import { messageId, readFeedback } from './message-feedback.js';
 
-const reason = enumeration(
+export const feedbackReasons = [
   'inaccurate',
   'unanswered',
   'unusable_steps',
   'incomplete',
   'unclear',
   'other',
-);
+] as const;
+const reason = enumeration(...feedbackReasons);
 const reasons = (value: unknown) => {
   const parsed = array(reason)(value);
   if (new Set(parsed).size !== parsed.length) throw new ProtocolError('reasons must be unique');
@@ -46,12 +48,7 @@ export type FeedbackReasonRequest = Output<typeof request>;
 export type FeedbackDetails = Output<typeof details>;
 
 function path(agent: string, message: string) {
-  const identity = input((value: unknown) => {
-    const parsed = text(value);
-    if (!/^event:[1-9]\d*$/.test(parsed) || !Number.isSafeInteger(Number(parsed.slice(6))))
-      throw new ProtocolError('expected a durable message ID');
-    return parsed;
-  }, message);
+  const identity = input(messageId, message);
   return `/api/v1/agents/${segment(agent)}/messages/${identity}/feedback`;
 }
 function receipt(raw: unknown, agent: string, message: string) {
@@ -59,6 +56,7 @@ function receipt(raw: unknown, agent: string, message: string) {
   if (
     parsed.agent_id !== agent ||
     parsed.message_id !== message ||
+    (parsed.updated_at !== null && !Number.isFinite(Date.parse(parsed.updated_at))) ||
     (parsed.vote !== 'down' && (parsed.reasons.length !== 0 || parsed.comment !== ''))
   )
     throw new ProtocolError('feedback identity or vote differs');
@@ -70,7 +68,7 @@ export function feedbackDetails(
   message: string,
   options: OperationOptions,
 ) {
-  return read(config, path(agent, message), (raw) => receipt(raw, agent, message), options);
+  return readFeedback(config, path(agent, message), (raw) => receipt(raw, agent, message), options);
 }
 export function setFeedbackReasons(
   config: ResolvedConfig,
@@ -80,7 +78,7 @@ export function setFeedbackReasons(
   options: OperationOptions,
 ) {
   const expected = input(request, body);
-  return read(
+  return readFeedback(
     config,
     `${path(agent, message)}/reasons`,
     (raw) => {

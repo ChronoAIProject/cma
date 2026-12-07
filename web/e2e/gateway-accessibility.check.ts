@@ -408,8 +408,8 @@ test('LOCAL New channel announces the route and restores keyboard focus on Cance
     return route.fulfill({ json: { items: [] } });
   });
   await page.goto('/event-gateway');
-  for (const width of [1440, 519]) {
-    await page.setViewportSize({ width, height: 812 });
+  for (const width of [1440, 519, 195]) {
+    await page.setViewportSize({ width, height: width === 195 ? 422 : 812 });
     const create = page
       .getByRole('region', { name: 'Channel workspace' })
       .getByRole('button', { name: 'New channel' });
@@ -421,6 +421,17 @@ test('LOCAL New channel announces the route and restores keyboard focus on Cance
     await expect
       .poll(() => heading.evaluate((el) => getComputedStyle(el).boxShadow))
       .not.toBe('none');
+    const target = page.getByRole('button', { name: 'Agent target', exact: true });
+    await expect(target).toBeVisible();
+    expect(
+      await target
+        .getByText('Create an agent from these settings', { exact: true })
+        .evaluate((label) => {
+          const text = label.getBoundingClientRect();
+          const button = label.closest('button')!.getBoundingClientRect();
+          return text.top >= button.top && text.bottom <= button.bottom;
+        }),
+    ).toBe(true);
     const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
     await cancel.focus();
     await page.keyboard.press('Enter');

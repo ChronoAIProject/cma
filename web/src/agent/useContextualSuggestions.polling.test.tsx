@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError, TimeoutError, type SuggestedReplyReading } from '@cma/client';
 import { unavailableClient, type CmaWebClient } from '../api/client';
 import { CmaClientProvider } from '../api/context';
+import { agentDeliverables } from '../test/agent';
 import type { ConversationState } from './conversation';
 import { useContextualSuggestions } from './useContextualSuggestions';
 
@@ -40,7 +41,7 @@ const ready: SuggestedReplyReading = {
   },
 };
 const running: SuggestedReplyReading = { status: 'running', set: null };
-type Read = NonNullable<CmaWebClient['readSuggestedReplies']>;
+type Read = NonNullable<NonNullable<CmaWebClient['deliverables']>['suggestions']>;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -62,7 +63,7 @@ function foreground() {
   });
 }
 function mount(read: Read) {
-  const client = { ...unavailableClient, readSuggestedReplies: read };
+  const client = { ...unavailableClient, deliverables: agentDeliverables({ suggestions: read }) };
   const wrapper = ({ children }: PropsWithChildren) => (
     <CmaClientProvider client={client}>{children}</CmaClientProvider>
   );

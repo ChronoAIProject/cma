@@ -57,7 +57,7 @@
   min-width: 0;
   overflow: hidden;
   background: var(--dsw-specific-sidebar-fill);
-  border-right: 1px solid var(--dsw-alias-border-l1);
+  border-inline-end: 1px solid var(--dsw-alias-border-l1);
 }
 
 .frame__center {
@@ -77,7 +77,7 @@
 
 /*
  * Below the centre's own floor, opening the sidebar cannot consume another
- * 280px without turning the work into a column a word wide. It is therefore a
+ * rail without turning the work into a column a word wide. It is therefore a
  * sheet over the still-mounted page, behind a scrim that closes it; the page
  * returns exactly as it was when the sheet closes.
  */
@@ -115,7 +115,7 @@
   flex: none;
   gap: 8px;
   align-items: center;
-  height: 48px;
+  height: 52px;
   padding: 0 8px;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-base);

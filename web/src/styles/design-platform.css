@@ -98,6 +98,7 @@ body {
   --dsw-alias-bg-base: #f8f9f4;
   --dsw-alias-bg-layer-1: #ffffff;
   --dsw-alias-bg-layer-2: #eef3ea;
+  --dsw-alias-stage-dot: #d5e0d0;
   --dsw-alias-bg-sunken: #f4f7f1;
   --dsw-alias-bg-layer-3: #e8efe3;
   --dsw-alias-bg-mask-1: rgba(9, 9, 11, 0.42);
@@ -178,6 +179,7 @@ body[data-ds-dark-theme] {
   --dsw-alias-bg-base: #111612;
   --dsw-alias-bg-layer-1: #172019;
   --dsw-alias-bg-layer-2: #1d2820;
+  --dsw-alias-stage-dot: #26332a;
   --dsw-alias-bg-sunken: #0c100d;
   --dsw-alias-bg-layer-3: #1b251d;
   --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.72);
@@ -268,7 +270,6 @@ body {
   --dsw-alias-workspace-selected: var(--dsw-alias-interactive-bg-active);
   --dsw-alias-workspace-accent: var(--dsw-alias-brand-primary);
   --dsw-alias-workspace-link: var(--dsw-alias-brand-text);
-  --dsw-alias-workspace-success: var(--dsw-alias-label-tertiary);
   --dsw-alias-workspace-danger: var(--dsw-alias-state-error-primary);
   --dsw-alias-workspace-ready-text: var(--dsw-alias-state-warn-label);
   --dsw-alias-workspace-ready-bg: var(--dsw-alias-state-warn-tertiary);

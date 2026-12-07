@@ -151,7 +151,9 @@ for (const theme of ['light', 'dark']) {
       await capture('menu');
       await page.keyboard.press('Escape');
       const toolbar = page.locator('.task-home__toolbar');
+      const composer = page.locator('.task-home__composer');
       const before = await toolbar.boundingBox();
+      const beforeOffset = before!.y - (await composer.boundingBox())!.y;
       if (width > 600) {
         expect((await toolbar.getByRole('button').nth(0).boundingBox())!.y).toBe(
           (await toolbar.getByRole('button').nth(1).boundingBox())!.y,
@@ -173,7 +175,9 @@ for (const theme of ['light', 'dark']) {
       await expect(repository).toHaveCount(0);
       if (width > 600) {
         expect((await toolbar.boundingBox())!.height).toBe(before!.height);
-        expect((await toolbar.boundingBox())!.y).toBe(before!.y);
+        expect((await toolbar.boundingBox())!.y - (await composer.boundingBox())!.y).toBe(
+          beforeOffset,
+        );
         expect((await toolbar.getByRole('button').nth(0).boundingBox())!.y).toBe(
           (await toolbar.getByRole('button').nth(1).boundingBox())!.y,
         );
@@ -323,18 +327,12 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(start).toBeEnabled();
       };
       await fits('without-repository');
-      const templates = page.getByRole('button', { name: 'Templates', exact: true });
       await task.focus();
-      await page.keyboard.press('Tab');
-      await expect(templates).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(cloud).toBeFocused();
       await expect(cloud).not.toHaveCSS('box-shadow', 'none');
       await page.keyboard.press('Shift+Tab');
-      await expect(templates).toBeFocused();
-      await page.keyboard.press('Shift+Tab');
       await expect(task).toBeFocused();
-      await page.keyboard.press('Tab');
       await page.keyboard.press('Tab');
       await cloud.press('Enter');
       await expect(page.getByRole('menu', { name: 'Run this task on' })).toBeVisible();
