@@ -49,6 +49,10 @@
   gap: 8px;
   margin-right: auto;
 }
+.task-home__tool,
+.task-home__repo-name {
+  height: 36px;
+}
 .task-home__tool[aria-expanded='true'] {
   outline: 1.5px solid var(--dsw-specific-task-accent);
   color: var(--dsw-specific-task-primary);
@@ -299,7 +303,6 @@
   gap: 8px;
   padding: 0;
   min-width: 0;
-  height: 36px;
 }
 .task-home__repo-name > span:last-child,
 .task-home__ref {
