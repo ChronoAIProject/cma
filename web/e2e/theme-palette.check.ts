@@ -121,15 +121,15 @@ for (const theme of ['light', 'dark'] as const) {
       await task.fill('Research the project and summarize the findings.');
       const send = page.getByRole('button', { name: 'Start task', exact: true });
       await expect(send).toBeEnabled();
-      await expect(send).toHaveCSS('background-color', 'rgb(200, 245, 66)');
-      await expect(send).toHaveCSS('color', 'rgb(11, 11, 12)');
+      await expect(send).toHaveCSS('background-color', 'rgb(200, 243, 76)');
+      await expect(send).toHaveCSS('color', 'rgb(20, 41, 18)');
       await expect(page.locator('.task-home__composer')).toHaveCSS(
         'background-color',
-        theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(20, 20, 22)',
+        theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(23, 32, 25)',
       );
       await expect(page.locator('.console__surface')).toHaveCSS(
         'background-color',
-        theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(11, 11, 12)',
+        theme === 'light' ? 'rgb(248, 249, 244)' : 'rgb(17, 22, 18)',
       );
       await expectReadableText(page.locator('.task-home'));
       await page.screenshot({ path: info.outputPath(`landing-${theme}-${width}.png`) });
@@ -212,7 +212,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(choice).toHaveAttribute('aria-checked', 'true');
         await expect(choice).toHaveCSS(
           'color',
-          theme === 'light' ? 'rgb(17, 17, 19)' : 'rgb(244, 244, 245)',
+          theme === 'light' ? 'rgb(23, 35, 24)' : 'rgb(240, 244, 235)',
         );
         await expect(choice).toHaveCSS('font-weight', '600');
         await expect(choice).toHaveCSS('text-decoration-line', 'none');

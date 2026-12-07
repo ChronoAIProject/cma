@@ -78,8 +78,8 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
     const expected = {
       darkAttribute: theme === 'dark',
       colorScheme: theme,
-      pageBackground: theme === 'dark' ? 'rgb(11, 11, 12)' : 'rgb(255, 255, 255)',
-      canvasBackground: theme === 'dark' ? 'rgb(24, 24, 27)' : 'rgb(247, 247, 248)',
+      pageBackground: theme === 'dark' ? 'rgb(17, 22, 18)' : 'rgb(248, 249, 244)',
+      canvasBackground: theme === 'dark' ? 'rgb(29, 40, 32)' : 'rgb(238, 243, 234)',
     };
     const rendered = () =>
       page.evaluate(() => ({
