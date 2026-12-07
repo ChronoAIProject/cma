@@ -243,3 +243,27 @@ it.each([
   expect(reopened.getHTML()).toBe(editor.getHTML());
   expect(reopened.getMarkdown()).toBe(markdown);
 });
+
+it.each(['Release "May" notes', 'Revision "June" guide', 'Release notes', 'Path \\ "notes"'])(
+  'preserves the pasted link title %s in the editor and Preview',
+  (title) => {
+    const editor = create();
+    const link = document.createElement('a');
+    link.href = 'https://example.test/manual(v2)/page';
+    link.title = title;
+    link.innerHTML = '<strong>Read the manual</strong>';
+    editor.view.pasteHTML('<p>' + link.outerHTML + '</p>', new Event('paste') as ClipboardEvent);
+
+    const markdown = editor.getMarkdown();
+    const reopened = create(markdown);
+    const preview = create(markdown);
+    preview.setEditable(false);
+    for (const instance of [editor, reopened, preview]) {
+      const anchor = instance.view.dom.querySelector('a');
+      expect(anchor?.getAttribute('href')).toBe(link.href);
+      expect(anchor?.title).toBe(title);
+      expect(anchor?.querySelector('strong')?.textContent).toBe('Read the manual');
+    }
+    expect(reopened.getMarkdown()).toBe(markdown);
+  },
+);

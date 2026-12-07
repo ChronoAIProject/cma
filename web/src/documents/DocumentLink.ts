@@ -22,9 +22,12 @@ export const DocumentLink = Link.extend({
     return helpers.applyMark('link', content, { href: token.href, title: token.title || null });
   },
   renderMarkdown(node, helpers, context) {
-    // Escape destination delimiters so Markdown can recover the original URL.
+    // Escape delimiters before the link serializer inserts the destination and title.
     const href = String(node.attrs?.href ?? '').replace(/[\\()]/g, '\\$&');
-    return this.parent?.({ ...node, attrs: { ...node.attrs, href } }, helpers, context) ?? '';
+    const title = String(node.attrs?.title ?? '').replace(/[\\"]/g, '\\$&');
+    return (
+      this.parent?.({ ...node, attrs: { ...node.attrs, href, title } }, helpers, context) ?? ''
+    );
   },
   addPasteRules: () => [],
   addProseMirrorPlugins() {
