@@ -22,6 +22,25 @@ pub(super) fn fenced_lease(row: &Document, expected_fence: i64) -> Result<&Docum
     Ok(lease)
 }
 
+pub(super) fn verify_origin_lease(row: &Document, origin: &Origin) -> Result<(), WriterError> {
+    let expected_fence = signed(origin.write_fence)?;
+    let lease = fenced_lease(row, expected_fence)?;
+    if row.get_str("owner").ok() != Some(origin.owner_id.as_str())
+        || string(lease, "op_id")? != origin.op_id
+    {
+        return Err(WriterError::Superseded);
+    }
+    let admitted = if lease.contains_key("admitted_fence") {
+        integer(lease, "admitted_fence")?
+    } else {
+        expected_fence
+    };
+    if admitted != signed(origin.op_fence)? {
+        return Err(WriterError::DuplicateConflict);
+    }
+    Ok(())
+}
+
 pub(super) fn integer(row: &Document, field: &str) -> Result<i64, WriterError> {
     match row.get(field) {
         Some(Bson::Int32(value)) => Ok(i64::from(*value)),

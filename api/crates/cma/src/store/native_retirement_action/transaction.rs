@@ -8,7 +8,7 @@ use cma_am_mongo_primitives::guarded::{
     preempt_with_fence, preempt_with_known_fence, GuardedWriteError, PreemptionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::{SandboxEventKind, WorkspaceStatus};
+use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::WorkspaceId;
 use layer2_core::{DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::Bson;
@@ -273,7 +273,7 @@ pub(super) async fn close_hierarchy(
     now_ms: i64,
     member: &str,
     mut prefetch: Option<&mut RetirePrefetch>,
-) -> Result<(), ApplyError> {
+) -> Result<Vec<WorkspaceId>, ApplyError> {
     let lease = ActiveOpLease::successor(
         None,
         origin.op_id.clone(),
@@ -300,15 +300,15 @@ pub(super) async fn close_hierarchy(
             std::mem::take(&mut prefetch.workspaces),
         )
     });
-    let closed_workspaces = scope
+    let removed_workspace_ids = scope
         .close_retirement_workspaces(store, origin, at, &lease, prefetched_children)
         .await?;
-    if closed_agents || closed_workspaces {
+    if closed_agents {
         if let Some(prefetch) = prefetch {
             prefetch.sandbox_usage = None;
         }
     }
-    Ok(())
+    Ok(removed_workspace_ids)
 }
 
 pub(in crate::store) async fn close_workspaces_and_worktrees(
@@ -318,12 +318,12 @@ pub(in crate::store) async fn close_workspaces_and_worktrees(
     at: &str,
     lease: &Document,
     prefetched: Option<(Vec<Document>, Vec<Document>)>,
-) -> Result<bool, ApplyError> {
+) -> Result<Vec<WorkspaceId>, ApplyError> {
     let (prefetched_worktrees, prefetched_workspaces) = match prefetched {
         Some((worktrees, workspaces)) => (Some(worktrees), Some(workspaces)),
         None => (None, None),
     };
-    let mut closed_workspaces = false;
+    let mut removed_workspace_ids = Vec::new();
     for (collection, is_workspace, cached) in [
         (&store.worktrees, false, prefetched_worktrees),
         (&store.workspaces, true, prefetched_workspaces),
@@ -368,21 +368,11 @@ pub(in crate::store) async fn close_workspaces_and_worktrees(
             };
             preempt_row(collection, tx, &row, id, lease, doc! { "$set": fields }).await?;
             if is_workspace {
-                closed_workspaces = true;
-                crate::store::sandbox_events::append_in_transaction(
-                    store,
-                    tx,
-                    &origin.sandbox_id,
-                    at.into(),
-                    SandboxEventKind::WorkspaceRemoved {
-                        workspace_id: WorkspaceId(id.into()),
-                    },
-                )
-                .await?;
+                removed_workspace_ids.push(WorkspaceId(id.into()));
             }
         }
     }
-    Ok(closed_workspaces)
+    Ok(removed_workspace_ids)
 }
 
 fn known_fence(row: &Document) -> Option<Option<u64>> {

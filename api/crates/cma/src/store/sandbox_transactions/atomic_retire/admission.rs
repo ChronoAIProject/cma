@@ -18,6 +18,7 @@ use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 
 pub(in crate::store) struct PendingSeal {
     previous: Document,
+    retiring_parent: Option<Document>,
     previous_status: SandboxStatus,
     preceding_pause: Option<RetirementPause>,
     preceding_replacement: Option<RetirementReplacement>,
@@ -221,12 +222,13 @@ pub(in crate::store) async fn prepare_seal(
     } else {
         lease.op_fence.checked_sub(1)
     };
+    let mut encoded_lease = encode(&lease)?;
     match preempt_with_known_fence(
         &store.sandboxes,
         tx,
         request.sandbox_id.as_str(),
         current_fence,
-        encode(&lease)?,
+        encoded_lease.clone(),
         mutation,
     )
     .await
@@ -236,8 +238,26 @@ pub(in crate::store) async fn prepare_seal(
         _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     }
 
+    let retiring_parent = (lease.op_fence == first_fence)
+        .then(|| -> Result<Document, ApplyError> {
+            encoded_lease.insert("op_fence", i64::try_from(lease.op_fence).map_err(corrupt)?);
+            let mut row = doc! {
+                "_id": request.sandbox_id.as_str(),
+                "owner": request.owner.as_str(),
+                "status": SandboxStatus::Retiring.as_str(),
+                "owner_slot_released": true,
+                "op_lease": encoded_lease,
+            };
+            if let Some(preemption) = parent.row.get("retirement_preemption") {
+                row.insert("retirement_preemption", preemption.clone());
+            }
+            Ok(row)
+        })
+        .transpose()?;
+
     Ok(ControlFlow::Continue(PendingSeal {
         previous: parent.row,
+        retiring_parent,
         previous_status: parent.aggregate.status,
         preceding_pause,
         preceding_replacement,
@@ -252,10 +272,11 @@ pub(in crate::store) async fn finish_seal(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     prepared: PendingSeal,
-    inventory: RetirementInventory,
+    mut inventory: RetirementInventory,
 ) -> Result<(RetirementOutcome, Sandbox), ApplyError> {
     let PendingSeal {
         previous: _,
+        retiring_parent,
         previous_status,
         preceding_pause,
         preceding_replacement,
@@ -264,8 +285,15 @@ pub(in crate::store) async fn finish_seal(
         now,
         prefetch,
     } = prepared;
+    let removed_workspace_ids = std::mem::take(&mut inventory.removed_workspace_ids);
     let (debts, no_effect) = inventory
-        .write_debts(store, tx, &origin, receipt.accepted_at_ms)
+        .write_debts(
+            store,
+            tx,
+            &origin,
+            receipt.accepted_at_ms,
+            retiring_parent.as_ref(),
+        )
         .await?;
     validate_expected_debts(&origin, &debts)?;
     let mut seal = doc! { "receipt": encode(&receipt)? };
@@ -275,13 +303,18 @@ pub(in crate::store) async fn finish_seal(
     if let Some(replacement) = preceding_replacement {
         seal.insert("preceding_replacement", encode(&replacement)?);
     }
+    let event_count = removed_workspace_ids
+        .len()
+        .checked_add(1)
+        .and_then(|count| i64::try_from(count).ok())
+        .ok_or_else(|| corrupt("retirement event count overflow"))?;
     let filter = lifecycle_admission_filter(
         receipt.sandbox_id.as_str(),
         Some(receipt.op_fence),
         SandboxStatus::Retiring.as_str(),
         crate::store::work_schema::query(doc! {
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "last_seq": { "$type": ["int", "long"], "$gte": 0_i64, "$lt": i64::MAX },
+            "last_seq": { "$type": ["int", "long"], "$gte": 0_i64, "$lte": i64::MAX - event_count },
         }),
     )
     .map_err(guard_error)?;
@@ -292,7 +325,7 @@ pub(in crate::store) async fn finish_seal(
             "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&no_effect)
                 .map_err(corrupt)?,
         },
-        "$inc": { "last_seq": 1_i64 },
+        "$inc": { "last_seq": event_count },
     };
     let updated = store
         .sandboxes
@@ -303,26 +336,32 @@ pub(in crate::store) async fn finish_seal(
         .await
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let seq = updated
+    let final_seq = updated
         .get_i64("last_seq")
         .map_err(corrupt)
         .and_then(|seq| {
             crate::store::sandbox_mongo::unsigned(seq, "sandbox event sequence").map_err(corrupt)
         })?;
-    if seq == 0 {
-        return Err(ApplyError::Domain(SandboxStoreError::SequenceConflict));
+    let first_seq = final_seq
+        .checked_sub(removed_workspace_ids.len() as u64)
+        .filter(|seq| *seq > 0)
+        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+    let mut kinds = Vec::with_capacity(removed_workspace_ids.len() + 1);
+    for workspace_id in removed_workspace_ids {
+        kinds.push(SandboxEventKind::WorkspaceRemoved { workspace_id });
     }
-    let (_, sandbox) = crate::store::sandbox_events::append_after_sandbox_update(
+    kinds.push(SandboxEventKind::StatusChanged {
+        from: previous_status,
+        to: layer2_core::sandbox::SandboxStatus::Retiring,
+    });
+    let sandbox = crate::store::sandbox_events::append_after_sandbox_update(
         store,
         tx,
         &updated,
         &receipt.sandbox_id,
-        seq,
-        now,
-        SandboxEventKind::StatusChanged {
-            from: previous_status,
-            to: layer2_core::sandbox::SandboxStatus::Retiring,
-        },
+        first_seq,
+        &now,
+        kinds,
         prefetch.sandbox_usage,
     )
     .await?;

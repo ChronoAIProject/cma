@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use layer2_core::sandbox::RetirementAuthorityVersion;
@@ -8,6 +9,15 @@ use crate::store::sandbox_credentials::retirement_identity::{
 };
 
 pub(crate) const CREDENTIAL_ISSUANCE_AUTHORITY: &str = "credential_issuance_authority";
+
+/// In-transaction prefetched retirement state reused to skip redundant reads
+/// during debt publication while running identical validation checks.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RetireDebtContext<'a> {
+    pub parent: Option<&'a Document>,
+    pub guard_row: Option<&'a Document>,
+    pub known_debt_ids: Option<&'a BTreeSet<String>>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,6 +149,144 @@ pub(crate) fn decode_sealed_credential_authority(
 }
 
 impl OutboxDebtStore {
+    async fn sandbox_aggregate<'a>(
+        &self,
+        tx: &mut ClientSession,
+        origin: &Origin,
+        prefetched: Option<&'a Document>,
+    ) -> Result<Cow<'a, Document>, WriterError> {
+        if let Some(row) = prefetched {
+            origin.validate()?;
+            if !matches!(origin.resource, DebtResource::Sandbox(_)) {
+                return Err(WriterError::Invalid("sandbox aggregate origin"));
+            }
+            if row.get_str("_id").ok() != Some(origin.resource.id()) {
+                return Err(WriterError::Superseded);
+            }
+            super::fields::verify_origin_lease(row, origin)?;
+            return Ok(Cow::Borrowed(row));
+        }
+        Ok(Cow::Owned(self.aggregate(tx, origin).await?))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn put_pending_credential_with_authority(
+        &self,
+        tx: &mut ClientSession,
+        origin: &Origin,
+        intent: &PendingIntent,
+        source_guard: Option<&str>,
+        now_ms: i64,
+        known_debt_ids: Option<&BTreeSet<String>>,
+        build: impl FnOnce(Vec<CredentialTarget>) -> SealedCredentialAuthority,
+    ) -> Result<InsertOutcome, WriterError> {
+        let PendingIntent::CredentialRevoke(targets) = intent.clone().validated(origin)? else {
+            return Err(invalid());
+        };
+        let authority = build(targets.clone());
+        authority.validate(&origin.owner_id, &origin.sandbox_id, &targets)?;
+        let encoded_targets = mongodb::bson::serialize_to_bson(&targets)
+            .map_err(|_| WriterError::Invalid("target BSON"))?;
+        let mut envelope = origin.envelope(CREDENTIAL)?;
+        envelope.insert("payload", doc! {"targets": encoded_targets});
+        envelope.insert(
+            "source_guard",
+            source_guard.map(Bson::from).unwrap_or(Bson::Null),
+        );
+        let outcome = self
+            .insert_with_extra(
+                tx,
+                envelope,
+                Some((CREDENTIAL_ISSUANCE_AUTHORITY, encode(&authority)?)),
+                PENDING,
+                now_ms,
+                known_debt_ids,
+            )
+            .await?;
+        if outcome == InsertOutcome::Existing(GUARD) {
+            return Err(WriterError::DuplicateConflict);
+        }
+        if outcome != InsertOutcome::Inserted {
+            self.seal_credential_authority(tx, origin, |_| authority)
+                .await?;
+        }
+        Ok(outcome)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn put_transfer_credential(
+        &self,
+        tx: &mut ClientSession,
+        origin: &Origin,
+        targets: Vec<CredentialTarget>,
+        source_guard: Option<&str>,
+        now_ms: i64,
+        known_debt_ids: Option<&BTreeSet<String>>,
+        seal_credential: Option<impl FnOnce(Vec<CredentialTarget>) -> SealedCredentialAuthority>,
+    ) -> Result<(), WriterError> {
+        let intent = PendingIntent::CredentialRevoke(targets);
+        if let Some(build) = seal_credential {
+            self.put_pending_credential_with_authority(
+                tx,
+                origin,
+                &intent,
+                source_guard,
+                now_ms,
+                known_debt_ids,
+                build,
+            )
+            .await?;
+        } else {
+            self.put_pending(tx, origin, &intent, source_guard, now_ms, known_debt_ids)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Transfer a mint guard during retirement, attaching the sealed credential
+    /// authority on initial insert and reusing in-transaction prefetched state.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::store) async fn transfer_mint_guard_for_retirement(
+        &self,
+        tx: &mut ClientSession,
+        original_guard: &GuardRef,
+        winning_origin: &Origin,
+        targets: &[CredentialTarget],
+        now_ms: i64,
+        context: RetireDebtContext<'_>,
+        seal_credential: Option<impl FnOnce(Vec<CredentialTarget>) -> SealedCredentialAuthority>,
+    ) -> Result<RetireCredentialGroup, WriterError> {
+        let parent = self
+            .sandbox_aggregate(tx, winning_origin, context.parent)
+            .await?;
+        super::writer::require_lease(
+            &parent,
+            &["retiring"],
+            super::writer::RETIRE_KIND,
+            "executing",
+        )?;
+        let source = &original_guard.origin;
+        if source.resource != winning_origin.resource
+            || source.sandbox_id != winning_origin.sandbox_id
+            || source.owner_id != winning_origin.owner_id
+            || source.write_fence >= winning_origin.op_fence
+            || parent.get_bool("owner_slot_released").ok() != Some(true)
+        {
+            return Err(WriterError::Invalid("retiring guard lineage"));
+        }
+        self.transfer(
+            tx,
+            original_guard,
+            winning_origin,
+            &parent,
+            targets,
+            now_ms,
+            context,
+            seal_credential,
+        )
+        .await
+    }
+
     /// Insert pending debts and attach the sealed credential authority to a newly
     /// inserted Retire credential row in the same insert, avoiding a post-insert
     /// readback and update round-trip.
@@ -148,6 +296,7 @@ impl OutboxDebtStore {
         origin: &Origin,
         intents: &[PendingIntent],
         now_ms: i64,
+        context: RetireDebtContext<'_>,
         mut seal_credential: Option<
             impl FnOnce(Vec<CredentialTarget>) -> SealedCredentialAuthority,
         >,
@@ -155,7 +304,7 @@ impl OutboxDebtStore {
         if intents.is_empty() && seal_credential.is_none() {
             return Ok(Vec::new());
         }
-        let row = self.aggregate(tx, origin).await?;
+        let row = self.sandbox_aggregate(tx, origin, context.parent).await?;
         let mut outcomes = Vec::with_capacity(intents.len());
         for intent in intents {
             Self::authorize_pending_intent(&row, &origin.resource, intent)?;
@@ -165,36 +314,23 @@ impl OutboxDebtStore {
                 None
             };
             if let Some(build) = build {
-                let PendingIntent::CredentialRevoke(targets) = intent.clone().validated(origin)?
-                else {
-                    return Err(invalid());
-                };
-                let authority = build(targets.clone());
-                authority.validate(&origin.owner_id, &origin.sandbox_id, &targets)?;
-                let encoded_targets = mongodb::bson::serialize_to_bson(&targets)
-                    .map_err(|_| WriterError::Invalid("target BSON"))?;
-                let mut envelope = origin.envelope(CREDENTIAL)?;
-                envelope.insert("payload", doc! {"targets": encoded_targets});
-                envelope.insert("source_guard", Bson::Null);
-                let outcome = self
-                    .insert_with_extra(
+                outcomes.push(
+                    self.put_pending_credential_with_authority(
                         tx,
-                        envelope,
-                        Some((CREDENTIAL_ISSUANCE_AUTHORITY, encode(&authority)?)),
-                        PENDING,
+                        origin,
+                        intent,
+                        None,
                         now_ms,
+                        context.known_debt_ids,
+                        build,
                     )
-                    .await?;
-                if outcome == InsertOutcome::Existing(GUARD) {
-                    return Err(WriterError::DuplicateConflict);
-                }
-                if outcome != InsertOutcome::Inserted {
-                    self.seal_credential_authority(tx, origin, |_| authority)
-                        .await?;
-                }
-                outcomes.push(outcome);
+                    .await?,
+                );
             } else {
-                outcomes.push(self.put_pending(tx, origin, intent, None, now_ms).await?);
+                outcomes.push(
+                    self.put_pending(tx, origin, intent, None, now_ms, context.known_debt_ids)
+                        .await?,
+                );
             }
         }
         if let Some(build) = seal_credential {

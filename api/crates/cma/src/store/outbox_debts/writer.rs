@@ -68,27 +68,12 @@ impl OutboxDebtStore {
             DebtResource::Workspace(_) => &self.workspaces,
             DebtResource::Agent(_) => &self.agents,
         };
-        let id = origin.resource.id();
-        let expected_fence = signed(origin.write_fence)?;
         let row = collection
-            .find_one(doc! {"_id": id})
+            .find_one(doc! {"_id": origin.resource.id()})
             .session(&mut *tx)
             .await?
             .ok_or(WriterError::Superseded)?;
-        let lease = super::fields::fenced_lease(&row, expected_fence)?;
-        if row.get_str("owner").ok() != Some(origin.owner_id.as_str())
-            || string(lease, "op_id")? != origin.op_id
-        {
-            return Err(WriterError::Superseded);
-        }
-        let admitted = if lease.contains_key("admitted_fence") {
-            integer(lease, "admitted_fence")?
-        } else {
-            expected_fence
-        };
-        if admitted != signed(origin.op_fence)? {
-            return Err(WriterError::DuplicateConflict);
-        }
+        super::fields::verify_origin_lease(&row, origin)?;
         if !matches!(origin.resource, DebtResource::Sandbox(_)) {
             if row.get_str("sandbox_id").ok() != Some(origin.sandbox_id.as_str()) {
                 return Err(WriterError::Invalid("child parent linkage"));
@@ -117,13 +102,16 @@ impl OutboxDebtStore {
         extra: Option<(&str, Document)>,
         initial: OutboxStatus,
         now_ms: i64,
+        known_debt_ids: Option<&std::collections::BTreeSet<String>>,
     ) -> Result<InsertOutcome, WriterError> {
         let key = string(&envelope, "_id")?;
-        if let Some(row) = self.read(tx, key).await? {
-            if !same_identity(&row, &envelope) {
-                return Err(WriterError::DuplicateConflict);
+        if known_debt_ids.is_none_or(|ids| ids.contains(key)) {
+            if let Some(row) = self.read(tx, key).await? {
+                if !same_identity(&row, &envelope) {
+                    return Err(WriterError::DuplicateConflict);
+                }
+                return Ok(InsertOutcome::Existing(status(&row)?));
             }
-            return Ok(InsertOutcome::Existing(status(&row)?));
         }
         if let Some((field, value)) = extra {
             envelope.insert(field, value);
@@ -154,16 +142,21 @@ impl OutboxDebtStore {
         tx: &mut ClientSession,
         guard: &GuardRef,
     ) -> Result<Document, WriterError> {
-        let envelope = guard.envelope()?;
         let row = self
             .read(tx, &guard.debt_key)
             .await?
             .ok_or(WriterError::Missing)?;
-        if !same_identity(&row, &envelope) {
+        Self::validate_guard_row(guard, &row)?;
+        Ok(row)
+    }
+
+    pub(super) fn validate_guard_row(guard: &GuardRef, row: &Document) -> Result<(), WriterError> {
+        let envelope = guard.envelope()?;
+        if !same_identity(row, &envelope) {
             return Err(WriterError::DuplicateConflict);
         }
-        super::row_state::validate_state(&row, CREDENTIAL, Some(&guard.origin))?;
-        Ok(row)
+        super::row_state::validate_state(row, CREDENTIAL, Some(&guard.origin))?;
+        Ok(())
     }
 
     async fn update_guard(
@@ -234,6 +227,7 @@ impl OutboxDebtStore {
         intent: &PendingIntent,
         source_guard: Option<&str>,
         now_ms: i64,
+        known_debt_ids: Option<&std::collections::BTreeSet<String>>,
     ) -> Result<InsertOutcome, WriterError> {
         let (kind, payload) = intent.immutable_payload(origin)?;
         let mut envelope = origin.envelope(kind)?;
@@ -243,7 +237,7 @@ impl OutboxDebtStore {
             source_guard.map(Bson::from).unwrap_or(Bson::Null),
         );
         let outcome = self
-            .insert_with_extra(tx, envelope, None, PENDING, now_ms)
+            .insert_with_extra(tx, envelope, None, PENDING, now_ms, known_debt_ids)
             .await?;
         if outcome == InsertOutcome::Existing(GUARD) {
             return Err(WriterError::DuplicateConflict);
@@ -252,7 +246,7 @@ impl OutboxDebtStore {
     }
 }
 
-fn require_lease(
+pub(super) fn require_lease(
     row: &Document,
     statuses: &[&str],
     kinds: &[&str],
@@ -271,7 +265,7 @@ fn require_lease(
 }
 
 const CREATE_KINDS: &[&str] = &["provision_sandbox", "claim_prepared_sandbox"];
-const RETIRE_KIND: &[&str] = &["retire_sandbox"];
+pub(super) const RETIRE_KIND: &[&str] = &["retire_sandbox"];
 
 impl DebtWriter for OutboxDebtStore {
     async fn put_guard(
@@ -289,7 +283,7 @@ impl DebtWriter for OutboxDebtStore {
             mint_key: mint_key.clone(),
         };
         if !matches!(
-            self.insert_with_extra(tx, guard.envelope()?, None, GUARD, now_ms)
+            self.insert_with_extra(tx, guard.envelope()?, None, GUARD, now_ms, None)
                 .await?,
             InsertOutcome::Inserted | InsertOutcome::Existing(GUARD)
         ) {
@@ -418,7 +412,10 @@ impl DebtWriter for OutboxDebtStore {
         let mut outcomes = Vec::with_capacity(intents.len());
         for intent in intents {
             pending_auth::authorize_pending(&row, &origin.resource, intent)?;
-            outcomes.push(self.put_pending(tx, origin, intent, None, now_ms).await?);
+            outcomes.push(
+                self.put_pending(tx, origin, intent, None, now_ms, None)
+                    .await?,
+            );
         }
         Ok(outcomes)
     }
@@ -431,19 +428,16 @@ impl DebtWriter for OutboxDebtStore {
         targets: &[CredentialTarget],
         now_ms: i64,
     ) -> Result<RetireCredentialGroup, WriterError> {
-        let parent = self.aggregate(tx, winning_origin).await?;
-        require_lease(&parent, &["retiring"], RETIRE_KIND, "executing")?;
-        let source = &original_guard.origin;
-        if source.resource != winning_origin.resource
-            || source.sandbox_id != winning_origin.sandbox_id
-            || source.owner_id != winning_origin.owner_id
-            || source.write_fence >= winning_origin.op_fence
-            || parent.get_bool("owner_slot_released").ok() != Some(true)
-        {
-            return Err(WriterError::Invalid("retiring guard lineage"));
-        }
-        self.transfer(tx, original_guard, winning_origin, &parent, targets, now_ms)
-            .await
+        self.transfer_mint_guard_for_retirement(
+            tx,
+            original_guard,
+            winning_origin,
+            targets,
+            now_ms,
+            RetireDebtContext::default(),
+            None::<fn(Vec<CredentialTarget>) -> SealedCredentialAuthority>,
+        )
+        .await
     }
 
     async fn settled_for_fence(
