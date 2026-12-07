@@ -25,6 +25,7 @@ import { duplicateActionTargetLabels } from './treeActionLabels';
 import type { AgentDetail, AgentSummary, SandboxDetail } from '../api/types';
 import { setupEnvironmentRoute, SETUP_ENVIRONMENT_NOTICE } from '../agent/setupEnvironment';
 import { navigationStatuses } from './navigationStatuses';
+import { statusTone } from '../vocabulary/status';
 
 interface AgentCard {
   readonly sandbox: SandboxDetail;
@@ -164,6 +165,10 @@ export function PersonalAgentTree({
     const environmentNotice =
       parentNotice !== undefined || presentation.group === 'Status unavailable';
     const ready = status === 'starting' || status === 'not_started';
+    const tone =
+      status === 'failed' || (!environmentNotice && status === 'waiting_approval')
+        ? statusTone(status)
+        : undefined;
     const displayedTime =
       environmentNotice || status === 'not_started'
         ? ''
@@ -190,14 +195,15 @@ export function PersonalAgentTree({
         dimmed={sandbox.status === 'paused'}
         meta={
           <>
-            {environmentNotice ? (
-              <span className="task-environment-notice">
-                {label}
-                {parentNotice && parentNotice !== label ? ` · ${parentNotice}` : ''}
-              </span>
-            ) : (
-              <span className={ready ? 'task-ready' : undefined}>{label}</span>
-            )}
+            <span
+              className={
+                environmentNotice ? 'task-environment-notice' : ready ? 'task-ready' : undefined
+              }
+              data-tone={tone}
+            >
+              {label}
+              {parentNotice && parentNotice !== label ? ` · ${parentNotice}` : ''}
+            </span>
             {environmentNotice || ready ? null : showRunningTime ? (
               <span className="task-running">
                 <span aria-hidden="true" className="task-running__dot" />

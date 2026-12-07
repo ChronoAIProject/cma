@@ -6,7 +6,7 @@ import { CmaClientProvider } from './api/context';
 import type { User } from './auth/types';
 import { Console } from './Console';
 import type { AppRoute } from './routing/routes';
-import { SIDEBAR_MIN } from './shell/columns';
+import { SIDEBAR_DEFAULT } from './shell/columns';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './test/agent';
 import { prepareAgentRoute, renderAgentRoute } from './test/renderAgentRoute';
 
@@ -96,12 +96,9 @@ it.each([
     expect(await screen.findByRole('heading', { name: 'Agent one' })).toBeInTheDocument();
     expect(frame).not.toHaveAttribute('data-sidebar-overlay');
     await waitFor(() =>
-      expect(
-        frame.style.gridTemplateColumns.startsWith(
-          // A phone has no rail: the top bar is the way back to navigation.
-          `${width < 640 ? 0 : SIDEBAR_MIN}px`,
-        ),
-      ).toBe(true),
+      expect(frame.style.gridTemplateColumns.split(' ')[0]).toBe(
+        `${width < 640 ? 0 : SIDEBAR_DEFAULT}px`,
+      ),
     );
     expect(
       screen.getByRole('button', { name: width < 640 ? 'Show navigation' : 'Hide navigation' }),

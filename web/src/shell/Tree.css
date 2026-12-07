@@ -71,12 +71,43 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* The current row takes the active-item ground (§10), so it never reads as a hovered one. */
 .tree-row[aria-selected='true'] {
   background: var(--dsw-specific-sidebar-nav-item-active);
 }
 
-.tree-row[data-dimmed] .tree-row__label {
+.tree-row[data-node-id^='agent:'][aria-selected='true'] {
+  position: relative;
+}
+
+body:not([data-ds-dark-theme]) .tree-row[data-node-id^='agent:'][aria-selected='true'] {
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+body:not([data-ds-dark-theme])
+  .tree-row[data-node-id^='agent:'][aria-selected='true']:not(:focus-visible) {
+  box-shadow: var(--dsw-shadow-lv1);
+  outline: 1px solid var(--dsw-alias-border-l1);
+  outline-offset: -1px;
+}
+
+.tree-row[data-node-id^='agent:'][aria-selected='true']::before {
+  position: absolute;
+  inset-block: 12px;
+  inset-inline-start: 0;
+  border-inline-start: 2px solid var(--dsw-alias-brand-primary);
+  content: '';
+  pointer-events: none;
+}
+
+[data-node-id^='agent:'][aria-selected='true'] .tree-row__name {
+  font-weight: 600;
+}
+
+[data-node-id^='agent:'][aria-selected='true'] .tree-row__icon {
+  color: var(--dsw-alias-brand-primary);
+}
+
+.tree-row[data-dimmed]:not([aria-selected='true']) .tree-row__label {
   opacity: 0.55;
 }
 
@@ -172,12 +203,11 @@
   background: var(--dsw-specific-task-accent);
 }
 
-/* A person must act: the word takes the tone as well as the dot. */
-.tree-row__state[data-tone='warning'] {
+.tree-row__meta > [data-tone='warning'] {
   color: var(--dsw-alias-state-warn-label);
 }
 
-.tree-row__state[data-tone='error'] {
+.tree-row__meta > [data-tone='error'] {
   color: var(--dsw-alias-state-error-primary);
 }
 
@@ -199,20 +229,10 @@
   }
 }
 
-/* Agent cards do not reserve hierarchy indentation or disclosure space. */
-.agent-navigation .tree-row {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
 .agent-navigation .tree-row__disclosure {
   display: none;
 }
 
-/*
- * One-line rows (§10, §28): a quiet list of titles, each led by its Agent's
- * 24px character. The 8px inset and 4px gap put the character's centre under
- * the action-row glyphs and the title on the action-row labels' edge.
- */
 .tree-row[data-layout='line'] {
   gap: 4px;
   min-height: 32px;
@@ -225,25 +245,25 @@
   padding: 0;
 }
 
-.tree-row[data-layout='line'] .tree-row__icon {
+.tree-row[data-layout='line'] .tree-row__icon,
+.tree-row[data-node-id^='agent:'] .tree-row__icon {
   width: 24px;
   height: 24px;
 }
 
-.tree-row[data-layout='line'] .tree-row__content {
+.tree-row[data-layout='line']:not(:where(.agent-navigation *)) .tree-row__content {
   flex-direction: row;
   gap: 8px;
   align-items: center;
 }
 
-.tree-row[data-layout='line'] .tree-row__name {
+.tree-row[data-layout='line']:not(:where(.agent-navigation *)) .tree-row__name {
   flex: 1 0 4ch;
   min-width: 0;
   line-height: 18px;
 }
 
 .tree-row[data-layout='line'] .tree-row__meta {
-  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -257,7 +277,6 @@
 .tree-row[data-layout='line'] .tree-row__meta > :first-child {
   flex-shrink: 0;
   max-width: 100%;
-  box-sizing: border-box;
 }
 
 .tree-row[data-layout='line'] .tree-row__menu {
@@ -357,38 +376,29 @@
   }
 }
 
-/* Agent Workspace v3 task rows — the shared style contracts*/
 .task-group__heading {
   margin: 8px 8px 4px;
   font: var(--dsw-alias-workspace-group-font);
   color: var(--dsw-alias-label-secondary);
 }
-.agent-navigation .tree-row[data-layout='line'] {
-  height: var(--dsw-alias-workspace-row-height);
-  min-height: var(--dsw-alias-workspace-row-height);
-  padding-block: 0;
+.agent-navigation .tree-row {
   grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 48px;
+  padding: 7px 4px 7px 10px;
+  border-radius: 10px;
+  transition: background var(--ds-transition-duration-fast) var(--ds-ease-in-out);
 }
-.agent-navigation .tree-row__disclosure {
-  display: none;
-}
-.agent-navigation .tree-row__content {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
+.agent-navigation .tree-row .tree-row__label {
+  gap: 10px;
+  padding: 0;
 }
 .agent-navigation .tree-row__name {
-  flex: 1;
-  min-width: 0;
+  font-size: 13.5px;
+  line-height: 18px;
 }
 .agent-navigation .tree-row__meta {
-  flex: none;
-  opacity: 1;
-}
-.agent-navigation .tree-row[data-layout='stacked'] .tree-row__content {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
+  font-size: 12px;
+  line-height: 16px;
 }
 .agent-navigation .tree-row[data-layout='stacked'] .tree-row__meta {
   white-space: normal;
@@ -424,10 +434,6 @@
 .task-environment-notice {
   color: var(--dsw-alias-label-secondary);
 }
-.agent-navigation .tree-row__icon {
-  width: 24px;
-  height: 24px;
-}
 .task-ready {
   padding: 0 8px;
   border-radius: 8px;
@@ -445,7 +451,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--dsw-alias-workspace-accent);
+  background: currentColor;
   animation: workspace-breathe var(--dsw-alias-workspace-status-duration) var(--ds-ease-in-out)
     infinite;
 }
@@ -454,12 +460,11 @@
     opacity: 0.45;
   }
 }
-@media (pointer: coarse) {
-  .agent-navigation .tree-row[data-layout='line'] {
-    height: 44px;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
+  .agent-navigation .tree-row {
+    transition: none;
+  }
+
   .task-running__dot {
     animation: none;
   }
