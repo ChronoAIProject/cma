@@ -382,6 +382,72 @@ impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
     }
 }
 
+/// Hydrates a cold replica's in-memory adapter state for an already-Active
+/// bound Sandbox without re-running assignment or claiming agent ownership.
+pub(crate) async fn hydrate_bound_runtime(
+    adapter: &dyn SandboxAdapter,
+    deployment: &str,
+    store: &dyn SandboxStore,
+    sandbox: &Sandbox,
+    runtime: &RuntimeBinding,
+) -> layer3_adapter::Result<()> {
+    if !runtime.runtime_id.starts_with("agent-sandbox:") {
+        return Ok(());
+    }
+    let request = retained_runtime_request(sandbox, runtime, deployment)?;
+    let boot_id = runtime
+        .boot_id
+        .as_deref()
+        .ok_or_else(|| AdapterError::Rejected("retained runtime has no admitted boot".into()))?;
+    let authority = HydrationAuthority {
+        store,
+        expected: sandbox,
+    };
+    adapter
+        .hydrate_retained_runtime(&request, boot_id, &authority)
+        .await
+}
+
+/// Returns a ready handle for direct `StartAgent` Open on fresh or takeover
+/// attempts, hydrating cold-replica adapter state on takeover when needed.
+pub(crate) async fn direct_open_runtime(
+    adapter: &dyn SandboxAdapter,
+    deployment: &str,
+    store: &dyn SandboxStore,
+    sandbox: &Sandbox,
+    (expected_generation, expected_boot_id, expected_home_identity): (u64, &str, &str),
+    takeover: bool,
+) -> Option<RuntimeHandle> {
+    let handle = fresh_bound_runtime_handle(
+        sandbox,
+        expected_generation,
+        expected_boot_id,
+        expected_home_identity,
+    )?;
+    if takeover {
+        let binding = sandbox.runtime.as_ref()?;
+        hydrate_bound_runtime(adapter, deployment, store, sandbox, binding)
+            .await
+            .ok()?;
+    }
+    Some(handle)
+}
+
+pub(crate) async fn open_agent_once(
+    adapter: &dyn SandboxAdapter,
+    runtime: &RuntimeHandle,
+    request: &layer3_adapter::wire::v4::OpenAgentCompleteRequest,
+    options: layer3_adapter::RuntimeOptions,
+) -> layer3_adapter::Result<layer3_adapter::wire::v4::OpenAgentCompleteResponse> {
+    let attachment =
+        layer3_adapter::AgentOpenRequest::new(request.request.rt_op_id.clone(), options, None);
+    layer3_adapter::hosted::with_numbered_access_tool_request(
+        attachment,
+        adapter.open_agent_complete(runtime, request),
+    )
+    .await
+}
+
 #[async_trait::async_trait]
 impl RetainedRuntimeHydrator for RuntimeHydrator {
     async fn hydrate(
@@ -389,24 +455,14 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
         sandbox: &Sandbox,
         runtime: &RuntimeBinding,
     ) -> layer3_adapter::Result<()> {
-        if !runtime.runtime_id.starts_with("agent-sandbox:") {
-            return Ok(());
-        }
-        let request = crate::sandbox::runtime_attachment::retained_runtime_request(
+        hydrate_bound_runtime(
+            self.adapter.as_ref(),
+            &self.deployment,
+            self.store.as_ref(),
             sandbox,
             runtime,
-            &self.deployment,
-        )?;
-        let boot_id = runtime.boot_id.as_deref().ok_or_else(|| {
-            AdapterError::Rejected("retained runtime has no admitted boot".into())
-        })?;
-        let authority = HydrationAuthority {
-            store: self.store.as_ref(),
-            expected: sandbox,
-        };
-        self.adapter
-            .hydrate_retained_runtime(&request, boot_id, &authority)
-            .await
+        )
+        .await
     }
 }
 

@@ -112,6 +112,25 @@ pub(in crate::store) async fn read_verified(
     lineage: &ResourceLineage,
     expected: &OpenIdentity<'_>,
 ) -> Result<Option<OpenPublication>, SandboxStoreError> {
+    read_verified_mode(store, session, lineage, expected, false).await
+}
+
+pub(in crate::store) async fn read_verified_setup(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    lineage: &ResourceLineage,
+    expected: &OpenIdentity<'_>,
+) -> Result<Option<OpenPublication>, SandboxStoreError> {
+    read_verified_mode(store, session, lineage, expected, true).await
+}
+
+async fn read_verified_mode(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    lineage: &ResourceLineage,
+    expected: &OpenIdentity<'_>,
+    allow_starting_takeover: bool,
+) -> Result<Option<OpenPublication>, SandboxStoreError> {
     let Some(agent) = qualified_agent(lineage, expected) else {
         return Ok(None);
     };
@@ -135,7 +154,7 @@ pub(in crate::store) async fn read_verified(
     let row: Document = cursor.deserialize_current().map_err(unavailable)?;
     match agent.status {
         AgentStatus::Starting | AgentStatus::Restarting if read_agent(&row)? == *agent => {
-            pending(&row, lineage, expected)
+            pending(&row, lineage, expected, allow_starting_takeover)
         }
         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval => {
             verify_published_row(&row, lineage, expected)
@@ -213,6 +232,7 @@ fn pending(
     row: &Document,
     lineage: &ResourceLineage,
     expected: &OpenIdentity<'_>,
+    allow_starting_takeover: bool,
 ) -> Result<Option<OpenPublication>, SandboxStoreError> {
     let agent = lineage.agent.as_ref().expect("qualified lineage");
     let tree = lineage.worktree.as_ref().expect("qualified lineage");
@@ -220,8 +240,16 @@ fn pending(
         return Ok(None);
     };
     let now = row.get_i64("open_read_clock_ms").map_err(corrupt)?;
+    let fence_matches = if allow_starting_takeover
+        && lease.op_kind == MajorOpKind::StartAgent
+        && agent.status == AgentStatus::Starting
+    {
+        expected.write_fence <= lease.op_fence
+    } else {
+        lease.op_fence == expected.write_fence
+    };
     if lease.phase != OpExecPhase::Executing
-        || lease.op_fence != expected.write_fence
+        || !fence_matches
         || lease.originating_fence() != expected.provenance.originating_fence
         || lease.lease_until_ms <= now
         || lease.deadline_at_ms <= now
