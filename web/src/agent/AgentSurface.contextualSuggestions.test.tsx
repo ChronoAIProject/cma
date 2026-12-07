@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { SuggestedReplyReading } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { connectionClient } from '../connections/client';
+import { agentDeliverables } from '../test/agent';
 import { accessRequests } from './accessRequests';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
@@ -30,9 +32,9 @@ const saved = {
     source: { kind: 'generated', version: 'contextual-v1' },
     items: [{ id: 'saved-a:0', text: 'Explain SQLite backup options.', rank: 0 }],
   },
-};
+} satisfies SuggestedReplyReading;
 
-async function setup(read: () => Promise<unknown>) {
+async function setup(read: () => Promise<SuggestedReplyReading>) {
   sessionStorage.clear();
   vi.spyOn(connectionClient, 'check').mockResolvedValue({
     owner: 'alice',
@@ -42,7 +44,7 @@ async function setup(read: () => Promise<unknown>) {
   });
   vi.spyOn(accessRequests, 'list').mockResolvedValue([]);
   const fixture = harness();
-  Object.assign(fixture.client, { readSuggestedReplies: read });
+  Object.assign(fixture.client, { deliverables: agentDeliverables({ suggestions: read }) });
   fixture.snapshot.mockResolvedValue(
     json(
       page(
@@ -98,15 +100,16 @@ async function setup(read: () => Promise<unknown>) {
 }
 
 it('never reopens answer A when its saved suggestions arrive after another message is accepted', async () => {
-  let deliver: (value: unknown) => void = () => {};
+  let deliver: (value: SuggestedReplyReading) => void = () => {};
   const read = vi.fn(
     () =>
-      new Promise((resolve) => {
+      new Promise<SuggestedReplyReading>((resolve) => {
         deliver = resolve;
       }),
   );
   const { fixture } = await setup(read);
   await waitFor(() => expect(read).toHaveBeenCalled());
+  expect(read.mock.contexts[0]).toBe(fixture.client.deliverables);
   expect(screen.queryByRole('region', { name: 'Next you can ask' })).not.toBeInTheDocument();
   const composer = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(composer, { target: { value: 'Use SQLite.' } });
@@ -283,7 +286,7 @@ it('shows a saved generated result after a pending read, reopens it, and recover
   );
 });
 
-it.each(['empty', 'failed', 'unavailable', 'expired'])(
+it.each(['empty', 'failed', 'unavailable', 'expired'] as const)(
   'leaves the answer and composer usable for %s generation',
   async (status) => {
     await setup(async () => ({ status, set: null }));
@@ -294,10 +297,10 @@ it.each(['empty', 'failed', 'unavailable', 'expired'])(
 );
 
 it.each(['account', 'permission'])('ignores a late result after %s changes', async (change) => {
-  let deliver: (value: unknown) => void = () => {};
+  let deliver: (value: SuggestedReplyReading) => void = () => {};
   const read = vi.fn(
     () =>
-      new Promise((resolve) => {
+      new Promise<SuggestedReplyReading>((resolve) => {
         deliver = resolve;
       }),
   );
