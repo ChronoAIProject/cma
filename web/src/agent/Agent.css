@@ -23,12 +23,6 @@
   grid-template-rows: auto auto minmax(var(--space-16), 1fr) minmax(0, max-content) auto;
 }
 
-@media (max-width: 16rem) {
-  .agent-surface[data-active-conversation] {
-    grid-template-rows: auto auto minmax(0, 1fr) minmax(0, max-content) auto;
-  }
-}
-
 .agent-surface__input {
   grid-row: 4;
   min-width: 0;

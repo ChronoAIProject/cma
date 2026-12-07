@@ -160,7 +160,31 @@ for (const theme of ['light', 'dark']) {
         output: { text: 'Recorded command output', truncated: false },
       });
       await expect(page.getByLabel('Latest recorded output')).toHaveText('Recorded command output');
-      await page.getByRole('button', { name: 'View activity', exact: true }).click();
+      const activity = page.getByRole('button', { name: 'View activity', exact: true });
+      await page.setViewportSize({ width: 195, height: 422 });
+      const transcript = page.locator('.agent-surface__conversation');
+      await expect
+        .poll(() => transcript.evaluate((element) => element.clientHeight))
+        .toBeGreaterThanOrEqual(64);
+      // Let the transcript's resize observer settle before tabbing through history.
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      await page.getByRole('button', { name: 'More Agent actions' }).focus();
+      for (const control of [
+        activity,
+        transcript.getByRole('button', { name: /Continue original work/ }),
+        transcript.getByRole('button', { name: 'View in Operations' }),
+      ]) {
+        await page.keyboard.press('Tab');
+        await expect(control).toBeFocused();
+        await expect(control).toBeInViewport({ ratio: 1 });
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await activity.click();
       await expect(page.locator('.thinking__activity')).toContainText('Continue original work');
       await field.fill('Keep this next draft');
       await page.getByRole('button', { name: 'Remove queued message 1', exact: true }).click();
